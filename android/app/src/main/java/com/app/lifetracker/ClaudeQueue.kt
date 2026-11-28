@@ -1,0 +1,259 @@
+package com.app.lifetracker
+// Версия: 1.0 (28.11) — очередь задач вкладки «Задачи в работе» (ТЗ пользователя от 28.11): две отдельные очереди — обычных задач и fix.zip. Обычные не ждут друг друга, а только своего агента (две задачи одному агенту — вторая идёт, когда первая закончена). fix.zip: в работе одна задача на все агенты, следующая — когда прошла все циклы (в том числе «Далее») и закоммитилась; если у Claude кончились токены, очередь стоит. Очередь живёт в оболочке и идёт сама, пока страница спит. Откат: удалить файл и вызовы ClaudeQueue из ClaudeTabs.kt / NativeBridge.kt.
+
+import android.content.Context
+import android.os.Handler
+import android.os.Looper
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
+
+/** Правила очереди без Android — проверяются JVM-тестами ([ClaudeQueueTest]). */
+object ClaudeQueueLogic {
+    class Entry(val reqId: String, val tabId: String, val plain: Boolean) {
+        /** Отправка уже началась (запуск агента вот-вот заведётся): агент и очередь fix.zip заняты. */
+        @Volatile var sending = false
+    }
+
+    /**
+     * Какие задачи из [entries] (в порядке постановки) можно отправлять прямо сейчас.
+     * — Агент получает задачи строго по порядку: пока у него есть более ранняя задача в очереди или он занят ([tabBusy]), следующая ждёт.
+     * — Обычные задачи разных агентов друг друга не ждут.
+     * — fix.zip: идёт строго по порядку и по одной на все агенты — берётся только самая ранняя, и только когда [fixBusy] ложно.
+     *   Если она ждёт своего агента, остальные fix.zip ждут вместе с ней (порядок правок важен: следующая может опираться на предыдущую).
+     */
+    fun pickReady(entries: List<Entry>, tabBusy: (String) -> Boolean, fixBusy: () -> Boolean): List<Entry> {
+        val taken = HashSet<String>() // агенты, у которых есть более ранняя задача (в очереди или уже уходит)
+        var fixHead = false           // самая ранняя fix.zip уже встретилась (идёт или ждёт)
+        for (e in entries) if (e.sending) { taken.add(e.tabId); if (!e.plain) fixHead = true }
+        val out = ArrayList<Entry>()
+        for (e in entries) {
+            if (e.sending) continue
+            val free = taken.add(e.tabId)
+            if (e.plain) {
+                if (free && !tabBusy(e.tabId)) out.add(e)
+            } else {
+                if (fixHead) continue
+                fixHead = true
+                if (free && !tabBusy(e.tabId) && !fixBusy()) out.add(e)
+            }
+        }
+        return out
+    }
+}
+
+/**
+ * Очередь задач, отправленных сундучком у задачи. Страница отдаёт задачу сюда ([submit]); оболочка либо сразу отправляет её
+ * ([ClaudeTabs.sendTask]), либо держит в очереди и отправляет сама, когда агент и очередь fix.zip освободятся ([AgentRuns.tabBusy] / [AgentRuns.fixBusy]).
+ * Страница в фоне засыпает, а агенты работают дальше — поэтому очередь здесь, а не в странице. Очередь переживает перезапуск приложения (SharedPreferences);
+ * картинки ждущей задачи лежат файлом в filesDir/claude_queue.
+ */
+object ClaudeQueue {
+    const val MODE_FIX = "fix"
+    const val MODE_PLAIN = "plain"
+    const val ST_SENT = "sent"
+    const val ST_QUEUED = "queued"
+
+    private const val PREFS = "claude_queue"
+    private const val KEY_ITEMS = "items"
+    private const val DIR = "claude_queue"
+    private const val TICK_MS = 1_500L
+    private const val MAX_ITEMS = 40
+
+    private class Item(val reqId: String, val tabId: String, val plain: Boolean, val text: String, val hasImages: Boolean, val at: Long) {
+        val entry = ClaudeQueueLogic.Entry(reqId, tabId, plain)
+    }
+
+    private val lock = Any()
+    private val items = ArrayList<Item>()
+    private var loaded = false
+    @Volatile private var tabs: ClaudeTabs? = null
+    @Volatile private var ctx: Context? = null
+    private val handler by lazy { Handler(Looper.getMainLooper()) }
+    @Volatile private var looping = false
+
+    /** [ClaudeTabs] создан: очередь подхватывает сохранённое и начинает следить за агентами. */
+    fun attach(t: ClaudeTabs, appContext: Context) {
+        tabs = t
+        ctx = appContext.applicationContext
+        synchronized(lock) {
+            if (!loaded) {
+                loaded = true
+                load()
+            }
+        }
+        kick()
+    }
+
+    fun detach(t: ClaudeTabs) {
+        if (tabs !== t) return
+        tabs = null
+        handler.removeCallbacks(loop)
+        looping = false
+    }
+
+    // ---------- вызовы страницы (мост) ----------
+
+    /**
+     * Принять задачу: [ST_SENT] — ушла сразу (или уже уходит), [ST_QUEUED] — ждёт своей очереди, пустая строка — не принята.
+     * Та же задача, отправленная ещё раз, вторым экземпляром не встаёт: прежняя запись заменяется (место — в конце очереди).
+     */
+    fun submit(t: ClaudeTabs, tabId: String?, reqId: String?, text: String?, imagesJson: String?, plain: Boolean): String {
+        val rid = reqId ?: return ""
+        val tid = (tabId ?: ClaudeTab.MAIN_ID).ifEmpty { ClaudeTab.MAIN_ID }
+        if (!t.canAccept(tid, rid, text)) return ""
+        val body = (text ?: "").trim()
+        val hasImages = !imagesJson.isNullOrBlank() && imagesJson.trim() != "[]"
+        synchronized(lock) {
+            val old = items.firstOrNull { it.reqId == rid }
+            if (old != null) {
+                if (old.entry.sending) return ST_SENT // эта задача уже уходит
+                items.remove(old)
+                deleteImages(rid)
+            }
+            if (items.size >= MAX_ITEMS) return ""
+            if (hasImages && !writeImages(rid, imagesJson!!)) return ""
+            items.add(Item(rid, tid, plain, body, hasImages, System.currentTimeMillis()))
+            persist()
+        }
+        tick() // свободный агент и свободная очередь — задача уйдёт прямо сейчас
+        kick()
+        return synchronized(lock) {
+            val cur = items.firstOrNull { x -> x.reqId == rid }
+            if (cur != null && !cur.entry.sending) ST_QUEUED else ST_SENT
+        }
+    }
+
+    /** Убрать ждущую задачу из очереди (долгое нажатие на сундучок и др.). true — убрана; ушедшую уже не вернуть. */
+    fun cancel(reqId: String?): Boolean {
+        val rid = reqId ?: return false
+        synchronized(lock) {
+            val cur = items.firstOrNull { x -> x.reqId == rid } ?: return false
+            if (cur.entry.sending) return false
+            items.remove(cur)
+            deleteImages(rid)
+            persist()
+        }
+        kick()
+        return true
+    }
+
+    /** Ждущие задачи по порядку: JSON-массив [{id, tab, mode, sending}]. Страница сверяет с ним свои записи. */
+    fun stateJson(): String {
+        val arr = JSONArray()
+        synchronized(lock) {
+            for (i in items) arr.put(JSONObject().put("id", i.reqId).put("tab", i.tabId).put("mode", if (i.plain) MODE_PLAIN else MODE_FIX).put("sending", i.entry.sending))
+        }
+        return arr.toString()
+    }
+
+    /**
+     * «Не ждать»: снять ожидание запусков, которые держат очередь [mode] (например, агент ответил вопросом и fix.zip не пришлёт).
+     * Для fix.zip — все ждущие запуски fix.zip; для обычных — запуски агентов, у которых есть ждущая обычная задача.
+     * Запуск, который уже скачивает fix.zip или коммитит, не снимается. Возвращает, сколько запусков снято.
+     */
+    fun release(mode: String?): Int {
+        val n = if (mode == MODE_PLAIN) {
+            val waiting = synchronized(lock) { items.filter { it.plain && !it.entry.sending }.map { it.tabId }.toSet() }
+            AgentRuns.releaseWaiting { it.tabId in waiting }
+        } else {
+            AgentRuns.releaseWaiting { !it.plain }
+        }
+        if (n > 0) { tick(); kick() }
+        return n
+    }
+
+    // ---------- ход очереди ----------
+
+    private val loop = object : Runnable {
+        override fun run() {
+            tick()
+            val more = synchronized(lock) { items.isNotEmpty() }
+            if (more && tabs != null) handler.postDelayed(this, TICK_MS) else looping = false
+        }
+    }
+
+    /** Запустить опрос, если в очереди что-то есть. Звать из любого потока. */
+    private fun kick() {
+        if (tabs == null) return
+        val need = synchronized(lock) { items.isNotEmpty() }
+        if (!need || looping) return
+        looping = true
+        handler.postDelayed(loop, TICK_MS)
+    }
+
+    private fun tick() {
+        val t = tabs ?: return
+        val now = System.currentTimeMillis()
+        val ready: List<Item> = synchronized(lock) {
+            if (items.isEmpty()) return
+            val byReq = items.associateBy { it.entry }
+            val picked = ClaudeQueueLogic.pickReady(items.map { it.entry }, { AgentRuns.tabBusy(it, now) }, { AgentRuns.fixBusy(now) })
+            picked.forEach { it.sending = true }
+            picked.mapNotNull { byReq[it] }
+        }
+        for (i in ready) dispatch(t, i)
+    }
+
+    /** Отправка в отдельном потоке (чтение картинок, скачивание архива); запись остаётся в очереди «уходящей», пока агент не получит запуск. */
+    private fun dispatch(t: ClaudeTabs, i: Item) {
+        Thread {
+            var ok = false
+            try {
+                val images = if (i.hasImages) readImages(i.reqId) else null
+                ok = t.sendTask(i.tabId, i.reqId, i.text, images, i.plain)
+            } catch (e: Exception) {
+                ok = false
+            }
+            if (!ok) ClaudeTaskResults.add(i.reqId, false, "не удалось отправить задачу из очереди")
+            synchronized(lock) {
+                items.remove(i)
+                persist()
+            }
+            deleteImages(i.reqId)
+        }.start()
+    }
+
+    // ---------- хранение ----------
+
+    private fun dir(): File? = ctx?.let { File(it.filesDir, DIR).also { d -> d.mkdirs() } }
+    private fun imgFile(reqId: String): File? = dir()?.let { File(it, "$reqId.json") }
+
+    private fun writeImages(reqId: String, json: String): Boolean = try {
+        val f = imgFile(reqId)
+        if (f == null) false else { f.writeText(json, Charsets.UTF_8); true }
+    } catch (e: Exception) { false }
+
+    private fun readImages(reqId: String): String? = try {
+        imgFile(reqId)?.takeIf { it.exists() }?.readText(Charsets.UTF_8)
+    } catch (e: Exception) { null }
+
+    private fun deleteImages(reqId: String) {
+        try { imgFile(reqId)?.delete() } catch (e: Exception) { }
+    }
+
+    /** Под замком. */
+    private fun persist() {
+        val c = ctx ?: return
+        val arr = JSONArray()
+        for (i in items) arr.put(JSONObject().put("id", i.reqId).put("tab", i.tabId).put("plain", i.plain).put("text", i.text).put("img", i.hasImages).put("at", i.at))
+        try { c.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString(KEY_ITEMS, arr.toString()).apply() } catch (e: Exception) { }
+    }
+
+    /** Под замком. Запись, которая уходила в момент закрытия приложения, встаёт в очередь снова. */
+    private fun load() {
+        val c = ctx ?: return
+        try {
+            val raw = c.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(KEY_ITEMS, "") ?: ""
+            if (raw.isEmpty()) return
+            val arr = JSONArray(raw)
+            for (n in 0 until arr.length()) {
+                val o = arr.optJSONObject(n) ?: continue
+                val id = o.optString("id", "")
+                val text = o.optString("text", "")
+                if (id.isEmpty() || text.isEmpty() || items.any { it.reqId == id }) continue
+                items.add(Item(id, o.optString("tab", ClaudeTab.MAIN_ID).ifEmpty { ClaudeTab.MAIN_ID }, o.optBoolean("plain", false), text, o.optBoolean("img", false), o.optLong("at", 0L)))
+            }
+        } catch (e: Exception) { }
+    }
+}

@@ -1,0 +1,157 @@
+package com.app.lifetracker
+// Версия: 1.0 (28.11) — тесты очереди задач: правила отправки (ClaudeQueueLogic.pickReady) и занятость агента / очереди fix.zip (AgentRuns.tabBusy / fixBusy / releaseWaiting).
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+
+class ClaudeQueueTest {
+
+    @Before fun reset() {
+        AgentRuns.clear()
+        AgentRuns.onMark = null
+    }
+
+    private fun e(id: String, tab: String, plain: Boolean) = ClaudeQueueLogic.Entry(id, tab, plain)
+    private fun ids(l: List<ClaudeQueueLogic.Entry>) = l.map { it.reqId }
+
+    // ---------- правила очереди ----------
+
+    @Test fun plainTasksOfDifferentAgentsDoNotWait() {
+        val q = listOf(e("a", "main", true), e("b", "x1", true))
+        assertEquals(listOf("a", "b"), ids(ClaudeQueueLogic.pickReady(q, { false }, { false })))
+    }
+
+    @Test fun plainTaskWaitsForItsBusyAgent() {
+        val q = listOf(e("a", "main", true), e("b", "x1", true))
+        assertEquals(listOf("b"), ids(ClaudeQueueLogic.pickReady(q, { it == "main" }, { false })))
+    }
+
+    @Test fun secondPlainTaskOfSameAgentWaitsForFirst() {
+        val q = listOf(e("a", "main", true), e("b", "main", true))
+        assertEquals(listOf("a"), ids(ClaudeQueueLogic.pickReady(q, { false }, { false })))
+    }
+
+    @Test fun onlyOneFixAtATimeAcrossAgents() {
+        val q = listOf(e("a", "main", false), e("b", "x1", false))
+        assertEquals(listOf("a"), ids(ClaudeQueueLogic.pickReady(q, { false }, { false })))
+    }
+
+    @Test fun fixWaitsWhileFixBusy() {
+        val q = listOf(e("a", "main", false), e("b", "x1", false))
+        assertTrue(ClaudeQueueLogic.pickReady(q, { false }, { true }).isEmpty())
+    }
+
+    @Test fun fixQueueKeepsOrderWhenHeadWaitsForItsAgent() {
+        val q = listOf(e("a", "main", false), e("b", "x1", false))
+        // агент первой занят обычной задачей: вторая fix.zip не обгоняет её
+        assertTrue(ClaudeQueueLogic.pickReady(q, { it == "main" }, { false }).isEmpty())
+    }
+
+    @Test fun plainQueueIsIndependentOfFixQueue() {
+        val q = listOf(e("f", "main", false), e("p", "x1", true))
+        assertEquals(listOf("p"), ids(ClaudeQueueLogic.pickReady(q, { false }, { true })))
+    }
+
+    @Test fun laterTaskOfAgentWaitsForEarlierFixOfSameAgent() {
+        val q = listOf(e("f", "main", false), e("p", "main", true))
+        // fix.zip ждёт очереди — обычная того же агента не обгоняет её
+        assertTrue(ClaudeQueueLogic.pickReady(q, { false }, { true }).isEmpty())
+    }
+
+    @Test fun sendingEntryHoldsAgentAndFixQueue() {
+        val a = e("a", "main", false).also { it.sending = true }
+        val q = listOf(a, e("b", "x1", false), e("c", "main", true), e("d", "x2", true))
+        assertEquals(listOf("d"), ids(ClaudeQueueLogic.pickReady(q, { false }, { false })))
+    }
+
+    // ---------- занятость по запускам агента ----------
+
+    @Test fun agentBusyUntilItsRunIsDone() {
+        val r = AgentRuns.start("main", "r1", 0L)
+        assertTrue(AgentRuns.tabBusy("main", 1L))
+        assertFalse(AgentRuns.tabBusy("x1", 1L))
+        AgentRuns.done(r, "1 файл", 5L)
+        assertFalse(AgentRuns.tabBusy("main", 6L))
+    }
+
+    @Test fun fixBusyFromSendToCommitAndSettlesAfterIt() {
+        val r = AgentRuns.start("main", "r1", 0L)
+        assertTrue(AgentRuns.fixBusy(1L)) // репозиторий скачивается
+        AgentRuns.taskResult("r1", true, "", 2L)
+        assertTrue(AgentRuns.fixBusy(3L)) // агент думает
+        AgentRuns.beginFix("main", 4L)
+        AgentRuns.setStep(r, AgentRuns.STEP_COMMIT, 0f, 5L)
+        assertTrue(AgentRuns.fixBusy(6L)) // коммит
+        AgentRuns.done(r, "3 файла", 10L)
+        assertTrue(AgentRuns.fixBusy(10L + AgentRuns.FIX_SETTLE_MS - 1)) // архив ветки ещё не обновился
+        assertFalse(AgentRuns.fixBusy(10L + AgentRuns.FIX_SETTLE_MS))
+    }
+
+    @Test fun plainRunDoesNotHoldFixQueue() {
+        AgentRuns.start("main", "p1", 0L, plain = true)
+        assertTrue(AgentRuns.tabBusy("main", 1L))
+        assertFalse(AgentRuns.fixBusy(1L))
+    }
+
+    @Test fun noTokensHoldsFixQueueUntilDismissed() {
+        val r = AgentRuns.start("main", "r1", 0L)
+        AgentRuns.taskResult("r1", true, "", 1L)
+        AgentRuns.pageState("main", "tokens", false, 2L)
+        assertEquals(AgentRuns.ST_NO_TOKENS, r.state)
+        assertTrue(AgentRuns.fixBusy(3L))
+        assertTrue(AgentRuns.tabBusy("main", 3L))
+        AgentRuns.dismiss(r.id) // крестик на остановленной плашке
+        assertFalse(AgentRuns.fixBusy(4L))
+        assertFalse(AgentRuns.tabBusy("main", 4L))
+    }
+
+    @Test fun toolsLimitHoldsUntilNextPressed() {
+        val r = AgentRuns.start("main", "r1", 0L)
+        AgentRuns.taskResult("r1", true, "", 1L)
+        AgentRuns.pageState("main", "tools", false, 2L)
+        assertEquals(AgentRuns.ST_NEXT, r.state)
+        assertTrue(AgentRuns.fixBusy(3L))
+        AgentRuns.resumeTab("main", 4L)
+        assertEquals(AgentRuns.ST_RUN, r.state)
+        assertTrue(AgentRuns.fixBusy(5L))
+    }
+
+    @Test fun errorAndNothingReleaseQueue() {
+        val a = AgentRuns.start("main", "a", 0L)
+        AgentRuns.fail(a, "нет сети", 1L)
+        assertFalse(AgentRuns.fixBusy(2L))
+        val b = AgentRuns.start("x1", "b", 3L)
+        AgentRuns.nothing(b, 4L)
+        assertFalse(AgentRuns.fixBusy(5L)) // «нечего коммитить» — ждать архива не нужно
+    }
+
+    @Test fun staleRunStopsHolding() {
+        AgentRuns.start("main", "r1", 0L)
+        assertTrue(AgentRuns.fixBusy(AgentRuns.STALE_MS - 1))
+        assertFalse(AgentRuns.fixBusy(AgentRuns.STALE_MS + 1)) // ответ не пришёл: запуск стал ошибкой
+    }
+
+    @Test fun releaseWaitingFreesThinkingRunButNotACommit() {
+        val a = AgentRuns.start("main", "a", 0L)
+        AgentRuns.taskResult("a", true, "", 1L)
+        assertEquals(1, AgentRuns.releaseWaiting(2L) { !it.plain })
+        assertFalse(AgentRuns.fixBusy(3L))
+        assertFalse(AgentRuns.tabBusy("main", 3L))
+        // запуск, который коммитит, снять нельзя
+        val b = AgentRuns.start("x1", "b", 4L)
+        AgentRuns.setStep(b, AgentRuns.STEP_COMMIT, 0f, 5L)
+        assertEquals(0, AgentRuns.releaseWaiting(6L) { !it.plain })
+        assertTrue(AgentRuns.fixBusy(7L))
+        assertEquals(AgentRuns.ST_RUN, a.state)
+    }
+
+    @Test fun runHoldingTheQueueIsNotEvictedFromList() {
+        val first = AgentRuns.start("main", "first", 0L)
+        for (n in 1..30) AgentRuns.done(AgentRuns.start("x1", "r$n", n.toLong()), "", n.toLong())
+        assertEquals(AgentRuns.ST_RUN, first.state)
+        assertTrue(AgentRuns.tabBusy("main", 100L))
+    }
+}

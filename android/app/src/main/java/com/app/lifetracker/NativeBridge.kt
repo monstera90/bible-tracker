@@ -1,6 +1,6 @@
 package com.app.lifetracker
+// Версия: 30.14 (28.11) — очередь задач вкладки «Задачи в работе»: `claudeQueueTask` / `claudeQueueState` / `claudeQueueCancel` / `claudeQueueRelease` (ClaudeQueue). Версию моста не меняет — страница проверяет наличие метода. Откат: NativeBridge.kt 30.13.
 // Версия: 30.13 (28.11) — `agentHistoryTake()` / `agentHistoryAck(ns)` (мост 45): записи об агентах Claude («Агент 2 начал работать над задачей в 09:24 и закончил в 09:30») для журнала событий; очередь — AgentHistory. Откат: NativeBridge.kt 30.12.
-// Версия: 30.13 (28.11) — `claudeTaskCommits()`: успешные коммиты fix.zip [{id, tab, t}] для белой окантовки сундучка (AutoCommit.takeTaskCommits). Версию моста не меняет. Откат: NativeBridge.kt 30.12.
 // Версия: 30.12 (28.11) — `claudeSendTaskPlain(tabId, reqId, text, imagesJson)`: «Обычная задача» из сундучка — текст и картинки уходят в новый диалог как есть, без архива репозитория и без автокоммита fix.zip в этом чате. Версию моста не меняет — страница проверяет наличие метода. Откат: NativeBridge.kt 30.11.
 // Версия: 30.11 (25.11) — `claudeSendTaskImages(tabId, reqId, text, imagesJson)`: то же, что `claudeSendTask`, но с картинками задачи (JSON [{name, mime, b64}]) — они прикрепляются в чате рядом с архивом. Версию моста не меняет — страница проверяет наличие метода. Откат: NativeBridge.kt 30.10.
 // Версия: 30.10 (24.11) — `autoCommitGet` / `autoCommitSave` / `autoCommitSetToken`: настройки автокоммита fix.zip (AutoCommit); токен в страницу не отдаётся. Версию моста не меняет. Откат: NativeBridge.kt 30.9.
@@ -1003,11 +1003,36 @@ class NativeBridge(private val activity: MainActivity) {
         return try { ClaudeTaskResults.take() } catch (e: Exception) { "[]" }
     }
 
-    /** Успешные коммиты fix.zip, которых страница ещё не видела: JSON-массив [{id, tab, t}], очередь очищается. */
+    /**
+     * Сундучок у задачи через очередь: свободному агенту (и, для fix.zip, свободной очереди) задача уходит сразу, иначе встаёт в очередь и уходит сама.
+     * [plain] — «Обычная задача», иначе fix.zip. [imagesJson] — [{name, mime, b64}] или пусто. Возвращает "sent" (ушла сразу), "queued" (ждёт) или "" (не принята).
+     * Итог отправки, как и раньше, приходит через [claudeTaskResults].
+     */
     @JavascriptInterface
-    fun claudeTaskCommits(): String {
+    fun claudeQueueTask(tabId: String?, reqId: String?, text: String?, imagesJson: String?, plain: Boolean): String {
+        if (!activity.pageTrusted) return ""
+        return try { ClaudeQueue.submit(activity.claudeTab, tabId, reqId, text, imagesJson, plain) } catch (e: Exception) { "" }
+    }
+
+    /** Ждущие задачи по порядку: JSON-массив [{id, tab, mode ("fix" | "plain"), sending}]. */
+    @JavascriptInterface
+    fun claudeQueueState(): String {
         if (!activity.pageTrusted) return "[]"
-        return try { AutoCommit.takeTaskCommits(activity.applicationContext) } catch (e: Exception) { "[]" }
+        return try { ClaudeQueue.stateJson() } catch (e: Exception) { "[]" }
+    }
+
+    /** Убрать ждущую задачу [reqId] из очереди. true — убрана (ушедшую уже не вернуть). */
+    @JavascriptInterface
+    fun claudeQueueCancel(reqId: String?): Boolean {
+        if (!activity.pageTrusted) return false
+        return try { ClaudeQueue.cancel(reqId) } catch (e: Exception) { false }
+    }
+
+    /** «Не ждать»: снять ожидание запусков, которые держат очередь [mode] ("fix" или "plain"). Возвращает, сколько запусков снято. */
+    @JavascriptInterface
+    fun claudeQueueRelease(mode: String?): Int {
+        if (!activity.pageTrusted) return 0
+        return try { ClaudeQueue.release(mode) } catch (e: Exception) { 0 }
     }
 
     /** Проверка: отправить текст в чат прямо сейчас. */

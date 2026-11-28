@@ -1,4 +1,5 @@
 package com.app.lifetracker
+// Версия: 2.2 (28.11) — очередь задач: [canAccept] (задача годится к отправке — проверка до постановки в очередь), очередь ClaudeQueue подключается в init и отключается в destroy. Откат: ClaudeTabs.kt 2.1.
 // Версия: 2.1 (28.11) — обычная задача тоже получает плашку агента в острове (один шаг «Claude думает», затем галочка). Откат: ClaudeTabs.kt 2.0.
 // Версия: 2.0 (28.11)
 // Версия: 1.5 (28.11) — [sendTask] с plain = true («Обычная задача»): архив репозитория не скачивается, плашка агента не заводится, в чат уходят только текст и картинки. Откат: ClaudeTabs.kt 1.4.
@@ -44,6 +45,7 @@ class ClaudeTabs(private val activity: MainActivity, private val host: FrameLayo
     init {
         tabs[ClaudeTab.MAIN_ID] = ClaudeTab(activity, host, ClaudeTab.MAIN_ID)
         inst = this
+        ClaudeQueue.attach(this, activity.applicationContext)
     }
 
     /** Отправить «Далее» в текущий чат вкладки [id]; плашка агента снова «идёт», когда отправка удалась. */
@@ -88,6 +90,15 @@ class ClaudeTabs(private val activity: MainActivity, private val host: FrameLayo
             if (want !in ids) saveIds(ids + want)
         }
         return true
+    }
+
+    /** Годится ли задача к отправке (то же, что проверяет [sendTask]): id задачи, текст, вкладка Claude. Для очереди — отказать сразу, а не при отправке. */
+    fun canAccept(id: String?, reqId: String?, text: String?): Boolean {
+        val rid = reqId ?: return false
+        if (!REQ_RE.matches(rid)) return false
+        if ((text ?: "").trim().isEmpty()) return false
+        val want = (id ?: ClaudeTab.MAIN_ID).ifEmpty { ClaudeTab.MAIN_ID }
+        return synchronized(this) { want == ClaudeTab.MAIN_ID || (supported() && want in savedIds()) }
     }
 
     /**
@@ -174,5 +185,8 @@ class ClaudeTabs(private val activity: MainActivity, private val host: FrameLayo
     @Synchronized fun sendNow() { cur().sendNow() }
     @Synchronized fun stateJson(): String = cur().stateJson()
     @Synchronized fun pause() { tabs.values.forEach { it.pause() } }
-    @Synchronized fun destroy() { tabs.values.forEach { it.destroy() } }
+    @Synchronized fun destroy() {
+        ClaudeQueue.detach(this)
+        tabs.values.forEach { it.destroy() }
+    }
 }

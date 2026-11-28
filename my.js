@@ -1,10 +1,7 @@
 /* ===========================================================================
    my.js
    Основная логика приложения «График чтения Библии»
-   Версия: 156.0 (28.11) — структурная правка: часы у задачи — больше не напоминание, а отправка задачи свободному агенту Claude в заданное время (`sendDueTaskToFreeClaude`, `claudeLastMode`; dep `sendDueTask` модуля уведомлений 5.0). Срок по-прежнему в `c.remindAt` и выбирается той же плашкой; в назначенный момент задача уходит вкладке Claude, которой не давали задач последние 5 ч 1 мин (`ClaudeTabMod.pickFreeTab(skip)`, claudetab.js 2.3), режим — тот, каким отправляли в прошлый раз (`claudeTaskLastMode_v1`, по умолчанию fix.zip). Нет свободного агента — ждёт первого освободившегося; срок старше суток не отправляется. После отправки срок снимается. Подсказка и справка у часов переписаны. Откат: my.js 155.0.
-   Версия: 155.0 (28.11) — сундучок с цифрой агента: когда fix.zip этой задачи успешно скачан и закоммичен (оболочка → `ClaudeTabMod.onTaskCommit`, `onClaudeTaskCommit`), в круге появляется тонкая белая окантовка (`.committed`, modals.css 23.10); размер кнопки не меняется. Отметка хранится в записи `claudeTaskTabs_v1` (`done`), снимается новой отправкой и сбросом сундучка. «Нечего коммитить» и ошибка окантовку не дают. Откат: my.js 154.9.
-   Версия: 154.9 (28.11) — сундучок: долгое нажатие на НЕАКТИВНЫЙ чемоданчик (состояние «off») отправляет задачу любому свободному агенту — вкладке Claude, которой не давали задач последние 5 ч 1 мин (`sendTaskToFreeClaude`, `ClaudeTabMod.pickFreeTab`/`nextFreeAt`; claudetab.js 2.1): показывается плашка режима («fix.zip» / «Обычная задача»), вкладка выбирается сама; свободных нет — сообщение, когда освободится ближайший. Долгое нажатие на активный чемоданчик по-прежнему сбрасывает отметку. Откат: my.js 154.8.
-   Версия: 154.8 (28.11) — кнопка-колесо в нижнем ряду вкладки «В работе» (`#taskWorkSettingsBtn`, слот 2 — место снятой «+», слева от полноэкранного режима): видимость в `syncTaskFabRowForTab`, обработчик в `initTaskGlobalToolbar`, экран «Дополнительные настройки вкладки «В работе»» — `renderWorkTabSettingsScreen` (пока пустой, `#taskWorkSettingsBody`). Откат: my.js 154.7.
+   Версия: 154.8 (28.11) — очередь задач на вкладке «Задачи в работе» (ТЗ 28.11): задача, которую нельзя отправить сразу (агент занят; для fix.zip — идёт другая fix.zip), встаёт в очередь оболочки (`ClaudeTabMod.queueTask`) и отображается под разделителем «Очередь» (обычные) или «Очередь fix.zip» цвета темы; разделитель исчезает, когда в его очереди нет задач (`renderTaskTabList`, `splitWorkTasksByQueue`, `claudeQueueSync`); сундучок ждущей задачи — кольцо с номером агента; долгое нажатие на сундучок снимает задачу с очереди; долгое нажатие на разделитель — «не ждать» (`claudeQueueRelease`). Откат: 154.7.
    Версия: 154.7 (28.11) — нажатие на раскрытую карточку агента Claude в острове открывает вкладку Claude (`set2s_10` добавлена в `ISLAND_OPEN_TABS`) и именно ту вкладку ряда, где работает агент (`__ltOpenTab` понимает `set2s_10_<id>`, `ClaudeTabMod.focusTab`). Откат: my.js 154.6.
    Версия: 154.6 (28.11) — сундучок: после выбора вкладки Claude появляется вторая плашка с режимом — «fix.zip» (как раньше: архив репозитория + задача, потом скачивание fix.zip и коммит) и «Обычная задача» (текст и картинки уходят как есть, без архива и без автокоммита; `openClaudeTaskModePicker`, `sendTaskToClaude(id, tabId, mode)`, `ClaudeTabMod.sendTask(..., plain)`). Откат: 154.5.
    Версия: 154.5 (27.11) — вкладка «Задачи в работе» (сундучок): убрана кнопка «+» (`syncTaskFabRowForTab`, `renderTaskTabList`); задачи появляются там только после отправки агенту. Откат: 154.4.
@@ -1976,9 +1973,6 @@
     // звенья стоят левее неё, right:280 в modals.css).
     var fullscreenWrap = document.getElementById("taskFullscreenWrap");
     if(fullscreenWrap) fullscreenWrap.classList.toggle("visible", showTaskFab);
-    // Колесо «Дополнительные настройки вкладки «В работе»» (слот 2, место снятой «+») — только на самой вкладке worktasks.
-    var workSettingsWrap = document.getElementById("taskWorkSettingsWrap");
-    if(workSettingsWrap) workSettingsWrap.classList.toggle("visible", tab === "worktasks");
     // "глаз" (скрыть задачи, привязанные к проектам, см. initTaskGlobalToolbar/taskHideLinkedBtn
     // выше) — в отличие от соседних кнопок ряда видна только на самой вкладке "Next", не на любой
     // вкладке задач.
@@ -7595,8 +7589,6 @@
     bindClose: bindClose,
     closeModal: closeModal,
     getRemindableTasks: getRemindableTasks,
-    // срок задачи = время отправки свободному агенту Claude (не напоминание)
-    sendDueTask: sendDueTaskToFreeClaude,
     openTaskFromReminder: openReminderTask,
     openCardFromReminder: openCardFromReminder,
     // «Завтра» и пузыри отсрочки: новый срок напоминания (общая задача — тем же путём, setTaskReminder сам знает про права)
@@ -7689,7 +7681,7 @@
     var box = document.getElementById("settingsModalBox");
     if(!box) return;
     var TASK_TARGETS_SEL = ".task-add-fab, .task-fontsize-wrap, .task-iconsize-wrap, .task-format-wrap, " +
-      ".task-fullscreen-wrap, .task-worktabset-wrap, .task-hide-linked-wrap, .task-joint-menu-wrap, .task-red-sort-wrap, " +
+      ".task-fullscreen-wrap, .task-hide-linked-wrap, .task-joint-menu-wrap, .task-red-sort-wrap, " +
       ".task-info-wrap, .task-attach-wrap, .task-tag-wrap, .task-project-fab-link, .task-project-fab-home";
     var EDGE = 8;           // отступ кнопок от края окна (как у самого ряда, --fab-gap в modals.css)
     var STRIP_PAD = 16;     // отступ полосы жеста над кнопками: bottom:8 + запас 8; высота полосы = STRIP_PAD + --fab-size
@@ -8174,16 +8166,6 @@
       infoBtn.addEventListener("click", function(){
         flushPendingTaskEdits();
         renderTaskInfoScreen();
-      });
-    }
-
-    // --- колесо «Дополнительные настройки вкладки «В работе»» (слот 2, только на worktasks, см. syncTaskFabRowForTab)
-    var workSettingsBtn = document.getElementById("taskWorkSettingsBtn");
-    stopMousedown(workSettingsBtn);
-    if(workSettingsBtn){
-      workSettingsBtn.addEventListener("click", function(){
-        flushPendingTaskEdits();
-        renderWorkTabSettingsScreen();
       });
     }
 
@@ -11383,7 +11365,7 @@
     taskOrient = { tab: tab, cols: cols, seq: 0, anchor: null, modes: {} };
   }
   function taskOrientRead(c){
-    var rows = c.querySelectorAll("#taskListWrap > .task-row");
+    var rows = c.querySelectorAll("#taskListWrap > .task-row, .task-queue-list > .task-row");
     if(!rows.length) return null;
     var max = c.scrollHeight - c.clientHeight;
     var st = c.scrollTop;
@@ -11405,7 +11387,7 @@
     var max = c.scrollHeight - c.clientHeight;
     if(a.pos === "top"){ c.scrollTop = 0; return; }
     if(a.pos === "bottom"){ c.scrollTop = max > 0 ? max : 0; return; }
-    var row = c.querySelector('#taskListWrap > .task-row[data-id="' + a.id + '"]');
+    var row = c.querySelector('#taskListWrap > .task-row[data-id="' + a.id + '"], .task-queue-list > .task-row[data-id="' + a.id + '"]');
     if(!row) return;
     var delta = row.getBoundingClientRect().top - c.getBoundingClientRect().top - a.off;
     if(Math.abs(delta) > 0.5) c.scrollTop = c.scrollTop + delta;
@@ -24080,16 +24062,25 @@
     }
     try{ localStorage.setItem(CLAUDE_TASK_MAP_KEY, JSON.stringify(m)); }catch(e){}
   }
-  function claudeTaskMapSet(id, tabId, prev){
+  // q — «fix» | «plain», если задача ждёт в очереди оболочки (ещё не отправлена); у отправленной поля нет
+  function claudeTaskMapSet(id, tabId, prev, q){
     var m = claudeTaskMapLoad();
-    m[id] = {tab: tabId, prev: prev === undefined ? false : prev, t: Date.now()}; // новая отправка — отметка «закоммичено» (done) сбрасывается
+    m[id] = {tab: tabId, prev: prev === undefined ? false : prev, t: Date.now()};
+    if(q === "fix" || q === "plain") m[id].q = q;
     claudeTaskMapSave(m);
   }
   function claudeTaskMapDel(id){
     var m = claudeTaskMapLoad();
     if(!m[id]) return;
+    // ждущая задача уходит из очереди оболочки вместе с записью (долгое нажатие на сундучок, сбой отправки, задача закрыта или удалена)
+    if(m[id].q){ try{ var qm = window.ClaudeTabMod; if(qm && typeof qm.queueCancel === "function") qm.queueCancel(id); }catch(e){} }
     delete m[id];
     claudeTaskMapSave(m);
+  }
+  // «fix» | «plain» — задача ждёт в очереди; пусто — не ждёт
+  function claudeTaskQueueKind(id){
+    var rec = claudeTaskMapLoad()[id];
+    return (rec && (rec.q === "fix" || rec.q === "plain")) ? rec.q : "";
   }
   // номер вкладки Claude, в которую отправлена задача (1, 2, 3 …), или 0, если задача не «в работе» / вкладки уже нет
   function claudeTaskNumber(task, id){
@@ -24099,59 +24090,12 @@
     var i = mod.tabIds().indexOf(rec.tab);
     return i >= 0 ? i + 1 : 0;
   }
-  // fix.zip этой задачи успешно закоммичен (только у кнопки с цифрой агента)
-  function claudeTaskCommitted(id){
-    var rec = claudeTaskMapLoad()[id];
-    return !!(rec && rec.done);
-  }
-  // оболочка сообщила об успешном коммите fix.zip: taskId — задача (пусто, если запуск не от задачи), tabId — вкладка Claude.
-  // Пустой taskId: берём самую свежую задачу, отправленную в эту вкладку за последние сутки и ещё не закоммиченную
-  function onClaudeTaskCommit(taskId, tabId){
-    var m = claudeTaskMapLoad(), id = null;
-    if(taskId && m[taskId]) id = taskId;
-    else if(!taskId && tabId){
-      var best = 0, now = Date.now();
-      Object.keys(m).forEach(function(k){
-        var r = m[k];
-        if(r && r.tab === tabId && !r.done && r.t > best && now - r.t < 24 * 3600 * 1000){ best = r.t; id = k; }
-      });
-    }
-    if(!id || m[id].done) return;
-    m[id].done = Date.now();
-    claudeTaskMapSave(m);
-    try{
-      var task = getTaskById(id);
-      if(task && getTaskWorkState(task) !== "off"){
-        var btns = document.querySelectorAll('.task-worktasks-btn.has-claude-num[data-id="' + id + '"]');
-        for(var i = 0; i < btns.length; i++) btns[i].classList.add("committed");
-      }
-    }catch(e){}
-  }
   // кнопка-сундучок строки задачи (одна на все места, где она рисуется); с цифрой — вместо пиктограммы
   function taskWorktasksBtnHtml(task, id){
     var n = claudeTaskNumber(task, id);
-    return '<button type="button" class="task-icon-btn task-worktasks-btn' + taskWorktasksBtnClass(task) + (n ? ' has-claude-num' : '') + (n && claudeTaskCommitted(id) ? ' committed' : '') + '" data-id="' + id + '" title="' +
-      (n ? 'В работе: отправлено в Claude ' + n : 'В работе') + '">' + (n ? '<span class="task-claude-num">' + n + '</span>' : TASK_MOVE_ICON_SVG("worktasks")) + '</button>';
-  }
-  // долгое нажатие на неактивный чемоданчик: задача уходит свободному агенту (вкладке Claude без задач последние 5 ч 1 мин).
-  // Режим («fix.zip» / «Обычная задача») спрашивается той же второй плашкой; вкладка выбирается после выбора режима. after() — перерисовка строки
-  function sendTaskToFreeClaude(id, after){
-    var mod = window.ClaudeTabMod;
-    if(!mod || typeof mod.pickFreeTab !== "function" || typeof mod.canSendTask !== "function" || !mod.canSendTask()){
-      showShortToast("Отправка задачи в Claude работает только в приложении (APK) с обновлённой оболочкой", 4000);
-      return;
-    }
-    function noFree(){
-      var at = typeof mod.nextFreeAt === "function" ? mod.nextFreeAt() : 0, d = at ? new Date(at) : null;
-      var hhmm = d ? ("0" + d.getHours()).slice(-2) + ":" + ("0" + d.getMinutes()).slice(-2) : "";
-      showShortToast("Свободных агентов нет: каждому давали задачу за последние 5 ч 1 мин" + (hhmm ? ". Ближайший освободится в " + hhmm : ""), 6000);
-    }
-    if(!mod.pickFreeTab()){ noFree(); return; }
-    openClaudeTaskModePicker(function(mode){
-      var tabId = mod.pickFreeTab(); // выбор мог занять время — берём свободного на момент отправки
-      if(!tabId){ noFree(); return; }
-      if(sendTaskToClaude(id, tabId, mode) && typeof after === "function") after();
-    });
+    var qk = n ? claudeTaskQueueKind(id) : "";
+    return '<button type="button" class="task-icon-btn task-worktasks-btn' + taskWorktasksBtnClass(task) + (n ? ' has-claude-num' : '') + (qk ? ' is-queued' : '') + '" data-id="' + id + '" title="' +
+      (qk ? 'В очереди: Claude ' + n + (qk === "fix" ? ' (fix.zip)' : '') : (n ? 'В работе: отправлено в Claude ' + n : 'В работе')) + '">' + (n ? '<span class="task-claude-num">' + n + '</span>' : TASK_MOVE_ICON_SVG("worktasks")) + '</button>';
   }
   function closeClaudeTaskPicker(){
     var ov = document.getElementById("claudePickOverlay");
@@ -24214,7 +24158,6 @@
       bt.addEventListener("click", function(e){
         e.stopPropagation();
         closeClaudeTaskPicker();
-        claudeLastModeSave(m[0]); // по часам задача уходит в этом же режиме
         onPick(m[0]);
       });
       list.appendChild(bt);
@@ -24282,14 +24225,24 @@
     var imgNames = claudeTaskImageNames(rawText);
     var textOnly = rawText.replace(/!\[\[([^\[\]\n]+)\]\]/g, "").trim();
     if(!textOnly && !imgNames.length){ showShortToast("У задачи нет текста — отправлять нечего", 2600); return false; }
-    if(plain && !(mod && typeof mod.canSendPlain === "function" && mod.canSendPlain())){
+    // очередь оболочки: свободному агенту (а у fix.zip — ещё и свободной очереди fix.zip) задача уходит сразу, иначе ждёт и уходит сама;
+    // на старой оболочке без очереди — как раньше, сразу
+    var useQueue = !!(mod && typeof mod.canQueue === "function" && mod.canQueue());
+    var qKind = plain ? "plain" : "fix";
+    if(plain && !useQueue && !(mod && typeof mod.canSendPlain === "function" && mod.canSendPlain())){
       showShortToast("«Обычная задача» работает только в обновлённом приложении (APK)", 4000);
       return false;
     }
-    // обычная задача уходит одним методом моста, он принимает и картинки; для fix.zip картинки — отдельный метод
-    var withImages = imgNames.length > 0 && !!mod && (plain || (typeof mod.canSendImages === "function" && mod.canSendImages()));
+    // обычная задача и очередь принимают картинки одним методом моста; для fix.zip на старой оболочке картинки — отдельный метод
+    var withImages = imgNames.length > 0 && !!mod && (useQueue || plain || (typeof mod.canSendImages === "function" && mod.canSendImages()));
+    // "sent" — ушла сразу, "queued" — ждёт, "" — не принята
+    var dispatch = function(text, images){
+      if(useQueue) return mod.queueTask(tabId, id, text, images, plain);
+      return (typeof mod.sendTask === "function" && mod.sendTask(tabId, id, text, images, plain)) ? "sent" : "";
+    };
+    var st = "";
     if(!withImages){
-      if(!mod || typeof mod.sendTask !== "function" || !textOnly || !mod.sendTask(tabId, id, rawText, undefined, plain)){
+      if(!mod || !textOnly || !(st = dispatch(rawText, undefined))){
         showShortToast("Не удалось начать отправку в Claude", 2800);
         return false;
       }
@@ -24297,14 +24250,20 @@
     }
     var old = claudeTaskMapLoad()[id];
     var prev = old && old.prev !== undefined ? old.prev : (task.c.inWork || false); // при повторной отправке помним состояние ДО первой
-    claudeTaskMapSet(id, tabId, prev);
+    claudeTaskMapSet(id, tabId, prev, st === "queued" ? qKind : "");
     task.c.inWork = "work";
     saveTaskData(id, task.c);
     var n = mod.tabIds().indexOf(tabId) + 1;
-    showShortToast("Отправляю в Claude" + (n ? " " + n : "") + "…", 2200);
+    if(st === "queued"){
+      showShortToast(claudeQueuedToast(qKind, n), 3600);
+      claudeQueueSyncStart();
+    }else{
+      showShortToast("Отправляю в Claude" + (n ? " " + n : "") + "…", 2200);
+    }
     if(withImages){
       // картинки читаются из images/ в фоне; сбой на любом шаге возвращает сундучок через onClaudeTaskResult
       collectTaskImagesForClaude(imgNames).then(function(res){
+        if(!claudeTaskMapLoad()[id]) return; // пока читались картинки, сундучок сбросили — задача не уходит
         var attached = {};
         res.images.forEach(function(im){ attached[im.name.toLowerCase()] = 1; });
         var text = rawText.replace(/!\[\[([^\[\]\n]+)\]\]/g, function(m, nm){
@@ -24313,12 +24272,110 @@
         }).trim();
         var bad = res.missing.concat(res.skipped);
         if(bad.length) showShortToast("Не приложены картинки: " + bad.join(", ") + (res.skipped.length ? " (лимит 10 шт., 16 МБ)" : " (нет на этом устройстве)"), 6000);
-        if(!mod.sendTask(tabId, id, text, res.images, plain)) onClaudeTaskResult(id, false, "не удалось начать отправку");
+        var st2 = dispatch(text, res.images);
+        if(!st2) onClaudeTaskResult(id, false, "не удалось начать отправку");
+        else if(st2 === "queued") claudeTaskMarkQueued(id, qKind);
       }).catch(function(e){
         onClaudeTaskResult(id, false, "не удалось собрать картинки: " + (e && e.message ? e.message : e));
       });
     }
     return true;
+  }
+  function claudeQueuedToast(kind, n){
+    return kind === "fix"
+      ? "В очереди fix.zip: уйдёт Claude" + (n ? " " + n : "") + ", когда закончится текущая задача fix.zip"
+      : "В очереди: Claude" + (n ? " " + n : "") + " занят, задача уйдёт, когда он закончит";
+  }
+  // задача, отправленная с картинками, оказалась в очереди (ответ пришёл после чтения картинок)
+  function claudeTaskMarkQueued(id, kind){
+    var m = claudeTaskMapLoad(), rec = m[id];
+    if(!rec) return;
+    rec.q = kind;
+    claudeTaskMapSave(m);
+    var mod = window.ClaudeTabMod;
+    var n = (mod && typeof mod.tabIds === "function") ? mod.tabIds().indexOf(rec.tab) + 1 : 0;
+    showShortToast(claudeQueuedToast(kind, n), 3600);
+    claudeQueueRerender();
+    claudeQueueSyncStart();
+  }
+  // ---- очередь: сверка с оболочкой ----
+  // Сама очередь живёт в оболочке (страница в фоне засыпает, а агенты работают дальше). Здесь — только отображение: пока у какой-то задачи
+  // есть метка очереди (q), страница раз в 2 с спрашивает оболочку, что ещё ждёт; ушедшая из очереди задача переходит к «выполняемым».
+  var claudeQueueTimer = null;
+  function claudeQueueHasWaiting(){
+    var m = claudeTaskMapLoad();
+    for(var k in m){ if(m[k] && m[k].q) return true; }
+    return false;
+  }
+  function claudeQueueSyncStart(){
+    if(claudeQueueTimer || !claudeQueueHasWaiting()) return;
+    claudeQueueTimer = setInterval(function(){ claudeQueueSync(false); }, 2000);
+  }
+  function claudeQueueSyncStop(){
+    if(claudeQueueTimer){ clearInterval(claudeQueueTimer); claudeQueueTimer = null; }
+  }
+  // перерисовать вкладку «Задачи в работе», если она открыта и в ней не идёт правка
+  function claudeQueueRerender(){
+    if(currentSettingsTab !== "worktasks") return;
+    if(!settingsModalOverlay || !settingsModalOverlay.classList.contains("open")) return;
+    var ae = document.activeElement;
+    if(ae && ae.classList && ae.classList.contains("task-editable")) return;
+    renderTaskTabList("worktasks");
+  }
+  // noRender — без перерисовки (зовётся из самой отрисовки списка)
+  function claudeQueueSync(noRender){
+    var mod = window.ClaudeTabMod;
+    if(!claudeQueueHasWaiting()){ claudeQueueSyncStop(); return; }
+    if(!mod || typeof mod.queueState !== "function") return;
+    try{ if(typeof mod.pollResults === "function") mod.pollResults(); }catch(e){} // сбой отправки из очереди возвращает сундучок (onClaudeTaskResult)
+    var arr = mod.queueState();
+    if(!arr) return;
+    var inQ = {};
+    arr.forEach(function(x){ if(x && typeof x.id === "string") inQ[x.id] = x; });
+    var m = claudeTaskMapLoad(), ids = Object.keys(m), changed = false, drop = [];
+    ids.forEach(function(id){
+      var rec = m[id];
+      if(!rec || !rec.q) return;
+      var task = getTaskById(id);
+      if(!task || task.c.checked === true || getTaskWorkState(task) === "off"){ drop.push(id); return; } // задачу закрыли, удалили или сбросили сундучок — из очереди её тоже убираем
+      if(!inQ[id]){ delete rec.q; changed = true; }                                                  // ушла агенту
+    });
+    if(changed) claudeTaskMapSave(m);
+    drop.forEach(function(id){ claudeTaskMapDel(id); });
+    if(!claudeQueueHasWaiting()) claudeQueueSyncStop();
+    if((changed || drop.length) && !noRender) claudeQueueRerender();
+  }
+  // «не ждать» (долгое нажатие на разделитель): очередь идёт дальше, не дожидаясь запуска, который её держит
+  function claudeQueueReleaseAsk(kind){
+    var mod = window.ClaudeTabMod;
+    if(!mod || typeof mod.queueRelease !== "function") return;
+    var text = kind === "fix"
+      ? "Не ждать текущую задачу fix.zip? Очередь пойдёт дальше, даже если агент ещё не закончил."
+      : "Не ждать агентов в очереди? Задачи уйдут, даже если агент ещё не закончил прежнюю.";
+    openAppConfirmBar(text, function(){
+      var n = mod.queueRelease(kind);
+      showShortToast(n > 0 ? "Ожидание снято, очередь идёт дальше" : "Снимать нечего: очередь ждёт коммита или уже идёт", 3200);
+      claudeQueueSync(false);
+    });
+  }
+  // разделитель очереди на вкладке «Задачи в работе»: kind — «plain» | «fix»
+  function buildWorkQueueSectionHtml(kind, list, withSpacer){
+    var label = kind === "fix" ? "Очередь fix.zip" : "Очередь";
+    return '<div class="task-queue-sep" data-queue="' + kind + '" title="' + label + ' (удерживайте — не ждать)"><span class="task-queue-sep-label">' + label + '</span><span class="task-queue-sep-line"></span></div>' +
+      '<div class="task-list task-grid-list task-queue-list" data-queue="' + kind + '">' + list.map(function(t){ return buildTaskRowHtml(t); }).join("") + (withSpacer ? TASK_LIST_BOTTOM_SPACER_HTML : "") + '</div>';
+  }
+  // задачи вкладки «Задачи в работе» по очередям: active — выполняются сейчас, plain / fix — ждут (по порядку постановки)
+  function splitWorkTasksByQueue(tasks){
+    var m = claudeTaskMapLoad(), out = {active: [], plain: [], fix: []};
+    tasks.forEach(function(t){
+      var rec = m[t.id];
+      var q = (rec && (rec.q === "plain" || rec.q === "fix") && getTaskWorkState(t) !== "off") ? rec.q : "";
+      (q ? out[q] : out.active).push(t);
+    });
+    var byTime = function(a, b){ return ((m[a.id] && m[a.id].t) || 0) - ((m[b.id] && m[b.id].t) || 0); };
+    out.plain.sort(byTime);
+    out.fix.sort(byTime);
+    return out;
   }
   // итог фоновой отправки (claudetab.js опрашивает оболочку): успех — короткое сообщение; сбой — возвращаем сундучок в прежнее состояние
   function onClaudeTaskResult(taskId, ok, msg){
@@ -24338,75 +24395,7 @@
       if(document.querySelector('.task-worktasks-btn[data-id="' + taskId + '"]') && currentSettingsTab) renderTaskTabList(currentSettingsTab, taskId);
     }catch(e){}
   }
-  try{ if(window.ClaudeTabMod){ window.ClaudeTabMod.onTaskResult = onClaudeTaskResult; window.ClaudeTabMod.onTaskCommit = onClaudeTaskCommit; } }catch(e){}
-  // ---- отправка задачи агенту по часам ----
-  // Часы у задачи — больше не напоминание, а «поставить задачу в работу в это время». Срок хранится в прежнем поле c.remindAt (плашка даты и
-  // времени, вид кнопки, вкладка с чемоданчиком, облако — как раньше); когда срок наступает, notifications.js (runSends) зовёт
-  // sendDueTaskToFreeClaude: задача уходит ЛЮБОМУ свободному агенту — вкладке Claude, которой не давали задач последние 5 ч 1 мин
-  // (ClaudeTabMod.pickFreeTab) — тем же путём, что долгое нажатие на чемоданчик (sendTaskToClaude). Режим («fix.zip» / «Обычная задача»)
-  // тот, каким задачу отправляли в прошлый раз (по умолчанию fix.zip). Нет свободного агента — ждём первого освободившегося.
-  // Работает, пока приложение запущено; наступивший при закрытом приложении срок отправляется при следующем запуске, но не позже суток.
-  var CLAUDE_LAST_MODE_KEY = "claudeTaskLastMode_v1";
-  var AUTO_SEND_LATE_MAX_MS = 24 * 3600 * 1000; // срок старше — не отправляем (старые напоминания, забытое приложение)
-  var AUTO_SEND_HOLD_MS = 2 * 60 * 1000;        // вкладка, которой только что отдали задачу по часам: пока оболочка не отметила её занятой, второй не даём
-  var autoSendHold = {};                         // id вкладки → когда отдали
-  var autoSendWaitToast = {};                    // «id:срок» → показали ли «свободных агентов нет»
-  function claudeLastMode(){
-    try{ return localStorage.getItem(CLAUDE_LAST_MODE_KEY) === "plain" ? "plain" : "fix"; }catch(e){ return "fix"; }
-  }
-  function claudeLastModeSave(mode){
-    try{ localStorage.setItem(CLAUDE_LAST_MODE_KEY, mode === "plain" ? "plain" : "fix"); }catch(e){}
-  }
-  function autoSendShortText(task){
-    var t = String(task && task.c && task.c.text || "").replace(/!\[\[[^\[\]\n]+\]\]/g, "").replace(/\s+/g, " ").trim();
-    return t.length > 60 ? t.slice(0, 60) + "…" : t;
-  }
-  // task — {id, c}; at — срок (мс). Возвращает {state: "sent" | "skip"} (итог окончательный) или {state: "wait", retryAt} (агентов нет — повторить позже)
-  function sendDueTaskToFreeClaude(task, at){
-    var id = task.id, mod = window.ClaudeTabMod, now = Date.now();
-    var cur = getTaskById(id);
-    if(!cur || cur.c.checked === true) return {state: "skip"};
-    var label = autoSendShortText(cur);
-    var q = label ? "«" + label + "»" : "";
-    // итог окончательный — снимаем срок, чтобы часы не показывали старое время; строка перерисовывается, если она на экране
-    function finish(state, msg, ms){
-      if(msg) showShortToast(msg, ms || 6000);
-      try{ clearTaskReminder(id); }catch(e){}
-      try{
-        if(document.querySelector('.task-reminder-btn[data-id="' + id + '"]') && TASK_TAB_IDS[currentSettingsTab]) renderTaskTabList(currentSettingsTab, id);
-      }catch(e){}
-      return {state: state};
-    }
-    if(isGroupTaskId(id) && isGroupTasksReadOnly()) return finish("skip", "Задача " + q + " не отправлена агенту: общие задачи сейчас только для чтения");
-    if(now - at > AUTO_SEND_LATE_MAX_MS) return finish("skip", "Задача " + q + " не отправлена агенту: время прошло больше суток назад");
-    if(getTaskWorkState(cur) !== "off") return finish("skip", "Задача " + q + " уже в работе — по часам повторно не отправляю");
-    if(!mod || typeof mod.pickFreeTab !== "function" || typeof mod.canSendTask !== "function" || !mod.canSendTask()){
-      return finish("skip", "Отправка задачи агенту работает только в приложении (APK) с обновлённой оболочкой");
-    }
-    var skip = Object.keys(autoSendHold).filter(function(tid){
-      if(now - autoSendHold[tid] >= AUTO_SEND_HOLD_MS){ delete autoSendHold[tid]; return false; }
-      return true;
-    });
-    var tabId = mod.pickFreeTab(skip);
-    if(!tabId){
-      var nf = typeof mod.nextFreeAt === "function" ? mod.nextFreeAt() : 0;
-      var wkey = id + ":" + at;
-      if(!autoSendWaitToast[wkey]){
-        autoSendWaitToast[wkey] = true;
-        var d = nf ? new Date(nf) : null;
-        var hhmm = d ? ("0" + d.getHours()).slice(-2) + ":" + ("0" + d.getMinutes()).slice(-2) : "";
-        showShortToast("Свободных агентов нет — задача " + q + " уйдёт, как только освободится первый" + (hhmm ? " (в " + hhmm + ")" : ""), 6000);
-      }
-      return {state: "wait", retryAt: nf ? nf + 1000 : now + 15000};
-    }
-    autoSendHold[tabId] = now;
-    if(!sendTaskToClaude(id, tabId, claudeLastMode())){ delete autoSendHold[tabId]; return finish("skip"); } // причину показал sendTaskToClaude
-    var n = mod.tabIds().indexOf(tabId) + 1;
-    try{
-      if(window.EventLog) window.EventLog.add("Задача «" + label + "» поставлена в работу агенту Claude" + (n ? " " + n : "") + " по часам", {at: now, key: "task-autosend:" + id + ":" + at});
-    }catch(e){}
-    return finish("sent");
-  }
+  try{ if(window.ClaudeTabMod) window.ClaudeTabMod.onTaskResult = onClaudeTaskResult; }catch(e){}
   // ---- напоминание для задачи ----
   // c.remindAt — время напоминания в мс (локальное время устройства); null/нет поля — напоминания
   // нет. Состояния кнопки: нет (часы) / стоит на другую дату (часы в закрашенном круге, как «в
@@ -24470,7 +24459,7 @@
     var at = getTaskReminderAt(task);
     var p = reminderBtnParts(at);
     return '<button type="button" class="task-icon-btn task-reminder-btn' + (at ? ' active' : '') + p.cls + '" data-id="' + task.id + '" title="' +
-      (at ? escapeHtml('Отправка агенту: ' + Notifications.formatReminder(at)) : 'Отправить агенту в заданное время') + '">' + p.inner + '</button>';
+      (at ? escapeHtml('Напоминание: ' + Notifications.formatReminder(at)) : 'Напоминание') + '">' + p.inner + '</button>';
   }
   // открывает диалог даты/времени; onDone — перерисовка строки/списка
   function openTaskReminderDialog(id, onDone){
@@ -25699,7 +25688,23 @@
     if(tagSelKey && !tagList.some(function(x){ return x.key === tagSelKey; })){ setTaskColorFilter(tabKey, ""); tagSelKey = ""; }
     if(tagSelKey) tasks = tasks.filter(function(t){ return taskColorKeyOf(t) === tagSelKey; });
     updateTaskTagBtn(tabKey, tagList, tagSelKey);
+    // «Задачи в работе»: выполняемые сейчас — сверху, ждущие — под разделителями «Очередь» (обычные) и «Очередь fix.zip»; нет ждущих — разделителя нет
+    var queueParts = null;
+    if(tabKey === "worktasks"){
+      claudeQueueSync(true); // ушедшие из очереди задачи переходят к выполняемым (перерисовка — эта же)
+      queueParts = splitWorkTasksByQueue(tasks);
+      if(queueParts.plain.length || queueParts.fix.length) tasks = queueParts.active.concat(queueParts.plain, queueParts.fix);
+      else queueParts = null;
+    }
     var rowsHtml = tasks.map(function(t){ return buildTaskRowHtml(t); }).join("");
+    var listHtml;
+    if(queueParts){
+      var secs = [["plain", queueParts.plain], ["fix", queueParts.fix]].filter(function(x){ return x[1].length > 0; });
+      listHtml = '<div class="task-list task-grid-list" id="taskListWrap">' + queueParts.active.map(function(t){ return buildTaskRowHtml(t); }).join("") + '</div>' +
+        secs.map(function(x, i){ return buildWorkQueueSectionHtml(x[0], x[1], i === secs.length - 1); }).join("");
+    }else{
+      listHtml = '<div class="task-list task-grid-list" id="taskListWrap">' + rowsHtml + TASK_LIST_BOTTOM_SPACER_HTML + '</div>';
+    }
     // Шаг 11 ТЗ синхронизации — подсказка "только чтение" в шапке вкладки для роли viewer (п. 3
     // задачи из шаг_11.txt: как подать viewer'у, что задачи нередактируемы). Рисуется только на
     // самой "Общие задачи", только для isGroupTasksReadOnly() — простая текстовая плашка над
@@ -25709,9 +25714,16 @@
       : '';
     container.innerHTML =
       jointReadOnlyHintHtml +
-      '<div class="task-list task-grid-list" id="taskListWrap">' + rowsHtml + TASK_LIST_BOTTOM_SPACER_HTML + '</div>' +
+      listHtml +
       (tasks.length === 0 ? '<div class="task-empty">Здесь пока нет задач.</div>' : '');
     tasks.forEach(function(t){ bindTaskRow(t.id, tabKey); });
+    if(queueParts){
+      Array.prototype.forEach.call(container.querySelectorAll(".task-queue-sep"), function(sep){
+        var kind = sep.getAttribute("data-queue") === "fix" ? "fix" : "plain";
+        bindTapOrHold(sep, function(){ showShortToast("Удерживайте разделитель, чтобы не ждать текущую задачу", 2600); }, function(){ claudeQueueReleaseAsk(kind); });
+      });
+    }
+    if(tabKey === "worktasks") claudeQueueSyncStart();
     if(anchorVisualOffset != null){
       container.scrollTop = 0; // база для измерения абсолютного положения строки в списке
       var anchorRowNew = container.querySelector('.task-row[data-id="' + anchorTaskId + '"]');
@@ -26204,12 +26216,12 @@
     );
     html += iconRow(
       CLOCK_ICON_SVG, false,
-      "Отправка задачи агенту в заданные дату и время (это не напоминание). Нажатие на часы сразу ставит время «сегодня + 30 минут» и открывает плашку с датой и временем: подтверждать ничего не нужно, а если нужно другое — просто поменяйте дату и/или время (сохраняются сразу; клик или свайп мимо плашки закрывает её). Повторное нажатие на уже стоящем времени открывает плашку для изменения. Долгое нажатие снимает время. В назначенный момент задача уходит любому свободному агенту — вкладке Claude, которой не давали задач последние 5 ч 1 мин — так же, как при долгом нажатии на чемоданчик, в том же режиме («fix.zip» или «Обычная задача»), в каком задачу отправляли в прошлый раз. Если свободных агентов нет, задача уйдёт, как только освободится первый. Отправка идёт, пока приложение запущено: если время наступило при закрытом приложении, задача уйдёт при следующем запуске (но не позже суток). После отправки время снимается, а задача переходит на «Задачи в работе». Состояния: " +
-      '<span class="task-icon-btn task-reminder-btn">' + CLOCK_ICON_SVG + '</span> время не стоит, ' +
+      "Напоминание на конкретные дату и время. Нажатие на часы сразу ставит напоминание на «сегодня + 30 минут» и открывает плашку с датой и временем: подтверждать ничего не нужно, а если нужно другое — просто поменяйте дату и/или время (сохраняются сразу; клик или свайп мимо плашки закрывает её). Повторное нажатие на уже стоящем напоминании открывает плашку для изменения. Долгое нажатие снимает напоминание. Состояния: " +
+      '<span class="task-icon-btn task-reminder-btn">' + CLOCK_ICON_SVG + '</span> напоминания нет, ' +
       '<span class="task-icon-btn task-reminder-btn active has-time"><span class="rb-time">8:00</span></span> стоит на сегодня — только время, ' +
       '<span class="task-icon-btn task-reminder-btn active has-time has-date"><span class="rb-date">30</span><span class="rb-time">8:00</span></span> стоит на другой день ближайшего месяца — число и время, ' +
       '<span class="task-icon-btn task-reminder-btn active"><span class="rb-circle">' + CLOCK_ICON_SVG + '</span></span> стоит позже (то же число следующего месяца и дальше) — просто залитые часы. ' +
-      "Все задачи с назначенной отправкой дополнительно показываются на вкладке с чемоданчиком."
+      "Все задачи с напоминанием дополнительно показываются на вкладке с чемоданчиком."
     );
     html += iconRow(SORT_FLAG_ICON_SVG, false, "Кнопка в нижнем ряду только на вкладке «Red»: включает сортировку списка — сначала красные отметки, потом жёлтые. Повторное нажатие возвращает обычный порядок по дате добавления.");
 
@@ -26232,38 +26244,6 @@
         // снимок текущего экрана инструкции (тот же приём, что и у openTaskNextPicker/ридера
         // книги).
         window.AppNav.push(function(){ renderTaskInfoScreen(); });
-        activeProjectPickerRerender = null;
-        renderTaskTabList(returnTab);
-        syncTaskFabRowForTab(returnTab);
-      });
-    }
-  }
-
-  // Экран «Дополнительные настройки вкладки «В работе»» — открывается колесом из нижнего ряда вкладки worktasks
-  // (taskWorkSettingsBtn в initTaskGlobalToolbar). Тем же приёмом, что renderTaskInfoScreen: подменяет #settingsTabContent
-  // целиком, внизу только свой «домик» (возвращает на вкладку, с которой открыли). Сами настройки добавляются в
-  // #taskWorkSettingsBody — пока он пустой (ТЗ 28.11: содержимое будет позже).
-  function renderWorkTabSettingsScreen(){
-    var container = document.getElementById("settingsTabContent");
-    if(!container) return;
-    syncTaskFabRowForTab(null); // прячет весь обычный ряд кнопок вкладки
-    var returnTab = currentSettingsTab;
-
-    container.innerHTML =
-      '<h3 class="common-tab-title">Дополнительные настройки вкладки «В работе»</h3>' +
-      '<div class="task-info-body" id="taskWorkSettingsBody"></div>' +
-      '<div class="mdeditor-fab-row">' +
-        '<button type="button" class="mdeditor-fab-btn" id="taskWorkSettingsHomeBtn" title="Назад к задачам">' + READER_HOME_ICON_SVG + '</button>' +
-      '</div>';
-
-    // пока открыт этот экран, фоновая синхронизация не должна подменять его списком задач (как у renderTaskInfoScreen)
-    activeProjectPickerRerender = renderWorkTabSettingsScreen;
-
-    var homeBtn = document.getElementById("taskWorkSettingsHomeBtn");
-    if(homeBtn){
-      homeBtn.addEventListener("click", function(){
-        // «Действие ВПЕРЁД»: свой шаг «назад» — снимок этого экрана (тот же приём, что у renderTaskInfoScreen)
-        window.AppNav.push(function(){ renderWorkTabSettingsScreen(); });
         activeProjectPickerRerender = null;
         renderTaskTabList(returnTab);
         syncTaskFabRowForTab(returnTab);
@@ -26374,12 +26354,6 @@
           });
         });
       }, function(){
-        var cur = getTaskById(id);
-        if(cur && getTaskWorkState(cur) === "off"){ // неактивный чемоданчик: удержание — отправить свободному агенту
-          flushPendingTaskEdits();
-          sendTaskToFreeClaude(id, function(){ taskKeepListStill(body, afterWorktasksChange); });
-          return;
-        }
         taskKeepListStill(body, function(){
           flushPendingTaskEdits();
           clearTaskWorkState(id);
@@ -27278,12 +27252,6 @@
             taskKeepListStill(body, function(){ if(sendTaskToClaude(id, tabId, mode)) renderRowView(id); });
           });
         }, function(){
-          var cur = getTaskById(id);
-          if(cur && getTaskWorkState(cur) === "off"){ // неактивный чемоданчик: удержание — отправить свободному агенту
-            flushPendingTaskEdits();
-            sendTaskToFreeClaude(id, function(){ taskKeepListStill(body, function(){ renderRowView(id); }); });
-            return;
-          }
           taskKeepListStill(body, function(){ flushPendingTaskEdits(); clearTaskWorkState(id); renderRowView(id); });
         });
       }
