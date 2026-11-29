@@ -1,4 +1,5 @@
 package com.app.lifetracker
+// Версия: 2.4 (29.11) — AgentRuns.restore: не закоммиченные запуски fix.zip поднимаются после перезапуска приложения и держат очередь fix.zip. Откат: ClaudeTabs.kt 2.3.
 // Версия: 2.3 (29.11) — работа в фоне: в init подключается AgentKeepAlive (служба переднего плана, процессор и будильник на время работы агентов), при первой отправке задачи один раз показывается системное окно «Не ограничивать работу в фоне». Откат: ClaudeTabs.kt 2.2.
 // Версия: 2.2 (28.11) — очередь задач: [canAccept] (задача годится к отправке — проверка до постановки в очередь), очередь ClaudeQueue подключается в init и отключается в destroy. Откат: ClaudeTabs.kt 2.1.
 // Версия: 2.1 (28.11) — обычная задача тоже получает плашку агента в острове (один шаг «Claude думает», затем галочка). Откат: ClaudeTabs.kt 2.0.
@@ -46,6 +47,11 @@ class ClaudeTabs(private val activity: MainActivity, private val host: FrameLayo
     init {
         tabs[ClaudeTab.MAIN_ID] = ClaudeTab(activity, host, ClaudeTab.MAIN_ID)
         inst = this
+        AgentRuns.restore(object : AgentRuns.PendingStore { // запуски fix.zip, не доведённые до коммита, переживают перезапуск приложения
+            private val sp = activity.applicationContext.getSharedPreferences("agent_pending_fix", Context.MODE_PRIVATE)
+            override fun load(): String = sp.getString("runs", "") ?: ""
+            override fun save(data: String) { sp.edit().putString("runs", data).apply() }
+        })
         ClaudeQueue.attach(this, activity.applicationContext)
         AgentKeepAlive.attach(activity.applicationContext)
     }

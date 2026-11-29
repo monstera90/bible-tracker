@@ -1,4 +1,5 @@
 package com.app.lifetracker
+// Версия: 2.7 (29.11) — fix.zip, который мог остаться не закоммиченным, держит очередь fix.zip: запуск, который агент уже получил (шаг «Claude думает» и дальше), но кончился ошибкой («ответ не пришёл», сбой скачивания или коммита), и запуск, потерянный при перезапуске приложения (хранится в SharedPreferences через [PendingStore], встаёт плашкой-ошибкой), не отпускают [fixBusy], пока человек не закроет плашку крестиком или не нажмёт «Не ждать» (не дольше [STOP_HOLD_MS]); пришедший позже fix.zip возрождает такой запуск ([beginFix]). Ошибка до получения задачи агентом (репозиторий) очередь не держит. Откат: AgentRuns.kt 2.6.
 // Версия: 2.6 (29.11) — работа в фоне (AgentKeepAlive): [keepState] говорит службе, нужна ли она (идёт запуск / ждём «Далее» / ждём снятия лимита), нужен ли процессор прямо сейчас и когда проснуться; [onChange] будит службу при любом изменении запусков. Откат: AgentRuns.kt 2.5.
 // Версия: 2.5 (28.11) — очередь задач (ClaudeQueue): `tabBusy` (агент занят), `fixBusy` (идёт задача fix.zip: от отправки до коммита), `releaseWaiting` (снять ожидание), крестик на остановленной плашке снимает её с очереди, запуск, который держит очередь, не вытесняется из списка. Откат: AgentRuns.kt 2.4.
 // Версия: 2.4 (28.11) — автопродление: у запуска, остановленного токенами («Задача не выполнена») или инструментами («Далее»), есть флажок [Run.autoRenew] (по умолчанию включён, снимается кнопкой-петлёй на карточке острова). Для токенов запоминается время и дата, когда лимит снимется ([Run.resumeAt] = время из плашки страницы + минута, нет времени — 5 часов + минута); [autoRenewStep] в это время просит вкладку перезагрузить страницу (плашка могла остаться), а когда плашки лимита нет — отправить «Дальше». Выключенное автопродление отключает и автонажатие «Далее». Плашка «Бесплатные сообщения недоступны до …» больше не принимается за «ждёт Далее»: [pageState] переводит запуск из «Далее» в «токены», если страница показывает токены. Откат: AgentRuns.kt 2.3.
@@ -75,7 +76,66 @@ object AgentRuns {
     @Volatile var onChange: (() -> Unit)? = null
 
     private fun changed() {
+        try { persist() } catch (e: Exception) { }
         try { onChange?.invoke() } catch (e: Exception) { }
+    }
+
+    // ---------- запуски, пережившие перезапуск приложения ----------
+
+    /** Где лежат запуски fix.zip, не доведённые до коммита (SharedPreferences в приложении; в тестах — память). Строки: `reqId \t вкладка \t начало \t время`. */
+    interface PendingStore {
+        fun load(): String
+        fun save(data: String)
+    }
+
+    @Volatile private var store: PendingStore? = null
+    @Volatile private var restoredOnce = false
+
+    /**
+     * Подключить хранилище и один раз за жизнь процесса поднять из него запуски, которые не закончились до закрытия приложения.
+     * Агент в чате мог дописать fix.zip, пока приложение не работало, а скачать и закоммитить его было некому — такой запуск встаёт
+     * плашкой-ошибкой на шаге «Claude думает» и держит очередь fix.zip ([fixBusy]), пока человек его не закроет.
+     */
+    fun restore(s: PendingStore, now: Long = System.currentTimeMillis()) {
+        store = s
+        if (restoredOnce) return
+        restoredOnce = true
+        var any = false
+        try {
+            for (line in s.load().split('\n')) {
+                val p = line.split('\t')
+                if (p.size < 4) continue
+                val tab = p[1]
+                val at = p[3].toLongOrNull() ?: continue
+                if (tab.isEmpty() || now - at >= STOP_HOLD_MS) continue
+                val r = Run(seq.incrementAndGet(), tab, p[0], p[2].toLongOrNull() ?: at)
+                r.step = STEP_THINK
+                r.state = ST_ERROR
+                r.text = "приложение перезапускалось, fix.zip мог не закоммититься"
+                r.finishedAt = at
+                r.changedAt = at
+                r.restored = true
+                list.add(r)
+                any = true
+            }
+        } catch (e: Exception) { }
+        if (any) changed() else try { persist() } catch (e: Exception) { }
+    }
+
+    /** Записать запуски fix.zip, которые ещё могут быть не закоммичены. Зовётся при каждом изменении запусков. */
+    private fun persist() {
+        val s = store ?: return
+        val sb = StringBuilder()
+        for (r in list) {
+            if (r.plain || r.released || r.hidden) continue
+            val keep = r.state == ST_RUN || r.state == ST_NO_TOKENS || r.state == ST_NEXT || (r.state == ST_ERROR && r.step >= STEP_THINK)
+            if (!keep) continue
+            val at = if (r.state == ST_RUN) r.changedAt else r.finishedAt
+            if (sb.isNotEmpty()) sb.append('\n')
+            sb.append(r.reqId.filter { it.isLetterOrDigit() }).append('\t').append(r.tabId.filter { it.isLetterOrDigit() })
+                .append('\t').append(r.startedAt).append('\t').append(at)
+        }
+        s.save(sb.toString())
     }
 
     class Run(val id: Long, val tabId: String, val reqId: String, val startedAt: Long, val plain: Boolean = false) {
@@ -87,6 +147,7 @@ object AgentRuns {
         @Volatile var finishedAt = 0L
         @Volatile var hidden = false
         @Volatile var released = false // человек снял ожидание этого запуска в очереди: он больше не держит ни агента, ни очередь
+        @Volatile var restored = false // запуск восстановлен после перезапуска приложения: ответа агента мы не видели, fix.zip мог не дойти
         @Volatile var resumedAt = 0L // когда после остановки работа пошла дальше
         @Volatile var sent = false // обычная задача: сообщение ушло в чат (итог отправки пришёл)
         @Volatile var sawGen = false // обычная задача: после отправки видели, как Claude пишет ответ
@@ -144,10 +205,11 @@ object AgentRuns {
      */
     fun beginFix(tabId: String, now: Long = System.currentTimeMillis()): Run {
         val r = list.firstOrNull {
-            !it.plain && it.tabId == tabId && ((it.state == ST_RUN && it.step == STEP_THINK) || it.state == ST_NO_TOKENS || it.state == ST_NEXT)
+            !it.plain && it.tabId == tabId && ((it.state == ST_RUN && it.step == STEP_THINK) || it.state == ST_NO_TOKENS || it.state == ST_NEXT || uncommitted(it, now))
         } ?: start(tabId, "", now)
         if (r.state != ST_RUN) { // остановленный запуск довели руками или он доработал сам — снова идёт
             r.state = ST_RUN
+            r.text = ""
             r.finishedAt = 0L
             mark(r, M_RESUME, now)
         }
@@ -307,6 +369,7 @@ object AgentRuns {
     /** Крестик на карточке / долгое нажатие на капсулу: плашка убирается, работа не прерывается. */
     fun dismiss(id: Long) {
         list.firstOrNull { it.id == id }?.hidden = true
+        try { persist() } catch (e: Exception) { }
     }
 
     /** Запуски для острова, самый давний первым. Заодно зависшие (ответа нет слишком долго) переводятся в ошибку. */
@@ -315,7 +378,7 @@ object AgentRuns {
         return list.filter {
             !it.hidden && when (it.state) {
                 ST_RUN -> true
-                ST_ERROR -> now - it.finishedAt < ERROR_HOLD_MS
+                ST_ERROR -> uncommitted(it, now) || now - it.finishedAt < ERROR_HOLD_MS // fix.zip мог остаться не закоммиченным — плашка висит, пока её не закроют
                 ST_NO_TOKENS -> now - maxOf(it.finishedAt, it.resumeAt) < STOP_HOLD_MS // ждущий времени запуска висит и после него
                 ST_NEXT -> now - it.finishedAt < STOP_HOLD_MS
                 else -> now - it.finishedAt < DONE_HOLD_MS
@@ -335,6 +398,15 @@ object AgentRuns {
         }
     }
 
+    /**
+     * fix.zip этого запуска мог остаться не закоммиченным: агент получил задачу (шаг «Claude думает» и дальше), но запуск кончился ошибкой —
+     * «ответ не пришёл» (телефон был выключен или без сети), сбой скачивания или коммита — либо приложение перезапускалось ([restore]).
+     * Такой запуск не держит агента, но держит очередь fix.zip: следующая задача опирается на репозиторий без этих правок.
+     * Висит, пока человек не закроет плашку крестиком или не нажмёт «Не ждать» ([releaseWaiting]), но не дольше [STOP_HOLD_MS].
+     */
+    private fun uncommitted(r: Run, now: Long): Boolean =
+        !r.plain && !r.released && !r.hidden && r.state == ST_ERROR && r.step >= STEP_THINK && now - r.finishedAt < STOP_HOLD_MS
+
     private fun failStale(now: Long) {
         for (r in list) if (r.state == ST_RUN && now - r.changedAt > STALE_MS) fail(r, "ответ не пришёл", now)
     }
@@ -349,6 +421,7 @@ object AgentRuns {
      * Идёт задача fix.zip — любого агента, в том числе пришедшая без задачи из приложения. Занято от отправки (шаг 1, скачивание репозитория) до конца коммита;
      * если у Claude кончились токены или инструменты — всё равно занято (следующая задача не идёт). Сразу после успешного коммита ещё [FIX_SETTLE_MS].
      * Снятый вручную запуск ([releaseWaiting]) не держит, но пока он скачивает fix.zip или коммитит файлы, очередь ждёт в любом случае.
+     * Не закоммиченный fix.zip ([uncommitted]) — запуск с ошибкой после «Claude думает» или потерянный при перезапуске — тоже держит очередь, пока плашку не закроют.
      */
     fun fixBusy(now: Long = System.currentTimeMillis()): Boolean {
         failStale(now)
@@ -356,7 +429,7 @@ object AgentRuns {
             if (it.plain) return@any false
             when {
                 it.state == ST_RUN && (it.step == STEP_DOWNLOAD || it.step == STEP_COMMIT) -> true
-                holds(it, now) -> true
+                holds(it, now) || uncommitted(it, now) -> true
                 it.state == ST_DONE -> now - it.finishedAt < FIX_SETTLE_MS
                 else -> false
             }
@@ -370,11 +443,12 @@ object AgentRuns {
     fun releaseWaiting(now: Long = System.currentTimeMillis(), match: (Run) -> Boolean): Int {
         var n = 0
         for (r in list) {
-            if (r.released || !match(r) || !holds(r, now)) continue
+            if (r.released || !match(r) || !(holds(r, now) || uncommitted(r, now))) continue
             if (r.state == ST_RUN && r.step != STEP_REPO && r.step != STEP_THINK) continue
             r.released = true
             n++
         }
+        if (n > 0) try { persist() } catch (e: Exception) { }
         return n
     }
 
@@ -435,6 +509,8 @@ object AgentRuns {
 
     /** Для тестов. */
     fun clear() {
+        store = null
+        restoredOnce = false
         list.clear()
     }
 

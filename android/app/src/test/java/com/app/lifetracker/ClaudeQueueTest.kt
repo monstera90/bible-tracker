@@ -1,4 +1,5 @@
 package com.app.lifetracker
+// Версия: 1.1 (29.11) — тесты «не закоммиченный fix.zip держит очередь fix.zip» (ответ не пришёл, сбой коммита, перезапуск приложения). Откат: ClaudeQueueTest.kt 1.0.
 // Версия: 1.0 (28.11) — тесты очереди задач: правила отправки (ClaudeQueueLogic.pickReady) и занятость агента / очереди fix.zip (AgentRuns.tabBusy / fixBusy / releaseWaiting).
 
 import org.junit.Assert.assertEquals
@@ -153,5 +154,98 @@ class ClaudeQueueTest {
         for (n in 1..30) AgentRuns.done(AgentRuns.start("x1", "r$n", n.toLong()), "", n.toLong())
         assertEquals(AgentRuns.ST_RUN, first.state)
         assertTrue(AgentRuns.tabBusy("main", 100L))
+    }
+
+    // ---------- не закоммиченный fix.zip ----------
+
+    private class MemStore : AgentRuns.PendingStore {
+        var data = ""
+        override fun load() = data
+        override fun save(data: String) { this.data = data }
+    }
+
+    @Test fun staleRunAfterTaskSentKeepsFixQueueUntilDismissed() {
+        val r = AgentRuns.start("main", "r1", 0L)
+        AgentRuns.taskResult("r1", true, "", 1L)
+        val t = AgentRuns.STALE_MS + 2 // последнее движение запуска было в 1
+        assertTrue(AgentRuns.fixBusy(t)) // ответ не пришёл (телефон был выключен): fix.zip мог остаться в чате
+        assertEquals(AgentRuns.ST_ERROR, r.state)
+        assertFalse(AgentRuns.tabBusy("main", t + 1)) // сам агент не занят
+        assertTrue(AgentRuns.fixBusy(t + AgentRuns.ERROR_HOLD_MS + 5))
+        assertTrue(AgentRuns.visible(t + AgentRuns.ERROR_HOLD_MS + 5).any { it.id == r.id })
+        AgentRuns.dismiss(r.id)
+        assertFalse(AgentRuns.fixBusy(t + AgentRuns.ERROR_HOLD_MS + 6))
+    }
+
+    @Test fun uncommittedHoldEndsAfterStopHold() {
+        val r = AgentRuns.start("main", "r1", 0L)
+        AgentRuns.taskResult("r1", true, "", 1L)
+        AgentRuns.fail(r, "ответ не пришёл", 10L)
+        assertTrue(AgentRuns.fixBusy(10L + AgentRuns.STOP_HOLD_MS - 1))
+        assertFalse(AgentRuns.fixBusy(10L + AgentRuns.STOP_HOLD_MS))
+    }
+
+    @Test fun commitFailureKeepsFixQueueAndReleaseFreesIt() {
+        val r = AgentRuns.start("main", "r1", 0L)
+        AgentRuns.taskResult("r1", true, "", 1L)
+        AgentRuns.beginFix("main", 2L)
+        AgentRuns.setStep(r, AgentRuns.STEP_COMMIT, 0f, 3L)
+        AgentRuns.fail(r, "нет сети", 4L)
+        assertTrue(AgentRuns.fixBusy(5L))
+        assertEquals(1, AgentRuns.releaseWaiting(6L) { !it.plain }) // «Не ждать»
+        assertFalse(AgentRuns.fixBusy(7L))
+    }
+
+    @Test fun errorBeforeAgentGotTheTaskDoesNotHoldFixQueue() {
+        val r = AgentRuns.start("main", "r1", 0L)
+        AgentRuns.taskResult("r1", false, "не удалось скачать репозиторий", 1L)
+        assertEquals(AgentRuns.STEP_REPO, r.step)
+        assertFalse(AgentRuns.fixBusy(2L))
+    }
+
+    @Test fun lateFixZipRevivesUncommittedRun() {
+        val r = AgentRuns.start("main", "r1", 0L)
+        AgentRuns.taskResult("r1", true, "", 1L)
+        AgentRuns.fail(r, "ответ не пришёл", 10L)
+        val same = AgentRuns.beginFix("main", 20L)
+        assertTrue(same === r)
+        assertEquals(AgentRuns.ST_RUN, r.state)
+        AgentRuns.done(r, "2 файла", 30L)
+        assertFalse(AgentRuns.fixBusy(30L + AgentRuns.FIX_SETTLE_MS))
+    }
+
+    @Test fun unfinishedFixRunSurvivesAppRestart() {
+        val st = MemStore()
+        AgentRuns.restore(st, 0L)
+        val r = AgentRuns.start("main", "r1", 1L)
+        AgentRuns.taskResult("r1", true, "", 2L)
+        assertTrue(st.data.isNotEmpty())
+        AgentRuns.clear() // процесс умер: память пуста, хранилище осталось
+        assertFalse(AgentRuns.fixBusy(10L))
+        AgentRuns.restore(st, 10L)
+        assertTrue(AgentRuns.fixBusy(11L))
+        val back = AgentRuns.visible(11L).single()
+        assertEquals(AgentRuns.ST_ERROR, back.state)
+        assertEquals("main", back.tabId)
+        assertEquals(r.reqId, back.reqId)
+        AgentRuns.dismiss(back.id)
+        assertFalse(AgentRuns.fixBusy(12L))
+        assertEquals("", st.data) // закрытая плашка больше не хранится
+    }
+
+    @Test fun committedRunIsNotKeptForRestart() {
+        val st = MemStore()
+        AgentRuns.restore(st, 0L)
+        val r = AgentRuns.start("main", "r1", 1L)
+        AgentRuns.taskResult("r1", true, "", 2L)
+        AgentRuns.done(r, "1 файл", 3L)
+        assertEquals("", st.data)
+    }
+
+    @Test fun plainRunIsNotKeptForRestart() {
+        val st = MemStore()
+        AgentRuns.restore(st, 0L)
+        AgentRuns.start("main", "p1", 1L, plain = true)
+        assertEquals("", st.data)
     }
 }
