@@ -1,4 +1,5 @@
 package com.app.lifetracker
+// Версия: 1.4 (29.11) — итог отправки «Привета» ([AgentHello]) в [ClaudeTaskResults.add] идёт в [AgentHello.onResult], а не странице и не плашке агента: «Привет» агента не занимает. Откат: ClaudeTask.kt 1.3.
 // Версия: 1.3 (27.11) — [ClaudeTaskResults.begin/end]: задача, которая уже отправляется, второй раз не принимается (повторный вызов моста с тем же id не ставит вторую отправку в очередь). Откат: ClaudeTask.kt 1.2.
 // Версия: 1.2 (25.11) — [ClaudeTaskImages]: картинки задачи (JSON от страницы: имя, тип, base64) складываются в кэш и уходят в чат вместе с архивом. Откат: ClaudeTask.kt 1.1.
 // Версия: 1.1 (25.11) — итог отправки задачи передаётся плашке агента в острове (AgentRuns.taskResult). Откат: ClaudeTask.kt 1.0.
@@ -150,6 +151,10 @@ object ClaudeTaskResults {
 
     fun add(reqId: String, ok: Boolean, msg: String) {
         inFlight.remove(reqId)
+        if (reqId.startsWith(AgentHello.REQ_PREFIX)) { // «Привет» агентам: итог — только окну токенов, страница и плашка агента его не ждут
+            try { AgentHello.onResult(reqId, ok, msg) } catch (e: Exception) { }
+            return
+        }
         queue.add(JSONObject().put("id", reqId).put("ok", ok).put("msg", msg))
         try { AgentRuns.taskResult(reqId, ok, msg) } catch (e: Exception) { } // плашка острова: успех — шаг 2, сбой — ошибка
         while (queue.size > 50) queue.poll()

@@ -1,4 +1,5 @@
 package com.app.lifetracker
+// Версия: 3.0 (29.11) — токены кончились, а время снятия лимита со страницы не прочитано: если у агента идёт окно токенов от «Привета» ([AgentHello.windowEnd]), ждём его конца (5 ч 1 мин от «Привета»), а не от остановки запуска. Прочитанное со страницы время по-прежнему важнее. Откат: AgentRuns.kt 2.9.
 // Версия: 2.9 (29.11) — «Claude задал вопрос»: состояние [ST_ASK] (кружок с «?» справа от камеры; нажатие открывает вкладку агента, где ждёт вопрос). Запуск, на котором Claude остановился с вопросом (страница сообщила kind "ask"), ждёт человека: держит агента и очередь, как «Далее»; ответ человека (Claude снова пишет) или пришедший fix.zip возвращают его в работу. Откат: AgentRuns.kt 2.8.
 // Версия: 2.8 (29.11)
 // Версия: 2.7 (29.11) — fix.zip, который мог остаться не закоммиченным, держит очередь fix.zip: запуск, который агент уже получил (шаг «Claude думает» и дальше), но кончился ошибкой («ответ не пришёл», сбой скачивания или коммита), и запуск, потерянный при перезапуске приложения (хранится в SharedPreferences через [PendingStore], встаёт плашкой-ошибкой), не отпускают [fixBusy], пока человек не закроет плашку крестиком или не нажмёт «Не ждать» (не дольше [STOP_HOLD_MS]); пришедший позже fix.zip возрождает такой запуск ([beginFix]). Ошибка до получения задачи агентом (репозиторий) очередь не держит. Откат: AgentRuns.kt 2.6.
@@ -253,7 +254,7 @@ object AgentRuns {
         val r = list.firstOrNull { it.tabId == tabId && ((it.state == ST_RUN && it.step == STEP_THINK) || (kind == "tokens" && (it.state == ST_NEXT || it.state == ST_ASK))) } ?: return
         if (r.state == ST_RUN && r.resumedAt != 0L && now - r.resumedAt < RESUME_GRACE_MS) return
         r.state = if (kind == "tokens") ST_NO_TOKENS else ST_NEXT
-        r.resumeAt = if (kind == "tokens") resumeTime(resetAt, now) else 0L
+        r.resumeAt = if (kind == "tokens") resumeTime(tabId, resetAt, now) else 0L
         r.renewTries = 0
         r.renewAt = 0L
         r.renewKind = RENEW_NONE
@@ -284,9 +285,17 @@ object AgentRuns {
         mark(r, M_ASK, now)
     }
 
-    /** Когда запускать после токенов: время снятия лимита со страницы + минута; не прочитано (или нелепое) — 5 часов + минута. */
-    private fun resumeTime(resetAt: Long, now: Long): Long =
-        if (resetAt > now && resetAt - now <= RENEW_MAX_AHEAD_MS) resetAt + RENEW_AFTER_MS else now + RENEW_FALLBACK_MS + RENEW_AFTER_MS
+    /**
+     * Когда запускать после токенов: время снятия лимита со страницы + минута; не прочитано (или нелепое) — конец окна токенов от «Привета»
+     * ([AgentHello], уже с минутой), если оно ещё идёт (задачу дали внутри окна — токены обновятся раньше, чем через 5 ч 1 мин от этой задачи);
+     * иначе 5 часов + минута от остановки.
+     */
+    private fun resumeTime(tabId: String, resetAt: Long, now: Long): Long {
+        if (resetAt > now && resetAt - now <= RENEW_MAX_AHEAD_MS) return resetAt + RENEW_AFTER_MS
+        val hello = AgentHello.windowEnd(tabId, now)
+        if (hello > now) return hello
+        return now + RENEW_FALLBACK_MS + RENEW_AFTER_MS
+    }
 
     /**
      * Нажали «Далее» (круг с треугольником): самый давний запуск вкладки, ждущий «Далее», снова идёт. [fromTokens] — «Дальше» ушло само

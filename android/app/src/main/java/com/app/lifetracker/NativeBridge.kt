@@ -1,5 +1,6 @@
 package com.app.lifetracker
 // Версия: 30.15 (29.11) — мост версии 46: `utabOpen(id, url)` — ссылка из приложения ложится поверх истории вкладки «Ссылки» ряда «Интернет» (UserTabs 9.0). Откат: NativeBridge.kt 30.14.
+// Версия: 30.15 (29.11) — `claudeHelloAll(skipJson)` / `claudeHelloState()`: «Отправить всем «Привет»» на втором экране вкладки Claude (ClaudeTabs.sendHelloAll, AgentHello). Версию моста не меняет — страница проверяет наличие методов. Откат: NativeBridge.kt 30.14.
 // Версия: 30.14 (28.11) — очередь задач вкладки «Задачи в работе»: `claudeQueueTask` / `claudeQueueState` / `claudeQueueCancel` / `claudeQueueRelease` (ClaudeQueue). Версию моста не меняет — страница проверяет наличие метода. Откат: NativeBridge.kt 30.13.
 // Версия: 30.13 (28.11) — `agentHistoryTake()` / `agentHistoryAck(ns)` (мост 45): записи об агентах Claude («Агент 2 начал работать над задачей в 09:24 и закончил в 09:30») для журнала событий; очередь — AgentHistory. Откат: NativeBridge.kt 30.12.
 // Версия: 30.13 (28.11) — `claudeTaskCommits()`: успешные коммиты fix.zip [{id, tab, t}] для белой окантовки сундучка (AutoCommit.takeTaskCommits). Версию моста не меняет. Откат: NativeBridge.kt 30.12.
@@ -1036,6 +1037,23 @@ class NativeBridge(private val activity: MainActivity) {
     fun claudeQueueRelease(mode: String?): Int {
         if (!activity.pageTrusted) return 0
         return try { ClaudeQueue.release(mode) } catch (e: Exception) { 0 }
+    }
+
+    /**
+     * «Отправить всем «Привет»»: каждому свободному агенту в новый чат уходит «Привет», агент при этом не занимается, но получает окно токенов 5 ч 1 мин.
+     * [skipJson] — JSON-массив id вкладок, которым не отправлять (им уже давали задачу в этом окне). Возвращает JSON {sent, busy, active, skipped}.
+     */
+    @JavascriptInterface
+    fun claudeHelloAll(skipJson: String?): String {
+        if (!activity.pageTrusted) return "{}"
+        return try { activity.claudeTab.sendHelloAll(skipJson) } catch (e: Exception) { "{}" }
+    }
+
+    /** Окна токенов от «Привета» по агентам: JSON {"tabs":{id:{at, end, pending, busy, err}}}. */
+    @JavascriptInterface
+    fun claudeHelloState(): String {
+        if (!activity.pageTrusted) return "{}"
+        return try { activity.claudeTab.helloState() } catch (e: Exception) { "{}" }
     }
 
     /** Успешные коммиты fix.zip, которых страница ещё не видела: JSON-массив [{id, tab, t}], очередь очищается. */

@@ -1,6 +1,7 @@
 /* ===========================================================================
    my.js
    Основная логика приложения «График чтения Библии»
+   Версия: 157.2 (29.11) — повторное нажатие на язычок «Claude» (set2s_10) открывает второй экран «Агенты» с кнопкой «Отправить всем «Привет»» (`ClaudeTabMod.toggleAgents`, claudetab.js 2.6), ещё одно — возвращает к Claude. Откат: my.js 157.1.
    Версия: 157.1 (29.11) — внешние ссылки приложения (заметки, задачи, переписка с Claude…) открываются во вкладке «Ссылки» ряда «Интернет» (usertabs.js 5.6): `window.__ltOpenLink(url)` — её зовёт оболочка (MainActivity.openLink), страница кладёт адрес поверх истории вкладки и открывает вкладку; «домик» нижнего ряда (`mountSiteFabRow`) у неё не рисуется (`onHome === null`). Откат: my.js 157.0.
    Версия: 157.0 (29.11)
    Версия: 156.4 (29.11) — «Дополнительные возможности»: бегунок «Скорость прокрутки» на 7 положений (`SCROLL_SPEED_STEPS`, настройка по-устройству, localStorage `bibleScrollSpeed_v1`); 1-е положение — как раньше (ничего не включается), дальше быстрее: к прокрутке пальцем добавляется доля пути пальца и своя инерция после отпускания (`initScrollSpeed`). Откат: my.js 156.3.
@@ -20348,6 +20349,10 @@
       return;
     }
     if(bottomAltMode && !BOTTOM_ALT_TAB_IDS.hasOwnProperty(tab) && tab !== WHEEL_SYSTEM_TAB_KEY && tab !== DLFOLDERS_TAB_KEY && tab !== EVENTS_TAB_KEY && !isInfoStackTab(tab) && BOTTOM_ROW_TABS.indexOf(tab) === -1) return; // нижний ряд в режиме колеса остаётся рабочим (его вкладка выключает режим колеса)
+    if(tab === "set2s_10" && tab === currentSettingsTab){ // повторное нажатие на «Claude»: второй экран с кнопкой «Привет» всем агентам
+      try{ if(window.ClaudeTabMod && typeof window.ClaudeTabMod.toggleAgents === "function") window.ClaudeTabMod.toggleAgents(); }catch(e){}
+      return;
+    }
     if(tab === currentSettingsTab) return;
     switchSettingsTab(tab);
   }

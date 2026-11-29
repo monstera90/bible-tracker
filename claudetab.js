@@ -1,5 +1,6 @@
 /* ===========================================================================
    claudetab.js
+   Версия: 2.6 (29.11) — второй экран вкладки Claude («Агенты»): открывается повторным нажатием на язычок «Claude» (`ClaudeTabMod.toggleAgents`), кнопка «Отправить всем «Привет»» (мост `claudeHelloAll`): «Привет» уходит свободным агентам, агента не занимает, но у каждого сразу идёт окно токенов 5 ч 1 мин (экран показывает, когда токены обновятся). Если агенту потом дают задачу внутри окна «Привета», его «последний раз» (`claudeTabLastSent_v1`) считается от «Привета», а не от задачи (`helloStart`). Откат: claudetab.js 2.5.
    Версия: 2.5 (29.11)
    Версия: 2.4 (28.11) — очередь задач вкладки «Задачи в работе»: `canQueue()`, `queueTask(tabId, taskId, text, images, plain)` → "sent" | "queued" | "" (мост `claudeQueueTask`: свободному агенту задача уходит сразу, занятому — в очередь оболочки), `queueState()`, `queueCancel(id)`, `queueRelease(mode)`, `pollResults()`. Откат: claudetab.js 2.3.
    Версия: 2.3 (28.11) — `pickFreeTab(skip)`: необязательный список id вкладок, которые не брать (нужен отправке задачи по часам: пока предыдущая отправка ещё не отметила вкладку занятой, второй задаче она не достаётся). Без аргумента всё как раньше. Откат: claudetab.js 2.2.
@@ -106,7 +107,15 @@
       // вторая плашка: режим отправки (fix.zip / обычная задача)
       ".claude-pick-modes{display:flex;flex-direction:column;gap:8px;min-width:200px;}" +
       ".claude-pick-mode{display:block;width:100%;box-sizing:border-box;padding:12px 14px;border-radius:12px;border:1px solid var(--wood,#5b4a8a);background:var(--tab-bg,var(--parchment,#f4f0f8));color:var(--wood,#5b4a8a);font:inherit;font-size:15px;line-height:1.2;text-align:center;box-shadow:1px 2px 5px rgba(0,0,0,.3);cursor:pointer;-webkit-appearance:none;appearance:none;-webkit-tap-highlight-color:transparent;}" +
-      ".claude-pick-mode:active{background:var(--wood,#5b4a8a);color:var(--parchment,#f4f0f8);}";
+      ".claude-pick-mode:active{background:var(--wood,#5b4a8a);color:var(--parchment,#f4f0f8);}" +
+      // второй экран: агенты и «Привет»
+      ".claude-agents-note{font-size:13px;line-height:1.4;margin:0 0 10px;}" +
+      ".claude-agents-msg{font-size:13px;line-height:1.4;margin:10px 0 0;min-height:1em;}" +
+      ".claude-agents-list{margin-top:12px;display:flex;flex-direction:column;gap:6px;}" +
+      ".claude-agent-row{display:flex;gap:10px;align-items:center;padding:8px 10px;border-radius:10px;border:1px solid var(--groove-shadow,#b9b0a0);background:var(--tab-bg,var(--parchment,#f4f0f8));}" +
+      ".claude-agent-row .claude-sub-tab{position:relative;flex:0 0 36px;width:36px;height:44px;pointer-events:none;box-shadow:none;border:1px solid var(--wood,#5b4a8a);border-radius:10px;}" +
+      ".claude-agent-txt{font-size:13px;line-height:1.35;min-width:0;}" +
+      ".claude-agent-txt b{font-weight:700;}";
     document.head.appendChild(st);
   }
 
@@ -164,6 +173,7 @@
 
   // ---------- ряд вкладок Claude (слева от бокового ряда) ----------
   var ICON_CLAUDE = svg('<path d="M4 5.5h16a1 1 0 0 1 1 1V16a1 1 0 0 1-1 1h-8l-4.5 3.5V17H4a1 1 0 0 1-1-1V6.5a1 1 0 0 1 1-1z"/><path d="M12 8v5M9.5 9.5l5 2M14.5 9.5l-5 2"/>');
+  var ICON_AGENTS = svg('<circle cx="9" cy="8" r="3.2"/><path d="M3 20c0-3.3 2.7-6 6-6s6 2.7 6 6"/><path d="M16.5 5.2a3 3 0 0 1 0 5.6"/><path d="M18 14.3c2 .8 3.5 2.8 3.5 5.7"/>');
   var ICON_PLUS = svg('<path d="M12 5v14M5 12h14"/>');
   var ICON_CROSS = svg('<path d="M6 6l12 12M18 6L6 18"/>');
 
@@ -288,6 +298,7 @@
   function render(){
     var c = document.getElementById("settingsTabContent");
     if(!c) return;
+    agentsOpen = false; stopAgentsTimer();
     var b = bridge();
     if(!b){
       c.innerHTML = '<div class="mood-diagram-empty">Вкладка Claude работает только в приложении (APK) с обновлённой оболочкой.</div>';
@@ -422,12 +433,115 @@
         item(ICON_RELOAD, "Перезагружает страницу Claude.") +
         item(fs, "Полный экран: скрывает строку состояния телефона.") +
         item(ICON_HOME, "Домик: возвращает на главную страницу Claude.") +
+        item(ICON_AGENTS, "Повторное нажатие на язычок «Claude» открывает экран «Агенты»: кнопка «Отправить всем «Привет»» запускает у агентов окно токенов 5 ч 1 мин, не занимая их.") +
         item(ICON_PLUS, "Ряд слева: «+» открывает ещё одну вкладку Claude без входа. Вход в каждой вкладке свой и сохраняется. Долгое нажатие на вкладку и ещё одно нажатие — закрыть её (первую закрыть нельзя).") +
       '</div>' +
       '<div class="mdeditor-fab-row">' +
         '<button type="button" class="mdeditor-fab-btn" id="claudeInfoHomeBtn" title="Назад к Claude">' + ICON_HOME + '</button>' +
       '</div>';
     document.getElementById("claudeInfoHomeBtn").addEventListener("click", function(){ render(); });
+  }
+
+  // ---------- второй экран: агенты и «Привет» ----------
+  // «Отправить всем «Привет»»: оболочка (AgentHello) шлёт «Привет» в новый чат каждого свободного агента. Агента это не занимает —
+  // он по-прежнему считается незадействованным, — но у него сразу идёт окно токенов 5 ч 1 мин: через это время токены обновятся.
+  var agentsOpen = false, agentsTimer = null, agentsMsg = "";
+  function stopAgentsTimer(){ if(agentsTimer){ clearInterval(agentsTimer); agentsTimer = null; } }
+  function helloBridge(){
+    var b = window.LifeTrackerNative;
+    return (b && typeof b.claudeHelloAll === "function" && typeof b.claudeHelloState === "function") ? b : null;
+  }
+  // {id вкладки: {at, end, pending, busy, err}}; пусто — оболочка не умеет или не ответила
+  function helloState(){
+    var b = helloBridge();
+    if(!b) return {};
+    try{
+      var o = JSON.parse(b.claudeHelloState() || "{}");
+      return (o && o.tabs && typeof o.tabs === "object") ? o.tabs : {};
+    }catch(e){ return {}; }
+  }
+  // с какого момента считать окно токенов агента, которому сейчас дают задачу: если у него идёт окно от «Привета» — от «Привета», иначе от этой задачи
+  function helloStart(tabId, now){
+    var rec = helloState()[tabId];
+    if(rec && rec.at > 0 && rec.end > now) return rec.at;
+    return now;
+  }
+  function leftText(ms){
+    var m = Math.max(1, Math.ceil(ms / 60000)), h = Math.floor(m / 60);
+    m = m % 60;
+    return h > 0 ? (h + " ч " + m + " мин") : (m + " мин");
+  }
+  function agentName(id){ var i = tabIds().indexOf(id); return "Claude " + (i < 0 ? 1 : i + 1); }
+  function agentStatus(id, rec, lm, now){
+    var parts = [];
+    if(rec && rec.pending) return "«Привет» отправляется…";
+    if(rec && rec.end > now) parts.push("«Привет» ушёл в " + hhmm(rec.at) + ", токены обновятся в <b>" + hhmm(rec.end) + "</b> (через " + leftText(rec.end - now) + ")");
+    else{
+      var last = lastOf(lm, id);
+      if(last && now - last < FREE_MS) parts.push("задачу получил в " + hhmm(last) + ", токены обновятся около <b>" + hhmm(last + FREE_MS) + "</b>");
+      else if(rec && rec.err) parts.push("«Привет» не отправлен: " + esc(rec.err));
+      else parts.push("свободен, окно токенов не идёт");
+    }
+    if(rec && rec.busy) parts.unshift("работает над задачей");
+    return parts.join(" · ");
+  }
+  function paintAgents(){
+    var box = document.getElementById("claudeAgentsList");
+    if(!box) return;
+    var st = helloState(), lm = lastLoad(), now = Date.now(), html = "";
+    tabIds().forEach(function(id, i){
+      html += '<div class="claude-agent-row"><div class="claude-sub-tab">' + tabIconHtml(i + 1) + '</div><div class="claude-agent-txt"><b>Агент ' + (i + 1) + '</b><br>' + agentStatus(id, st[id], lm, now) + '</div></div>';
+    });
+    box.innerHTML = html;
+    var msg = document.getElementById("claudeHelloMsg");
+    if(msg) msg.textContent = agentsMsg;
+  }
+  function sendHelloAll(){
+    var b = helloBridge();
+    if(!b){ agentsMsg = "Нужна обновлённая оболочка приложения."; paintAgents(); return; }
+    var lm = lastLoad(), now = Date.now(), skip = [];
+    tabIds().forEach(function(id){ var t = lastOf(lm, id); if(t && now - t < FREE_MS) skip.push(id); }); // окно этого агента уже идёт от задачи
+    var res = {};
+    try{ res = JSON.parse(b.claudeHelloAll(JSON.stringify(skip)) || "{}") || {}; }catch(e){ res = {}; }
+    function names(a){ return (Array.isArray(a) ? a : []).map(agentName).join(", "); }
+    var out = [];
+    if(res.sent && res.sent.length) out.push("Отправляю: " + names(res.sent) + ".");
+    var rest = [];
+    if(res.busy && res.busy.length) rest.push(names(res.busy) + " — работает над задачей");
+    if(res.skipped && res.skipped.length) rest.push(names(res.skipped) + " — окно токенов уже идёт от задачи");
+    if(res.active && res.active.length) rest.push(names(res.active) + " — «Привет» уже отправлен");
+    if(rest.length) out.push("Пропущены: " + rest.join("; ") + ".");
+    agentsMsg = out.length ? out.join(" ") : "Не удалось отправить «Привет».";
+    paintAgents();
+  }
+  function renderAgents(){
+    var c = document.getElementById("settingsTabContent");
+    if(!c) return;
+    ensureStyle();
+    hideNative();
+    stopAgentsTimer();
+    agentsOpen = true;
+    agentsMsg = "";
+    c.innerHTML =
+      '<h3 class="common-tab-title">Агенты Claude</h3>' +
+      '<div class="task-info-body">' +
+        '<div class="claude-agents-note">«Привет» не делает агента занятым: он по-прежнему свободен для задач. Но у него сразу начинается окно токенов 5 ч 1 мин — через это время токены обновятся. Дадите задачу раньше — отсчёт останется от «Привета».</div>' +
+        '<button type="button" class="claude-pick-mode" id="claudeHelloAllBtn">Отправить всем «Привет»</button>' +
+        '<div class="claude-agents-msg" id="claudeHelloMsg"></div>' +
+        '<div class="claude-agents-list" id="claudeAgentsList"></div>' +
+      '</div>' +
+      '<div class="mdeditor-fab-row">' +
+        '<button type="button" class="mdeditor-fab-btn" id="claudeAgentsHomeBtn" title="Назад к Claude">' + ICON_HOME + '</button>' +
+      '</div>';
+    document.getElementById("claudeHelloAllBtn").addEventListener("click", sendHelloAll);
+    document.getElementById("claudeAgentsHomeBtn").addEventListener("click", function(){ render(); });
+    paintAgents();
+    agentsTimer = setInterval(paintAgents, 2000);
+  }
+  // повторное нажатие на язычок «Claude»: открывает экран «Агенты», ещё одно — возвращает к Claude
+  function toggleAgents(){
+    if(!bridge()) return;
+    if(agentsOpen) render(); else renderAgents();
   }
 
   function startTimer(){
@@ -455,6 +569,7 @@
   }
   // уход с вкладки Claude или закрытие окна: прячется и ряд вкладок
   function hide(){
+    agentsOpen = false; stopAgentsTimer();
     hideNative();
     unmountRow();
   }
@@ -593,8 +708,9 @@
     }catch(e){ ok = false; }
     if(ok){
       var tid = String(tabId || MAIN), now = Date.now(), lm = lastLoad();
-      taskInflight[taskId] = { t: now, tab: tid, prev: lastOf(lm, tid) };
-      lm[tid] = now;
+      var from = helloStart(tid, now); // окно токенов агента считается от «Привета», если он был внутри окна
+      taskInflight[taskId] = { t: from, tab: tid, prev: lastOf(lm, tid) };
+      lm[tid] = from;
       lastSave(lm);
       taskPendingCount++; taskPollStart();
     }
@@ -612,8 +728,9 @@
     if(st !== "sent" && st !== "queued") return "";
     // агент получил задачу (или она за ним закреплена в очереди): «последний раз» — как у sendTask; сбой отправки вернёт прежнее (taskPoll)
     var tid = String(tabId || MAIN), now = Date.now(), lm = lastLoad();
-    taskInflight[taskId] = { t: now, tab: tid, prev: lastOf(lm, tid) };
-    lm[tid] = now;
+    var from = helloStart(tid, now); // окно токенов агента считается от «Привета», если он был внутри окна
+    taskInflight[taskId] = { t: from, tab: tid, prev: lastOf(lm, tid) };
+    lm[tid] = from;
     lastSave(lm);
     taskPendingCount++; taskPollStart(); // итог придёт, когда задача уйдёт (из очереди — позже)
     return st;
@@ -649,7 +766,7 @@
     saveTabs();
   }
 
-  var api = { focusTab: focusTab, render: render, onSwitch: onSwitch, hide: hide,
+  var api = { focusTab: focusTab, render: render, toggleAgents: toggleAgents, onSwitch: onSwitch, hide: hide,
     tabIds: tabIds, pickFreeTab: pickFreeTab, nextFreeAt: nextFreeAt, canSendTask: canSendTask, canSendImages: canSendImages, canSendPlain: canSendPlain, sendTask: sendTask, canQueue: canQueue, queueTask: queueTask, queueState: queueState, queueCancel: queueCancel, queueRelease: queueRelease, pollResults: pollResults, ensureStyle: ensureStyle, tabIconHtml: tabIconHtml, onTaskResult: null, onTaskCommit: null };
   window.ClaudeTabMod = api;
 })();

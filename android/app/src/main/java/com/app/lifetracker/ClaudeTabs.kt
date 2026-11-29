@@ -1,4 +1,5 @@
 package com.app.lifetracker
+// Версия: 2.5 (29.11) — «Привет» всем агентам: [sendHelloAll] (уходит в новый чат каждого свободного агента как «Обычная задача», запуска и занятости нет) и [helloState] для второго экрана вкладки Claude; окна токенов от «Привета» ([AgentHello]) переживают перезапуск приложения. Откат: ClaudeTabs.kt 2.4.
 // Версия: 2.4 (29.11) — AgentRuns.restore: не закоммиченные запуски fix.zip поднимаются после перезапуска приложения и держат очередь fix.zip. Откат: ClaudeTabs.kt 2.3.
 // Версия: 2.3 (29.11) — работа в фоне: в init подключается AgentKeepAlive (служба переднего плана, процессор и будильник на время работы агентов), при первой отправке задачи один раз показывается системное окно «Не ограничивать работу в фоне». Откат: ClaudeTabs.kt 2.2.
 // Версия: 2.2 (28.11) — очередь задач: [canAccept] (задача годится к отправке — проверка до постановки в очередь), очередь ClaudeQueue подключается в init и отключается в destroy. Откат: ClaudeTabs.kt 2.1.
@@ -13,6 +14,8 @@ package com.app.lifetracker
 
 import android.content.Context
 import android.widget.FrameLayout
+import org.json.JSONArray
+import org.json.JSONObject
 import java.io.File
 
 class ClaudeTabs(private val activity: MainActivity, private val host: FrameLayout) {
@@ -51,6 +54,11 @@ class ClaudeTabs(private val activity: MainActivity, private val host: FrameLayo
             private val sp = activity.applicationContext.getSharedPreferences("agent_pending_fix", Context.MODE_PRIVATE)
             override fun load(): String = sp.getString("runs", "") ?: ""
             override fun save(data: String) { sp.edit().putString("runs", data).apply() }
+        })
+        AgentHello.attach(object : AgentHello.Store { // окна токенов от «Привета» переживают перезапуск приложения
+            private val sp = activity.applicationContext.getSharedPreferences("agent_hello", Context.MODE_PRIVATE)
+            override fun load(): String = sp.getString("tabs", "") ?: ""
+            override fun save(data: String) { sp.edit().putString("tabs", data).apply() }
         })
         ClaudeQueue.attach(this, activity.applicationContext)
         AgentKeepAlive.attach(activity.applicationContext)
@@ -150,6 +158,51 @@ class ClaudeTabs(private val activity: MainActivity, private val host: FrameLayo
         return true
     }
 
+    /** Все агенты: «main» и добавленные вкладки (если WebView умеет отдельные входы). */
+    private fun agentIds(): List<String> =
+        synchronized(this) { if (supported()) listOf(ClaudeTab.MAIN_ID) + savedIds() else listOf(ClaudeTab.MAIN_ID) }
+
+    /**
+     * «Отправить всем «Привет»»: каждому агенту в новый чат уходит «Привет» («Обычная задача» без архива и без автокоммита), но агент
+     * не занимается — плашки в острове и занятости нет. Зато у него сразу идёт окно токенов 5 ч 1 мин ([AgentHello]).
+     * Не отправляется: агенту, который работает над задачей; агенту, у которого окно токенов уже идёт (его начала «Привет» не сдвигает),
+     * и агентам из [skipJson] — JSON-массив id вкладок, которым страница уже давала задачу в последние 5 ч 1 мин (их окно началось с задачи).
+     * Возвращает JSON `{"sent":[id],"busy":[id],"active":[id],"skipped":[id]}`; итог каждой отправки видно в [helloState].
+     */
+    fun sendHelloAll(skipJson: String?): String {
+        val now = System.currentTimeMillis()
+        val skip = HashSet<String>()
+        try {
+            val arr = JSONArray(skipJson ?: "[]")
+            for (i in 0 until arr.length()) { val v = arr.optString(i, ""); if (ID_RE.matches(v) || v == ClaudeTab.MAIN_ID) skip.add(v) }
+        } catch (e: Exception) { }
+        val sent = JSONArray(); val busy = JSONArray(); val active = JSONArray(); val skipped = JSONArray()
+        for (id in agentIds()) {
+            when {
+                id in skip -> skipped.put(id)
+                AgentHello.windowEnd(id, now) > 0L -> active.put(id)
+                AgentRuns.tabBusy(id, now) -> busy.put(id)
+                else -> {
+                    val tab = synchronized(this) { obtain(id) }
+                    val rid = AgentHello.newReqId(id, now)
+                    if (tab != null) {
+                        if (AgentHello.begin(id, rid, now)) {
+                            activity.runOnUiThread { tab.enqueueTask(rid, AgentHello.TEXT, null, emptyList(), true) }
+                            sent.put(id)
+                        } else active.put(id) // «Привет» этому агенту уже отправляется
+                    }
+                }
+            }
+        }
+        return JSONObject().put("sent", sent).put("busy", busy).put("active", active).put("skipped", skipped).toString()
+    }
+
+    /** Состояние «Привета» по агентам для второго экрана вкладки: см. [AgentHello.stateJson]. */
+    fun helloState(): String {
+        val now = System.currentTimeMillis()
+        return AgentHello.stateJson(agentIds(), { AgentRuns.tabBusy(it, now) }, now)
+    }
+
     /** Закрыть вкладку насовсем вместе с её входом. «main» удалить нельзя. */
     @Synchronized fun remove(id: String?) {
         val rid = id ?: return
@@ -158,6 +211,7 @@ class ClaudeTabs(private val activity: MainActivity, private val host: FrameLayo
         t.hide()
         t.purge()
         saveIds(savedIds().filter { it != rid })
+        AgentHello.forget(rid)
         if (curId == rid) curId = ClaudeTab.MAIN_ID
     }
 
