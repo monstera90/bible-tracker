@@ -175,6 +175,7 @@ window.initMdEditorModule = function(deps){
   var SCRIPTURE_RE = deps.scriptureRegexSource ? new RegExp(deps.scriptureRegexSource, "g") : null;
   var BOOK_ALIASES = deps.bookAliases || null;
   var scriptureRefLink = deps.scriptureRefLink || null;
+  var scriptureSpans = deps.scriptureSpans || null;
   // для задач формата "- [ ] текст" в режиме "без кода" (см.
   // TaskActionsWidget/decorateLine в makeLivePreviewExtension ниже) — те же
   // иконки и действия, что и у обычных задач на вкладках задач (см. ТЗ
@@ -374,13 +375,10 @@ window.initMdEditorModule = function(deps){
   // клика) — используется и для decorations (см. makeLivePreviewExtension),
   // и для обработки клика (см. handleMouseDown).
   function findScriptureRefAt(lineText, offset){
-    if(!SCRIPTURE_RE) return null;
-    SCRIPTURE_RE.lastIndex = 0;
-    var m;
-    while((m = SCRIPTURE_RE.exec(lineText))){
-      var a = m.index, b = a + m[0].length;
-      if(offset >= a && offset <= b) return m;
-      if(m[0].length === 0) SCRIPTURE_RE.lastIndex++;
+    if(!scriptureSpans) return null;
+    var spans = scriptureSpans(lineText);
+    for(var k = 0; k < spans.length; k++){
+      if(offset >= spans[k].start && offset <= spans[k].end) return spans[k];
     }
     return null;
   }
@@ -393,11 +391,9 @@ window.initMdEditorModule = function(deps){
   // стиха (просто "Книга 6" или диапазон глав "Книга 6-7" без двоеточия) —
   // scriptureRefLink сама открывает всю первую главу целиком (см. её
   // определение в my.js).
-  function openScriptureLink(m){
-    if(!BOOK_ALIASES || !scriptureRefLink) return;
-    var canonical = BOOK_ALIASES[m[1]];
-    if(!canonical) return;
-    var link = scriptureRefLink(canonical, Number(m[2]), m[3] ? Number(m[3]) : undefined, m[4] ? Number(m[4]) : undefined);
+  function openScriptureLink(sp){
+    if(!scriptureRefLink || !sp || !sp.canonical) return;
+    var link = scriptureRefLink(sp.canonical, sp.chapter, sp.v1, sp.v2);
     if(link) window.open(link, "_blank", "noopener,noreferrer");
   }
 
@@ -6698,17 +6694,12 @@ window.initMdEditorModule = function(deps){
       // обычных **жирный**/*курсив* и т.д., чтобы служебные символы
       // разметки внутри найденной ссылки (крайне маловероятно, но
       // возможно) не перехватили её часть себе
-      if(SCRIPTURE_RE){
-        SCRIPTURE_RE.lastIndex = 0;
-        var mScr;
-        while((mScr = SCRIPTURE_RE.exec(lineText))){
-          (function(a, b){
-            tryClaim(a, b, function(){
-              builder.add(lineFrom + a, lineFrom + b, scriptureLinkMark);
-            });
-          })(mScr.index, mScr.index + mScr[0].length);
-          if(mScr[0].length === 0) SCRIPTURE_RE.lastIndex++;
-        }
+      if(scriptureSpans){
+        scriptureSpans(lineText).forEach(function(sp){
+          tryClaim(sp.start, sp.end, function(){
+            builder.add(lineFrom + sp.start, lineFrom + sp.end, scriptureLinkMark);
+          });
+        });
       }
 
       // обычные ссылки http(s)://, www. (тот же приём "заявок", что и у

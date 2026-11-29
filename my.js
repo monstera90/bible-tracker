@@ -441,9 +441,9 @@
     var aliases = Object.keys(BOOK_ALIASES).sort(function(a,b){ return b.length - a.length; });
     var escaped = aliases.map(function(a){ return a.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"); });
     return new RegExp(
-      // разделитель диапазона стихов — учитывает не только обычный дефис "-" и запятую ",", но и
-      // длинное/среднее тире "—"/"–": в реальных текстах ("Прит. 3:5—7") часто используется именно
-      // тире.
+      // разделитель диапазона стихов — обычный дефис "-" и длинное/среднее тире "—"/"–" (в реальных
+      // текстах "Прит. 3:5—7" часто именно тире). Запятая — НЕ диапазон, а перечисление ("Суд. 4:1, 23" —
+      // стихи 1 и 23, а не 1—23): такие продолжения разбирает COMMA_CONT_RE ниже (см. scriptureSpans).
       // 1) "6:22"/"6.22[-24]" — глава:стих[-стих] (группы 3, 4);
       // 2) "6-7"/"6 - 7" — диапазон ГЛАВ без стихов (группы 3,4 не заполняются, т.к. у этой ветки
       //   нет своих захватывающих скобок — она различается только тем, что не совпадает с первой
@@ -453,7 +453,7 @@
       // 3) ничего после номера главы — сама глава целиком ("Книга 6").
       "(?<![а-яА-ЯёЁ])(" + escaped.join("|") + ")(?![а-яА-ЯёЁ])" +
       "\\s+(\\d{1,3})" +
-      "(?:[:.](\\d{1,3})(?:\\s*[-–—,]\\s*(\\d{1,3}))?|\\s*[-–—]\\s*\\d{1,3})?",
+      "(?:[:.](\\d{1,3})(?:\\s*[-–—]\\s*(\\d{1,3}))?|\\s*[-–—]\\s*\\d{1,3})?",
       "g"
     );
   })();
@@ -485,6 +485,62 @@
     while(p < text.length && /\s/.test(text.charAt(p))) p++;
     SCRIPTURE_STICKY_RE.lastIndex = p;
     return SCRIPTURE_STICKY_RE.test(text);
+  }
+
+  // Единая точка разбора ВСЕХ библейских ссылок в строке — вместе с продолжениями списка без повтора
+  // книги ("Судей 4:1—16, 23, 24; 5:1—23" → 4 куска: "Судей 4:1—16", ", 23", ", 24", "; 5:1—23").
+  // Раньше хвосты разбирались только внутри formatInline, а живой редактор (mdeditor.js) пользовался
+  // одной SCRIPTURE_RE и подсвечивал/открывал только первый кусок — теперь оба места берут результат
+  // отсюда. Возвращает [{start, end, canonical, chapter, v1, v2}] (v1/v2 могут быть undefined).
+  var SCRIPTURE_SPAN_RE = new RegExp(SCRIPTURE_RE.source, "g");
+  function scriptureSpans(text){
+    var spans = [];
+    if(!text) return spans;
+    SCRIPTURE_SPAN_RE.lastIndex = 0;
+    var m;
+    while((m = SCRIPTURE_SPAN_RE.exec(text))){
+      var canonical = BOOK_ALIASES[m[1]];
+      var start = m.index, end = start + m[0].length;
+      var chapter = Number(m[2]);
+      spans.push({
+        start: start, end: end, canonical: canonical || null, chapter: chapter,
+        v1: m[3] ? Number(m[3]) : undefined, v2: m[4] ? Number(m[4]) : undefined
+      });
+      if(canonical){
+        var pos = end, hasVerse = !!m[3], guard = 0;
+        while(guard++ < 50){
+          if(startsWithBookRef(text, pos)) break; // новая книга ("; 1 Кор. 15:33"), не хвост
+          SEMI_CONT_RE.lastIndex = pos;
+          var mSemi = SEMI_CONT_RE.exec(text);
+          if(mSemi){
+            chapter = Number(mSemi[1]);
+            hasVerse = !!mSemi[2];
+            spans.push({
+              start: pos, end: pos + mSemi[0].length, canonical: canonical, chapter: chapter,
+              v1: mSemi[2] ? Number(mSemi[2]) : undefined, v2: mSemi[3] ? Number(mSemi[3]) : undefined
+            });
+            pos += mSemi[0].length;
+            continue;
+          }
+          if(hasVerse){
+            COMMA_CONT_RE.lastIndex = pos;
+            var mComma = COMMA_CONT_RE.exec(text);
+            if(mComma){
+              spans.push({
+                start: pos, end: pos + mComma[0].length, canonical: canonical, chapter: chapter,
+                v1: Number(mComma[1]), v2: mComma[2] ? Number(mComma[2]) : undefined
+              });
+              pos += mComma[0].length;
+              continue;
+            }
+          }
+          break;
+        }
+        if(pos > SCRIPTURE_SPAN_RE.lastIndex) SCRIPTURE_SPAN_RE.lastIndex = pos;
+      }
+      if(m[0].length === 0) SCRIPTURE_SPAN_RE.lastIndex++;
+    }
+    return spans;
   }
 
   // ===================== ФОРМАТИРОВАНИЕ В СТИЛЕ OBSIDIAN =====================
@@ -635,70 +691,14 @@
       claims.push({ start: start, end: end, render: render });
     }
 
-    if(SCRIPTURE_RE){
-      SCRIPTURE_RE.lastIndex = 0;
-      var mScr;
-      while((mScr = SCRIPTURE_RE.exec(text))){
-        (function(a, b, m){
-          tryClaim(a, b, function(){
-            var canonical = BOOK_ALIASES[m[1]];
-            var link = canonical ? scriptureRefLink(canonical, Number(m[2]), m[3] ? Number(m[3]) : undefined, m[4] ? Number(m[4]) : undefined) : null;
-            var raw = text.slice(a, b);
-            if(!link) return escapeHtml(raw);
-            return '<a href="' + link + '" target="_blank" rel="noopener noreferrer" class="auto-link scripture-link">' + escapeHtml(raw) + '</a>';
-          });
-        })(mScr.index, mScr.index + mScr[0].length, mScr);
-
-        // Хвосты того же списка ссылок без повтора книги (см. SEMI_CONT_RE/COMMA_CONT_RE выше) —
-        // только если у только что распознанной ссылки есть каноническое название книги.
-        var canonicalForCont = BOOK_ALIASES[mScr[1]];
-        if(canonicalForCont){
-          var contPos = mScr.index + mScr[0].length;
-          var contChapter = Number(mScr[2]);
-          var contHasVerse = !!mScr[3];
-          var guard = 0;
-          while(guard++ < 50){
-            if(startsWithBookRef(text, contPos)) break; // новая книга ("; 1 Кор. 15:33"), не хвост
-            SEMI_CONT_RE.lastIndex = contPos;
-            var mSemi = SEMI_CONT_RE.exec(text);
-            if(mSemi){
-              (function(a, b, chapter, v1, v2){
-                tryClaim(a, b, function(){
-                  var link = scriptureRefLink(canonicalForCont, chapter, v1, v2);
-                  var raw = text.slice(a, b);
-                  if(!link) return escapeHtml(raw);
-                  return '<a href="' + link + '" target="_blank" rel="noopener noreferrer" class="auto-link scripture-link">' + escapeHtml(raw) + '</a>';
-                });
-              })(contPos, contPos + mSemi[0].length, Number(mSemi[1]), mSemi[2] ? Number(mSemi[2]) : undefined, mSemi[3] ? Number(mSemi[3]) : undefined);
-              contChapter = Number(mSemi[1]);
-              contHasVerse = !!mSemi[2];
-              contPos += mSemi[0].length;
-              continue;
-            }
-            if(contHasVerse){
-              COMMA_CONT_RE.lastIndex = contPos;
-              var mComma = COMMA_CONT_RE.exec(text);
-              if(mComma){
-                (function(a, b, v1, v2){
-                  tryClaim(a, b, function(){
-                    var link = scriptureRefLink(canonicalForCont, contChapter, v1, v2);
-                    var raw = text.slice(a, b);
-                    if(!link) return escapeHtml(raw);
-                    return '<a href="' + link + '" target="_blank" rel="noopener noreferrer" class="auto-link scripture-link">' + escapeHtml(raw) + '</a>';
-                  });
-                })(contPos, contPos + mComma[0].length, Number(mComma[1]), mComma[2] ? Number(mComma[2]) : undefined);
-                contPos += mComma[0].length;
-                continue;
-              }
-            }
-            break;
-          }
-          if(contPos > SCRIPTURE_RE.lastIndex) SCRIPTURE_RE.lastIndex = contPos;
-        }
-
-        if(mScr[0].length === 0) SCRIPTURE_RE.lastIndex++;
-      }
-    }
+    scriptureSpans(text).forEach(function(sp){
+      tryClaim(sp.start, sp.end, function(){
+        var link = sp.canonical ? scriptureRefLink(sp.canonical, sp.chapter, sp.v1, sp.v2) : null;
+        var raw = text.slice(sp.start, sp.end);
+        if(!link) return escapeHtml(raw);
+        return '<a href="' + link + '" target="_blank" rel="noopener noreferrer" class="auto-link scripture-link">' + escapeHtml(raw) + '</a>';
+      });
+    });
 
     // "![[имя]]" — вставленная картинка (задачи/комментарии, кнопка-скрепка, см.
     // initTaskGlobalToolbar ниже) — тот же синтаксис, что и в "Моих заметках". Сканируется ДО
@@ -7442,6 +7442,8 @@
     scriptureRegexSource: SCRIPTURE_RE.source,
     bookAliases: BOOK_ALIASES,
     scriptureRefLink: scriptureRefLink,
+    // полный разбор ссылок со всеми продолжениями (", 23", "; 5:1—23") — см. scriptureSpans выше
+    scriptureSpans: scriptureSpans,
     // для задач формата "- [ ] текст" / "- [x] текст" в режиме "без кода" (см. TaskActionsWidget в
     // mdeditor.js) — те же иконки/действия, что и у обычных задач на вкладках задач.
     CHECK_ICON_SVG: CHECK_ICON_SVG,
