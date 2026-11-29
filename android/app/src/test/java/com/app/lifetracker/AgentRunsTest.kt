@@ -1,4 +1,5 @@
 package com.app.lifetracker
+// Версия: 1.6 (29.11)
 // Версия: 1.5 (28.11) — тесты автопродления: время и дата снятия лимита, перезагрузка и «Дальше» в назначенное время, выключенное автопродление, «токены» важнее «Далее». Откат: AgentRunsTest.kt 1.4.
 // Версия: 1.4 (28.11) — тесты автонажатия «Далее» (autoNextDue): нажимается, пока fix.zip не пришёл; после fix.zip, у «Обычной задачи» и при токенах — нет. Откат: AgentRunsTest.kt 1.3.
 // Версия: 1.3 (28.11) — тесты истории агентов: фразы для журнала событий (закончил, кончились токены, продолжил, ошибка) и вызов onMark. Откат: AgentRunsTest.kt 1.2.
@@ -433,5 +434,15 @@ class AgentRunsTest {
     @Test fun stoppedByTokensStaysVisibleUntilAfterResumeTime() {
         val r = tokensRun("main", "r11", 0L, 1_000L)
         assertTrue(AgentRuns.visible(r.resumeAt).any { it.id == r.id })
+    }
+
+    @Test fun longLimitWaitKeepsFixQueueBusyUntilResumeTime() {
+        // лимит снимется через 20 ч: очередь fix.zip и агент заняты и спустя 6 ч после остановки (раньше отпускались)
+        val h = 3_600_000L
+        val r = tokensRun("main", "r12", 20 * h, 1_000L) // лимит снимется через 20 ч (resetAt), остановка — в 1 с
+        assertTrue(AgentRuns.fixBusy(8 * h))
+        assertTrue(AgentRuns.tabBusy("main", 8 * h))
+        assertTrue(AgentRuns.fixBusy(r.resumeAt))
+        assertFalse(AgentRuns.fixBusy(r.resumeAt + AgentRuns.STOP_HOLD_MS + 1))
     }
 }

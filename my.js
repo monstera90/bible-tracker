@@ -1,6 +1,7 @@
 /* ===========================================================================
    my.js
    Основная логика приложения «График чтения Библии»
+   Версия: 157.0 (29.11)
    Версия: 156.4 (29.11) — «Дополнительные возможности»: бегунок «Скорость прокрутки» на 7 положений (`SCROLL_SPEED_STEPS`, настройка по-устройству, localStorage `bibleScrollSpeed_v1`); 1-е положение — как раньше (ничего не включается), дальше быстрее: к прокрутке пальцем добавляется доля пути пальца и своя инерция после отпускания (`initScrollSpeed`). Откат: my.js 156.3.
    Версия: 156.3 (29.11) — заметки работают без синхронизации (mdeditor.js 26.0): после создания кода синхронизации (`handleCreateCode`) зовётся `MdEditor.onSyncEnabled()` — заметки, созданные на устройстве до этого, уходят в облако. Откат: my.js 156.2.
    Версия: 156.2 (29.11) — dep `getProgress` (`widgetProgressRings`) для конструктора виджетов: кольца прогресса (чтение Библии, часы за месяц/год, личные цели) для карточек «прогресс-бары» (widgets.js 7.14). Откат: my.js 156.1.
@@ -2304,6 +2305,8 @@
   // См. moveTaskToEdge/moveCommentToEdge.
   var ARROW_TOP_ICON_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" style="transform:rotate(-90deg)"><path d="M5 12h13"></path><path d="M13 6l6 6-6 6"></path></svg>';
   var ARROW_BOTTOM_ICON_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" style="transform:rotate(90deg)"><path d="M5 12h13"></path><path d="M13 6l6 6-6 6"></path></svg>';
+  // молния — кнопка «отправить в работу сразу» (.task-sendnow-btn, вкладка «Задачи в работе»)
+  var SEND_NOW_ICON_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M13 2.5L5 13.5h6l-1 8 8-11h-6l1-8z"></path></svg>';
   var CHECK_ICON_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12l5 5L20 6"></path></svg>';
   var LINK_NEXT_ICON_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M10 13a5 5 0 0 0 7 0l3-3a5 5 0 0 0-7-7l-1 1"></path><path d="M14 11a5 5 0 0 0-7 0l-3 3a5 5 0 0 0 7 7l1-1"></path></svg>';
   // часы — пиктограмма напоминания (.task-reminder-btn, см. taskReminderBtnHtml)
@@ -24338,7 +24341,10 @@
   function taskWorktasksBtnHtml(task, id){
     var n = claudeTaskNumber(task, id);
     var qk = n ? claudeTaskQueueKind(id) : "";
-    return '<button type="button" class="task-icon-btn task-worktasks-btn' + taskWorktasksBtnClass(task) + (n ? ' has-claude-num' : '') + (n && claudeTaskCommitted(id) ? ' committed' : '') + (qk ? ' is-queued' : '') + '" data-id="' + id + '" title="' +
+    // слева от сундучка на вкладке «Задачи в работе»: отправить задачу выбранному агенту сразу, мимо очереди
+    var sendNow = (currentSettingsTab === "worktasks" && !(isGroupTaskId(id) && isGroupTasksReadOnly()))
+      ? '<button type="button" class="task-icon-btn task-sendnow-btn" data-id="' + id + '" title="Отправить сразу выбранному агенту (мимо очереди)">' + SEND_NOW_ICON_SVG + '</button>' : '';
+    return sendNow + '<button type="button" class="task-icon-btn task-worktasks-btn' + taskWorktasksBtnClass(task) + (n ? ' has-claude-num' : '') + (n && claudeTaskCommitted(id) ? ' committed' : '') + (qk ? ' is-queued' : '') + '" data-id="' + id + '" title="' +
       (qk ? 'В очереди: Claude ' + n + (qk === "fix" ? ' (fix.zip)' : '') : (n ? 'В работе: отправлено в Claude ' + n : 'В работе')) + '">' + (n ? '<span class="task-claude-num">' + n + '</span>' : TASK_MOVE_ICON_SVG("worktasks")) + '</button>';
   }
   // долгое нажатие на неактивный чемоданчик: задача уходит свободному агенту (вкладке Claude без задач последние 5 ч 1 мин).
@@ -24359,6 +24365,22 @@
       var tabId = mod.pickFreeTab(); // выбор мог занять время — берём свободного на момент отправки
       if(!tabId){ noFree(); return; }
       if(sendTaskToClaude(id, tabId, mode) && typeof after === "function") after();
+    });
+  }
+  // кнопка-молния слева от сундучка (вкладка «Задачи в работе»): выбрать агента и режим и отправить задачу ему сразу, не вставая в очередь.
+  // after() — перерисовка строки после успешной отправки
+  function sendTaskNowToClaude(id, after){
+    flushPendingTaskEdits();
+    openClaudeTaskPicker(id, function(tabId, mode){
+      if(sendTaskToClaude(id, tabId, mode, true) && typeof after === "function") after();
+    });
+  }
+  function bindSendNowBtn(body, id, after){
+    var btn = body.querySelector(".task-sendnow-btn");
+    if(!btn) return;
+    btn.addEventListener("click", function(e){
+      e.stopPropagation();
+      sendTaskNowToClaude(id, function(){ taskKeepListStill(body, after); });
     });
   }
   function closeClaudeTaskPicker(){
@@ -24481,7 +24503,8 @@
   }
   // отправка: true — оболочка приняла задачу (или, если у задачи есть картинки, принято к отправке: они собираются в фоне),
   // сундучок переведён в «в работе» с номером вкладки
-  function sendTaskToClaude(id, tabId, mode){
+  // immediate — «отправить сразу» (кнопка-молния): мимо очереди оболочки; ждущая в очереди запись этой задачи снимается
+  function sendTaskToClaude(id, tabId, mode, immediate){
     if(isGroupTaskId(id) && isGroupTasksReadOnly()) return false;
     var plain = mode === "plain"; // «Обычная задача»: без архива репозитория и без автокоммита
     var task = getTaskById(id), mod = window.ClaudeTabMod;
@@ -24492,8 +24515,19 @@
     if(!textOnly && !imgNames.length){ showShortToast("У задачи нет текста — отправлять нечего", 2600); return false; }
     // очередь оболочки: свободному агенту (а у fix.zip — ещё и свободной очереди fix.zip) задача уходит сразу, иначе ждёт и уходит сама;
     // на старой оболочке без очереди — как раньше, сразу
-    var useQueue = !!(mod && typeof mod.canQueue === "function" && mod.canQueue());
+    var useQueue = !immediate && !!(mod && typeof mod.canQueue === "function" && mod.canQueue());
     var qKind = plain ? "plain" : "fix";
+    if(immediate){
+      if(!mod || typeof mod.canSendTask !== "function" || !mod.canSendTask()){
+        showShortToast("Отправка задачи в Claude работает только в приложении (APK) с обновлённой оболочкой", 4000);
+        return false;
+      }
+      if(claudeTaskQueueKind(id)){ // задача ждёт в очереди: снимаем её оттуда, иначе уйдёт второй раз
+        var cancelled = false;
+        try{ cancelled = typeof mod.queueCancel === "function" && mod.queueCancel(id); }catch(e){}
+        if(!cancelled){ showShortToast("Задача уже отправляется из очереди", 3000); return false; }
+      }
+    }
     if(plain && !useQueue && !(mod && typeof mod.canSendPlain === "function" && mod.canSendPlain())){
       showShortToast("«Обычная задача» работает только в обновлённом приложении (APK)", 4000);
       return false;
@@ -26189,7 +26223,7 @@
       var kids = Array.prototype.slice.call(actions.children);
       for(var i = 0; i < kids.length; i++){
         var k = kids[i];
-        if(k.classList.contains("task-worktasks-btn") || k.classList.contains("task-reminder-btn")) r.appendChild(k);
+        if(k.classList.contains("task-sendnow-btn") || k.classList.contains("task-worktasks-btn") || k.classList.contains("task-reminder-btn")) r.appendChild(k);
         else l.appendChild(k);
       }
       actions.appendChild(l); actions.appendChild(r);
@@ -26711,6 +26745,7 @@
         if(effectiveTab === "worktasks") renderTaskTabList(effectiveTab, id);
         else renderTaskRowView(id, tabKey, onAfterAction);
       };
+      bindSendNowBtn(body, id, afterWorktasksChange);
       bindTapOrHold(worktasksBtn, function(){
         flushPendingTaskEdits();
         openClaudeTaskPicker(id, function(tabId, mode){
@@ -27617,6 +27652,7 @@
       // ИЗМЕНЕНО — тот же цикл тап/долгое нажатие, что и в bindTaskRowActions выше (bindTapOrHold).
       var worktasksBtn = body.querySelector(".task-worktasks-btn");
       if(worktasksBtn){
+        bindSendNowBtn(body, id, function(){ renderRowView(id); });
         bindTapOrHold(worktasksBtn, function(){
           flushPendingTaskEdits();
           openClaudeTaskPicker(id, function(tabId, mode){

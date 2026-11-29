@@ -1,5 +1,6 @@
 /* ===========================================================================
    claudetab.js
+   Версия: 2.5 (29.11)
    Версия: 2.4 (28.11) — очередь задач вкладки «Задачи в работе»: `canQueue()`, `queueTask(tabId, taskId, text, images, plain)` → "sent" | "queued" | "" (мост `claudeQueueTask`: свободному агенту задача уходит сразу, занятому — в очередь оболочки), `queueState()`, `queueCancel(id)`, `queueRelease(mode)`, `pollResults()`. Откат: claudetab.js 2.3.
    Версия: 2.3 (28.11) — `pickFreeTab(skip)`: необязательный список id вкладок, которые не брать (нужен отправке задачи по часам: пока предыдущая отправка ещё не отметила вкладку занятой, второй задаче она не достаётся). Без аргумента всё как раньше. Откат: claudetab.js 2.2.
    Версия: 2.2 (28.11) — опрос успешных коммитов fix.zip (мост `claudeTaskCommits`, раз в 3 с и при возврате на страницу): `ClaudeTabMod.onTaskCommit(taskId, tabId)` — my.js рисует у сундучка белую окантовку. Откат: claudetab.js 2.1.
@@ -495,7 +496,18 @@
   function queueCancel(taskId){
     var b = window.LifeTrackerNative;
     if(!canQueue() || typeof taskId !== "string") return false;
-    try{ return !!b.claudeQueueCancel(taskId); }catch(e){ return false; }
+    var ok = false;
+    try{ ok = !!b.claudeQueueCancel(taskId); }catch(e){ ok = false; }
+    if(ok){ // задача из очереди снята: она больше не «отправляется» (иначе повторная отправка в течение 6 минут не сработала бы) и вкладке не засчитана
+      var fl = taskInflight[taskId];
+      if(fl){
+        var lm = lastLoad();
+        if(lm[fl.tab] === fl.t){ if(fl.prev) lm[fl.tab] = fl.prev; else delete lm[fl.tab]; lastSave(lm); }
+        delete taskInflight[taskId];
+        if(taskPendingCount > 0) taskPendingCount--;
+      }
+    }
+    return ok;
   }
   // «не ждать»: снять ожидание запусков, которые держат очередь mode ("fix" | "plain"); сколько снято
   function queueRelease(mode){
