@@ -1,4 +1,5 @@
 package com.app.lifetracker
+// Версия: 26.3 (29.11) — журнал нажатий на остров (`dlog` → журнал «bg» через SiteMedia.log): что решили DOWN/UP, состояние окна, исключения при раскрытии; `expand` больше не залипает в «раскрыта», если отрисовка карточки упала. Откат: InAppIsland.kt 26.2.
 // Версия: 26.2 (29.11) — Claude задал вопрос: у запуска агента состояние ST_ASK — справа от камеры голубой кружок с «?», нажатие по нему открывает вкладку Claude этого агента (где ждёт вопрос); такое занятие встаёт в капсуле первым (`Item.urgent`). Откат: InAppIsland.kt 26.1.
 // Версия: 26.1 (28.11) — карточка агента: круглая кнопка-петля «автопродление» у остановленной задачи (токены кончились / «Далее»): нажатие включает и выключает AgentRuns.autoRenew, в строке карточки — когда продолжу. Откат: InAppIsland.kt 26.0.
 // Версия: 26.0 (28.11)
@@ -294,6 +295,11 @@ class InAppIsland private constructor(private val appCtx: Context) {
 
     private fun dp(v: Float) = (v * density).roundToInt()
 
+    /** Журнал нажатий на остров: попадает в журнал «bg» вместе с записями видео (пока видео играет в фоне). */
+    private fun dlog(text: String) {
+        try { SiteMedia.log("остров: " + text) } catch (e: Exception) { }
+    }
+
     /** Начертание нужного веса (как у системного острова: название 400, время 700); на старых Android — обычное/жирное. */
     private fun weighted(weight: Int): Typeface =
         if (android.os.Build.VERSION.SDK_INT >= 28) Typeface.create(Typeface.DEFAULT, weight, false)
@@ -555,6 +561,7 @@ class InAppIsland private constructor(private val appCtx: Context) {
         }
         if (mode != 2) return
         val old = winLp ?: return
+        dlog("raiseToTop: остров поднимается выше окна видео")
         val lp = WindowManager.LayoutParams()
         lp.copyFrom(old)
         try {
@@ -992,6 +999,7 @@ class InAppIsland private constructor(private val appCtx: Context) {
                 tapArmed = !expanded && (!animating || animTo == 0f) && pill.visibility == View.VISIBLE && inPill(ev.x, ev.y)
                 tapItem = if (tapArmed) curItems.firstOrNull() else null
                 if (tapItem == null) tapArmed = false
+                dlog("DOWN armed=$tapArmed item=${tapItem?.key} first=${curItems.firstOrNull()?.key} exp=$expanded anim=$animating prog=$progress pillVis=${pill.visibility == View.VISIBLE} inPill=${inPill(ev.x, ev.y)} xy=${ev.x.toInt()},${ev.y.toInt()} mode=$mode attached=$attached win=${winLp?.width}x${winLp?.height}@${winLp?.x},${winLp?.y} pill=${pill.left},${pill.top},${pill.right},${pill.bottom}")
                 tapX = ev.x
                 tapY = ev.y
                 handler.removeCallbacks(longStopTask)
@@ -1005,12 +1013,14 @@ class InAppIsland private constructor(private val appCtx: Context) {
                 handler.removeCallbacks(longStopTask)
                 val m = tapItem
                 val fire = tapArmed && !expanded && (!animating || animTo == 0f) && inPill(ev.x, ev.y)
+                dlog("UP fire=$fire armed=${tapArmed} item=${m?.key} exp=$expanded anim=$animating inPill=${inPill(ev.x, ev.y)}")
                 tapArmed = false
                 if (fire && m != null) {
                     if (m.onRing != null && hitsRing(ev.rawX, ev.rawY)) ringTap(m) else activate(m)
                 }
             }
             MotionEvent.ACTION_CANCEL -> {
+                dlog("CANCEL armed=$tapArmed exp=$expanded anim=$animating")
                 handler.removeCallbacks(longStopTask)
                 tapArmed = false
             }
@@ -1024,7 +1034,17 @@ class InAppIsland private constructor(private val appCtx: Context) {
         resetCardCache()
         expandedAt = System.currentTimeMillis()
         card.visibility = View.VISIBLE
-        refresh()
+        try {
+            refresh()
+        } catch (e: Exception) {
+            // отрисовка карточки упала: без этого остров залипал в «раскрыта» без анимации и больше не нажимался
+            dlog("expand($key): исключение " + e.javaClass.simpleName + ": " + e.message + " @ " + (e.stackTrace.firstOrNull()?.toString() ?: ""))
+            expanded = false
+            card.visibility = View.GONE
+            selKey = null
+            return
+        }
+        dlog("expand($key): ok, items=" + curItems.size + " selFound=" + (selItem() != null))
         animateTo(1f, 420L, OvershootInterpolator(1.1f))
     }
 
