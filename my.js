@@ -1,6 +1,7 @@
 /* ===========================================================================
    my.js
    Основная логика приложения «График чтения Библии»
+   Версия: 157.3 (29.11) — убрана функция «Скорость прокрутки» (бегунок во вкладке «Дополнительные возможности», `SCROLL_SPEED_*`, `initScrollSpeed`): прокрутка пальцем снова целиком у браузера. Откат: my.js 157.2.
    Версия: 157.2 (29.11) — повторное нажатие на язычок «Claude» (set2s_10) открывает второй экран «Агенты» с кнопкой «Отправить всем «Привет»» (`ClaudeTabMod.toggleAgents`, claudetab.js 2.6), ещё одно — возвращает к Claude. Откат: my.js 157.1.
    Версия: 157.1 (29.11) — внешние ссылки приложения (заметки, задачи, переписка с Claude…) открываются во вкладке «Ссылки» ряда «Интернет» (usertabs.js 5.6): `window.__ltOpenLink(url)` — её зовёт оболочка (MainActivity.openLink), страница кладёт адрес поверх истории вкладки и открывает вкладку; «домик» нижнего ряда (`mountSiteFabRow`) у неё не рисуется (`onHome === null`). Откат: my.js 157.0.
    Версия: 157.0 (29.11)
@@ -1331,144 +1332,6 @@
     layoutSettingsModal();
   }
   applyLeftHanded(isLeftHanded());
-
-  // ===================== СКОРОСТЬ ПРОКРУТКИ ПАЛЬЦЕМ =====================
-  // Вкладка «Дополнительные возможности», бегунок на 7 положений. Настройка ПО-УСТРОЙСТВУ (localStorage, в облако не идёт).
-  // 1-е положение — как есть сейчас: обработчики ничего не делают, прокрутка целиком у браузера. Положения 2–7 ускоряют:
-  // браузер прокручивает как обычно, а мы ДОБАВЛЯЕМ к этому (mul − 1) долей пути пальца, а после отпускания — свою инерцию
-  // той же доли скорости (затухание ~ как у браузера). Поэтому ничего не блокируем (слушатели пассивные, preventDefault нет):
-  // жест, который уже перехватил другой код (удержание/перетаскивание карточек, ручки выделения — defaultPrevented), щипок
-  // двумя пальцами и горизонтальные жесты не ускоряются. Прокручиваемый элемент — ближайший предок касания с overflow-y
-  // auto/scroll и запасом хода в нужную сторону (так же выбирает браузер); колёсики времени (.item-wheel) не трогаем.
-  var SCROLL_SPEED_KEY = "bibleScrollSpeed_v1";
-  var SCROLL_SPEED_STEPS = [1, 1.25, 1.5, 1.8, 2.2, 2.7, 3.3];
-  var SCROLL_SPEED_DEFAULT_IDX = 0;
-  function getScrollSpeedIdx(){
-    var v = null;
-    try{ v = localStorage.getItem(SCROLL_SPEED_KEY); }catch(e){}
-    var n = parseInt(v, 10);
-    return (n >= 0 && n < SCROLL_SPEED_STEPS.length) ? n : SCROLL_SPEED_DEFAULT_IDX;
-  }
-  function setScrollSpeedIdx(i){
-    i = Math.max(0, Math.min(SCROLL_SPEED_STEPS.length - 1, parseInt(i, 10) || 0));
-    try{ localStorage.setItem(SCROLL_SPEED_KEY, String(i)); }catch(e){}
-  }
-  function scrollSpeedLabel(i){
-    if(i <= 0) return "как сейчас";
-    return "×" + String(SCROLL_SPEED_STEPS[i]).replace(".", ",");
-  }
-  var ssG = null;         // текущий жест: {target, x, y, sx, sy, axis, dead, chain, el, samples}
-  var ssFlingRaf = 0;
-  function ssStopFling(){
-    if(ssFlingRaf){
-      try{ cancelAnimationFrame(ssFlingRaf); }catch(e){}
-      ssFlingRaf = 0;
-    }
-  }
-  // предки касания, которые вообще прокручиваются по вертикали (один раз на жест — getComputedStyle не на каждое движение)
-  function ssBuildChain(target){
-    var chain = [];
-    var el = target && target.nodeType === 1 ? target : (target && target.parentElement);
-    while(el && el !== document.documentElement){
-      if(el.classList && el.classList.contains("item-wheel")) return []; // колёсико времени — точный шаг, не трогаем
-      if(el.tagName === "INPUT" && el.type === "range") return [];       // бегунки
-      var oy = "";
-      try{ oy = window.getComputedStyle(el).overflowY; }catch(e){}
-      if((oy === "auto" || oy === "scroll") && el.scrollHeight - el.clientHeight > 1) chain.push(el);
-      el = el.parentElement;
-    }
-    return chain;
-  }
-  // первый элемент цепочки с запасом хода: dir > 0 — содержимое едет вверх (scrollTop растёт), dir < 0 — вниз
-  function ssPick(chain, dir){
-    for(var i = 0; i < chain.length; i++){
-      var el = chain[i];
-      var max = el.scrollHeight - el.clientHeight;
-      if(dir > 0 ? el.scrollTop < max - 1 : el.scrollTop > 1) return el;
-    }
-    return null;
-  }
-  function ssOnStart(e){
-    ssStopFling();
-    ssG = null;
-    var mul = SCROLL_SPEED_STEPS[getScrollSpeedIdx()];
-    if(!(mul > 1) || !e.touches || e.touches.length !== 1) return;
-    var t = e.touches[0];
-    ssG = { mul: mul, target: e.target, x: t.clientX, y: t.clientY, sx: 0, sy: 0, axis: "", dead: false, chain: null, el: null, samples: [{ t: Date.now(), y: t.clientY }] };
-  }
-  function ssOnMove(e){
-    var g = ssG;
-    if(!g || g.dead) return;
-    if(e.touches.length !== 1 || e.defaultPrevented){ g.dead = true; return; }
-    var t = e.touches[0];
-    var dy = t.clientY - g.y;
-    var dx = t.clientX - g.x;
-    g.x = t.clientX; g.y = t.clientY;
-    if(!g.axis){
-      g.sx += dx; g.sy += dy;
-      if(Math.abs(g.sx) < 8 && Math.abs(g.sy) < 8) return;
-      if(Math.abs(g.sx) > Math.abs(g.sy)){ g.dead = true; return; } // горизонтальный жест
-      g.axis = "y";
-      g.chain = ssBuildChain(g.target);
-      if(!g.chain.length){ g.dead = true; return; }
-      g.samples = [{ t: Date.now(), y: t.clientY }];
-      return;
-    }
-    var now = Date.now();
-    g.samples.push({ t: now, y: t.clientY });
-    if(g.samples.length > 6) g.samples.shift();
-    if(!dy) return;
-    var dir = dy < 0 ? 1 : -1;
-    var el = ssPick(g.chain, dir);
-    if(!el) return;
-    g.el = el;
-    el.scrollTop += -dy * (g.mul - 1);
-  }
-  function ssOnEnd(e){
-    var g = ssG;
-    ssG = null;
-    if(!g || g.dead || g.axis !== "y" || !g.el) return;
-    var s = g.samples;
-    if(!s || s.length < 2) return;
-    var last = s[s.length - 1], first = s[0];
-    var now = Date.now();
-    if(now - last.t > 90) return; // палец перед отрывом остановился — инерции нет
-    var span = last.t - first.t;
-    if(span < 16) return;
-    var v = (last.y - first.y) / span; // px/мс; < 0 — палец вверх, содержимое едет вверх
-    if(Math.abs(v) < 0.25) return;
-    var vel = -v * (g.mul - 1); // px/мс прокрутки: добавка к собственной инерции браузера
-    var el = g.el, chain = g.chain;
-    var prevTs = 0;
-    var TAU = 350; // мс: постоянная затухания, близка к инерции браузера
-    var step = function(ts){
-      ssFlingRaf = 0;
-      if(!prevTs){ prevTs = ts; ssFlingRaf = requestAnimationFrame(step); return; }
-      var dt = Math.min(48, ts - prevTs);
-      prevTs = ts;
-      vel *= Math.exp(-dt / TAU);
-      if(Math.abs(vel) < 0.02) return;
-      var cur = el;
-      if(!(vel > 0 ? el.scrollTop < el.scrollHeight - el.clientHeight - 1 : el.scrollTop > 1)){
-        cur = ssPick(chain, vel > 0 ? 1 : -1); // упёрлись в край — тот же выбор, что при касании (цепочка предков)
-        if(!cur) return;
-        el = cur;
-      }
-      var before = el.scrollTop;
-      el.scrollTop = before + vel * dt;
-      if(el.scrollTop === before) return;
-      ssFlingRaf = requestAnimationFrame(step);
-    };
-    ssFlingRaf = requestAnimationFrame(step);
-  }
-  function ssOnCancel(){ ssG = null; ssStopFling(); }
-  function initScrollSpeed(){
-    var opt = { passive: true };
-    document.addEventListener("touchstart", ssOnStart, opt);
-    document.addEventListener("touchmove", ssOnMove, opt);
-    document.addEventListener("touchend", ssOnEnd, opt);
-    document.addEventListener("touchcancel", ssOnCancel, opt);
-  }
 
   // ===================== РАЗМЕР ЯЗЫЧКОВ ОКНА НАСТРОЕК =====================
   // Вкладка «Внешний вид», пункт «Размер язычков»: 50 / 65 / 75 / 100 %. 50 % — прежний размер: длина язычка 40px (это
@@ -19866,18 +19729,12 @@
     var hourNotesOn = isHourNotesEnabled();
     var showAllTasksOn = getShowAllTasksEnabled();
     var debugModeOn = window.Debug ? window.Debug.isEnabled() : false;
-    var scrollSpeedIdx = getScrollSpeedIdx();
     container.innerHTML =
       '<div class="settings-gear-tab">' + // обёртка для размера шрифта от «Аа»
       '<h3 class="common-tab-title">Дополнительные возможности</h3>' +
       '<div class="settings-row"><span>Добавить дополнительный счётчик</span><input type="checkbox" id="settingsHourCb"' + (hourOn ? " checked" : "") + '></div>' +
       '<div class="settings-row" id="settingsHourNotesRow" style="' + (hourOn ? "" : "display:none;") + '"><span>Добавить комментарий в дополнительный счётчик</span><input type="checkbox" id="settingsHourNotesCb"' + (hourNotesOn ? " checked" : "") + '></div>' +
       '<div class="settings-row"><span>Показать все мои задачи</span><input type="checkbox" id="settingsShowAllTasksCb"' + (showAllTasksOn ? " checked" : "") + '></div>' +
-      '<div class="settings-row" style="flex-direction:column; align-items:stretch; gap:6px;">' +
-        '<div style="display:flex; justify-content:space-between; align-items:baseline; gap:8px;"><span>Скорость прокрутки</span><span id="settingsScrollSpeedVal" style="font-size:12px; color:var(--ink-soft);">' + scrollSpeedLabel(scrollSpeedIdx) + '</span></div>' +
-        '<input type="range" class="fontsize-bar-range" id="settingsScrollSpeedRange" min="0" max="' + (SCROLL_SPEED_STEPS.length - 1) + '" step="1" value="' + scrollSpeedIdx + '" aria-label="Скорость прокрутки">' +
-        '<div class="modal-note">Левое положение — как сейчас, правее — быстрее. Действует на прокрутку пальцем во всём приложении.</div>' +
-      '</div>' +
       '<div class="settings-row" style="border-bottom:none;"><span>Включить режим отладки</span><input type="checkbox" id="settingsDebugModeCb"' + (debugModeOn ? " checked" : "") + '></div>' +
       // ярлык сканера QR-кодов карточек на рабочий стол: только в приложении (оболочка), в браузере создать ярлык нельзя
       (hasScanShortcutBridge() ?
@@ -19915,16 +19772,6 @@
       setShowAllTasksEnabled(this.checked);
       refreshSettingsTabsVisibility();
     });
-
-    var scrollSpeedRange = document.getElementById("settingsScrollSpeedRange");
-    if(scrollSpeedRange){
-      var scrollSpeedVal = document.getElementById("settingsScrollSpeedVal");
-      scrollSpeedRange.addEventListener("input", function(){
-        var i = parseInt(this.value, 10) || 0;
-        setScrollSpeedIdx(i);
-        if(scrollSpeedVal) scrollSpeedVal.textContent = scrollSpeedLabel(i);
-      });
-    }
 
     document.getElementById("settingsDebugModeCb").addEventListener("change", function(){
       // Логика режима отладки (localStorage-флаг + панель логов) живёт в debug.js, здесь только
@@ -29143,7 +28990,6 @@
   try{ applyTaskIconScale(getTaskIconScalePct(), false); }catch(e){} // сохранённый размер значков задач — до первой отрисовки списков
   refreshSettingsTabsVisibility();
   initTabScrollTracking();
-  try{ initScrollSpeed(); }catch(e){}
   setInterval(function(){ updateOverallProgress(); updateMissedBanner(); checkHourBoundaries(); refreshYearGridIfOpen(); }, 30 * 60 * 1000);
   checkForSharedFile();
   try{ pullNativeQuickTasks(); }catch(e){ if(window.Debug) window.Debug.log("Быстрая задача: " + (e && e.message ? e.message : e)); }
