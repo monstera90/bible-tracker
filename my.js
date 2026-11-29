@@ -1,6 +1,7 @@
 /* ===========================================================================
    my.js
    Основная логика приложения «График чтения Библии»
+   Версия: 156.2 (29.11) — dep `getProgress` (`widgetProgressRings`) для конструктора виджетов: кольца прогресса (чтение Библии, часы за месяц/год, личные цели) для карточек «прогресс-бары» (widgets.js 7.14). Откат: my.js 156.1.
    Версия: 156.1 (28.11) — очередь задач на вкладке «Задачи в работе» (ТЗ 28.11): задача, которую нельзя отправить сразу (агент занят; для fix.zip — идёт другая fix.zip), встаёт в очередь оболочки (`ClaudeTabMod.queueTask`) и отображается под разделителем «Очередь» (обычные) или «Очередь fix.zip» цвета темы; разделитель исчезает, когда в его очереди нет задач (`renderTaskTabList`, `splitWorkTasksByQueue`, `claudeQueueSync`); сундучок ждущей задачи — кольцо с номером агента; долгое нажатие на сундучок снимает задачу с очереди; долгое нажатие на разделитель — «не ждать» (`claudeQueueRelease`). Откат: 156.0.
    Версия: 156.0 (28.11) — структурная правка: часы у задачи — больше не напоминание, а отправка задачи свободному агенту Claude в заданное время (`sendDueTaskToFreeClaude`, `claudeLastMode`; dep `sendDueTask` модуля уведомлений 5.0). Срок по-прежнему в `c.remindAt` и выбирается той же плашкой; в назначенный момент задача уходит вкладке Claude, которой не давали задач последние 5 ч 1 мин (`ClaudeTabMod.pickFreeTab(skip)`, claudetab.js 2.3), режим — тот, каким отправляли в прошлый раз (`claudeTaskLastMode_v1`, по умолчанию fix.zip). Нет свободного агента — ждёт первого освободившегося; срок старше суток не отправляется. После отправки срок снимается. Подсказка и справка у часов переписаны. Откат: my.js 155.0.
    Версия: 155.0 (28.11) — сундучок с цифрой агента: когда fix.zip этой задачи успешно скачан и закоммичен (оболочка → `ClaudeTabMod.onTaskCommit`, `onClaudeTaskCommit`), в круге появляется тонкая белая окантовка (`.committed`, modals.css 23.10); размер кнопки не меняется. Отметка хранится в записи `claudeTaskTabs_v1` (`done`), снимается новой отправкой и сбросом сундучка. «Нечего коммитить» и ошибка окантовку не дают. Откат: my.js 154.9.
@@ -10571,6 +10572,7 @@
         getItemCards: ensureItemCards,
         listBooks: widgetBooksList, // книги пользователя для карточки «Книги» виджета: Promise<[{id, name, hash}]>
         bookCover: widgetBookCover, // обложка книги: Promise<{url, pos}|null>
+        getProgress: widgetProgressRings, // кольца прогресса для карточек «прогресс-бары»: [{label, detail, frac}] — чтение, часы за месяц/год, личные цели
         listNotes: widgetNotesList, // заметки-карточки в карточке «Заметки»: [{id (с приставкой nt_), name, color, time}] или null, пока заметки не загружены
         // задачи и события календаря для карточек стопки (галочки «Показывать задачи» / «Показывать события календаря»)
         getCalendarFeed: function(from, to){
@@ -21497,6 +21499,41 @@
       rem.textContent = (remHours >= HOUR_SEGMENT_LABEL_MIN) ? Math.round(remHours) : "";
       segHolder.appendChild(rem);
     }
+  }
+
+  // Кольца для карточек «прогресс-бары» в виджетах (widgets.js, dep getProgress): те же числа, что в панели «Прогресс» — чтение Библии,
+  // часы за месяц, часы за год (цель 50 часов) и личные цели с задачами. Цели без задач не показываются.
+  function widgetProgressRings(){
+    var out = [];
+    try{
+      var tc = TOTAL_CHAPTERS || 0;
+      out.push({ label: "Чтение Библии", detail: totalChecked + " из " + tc + " глав", frac: tc ? totalChecked / tc : 0 });
+    }catch(e){}
+    try{
+      var goal = getHourGoal();
+      if(goal){
+        var monthMin = sumHourLogsSince(getMonthPeriodStart() || Date.now());
+        out.push({ label: "Часы за месяц", detail: formatHHMM(monthMin) + " из " + goal + " ч", frac: goal > 0 ? monthMin / (goal * 60) : 0 });
+        if(goal === 50){
+          var months = getMonthsToSeptember(), yearStart = getYearPeriodStart();
+          if(months && yearStart){
+            var target = months * 50 * 60;
+            var closed = getClosedMonthSegments().filter(function(s){ return s.periodStart >= yearStart; });
+            var ach = closed.reduce(function(a, s){ return a + s.minutes; }, 0) + monthMin;
+            out.push({ label: "Часы за год", detail: Math.round(ach / 60) + " из " + Math.round(target / 60) + " ч", frac: target > 0 ? ach / target : 0 });
+          }
+        }
+      }
+    }catch(e){}
+    try{
+      getAllGoals().forEach(function(g){
+        var tasks = (g.data && g.data.tasks) || [];
+        if(!tasks.length) return;
+        var done = tasks.filter(function(t){ return t.checked; }).length;
+        out.push({ label: g.data.title || "Без названия", detail: done + " из " + tasks.length, frac: done / tasks.length });
+      });
+    }catch(e){}
+    return out;
   }
 
   function renderHourBars(){

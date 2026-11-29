@@ -1,5 +1,6 @@
 /* ===========================================================================
    widgets.js
+   Версия: 7.14 (29.11) — галочка «Отображать прогресс-бары (круговые)» (`progress`, цвет `progressColor`, палитра `icfColors8`): служебные карточки с кольцами прогресса — чтение Библии, часы за месяц и за год, личные цели (те же числа, что на вкладке «Прогресс»; dep `getProgress` из my.js). На карточке до четырёх колец, колец больше — следующая карточка (до трёх). Лицо рисует страница (`drawProgressFace`) и шлёт оболочке обычной карточкой `pg_<id виджета>_<n>` (оболочку менять не нужно); нажатие открывает вкладку «Прогресс» (код-комбо «открыть вкладку set2s_12»). Числа изменились → `feedChanged` сверяет `progSig` и шлёт виджеты заново. Откат: widgets.js 7.13.
    Версия: 7.13 (21.11) — `dropNote` (заметка снята двойным нажатием в самом виджете) больше не показывает тост; тост остаётся только при двойном нажатии на карточку-заметку в приложении (`dropNoteEverywhere`). Откат: widgets.js 7.12.
    Версия: 7.12 (21.11) — свой тост при снятии заметки со всех виджетов («…в ваших виджетах», `TOAST_NOTE_OFF_ALL`). Откат: widgets.js 7.11.
    Версия: 7.11 (21.11) — `dropNoteEverywhere(id)`: двойное нажатие на карточку-заметку в приложении убирает её из всех виджетов, куда она добавлена. Откат: widgets.js 7.10.
@@ -58,6 +59,10 @@
   var LEGACY_BAT_COLOR = "#2175d9"; // цвет карточки заряда у виджетов, сохранённых до выбора цвета: остаются синими
   var TASK_COLOR = "#1e88e5"; // цвет карточек задач по умолчанию (синий макета; квадрат палитры QR-кодов)
   var CHARGE_COLOR = "#43a047"; // цвет карточки «Заряд телефона достиг 80 %» по умолчанию (зелёный из палитры карточек; в оболочке — QrCharge.DEFAULT_COLOR)
+ var PROGRESS_COLOR = "#3949ab"; // цвет карточек с прогресс-барами по умолчанию (индиго)
+  var PROGRESS_PER_CARD = 4; // колец на одной карточке (2×2)
+  var PROGRESS_MAX_CARDS = 3; // карточек с кольцами на один виджет (до 12 колец)
+  var PROGRESS_CODE = 'lt://v1/combo/[["o","set2s_12"]]'; // нажатие на карточку: «открыть вкладку» «Прогресс» (формат cardscan.js comboCode)
  var RPE_COLOR = "#8000ff"; // цвет карточки «Как тренировка?» (фиолетовый макета; в оболочке — QrRpe.DEFAULT_COLOR)
   var EVENT_COLOR = "#317bf6"; // цвет карточки события по умолчанию (синий макета, чуть насыщеннее)
   var DYN_LAST_KEY = "widgetsDynColors_v1"; // последний выбранный цвет карточек задач/событий: {task, event}
@@ -131,6 +136,7 @@ var DAY_MS = 86400000;
     var syncTimer = null;
     var feedTimer = null;
     var lastFeedSig = "";
+    var lastProgSig = "";
     var pngCache = {};
     var styleDone = false;
 
@@ -153,6 +159,7 @@ var DAY_MS = 86400000;
         w.tasks = !!w.tasks; w.events = !!w.events; w.eventsSoon = !!w.events && !!w.eventsSoon; w.eventsDays = normDays(w.eventsDays, w.eventsSoon ? 2 : 1); w.alarms = !!w.alarms; w.habits = !!w.habits; w.habitCfg = normHabitCfg(w.habitCfg); w.timers = !!w.timers; w.timerCfg = normTimerCfg(w.timerCfg); splitNotes(w); w.books = !!w.books; w.bookList = normBookList(w.bookList, MAX_BOOKS, false); w.notes = !!w.notes; w.noteList = normBookList(w.noteList, MAX_NOTES, true); w.rpeAsk = !!w.rpeAsk; w.moodAsk = !!w.moodAsk;
         w.tasksColor = normHex(w.tasksColor); w.eventsColor = normHex(w.eventsColor);
         w.rpeColor = normHex(w.rpeColor) || RPE_COLOR; w.moodColor = normHex(w.moodColor) || RPE_COLOR; // служебные карточки: пусто — фиолетовый макета, как было до палитры
+        w.progress = !!w.progress; w.progressColor = normHex(w.progressColor) || PROGRESS_COLOR;
         w.chargeDone = !!w.chargeDone; w.chargeColor = normHex(w.chargeColor) || CHARGE_COLOR; // «Заряд телефона достиг 80 %»: пусто — зелёный
       });
       return o;
@@ -219,7 +226,7 @@ var DAY_MS = 86400000;
     function bookIndex(w, id){ var list = isNoteId(id) ? w.noteList : w.bookList; for(var i = 0; i < list.length; i++) if(list[i].h === id) return i; return -1; }
     function bookKey(id){ return "bk_" + id; } // ключ книги в оболочке и имя её картинки (до 27 знаков — укладывается в 40)
     function normHex(v){ return (typeof v === "string" && /^#[0-9a-fA-F]{6}$/.test(v)) ? v.toLowerCase() : ""; }
-    function hasContent(w){ return !!(w.cards.length || w.battery || w.batteryMulti || w.tasks || w.events || w.alarms || w.habits || w.timers || w.books || w.notes || w.rpeAsk || w.moodAsk || w.chargeDone); }
+    function hasContent(w){ return !!(w.cards.length || w.battery || w.batteryMulti || w.tasks || w.events || w.alarms || w.habits || w.timers || w.books || w.notes || w.rpeAsk || w.moodAsk || w.chargeDone || w.progress); }
     function normAfter(v){ return (v === "hide" || v === "end") ? v : "none"; }
     function normPrio(v){ return (v === "top" || v === "low") ? v : "normal"; }
     function save(){ try{ localStorage.setItem(KEY, JSON.stringify(data)); }catch(e){} }
@@ -272,6 +279,7 @@ var DAY_MS = 86400000;
     function bat2Hex(w){ return cardsOf().paletteColor(w.bat2Color); } // то же для карточки заряда нескольких устройств
     function rpeHex(w){ return w.rpeColor || RPE_COLOR; } // цвет карточки «Как тренировка?»
     function moodHex(w){ return w.moodColor || RPE_COLOR; } // цвет карточки «Как настроение?»
+    function progressHex(w){ return w.progressColor || PROGRESS_COLOR; } // цвет карточек с прогресс-барами
     function chargeHex(w){ return w.chargeColor || CHARGE_COLOR; } // цвет карточки «Заряд телефона достиг 80 %»
     function dynHex(w, kind){ return cardsOf().paletteColor(kind === "task" ? w.tasksColor : w.eventsColor); } // цвет карточек задач / события (пусто — сиреневый)
     // цвет для только что включённой галочки: последний выбранный (в том числе сиреневый), иначе синий макета
@@ -507,14 +515,105 @@ var DAY_MS = 86400000;
     }
     // данные календаря или время изменились: если для карточек «задачи»/«события» это что-то меняет — отправить виджеты заново
     function feedChanged(){
-      if(feedTimer || !bridge() || !usesDyn()) return;
+      if(feedTimer || !bridge() || !(usesDyn() || usesProgress())) return;
       feedTimer = setTimeout(function(){
         feedTimer = null;
-        if(!usesDyn()) return;
-        var sig = "";
-        try{ sig = feedSig(buildFeed()); }catch(e){ return; }
-        if(sig !== lastFeedSig) scheduleSync(300);
+        var need = false;
+        if(usesDyn()){ try{ if(feedSig(buildFeed()) !== lastFeedSig) need = true; }catch(e){} }
+        if(usesProgress()){ try{ if(progSig(getProgressRings()) !== lastProgSig) need = true; }catch(e){} }
+        if(need) scheduleSync(300);
       }, 4000);
+    }
+
+    // ---------- карточки с прогресс-барами ----------
+    function usesProgress(){ for(var i = 0; i < data.list.length; i++) if(data.list[i].progress) return true; return false; }
+    // кольца: [{label, detail, frac 0…1}] — чтение, часы за месяц/год, личные цели (считает my.js)
+    function getProgressRings(){
+      var a = [];
+      try{ a = (typeof deps.getProgress === "function" && deps.getProgress()) || []; }catch(e){ a = []; }
+      return (Array.isArray(a) ? a : []).map(function(r){
+        var f = Number(r && r.frac); if(!isFinite(f)) f = 0;
+        return { label: String((r && r.label) || "").slice(0, 60), detail: String((r && r.detail) || "").slice(0, 60), frac: Math.max(0, Math.min(1, f)) };
+      });
+    }
+    function progSig(rings){ return JSON.stringify(rings.map(function(r){ return [r.label, r.detail, Math.round(r.frac * 1000)]; })); }
+    function progressPages(rings){
+      var pages = [];
+      for(var i = 0; i < rings.length && pages.length < PROGRESS_MAX_CARDS; i += PROGRESS_PER_CARD) pages.push(rings.slice(i, i + PROGRESS_PER_CARD));
+      return pages;
+    }
+    var PROGRESS_SAMPLE = [{ label: "Чтение Библии", detail: "498 из 1189 глав", frac: 0.42 }, { label: "Часы за месяц", detail: "35:00 из 50 ч", frac: 0.7 }, { label: "Часы за год", detail: "210 из 600 ч", frac: 0.35 }, { label: "Цель", detail: "2 из 5", frac: 0.4 }];
+    // раскладка колец на карточке в долях ширины (y — от верха; верхние ≈7 % в виджете скрыты обрезкой): n = 1…4
+    function progressLayout(n){
+      var cells = [], r, lfs, dfs, maxW;
+      if(n <= 1){ r = 0.235; lfs = 0.066; dfs = 0.052; maxW = 0.88; cells.push({ x: 0.5, y: 0.45 }); }
+      else if(n === 2){ r = 0.17; lfs = 0.056; dfs = 0.045; maxW = 0.47; cells.push({ x: 0.25, y: 0.46 }, { x: 0.75, y: 0.46 }); }
+      else{
+        r = 0.135; lfs = 0.049; dfs = 0.041; maxW = 0.47;
+        var y1 = 0.265, y2 = 0.705;
+        cells.push({ x: 0.25, y: y1 }, { x: 0.75, y: y1 });
+        if(n === 3) cells.push({ x: 0.5, y: y2 }); else cells.push({ x: 0.25, y: y2 }, { x: 0.75, y: y2 });
+      }
+      return { cells: cells, r: r, stroke: r * 0.24, lfs: lfs, dfs: dfs, maxW: maxW, labelDy: r + 0.062, detailDy: r + 0.062 + dfs * 1.25 };
+    }
+    // карточка с кольцами на canvas (как лицо заметки: цвет карточки, выступ снизу, закруглённые углы)
+    function drawProgressFace(rings, hex){
+      var S = BOOK_FACE_PX, bodyH = Math.round(S * FACE_BODY), shift = Math.round(S * FACE_SHADE), rr = S * 0.12;
+      var cv = document.createElement("canvas"); cv.width = S; cv.height = bodyH + shift;
+      var g = cv.getContext("2d");
+      rrect(g, 0, shift, S, bodyH, rr); g.fillStyle = cardsOf().cardShade(hex); g.fill();
+      rrect(g, 0, 0, S, bodyH, rr); g.fillStyle = hex; g.fill();
+      var L = progressLayout(rings.length), serif = "'Palatino Linotype',Georgia,serif";
+      function fit(text, fs, weight, fam, maxW){
+        var f = fs;
+        for(; f > fs * 0.6; f *= 0.95){ g.font = weight + " " + f + "px " + fam; if(g.measureText(text).width <= maxW) return { t: text, f: f }; }
+        g.font = weight + " " + f + "px " + fam;
+        while(text.length > 1 && g.measureText(text + "…").width > maxW) text = text.slice(0, -1);
+        return { t: text + "…", f: f };
+      }
+      rings.forEach(function(r, i){
+        var c = L.cells[i], cx = c.x * S, cy = c.y * S, rad = L.r * S, sw = L.stroke * S;
+        g.lineCap = "round"; g.lineWidth = sw;
+        g.strokeStyle = "rgba(255,255,255,0.32)"; g.beginPath(); g.arc(cx, cy, rad, 0, Math.PI * 2); g.stroke();
+        if(r.frac > 0){ g.strokeStyle = "#ffffff"; g.beginPath(); g.arc(cx, cy, rad, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * Math.max(r.frac, 0.004)); g.stroke(); }
+        g.fillStyle = "#ffffff"; g.textAlign = "center"; g.textBaseline = "middle";
+        var pct = Math.round(r.frac * 100) + "%", pf = fit(pct, rad * 0.62, "900", "sans-serif", rad * 1.45);
+        g.font = "900 " + pf.f + "px sans-serif"; g.fillText(pf.t, cx, cy + pf.f * 0.04);
+        g.textBaseline = "alphabetic";
+        var lb = fit(r.label || " ", L.lfs * S, "700", serif, L.maxW * S);
+        g.font = "700 " + lb.f + "px " + serif; g.fillText(lb.t, cx, cy + L.labelDy * S);
+        if(r.detail){
+          var dt = fit(r.detail, L.dfs * S, "400", "sans-serif", L.maxW * S);
+          g.globalAlpha = 0.9; g.font = "400 " + dt.f + "px sans-serif"; g.fillText(dt.t, cx, cy + L.detailDy * S); g.globalAlpha = 1;
+        }
+      });
+      return cv;
+    }
+    // карточки виджета для оболочки: обычные карточки без своего кода-карточки, нажатие открывает вкладку «Прогресс»
+    function progressCards(w, rings){
+      if(!w.progress) return [];
+      return progressPages(rings).map(function(p, i){
+        return { key: "pg_" + w.id + "_" + i, code: PROGRESS_CODE, title: "Прогресс", live: [], times: [], days: [], after: "none", prio: "normal", habit: false, tsec: 0, tcol: "", thid: false, alarm: "", alarmSpec: null };
+      });
+    }
+    // образец в форме виджета: первая карточка с настоящими числами (нет данных — образец)
+    function progressFaceHtml(w){
+      var hex = w ? progressHex(w) : PROGRESS_COLOR, shade = cardsOf().cardShade(hex);
+      var rings = progressPages(getProgressRings())[0] || PROGRESS_SAMPLE, L = progressLayout(rings.length), serif = "font-family=\"'Palatino Linotype',Georgia,serif\"", t = "";
+      function esc2(s){ return esc(String(s)); }
+      function tx(text, x, y, fs, weight, fam, maxW){
+        var f = fs * 100; if(text.length * f * 0.52 > maxW * 100) f = maxW * 100 / (text.length * 0.52);
+        return '<text x="' + x.toFixed(2) + '" y="' + y.toFixed(2) + '" font-size="' + f.toFixed(2) + '" text-anchor="middle" fill="#fff" font-weight="' + weight + '" ' + fam + '>' + esc2(text) + '</text>';
+      }
+      rings.forEach(function(r, i){
+        var c = L.cells[i], cx = c.x * 100, cy = c.y * 100, rad = L.r * 100, circ = 2 * Math.PI * rad;
+        t += '<circle cx="' + cx.toFixed(2) + '" cy="' + cy.toFixed(2) + '" r="' + rad.toFixed(2) + '" fill="none" stroke="rgba(255,255,255,.32)" stroke-width="' + (L.stroke * 100).toFixed(2) + '"/>';
+        t += '<circle cx="' + cx.toFixed(2) + '" cy="' + cy.toFixed(2) + '" r="' + rad.toFixed(2) + '" fill="none" stroke="#fff" stroke-width="' + (L.stroke * 100).toFixed(2) + '" stroke-linecap="round" stroke-dasharray="' + (circ * Math.max(r.frac, 0.004)).toFixed(2) + ' ' + circ.toFixed(2) + '" transform="rotate(-90 ' + cx.toFixed(2) + ' ' + cy.toFixed(2) + ')"/>';
+        t += tx(Math.round(r.frac * 100) + "%", cx, cy + rad * 0.62 * 0.36, rad * 0.62 / 100, 900, 'font-family="sans-serif"', L.r * 2.9);
+        t += tx(r.label, cx, cy + L.labelDy * 100, L.lfs, 700, serif, L.maxW);
+        if(r.detail) t += tx(r.detail, cx, cy + L.detailDy * 100, L.dfs, 400, 'font-family="sans-serif" opacity=".9"', L.maxW);
+      });
+      return '<div class="wg-card wg-bat-card" style="background:' + hex + ';box-shadow:0 4px 0 ' + shade + ';"><svg viewBox="0 0 100 102" aria-hidden="true">' + t + '</svg></div>';
     }
 
     // ---------- карточка «Книги» ----------
@@ -756,6 +855,7 @@ var DAY_MS = 86400000;
       if(usesTimers()){
         try{ timerRows = (typeof ic.widgetTimers === "function" ? ic.widgetTimers() : []).filter(function(f){ return f.seconds > 0; }).slice(0, MAX_TIMERS); }catch(e){ timerRows = []; }
       }
+      var progRings = usesProgress() ? getProgressRings() : []; // кольца прогресса (чтение, часы, цели) для карточек «прогресс-бары»
       return loadBookRows().then(function(bookRows){
       Object.keys(ids).forEach(function(id){ var f = ic.widgetFace(id); if(f) faces[id] = f; });
       var keys = Object.keys(faces);
@@ -771,6 +871,13 @@ var DAY_MS = 86400000;
         keys.forEach(function(k, i){ if(urls[i]) images[k] = urls[i]; });
         dyn.jobs.forEach(function(j, i){ if(urls[keys.length + i]) images[j.key] = urls[keys.length + i]; });
         bookRows.forEach(function(r){ if(r.png) images[bookKey(r.id)] = r.png; });
+        data.list.forEach(function(w){ // карточки с кольцами: лицо рисует страница, ключ pg_<id виджета>_<n>
+          if(!w.progress) return;
+          progressPages(progRings).forEach(function(page, i){
+            var u = ""; try{ u = drawProgressFace(page, progressHex(w)).toDataURL("image/png"); }catch(e){ u = ""; }
+            if(u) images["pg_" + w.id + "_" + i] = u;
+          });
+        });
         alarmKeys.forEach(function(k, i){ var u = urls[keys.length + dyn.jobs.length + i]; if(u) images[k + "_on"] = u; });
         var widgets = data.list.map(function(w){
           return {
@@ -779,13 +886,14 @@ var DAY_MS = 86400000;
             cards: w.cards.filter(function(c){ return faces[c.cid]; }).map(function(c){
               var f = faces[c.cid];
               return { key: c.cid, code: f.code, title: f.title, live: f.live, times: c.times, days: c.days, after: (f.type === "datenote" && c.times.indexOf("a") >= 0 && normAfter(c.after) === "none") ? "hide" : normAfter(c.after), prio: normPrio(c.prio), habit: f.type === "habit", tsec: f.type === "timer" ? (f.seconds | 0) : 0, tcol: f.type === "timer" ? f.color : "", thid: f.type === "timer" && !!f.noIsland, alarm: f.type === "alarm" ? (f.alarmId || "") : "", alarmSpec: f.type === "alarm" ? (f.alarmSpec || null) : null };
-            })
+            }).concat(progressCards(w, progRings))
           };
         });
         if(data.list.length && !data.ever){ data.ever = true; save(); }
         var ok = false;
         try{ ok = !!b.widgetsSync(JSON.stringify({ v: 1, widgets: widgets, images: images })); }catch(e){ ok = false; }
         if(ok && feed) lastFeedSig = feedSig(feed);
+        if(ok && progRings.length) lastProgSig = progSig(progRings);
         if(ok) setTimeout(refreshWhy, 1500); // оболочка перерисовывает виджеты сразу после sync, причину верхней карточки берём уже после пересчёта
         return ok;
       });
@@ -1115,6 +1223,7 @@ var DAY_MS = 86400000;
       if(w.rpeAsk) extra.push("вопрос о тренировке");
       if(w.moodAsk) extra.push("вопрос о настроении");
       if(w.chargeDone) extra.push("заряд телефона 80 %");
+      if(w.progress) extra.push("прогресс-бары");
       if(w.cards.length) return cardWord(w.cards.length) + (extra.length ? " + " + extra.join(" + ") : "");
       if(!extra.length) return cardWord(0);
       return (w.battery && extra.length === 1) ? "заряд аккумулятора" : extra.join(" + ");
@@ -1227,6 +1336,7 @@ var DAY_MS = 86400000;
       if(w.rpeAsk) html += '<div class="wg-slot" data-bat="1" id="wgRpeSlot">' + rpeFaceHtml(w) + '</div>'; // образец «Как тренировка?» (в виджете она стоит над всеми карточками, пока есть запись без оценки)
       if(w.moodAsk) html += '<div class="wg-slot" data-bat="1" id="wgMoodSlot">' + moodFaceHtml(w) + '</div>'; // образец «Как настроение?» (в виджете она стоит над всеми обычными карточками с 20:30, пока сегодня не отмечено настроение)
       if(w.chargeDone) html += '<div class="wg-slot" data-bat="1" id="wgChargeSlot">' + chargeFaceHtml(w) + '</div>'; // образец «Заряд телефона достиг 80 %» (в виджете она стоит наверху, пока телефон на зарядке и заряд 80…100 %)
+      if(w.progress) html += '<div class="wg-slot" data-bat="1" id="wgProgressSlot">' + progressFaceHtml(w) + '</div>'; // образец карточки с кольцами (в виджете — до трёх таких карточек, по четыре кольца)
       html += '</div>';
       html += '<label class="wg-check"><input type="checkbox" id="wgRotate"' + (w.rotate ? ' checked' : '') + '>Переключать виджеты по кругу</label>';
       if(w.rotate) html += '<div class="wg-min">каждые<input type="number" id="wgRotMin" min="1" max="720" value="' + w.rotateMin + '">мин</div>';
@@ -1264,6 +1374,9 @@ var DAY_MS = 86400000;
       if(w.moodAsk) html += palBlock(["icfColors6", "wgmood"]);
       html += checkRow("wgCharge", w.chargeDone, "Показывать карточку о том, что заряд телефона достиг 80%", ["icfColors7", "wgcharge"], chargeHex(w));
       if(w.chargeDone) html += palBlock(["icfColors7", "wgcharge"]);
+      html += checkRow("wgProgress", w.progress, "Отображать прогресс-бары (круговые)", ["icfColors8", "wgprogress"], progressHex(w));
+      if(w.progress) html += palBlock(["icfColors8", "wgprogress"]);
+      if(w.progress) html += '<div class="wg-hint">Кольца с теми же числами, что на вкладке «Прогресс»: чтение Библии, часы за месяц и за год, личные цели (по четыре кольца на карточке). Нажатие на карточку в виджете открывает вкладку «Прогресс».</div>';
       var st = nativeState(), placed = st && st.placed && st.placed[w.id];
       html += '<div class="wg-btns">';
       if(bridge()) html += '<button type="button" class="workbooks-run-btn" id="wgPinBtn">' + (placed ? 'Добавить ещё один на рабочий стол' : 'Добавить на рабочий стол') + '</button><div class="wg-hint" id="wgPinHint"></div>';
@@ -1288,6 +1401,7 @@ var DAY_MS = 86400000;
       ["Отображать заметки", "Одна карточка со всеми заметками, которые вы добавили в этот виджет, отдельно от карточки книг. Добавить заметку можно на экране «Заметки-карточки» (вкладка «Мои заметки»): долгое нажатие на заметке, затем кнопка с виджетом — откроется список ваших виджетов; выберите нужный. Тот же выбор ещё раз убирает заметку из этого виджета. На карточке — цвет и название заметки (цвет выбирается в «Настройках карточки»). Там же выбирается время суток заметки: «Не выбрано», «Утро», «Обед», «Вечер» или «Все время». Заметка в своё время (если включено «Переключение по релевантности») встаёт в круг наравне с календарём и привычками; «Все время» — заметка всегда в этом круге. Нажатие у левого или правого края листает заметки, внизу кружки показывают, сколько заметок и какая сейчас; нажатие в центре открывает заметку. Нет галочки — карточки заметок в стопке нет."],
       ["Спрашивать о тренировке", "После тренировки, пока вы не оценили нагрузку, наверху стопки появляется карточка «Как тренировка?» с кнопками от 1 до 10. Нажатие на число сразу сохраняет оценку, и карточка исчезает. Если пролистнуть на другую карточку, через минуту она вернётся наверх; порядок остальных карточек не меняется. Нет галочки — карточки нет."],
       ["Показывать карточку о том, что заряд телефона достиг 80%", "Пока телефон стоит на зарядке и его заряд не ниже 80 % (80, 81, 85 … 100 %), наверху стопки стоит карточка «Заряд телефона» с текущим процентом и надписью «Можно отключать от зарядки». Отключили телефон от зарядки — карточка уходит сама. Она важнее «Как тренировка?» и «Как настроение?», но ниже карточки низкого заряда (30 % и ниже) и идущего таймера; работает при любом режиме, даже без «Переключения по релевантности». Нажатия на карточке нет. Если приложение выгружено из памяти, карточка может появиться с задержкой до пяти минут. Цвет выбирается палитрой справа от галочки."],
+      ["Отображать прогресс-бары (круговые)", "Карточки с круговыми прогресс-барами тех же показателей, что на вкладке «Прогресс»: чтение Библии (прочитано глав из всех), часы за месяц, часы за год (если выбрана цель 50 часов) и личные цели с задачами (отмечено из всех). На карточке до четырёх колец; если колец больше, в стопке появляются следующие карточки (до трёх). В центре кольца — процент, под ним название и числа. Нажатие на карточку открывает вкладку «Прогресс». Числа обновляются сами, когда вы отмечаете главы, вносите часы или отмечаете задачи цели (при открытом приложении — в пределах нескольких секунд). Нет галочки — таких карточек нет. Цвет карточки выбирается палитрой справа от галочки."],
       ["Спрашивать о настроении", "Каждый вечер в 20:30, если за день вы ни разу не отметили настроение (ни в приложении, ни в виджете), наверху стопки появляется карточка «Как настроение?» с восемью эмодзи — теми же чувствами, что на вкладке настроения. Нажатие на эмодзи сразу записывает настроение, и карточка исчезает; не отметили — в полночь она уходит сама, а завтра вечером придёт снова. Она стоит выше календаря и остальных карточек (как «Как тренировка?»); если ждут обе, «Как тренировка?» выше. Если пролистнуть на другую карточку, через минуту она вернётся наверх. Нет галочки — карточки нет."]
     ];
     function infoHtml(){
@@ -1543,12 +1657,19 @@ var DAY_MS = 86400000;
         if(w.chargeDone) w.chargeColor = cardsOf().defaultColor("wgcharge") || CHARGE_COLOR; // запомненный цвет, иначе зелёный
         commitDraft(a); changed(); render();
       });
+      var prg = $("wgProgress");
+      prg.addEventListener("change", function(){
+        w.progress = prg.checked;
+        if(w.progress) w.progressColor = cardsOf().defaultColor("wgprogress") || PROGRESS_COLOR; // запомненный цвет, иначе индиго
+        commitDraft(a); changed(); render();
+      });
       // палитры цвета карточек (свёрнуты; открываются квадратом справа от пункта, после выбора сворачиваются):
       // [id палитры, поле цвета, ключ запомненного цвета, id места карточки, лицо карточки, вид динамической карточки, сиреневый квадрат — явный цвет (служебные карточки)]
       [["icfColors", "batColor", "battery", "wgBatSlot", batFaceHtml], ["icfColors2", "bat2Color", "battery2", "wgBat2Slot", bat2FaceHtml],
        ["icfColors3", "tasksColor", "", "wgTasksSlot", tasksFaceHtml, "task"], ["icfColors4", "eventsColor", "", "wgEventsSlot", eventsFaceHtml, "event"],
        ["icfColors5", "rpeColor", "wgrpe", "wgRpeSlot", rpeFaceHtml, "", true], ["icfColors6", "moodColor", "wgmood", "wgMoodSlot", moodFaceHtml, "", true],
-       ["icfColors7", "chargeColor", "wgcharge", "wgChargeSlot", chargeFaceHtml, "", true]].forEach(function(p){
+       ["icfColors7", "chargeColor", "wgcharge", "wgChargeSlot", chargeFaceHtml, "", true],
+       ["icfColors8", "progressColor", "wgprogress", "wgProgressSlot", progressFaceHtml, "", true]].forEach(function(p){
         var colorsEl = $(p[0]), palEl = $("wgPal_" + p[0]), sw = $("wgSw_" + p[0]);
         if(!colorsEl) return;
         var lilac = cardsOf().paletteColor("");
