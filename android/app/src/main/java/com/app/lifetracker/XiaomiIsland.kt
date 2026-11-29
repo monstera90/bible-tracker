@@ -1,4 +1,5 @@
 package com.app.lifetracker
+// Версия: 12.7 (29.11) — `agentRingBitmap`: состояние «Claude задал вопрос» ([AgentRuns.ST_ASK]) — голубое кольцо и «?». Откат: XiaomiIsland.kt 12.6.
 // Версия: 12.6 (28.11) — `renewBitmap(on)`: круглая кнопка-петля «автопродление» для карточки агента. Откат: XiaomiIsland.kt 12.5.
 // Версия: 12.5 (28.11)
 // Версия: 12.5 (28.11) — `agentRingBitmap(plain)`: у «Обычной задачи» в кольце нет цифры шага (бегущая дуга, затем галочка). Откат: XiaomiIsland.kt 12.4.
@@ -946,7 +947,8 @@ object XiaomiIsland {
      * Кольцо шага справа от камеры: тёмный круг, в центре номер шага (1–4). [fraction] — доля шага от верха по часовой;
      * < 0 — доли нет, по кольцу бежит дуга ([phase] — её поворот, шаги по 45°). [state]: [AgentRuns.ST_RUN] — идёт;
      * [AgentRuns.ST_DONE] / [AgentRuns.ST_NOTHING] — вместо цифры галочка (второе — серая); [AgentRuns.ST_ERROR] — красное кольцо и «!»;
-     * [AgentRuns.ST_NO_TOKENS] — красное кольцо и крестик; [AgentRuns.ST_NEXT] — янтарное кольцо и треугольник («Далее»).
+     * [AgentRuns.ST_NO_TOKENS] — красное кольцо и крестик; [AgentRuns.ST_NEXT] — янтарное кольцо и треугольник («Далее»);
+     * [AgentRuns.ST_ASK] — голубое кольцо и вопросительный знак (Claude ждёт ответа).
      */
     fun agentRingBitmap(step: Int, fraction: Float, state: Int, size: Int = 96, phase: Int = 0, plain: Boolean = false): Bitmap {
         val bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
@@ -961,6 +963,7 @@ object XiaomiIsland {
             AgentRuns.ST_NOTHING -> 0xFF8A8A8A.toInt()
             AgentRuns.ST_ERROR, AgentRuns.ST_NO_TOKENS -> 0xFFE53935.toInt()
             AgentRuns.ST_NEXT -> 0xFFFFB300.toInt()
+            AgentRuns.ST_ASK -> 0xFF4FC3F7.toInt()
             else -> AGENT_COLOR
         }
         val ring = RectF(10f, 10f, 86f, 86f)
@@ -999,6 +1002,7 @@ object XiaomiIsland {
                 paint.strokeWidth = 5f
                 c.drawPath(Path().apply { moveTo(41f, 34f); lineTo(41f, 62f); lineTo(63f, 48f); close() }, paint)
             }
+            AgentRuns.ST_ASK -> agentDigit(c, "?", Color.WHITE)
             else -> if (!plain) agentDigit(c, step.coerceIn(1, 4).toString(), Color.WHITE)
         }
         return bmp

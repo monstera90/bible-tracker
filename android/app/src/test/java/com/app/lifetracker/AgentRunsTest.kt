@@ -1,4 +1,5 @@
 package com.app.lifetracker
+// Версия: 1.7 (29.11) — тесты «Claude задал вопрос» (ST_ASK): запуск встаёт на вопрос, держит агента и очередь, ответ человека и fix.zip возвращают его в работу, токены важнее вопроса, «Обычная задача» с вопросом не получает галочку. Откат: AgentRunsTest.kt 1.6.
 // Версия: 1.6 (29.11)
 // Версия: 1.5 (28.11) — тесты автопродления: время и дата снятия лимита, перезагрузка и «Дальше» в назначенное время, выключенное автопродление, «токены» важнее «Далее». Откат: AgentRunsTest.kt 1.4.
 // Версия: 1.4 (28.11) — тесты автонажатия «Далее» (autoNextDue): нажимается, пока fix.zip не пришёл; после fix.zip, у «Обычной задачи» и при токенах — нет. Откат: AgentRunsTest.kt 1.3.
@@ -444,5 +445,101 @@ class AgentRunsTest {
         assertTrue(AgentRuns.tabBusy("main", 8 * h))
         assertTrue(AgentRuns.fixBusy(r.resumeAt))
         assertFalse(AgentRuns.fixBusy(r.resumeAt + AgentRuns.STOP_HOLD_MS + 1))
+    }
+
+    @Test fun askStopsRunAndHoldsAgentAndQueue() {
+        val r = AgentRuns.start("main", "q1", 0L)
+        AgentRuns.taskResult("q1", true, "", 1L)
+        AgentRuns.pageState("main", "ask", false, 100L)
+        assertEquals(AgentRuns.ST_ASK, r.state)
+        assertEquals("Claude задал вопрос", AgentRuns.title(r))
+        assertTrue(AgentRuns.detail(r, 2, 100L).contains("нажмите на круг"))
+        assertTrue(AgentRuns.visible(100L).any { it.id == r.id })
+        assertTrue(AgentRuns.tabBusy("main", 200L))
+        assertTrue(AgentRuns.fixBusy(200L))
+        // человек закрыл плашку — агент и очередь свободны
+        AgentRuns.dismiss(r.id)
+        assertFalse(AgentRuns.tabBusy("main", 300L))
+        assertFalse(AgentRuns.fixBusy(300L))
+    }
+
+    @Test fun askRunResumesWhenClaudeWritesAgain() {
+        val r = AgentRuns.start("main", "q2", 0L)
+        AgentRuns.taskResult("q2", true, "", 1L)
+        AgentRuns.pageState("main", "ask", false, 100L)
+        assertEquals(AgentRuns.ST_ASK, r.state)
+        AgentRuns.pageState("main", "", true, 5_000L) // человек ответил, Claude пишет
+        assertEquals(AgentRuns.ST_RUN, r.state)
+        assertEquals(AgentRuns.STEP_THINK, r.step)
+    }
+
+    @Test fun askRunContinuesWhenFixArrives() {
+        val r = AgentRuns.start("main", "q3", 0L)
+        AgentRuns.taskResult("q3", true, "", 1L)
+        AgentRuns.pageState("main", "ask", false, 100L)
+        val same = AgentRuns.beginFix("main", 200L)
+        assertTrue(same === r)
+        assertEquals(AgentRuns.ST_RUN, r.state)
+        assertEquals(AgentRuns.STEP_DOWNLOAD, r.step)
+    }
+
+    @Test fun askIgnoredAfterFixDelivered() {
+        val r = AgentRuns.start("main", "q4", 0L)
+        AgentRuns.taskResult("q4", true, "", 1L)
+        AgentRuns.beginFix("main", 10L)
+        AgentRuns.pageState("main", "ask", false, 100L) // fix.zip уже идёт — вопрос в конце ответа задачу не останавливает
+        assertEquals(AgentRuns.ST_RUN, r.state)
+        assertEquals(AgentRuns.STEP_DOWNLOAD, r.step)
+    }
+
+    @Test fun staleAskRightAfterResumeIsIgnored() {
+        val r = AgentRuns.start("main", "q5", 0L)
+        AgentRuns.taskResult("q5", true, "", 1L)
+        AgentRuns.pageState("main", "ask", false, 100L)
+        AgentRuns.pageState("main", "", true, 1_000L)
+        AgentRuns.pageState("main", "ask", false, 1_000L + AgentRuns.RESUME_GRACE_MS / 2) // страница ещё показывает прежний вопрос
+        assertEquals(AgentRuns.ST_RUN, r.state)
+    }
+
+    @Test fun tokensBeatAsk() {
+        val r = AgentRuns.start("main", "q6", 0L)
+        AgentRuns.taskResult("q6", true, "", 1L)
+        AgentRuns.pageState("main", "ask", false, 100L)
+        AgentRuns.pageState("main", "tokens", false, 200L)
+        assertEquals(AgentRuns.ST_NO_TOKENS, r.state)
+    }
+
+    @Test fun plainTaskWithQuestionWaitsInsteadOfDone() {
+        val r = AgentRuns.start("main", "q7", 0L, plain = true)
+        AgentRuns.taskResult("q7", true, "", 1L)
+        AgentRuns.pageState("main", "ask", false, 50L) // Claude ещё не писал ответ — вопросу не верим
+        assertEquals(AgentRuns.ST_RUN, r.state)
+        AgentRuns.pageState("main", "", true, 100L)
+        AgentRuns.pageState("main", "ask", false, 200L)
+        assertEquals(AgentRuns.ST_ASK, r.state)
+        AgentRuns.pageState("main", "", false, 200L + AgentRuns.PLAIN_IDLE_MS * 2)
+        assertEquals(AgentRuns.ST_ASK, r.state) // галочки нет: ждём ответа человека
+    }
+
+    @Test fun askOnOtherTabDoesNotTouchThisRun() {
+        val r = AgentRuns.start("main", "q8", 0L)
+        AgentRuns.taskResult("q8", true, "", 1L)
+        AgentRuns.pageState("other", "ask", false, 100L)
+        assertEquals(AgentRuns.ST_RUN, r.state)
+    }
+
+    @Test fun askIsWrittenToHistory() {
+        val r = AgentRuns.start("main", "q9", 0L)
+        AgentRuns.taskResult("q9", true, "", 1L)
+        AgentRuns.pageState("main", "ask", false, 100L)
+        val text = AgentRuns.historyText(r, 2) { "10:00" }
+        assertTrue(text, text.contains("задал вопрос"))
+    }
+
+    @Test fun askDoesNotKeepServiceAlive() {
+        AgentRuns.start("main", "q10", 0L)
+        AgentRuns.taskResult("q10", true, "", 1L)
+        AgentRuns.pageState("main", "ask", false, 100L)
+        assertFalse(AgentRuns.keepState(200L).alive) // ждём человека, не процессор
     }
 }

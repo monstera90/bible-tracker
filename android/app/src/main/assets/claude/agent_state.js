@@ -1,10 +1,12 @@
 /* agent_state.js
+   Версия: 1.3 (29.11) — kind "ask": Claude закончил ответ вопросом (последняя строка последнего ответа кончается на «?») или показал карточку с вариантами ответа (две и больше кнопок с короткими подписями в последнем ответе, в тексте есть «?»). status() отдаёт ask — начало строки вопроса (для проверки). Откат: agent_state.js 1.2.
    Версия: 1.2 (29.11) — kick(): оболочка (ClaudeTab) сама просит тик, когда приложение свёрнуто и таймеры скрытой страницы замедлены. Откат: agent_state.js 1.1.
    Версия: 1.1 (28.11) — плашка «Бесплатные сообщения недоступны до 22:00» (поле ввода при этом остаётся доступным) теперь определяется как «токены кончились» раньше проверки «инструменты кончились»; из строки плашки берётся время снятия лимита: status() отдаёт resetAt (мс, 0 — не распознано). Раньше такой чат считался «ждёт Далее», и приложение отправляло «Дальше» зря. Откат: agent_state.js 1.0.
    Версия: 1.0 (28.11)
    Скрипт вкладки Claude (ClaudeTab.kt вставляет его в страницу claude.ai после загрузки). Читает состояние чата для плашки агента в острове:
    kind "tokens" — токены кончились (лимит использования или предел длины диалога), ввод закрыт;
    kind "tools"  — у Claude кончились инструменты (или длина ответа), ответ остановлен и чат ждёт «Далее»;
+   kind "ask"    — Claude задал вопрос и ждёт ответа человека (текстом или карточкой с вариантами);
    kind ""       — ничего из этого. gen — Claude сейчас пишет ответ.
    Наружу: window.__ltAgent.status() → {seq, kind, gen, chat, resetAt}; window.__ltAgent.next() → true, если «Далее» отправлено
    (нажимает кнопку «Продолжить» в чате, а если её нет — отправляет текст автоотправки через window.__ltAuto.sendNow). Сам ничего не нажимает. */
@@ -14,6 +16,7 @@
   var POLL_MS = 2000;
   var STABLE_TICKS = 3;     // состояние должно продержаться ~6 с, прежде чем о нём сообщается (между вызовами инструментов кнопка «Стоп» пропадает на миг)
   var QUIET_MS = 15000;     // после «Далее» страница ещё показывает прежнее — это время молчим
+  var ASK_TICKS = 2;        // вопрос определяется быстрее лимитов (~4 с): задача-«обычная» иначе успела бы получить галочку
   var MAX_LINE = 220;       // сообщения claude.ai об лимитах — короткие строки; длинные абзацы ответа не разбираем
 
   var TOKENS_RE = new RegExp(
@@ -25,11 +28,14 @@
     "max(imum)? length for a message|paused (its|the) response|" +
     "(лимит|предел)[^.\\n]{0,40}инструмент|инструмент[^.\\n]{0,40}(лимит|исчерп|законч)|приостанов[^.\\n]{0,30}ответ", "i");
   var CONT_RE = /^(continue|продолжить|далее|дальше)$/i;
+  // кнопки ответа Claude, которые не являются вариантами ответа на вопрос
+  var NOT_OPTION_RE = /^(copy|copied|retry|regenerate|share|edit|download|save|publish|open|view|show more|скопировать|копировать|скопировано|повторить|поделиться|изменить|редактировать|скачать|сохранить|опубликовать|открыть|показать ещё)$/i;
+  var ASK_END_RE = /[?？][\s"'»”’)\]*_.!]*$/;
   // плашка бесплатного тарифа: поле ввода остаётся доступным, но сообщения не уходят до указанного времени
   var FREE_RE = new RegExp(
     "(бесплатн\\S*\\s+сообщени\\S*|free\\s+messages?)[^.\\n]{0,40}(недоступн|unavailable|not available)", "i");
 
-  var kind = "", cand = "", candN = 0, seq = 0, quietUntil = 0, gen = false, lastLine = "", resetAt = 0;
+  var kind = "", cand = "", candN = 0, seq = 0, quietUntil = 0, gen = false, lastLine = "", resetAt = 0, askLine = "";
 
   function visible(el){ return !!(el && (el.offsetWidth || el.offsetHeight || (el.getClientRects && el.getClientRects().length))); }
   function txt(el){ return String(el.textContent || "").replace(/\s+/g, " ").trim(); }
@@ -75,6 +81,46 @@
     try{ el.click(); }catch(e2){}
   }
 
+  // последний ответ Claude на странице (контейнер сообщения); null — ответов нет
+  function lastReply(){
+    var sels = ['[data-is-streaming]', '.font-claude-response', '.font-claude-message'];
+    for(var k = 0; k < sels.length; k++){
+      var list = document.querySelectorAll(sels[k]);
+      for(var i = list.length - 1; i >= 0; i--) if(visible(list[i])) return list[i];
+    }
+    return null;
+  }
+  // варианты ответа в карточке вопроса: видимые кнопки с короткой подписью (не «Копировать», не «Продолжить»), не в блоках кода
+  function optionButtons(reply){
+    var out = [], list = reply.querySelectorAll('button,[role="button"]');
+    for(var i = 0; i < list.length; i++){
+      var b = list[i];
+      if(!visible(b) || (b.closest && b.closest("code,pre"))) continue;
+      var t = txt(b);
+      if(t.length < 1 || t.length > 80 || NOT_OPTION_RE.test(t) || CONT_RE.test(t)) continue;
+      out.push(b);
+    }
+    return out;
+  }
+  // Claude ждёт ответа на вопрос: текст ответа кончается вопросом или в ответе карточка с вариантами и вопросительный знак
+  function readAsk(){
+    askLine = "";
+    var reply = lastReply();
+    if(!reply) return false;
+    var text = "";
+    try{ text = String(reply.innerText || reply.textContent || "").trim(); }catch(e){}
+    if(!text) return false;
+    var lines = text.split(/\n+/), last = "";
+    for(var i = lines.length - 1; i >= 0; i--){ last = lines[i].trim(); if(last) break; }
+    if(last && last.length <= 400 && ASK_END_RE.test(last)){ askLine = last.slice(0, 120); return true; }
+    if(optionButtons(reply).length >= 2 && /[?？]/.test(text.slice(-600))){
+      var q = text.slice(-600).split(/\n+/).filter(function(l){ return /[?？]/.test(l); });
+      askLine = (q.length ? q[q.length - 1] : text.slice(-120)).trim().slice(0, 120);
+      return true;
+    }
+    return false;
+  }
+
   // время снятия лимита из строки плашки: «до 22:00», «until 5:00 PM», «через 3 часа»; не распознано — 0 (приложение возьмёт запасной срок)
   function parseResetAt(line){
     var now = Date.now(), t = 0, m, HOUR = 3600000;
@@ -95,15 +141,17 @@
 
   function readKind(){
     lastLine = "";
+    askLine = "";
     if(!inChat() || generating()) return "";
     var fl = noticeLine(FREE_RE); // раньше всего: поле ввода при этом доступно, и без этой проверки чат сошёл бы за «ждёт Далее»
     if(fl){ lastLine = fl; return "tokens"; }
     if(!canType()){
       var tl = noticeLine(TOKENS_RE);
       if(tl){ lastLine = tl; return "tokens"; }
-      return "";
+      return readAsk() ? "ask" : ""; // карточка с вариантами может закрывать поле ввода
     }
-    return (continueBtn() || noticeLine(TOOLS_RE)) ? "tools" : "";
+    if(continueBtn() || noticeLine(TOOLS_RE)) return "tools";
+    return readAsk() ? "ask" : "";
   }
 
   var lastTickAt = 0;
@@ -113,7 +161,7 @@
       gen = inChat() && generating();
       var k = Date.now() < quietUntil ? "" : readKind();
       if(k === cand) candN++; else { cand = k; candN = 1; }
-      if(candN >= (k ? STABLE_TICKS : 1) && k !== kind){ kind = k; seq++; resetAt = k === "tokens" ? parseResetAt(lastLine) : 0; }
+      if(candN >= (k === "ask" ? ASK_TICKS : k ? STABLE_TICKS : 1) && k !== kind){ kind = k; seq++; resetAt = k === "tokens" ? parseResetAt(lastLine) : 0; }
     }catch(e){}
   }
 
@@ -122,7 +170,7 @@
   window.__ltAgent = {
     // Зовёт оболочка при свёрнутом приложении: страница скрыта, её таймеры замедлены (до раза в минуту) — тик делаем по просьбе оболочки, если свой запоздал.
     kick: function(){ if(Date.now() - lastTickAt > POLL_MS * 1.5) tick(); },
-    status: function(){ return { seq: seq, kind: kind, gen: gen, chat: inChat(), resetAt: resetAt }; },
+    status: function(){ return { seq: seq, kind: kind, gen: gen, chat: inChat(), resetAt: resetAt, ask: kind === "ask" ? askLine : "" }; },
     next: function(){
       var ok = false;
       try{

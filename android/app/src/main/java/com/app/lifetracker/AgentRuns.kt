@@ -1,4 +1,5 @@
 package com.app.lifetracker
+// Версия: 2.9 (29.11) — «Claude задал вопрос»: состояние [ST_ASK] (кружок с «?» справа от камеры; нажатие открывает вкладку агента, где ждёт вопрос). Запуск, на котором Claude остановился с вопросом (страница сообщила kind "ask"), ждёт человека: держит агента и очередь, как «Далее»; ответ человека (Claude снова пишет) или пришедший fix.zip возвращают его в работу. Откат: AgentRuns.kt 2.8.
 // Версия: 2.8 (29.11)
 // Версия: 2.7 (29.11) — fix.zip, который мог остаться не закоммиченным, держит очередь fix.zip: запуск, который агент уже получил (шаг «Claude думает» и дальше), но кончился ошибкой («ответ не пришёл», сбой скачивания или коммита), и запуск, потерянный при перезапуске приложения (хранится в SharedPreferences через [PendingStore], встаёт плашкой-ошибкой), не отпускают [fixBusy], пока человек не закроет плашку крестиком или не нажмёт «Не ждать» (не дольше [STOP_HOLD_MS]); пришедший позже fix.zip возрождает такой запуск ([beginFix]). Ошибка до получения задачи агентом (репозиторий) очередь не держит. Откат: AgentRuns.kt 2.6.
 // Версия: 2.6 (29.11) — работа в фоне (AgentKeepAlive): [keepState] говорит службе, нужна ли она (идёт запуск / ждём «Далее» / ждём снятия лимита), нужен ли процессор прямо сейчас и когда проснуться; [onChange] будит службу при любом изменении запусков. Откат: AgentRuns.kt 2.5.
@@ -36,6 +37,7 @@ object AgentRuns {
     const val ST_ERROR = 3
     const val ST_NO_TOKENS = 4 // у Claude кончились токены: задача не выполнена (крестик)
     const val ST_NEXT = 5 // у Claude кончились инструменты, нужно нажать «Далее» (треугольник в круге)
+    const val ST_ASK = 6 // Claude задал вопрос и ждёт ответа человека (кружок с «?»; нажатие открывает чат агента)
 
     const val DONE_HOLD_MS = 8_000L // «готово» висит в острове столько, потом исчезает
     const val ERROR_HOLD_MS = 10L * 60_000L // ошибка висит, пока её не закроют, но не дольше
@@ -67,6 +69,7 @@ object AgentRuns {
     const val M_DONE = 4 // закончил
     const val M_NOTHING = 5 // закончил, коммитить было нечего
     const val M_ERROR = 6 // ошибка
+    const val M_ASK = 7 // задал вопрос, ждёт ответа
 
     class Mark(val kind: Int, val at: Long)
 
@@ -129,7 +132,7 @@ object AgentRuns {
         val sb = StringBuilder()
         for (r in list) {
             if (r.plain || r.released || r.hidden) continue
-            val keep = r.state == ST_RUN || r.state == ST_NO_TOKENS || r.state == ST_NEXT || (r.state == ST_ERROR && r.step >= STEP_THINK)
+            val keep = r.state == ST_RUN || r.state == ST_NO_TOKENS || r.state == ST_NEXT || r.state == ST_ASK || (r.state == ST_ERROR && r.step >= STEP_THINK)
             if (!keep) continue
             val at = if (r.state == ST_RUN) r.changedAt else r.finishedAt
             if (sb.isNotEmpty()) sb.append('\n')
@@ -173,7 +176,7 @@ object AgentRuns {
         list.add(r)
         while (list.size > MAX_KEPT) {
             // вытесняем самый давний закончивший запуск; тот, что ещё держит агента или очередь, остаётся
-            val gone = list.firstOrNull { it.state != ST_RUN && it.state != ST_NO_TOKENS && it.state != ST_NEXT } ?: list[0]
+            val gone = list.firstOrNull { it.state != ST_RUN && it.state != ST_NO_TOKENS && it.state != ST_NEXT && it.state != ST_ASK } ?: list[0]
             list.remove(gone)
         }
         mark(r, M_START, now)
@@ -206,7 +209,7 @@ object AgentRuns {
      */
     fun beginFix(tabId: String, now: Long = System.currentTimeMillis()): Run {
         val r = list.firstOrNull {
-            !it.plain && it.tabId == tabId && ((it.state == ST_RUN && it.step == STEP_THINK) || it.state == ST_NO_TOKENS || it.state == ST_NEXT || uncommitted(it, now))
+            !it.plain && it.tabId == tabId && ((it.state == ST_RUN && it.step == STEP_THINK) || it.state == ST_NO_TOKENS || it.state == ST_NEXT || it.state == ST_ASK || uncommitted(it, now))
         } ?: start(tabId, "", now)
         if (r.state != ST_RUN) { // остановленный запуск довели руками или он доработал сам — снова идёт
             r.state = ST_RUN
@@ -221,16 +224,21 @@ object AgentRuns {
     /**
      * Состояние чата вкладки [tabId] (assets/claude/agent_state.js): [kind] — "tokens" (токены кончились), "tools" (инструменты кончились,
      * ждёт «Далее») или "" (ничего); [gen] — Claude пишет ответ. Запуск, который ждал ответа (шаг 2), встаёт на «не выполнена» / «Далее»;
-     * остановленный запуск, у которого ответ снова пошёл (человек нажал сам или сработала автоотправка), опять «идёт».
+     * остановленный запуск, у которого ответ снова пошёл (человек нажал сам или сработала автоотправка), опять «идёт». [kind] "ask" — Claude закончил ответ вопросом: запуск встаёт на «задал вопрос» ([ST_ASK]),
+     * пока человек не ответит (Claude снова пишет → «идёт») или не придёт fix.zip.
      */
     fun pageState(tabId: String, kind: String, gen: Boolean, now: Long = System.currentTimeMillis(), resetAt: Long = 0L) {
         if (gen) {
-            list.firstOrNull { it.tabId == tabId && (it.state == ST_NO_TOKENS || it.state == ST_NEXT) }?.let { resume(it, now) }
+            list.firstOrNull { it.tabId == tabId && (it.state == ST_NO_TOKENS || it.state == ST_NEXT || it.state == ST_ASK) }?.let { resume(it, now) }
             // обычная задача: Claude пишет ответ — запоминаем это, «простой» сбрасывается
             for (r in list) if (r.plain && r.tabId == tabId && r.state == ST_RUN && r.sent) {
                 r.sawGen = true
                 r.idleSince = 0L
             }
+            return
+        }
+        if (kind == "ask") {
+            askStep(tabId, now)
             return
         }
         if (kind != "tokens" && kind != "tools") {
@@ -241,8 +249,8 @@ object AgentRuns {
             }
             return
         }
-        // «токены» важнее «Далее»: запуск, который по ошибке встал на «Далее», а страница показывает лимит, переходит на «не выполнена»
-        val r = list.firstOrNull { it.tabId == tabId && ((it.state == ST_RUN && it.step == STEP_THINK) || (kind == "tokens" && it.state == ST_NEXT)) } ?: return
+        // «токены» важнее «Далее» и вопроса: запуск, который встал на «Далее» (или «вопрос»), а страница показывает лимит, переходит на «не выполнена»
+        val r = list.firstOrNull { it.tabId == tabId && ((it.state == ST_RUN && it.step == STEP_THINK) || (kind == "tokens" && (it.state == ST_NEXT || it.state == ST_ASK))) } ?: return
         if (r.state == ST_RUN && r.resumedAt != 0L && now - r.resumedAt < RESUME_GRACE_MS) return
         r.state = if (kind == "tokens") ST_NO_TOKENS else ST_NEXT
         r.resumeAt = if (kind == "tokens") resumeTime(resetAt, now) else 0L
@@ -253,6 +261,27 @@ object AgentRuns {
         r.finishedAt = now
         r.changedAt = now
         mark(r, if (kind == "tokens") M_TOKENS else M_NEXT, now)
+    }
+
+    /**
+     * Claude закончил ответ вопросом (страница вкладки [tabId] показывает kind "ask"): запуск, который ждал ответа (шаг «Claude думает»), встаёт на [ST_ASK].
+     * «Обычная задача» — только если Claude уже писал ответ на неё. Запуск, который уже скачивает fix.zip или коммитит, не трогается.
+     */
+    private fun askStep(tabId: String, now: Long) {
+        val r = list.firstOrNull {
+            it.tabId == tabId && it.state == ST_RUN && it.step == STEP_THINK && (!it.plain || (it.sent && it.sawGen))
+        } ?: return
+        if (r.resumedAt != 0L && now - r.resumedAt < RESUME_GRACE_MS) return
+        r.state = ST_ASK
+        r.resumeAt = 0L
+        r.renewTries = 0
+        r.renewAt = 0L
+        r.renewKind = RENEW_NONE
+        r.idleSince = 0L
+        r.text = ""
+        r.finishedAt = now
+        r.changedAt = now
+        mark(r, M_ASK, now)
     }
 
     /** Когда запускать после токенов: время снятия лимита со страницы + минута; не прочитано (или нелепое) — 5 часов + минута. */
@@ -317,7 +346,7 @@ object AgentRuns {
     }
 
     private fun resume(r: Run, now: Long) {
-        if (r.state != ST_NO_TOKENS && r.state != ST_NEXT) return
+        if (r.state != ST_NO_TOKENS && r.state != ST_NEXT && r.state != ST_ASK) return
         r.state = ST_RUN
         r.step = STEP_THINK
         r.frac = -1f
@@ -381,7 +410,7 @@ object AgentRuns {
                 ST_RUN -> true
                 ST_ERROR -> uncommitted(it, now) || now - it.finishedAt < ERROR_HOLD_MS // fix.zip мог остаться не закоммиченным — плашка висит, пока её не закроют
                 ST_NO_TOKENS -> now - maxOf(it.finishedAt, it.resumeAt) < STOP_HOLD_MS // ждущий времени запуска висит и после него
-                ST_NEXT -> now - it.finishedAt < STOP_HOLD_MS
+                ST_NEXT, ST_ASK -> now - it.finishedAt < STOP_HOLD_MS
                 else -> now - it.finishedAt < DONE_HOLD_MS
             }
         }
@@ -397,7 +426,7 @@ object AgentRuns {
             // токены кончились: запуск ждёт снятия лимита и держит очередь до времени снятия + STOP_HOLD_MS (как плашка в visible()), а не только
             // STOP_HOLD_MS от остановки — иначе при долгом ожидании (лимит снимется через 6 ч и больше) очередь отпускала бы следующий fix.zip
             ST_NO_TOKENS -> !r.hidden && now - maxOf(r.finishedAt, r.resumeAt) < STOP_HOLD_MS
-            ST_NEXT -> !r.hidden && now - r.finishedAt < STOP_HOLD_MS
+            ST_NEXT, ST_ASK -> !r.hidden && now - r.finishedAt < STOP_HOLD_MS // вопрос ждёт человека так же, как «Далее»
             else -> false
         }
     }
@@ -475,7 +504,7 @@ object AgentRuns {
      * — инструменты кончились, «Далее» нажмётся само ([autoNextDue]) — служба и процессор нужны, пока не кончатся попытки;
      * — токены кончились, автопродление включено ([autoRenewStep]) — служба нужна без процессора: проснуться надо к времени снятия лимита ([nextAt]);
      *   за [KEEP_LEAD_MS] до него и после — процессор тоже, пока идут попытки.
-     * Запуск, который ждёт человека (автопродление выключено, попытки кончились), службу не держит.
+     * Запуск, который ждёт человека (автопродление выключено, попытки кончились, Claude задал вопрос — [ST_ASK]), службу не держит.
      */
     fun keepState(now: Long = System.currentTimeMillis()): Keep {
         failStale(now)
@@ -529,6 +558,7 @@ object AgentRuns {
         ST_ERROR -> if (r.plain) "Ошибка" else "Ошибка · " + stepName(r.step)
         ST_NO_TOKENS -> "Задача не выполнена"
         ST_NEXT -> "Нужно нажать «Далее»"
+        ST_ASK -> "Claude задал вопрос"
         else -> stepName(r.step)
     }
 
@@ -550,6 +580,7 @@ object AgentRuns {
             ST_ERROR -> head + " · " + r.text.ifEmpty { "сбой" }
             ST_NOTHING -> head + " · файлы не изменились"
             ST_NO_TOKENS -> head + " · токены закончились" + renewTail(r, now)
+            ST_ASK -> head + " · нажмите на круг, чтобы ответить"
             ST_NEXT -> head + (if (r.plain || !r.autoRenew) " · инструменты закончились, нажмите на круг" else " · инструменты закончились, нажму «Далее» сам")
             else -> if (r.plain) head + " · задача выполнена" else head + (if (r.text.isNotEmpty()) " · " + r.text else "")
         }
@@ -588,6 +619,7 @@ object AgentRuns {
                 M_START -> "начал работать над задачей в $t"
                 M_TOKENS -> "в $t у него закончились токены"
                 M_NEXT -> "в $t у него закончились инструменты, нужно было нажать «Далее»"
+                M_ASK -> "в $t задал вопрос"
                 M_RESUME -> "в $t продолжил работу"
                 M_DONE -> "закончил в $t"
                 M_NOTHING -> "закончил в $t (коммитить было нечего)"
