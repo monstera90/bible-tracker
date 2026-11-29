@@ -1,4 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!-- Версия: 3.9 (29.11) — работа агентов в фоне: служба AgentKeepAliveService (specialUse), приёмник AgentKeepAliveReceiver (будильник), разрешение REQUEST_IGNORE_BATTERY_OPTIMIZATIONS. Откат: AndroidManifest.xml 3.8. -->
 <!-- Версия: 3.8 (24.11) — Direct Boot: будильники карточек звонят и ставятся заново до первой разблокировки (CardAlarmReceiver directBootAware, LockedBootReceiver). Откат: AndroidManifest.xml 3.7. -->
 <!-- Версия: 3.7 (21.11) — служба DownloadService (скачивание файлов, ТЗ TZ_downloads.md, этап 1). -->
 <!-- Версия: 3.6 (12.11) -->
@@ -30,6 +31,8 @@
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <!-- Будильники карточек (CardAlarms): на несколько секунд подсветить экран, когда звонит будильник на заблокированном телефоне. -->
     <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <!-- Агенты в фоне (AgentKeepAlive): системное окно «Не ограничивать работу в фоне» — без него в режиме Doze (телефон лежит с погашенным экраном) процессор и сеть замирают даже у службы переднего плана. -->
+    <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
     <!-- Android 5-9 (minSdk 21): сохранение в «Загрузки» без MediaStore; на Android 10+ разрешение не нужно и не запрашивается. -->
     <uses-permission
         android:name="android.permission.WRITE_EXTERNAL_STORAGE"
@@ -292,6 +295,22 @@
             android:name=".SiteMediaService"
             android:exported="false"
             android:foregroundServiceType="mediaPlayback" />
+
+        <!-- Агенты в фоне (AgentKeepAlive): служба переднего плана держит процесс, пока у агентов Claude есть дело (идёт запуск, ждём «Далее» или снятия лимита токенов),
+             при свёрнутом приложении и погашенном экране; сама останавливается, когда дело сделано. Тип specialUse: без ограничения по времени (у dataSync на Android 15+ оно есть). -->
+        <service
+            android:name=".AgentKeepAliveService"
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="claude_agents_background_work" />
+        </service>
+
+        <!-- Точный будильник AgentKeepAlive: момент, к которому надо проснуться (снятие лимита токенов), и страховка, пока агенты работают. -->
+        <receiver
+            android:name=".AgentKeepAliveReceiver"
+            android:exported="false" />
 
         <!-- Скачивание файлов самим приложением (DownloadService): служба переднего плана, ход виден в плавающем острове. Тип specialUse — dataSync на Android 15+ ограничен по времени. -->
         <service

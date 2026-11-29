@@ -1,4 +1,5 @@
 package com.app.lifetracker
+// Версия: 3.3 (29.11) — работа в фоне: при свёрнутом приложении опрос просит скрипты страницы (agent_state / auto_next / auto_fix) сделать тик самим — таймеры скрытой страницы замедлены; удержание процесса и процессора — AgentKeepAlive. Откат: ClaudeTab.kt 3.2.
 // Версия: 3.2 (28.11) — автопродление после токенов: опрос страницы передаёт AgentRuns время снятия лимита (resetAt из agent_state.js) и спрашивает [AgentRuns.autoRenewStep]: в назначенное время страница перезагружается (если плашка лимита ещё нарисована), а когда её нет — отправляется «Дальше» (continueTask(afterTokens = true)). Откат: ClaudeTab.kt 3.1.
 // Версия: 3.1 (28.11) — «Далее» нажимается само: после каждого опроса состояния чата спрашиваем AgentRuns.autoNextDue и, если пора (инструменты кончились, fix.zip ещё не пришёл), зовём continueTask(quiet = true) — без сообщения об ошибке на каждую попытку. Откат: ClaudeTab.kt 3.0.
 // Версия: 3.0 (28.11)
@@ -636,6 +637,10 @@ class ClaudeTab(private val activity: MainActivity, private val host: FrameLayou
         override fun run() {
             val v = view
             if (v != null) {
+                // Приложение свёрнуто или экран погашен: страница скрыта, её таймеры Chromium замедляет (до раза в минуту) — просим скрипты сделать тик самим.
+                if (!NotifyStore.appForeground) {
+                    v.evaluateJavascript("(function(){try{var a=window.__ltAgent,b=window.__ltAuto,c=window.__ltFix;a&&a.kick&&a.kick();b&&b.kick&&b.kick();c&&c.kick&&c.kick();}catch(e){}return 0;})()", null)
+                }
                 v.evaluateJavascript("(window.__ltAuto?window.__ltAuto.status():null)") { raw ->
                     if (raw != null && raw != "null" && raw.startsWith("{")) lastStatus = raw
                 }

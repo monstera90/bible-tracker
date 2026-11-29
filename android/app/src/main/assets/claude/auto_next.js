@@ -1,4 +1,5 @@
 /* auto_next.js
+   Версия: 1.1 (29.11) — kick(): тик по просьбе оболочки при свёрнутом приложении. Откат: auto_next.js 1.0.
    Версия: 1.0 (21.10)
    Скрипт вкладки Claude (ClaudeTab.kt вставляет его в страницу claude.ai после загрузки; перед ним
    подставляется строка `window.__ltAutoCfg = {...};`). Когда у чата кончился лимит, ждёт его снятия и
@@ -130,7 +131,9 @@
     }, 6000);
   }
 
+  var lastTickAt = 0;
   function tick(){
+    lastTickAt = Date.now();
     try{
       var c = cfg();
       if(!c.enabled){ info = ""; return; }
@@ -152,6 +155,8 @@
   }
 
   window.__ltAuto = {
+    // Зовёт оболочка при свёрнутом приложении (таймеры скрытой страницы замедлены): тик, если свой запоздал.
+    kick: function(){ if(Date.now() - lastTickAt > POLL_MS * 1.5) tick(); },
     status: function(){
       var c = cfg();
       return { enabled: c.enabled, hit: S.hit, resetAt: S.hit ? S.resetAt : 0, src: S.src, info: info,

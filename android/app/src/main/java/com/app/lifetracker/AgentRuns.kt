@@ -1,4 +1,5 @@
 package com.app.lifetracker
+// Версия: 2.6 (29.11) — работа в фоне (AgentKeepAlive): [keepState] говорит службе, нужна ли она (идёт запуск / ждём «Далее» / ждём снятия лимита), нужен ли процессор прямо сейчас и когда проснуться; [onChange] будит службу при любом изменении запусков. Откат: AgentRuns.kt 2.5.
 // Версия: 2.5 (28.11) — очередь задач (ClaudeQueue): `tabBusy` (агент занят), `fixBusy` (идёт задача fix.zip: от отправки до коммита), `releaseWaiting` (снять ожидание), крестик на остановленной плашке снимает её с очереди, запуск, который держит очередь, не вытесняется из списка. Откат: AgentRuns.kt 2.4.
 // Версия: 2.4 (28.11) — автопродление: у запуска, остановленного токенами («Задача не выполнена») или инструментами («Далее»), есть флажок [Run.autoRenew] (по умолчанию включён, снимается кнопкой-петлёй на карточке острова). Для токенов запоминается время и дата, когда лимит снимется ([Run.resumeAt] = время из плашки страницы + минута, нет времени — 5 часов + минута); [autoRenewStep] в это время просит вкладку перезагрузить страницу (плашка могла остаться), а когда плашки лимита нет — отправить «Дальше». Выключенное автопродление отключает и автонажатие «Далее». Плашка «Бесплатные сообщения недоступны до …» больше не принимается за «ждёт Далее»: [pageState] переводит запуск из «Далее» в «токены», если страница показывает токены. Откат: AgentRuns.kt 2.3.
 // Версия: 2.3 (28.11) — «Далее» нажимается само: если инструменты кончились, а fix.zip у запуска ещё не пришёл (запуск на шаге «Claude думает», не «Обычная задача»), [autoNextDue] через AUTO_NEXT_DELAY_MS говорит вкладке отправить «Далее». Если fix.zip уже пришёл (шаг 3–4 или закончено), а Claude всё равно просит «Далее» — не нажимается: архив получен и закоммичен, задача выполнена. Откат: AgentRuns.kt 2.2.
@@ -70,6 +71,13 @@ object AgentRuns {
     /** Зовётся при каждой новой отметке запуска (из любого потока); ставит [AgentHistory]. */
     @Volatile var onMark: ((Run) -> Unit)? = null
 
+    /** Зовётся при любом заметном изменении запусков (новый запуск, смена шага, остановка, продолжение); из любого потока. Ставит [AgentKeepAlive]. */
+    @Volatile var onChange: (() -> Unit)? = null
+
+    private fun changed() {
+        try { onChange?.invoke() } catch (e: Exception) { }
+    }
+
     class Run(val id: Long, val tabId: String, val reqId: String, val startedAt: Long, val plain: Boolean = false) {
         @Volatile var step = STEP_REPO
         @Volatile var frac = -1f // доля шага 0..1; -1 — неизвестна (кольцо-загрузка)
@@ -113,6 +121,7 @@ object AgentRuns {
     private fun mark(r: Run, kind: Int, now: Long) {
         r.marks.add(Mark(kind, now))
         try { onMark?.invoke(r) } catch (e: Exception) { }
+        changed()
     }
 
     private fun byReq(reqId: String): Run? =
@@ -264,6 +273,7 @@ object AgentRuns {
         r.step = step.coerceIn(STEP_REPO, STEP_COMMIT)
         r.frac = normFrac(frac)
         r.changedAt = now
+        changed()
     }
 
     /** Доля текущего шага; не движется назад и не выходит за 0..1. */
@@ -366,6 +376,61 @@ object AgentRuns {
             n++
         }
         return n
+    }
+
+    // ---------- работа в фоне (AgentKeepAlive) ----------
+
+    const val KEEP_LEAD_MS = 2L * 60_000L // процессор просыпается за столько до момента, когда нужно действовать (снятие лимита)
+    const val KEEP_GIVEUP_MS = 60L * 60_000L // ждём снятия лимита не дольше, чем столько после назначенного времени (дальше — только руками)
+
+    /**
+     * Что нужно оболочке, пока приложение свёрнуто. [alive] — служба переднего плана нужна (процесс с вкладками Claude не должен умереть);
+     * [hot] — процессор не должен засыпать (ответ ждём прямо сейчас или действовать пора в ближайшие минуты); [nextAt] — ближайший момент,
+     * к которому надо проснуться, мс (0 — будить не нужно); [running] — сколько запусков идёт; [waitAt] — когда снимется ближайший лимит токенов (0 — нет).
+     */
+    class Keep(val alive: Boolean, val hot: Boolean, val nextAt: Long, val running: Int, val waitAt: Long)
+
+    /**
+     * Нужна ли оболочке служба, процессор и будильник именно сейчас. Правила повторяют то, что приложение делает само:
+     * — запуск идёт (отправка, ответ Claude, скачивание fix.zip, коммит) — служба и процессор нужны: опросы страницы и скачивание не должны засыпать;
+     * — только что закончился — ещё несколько секунд (очередь fix.zip ждёт [FIX_SETTLE_MS] и отправляет следующую);
+     * — инструменты кончились, «Далее» нажмётся само ([autoNextDue]) — служба и процессор нужны, пока не кончатся попытки;
+     * — токены кончились, автопродление включено ([autoRenewStep]) — служба нужна без процессора: проснуться надо к времени снятия лимита ([nextAt]);
+     *   за [KEEP_LEAD_MS] до него и после — процессор тоже, пока идут попытки.
+     * Запуск, который ждёт человека (автопродление выключено, попытки кончились), службу не держит.
+     */
+    fun keepState(now: Long = System.currentTimeMillis()): Keep {
+        failStale(now)
+        var alive = false
+        var hot = false
+        var next = 0L
+        var running = 0
+        var waitAt = 0L
+        for (r in list) {
+            when (r.state) {
+                ST_RUN -> if (!r.released) { // снятое человеком ожидание: ответа от Claude уже не ждём
+                    alive = true
+                    hot = true
+                    running++
+                }
+                ST_DONE, ST_NOTHING -> if (now - r.finishedAt < FIX_SETTLE_MS + KEEP_LEAD_MS / 4) {
+                    alive = true
+                    hot = true
+                }
+                ST_NEXT -> if (!r.plain && r.autoRenew && r.autoNexts < AUTO_NEXT_MAX && now - r.finishedAt < STOP_HOLD_MS) {
+                    alive = true
+                    hot = true
+                }
+                ST_NO_TOKENS -> if (r.autoRenew && r.resumeAt > 0L && r.renewTries < RENEW_MAX && now < r.resumeAt + KEEP_GIVEUP_MS) {
+                    alive = true
+                    if (waitAt == 0L || r.resumeAt < waitAt) waitAt = r.resumeAt
+                    val wake = r.resumeAt - KEEP_LEAD_MS
+                    if (now >= wake) hot = true
+                    else if (next == 0L || wake < next) next = wake
+                }
+            }
+        }
+        return Keep(alive, hot, next, running, waitAt)
     }
 
     /** Для тестов. */

@@ -1,4 +1,5 @@
 /* auto_fix.js
+   Версия: 1.5 (29.11) — kick(): тик по просьбе оболочки при свёрнутом приложении (таймеры скрытой страницы замедлены). Откат: auto_fix.js 1.4.
    Версия: 1.4 (25.11)
    1.4 (25.11): значок скачивания выбирается по положению на экране — в одной строке с карточкой fix.zip и правее названия (рядом бывают другие файлы и «Скачать все», их не трогаем).
    Версия: 1.3 (25.11)
@@ -187,7 +188,9 @@
     waitDownload(t0, count, snapshot);
   }
 
+  var lastTickAt = 0;
   function tick(){
+    lastTickAt = Date.now();
     try{
       if(!enabled()){ baseline = -1; return; }
       if(busy) return;
@@ -206,6 +209,10 @@
     }catch(e){ errText = "автоскачивание fix.zip: " + (e && e.message ? e.message : "ошибка"); seq++; busy = false; }
   }
 
-  window.__ltFix = { status: function(){ return { seq: seq, error: errText, on: enabled() }; } };
+  window.__ltFix = {
+    // Зовёт оболочка при свёрнутом приложении (таймеры скрытой страницы замедлены): тик, если свой запоздал.
+    kick: function(){ if(Date.now() - lastTickAt > POLL_MS * 1.5) tick(); },
+    status: function(){ return { seq: seq, error: errText, on: enabled() }; }
+  };
   setInterval(tick, POLL_MS);
 })();

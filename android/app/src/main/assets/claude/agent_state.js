@@ -1,4 +1,5 @@
 /* agent_state.js
+   Версия: 1.2 (29.11) — kick(): оболочка (ClaudeTab) сама просит тик, когда приложение свёрнуто и таймеры скрытой страницы замедлены. Откат: agent_state.js 1.1.
    Версия: 1.1 (28.11) — плашка «Бесплатные сообщения недоступны до 22:00» (поле ввода при этом остаётся доступным) теперь определяется как «токены кончились» раньше проверки «инструменты кончились»; из строки плашки берётся время снятия лимита: status() отдаёт resetAt (мс, 0 — не распознано). Раньше такой чат считался «ждёт Далее», и приложение отправляло «Дальше» зря. Откат: agent_state.js 1.0.
    Версия: 1.0 (28.11)
    Скрипт вкладки Claude (ClaudeTab.kt вставляет его в страницу claude.ai после загрузки). Читает состояние чата для плашки агента в острове:
@@ -105,7 +106,9 @@
     return (continueBtn() || noticeLine(TOOLS_RE)) ? "tools" : "";
   }
 
+  var lastTickAt = 0;
   function tick(){
+    lastTickAt = Date.now();
     try{
       gen = inChat() && generating();
       var k = Date.now() < quietUntil ? "" : readKind();
@@ -117,6 +120,8 @@
   function silence(){ quietUntil = Date.now() + QUIET_MS; kind = ""; cand = ""; candN = 0; resetAt = 0; seq++; }
 
   window.__ltAgent = {
+    // Зовёт оболочка при свёрнутом приложении: страница скрыта, её таймеры замедлены (до раза в минуту) — тик делаем по просьбе оболочки, если свой запоздал.
+    kick: function(){ if(Date.now() - lastTickAt > POLL_MS * 1.5) tick(); },
     status: function(){ return { seq: seq, kind: kind, gen: gen, chat: inChat(), resetAt: resetAt }; },
     next: function(){
       var ok = false;

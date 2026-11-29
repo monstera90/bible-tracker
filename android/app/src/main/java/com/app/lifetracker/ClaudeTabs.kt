@@ -1,4 +1,5 @@
 package com.app.lifetracker
+// Версия: 2.3 (29.11) — работа в фоне: в init подключается AgentKeepAlive (служба переднего плана, процессор и будильник на время работы агентов), при первой отправке задачи один раз показывается системное окно «Не ограничивать работу в фоне». Откат: ClaudeTabs.kt 2.2.
 // Версия: 2.2 (28.11) — очередь задач: [canAccept] (задача годится к отправке — проверка до постановки в очередь), очередь ClaudeQueue подключается в init и отключается в destroy. Откат: ClaudeTabs.kt 2.1.
 // Версия: 2.1 (28.11) — обычная задача тоже получает плашку агента в острове (один шаг «Claude думает», затем галочка). Откат: ClaudeTabs.kt 2.0.
 // Версия: 2.0 (28.11)
@@ -46,6 +47,7 @@ class ClaudeTabs(private val activity: MainActivity, private val host: FrameLayo
         tabs[ClaudeTab.MAIN_ID] = ClaudeTab(activity, host, ClaudeTab.MAIN_ID)
         inst = this
         ClaudeQueue.attach(this, activity.applicationContext)
+        AgentKeepAlive.attach(activity.applicationContext)
     }
 
     /** Отправить «Далее» в текущий чат вкладки [id]; плашка агента снова «идёт», когда отправка удалась. */
@@ -118,6 +120,7 @@ class ClaudeTabs(private val activity: MainActivity, private val host: FrameLayo
         if (!ClaudeTaskResults.begin(rid)) return true // эта задача уже отправляется: вторую отправку не ставим
         AgentRuns.start(want, rid, plain = plain) // плашка агента в острове: шаг 1; у обычной задачи один шаг — «Claude думает», потом галочка
         InAppIsland.ensureBackground(activity)
+        activity.runOnUiThread { AgentKeepAlive.askBatteryExemptionOnce(activity) } // один раз: без исключения из экономии батареи Doze замораживает агентов при долгом простое экрана
         Thread {
             try {
                 val images = try {
