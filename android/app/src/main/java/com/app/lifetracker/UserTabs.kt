@@ -1,4 +1,5 @@
 package com.app.lifetracker
+// Версия: 9.0 (29.11) — `open(id, url)`: ссылка из приложения ложится ПОВЕРХ истории вкладки (вкладка «Ссылки» ряда «Интернет», usertabs.js 5.6): «назад» возвращает на прежнюю страницу, сохранённая история и место не стираются (в отличие от `go`). Откат: UserTabs.kt 8.9.
 // Версия: 8.9 (24.11) — скрытие пустых рекламных блоков на странице (AdHider.kt): `setAdHide` / `adHide` (по вкладке, по умолчанию включено), скрипт ставится на начало документа, а если WebView так не умеет — после загрузки страницы. Откат: UserTabs.kt 8.8.
 // Версия: 8.8 (22.11) — `setDownloadListener`: `data:` и `blob:` сохраняет приложение (DownloadLauncher.handlePage, ТЗ TZ_downloads.md, этап 6). Откат: UserTabs.kt 8.7.
 // Версия: 8.7 (21.11) — скачивание файлов со вкладок-сайтов: `setDownloadListener` отдаёт http/https в `DownloadLauncher` (движок и остров, ТЗ TZ_downloads.md, этап 1) вместо внешнего браузера. Откат: UserTabs.kt 8.6.
@@ -676,6 +677,56 @@ return (location.host||'?')+' | медиа='+o.length+(o.length?' ['+o.join('; '
         t.needFix = false
         v.loadUrl(clean)
         if (t.shown) handler.postDelayed({ if (t.shown && !t.ready) markReady(t) }, REVEAL_TIMEOUT_MS)
+    }
+
+    /**
+     * Ссылка из приложения (вкладка «Ссылки» ряда «Интернет»): страница кладётся ПОВЕРХ истории вкладки, а не заменяет её, поэтому «назад»
+     * (кнопка/жест Android, MainActivity.onBackPressed → [goBack]) возвращает на прежнюю страницу. В отличие от [go] сохранённая история и место не стираются.
+     * Вкладка может быть ещё не создана или выгружена — тогда её WebView поднимается из сохранённого состояния (история на месте), и ссылка ложится сверху.
+     * Та же страница, что уже открыта, второй раз не добавляется. Историю ведёт сам WebView (Chromium хранит около 50 последних страниц, старшие отбрасывает);
+     * в памяти живёт только открытая страница, остальное — лёгкие записи, на диск состояние пишется как у остальных вкладок ([saveTab]).
+     */
+    fun open(id: String, url: String) {
+        if (!ID_RE.matches(id)) return
+        val clean = cleanUrl(url) ?: return
+        val t = tabs.getOrPut(id) { Tab(id) }
+        if (t.floating) closeFloat(t, true)
+        if (t.bg) endBackground(t, pause = true, sleep = false)
+        val hadView = t.view != null
+        if (!hadView && !stateFile(id).exists()) {
+            // у вкладки нет ни живой страницы, ни сохранённой истории: она просто откроется на этой ссылке (так ensureView её и загрузит)
+            prefs.edit()
+                .putString(k(id, "home"), clean)
+                .putString(k(id, "url"), clean)
+                .putInt(k(id, "sy"), 0)
+                .remove(k(id, "title"))
+                .remove(k(id, "rev"))
+                .apply()
+        } else if (prefs.getString(k(id, "home"), null).isNullOrEmpty()) {
+            prefs.edit().putString(k(id, "home"), clean).apply()
+        }
+        val here = if (hadView) t.view?.url else prefs.getString(k(id, "url"), null)
+        val v = ensureView(t)
+        t.lastUsed = System.currentTimeMillis()
+        if (sameUrl(here, clean)) return
+        t.ready = false
+        t.needFix = false // место прежней страницы к новой не относится
+        t.failed = false
+        t.curUrl = clean
+        t.curTitle = ""
+        prefs.edit()
+            .putString(k(id, "url"), clean)
+            .putInt(k(id, "sy"), 0)
+            .remove(k(id, "title"))
+            .apply()
+        v.loadUrl(clean)
+        if (t.shown) handler.postDelayed({ if (t.shown && !t.ready) markReady(t) }, REVEAL_TIMEOUT_MS)
+    }
+
+    /** Один и тот же адрес (без учёта «/» в конце). */
+    private fun sameUrl(a: String?, b: String?): Boolean {
+        if (a.isNullOrEmpty() || b.isNullOrEmpty()) return false
+        return a.trimEnd('/') == b.trimEnd('/')
     }
 
     /** Вкладку удалили: WebView, сохранённое состояние, значок и записи пропадают. */

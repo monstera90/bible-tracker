@@ -1,6 +1,7 @@
 /* ===========================================================================
    my.js
    Основная логика приложения «График чтения Библии»
+   Версия: 157.1 (29.11) — внешние ссылки приложения (заметки, задачи, переписка с Claude…) открываются во вкладке «Ссылки» ряда «Интернет» (usertabs.js 5.6): `window.__ltOpenLink(url)` — её зовёт оболочка (MainActivity.openLink), страница кладёт адрес поверх истории вкладки и открывает вкладку; «домик» нижнего ряда (`mountSiteFabRow`) у неё не рисуется (`onHome === null`). Откат: my.js 157.0.
    Версия: 157.0 (29.11)
    Версия: 156.4 (29.11) — «Дополнительные возможности»: бегунок «Скорость прокрутки» на 7 положений (`SCROLL_SPEED_STEPS`, настройка по-устройству, localStorage `bibleScrollSpeed_v1`); 1-е положение — как раньше (ничего не включается), дальше быстрее: к прокрутке пальцем добавляется доля пути пальца и своя инерция после отпускания (`initScrollSpeed`). Откат: my.js 156.3.
    Версия: 156.3 (29.11) — заметки работают без синхронизации (mdeditor.js 26.0): после создания кода синхронизации (`handleCreateCode`) зовётся `MdEditor.onSyncEnabled()` — заметки, созданные на устройстве до этого, уходят в облако. Откат: my.js 156.2.
@@ -4848,6 +4849,17 @@
     try{
       var key = "utab_" + String(id || "");
       if(!window.UserTabsMod || !window.UserTabsMod.isKey(key)) return false;
+      openSettingsTabDirect(key);
+      return true;
+    }catch(e){ return false; }
+  };
+  // APK: внешняя ссылка из приложения (заметка, задача, переписка с Claude…) — оболочка (MainActivity.openLink) зовёт это вместо внешнего браузера:
+  // адрес ложится поверх истории вкладки «Ссылки» ряда «Интернет» (usertabs.js), вкладка открывается. false — страница ссылку не взяла (оболочка откроет её снаружи).
+  window.__ltOpenLink = function(url){
+    try{
+      if(!window.UserTabsMod || typeof window.UserTabsMod.openLink !== "function") return false;
+      var key = window.UserTabsMod.openLink(url);
+      if(!key) return false;
       openSettingsTabDirect(key);
       return true;
     }catch(e){ return false; }
@@ -23078,7 +23090,7 @@
     row.innerHTML =
       (typeof onShare === "function" ? '<button type="button" class="mdeditor-fab-btn" id="siteShareBtn" title="Поделиться ссылкой на страницу" aria-label="Поделиться ссылкой на страницу">' + SHARE_ICON_SVG + '</button>' : '') +
       '<button type="button" class="mdeditor-fab-btn fullscreen-mode-btn" id="siteFullscreenBtn"></button>' +
-      '<button type="button" class="mdeditor-fab-btn" id="siteHomeBtn" title="К первому экрану">' + READER_HOME_ICON_SVG + '</button>';
+      (onHome === null ? '' : '<button type="button" class="mdeditor-fab-btn" id="siteHomeBtn" title="К первому экрану">' + READER_HOME_ICON_SVG + '</button>'); // onHome === null — у вкладки «Ссылки» «домика» нет
     container.appendChild(row);
     var sb = document.getElementById("siteShareBtn");
     if(sb) sb.addEventListener("click", function(){ try{ onShare(); }catch(e){} });
@@ -23089,7 +23101,7 @@
     fs.addEventListener("mousedown", function(ev){ ev.preventDefault(); });
     bindTapOrHold(fs, handleFullscreenBtnTap, function(){});
     var hb = document.getElementById("siteHomeBtn");
-    hb.addEventListener("click", function(){ try{ if(onHome) onHome(); }catch(e){} });
+    if(hb) hb.addEventListener("click", function(){ try{ if(onHome) onHome(); }catch(e){} });
   }
   window.SiteTabFab = { mount: mountSiteFabRow };
 

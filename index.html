@@ -1,6 +1,7 @@
 <!DOCTYPE html>
 <html lang="ru">
 <!-- index.html
+   Версия: 43.0 (29.11) — структурная правка: кнопка вкладки «Ссылки» `settingsTabLinkBtn` (ряд «Интернет», сразу над «Claude»; ключ `utab_links`, логика — usertabs.js 5.6): сюда открываются все внешние ссылки приложения. Откат: index.html 42.1.
    Версия: 42.1 (28.11) — кнопка-колесо `#taskWorkSettingsBtn` (`.task-worktabset-wrap`) в нижнем ряду вкладки «В работе»: экран «Дополнительные настройки вкладки «В работе»» (пока пустой). Откат: index.html 42.0.
      Версия: 42.0 (22.11) — структурная правка: кнопка вкладки «Сохранение загрузок» `settingsTabSet2Btn17` (set2s_17, рядом с «Системой») и подключён `downloadfolders.js` (ТЗ TZ_downloads.md, этап 4). Откат: index.html 41.0.
      Версия: 41.0 (15.11) — структурная правка: подключён `hotkeys.js` (горячие клавиши bluetooth-клавиатуры: Ctrl+←/→ — нижний ряд язычков, Ctrl+↑/↓ — боковой ряд).
@@ -746,6 +747,15 @@ window.addEventListener("error", function(e){
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
           <path d="M4 5.5h16a1 1 0 0 1 1 1V16a1 1 0 0 1-1 1h-8l-4.5 3.5V17H4a1 1 0 0 1-1-1V6.5a1 1 0 0 1 1-1z"></path>
           <path d="M12 8v5M9.5 9.5l5 2M14.5 9.5l-5 2"></path>
+        </svg>
+      </button>
+      <!-- «Ссылки» (settingsTabLinkBtn, ключ "utab_links", usertabs.js): сюда открываются все внешние ссылки приложения (из заметок, задач, переписки с Claude…);
+           в DOM сразу после «Claude» (на экране — над ней) и перед вкладками-сайтами и «+». Пиктограмма — цепочка из двух звеньев. Скрыта display:none, показывается в
+           refreshSettingsTabsVisibility (UserTabsMod.applyVisibility), если оболочка умеет вкладку (мост ≥ 46). data-lt-usertab — как у вкладок-сайтов: скрыть нельзя. -->
+      <button class="settings-tab" id="settingsTabLinkBtn" title="Ссылки" aria-label="Ссылки" data-lt-usertab="1" style="display:none;">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"></path>
+          <path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"></path>
         </svg>
       </button>
       <!-- «+» ряда «Интернет» (settingsTabUserAddBtn, usertabs.js): последняя в DOM, поэтому на экране над всеми вкладками ряда; создаёт вкладку-сайт

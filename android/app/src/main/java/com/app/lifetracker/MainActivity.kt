@@ -1,4 +1,5 @@
 package com.app.lifetracker
+// Версия: 18.10 (29.11) — внешние ссылки http/https (из заметок, задач, переписки с Claude и т. д.) открываются во вкладке «Ссылки» ряда «Интернет» (`openLink`, страница: window.__ltOpenLink) поверх её истории, а не во внешнем браузере; если страница ссылку не взяла — прежний путь (внешнее приложение). Ссылки на стихи и главы (jw.org/finder) по-прежнему уходят в JW Library. Остальные схемы (mailto, tel, jwlibrary, intent…) — как раньше. Откат: MainActivity.kt 18.9.
 // Версия: 18.9 (28.11) — `AgentHistory.install` при создании: записи об агентах Claude попадают в журнал событий. Откат: MainActivity.kt 18.8.
 // Версия: 18.8 (25.11)
 // Версия: 18.7 (22.11) — `WebUpdater.appContext` задаётся при создании (общий движок скачивания, ТЗ TZ_downloads.md, этап 5). Откат: MainActivity.kt 18.6.
@@ -1375,12 +1376,41 @@ class MainActivity : ComponentActivity() {
     /** Открыть ссылку во внешнем приложении (для вкладки Claude: чужие адреса не грузятся в её WebView). */
     fun openExternalLink(uri: Uri) = openExternal(uri)
 
-    /** true: переход перехвачен (внешняя ссылка ушла в другое приложение); false: страницу приложения грузит сам WebView. */
+    /** true: переход перехвачен (внешняя ссылка ушла во вкладку «Ссылки» или в другое приложение); false: страницу приложения грузит сам WebView. */
     private fun handleUrlLoading(uri: Uri?): Boolean {
         if (uri == null) return true
         if (server.isAppUrl(uri)) return false
-        openExternal(uri)
+        openLink(uri)
         return true
+    }
+
+    /**
+     * Ссылка из приложения (заметка, задача, переписка с Claude…): адрес http/https открывается во вкладке «Ссылки» ряда «Интернет» — страница
+     * ложится поверх истории вкладки, «назад» возвращает на прежнюю (UserTabs.open); поделиться ссылкой во внешнее приложение можно с самой вкладки.
+     * Во внешнем приложении по-прежнему открываются: ссылки на стихи и главы (адреса для JW Library, [isJwLibraryLink]), все прочие схемы (jwlibrary, mailto, tel, intent…),
+     * а также любая ссылка, которую страница не взяла (страница ещё не загружена, старая веб-часть без вкладки «Ссылки»).
+     */
+    fun openLink(uri: Uri) {
+        val scheme = uri.scheme?.lowercase()
+        if ((scheme != "http" && scheme != "https") || uri.host.isNullOrEmpty() || isJwLibraryLink(uri) || !pageTrusted) {
+            openExternal(uri)
+            return
+        }
+        runOnUiThread {
+            try {
+                webView.evaluateJavascript("(window.__ltOpenLink?window.__ltOpenLink(" + JSONObject.quote(uri.toString()) + "):false)") { r ->
+                    if (r != "true") openExternal(uri)
+                }
+            } catch (e: Exception) {
+                openExternal(uri)
+            }
+        }
+    }
+
+    /** Адрес для приложения JW Library (https://www.jw.org/finder?…): так приложение формирует ссылки на стихи и главы — они открываются в самом JW Library. */
+    private fun isJwLibraryLink(uri: Uri): Boolean {
+        val h = uri.host?.lowercase() ?: return false
+        return (h == "www.jw.org" || h == "jw.org") && uri.path?.trimEnd('/') == "/finder"
     }
 
     /** Внешние ссылки и диплинки (JW Library, YouTube, почта и т.п.) открываются во внешнем приложении. */

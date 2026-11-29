@@ -1,5 +1,6 @@
 /* ===========================================================================
    usertabs.js
+   Версия: 5.6 (29.11) — встроенная вкладка «Ссылки» (`links`, ключ `utab_links`, кнопка `settingsTabLinkBtn` стоит в #settingsTabs сразу над «Claude»): сюда открываются ВСЕ внешние ссылки приложения (из заметок, задач, переписки с Claude и т. д.; оболочка зовёт `window.__ltOpenLink` → `UserTabsMod.openLink`). Каждая новая ссылка ложится поверх истории вкладки (мост `utabOpen`, UserTabs.kt 9.0): кнопка/жест «назад» возвращает на прежнюю страницу; делиться ссылкой во внешнее приложение — кнопкой «Поделиться» внизу страницы. Долгое нажатие на кнопку вкладки — закрыть все открытые ссылки. Вкладка не входит в список `userTabs_v1` и не синхронизируется между устройствами; без `utabOpen` в оболочке кнопки нет, ссылки открываются во внешнем приложении, как раньше. Откат: usertabs.js 5.5.
    Версия: 5.5 (24.11) — «Зафиксировать иконку» теперь ездит вместе с вкладкой на другие устройства аккаунта: в записи вкладки (`utab`) — `lock` (1/0) и `icon` (data:image/png зафиксированного значка, до ICON_SYNC_MAX символов; больше — фиксация идёт без картинки). Включение/снятие галочки двигает `updatedAt` (новее побеждает, как адрес). Записи без `lock` (старые версии) не трогают фиксацию; фиксация, поставленная до этой версии, один раз уходит в облако сама. Kotlin не менялся. Откат: usertabs.js 5.4.
    Версия: 5.4 (24.11) — в форме адреса галочка «Скрывать пустые рекламные блоки» (по вкладке, по умолчанию включена; хранит оболочка, `utabAdHide` / `utabAdHideGet`, UserTabs.kt 8.9). Без нового метода моста галочки нет. Откат: usertabs.js 5.3.
    Версия: 5.3 (20.11) — `syncEdge`: «Claude» (#claudeTabView) тоже получает `.lt-site` — под рядом кнопок нет светлой подложки окна, как у вкладок-сайтов.
@@ -28,6 +29,8 @@
   var BTN_PREFIX = "settingsTabUser_";
   var ADD_BTN_ID = "settingsTabUserAddBtn";
   var CLAUDE_KEY = "set2s_10";
+  var LINK_ID = "links";                    // встроенная вкладка «Ссылки»: сюда открываются внешние ссылки приложения (в `tabs` не входит, не синхронизируется)
+  var LINK_BTN_ID = "settingsTabLinkBtn";   // её кнопка — разметка index.html, над «Claude»
   var ID_RE = /^[A-Za-z0-9_]{1,40}$/;
   var LONG_PRESS_MS = 1000;
   var ARM_MS = 4000;       // сколько крестик ждёт второго нажатия
@@ -51,6 +54,7 @@
   var timer = null;
   var lastRect = "";
   var lastPoll = 0;
+  var linkUrl = "";         // последняя ссылка, отправленная во вкладку «Ссылки» (оболочка принимает её асинхронно — пока она не ответила, адрес берём отсюда)
   var holeSupport = null;   // умеет ли оболочка «окна» под кнопки страницы (мост ≥24, Android 10+); null — ещё не спрашивали
 
   function el(id){ return document.getElementById(id); }
@@ -70,14 +74,35 @@
     });
   }
   function keyOf(id){ return KEY_PREFIX + id; }
-  function isKey(key){ return typeof key === "string" && key.indexOf(KEY_PREFIX) === 0 && !!find(key.slice(KEY_PREFIX.length)); }
+  // оболочка умеет вкладку «Ссылки» (мост ≥ 46: utabOpen) — без неё кнопки нет, а ссылки уходят во внешнее приложение
+  function linkOk(){
+    var b = window.LifeTrackerNative;
+    return !!(b && typeof b.utabShow === "function" && typeof b.utabOpen === "function");
+  }
+  function isLinkKey(key){ return key === KEY_PREFIX + LINK_ID; }
+  function isKey(key){
+    if(typeof key !== "string" || key.indexOf(KEY_PREFIX) !== 0) return false;
+    if(isLinkKey(key)) return linkOk();
+    return !!find(key.slice(KEY_PREFIX.length));
+  }
   function idOf(key){ return String(key).slice(KEY_PREFIX.length); }
   function find(id){
     for(var i = 0; i < tabs.length; i++) if(tabs[i].id === id) return tabs[i];
     return null;
   }
-  function keys(){ return tabs.map(function(t){ return keyOf(t.id); }); }
-  function buttonId(key){ return BTN_PREFIX + idOf(key); }
+  function keys(){
+    var list = tabs.map(function(t){ return keyOf(t.id); });
+    return linkOk() ? [keyOf(LINK_ID)].concat(list) : list; // «Ссылки» — ближайшая к «Claude»
+  }
+  function buttonId(key){ return isLinkKey(key) ? LINK_BTN_ID : BTN_PREFIX + idOf(key); }
+  // вкладка по id: обычная — из списка, «Ссылки» — встроенная (адрес берётся у оболочки, а до её ответа — из последней отправленной ссылки)
+  function linkTab(){ return { id: LINK_ID, home: "" }; }
+  function tabOf(id){ return id === LINK_ID ? linkTab() : find(id); }
+  function homeOf(t){
+    if(!t) return "";
+    if(t.id !== LINK_ID) return t.home;
+    return readState(LINK_ID).url || linkUrl || "";
+  }
 
   function loadLocks(){
     try{
@@ -258,7 +283,7 @@
 
   function syncIcon(id, st){
     var b = bridge();
-    if(!b) return;
+    if(!b || id === LINK_ID) return; // у «Ссылок» свой значок (цепочка), сайт его не меняет
     if(locked(id)){ // «Зафиксировать значок»: что бы ни отдал сайт, на кнопке остаётся запомненный значок
       var fr = locks[id] || "", t0 = find(id);
       if((icons[id] || "") !== fr){ if(fr) icons[id] = fr; else delete icons[id]; if(t0) updateButton(t0); }
@@ -284,6 +309,8 @@
     var ok = !!on && !!bridge();
     var add = el(ADD_BTN_ID);
     if(add) add.style.display = ok ? "flex" : "none";
+    var lb = el(LINK_BTN_ID);
+    if(lb) lb.style.display = (ok && linkOk()) ? "flex" : "none";
     tabs.forEach(function(t){
       var b = el(BTN_PREFIX + t.id);
       if(b) b.style.display = ok ? "flex" : "none";
@@ -299,6 +326,8 @@
       var b = el(BTN_PREFIX + t.id);
       if(b) b.classList.toggle("active", tab === keyOf(t.id));
     });
+    var lb = el(LINK_BTN_ID);
+    if(lb) lb.classList.toggle("active", tab === keyOf(LINK_ID));
     var add = el(ADD_BTN_ID);
     if(add) add.classList.remove("active");
   }
@@ -353,7 +382,8 @@
   // ---- содержимое вкладки ----
   // нижний ряд «поделиться + полный экран + домик» (my.js, mountSiteFabRow) — на каждом экране вкладки
   function mountFab(c, t){
-    try{ if(window.SiteTabFab) window.SiteTabFab.mount(c, function(){ goHome(t); }, function(){ shareTab(t); }); }catch(e){}
+    // у «Ссылок» «домика» нет: первого экрана, куда возвращаться, у вкладки нет (onHome = null)
+    try{ if(window.SiteTabFab) window.SiteTabFab.mount(c, (t && t.id === LINK_ID) ? null : function(){ goHome(t); }, function(){ shareTab(t); }); }catch(e){}
   }
   // «Поделиться»: ссылка на ТЕКУЩУЮ страницу сайта (адрес берётся у оболочки, а не из t.home) — в системное меню Android
   // WebView отдаёт адрес с процентным кодированием кириллицы; в буфере/мессенджерах читаемо только декодированное.
@@ -398,7 +428,9 @@
     if(c && c.querySelector(".ut-form")) render(keyOf(t.id));
   }
   function render(key){
-    var id = idOf(key), t = find(id), c = el("settingsTabContent");
+    var c = el("settingsTabContent");
+    if(c && isLinkKey(key)){ renderLink(c); return; }
+    var id = idOf(key), t = find(id);
     if(!c || !t) return;
     var b = bridge();
     if(!b){
@@ -410,6 +442,26 @@
     ensureStyle();
     if(!t.home || formFor === id) renderForm(c, t);
     else renderPage(c, t);
+    mountFab(c, t);
+  }
+
+  // «Ссылки»: пока ни одна ссылка не открывалась — подсказка, дальше страница на всю область (как у вкладки-сайта)
+  function renderLink(c){
+    var t = linkTab();
+    if(!linkOk()){
+      hide();
+      c.innerHTML = '<div class="mood-diagram-empty">Вкладка «Ссылки» работает только в приложении (APK) с обновлённой оболочкой.</div>';
+      mountFab(c, t);
+      return;
+    }
+    ensureStyle();
+    if(!homeOf(t)){
+      hide(); // страницы нет — нативный WebView убран
+      c.innerHTML = '<div class="mood-diagram-empty">Здесь открываются ссылки из приложения: из заметок, задач, переписки с Claude. Пока ни одной нет.</div>';
+    }else{
+      t.home = homeOf(t);
+      renderPage(c, t);
+    }
     mountFab(c, t);
   }
 
@@ -523,7 +575,7 @@
   // (повторная отправка того же — не делается). Без «окон» в оболочке сайт заканчивается над рядом кнопок: нативный WebView лежит поверх страницы.
   function sizeAndPush(){
     var c = el("settingsTabContent"), v = el("userTabView"), b = bridge();
-    var t = (active && activeId) ? find(activeId) : null;
+    var t = (active && activeId) ? tabOf(activeId) : null;
     if(!active || !c || !v || !b || !t) return;
     var cr = c.getBoundingClientRect();
     var pad = parseFloat(getComputedStyle(c).paddingBottom) || 0;
@@ -544,7 +596,7 @@
     var key = [r.left, r.top, r.width, r.height].map(Math.round).join(",") + "|" + holes;
     if(key === lastRect) return;
     lastRect = key;
-    try{ b.utabShow(t.id, t.home, r.left, r.top, r.width, r.height); }catch(e){}
+    try{ b.utabShow(t.id, homeOf(t), r.left, r.top, r.width, r.height); }catch(e){}
     if(holeSupport){ try{ b.utabHoles(holes); }catch(e){} }
   }
 
@@ -804,6 +856,34 @@
     }, pull ? 1200 : 800);
   }
 
+  // ---- «Ссылки»: внешние ссылки приложения ----
+  // Зовёт my.js (window.__ltOpenLink, вызывается оболочкой): адрес ложится поверх истории вкладки. Возвращает ключ вкладки (my.js её открывает)
+  // или "" — оболочка так не умеет / адрес не подходит (не https-адрес с точкой в имени узла): тогда ссылка уходит во внешнее приложение.
+  function openLink(url){
+    if(!linkOk()) return "";
+    var u = normalizeUrl(url);
+    if(!u) return "";
+    try{ window.LifeTrackerNative.utabOpen(LINK_ID, u); }catch(e){ return ""; }
+    linkUrl = u;
+    lastRect = ""; // показанная страница получит прямоугольник заново
+    return keyOf(LINK_ID);
+  }
+  // долгое нажатие на кнопку вкладки — закрыть все открытые ссылки (история и сохранённое место стираются; вкладка остаётся пустой)
+  function onLinkLong(){
+    if(!linkOk()) return;
+    if(!homeOf(linkTab())) return;
+    var btn = el(LINK_BTN_ID);
+    if(deps.confirm) deps.confirm("Закрыть все открытые ссылки?", clearLinks, { anchorEl: btn, yesTitle: "Закрыть" });
+    else clearLinks();
+  }
+  function clearLinks(){
+    var b = bridge();
+    if(activeId === LINK_ID) hide();
+    if(b){ try{ b.utabRemove(LINK_ID); }catch(e){} }
+    linkUrl = "";
+    if(deps.getCurrentTab && deps.getCurrentTab() === keyOf(LINK_ID)) render(keyOf(LINK_ID)); // экран с подсказкой
+  }
+
   function init(d){
     deps = d || {};
     tabs = load();
@@ -815,6 +895,12 @@
       add.__ltBound = true;
       add.addEventListener("click", onAddClick);
     }
+    var lb = el(LINK_BTN_ID);
+    if(lb && !lb.__ltBound){
+      lb.__ltBound = true;
+      bindLongPress(lb, onLinkLong); // до click: сработавшее долгое нажатие гасит последующий click
+      lb.addEventListener("click", function(){ if(deps.switchTab) deps.switchTab(keyOf(LINK_ID)); });
+    }
     tabs.forEach(buildButton);
     tabs.forEach(function(t){ syncIcon(t.id); });
     if(deps.refresh) deps.refresh();
@@ -825,6 +911,7 @@
   window.UserTabsMod = {
     init: init, isKey: isKey, keys: keys, buttonId: buttonId,
     render: render, onSwitch: onSwitch, hide: hide,
-    applyVisibility: applyVisibility, applyActive: applyActive, syncSoon: syncSoon
+    applyVisibility: applyVisibility, applyActive: applyActive, syncSoon: syncSoon,
+    openLink: openLink
   };
 })();

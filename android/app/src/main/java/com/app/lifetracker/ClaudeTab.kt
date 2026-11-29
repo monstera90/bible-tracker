@@ -1,4 +1,5 @@
 package com.app.lifetracker
+// Версия: 3.5 (29.11) — чужие адреса из чата Claude открываются во вкладке «Ссылки» ряда «Интернет» (`MainActivity.openLink`), а не во внешнем браузере. Откат: ClaudeTab.kt 3.4.
 // Версия: 3.4 (29.11) — зависший чат: если «Стоп» на странице горит, а ответ не меняется дольше STALL_MS (потеря сети, страница скрыта), и агент ждёт ответа — страница перезагружается (не чаще раза в STALL_GAP_MS), потерянный fix.zip подхватывает auto_fix.js 1.6; сбой загрузки страницы при ждущем агенте — повтор через RETRY_MS. Откат: ClaudeTab.kt 3.3.
 // Версия: 3.3 (29.11) — работа в фоне: при свёрнутом приложении опрос просит скрипты страницы (agent_state / auto_next / auto_fix) сделать тик самим — таймеры скрытой страницы замедлены; удержание процесса и процессора — AgentKeepAlive. Откат: ClaudeTab.kt 3.2.
 // Версия: 3.2 (28.11) — автопродление после токенов: опрос страницы передаёт AgentRuns время снятия лимита (resetAt из agent_state.js) и спрашивает [AgentRuns.autoRenewStep]: в назначенное время страница перезагружается (если плашка лимита ещё нарисована), а когда её нет — отправляется «Дальше» (continueTask(afterTokens = true)). Откат: ClaudeTab.kt 3.1.
@@ -742,14 +743,14 @@ class ClaudeTab(private val activity: MainActivity, private val host: FrameLayou
         v.evaluateJavascript("window.__ltAutoCfg=" + cfgJson() + ";\n" + script, null)
     }
 
-    /** true — переход перехвачен (чужой адрес уходит во внешнее приложение), false — грузит сам WebView. */
+    /** true — переход перехвачен (чужой адрес уходит во вкладку «Ссылки», см. MainActivity.openLink), false — грузит сам WebView. */
     private fun handleUrl(uri: Uri?): Boolean {
         if (uri == null) return true
         val scheme = uri.scheme?.lowercase()
         if (scheme == "about" || scheme == "blob" || scheme == "data") return false
         val h = uri.host?.lowercase() ?: return true
         if (scheme == "https" && ALLOWED_HOSTS.any { h == it || h.endsWith(".$it") }) return false
-        activity.openExternalLink(uri)
+        activity.openLink(uri)
         return true
     }
 }

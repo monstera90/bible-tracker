@@ -1,4 +1,5 @@
 package com.app.lifetracker
+// Версия: 30.15 (29.11) — мост версии 46: `utabOpen(id, url)` — ссылка из приложения ложится поверх истории вкладки «Ссылки» ряда «Интернет» (UserTabs 9.0). Откат: NativeBridge.kt 30.14.
 // Версия: 30.14 (28.11) — очередь задач вкладки «Задачи в работе»: `claudeQueueTask` / `claudeQueueState` / `claudeQueueCancel` / `claudeQueueRelease` (ClaudeQueue). Версию моста не меняет — страница проверяет наличие метода. Откат: NativeBridge.kt 30.13.
 // Версия: 30.13 (28.11) — `agentHistoryTake()` / `agentHistoryAck(ns)` (мост 45): записи об агентах Claude («Агент 2 начал работать над задачей в 09:24 и закончил в 09:30») для журнала событий; очередь — AgentHistory. Откат: NativeBridge.kt 30.12.
 // Версия: 30.13 (28.11) — `claudeTaskCommits()`: успешные коммиты fix.zip [{id, tab, t}] для белой окантовки сундучка (AutoCommit.takeTaskCommits). Версию моста не меняет. Откат: NativeBridge.kt 30.12.
@@ -88,10 +89,11 @@ class NativeBridge(private val activity: MainActivity) {
          * 17: вкладка «Тренировки» (workoutStart / workoutPause / workoutStop / workoutState / workoutTakeFinished / workoutAckFinished / openLocationSettings).
          * 16: `getScreenTimeTotals()` — накопленные устройством миллисекунды музыки и таймеров для вкладки «Трекер экранов».
          * 15: `musicHeadphones()` — подключены ли наушники; `volumePct` в `musicPlayTrack`/`musicPlayFolder` теперь громкость самого телефона.
+         * 46: `utabOpen(id, url)` — ссылка из приложения кладётся поверх истории вкладки «Ссылки» ряда «Интернет» (usertabs.js 5.6).
          * 14: `musicPlayTrack(trackId, loop, volumePct)` / `musicPlayFolder(folderId, loop, volumePct)` — трек или папка по id из QR «Комбинированный».
          * 13: вкладка «Музыка» (musicGetFolder / musicPickFolder / musicList / musicPlay / musicToggle / musicNext / musicPrev / musicClose / musicState).
          */
-        const val BRIDGE_VERSION = 45
+        const val BRIDGE_VERSION = 46
     }
 
     /** JSON: {"shell":"kotlin","versionName":"...","versionCode":N,"sdk":N}. Пустой объект, если страница не доверенная. */
@@ -1076,6 +1078,16 @@ class NativeBridge(private val activity: MainActivity) {
     fun utabHide() {
         if (!activity.pageTrusted) return
         activity.runOnUiThread { activity.userTabs.hide() }
+    }
+
+    /**
+     * Ссылка из приложения: страница кладётся ПОВЕРХ истории вкладки [id] («Ссылки» ряда «Интернет»), «назад» возвращает на прежнюю.
+     * Сохранённая история и место не стираются (в отличие от [utabGo]). Адрес — только http/https (http поднимается до https).
+     */
+    @JavascriptInterface
+    fun utabOpen(id: String?, url: String?) {
+        if (!activity.pageTrusted || id == null) return
+        activity.runOnUiThread { activity.userTabs.open(id, url ?: "") }
     }
 
     /** Новый адрес вкладки: сохранённое место сбрасывается, грузится новая страница. */
