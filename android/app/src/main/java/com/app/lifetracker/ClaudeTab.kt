@@ -1,4 +1,5 @@
 package com.app.lifetracker
+// Версия: 3.4 (29.11) — зависший чат: если «Стоп» на странице горит, а ответ не меняется дольше STALL_MS (потеря сети, страница скрыта), и агент ждёт ответа — страница перезагружается (не чаще раза в STALL_GAP_MS), потерянный fix.zip подхватывает auto_fix.js 1.6; сбой загрузки страницы при ждущем агенте — повтор через RETRY_MS. Откат: ClaudeTab.kt 3.3.
 // Версия: 3.3 (29.11) — работа в фоне: при свёрнутом приложении опрос просит скрипты страницы (agent_state / auto_next / auto_fix) сделать тик самим — таймеры скрытой страницы замедлены; удержание процесса и процессора — AgentKeepAlive. Откат: ClaudeTab.kt 3.2.
 // Версия: 3.2 (28.11) — автопродление после токенов: опрос страницы передаёт AgentRuns время снятия лимита (resetAt из agent_state.js) и спрашивает [AgentRuns.autoRenewStep]: в назначенное время страница перезагружается (если плашка лимита ещё нарисована), а когда её нет — отправляется «Дальше» (continueTask(afterTokens = true)). Откат: ClaudeTab.kt 3.1.
 // Версия: 3.1 (28.11) — «Далее» нажимается само: после каждого опроса состояния чата спрашиваем AgentRuns.autoNextDue и, если пора (инструменты кончились, fix.zip ещё не пришёл), зовём continueTask(quiet = true) — без сообщения об ошибке на каждую попытку. Откат: ClaudeTab.kt 3.0.
@@ -76,6 +77,10 @@ class ClaudeTab(private val activity: MainActivity, private val host: FrameLayou
         private const val MAX_PLAIN_CHATS = 60
         private const val OFFSCREEN_X = 20000f
         private const val STATUS_POLL_MS = 4000L
+        private const val STALL_MS = 3L * 60_000L        // «Стоп» горит, ответ не меняется — поток завис
+        private const val STALL_GAP_MS = 6L * 60_000L    // не перезагружать чат чаще
+        private const val RETRY_MS = 20_000L             // повтор загрузки после сбоя сети
+        private const val MAX_RETRIES = 30
         private val ALLOWED_HOSTS = listOf("claude.ai", "anthropic.com", "claude.com")
     }
 
@@ -588,7 +593,17 @@ class ClaudeTab(private val activity: MainActivity, private val host: FrameLayou
             override fun shouldOverrideUrlLoading(view: WebView?, url: String?): Boolean =
                 handleUrl(if (url == null) null else Uri.parse(url))
 
+            @Suppress("OVERRIDE_DEPRECATION")
+            override fun onReceivedError(view: WebView?, request: WebResourceRequest?, error: android.webkit.WebResourceError?) {
+                // не загрузилась сама страница (нет сети) при ждущем агенте — пробуем снова, пока сеть не вернётся
+                if (request?.isForMainFrame != true) return
+                if (loadRetries >= MAX_RETRIES || !AgentRuns.tabBusy(tabId)) return
+                loadRetries++
+                handler.postDelayed({ val vv = this@ClaudeTab.view; if (vv != null && AgentRuns.tabBusy(tabId)) vv.reload() }, RETRY_MS)
+            }
+
             override fun onPageFinished(view: WebView?, url: String?) {
+                if (url != null && url.startsWith("https://")) loadRetries = 0
                 injectDownloadHook(view)
                 injectAuto(view)
                 injectAutoFix(view)
@@ -632,6 +647,8 @@ class ClaudeTab(private val activity: MainActivity, private val host: FrameLayou
     }
 
     private var fixSeq = 0
+    private var lastStallReload = 0L
+    private var loadRetries = 0
 
     private val statusPoll = object : Runnable {
         override fun run() {
@@ -651,6 +668,14 @@ class ClaudeTab(private val activity: MainActivity, private val host: FrameLayou
                             val o = JSONObject(raw)
                             val pageKind = o.optString("kind", "")
                             AgentRuns.pageState(tabId, pageKind, o.optBoolean("gen", false), resetAt = o.optLong("resetAt", 0L))
+                            // поток ответа завис (сеть пропала, пока приложение было свёрнуто): сервер дописал ответ, а страница об этом не знает — перезагружаем
+                            val now = System.currentTimeMillis()
+                            if (o.optBoolean("gen", false) && o.optLong("stall", 0L) >= STALL_MS &&
+                                now - lastStallReload >= STALL_GAP_MS && AgentRuns.tabBusy(tabId)) {
+                                lastStallReload = now
+                                AutoCommit.recordNote(activity, "страница Claude зависла на ответе — перезагружена")
+                                v.reload()
+                            }
                             // инструменты кончились, а fix.zip ещё не отдан — сами отправляем «Далее» (если fix.zip уже пришёл, запуск сюда не попадёт)
                             if (AgentRuns.autoNextDue(tabId)) continueTask(quiet = true)
                             // токены кончились: пришло время снятия лимита (+ минута) — перезагрузить страницу или отправить «Дальше», если автопродление включено

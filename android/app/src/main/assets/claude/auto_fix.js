@@ -1,4 +1,5 @@
 /* auto_fix.js
+   Версия: 1.6 (29.11) — «видел ответ в процессе» и число карточек переживают перезагрузку страницы (sessionStorage): если чат завис и оболочка его перезагрузила, а fix.zip за это время появился, он скачивается сразу, а не считается «старой» карточкой истории. Откат: auto_fix.js 1.5.
    Версия: 1.5 (29.11) — kick(): тик по просьбе оболочки при свёрнутом приложении (таймеры скрытой страницы замедлены). Откат: auto_fix.js 1.4.
    Версия: 1.4 (25.11)
    1.4 (25.11): значок скачивания выбирается по положению на экране — в одной строке с карточкой fix.zip и правее названия (рядом бывают другие файлы и «Скачать все», их не трогаем).
@@ -24,6 +25,21 @@
 
   var baseline = -1, sawGen = false, stable = 0, lastPath = location.pathname, busy = false;
   var seq = 0, errText = "", lastClicked = "";
+  var SAVE_KEY = "__ltFixState", SAVE_TTL = 3 * 3600 * 1000;
+  // сохраняем только состояние «ответ шёл» — после перезагрузки страницы оно продолжается
+  function save(){
+    try{
+      if(baseline >= 0 && sawGen) sessionStorage.setItem(SAVE_KEY, JSON.stringify({ path: location.pathname, baseline: baseline, t: Date.now() }));
+      else sessionStorage.removeItem(SAVE_KEY);
+    }catch(e){}
+  }
+  function loadSaved(){
+    try{
+      var o = JSON.parse(sessionStorage.getItem(SAVE_KEY) || "null");
+      if(o && o.path === location.pathname && o.baseline >= 0 && Date.now() - o.t < SAVE_TTL) return o;
+    }catch(e){}
+    return null;
+  }
 
   function enabled(){ var c = window.__ltFixCfg || {}; return !!c.enabled; }
   function visible(el){ return !!(el && (el.offsetWidth || el.offsetHeight || (el.getClientRects && el.getClientRects().length))); }
@@ -115,7 +131,7 @@
     return out.join(", ");
   }
 
-  function done(count){ baseline = count; sawGen = false; stable = 0; busy = false; }
+  function done(count){ baseline = count; sawGen = false; stable = 0; busy = false; save(); }
   function fail(msg, count){ errText = "автоскачивание fix.zip: " + msg; seq++; done(count); }
 
   function waitDownload(t0, count, snapshot){
@@ -168,6 +184,7 @@
 
   function start(card, count, list){
     busy = true;
+    try{ sessionStorage.removeItem(SAVE_KEY); }catch(e){} // нажатие началось — повторно после перезагрузки не нажимаем
     var t0 = Date.now();
     window.__ltFixExpect = t0; // приложению: ближайшее скачивание zip — это ожидаемый fix.zip, даже если имя файла не передалось
     var snapshot = Array.prototype.slice.call(allControls());
@@ -194,17 +211,21 @@
     try{
       if(!enabled()){ baseline = -1; return; }
       if(busy) return;
-      if(location.pathname !== lastPath){ lastPath = location.pathname; baseline = -1; sawGen = false; stable = 0; }
+      if(location.pathname !== lastPath){ lastPath = location.pathname; baseline = -1; sawGen = false; stable = 0; save(); }
       var list = cards(), n = list.length;
-      if(baseline < 0){ baseline = n; sawGen = false; return; }
-      if(generating()){ sawGen = true; stable = 0; return; }
-      if(n < baseline){ baseline = n; return; }
+      if(baseline < 0){
+        var sv = loadSaved();
+        if(sv && n >= sv.baseline){ baseline = sv.baseline; sawGen = true; stable = 0; return; } // страницу перезагрузили посреди ответа
+        baseline = n; sawGen = false; save(); return;
+      }
+      if(generating()){ if(!sawGen){ sawGen = true; save(); } stable = 0; return; }
+      if(n < baseline){ baseline = n; if(sawGen) save(); return; }
       if(!sawGen){ if(n > baseline) baseline = n; return; } // карточки подгрузились сами (история), а не появились в ответе
       stable++;
       if(n > baseline){
         if(stable >= 2) start(list[n - 1], n, list);   // новая карточка в законченном ответе
       } else if(stable >= 4){
-        sawGen = false; stable = 0;               // ответ закончился без файла
+        sawGen = false; stable = 0; save();       // ответ закончился без файла
       }
     }catch(e){ errText = "автоскачивание fix.zip: " + (e && e.message ? e.message : "ошибка"); seq++; busy = false; }
   }

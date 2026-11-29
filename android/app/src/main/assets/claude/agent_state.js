@@ -1,4 +1,5 @@
 /* agent_state.js
+   Версия: 1.4 (29.11) — status() отдаёт stall: сколько мс ответ идёт («Стоп» на экране), а текст последнего ответа не меняется. Оболочка (ClaudeTab) по нему видит зависший поток (пропала сеть, страница скрыта) и перезагружает чат. Откат: agent_state.js 1.3.
    Версия: 1.3 (29.11) — kind "ask": Claude закончил ответ вопросом (последняя строка последнего ответа кончается на «?») или показал карточку с вариантами ответа (две и больше кнопок с короткими подписями в последнем ответе, в тексте есть «?»). status() отдаёт ask — начало строки вопроса (для проверки). Откат: agent_state.js 1.2.
    Версия: 1.2 (29.11) — kick(): оболочка (ClaudeTab) сама просит тик, когда приложение свёрнуто и таймеры скрытой страницы замедлены. Откат: agent_state.js 1.1.
    Версия: 1.1 (28.11) — плашка «Бесплатные сообщения недоступны до 22:00» (поле ввода при этом остаётся доступным) теперь определяется как «токены кончились» раньше проверки «инструменты кончились»; из строки плашки берётся время снятия лимита: status() отдаёт resetAt (мс, 0 — не распознано). Раньше такой чат считался «ждёт Далее», и приложение отправляло «Дальше» зря. Откат: agent_state.js 1.0.
@@ -35,6 +36,7 @@
   var FREE_RE = new RegExp(
     "(бесплатн\\S*\\s+сообщени\\S*|free\\s+messages?)[^.\\n]{0,40}(недоступн|unavailable|not available)", "i");
 
+  var sig = "", sigAt = 0, stallAt = 0;
   var kind = "", cand = "", candN = 0, seq = 0, quietUntil = 0, gen = false, lastLine = "", resetAt = 0, askLine = "";
 
   function visible(el){ return !!(el && (el.offsetWidth || el.offsetHeight || (el.getClientRects && el.getClientRects().length))); }
@@ -42,6 +44,12 @@
   function inChat(){ return location.pathname.indexOf("/chat/") === 0; }
   function generating(){ return !!document.querySelector('button[aria-label*="Stop" i], button[aria-label*="Останов" i]'); }
 
+  // подпись последнего ответа: меняется, пока поток живой (текст, блоки инструментов, мысли)
+  function replySig(){
+    var r = lastReply();
+    if(!r) return "-";
+    try{ return String((r.textContent || "").length) + ":" + r.getElementsByTagName("*").length; }catch(e){ return "-"; }
+  }
   function composer(){
     return document.querySelector('div[contenteditable="true"].ProseMirror') ||
            document.querySelector('[contenteditable="true"][role="textbox"]') ||
@@ -159,6 +167,8 @@
     lastTickAt = Date.now();
     try{
       gen = inChat() && generating();
+      if(gen){ var sg = replySig(); if(sg !== sig || !sigAt){ sig = sg; sigAt = lastTickAt; } stallAt = lastTickAt - sigAt; }
+      else { sig = ""; sigAt = 0; stallAt = 0; }
       var k = Date.now() < quietUntil ? "" : readKind();
       if(k === cand) candN++; else { cand = k; candN = 1; }
       if(candN >= (k === "ask" ? ASK_TICKS : k ? STABLE_TICKS : 1) && k !== kind){ kind = k; seq++; resetAt = k === "tokens" ? parseResetAt(lastLine) : 0; }
@@ -170,7 +180,7 @@
   window.__ltAgent = {
     // Зовёт оболочка при свёрнутом приложении: страница скрыта, её таймеры замедлены (до раза в минуту) — тик делаем по просьбе оболочки, если свой запоздал.
     kick: function(){ if(Date.now() - lastTickAt > POLL_MS * 1.5) tick(); },
-    status: function(){ return { seq: seq, kind: kind, gen: gen, chat: inChat(), resetAt: resetAt, ask: kind === "ask" ? askLine : "" }; },
+    status: function(){ return { seq: seq, kind: kind, gen: gen, chat: inChat(), resetAt: resetAt, ask: kind === "ask" ? askLine : "", stall: gen ? stallAt : 0 }; },
     next: function(){
       var ok = false;
       try{
