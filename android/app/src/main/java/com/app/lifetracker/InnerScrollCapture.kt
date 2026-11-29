@@ -1,5 +1,5 @@
 package com.app.lifetracker
-// Версия: 1.0 (17.11) — длинный скриншот («Прокрутка» в системной плашке снимка экрана): главный WebView стал целью системной прокрутки снимка. Страница приложения — окно на всю высоту (position:fixed), а прокручивается внутренний блок #settingsTabContent, поэтому у самого WebView нечего прокручивать и система считала его непрокручиваемым (кнопка «Прокрутка» была неактивна). Теперь WebView сам сообщает системе область этого блока, двигает его через JS и отдаёт кадры. Android 12+ (API 31); на старых — ничего не делает. Откат: удалить файл и строку InnerScrollCapture.install в MainActivity.
+// Версия: 2.0 (29.11) — длинный скриншот работал только на вкладках с прокруткой в #settingsTabContent: список задач проекта (#taskProjectArea), ленты и прочие внутренние блоки системе были не видны. Теперь прокручиваемый блок ищется на странице сам: берётся самый большой видимый и не закрытый другим окном, а если внутри него есть вложенная лента сопоставимой площади — она. Выбранный блок запоминается на время снимка (все кадры берутся с одного и того же элемента), плавающие кнопки на это время прячутся, чтобы не повторяться в каждом куске склейки. Прежняя версия 1.0 (17.11): главный WebView стал целью системной прокрутки снимка. — длинный скриншот («Прокрутка» в системной плашке снимка экрана): главный WebView стал целью системной прокрутки снимка. Страница приложения — окно на всю высоту (position:fixed), а прокручивается внутренний блок #settingsTabContent, поэтому у самого WebView нечего прокручивать и система считала его непрокручиваемым (кнопка «Прокрутка» была неактивна). Теперь WebView сам сообщает системе область этого блока, двигает его через JS и отдаёт кадры. Android 12+ (API 31); на старых — ничего не делает. Откат: удалить файл и строку InnerScrollCapture.install в MainActivity.
 
 import android.graphics.Rect
 import android.os.Build
@@ -30,11 +30,45 @@ object InnerScrollCapture {
         }
     }
 
-    /** Находит прокручиваемый элемент страницы: внутренний блок вкладки или документ; нет такого — пустая строка. */
+    /**
+     * Находит прокручиваемый элемент страницы и запоминает его в window.__ltSc на время снимка.
+     * Кандидат: overflow-y auto/scroll/overlay, scrollHeight больше clientHeight, виден на экране, не закрыт другим окном
+     * (проверка по точкам elementFromPoint). Берётся самый большой по видимой площади; если внутри него есть кандидат
+     * площадью не меньше половины — берётся самый вложенный такой. Нет кандидатов — документ, если он прокручивается; иначе пусто.
+     */
     private const val FIND =
-        "var e=document.getElementById('settingsTabContent');" +
-        "if(!e||e.scrollHeight<=e.clientHeight+2){e=document.scrollingElement;if(e&&e.scrollHeight<=e.clientHeight+2)e=null;}" +
+        "var e=window.__ltSc;" +
+        "if(e&&(!e.isConnected||(e!==document.scrollingElement&&!e.getClientRects().length)))e=null;" +
+        "if(!e){" +
+        "var W=innerWidth,H=innerHeight,best=null,all=[];" +
+        "var els=document.body?document.body.getElementsByTagName('*'):[];" +
+        "for(var i=0;i<els.length;i++){var n=els[i];" +
+        "if(n.scrollHeight<=n.clientHeight+2||n.clientHeight<40)continue;" +
+        "var cs=getComputedStyle(n);if(!/(auto|scroll|overlay)/.test(cs.overflowY)||cs.visibility==='hidden'||cs.display==='none')continue;" +
+        "var r=n.getBoundingClientRect();" +
+        "var vw=Math.min(r.right,W)-Math.max(r.left,0),vh=Math.min(r.bottom,H)-Math.max(r.top,0);" +
+        "if(vw<40||vh<40)continue;" +
+        "var pts=[[.5,.5],[.5,.2],[.5,.8]],hit=false;" +
+        "for(var k=0;k<pts.length&&!hit;k++){var px=Math.max(r.left,0)+vw*pts[k][0],py=Math.max(r.top,0)+vh*pts[k][1];" +
+        "var t=document.elementFromPoint(px,py);if(t&&(t===n||n.contains(t)))hit=true;}" +
+        "if(!hit)continue;" +
+        "all.push({n:n,a:vw*vh});}" +
+        "for(var j=0;j<all.length;j++){if(!best||all[j].a>best.a)best=all[j];}" +
+        "if(best){var cur=best;for(var j2=0;j2<all.length;j2++){var c=all[j2];" +
+        "if(c.n!==cur.n&&cur.n.contains(c.n)&&c.a>=best.a*0.5&&(cur===best||cur.n.contains(c.n)))cur=c;}" +
+        "e=cur.n;}" +
+        "if(!e){var fb=['taskProjectArea','settingsTabContent'];for(var u=0;u<fb.length&&!e;u++){var o=document.getElementById(fb[u]);if(o&&o.scrollHeight>o.clientHeight+2&&o.getClientRects().length)e=o;}}" +
+        "if(!e){var d=document.scrollingElement;if(d&&d.scrollHeight>d.clientHeight+2)e=d;}" +
+        "window.__ltSc=e||null;}" +
         "if(!e)return '';"
+
+    /** Прячет плавающие кнопки поверх списка на время снимка (visibility не меняет вёрстку) и возвращает их. */
+    private const val HIDE_FABS =
+        "var f=document.querySelectorAll('.mdeditor-fab-row,.task-add-fab,.task-tag-wrap,.task-info-wrap,.settings-fab,.task-project-fab-link,.task-project-fab-home');" +
+        "for(var q=0;q<f.length;q++){if(f[q].__ltScV===undefined){f[q].__ltScV=f[q].style.visibility;f[q].style.visibility='hidden';}}"
+    private const val SHOW_FABS =
+        "var f=document.querySelectorAll('.mdeditor-fab-row,.task-add-fab,.task-tag-wrap,.task-info-wrap,.settings-fab,.task-project-fab-link,.task-project-fab-home');" +
+        "for(var q=0;q<f.length;q++){if(f[q].__ltScV!==undefined){f[q].style.visibility=f[q].__ltScV;delete f[q].__ltScV;}}"
 
     @RequiresApi(31)
     private class Callback(private val web: WebView) : ScrollCaptureCallback {
@@ -45,9 +79,14 @@ object InnerScrollCapture {
 
         private fun density(): Float = web.resources.displayMetrics.density
 
-        private fun js(code: String, done: (String) -> Unit) {
+        /**
+         * Выполняет код на странице. [fresh] — забыть прежний выбранный блок и искать заново (начало поиска);
+         * [find] = false — выполнить код как есть, без поиска блока (завершение снимка: кнопки должны вернуться, даже если блок пропал).
+         */
+        private fun js(code: String, fresh: Boolean = false, find: Boolean = true, done: (String) -> Unit) {
             try {
-                web.evaluateJavascript("(function(){" + FIND + code + "})()") { raw ->
+                val head = (if (fresh) "window.__ltSc=null;" else "") + (if (find) FIND else "")
+                web.evaluateJavascript("(function(){" + head + code + "})()") { raw ->
                     val s = if (raw == null || raw == "null") "" else raw.trim().removeSurrounding("\"")
                     done(s)
                 }
@@ -59,7 +98,8 @@ object InnerScrollCapture {
 
         override fun onScrollCaptureSearch(signal: CancellationSignal, onReady: Consumer<Rect>) {
             js(
-                "var r=(e===document.scrollingElement)?{left:0,top:0,right:innerWidth,bottom:innerHeight}:e.getBoundingClientRect();" +
+                fresh = true,
+                code = "var r=(e===document.scrollingElement)?{left:0,top:0,right:innerWidth,bottom:innerHeight}:e.getBoundingClientRect();" +
                     "return [r.left,r.top,r.right,r.bottom].join(',');"
             ) { s ->
                 val d = density()
@@ -76,7 +116,7 @@ object InnerScrollCapture {
         }
 
         override fun onScrollCaptureStart(session: ScrollCaptureSession, signal: CancellationSignal, onReady: Runnable) {
-            js("return String(e.scrollTop);") { s ->
+            js(HIDE_FABS + "return String(e.scrollTop);") { s ->
                 startTop = s.toDoubleOrNull() ?: 0.0
                 onReady.run()
             }
@@ -123,7 +163,7 @@ object InnerScrollCapture {
         }
 
         override fun onScrollCaptureEnd(onReady: Runnable) {
-            js("e.scrollTop=" + startTop + ";return '';") { onReady.run() }
+            js("var e=window.__ltSc;if(e)e.scrollTop=" + startTop + ";" + SHOW_FABS + "window.__ltSc=null;return '';", find = false) { onReady.run() }
         }
     }
 }
