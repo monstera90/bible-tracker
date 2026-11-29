@@ -1,6 +1,7 @@
 /* ===========================================================================
    my.js
    Основная логика приложения «График чтения Библии»
+   Версия: 157.4 (29.11) — плашка выбора агента для задачи (`openClaudeTaskPicker`: сундучок, молния «сразу», долгое нажатие): кнопка агента, у которого ещё не сбросилось ожидание токенов (`ClaudeTabMod.tokenWaitEnd`, claudetab.js 2.7), неактивна — приглушена, нажатие ничего не отправляет и говорит, когда токены обновятся. Откат: my.js 157.3.
    Версия: 157.3 (29.11) — убрана функция «Скорость прокрутки» (бегунок во вкладке «Дополнительные возможности», `SCROLL_SPEED_*`, `initScrollSpeed`): прокрутка пальцем снова целиком у браузера. Откат: my.js 157.2.
    Версия: 157.2 (29.11) — повторное нажатие на язычок «Claude» (set2s_10) открывает второй экран «Агенты» с кнопкой «Отправить всем «Привет»» (`ClaudeTabMod.toggleAgents`, claudetab.js 2.6), ещё одно — возвращает к Claude. Откат: my.js 157.1.
    Версия: 157.1 (29.11) — внешние ссылки приложения (заметки, задачи, переписка с Claude…) открываются во вкладке «Ссылки» ряда «Интернет» (usertabs.js 5.6): `window.__ltOpenLink(url)` — её зовёт оболочка (MainActivity.openLink), страница кладёт адрес поверх истории вкладки и открывает вкладку; «домик» нижнего ряда (`mountSiteFabRow`) у неё не рисуется (`onHome === null`). Откат: my.js 157.0.
@@ -24275,6 +24276,21 @@
         bt.className = "claude-sub-tab" + (tid === cur ? " active" : "");
         bt.title = "Claude " + (i + 1); bt.setAttribute("aria-label", bt.title);
         bt.innerHTML = mod.tabIconHtml(i + 1);
+        // ожидание токенов у агента не сбросилось — отправить ему задачу нельзя
+        var waitEnd = (typeof mod.tokenWaitEnd === "function") ? mod.tokenWaitEnd(tid) : 0;
+        if(waitEnd > Date.now()){
+          var wd = new Date(waitEnd), wt = ("0" + wd.getHours()).slice(-2) + ":" + ("0" + wd.getMinutes()).slice(-2);
+          bt.classList.add("waiting");
+          bt.setAttribute("aria-disabled", "true");
+          bt.title = "Claude " + (i + 1) + ": токены обновятся в " + wt;
+          bt.setAttribute("aria-label", bt.title);
+          bt.addEventListener("click", function(e){
+            e.stopPropagation();
+            showShortToast("Claude " + (i + 1) + ": токены ещё не обновились, обновятся в " + wt, 3200);
+          });
+          row.appendChild(bt);
+          return;
+        }
         bt.addEventListener("click", function(e){
           e.stopPropagation();
           openClaudeTaskModePicker(function(mode){ onPick(tid, mode); });

@@ -1,5 +1,6 @@
 /* ===========================================================================
    claudetab.js
+   Версия: 2.7 (29.11) — `ClaudeTabMod.tokenWaitEnd(tabId)`: когда у агента закончится ожидание токенов (окно 5 ч 1 мин от последней задачи или от «Привета»), или 0, если токены уже сброшены; по нему my.js делает кнопку отправки задачи этому агенту недоступной. Стиль `.claude-sub-tab.waiting` в плашке выбора агента. Откат: claudetab.js 2.6.
    Версия: 2.6 (29.11) — второй экран вкладки Claude («Агенты»): открывается повторным нажатием на язычок «Claude» (`ClaudeTabMod.toggleAgents`), кнопка «Отправить всем «Привет»» (мост `claudeHelloAll`): «Привет» уходит свободным агентам, агента не занимает, но у каждого сразу идёт окно токенов 5 ч 1 мин (экран показывает, когда токены обновятся). Если агенту потом дают задачу внутри окна «Привета», его «последний раз» (`claudeTabLastSent_v1`) считается от «Привета», а не от задачи (`helloStart`). Откат: claudetab.js 2.5.
    Версия: 2.5 (29.11)
    Версия: 2.4 (28.11) — очередь задач вкладки «Задачи в работе»: `canQueue()`, `queueTask(tabId, taskId, text, images, plain)` → "sent" | "queued" | "" (мост `claudeQueueTask`: свободному агенту задача уходит сразу, занятому — в очередь оболочки), `queueState()`, `queueCancel(id)`, `queueRelease(mode)`, `pollResults()`. Откат: claudetab.js 2.3.
@@ -104,6 +105,8 @@
       ".claude-pick-note{font-size:13px;line-height:1.4;max-width:260px;}" +
       ".claude-pick-row{display:flex;flex-wrap:wrap;gap:8px;justify-content:center;}" +
       ".claude-pick-row .claude-sub-tab{width:44px;height:56px;flex:0 0 44px;border-radius:12px;border:1px solid var(--wood,#5b4a8a);box-shadow:1px 2px 5px rgba(0,0,0,.3);}" +
+      // агент, у которого ещё не сбросилось ожидание токенов: кнопка недоступна
+      ".claude-pick-row .claude-sub-tab.waiting{opacity:.4;filter:grayscale(1);cursor:not-allowed;}" +
       // вторая плашка: режим отправки (fix.zip / обычная задача)
       ".claude-pick-modes{display:flex;flex-direction:column;gap:8px;min-width:200px;}" +
       ".claude-pick-mode{display:block;width:100%;box-sizing:border-box;padding:12px 14px;border-radius:12px;border:1px solid var(--wood,#5b4a8a);background:var(--tab-bg,var(--parchment,#f4f0f8));color:var(--wood,#5b4a8a);font:inherit;font-size:15px;line-height:1.2;text-align:center;box-shadow:1px 2px 5px rgba(0,0,0,.3);cursor:pointer;-webkit-appearance:none;appearance:none;-webkit-tap-highlight-color:transparent;}" +
@@ -667,6 +670,16 @@
     }
     return min === Infinity ? 0 : min;
   }
+  // когда у агента закончится ожидание токенов (мс), или 0, если окно не идёт и токены сброшены:
+  // берётся более позднее из «последней задачи + 5 ч 1 мин» и конца окна от «Привета»
+  function tokenWaitEnd(tabId){
+    var id = String(tabId || MAIN), now = Date.now(), end = 0;
+    var last = lastOf(lastLoad(), id);
+    if(last && last + FREE_MS > now) end = last + FREE_MS;
+    var rec = helloState()[id];
+    if(rec && rec.end > now && rec.end > end) end = rec.end;
+    return end;
+  }
   function taskPoll(){
     var b = window.LifeTrackerNative;
     if(!b || typeof b.claudeTaskResults !== "function") return;
@@ -767,6 +780,6 @@
   }
 
   var api = { focusTab: focusTab, render: render, toggleAgents: toggleAgents, onSwitch: onSwitch, hide: hide,
-    tabIds: tabIds, pickFreeTab: pickFreeTab, nextFreeAt: nextFreeAt, canSendTask: canSendTask, canSendImages: canSendImages, canSendPlain: canSendPlain, sendTask: sendTask, canQueue: canQueue, queueTask: queueTask, queueState: queueState, queueCancel: queueCancel, queueRelease: queueRelease, pollResults: pollResults, ensureStyle: ensureStyle, tabIconHtml: tabIconHtml, onTaskResult: null, onTaskCommit: null };
+    tabIds: tabIds, pickFreeTab: pickFreeTab, nextFreeAt: nextFreeAt, tokenWaitEnd: tokenWaitEnd, canSendTask: canSendTask, canSendImages: canSendImages, canSendPlain: canSendPlain, sendTask: sendTask, canQueue: canQueue, queueTask: queueTask, queueState: queueState, queueCancel: queueCancel, queueRelease: queueRelease, pollResults: pollResults, ensureStyle: ensureStyle, tabIconHtml: tabIconHtml, onTaskResult: null, onTaskCommit: null };
   window.ClaudeTabMod = api;
 })();
