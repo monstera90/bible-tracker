@@ -1,5 +1,6 @@
 /* ===========================================================================
    mdeditor.js
+   Версия: 26.0 (29.11) — структурная правка: вкладки заметок («Мои заметки», «Закладки», «Забытые») открываются и работают БЕЗ настроенной синхронизации — локально, только на этом устройстве (раньше без `syncId` показывался экран «настройте синхронизацию»). `initNotesModule` и старт модуля всегда грузят IndexedDB-кэш (`preloadNotesCache`); облачные push/pull без `syncId` и раньше молча пропускались. Метка `mdNotesOwner_v1` (localStorage, `ensureNotesOwner`): «local» — заметки созданы без синхронизации, «acc» — принадлежат аккаунту (в т.ч. у отключённого устройства). Новое `MdEditor.onSyncEnabled()` (my.js, handleCreateCode): после создания кода все локальные заметки заново ставятся в очередь и уходят в облако (dirty-флаги движка живут только в памяти). `resetLocalNotesForAccountSwitch` при метке «local» ничего не стирает: заметки отправляются в подключаемый аккаунт и сливаются с его заметками; при «acc» — обнуляет, как раньше (чужие заметки в новый аккаунт не утекают). `renderSetupScreen` теперь только «Загрузка…». Откат: mdeditor.js 25.14, my.js 156.2.
    Версия: 25.14 (23.11) — «Заметки-карточки», фильтр по цвету теперь работает по ВСЕМ заметкам, а не только по текущей папке: в списке цветов — цвета всех заметок (кроме лежащих в скрытых папках на «.»), а выбранный цвет показывает в одной общей выдаче все заметки этого цвета из любых папок; папок в такой выдаче нет (`allNoteFiles`). Заголовок выдачи — «Заметки-карточки»; PDF печатает ту же выдачу. Откат: mdeditor.js 25.13.
    Версия: 25.13 (21.11) — размер шрифта задач отдельный: `taskFontSizeStep`/`applyTaskFontSize`/`getTaskFontSizeStep`/`setTaskFontSizeStep` (ключ IndexedDB `taskFontSizeStep`, переменная `--task-font-size`); `bindFontSizeBar` принимает getStep. Откат: mdeditor.js 25.12.
    Версия: 25.12 (21.11) — только комментарии: карточка «Сегодня» теперь «Мой дневник» (itemcards.js 49.6). Код не менялся.
@@ -2680,6 +2681,42 @@ window.initMdEditorModule = function(deps){
     return idbSet(NOTES_CACHE_KEY, plain);
   }
 
+  // ---- «Владелец» локальных заметок (локальный режим без синхронизации) ----
+  // "local" — заметки созданы на устройстве, где синхронизации никогда не было: при её включении они остаются и
+  // уходят в облако (создание кода) или сливаются с заметками аккаунта (подключение по коду).
+  // "acc" — заметки принадлежат аккаунту (были синхронизированы, в том числе у отключённого устройства): при
+  // подключении к ДРУГОМУ аккаунту обнуляются, как и раньше (находка 3 шага 5) — чужие заметки в новый аккаунт не утекут.
+  var NOTES_OWNER_KEY = "mdNotesOwner_v1";
+  function getNotesOwner(){ try{ return localStorage.getItem(NOTES_OWNER_KEY) || ""; }catch(e){ return ""; } }
+  function setNotesOwner(v){ try{ localStorage.setItem(NOTES_OWNER_KEY, v); }catch(e){} }
+  function hasLiveNotes(){
+    var any = false;
+    notesMap.forEach(function(rec){ if(rec && !rec.deleted && rec.name) any = true; });
+    return any;
+  }
+  // Вызывается один раз после загрузки кэша. Метка ещё не стоит: синхронизация есть, или в кэше уже лежат заметки (кэш
+  // старой версии: заметки были с синхронизацией, потом её отключили) — это заметки аккаунта; пусто и без синхронизации —
+  // дальше заметки будут чисто локальными.
+  function ensureNotesOwner(){
+    if(getNotesOwner()) return;
+    setNotesOwner((getSyncId() || hasLiveNotes()) ? "acc" : "local");
+  }
+  // Все живые записи — заново в очередь на отправку (dirty-флаги движка живут только в памяти, поэтому заметки,
+  // созданные до включения синхронизации, сами в облако не попадут).
+  function markAllLiveNotesDirty(){
+    notesMap.forEach(function(rec, id){
+      if(!rec || rec.deleted || !rec.name) return;
+      try{ binding.save(id, { name: rec.name, path: rec.path, text: rec.text }); }catch(e){}
+    });
+  }
+  // my.js зовёт после создания кода синхронизации на этом устройстве (handleCreateCode): локальные заметки уходят в облако.
+  function onSyncEnabled(){
+    setNotesOwner("acc");
+    if(!notesReady) return;
+    markAllLiveNotesDirty();
+    binding.pushNow().catch(function(){});
+  }
+
   // Единая точка предзагрузки: вызывается один раз при старте модуля (см.
   // низ файла), а также из initNotesModule на случай, если синхронизация
   // была настроена уже ПОСЛЕ старта модуля (тогда getSyncId() при первом
@@ -2690,6 +2727,7 @@ window.initMdEditorModule = function(deps){
   function preloadNotesCache(){
     if(notesCachePreloadPromise) return notesCachePreloadPromise;
     notesCachePreloadPromise = loadNotesCache().then(function(){
+      ensureNotesOwner();
       rebuildTree();
       notesReady = true;
       migrateLegacyCardNotes();
@@ -2852,6 +2890,20 @@ window.initMdEditorModule = function(deps){
   // — там локальный прогресс должен сохраняться, это уже правильно работает.
   // ---------------------------------------------------------------------
   function resetLocalNotesForAccountSwitch(){
+    if(getNotesOwner() === "local" && notesReady){
+      // Заметки созданы без синхронизации и ни к какому аккаунту не принадлежат: не стираем, а отправляем в
+      // подключаемый аккаунт и подтягиваем его заметки (id у заметок уникальны, перетереть друг друга не могут).
+      setNotesOwner("acc");
+      binding.destroy();
+      binding = createNotesBindingInstance();
+      markAllLiveNotesDirty();
+      binding.syncNow().then(function(){
+        rebuildTree();
+        if(screen === "list") render();
+      }).catch(function(){});
+      return;
+    }
+    setNotesOwner("acc");
     if(openFile){
       openFile = null;
       destroyEditor();
@@ -3436,11 +3488,8 @@ window.initMdEditorModule = function(deps){
   // работает (раздел 1 ТЗ) — экран объясняет это и предлагает настроить
   // синхронизацию, а не заводит отдельный контур.
   function initNotesModule(){
-    if(!getSyncId()){
-      screen = "setup";
-      render();
-      return;
-    }
+    // Без syncId заметки работают локально (только на этом устройстве, без облака) — экран «настройте синхронизацию»
+    // больше не нужен; сверка syncNotesOnTabEnter сама молча пропускается, пока syncId нет.
     preloadNotesCache().then(function(){
       resumeLastNoteOrShowList();
       syncNotesOnTabEnter();
@@ -3520,24 +3569,6 @@ window.initMdEditorModule = function(deps){
     return '<h3 class="common-tab-title">Мои заметки</h3>';
   }
   function renderSetupScreen(container){
-    if(!getSyncId()){
-      container.innerHTML =
-        '<div class="mdeditor-tab settings-content-bottom">' +
-          notesHeadHtml() +
-          '<p class="mdeditor-hint">Заметки хранятся в облаке и шифруются кодом синхронизации устройства. Сначала настройте обычную синхронизацию, а затем вернитесь на эту вкладку.</p>' +
-          '<div class="mdeditor-setup-row">' +
-            '<button type="button" class="task-import-attach-btn" id="mdEditorOpenSyncBtn" title="Настроить синхронизацию">' + PAPERCLIP_ICON_SVG + '</button>' +
-          '</div>' +
-          (statusMessage ? '<p class="mdeditor-hint' + (statusIsError ? " error" : "") + '" style="margin-top:10px;' + (statusIsError ? "color:var(--status-err,#c0392b);" : "") + '">' + escName(statusMessage) + '</p>' : "") +
-        '</div>';
-      var btn = document.getElementById("mdEditorOpenSyncBtn");
-      if(btn) btn.addEventListener("click", function(){
-        if(attachPickerBusy) return;
-        attachPickerBusy = true;
-        try{ openSyncModal(); } finally { attachPickerBusy = false; }
-      });
-      return;
-    }
     container.innerHTML = '<div class="mdeditor-tab">' + notesHeadHtml() + '<div class="mdeditor-hint">Загрузка…</div></div>';
   }
 
@@ -7333,7 +7364,7 @@ window.initMdEditorModule = function(deps){
   // настроена) не запускаем — тогда нечем расшифровывать, и initNotesModule
   // сам вызовет preloadNotesCache() позже, когда/если синхронизацию
   // настроят.
-  if(getSyncId()) preloadNotesCache();
+  preloadNotesCache(); // и без syncId: заметки открываются локально (см. «Владелец локальных заметок» выше)
 
   return {
     // APK (MainActivity.onPause/onResume через my.js __ltOnAppPause/__ltOnAppResume): сворачивание/возврат,
@@ -7482,6 +7513,8 @@ window.initMdEditorModule = function(deps){
     // TASK_UNIFIED_SYNC.md, шаг 5, находка 3 (верификация 23.09) — вызывается
     // ИЗ my.js, joinWithCode, см. resetLocalNotesForAccountSwitch выше.
     resetLocalNotesForAccountSwitch: resetLocalNotesForAccountSwitch,
+    // Создан код синхронизации на этом устройстве (my.js, handleCreateCode): заметки, созданные до этого локально, уходят в облако.
+    onSyncEnabled: onSyncEnabled,
     // Круговое меню выделения (ctxmenu.js, регистрирует my.js): ctxInfo(el) — выделение открытого редактора CodeMirror
     // ({from,to,text}) или null, если el не в нём; ctxReplace(from,to,text) — заменить диапазон текстом ("" — вырезать).
     ctxInfo: function(el){
