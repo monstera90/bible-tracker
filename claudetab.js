@@ -1,5 +1,6 @@
 /* ===========================================================================
    claudetab.js
+   Версия: 2.9 (30.11) — экран «Агенты»: кнопка в клетке стоит вплотную к подписи «Агент N:» (а не у правого края); подписи одной ширины, кнопки в колонке ровно. Откат: claudetab.js 2.8.
    Версия: 2.8 (30.11) — экран «Агенты»: вместо списка — сетка в 2 колонки под кнопкой «Отправить всем «Привет»»: «Агент N:» и справа кнопка. Нет «Привета» и окна токенов — кнопка «Привет» (не закрашена, отправляет «Привет» только этому агенту); есть окно — та же кнопка закрашена и показывает время сброса токенов (не нажимается). Пояснение с экрана убрано в «i» (кнопка «i» рядом с домиком в нижнем ряду экрана «Агенты»). Откат: claudetab.js 2.7.
    Версия: 2.7 (29.11) — `ClaudeTabMod.tokenWaitEnd(tabId)`: когда у агента закончится ожидание токенов (окно 5 ч 1 мин от последней задачи или от «Привета»), или 0, если токены уже сброшены; по нему my.js делает кнопку отправки задачи этому агенту недоступной. Стиль `.claude-sub-tab.waiting` в плашке выбора агента. Откат: claudetab.js 2.6.
    Версия: 2.6 (29.11) — второй экран вкладки Claude («Агенты»): открывается повторным нажатием на язычок «Claude» (`ClaudeTabMod.toggleAgents`), кнопка «Отправить всем «Привет»» (мост `claudeHelloAll`): «Привет» уходит свободным агентам, агента не занимает, но у каждого сразу идёт окно токенов 5 ч 1 мин (экран показывает, когда токены обновятся). Если агенту потом дают задачу внутри окна «Привета», его «последний раз» (`claudeTabLastSent_v1`) считается от «Привета», а не от задачи (`helloStart`). Откат: claudetab.js 2.5.
@@ -116,8 +117,8 @@
       ".claude-agents-note{font-size:13px;line-height:1.4;margin:0 0 10px;}" +
       ".claude-agents-msg{font-size:13px;line-height:1.4;margin:10px 0 0;min-height:1em;}" +
       ".claude-agents-grid{margin-top:12px;display:grid;grid-template-columns:1fr 1fr;gap:8px;}" +
-      ".claude-agent-cell{display:flex;align-items:center;justify-content:space-between;gap:6px;min-width:0;font-size:14px;line-height:1.2;}" +
-      ".claude-agent-name{white-space:nowrap;font-weight:700;}" +
+      ".claude-agent-cell{display:flex;align-items:center;justify-content:flex-start;gap:4px;min-width:0;font-size:14px;line-height:1.2;}" +
+      ".claude-agent-name{white-space:nowrap;font-weight:700;min-width:4.7em;}" +
       ".claude-agent-btn{flex:0 0 66px;width:66px;box-sizing:border-box;padding:7px 0;border-radius:10px;border:1px solid var(--wood,#5b4a8a);background:var(--tab-bg,var(--parchment,#f4f0f8));color:var(--wood,#5b4a8a);font:inherit;font-size:14px;line-height:1.2;text-align:center;box-shadow:1px 2px 5px rgba(0,0,0,.3);cursor:pointer;-webkit-appearance:none;appearance:none;-webkit-tap-highlight-color:transparent;}" +
       ".claude-agent-btn:active{background:var(--wood,#5b4a8a);color:var(--parchment,#f4f0f8);}" +
       ".claude-agent-btn.sent{background:var(--wood,#5b4a8a);color:var(--parchment,#f4f0f8);cursor:default;}";
