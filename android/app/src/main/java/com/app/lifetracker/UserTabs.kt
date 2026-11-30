@@ -77,8 +77,38 @@ internal class SiteWebView(context: Context) : SelectionMenuWebView(context) {
         invalidate()
     }
 
+    // Поля обрезки (px): WebView шире видимой области на эти поля слева и справа, а сама страница по краям не рисуется и касаний не получает
+    // (касания уходят тому, что лежит под WebView). Так у claude.ai уменьшаются боковые поля. Работает с Android 10 (API 29), как и «окна».
+    private var cropL = 0
+    private var cropR = 0
+
+    fun setCrop(l: Int, r: Int) {
+        val nl = if (Build.VERSION.SDK_INT >= 29) maxOf(0, l) else 0
+        val nr = if (Build.VERSION.SDK_INT >= 29) maxOf(0, r) else 0
+        if (nl == cropL && nr == cropR) return
+        cropL = nl
+        cropR = nr
+        invalidate()
+    }
+
+    private fun inCrop(x: Float): Boolean = (cropL > 0 && x < cropL) || (cropR > 0 && x > width - cropR)
+
     override fun onDraw(canvas: Canvas) {
         val hs = holes
+        if (cropL > 0 || cropR > 0) {
+            val savedCrop = canvas.save()
+            canvas.clipRect(
+                (scrollX + cropL).toFloat(), scrollY.toFloat(),
+                (scrollX + width - cropR).toFloat(), (scrollY + height).toFloat()
+            )
+            drawWithHoles(canvas, hs)
+            canvas.restoreToCount(savedCrop)
+            return
+        }
+        drawWithHoles(canvas, hs)
+    }
+
+    private fun drawWithHoles(canvas: Canvas, hs: List<RectF>) {
         if (hs.isEmpty() || Build.VERSION.SDK_INT < 29) {
             super.onDraw(canvas)
             return
@@ -154,6 +184,7 @@ internal class SiteWebView(context: Context) : SelectionMenuWebView(context) {
      * Над окном (и пока нажатие, начатое в окне, не закончилось) событие отдаётся нижнему (главному) WebView.
      */
     override fun dispatchGenericMotionEvent(ev: MotionEvent): Boolean {
+        if (inCrop(ev.x)) return false
         if (holes.isNotEmpty() && (passThrough || inHole(ev.x, ev.y))) return false
         return super.dispatchGenericMotionEvent(ev)
     }
@@ -161,7 +192,7 @@ internal class SiteWebView(context: Context) : SelectionMenuWebView(context) {
     override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
         if (ev.actionMasked == MotionEvent.ACTION_DOWN) {
             lastTouchAt = SystemClock.uptimeMillis()
-            passThrough = holes.isNotEmpty() && inHole(ev.x, ev.y)
+            passThrough = inCrop(ev.x) || (holes.isNotEmpty() && inHole(ev.x, ev.y))
         }
         if (passThrough) {
             if (ev.actionMasked == MotionEvent.ACTION_UP || ev.actionMasked == MotionEvent.ACTION_CANCEL) passThrough = false

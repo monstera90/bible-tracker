@@ -79,6 +79,8 @@ class ClaudeTab(private val activity: MainActivity, private val host: FrameLayou
         private const val MAX_PLAIN_CHATS = 60
         private const val OFFSCREEN_X = 20000f
         private const val STATUS_POLL_MS = 4000L
+        /** На сколько dp страница claude.ai шире видимой области с каждой стороны (боковые поля уходят за границы; было ~17 dp, станет ~6 dp). 0 — как раньше. */
+        private const val CROP_DP = 11f
         private const val STALL_MS = 3L * 60_000L        // «Стоп» горит, ответ не меняется — поток завис
         private const val STALL_GAP_MS = 6L * 60_000L    // не перезагружать чат чаще
         private const val RETRY_MS = 20_000L             // повтор загрузки после сбоя сети
@@ -129,10 +131,13 @@ class ClaudeTab(private val activity: MainActivity, private val host: FrameLayou
         val d = activity.resources.displayMetrics.density
         val wPx = (w * d).roundToInt().coerceAtLeast(1)
         val hPx = (h * d).roundToInt().coerceAtLeast(1)
-        rL = (x * d).roundToInt()
+        // WebView шире видимой области на CROP_DP с каждой стороны: боковые поля claude.ai уходят за границы (SiteWebView.setCrop)
+        val crop = if (Build.VERSION.SDK_INT >= 29) (CROP_DP * d).roundToInt() else 0
+        rL = (x * d).roundToInt() - crop
         rT = (y * d).roundToInt()
-        rW = wPx
+        rW = wPx + 2 * crop
         rH = hPx
+        (v as? SiteWebView)?.setCrop(crop, crop)
         layoutShown(v)
         v.translationZ = 0f
         v.translationX = 0f
@@ -182,6 +187,7 @@ class ClaudeTab(private val activity: MainActivity, private val host: FrameLayou
 
     fun hide() {
         shown = false
+        (view as? SiteWebView)?.setCrop(0, 0)
         activity.siteSelectionMenu.hide()
         activity.setSiteKeyboardOverlay(false)
         val v = view ?: return
