@@ -1,4 +1,5 @@
 package com.app.lifetracker
+// Версия: 17.3 (30.11) — карточки «Прогресс» и «Книги» запоминают страницу, на которой их оставили (кольцо / книга): нажатие у края теперь пишет её в постоянное хранилище ([K_LASTOPEN], SharedPreferences) без срока в 60 с, и после перезапуска приложения, перезагрузки телефона и любых обновлений виджета карточка встаёт на ту же страницу ([lastOpenedIdx], [groupNav]). Нет такой страницы (кольцо/книга убраны) — первая. «Заметки» и круг равных не менялись. Откат: QrWidgets.kt 17.2.
 // Версия: 17.2 (30.11) — карточка «Прогресс» ([QrPriority.PROGRESS_SLOT_KEY], поля `prg`/`prgs` в настройках виджета, widgets.js 7.15): одна карточка-группа вместо трёх карточек по четыре кольца; на странице одно кольцо, края листают кольца ([groupNav], точки внизу, [withEventDots]) так же, как события и книги; колец может быть сколько угодно (до [QrPriority.PROGRESS_NAV_MAX]); нажатие по центру открывает вкладку «Прогресс». Ряд точек сжимается, если их много. Откат: QrWidgets.kt 17.1.
 // Версия: 17.1 (30.11) — после добавления карточки (особенно нового типа) виджет какое-то время не отвечал и не листался: число/порядок карточек сверялись с тем, что ПОСЛЕ загрузки записала фабрика ([noteShown]); пока новый адаптер грузился, каждое следующее обновление (sync страницы, тики, будильники) видело «расхождение» и пересоздавало адаптер заново — загрузка начиналась сначала. Теперь порядок, под который адаптер пересоздан, записывается сразу, в том же [update]. Откат: QrWidgets.kt 17.0.
 // Версия: 17.0 (25.11)
@@ -182,7 +183,7 @@ object QrWidgets {
     private const val K_HABIDX = "habidx"       // id виджета конструктора → {ключ карточки-группы («hab_0», «alm_0»): {h: ключ выбранного элемента, t: время последнего нажатия, мс}}
     private const val K_NREM = "noteRemove"   // очередь: пары «id виджета конструктора + ключ заметки», снятые двойным нажатием на карточку «Заметки», ещё не применённые страницей
 private const val K_NHIDE = "noteHide"    // те же пары, уже забранные страницей: заметка скрыта, пока `sync` не пришлёт состав без неё
-private const val K_LASTOPEN = "lastopen"   // id виджета конструктора → {ключ карточки-группы («bk_0», «nt_0»): ключ элемента, открытого последним нажатием на карточку}
+private const val K_LASTOPEN = "lastopen"   // id виджета конструктора → {ключ карточки-группы («bk_0», «nt_0», «pr_0»): ключ элемента, открытого последним нажатием на карточку или (книги, прогресс) на который листали краем}
     private const val AEV_MAX = 50
     private const val K_TEV = "timerEv"       // очередь: таймеры, запущенные нажатием в виджете без окна — страница запишет их в журнал событий
     private const val K_TEVSEQ = "timerEvSeq"
@@ -1001,7 +1002,7 @@ private const val K_LASTOPEN = "lastopen"   // id виджета констру�
      * или сама открытая заметка со своим временем суток (она подчиняется времени, а не запоминанию).
      */
     private fun lastOpenedIdx(ctx: Context, cfgId: String, g: QrPriority.Group): Int? {
-        if (g.key != QrPriority.BOOK_SLOT_KEY && g.key != QrPriority.NOTE_SLOT_KEY) return null
+        if (g.key != QrPriority.BOOK_SLOT_KEY && g.key != QrPriority.NOTE_SLOT_KEY && g.key != QrPriority.PROGRESS_SLOT_KEY) return null
         val key = synchronized(LOCK) { jmap(ctx, K_LASTOPEN).optJSONObject(cfgId)?.optString(g.key, "") } ?: return null
         if (key.isEmpty()) return null
         val i = g.items.indexOfFirst { it.key == key }
@@ -1110,6 +1111,20 @@ private const val K_LASTOPEN = "lastopen"   // id виджета констру�
     }
 
     /**
+     * Запоминает страницу [itemKey] карточки «Книги» или «Прогресс» виджета [cfgId] насовсем (тот же [K_LASTOPEN], что и «открытая последней» книга): без срока,
+     * переживает перезапуск приложения и телефона; решает показ, когда нет ни круга равных, ни нажатия у края в течение [EVENT_RESET_MS] ([lastOpenedIdx]).
+     */
+    private fun rememberPage(app: Context, cfgId: String, slotKey: String, itemKey: String) {
+        synchronized(LOCK) {
+            val all = jmap(app, K_LASTOPEN)
+            val per = all.optJSONObject(cfgId) ?: JSONObject()
+            per.put(slotKey, itemKey)
+            all.put(cfgId, per)
+            prefs(app).edit().putString(K_LASTOPEN, all.toString()).apply()
+        }
+    }
+
+    /**
      * Нажатие у края карточки-группы [slotKey] в виджете [widgetId] ([dir] = -1 — предыдущий элемент, 1 — следующий). Листаются ВСЕ элементы группы, а не только верхнего яруса.
      * Ряд не зациклен: у первого и последнего элемента нажатие ничего не меняет. Выбор держится [EVENT_RESET_MS] после последнего нажатия, затем снова решает круг равных;
      * стопка не сбрасывается — перерисовывается только лицо карточки.
@@ -1124,7 +1139,8 @@ private const val K_LASTOPEN = "lastopen"   // id виджета констру�
         val view = groupViewsOf(app, cfg, s)[slotKey] ?: return
         val to = (view.index + dir).coerceIn(0, Math.max(0, g.items.size - 1))
         if (to == view.index) return
-        saveGroupPick(app, cfg.id, slotKey, g.items[to].key)
+        if (slotKey == QrPriority.BOOK_SLOT_KEY || slotKey == QrPriority.PROGRESS_SLOT_KEY) rememberPage(app, cfg.id, slotKey, g.items[to].key) // «Книги»/«Прогресс»: страница запоминается насовсем
+        else saveGroupPick(app, cfg.id, slotKey, g.items[to].key)
         // Нажатие у края — это перерисовка карточки, но НЕ «тихая»: обычный refreshAll только перезагружает данные у уже смахнутого StackView, и после этого
         // обратное смахивание к первой карточке оставляло стопку в сдвинутом положении (карточка «Будильник» съезжала). Поэтому — то же, что после двойного нажатия
         // на привычку: адаптер пересоздаётся одним полным обновлением и стопка встаёт на ту же карточку-группу (pinSlot → slotPosition в update), наверх не прыгает.
