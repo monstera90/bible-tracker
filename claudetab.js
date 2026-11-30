@@ -1,5 +1,6 @@
 /* ===========================================================================
    claudetab.js
+   Версия: 2.21 (30.11) — экраны «i», «Агенты» и «Агенты — как это работает»: (1) фон экрана — цвет страницы Claude (`--claude-page-bg`), как у полосы за вкладками; (2) текст не заходит под вкладки агентов — у содержимого отступ до края колонки, подложка колонки на этих экранах ставится по рамке содержимого (раньше оставалась там, где её оставил показ страницы Claude, и резала текст); (3) тёмные темы: если тема приложения и страница Claude разные (тёмная тема — белая страница или наоборот), на этих экранах переопределяются цвета текста, акцента и кнопок, чтобы всё читалось. Откат: claudetab.js 2.20.
    Версия: 2.20 (30.11) — боковые поля страницы Claude уменьшены: оболочка (ClaudeTab.kt, `CROP_DP` = 11 dp, SiteWebView.setCrop) делает WebView шире видимой области на 11 dp с каждой стороны и не рисует эти края, так что поля поля ввода и текста сжимаются примерно втрое; сам claudetab.js не менялся, прямоугольник, который он отдаёт оболочке, прежний. Откат: ClaudeTab.kt/UserTabs.kt прежние, CROP_DP = 0f.
    Версия: 2.19 (30.11) — колонка вкладок агентов сдвинута на одну вкладку вверх: снизу две пустые ячейки вместо одной, «Агент 1» напротив третьей снизу вкладки бокового ряда (первой вкладки «Интернет»). Откат: claudetab.js 2.18.
    Версия: 2.18 (30.11) — (1) подложка доходит до самого низа страницы Claude (раньше обрывалась над нижним рядом кнопок, и за «домиком» оставалось незакрашенное место); кнопки нижнего ряда лежат выше подложки (z-index 5 против 1); (2) у вкладок агентов в боковой колонке убрана внешняя тень — на фоне цвета страницы она выглядела неестественно, остались тонкая окантовка. Тени в плашке выбора агента не тронуты. Откат: claudetab.js 2.17.
@@ -382,6 +383,7 @@
     var c = document.getElementById("settingsTabContent");
     if(!c) return;
     agentsOpen = false; stopAgentsTimer();
+    clearScreen();
     var b = bridge();
     if(!b){
       c.innerHTML = '<div class="mood-diagram-empty">Вкладка Claude работает только в приложении (APK) с обновлённой оболочкой.</div>';
@@ -457,6 +459,120 @@
     bd.style.top = Math.round(r.top - fr.top) + "px";
     bd.style.height = Math.round(height) + "px";
   }
+
+
+  // ---------- экраны «i» / «Агенты» (без нативной страницы): фон как у страницы Claude, текст не заходит под колонку вкладок ----------
+  var screenActive = false, screenTimer = null, screenSaved = null;
+  function cssVarRgb(name){
+    var v = "";
+    try{ v = getComputedStyle(document.documentElement).getPropertyValue(name).trim(); }catch(e){}
+    if(v.charAt(0) === "#"){
+      var h = v.slice(1);
+      if(h.length === 3) h = h.replace(/./g, "$&$&");
+      if(h.length >= 6) return [parseInt(h.substr(0, 2), 16), parseInt(h.substr(2, 2), 16), parseInt(h.substr(4, 2), 16)];
+    }
+    return parseRgb(v);
+  }
+  function mixRgb(a, b, t){ return "rgb(" + [0, 1, 2].map(function(i){ return Math.round(a[i] * (1 - t) + b[i] * t); }).join(",") + ")"; }
+  function lumOf(rgb){ return (0.299 * rgb[0] + 0.587 * rgb[1] + 0.114 * rgb[2]) / 255; }
+  function screenVars(){
+    var page = parseRgb(pageBg) || [255, 255, 255];
+    var pageDark = lumOf(page) < 0.5;
+    var par = cssVarRgb("--parchment");
+    var appDark = par ? lumOf(par) < 0.5 : false;
+    if(appDark === pageDark) return {};
+    var wood = cssVarRgb("--wood") || (pageDark ? [200, 190, 230] : [70, 60, 100]);
+    var woodD = cssVarRgb("--wood-dark") || wood;
+    var v = {};
+    if(pageDark){ // светлая тема приложения, тёмная страница Claude
+      v["--ink"] = "#ebe6da"; v["--ink-soft"] = "#b4b0a6";
+      v["--wood"] = mixRgb(wood, [255, 255, 255], 0.5); v["--wood-dark"] = mixRgb(woodD, [255, 255, 255], 0.4);
+      v["--tab-bg"] = mixRgb(page, [255, 255, 255], 0.1); v["--parchment"] = v["--tab-bg"];
+      v["--groove-shadow"] = "#555"; v["--edge"] = "rgba(255,255,255,.2)";
+    }else{ // тёмная тема приложения, светлая страница Claude
+      v["--ink"] = "#1f1f1f"; v["--ink-soft"] = "#555555";
+      v["--wood"] = mixRgb(wood, [0, 0, 0], 0.55); v["--wood-dark"] = mixRgb(woodD, [0, 0, 0], 0.55);
+      v["--tab-bg"] = mixRgb(page, [0, 0, 0], 0.06); v["--parchment"] = v["--tab-bg"];
+      v["--groove-shadow"] = "#bbbbbb"; v["--edge"] = "rgba(0,0,0,.2)";
+    }
+    v["--gold"] = v["--wood"];
+    return v;
+  }
+  function layoutScreen(){
+    if(!screenActive) return;
+    var c = document.getElementById("settingsTabContent"), frame = document.querySelector(".settings-modal-frame");
+    var sr = subRow(), bd = document.getElementById("claudeSubBackdrop");
+    if(!c || !frame) return;
+    var cr = c.getBoundingClientRect(), fr = frame.getBoundingClientRect();
+    var kr = sr ? sr.getBoundingClientRect() : null;
+    var onRight = true, padNeed = 0;
+    if(kr && kr.width > 0){
+      onRight = kr.left > (cr.left + cr.right) / 2;
+      // содержимое кончается в 6 px от колонки вкладок
+      padNeed = onRight ? Math.ceil(cr.right - kr.left + 6) : Math.ceil(kr.right - cr.left + 6);
+    }
+    var base = screenSaved ? screenSaved.basePad : 0;
+    var pad = Math.max(base, padNeed);
+    c.style.setProperty(onRight ? "padding-right" : "padding-left", pad + "px");
+    c.style.removeProperty(onRight ? "padding-left" : "padding-right");
+    if(bd){
+      var left, width;
+      if(kr && kr.width > 0){
+        if(onRight){ left = kr.left - 2 - fr.left; width = fr.right - kr.left + 2; }
+        else{ left = 0; width = kr.right + 2 - fr.left; }
+      }else{ bd.style.display = "none"; return; }
+      bd.style.display = "";
+      bd.style.left = Math.round(left) + "px";
+      bd.style.width = Math.ceil(width) + "px";
+      bd.style.top = Math.round(cr.top - fr.top) + "px";
+      bd.style.height = Math.round(cr.height) + "px";
+    }
+  }
+  function styleScreen(){
+    var c = document.getElementById("settingsTabContent");
+    if(!c) return;
+    refreshPageBg();
+    if(!screenSaved){
+      var cs = getComputedStyle(c);
+      screenSaved = {
+        props: [],
+        bg: c.style.getPropertyValue("background"), bgPrio: c.style.getPropertyPriority("background"),
+        pl: c.style.getPropertyValue("padding-left"), pr: c.style.getPropertyValue("padding-right"),
+        basePad: Math.max(parseFloat(cs.paddingRight) || 0, parseFloat(cs.paddingLeft) || 0)
+      };
+      // у боковой стороны колонки свой базовый отступ; берём тот, что у стороны без колонки (левша/правша не важен — обычно они равны)
+    }
+    screenSaved.props.forEach(function(p){ c.style.removeProperty(p); });
+    screenSaved.props = [];
+    c.style.setProperty("background", "var(--claude-page-bg,#fff)");
+    var v = screenVars();
+    Object.keys(v).forEach(function(k){ c.style.setProperty(k, v[k]); screenSaved.props.push(k); });
+    screenActive = true;
+    layoutScreen();
+    if(!screenTimer){
+      screenTimer = setInterval(function(){
+        if(!screenActive) return;
+        var before = pageBg;
+        refreshPageBg();
+        if(pageBg !== before) styleScreen(); else layoutScreen();
+      }, 1000);
+    }
+  }
+  function clearScreen(){
+    screenActive = false;
+    if(screenTimer){ clearInterval(screenTimer); screenTimer = null; }
+    var c = document.getElementById("settingsTabContent");
+    if(screenSaved && c){
+      screenSaved.props.forEach(function(p){ c.style.removeProperty(p); });
+      c.style.removeProperty("background");
+      if(screenSaved.bg) c.style.setProperty("background", screenSaved.bg, screenSaved.bgPrio);
+      c.style.removeProperty("padding-left"); c.style.removeProperty("padding-right");
+      if(screenSaved.pl) c.style.setProperty("padding-left", screenSaved.pl);
+      if(screenSaved.pr) c.style.setProperty("padding-right", screenSaved.pr);
+    }
+    screenSaved = null;
+  }
+  window.addEventListener("resize", layoutScreen);
 
   // область под полем ввода растягивается до низа содержимого вкладки (под кнопки); прямоугольник и «окна» под кнопки отправляются оболочке
   function sizeAndPush(){
@@ -544,6 +660,7 @@
         '<button type="button" class="mdeditor-fab-btn" id="claudeInfoHomeBtn" title="Назад к Claude">' + ICON_HOME + '</button>' +
       '</div>';
     document.getElementById("claudeInfoHomeBtn").addEventListener("click", function(){ render(); });
+    styleScreen();
   }
 
   // ---------- второй экран: агенты и «Привет» ----------
@@ -767,6 +884,7 @@
     document.getElementById("claudeAgentsHomeBtn").addEventListener("click", function(){ render(); });
     paintAgents();
     agentsTimer = setInterval(paintAgents, 2000);
+    styleScreen();
   }
   // «i» экрана «Агенты»: как это работает; «домик» возвращает на экран «Агенты»
   function renderAgentsInfo(){
@@ -788,6 +906,7 @@
         '<button type="button" class="mdeditor-fab-btn" id="claudeAgentsInfoHomeBtn" title="Назад к агентам">' + ICON_HOME + '</button>' +
       '</div>';
     document.getElementById("claudeAgentsInfoHomeBtn").addEventListener("click", renderAgents);
+    styleScreen();
   }
   // повторное нажатие на язычок «Claude»: открывает экран «Агенты», ещё одно — возвращает к Claude
   function toggleAgents(){
@@ -821,6 +940,7 @@
   // уход с вкладки Claude или закрытие окна: прячется и ряд вкладок
   function hide(){
     agentsOpen = false; stopAgentsTimer();
+    clearScreen();
     hideNative();
     unmountRow();
   }
