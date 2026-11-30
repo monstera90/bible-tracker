@@ -1,6 +1,7 @@
 /* ===========================================================================
    my.js
    Основная логика приложения «График чтения Библии»
+   Версия: 158.0 (30.11)
    Версия: 157.9 (30.11) — плашка выбора агента (`openClaudeTaskPicker`): запрет отправки задачи агенту с неистёкшим ожиданием токенов снят — серая (приглушённая) кнопка по-прежнему показывает, что токены ещё не обновились, но нажатие открывает выбор режима и отправляет задачу (у агента могло остаться немного токенов). Правила очереди и fix.zip не менялись. Откат: my.js 157.8.
    Версия: 157.8 (30.11) — график «Агенты не должны работать» (экран «Агенты», claudetab.js 2.16): `claudeQueuedToast` — если fix.zip встала в очередь из-за перерыва, сообщение говорит, до какого времени. Откат: my.js 157.7.
    Версия: 157.7 (30.11) — перестановка язычков: теперь можно перетаскивать язычки между наборами одной стороны (боковые ряды «Настройки и статистика» и «Задачи и активности» — наборы внутри ряда делят одну зону) и оставлять между язычками пустые места (сколько угодно, пока хватает экрана; tabreorder.js 2.0). Порядок хранится по зонам (`__tabOrder:bottom|statset|tasksact|tools|internet`, «_» — пустое место); прежние порядки по группам (stats/settings/activities/tasks) читаются, пока у зоны нет своей раскладки. Прежний единственный промежуток между наборами (`TASKS_GAP_BTN_ID`) показывается, только пока у зоны нет своей раскладки (`updateTasksGapVisibility`). Откат: my.js 157.6.
@@ -14569,6 +14570,13 @@
     // палитра — ровно та же, что в формах карточек QR и в конструкторе виджетов (itemcards.js CARD_PALETTE_COLS): правка палитры там меняет и эту форму
     paletteHtml: function(){ var ic = ensureItemCards(); return ic && typeof ic.colorPalette === "function" ? ic.colorPalette("notecard", "noteCardColors") : ""; },
     paletteColor: function(hex){ var ic = ensureItemCards(); return ic && typeof ic.paletteColor === "function" ? ic.paletteColor(hex) : hex; }
+  };
+
+  // таймеры внутри заметок (mdeditor.js, `{{timer:…}}`): отсчёт и лицо — те же, что у карточек вкладки «QR-коды» (itemcards.js)
+  window.LTNoteTimers = {
+    mount: function(node, spec){ var ic = ensureItemCards(); if(!ic || typeof ic.noteTimerMount !== "function") return false; ic.noteTimerMount(node, spec); return true; },
+    toggle: function(spec){ var ic = ensureItemCards(); if(ic && typeof ic.noteTimerToggle === "function") ic.noteTimerToggle(spec); },
+    cancel: function(id){ var ic = ensureItemCards(); if(ic && typeof ic.noteTimerCancel === "function") ic.noteTimerCancel(id); }
   };
 
   // Экран «Положение обложки» (режим «Книги-карточки», кнопка .mdeditor-cover-pos-btn): окошко размером с карточку (та же

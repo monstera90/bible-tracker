@@ -1,6 +1,6 @@
 /* ===========================================================================
    itemcards.js
-   Версия: 51.0 (25.11)
+   Версия: 52.0 (28.11)
    Версия: 50.0 (21.11) — привычка в приложении как в виджете: одно нажатие (после ожидания 400 мс) открывает карту дней, два подряд отмечают сегодня без слоя (`habitTap`); путь `alarmmark:` использует то же решение по нажатию на будильник. Откат: itemcards.js 49.9.
    Версия: 49.9 (21.11) — карточка «Будильник» в приложении ведёт себя как в виджете: не заведён — заводится (одним или двумя нажатиями); заведён — одно нажатие заглушает звонок (повторы остаются), два подряд выключают совсем (`alarmTapDecision`, `silenceAlarmForCard`; мост ≥ 41: `cardAlarmTap`, `silenceCardAlarm`). Откат: itemcards.js 49.8.
    Версия: 49.8 (19.11) — только комментарии: «режим чтения» в пояснениях к кнопкам справа от «домика» заменён на «полноэкранный режим» (режима чтения в приложении нет; класс окна `reading-mode-active` — историческое имя, его ставит только полноэкранный режим). Код не менялся.
@@ -4327,8 +4327,43 @@ var PENDING_CLIMB_KEY = "pendingScanClimb_v1"; // очередь «окно яр
     cloudSyncOnEnter();
   }
 
+  // ---------- таймеры внутри заметок (mdeditor.js, запись `{{timer:id|секунды|название}}` в тексте заметки) ----------
+  // Таймер хранится только в заметке: карточки в сетке у него нет. Отсчёт тот же, что у карточек (оболочка, остров, вибрация), поэтому на лету
+  // заводится «виртуальная» карточка (virtualCards: в сетку и в облако не попадает); id в оболочке — «nt_» + id из заметки.
+  function noteTimerCard(spec){
+    var id = "nt_" + String(spec.id), sec = Math.max(1, spec.seconds | 0), title = String(spec.title || "");
+    var c = virtualCards[id];
+    if(!c || c.seconds !== sec || c.title !== title){
+      c = { id: id, type: "timer", title: title, icon: "", date: "", seconds: sec, virtual: true };
+      virtualCards[id] = c;
+    }
+    return c;
+  }
+  // рисует лицо таймера (то же, что у карточки в сетке) в готовый узел карточки заметки
+  function noteTimerMount(node, spec){
+    var c = noteTimerCard(spec);
+    node.className = "item-card item-card-timer";
+    applyCardLook(node, c);
+    node.innerHTML = '<div class="item-card-front">' + timerFaceHtml(c) + '</div>';
+    setTimeout(syncTimersView, 60); // узел ещё не в документе: цифры идущего таймера подхватываются чуть позже
+  }
+  // нажатие на карточку в заметке: идёт или на паузе — остановить, иначе запустить
+  function noteTimerToggle(spec){ toggleTimerForCard(noteTimerCard(spec)); }
+  // таймер удалён или изменён в заметке: идущий отсчёт снимается
+  function noteTimerCancel(id){
+    var rid = "nt_" + String(id);
+    refreshTimers();
+    if(!timerInfo(rid)) return;
+    try{ var api = getTimerApi(); if(api && typeof api.cancel === "function") api.cancel(rid); }catch(e){}
+    try{ if(window.EventLog) window.EventLog.timerCancelled(rid); }catch(e){}
+    syncTimersView();
+  }
+
   return {
     renderSettingsTabItemCards: renderSettingsTabItemCards,
+    noteTimerMount: noteTimerMount,
+    noteTimerToggle: noteTimerToggle,
+    noteTimerCancel: noteTimerCancel,
     openScan: openScan,
     getRemindableCards: getRemindableCards,
     focusCard: focusCard,

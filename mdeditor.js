@@ -1,5 +1,6 @@
 /* ===========================================================================
    mdeditor.js
+   Версия: 27.0 (30.11)
    Версия: 26.0 (29.11) — структурная правка: вкладки заметок («Мои заметки», «Закладки», «Забытые») открываются и работают БЕЗ настроенной синхронизации — локально, только на этом устройстве (раньше без `syncId` показывался экран «настройте синхронизацию»). `initNotesModule` и старт модуля всегда грузят IndexedDB-кэш (`preloadNotesCache`); облачные push/pull без `syncId` и раньше молча пропускались. Метка `mdNotesOwner_v1` (localStorage, `ensureNotesOwner`): «local» — заметки созданы без синхронизации, «acc» — принадлежат аккаунту (в т.ч. у отключённого устройства). Новое `MdEditor.onSyncEnabled()` (my.js, handleCreateCode): после создания кода все локальные заметки заново ставятся в очередь и уходят в облако (dirty-флаги движка живут только в памяти). `resetLocalNotesForAccountSwitch` при метке «local» ничего не стирает: заметки отправляются в подключаемый аккаунт и сливаются с его заметками; при «acc» — обнуляет, как раньше (чужие заметки в новый аккаунт не утекают). `renderSetupScreen` теперь только «Загрузка…». Откат: mdeditor.js 25.14, my.js 156.2.
    Версия: 25.14 (23.11) — «Заметки-карточки», фильтр по цвету теперь работает по ВСЕМ заметкам, а не только по текущей папке: в списке цветов — цвета всех заметок (кроме лежащих в скрытых папках на «.»), а выбранный цвет показывает в одной общей выдаче все заметки этого цвета из любых папок; папок в такой выдаче нет (`allNoteFiles`). Заголовок выдачи — «Заметки-карточки»; PDF печатает ту же выдачу. Откат: mdeditor.js 25.13.
    Версия: 25.13 (21.11) — размер шрифта задач отдельный: `taskFontSizeStep`/`applyTaskFontSize`/`getTaskFontSizeStep`/`setTaskFontSizeStep` (ключ IndexedDB `taskFontSizeStep`, переменная `--task-font-size`); `bindFontSizeBar` принимает getStep. Откат: mdeditor.js 25.12.
@@ -1770,6 +1771,22 @@ window.initMdEditorModule = function(deps){
     f.dirty = false;
     editNoteRecordText(f.id, f.text);
     if(openFile === f && screen === "editor" && !noteInfoOpen) remountEditorInPlace(null);
+  }
+  var plusMenuBound = false;
+  // «+ → Таймер»: окно создаёт новый таймер, запись кладётся на место курсора; сама запись — единственное место, где таймер хранится.
+  // Перед записью и после неё при необходимости ставится перевод строки: карточка стоит отдельной строкой, текст ниже её обтекает.
+  function addNoteTimerAtCursor(){
+    rememberImageInsertTarget(); // место вставки запоминается до окна: пока оно открыто, редактор может пересобраться
+    var target = imageInsertTarget;
+    imageInsertTarget = null;
+    if(!target || !target.file){ setStatus("Не удалось добавить таймер: заметка не открыта.", true); return; }
+    openNoteTimerDialog({ title: "", seconds: 300 }, function(r){
+      var full = (cmView && openFile === target.file) ? cmView.state.doc.toString() : String(target.file.text || "");
+      var before = target.from > 0 ? full.charAt(target.from - 1) : "\n";
+      var after = full.charAt(target.to);
+      var ins = (before === "\n" ? "" : "\n") + noteTimerToken(newNoteTimerId(), r.seconds, r.title) + (after === "\n" ? "" : "\n");
+      placeImageLink(target, ins, 0);
+    });
   }
   function insertImageAtCursor(file){
     var target = imageInsertTarget;
@@ -4973,6 +4990,9 @@ window.initMdEditorModule = function(deps){
       "Все заметки, на которые ссылается эта, показываются в шапке под названием — нажатие по названию тоже открывает её.");
     html += row(btnIcon(PAPERCLIP_ICON_SVG),
       "Картинка: " + code("![[имя.png]]") + ". Кнопка со скрепкой вставляет картинку в то место, где стоит курсор.");
+    html += row(btnIcon(PLUS_ICON_SVG),
+      "Таймер: кнопка «+» → «Таймер» создаёт новый таймер прямо в заметке (название и время). Он виден карточкой, текст заметки её обтекает. " +
+      "Нажатие по карточке запускает и останавливает таймер, долгое нажатие — изменить или удалить. В тексте это " + code("{{timer:…}}") + ".");
     html += row(markIcon("www"),
       "Адреса сайтов (" + code("https://…") + ", " + code("www.…") + ") и ссылки на стихи Библии (например «Матфея 5:3») распознаются сами — ничего набирать не нужно.");
 
@@ -5044,6 +5064,10 @@ window.initMdEditorModule = function(deps){
             '</div>' +
             '<button type="button" class="mdeditor-fab-btn mdeditor-fab-btn-text" id="mdEditorFontSizeBtn" title="Размер шрифта">Аа</button>' +
           '</span>' +
+          // «+» — добавить в заметку: список раскрывается над кнопкой (пока в нём только «Таймер»)
+          '<span class="item-filter-wrap"><div class="item-type-menu item-filter-menu" id="mdEditorPlusMenu" style="display:none;">' +
+            '<button type="button" class="workbooks-run-btn" data-act="timer">Таймер</button>' +
+          '</div><button type="button" class="mdeditor-fab-btn" id="mdEditorPlusBtn" title="Добавить в заметку">' + PLUS_ICON_SVG + '</button></span>' +
           '<button type="button" class="mdeditor-fab-btn" id="mdEditorImageBtn" title="Вставить картинку">' + PAPERCLIP_ICON_SVG + '</button>' +
           '<button type="button" class="mdeditor-fab-btn" id="mdEditorQrBtn" title="QR-код заметки">' + QR_ICON_SVG + '</button>' +
           '<button type="button" class="mdeditor-fab-btn" id="mdEditorModeBtn" title="Переключить режим кода">' + (codeMode ? EYE_ICON_SVG : CODE_ICON_SVG) + '</button>' +
@@ -5163,6 +5187,32 @@ window.initMdEditorModule = function(deps){
     // практике почти всегда уже готов мгновенно (handle получен ещё при
     // старте модуля, см. initImagesStorage) — здесь просто подстраховка на
     // случай самого первого клика до его завершения.
+    // «+» — выпадающий список «Добавить в заметку». «Таймер» не выбирается из существующих: окно создаёт новый, запись
+    // `{{timer:…}}` ложится в текст заметки на место курсора (тем же способом, что и картинка: placeImageLink).
+    var plusBtn = document.getElementById("mdEditorPlusBtn"), plusMenu = document.getElementById("mdEditorPlusMenu");
+    if(plusBtn && plusMenu){
+      plusBtn.addEventListener("mousedown", function(e){ e.preventDefault(); });
+      plusBtn.addEventListener("click", function(){
+        plusMenu.style.display = plusMenu.style.display === "flex" ? "none" : "flex";
+      });
+      plusMenu.addEventListener("click", function(e){
+        var b = e.target.closest ? e.target.closest("button[data-act]") : null;
+        if(!b) return;
+        plusMenu.style.display = "none";
+        if(b.getAttribute("data-act") === "timer") addNoteTimerAtCursor();
+      });
+      if(!plusMenuBound){
+        plusMenuBound = true; // один слушатель на документ: экран перерисовывается часто
+        document.addEventListener("pointerdown", function(e){
+          var m = document.getElementById("mdEditorPlusMenu");
+          if(!m || m.style.display !== "flex") return;
+          var t = e.target;
+          if(t && t.closest && t.closest(".item-filter-wrap")) return;
+          m.style.display = "none";
+        }, true);
+      }
+    }
+
     document.getElementById("mdEditorImageBtn").addEventListener("click", function(){
       rememberImageInsertTarget(); // до диалога: пока он открыт, редактор будет уничтожен паузой приложения
       ensureImagesReady().then(function(ok){
@@ -6306,6 +6356,86 @@ window.initMdEditorModule = function(deps){
     for(var i = 0; i < wraps.length; i++) applyImageFloatLayout(wraps[i]);
   }
 
+  // ---- таймеры в заметке: запись `{{timer:id|секунды|название}}` прямо в тексте заметки (нигде больше не хранится).
+  // В режиме «без кода» запись превращается в карточку (TimerWidget в makeLivePreviewExtension), которая обтекается
+  // текстом так же, как картинка (float:left, components.css `.cm-md-timer-wrap`). Отсчёт, остров и вибрация — те же, что у
+  // карточек-таймеров (window.LTNoteTimers из my.js → itemcards.js). Нажатие — пуск/стоп, долгое нажатие — правка и удаление. ----
+  var NOTE_TIMER_MAX_SEC = 24 * 3600;
+  var NOTE_TIMER_TITLE_MAX = 40;
+  var NOTE_TIMER_TOKEN_SRC = "\\{\\{timer:([A-Za-z0-9]{4,16})\\|(\\d{1,6})\\|([^{}|\\n]*)\\}\\}";
+  var NOTE_TIMER_ONLY_RE = /^\s*(\{\{timer:[A-Za-z0-9]{4,16}\|\d{1,6}\|[^{}|\n]*\}\}\s*)+$/;
+  function cleanNoteTimerTitle(t){
+    var x = String(t == null ? "" : t).replace(/[{}|\r\n]+/g, " ").replace(/\s+/g, " ").replace(/^ | $/g, "").slice(0, NOTE_TIMER_TITLE_MAX);
+    if(/[\uD800-\uDBFF]$/.test(x)) x = x.slice(0, -1); // парный знак (эмодзи) не режется пополам
+    return x.replace(/ $/, "");
+  }
+  function noteTimerToken(id, seconds, title){
+    return "{{timer:" + id + "|" + (seconds | 0) + "|" + cleanNoteTimerTitle(title) + "}}";
+  }
+  function newNoteTimerId(){
+    var abc = "abcdefghjkmnpqrstuvwxyz23456789", buf = new Uint8Array(8), out = "";
+    if(window.crypto && window.crypto.getRandomValues) window.crypto.getRandomValues(buf);
+    else for(var i = 0; i < 8; i++) buf[i] = Math.floor(Math.random() * 256);
+    for(var j = 0; j < 8; j++) out += abc.charAt(buf[j] % abc.length);
+    return out;
+  }
+  // Окно «Таймер»: название и время (часы, минуты, секунды). init — {title, seconds}; onSave({title, seconds});
+  // onDelete — только при правке готового таймера (кнопка «Удалить»). Открывается поверх, редактор не трогает.
+  function openNoteTimerDialog(init, onSave, onDelete){
+    var old = document.getElementById("noteTimerDialog");
+    if(old && old.parentNode) old.parentNode.removeChild(old);
+    var sec0 = Math.max(0, (init && init.seconds) | 0);
+    var ov = document.createElement("div");
+    ov.className = "note-timer-overlay";
+    ov.id = "noteTimerDialog";
+    function field(k, v, unit, max){
+      return '<label class="note-timer-field"><input type="number" inputmode="numeric" class="item-form-title note-timer-num" data-k="' + k +
+        '" min="0" max="' + max + '" value="' + v + '"><span>' + unit + '</span></label>';
+    }
+    ov.innerHTML =
+      '<div class="note-timer-dialog" role="dialog" aria-label="Таймер">' +
+        '<h3 class="note-timer-heading">' + (onDelete ? 'Таймер' : 'Новый таймер') + '</h3>' +
+        '<input type="text" class="item-form-title note-timer-title" maxlength="' + NOTE_TIMER_TITLE_MAX + '" placeholder="Название (необязательно)">' +
+        '<div class="note-timer-time">' +
+          field("h", Math.floor(sec0 / 3600), "ч", 24) +
+          field("m", Math.floor(sec0 % 3600 / 60), "мин", 59) +
+          field("s", sec0 % 60, "сек", 59) +
+        '</div>' +
+        '<div class="note-timer-err" id="noteTimerErr"></div>' +
+        '<div class="note-timer-btns">' +
+          (onDelete ? '<button type="button" class="workbooks-run-btn note-timer-del" data-act="del">Удалить</button>' : '') +
+          '<button type="button" class="workbooks-run-btn" data-act="cancel">Отмена</button>' +
+          '<button type="button" class="workbooks-run-btn note-timer-ok" data-act="ok">Готово</button>' +
+        '</div>' +
+      '</div>';
+    document.body.appendChild(ov);
+    var titleIn = ov.querySelector(".note-timer-title");
+    titleIn.value = cleanNoteTimerTitle(init && init.title);
+    function num(k){
+      var el = ov.querySelector('.note-timer-num[data-k="' + k + '"]');
+      var v = parseInt(el && el.value, 10);
+      return isNaN(v) || v < 0 ? 0 : v;
+    }
+    function close(){ if(ov.parentNode) ov.parentNode.removeChild(ov); document.removeEventListener("keydown", onKey, true); }
+    function onKey(e){ if(e.key === "Escape"){ e.stopPropagation(); close(); } }
+    document.addEventListener("keydown", onKey, true);
+    ov.addEventListener("click", function(e){
+      if(e.target === ov){ close(); return; }
+      var b = e.target.closest ? e.target.closest("button[data-act]") : null;
+      if(!b) return;
+      var act = b.getAttribute("data-act");
+      if(act === "cancel"){ close(); return; }
+      if(act === "del"){ close(); if(onDelete) onDelete(); return; }
+      var total = num("h") * 3600 + num("m") * 60 + num("s");
+      var err = document.getElementById("noteTimerErr");
+      if(total < 1){ if(err) err.textContent = "Задайте время больше нуля."; return; }
+      if(total > NOTE_TIMER_MAX_SEC){ if(err) err.textContent = "Не больше 24 часов."; return; }
+      close();
+      onSave({ title: cleanNoteTimerTitle(titleIn.value), seconds: total });
+    });
+    setTimeout(function(){ try{ titleIn.focus(); }catch(e){} }, 50);
+  }
+
   // ---- заголовки вставленных ссылок (см. LinkWidget/getLinkWidget внутри
   // makeLivePreviewExtension ниже) — реестр реально смонтированных DOM-
   // узлов на уровне модуля, а не внутри makeLivePreviewExtension, т.к. она
@@ -6406,6 +6536,75 @@ window.initMdEditorModule = function(deps){
     // внутри makeLivePreviewExtension (исправление бага "loadImageInto is
     // not defined": функции звались оттуда, но были объявлены только
     // здесь, во вложенной области видимости).
+
+    // ---- таймер в заметке `{{timer:id|секунды|название}}` — карточка-таймер, обтекаемая текстом (см. noteTimerToken выше) ----
+    function findNoteTimerRange(wrapEl, id){
+      if(!cmView) return null;
+      var doc = cmView.state.doc, pos = -1;
+      try{ pos = cmView.posAtDOM(wrapEl); }catch(e){}
+      var re = new RegExp("\\{\\{timer:" + id + "\\|\\d{1,6}\\|[^{}|\\n]*\\}\\}");
+      var m;
+      if(pos >= 0){
+        var line = doc.lineAt(Math.min(pos, doc.length));
+        m = re.exec(line.text);
+        if(m) return { from: line.from + m.index, to: line.from + m.index + m[0].length };
+      }
+      m = re.exec(doc.toString());
+      return m ? { from: m.index, to: m.index + m[0].length } : null;
+    }
+    function editNoteTimer(wrapEl, spec){
+      openNoteTimerDialog({ title: spec.title, seconds: spec.seconds }, function(r){
+        var rg = findNoteTimerRange(wrapEl, spec.id);
+        if(!rg || !cmView) return;
+        try{ if(window.LTNoteTimers) window.LTNoteTimers.cancel(spec.id); }catch(e){} // время или название изменились — идущий отсчёт снимается
+        cmView.dispatch({ changes: { from: rg.from, to: rg.to, insert: noteTimerToken(spec.id, r.seconds, r.title) } });
+      }, function(){
+        var rg = findNoteTimerRange(wrapEl, spec.id);
+        try{ if(window.LTNoteTimers) window.LTNoteTimers.cancel(spec.id); }catch(e){}
+        if(!rg || !cmView) return;
+        cmView.dispatch({ changes: { from: rg.from, to: rg.to, insert: "" } });
+      });
+    }
+    function TimerWidget(id, seconds, title){ this.id = id; this.seconds = seconds; this.title = title; }
+    TimerWidget.prototype = Object.create(WidgetType.prototype);
+    TimerWidget.prototype.eq = function(o){ return o.id === this.id && o.seconds === this.seconds && o.title === this.title; };
+    TimerWidget.prototype.ignoreEvent = function(){ return true; };
+    TimerWidget.prototype.toDOM = function(){
+      var spec = { id: this.id, seconds: this.seconds, title: this.title };
+      var wrap = document.createElement("span");
+      wrap.className = "cm-md-timer-wrap";
+      var card = document.createElement("span");
+      wrap.appendChild(card);
+      var ok = false;
+      try{ ok = !!(window.LTNoteTimers && window.LTNoteTimers.mount(card, spec)); }catch(e){ ok = false; }
+      if(!ok){ card.className = "item-card item-card-timer"; card.textContent = "Таймер " + (spec.title || ""); }
+      // нажатие — пуск/стоп; удержание — правка; сдвиг пальца (прокрутка) ничего не делает
+      var holdT = 0, held = false, moved = false, sx = 0, sy = 0;
+      wrap.addEventListener("pointerdown", function(e){
+        held = false; moved = false; sx = e.clientX; sy = e.clientY;
+        clearTimeout(holdT);
+        holdT = setTimeout(function(){ holdT = 0; held = true; editNoteTimer(wrap, spec); }, 550);
+      });
+      wrap.addEventListener("pointermove", function(e){
+        if(Math.abs(e.clientX - sx) > 8 || Math.abs(e.clientY - sy) > 8){ moved = true; clearTimeout(holdT); holdT = 0; }
+      });
+      wrap.addEventListener("pointerup", function(){
+        var wasHold = held;
+        if(holdT){ clearTimeout(holdT); holdT = 0; }
+        if(wasHold || moved) return;
+        try{ if(window.LTNoteTimers) window.LTNoteTimers.toggle(spec); }catch(e){}
+      });
+      wrap.addEventListener("pointercancel", function(){ clearTimeout(holdT); holdT = 0; moved = true; });
+      wrap.addEventListener("contextmenu", function(e){ e.preventDefault(); });
+      return wrap;
+    };
+    var timerWidgetCache = new Map(); // запись -> TimerWidget (чтобы eq() совпадал между перестройками)
+    function getTimerWidget(id, seconds, title){
+      var key = id + "|" + seconds + "|" + title;
+      var w = timerWidgetCache.get(key);
+      if(!w){ w = new TimerWidget(id, seconds, title); timerWidgetCache.set(key, w); }
+      return w;
+    }
 
     // ---- заголовок вставленной ссылки (YouTube/публикации/домен, см.
     // autoLinkTitle в my.js, передан сюда как deps.autoLinkTitle) — по
@@ -6574,6 +6773,8 @@ window.initMdEditorModule = function(deps){
     // убирает этот лишний зазор, оставляя только собственные размеры
     // картинки и её небольшой margin.
     var imageLineDeco = Decoration.line({ attributes: { class: "cm-md-image-line" } });
+    // строка целиком из таймеров (см. NOTE_TIMER_ONLY_RE): как у картинки, пустая высота строки не нужна — карточка плавает слева
+    var timerLineDeco = Decoration.line({ attributes: { class: "cm-md-timer-line" } });
     var hideDeco = Decoration.replace({});
     var bulletDeco = Decoration.replace({ widget: bulletWidgetInstance });
     // строка метаданных (дата создания/редактирования, см. META_LINE_RE
@@ -6690,6 +6891,16 @@ window.initMdEditorModule = function(deps){
         if(mImg[0].length === 0) imgRe.lastIndex++;
       }
 
+      // таймеры `{{timer:id|секунды|название}}` — тоже раньше остальной разметки: вся запись целиком становится карточкой
+      var tmRe = new RegExp(NOTE_TIMER_TOKEN_SRC, "g"), mTm;
+      while((mTm = tmRe.exec(lineText))){
+        (function(a, b, id, sec, title){
+          tryClaim(a, b, function(){
+            builder.add(lineFrom + a, lineFrom + b, Decoration.replace({ widget: getTimerWidget(id, sec, title) }));
+          });
+        })(mTm.index, mTm.index + mTm[0].length, mTm[1], parseInt(mTm[2], 10) || 0, mTm[3]);
+      }
+
       // ссылки на Библию ("Матфея 5:3", "Быт. 1:1-2" и т.п.) — раньше
       // обычных **жирный**/*курсив* и т.д., чтобы служебные символы
       // разметки внутри найденной ссылки (крайне маловероятно, но
@@ -6749,6 +6960,7 @@ window.initMdEditorModule = function(deps){
       else if(mList) builder.add(lineFrom, lineFrom, listLineDeco);
       else if(mNum) builder.add(lineFrom, lineFrom, listLineDeco);
       else if(mImgOnly) builder.add(lineFrom, lineFrom, imageLineDeco);
+      else if(NOTE_TIMER_ONLY_RE.test(lineText)) builder.add(lineFrom, lineFrom, timerLineDeco);
       else if(isParaStart) builder.add(lineFrom, lineFrom, paraStartLineDeco);
       claims.forEach(function(c){ c.emit(); });
       // кнопки "✓"/"→" — только у ещё не отмеченной задачи (см. пояснение
