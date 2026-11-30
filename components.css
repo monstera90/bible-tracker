@@ -1,5 +1,6 @@
 /* ===========================================================================
    components.css
+   Версия: 27.3 (30.11) — ссылки epub (`.book-reader-link`): убрано пунктирное подчёркивание, остался только акцентный цвет. Откат: components.css 27.2.
    Версия: 27.2 (30.11) — «Карта настроений» (mood.js 1.5): `.mood-tab-header`, `.mood-map-switch`, `.mood-map-cell`/`.mood-map-emo` (клетка в цвете настроения со смайлами), панель галочек и цветов `.mood-map-panel`. Откат: components.css 27.1.
    Версия: 27.1 (30.11)
    Версия: 26.15 (22.11) — `.cal-wk-trk{z-index:2}`: трекеры занятий поверх мероприятий. Откат: components.css 26.14.
@@ -3328,13 +3329,12 @@
     background:color-mix(in srgb, var(--wood) 48%, var(--parchment));
   }
   /* ---------- Внутренние ссылки epub (сноски, примечания) и всплывающий блок с их содержимым (my.js,
-     openBookNotePopup). Ссылка в тексте — акцентный цвет темы и пунктирное подчёркивание, без смены шрифта.
+     openBookNotePopup). Ссылка в тексте — только акцентный цвет темы, без подчёркивания и без смены шрифта.
      Блок — у нижнего края окна над рядом кнопок (.mdeditor-fab-row): свёрнутый — одна компактная строка
      (метка + начало текста + стрелка + крестик), развёрнутый — ещё и прокручиваемый текст. ---------- */
   .book-reader-link{
     color:var(--wood);
-    text-decoration:underline dotted;
-    text-underline-offset:2px;
+    text-decoration:none;
     cursor:pointer;
     -webkit-tap-highlight-color:transparent;
   }
