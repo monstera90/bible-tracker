@@ -1,4 +1,5 @@
 package com.app.lifetracker
+// Версия: 3.6 (30.11) — [attachRepo]: кнопка «ящик со стрелкой вверх» вкладки Claude — архив репозитория с GitHub скачивается и прикрепляется в ТЕКУЩИЙ диалог (поле ввода открытого чата, assets/claude/attach_repo.js); сообщение не отправляется. Во время отправки задачи и пока идёт прикрепление не принимается. Откат: ClaudeTab.kt 3.5.
 // Версия: 3.5 (29.11) — чужие адреса из чата Claude открываются во вкладке «Ссылки» ряда «Интернет» (`MainActivity.openLink`), а не во внешнем браузере. Откат: ClaudeTab.kt 3.4.
 // Версия: 3.4 (29.11) — зависший чат: если «Стоп» на странице горит, а ответ не меняется дольше STALL_MS (потеря сети, страница скрыта), и агент ждёт ответа — страница перезагружается (не чаще раза в STALL_GAP_MS), потерянный fix.zip подхватывает auto_fix.js 1.6; сбой загрузки страницы при ждущем агенте — повтор через RETRY_MS. Откат: ClaudeTab.kt 3.3.
 // Версия: 3.3 (29.11) — работа в фоне: при свёрнутом приложении опрос просит скрипты страницы (agent_state / auto_next / auto_fix) сделать тик самим — таймеры скрытой страницы замедлены; удержание процесса и процессора — AgentKeepAlive. Откат: ClaudeTab.kt 3.2.
@@ -502,6 +503,92 @@ class ClaudeTab(private val activity: MainActivity, private val host: FrameLayou
                 activity.runOnUiThread { if (j.gen == myGen) finishJob(j, false, "не удалось передать архив странице: " + (e.message ?: "ошибка")) }
             }
         }.start()
+    }
+
+    // ---------- архив репозитория в ТЕКУЩИЙ диалог (кнопка «ящик со стрелкой» нижнего ряда) ----------
+    @Volatile private var attaching = false
+
+    /** Поток интерфейса. Скачивает архив с GitHub и прикрепляет его в открытом чате вкладки; сообщение не отправляет. Ход и итог — всплывающими подсказками. */
+    fun attachRepo(): Boolean {
+        val v = view
+        if (v == null) { toast("Страница Claude ещё не загружена"); return false }
+        if (attaching) { toast("Архив уже прикрепляется"); return false }
+        if (taskActive()) { toast("Сейчас идёт отправка задачи — подождите"); return false }
+        attaching = true
+        toast("Скачиваю репозиторий с GitHub…")
+        val rid = "attach" + java.lang.Long.toString(System.currentTimeMillis(), 36)
+        Thread {
+            var zip: File? = null
+            var err = ""
+            try {
+                val file: File = try { ClaudeTaskZip.download(activity.cacheDir, rid) } catch (e: Exception) { throw IOException("не удалось скачать репозиторий: " + (e.message ?: "нет сети")) }
+                zip = file
+                val script = try {
+                    activity.assets.open("claude/attach_repo.js").bufferedReader(Charsets.UTF_8).use { it.readText() }
+                } catch (e: Exception) { throw IOException("в приложении нет скрипта прикрепления") }
+                activity.runOnUiThread { toast("Прикрепляю архив к диалогу…") }
+                runOnUiAndWait { cur -> cur.evaluateJavascript(script + "\nwindow.__ltAttachInit(" + file.length() + ");", null) }
+                file.inputStream().use { ins ->
+                    val raw = ByteArray(TASK_CHUNK)
+                    while (true) {
+                        val n = readFully(ins, raw)
+                        if (n <= 0) break
+                        val b64 = Base64.encodeToString(raw, 0, n, Base64.NO_WRAP)
+                        runOnUiAndWait { cur -> cur.evaluateJavascript("window.__ltAttachPut&&window.__ltAttachPut('" + b64 + "')", null) }
+                        if (n < raw.size) break
+                    }
+                }
+                val cfg = JSONObject().put("name", ClaudeTaskZip.FILE_NAME).toString()
+                runOnUiAndWait { cur -> cur.evaluateJavascript("window.__ltAttachStart(" + cfg + ")", null) }
+                // ждём итог от страницы (до 3 минут)
+                val end = System.currentTimeMillis() + 180_000L
+                var state = ""
+                var msg = ""
+                while (System.currentTimeMillis() < end) {
+                    Thread.sleep(1000)
+                    val raw = evalAndWait("(window.__ltAttach?JSON.stringify(window.__ltAttach.status()):null)") ?: continue
+                    val txt = raw.trim()
+                    if (txt == "null" || txt.isEmpty()) { state = "error"; msg = "страница сменилась до конца прикрепления"; break }
+                    try {
+                        val inner = org.json.JSONTokener(txt).nextValue() // evaluateJavascript отдаёт строку JSON в кавычках
+                        val o = JSONObject(inner as String)
+                        state = o.optString("state"); msg = o.optString("msg")
+                    } catch (e: Exception) { }
+                    if (state == "done" || state == "error") break
+                }
+                if (state == "done") { /* итог ниже */ }
+                else if (state == "error") err = msg.ifEmpty { "ошибка" }
+                else err = "время ожидания вышло"
+            } catch (e: Exception) {
+                err = e.message ?: "ошибка"
+            } finally {
+                try { zip?.delete() } catch (e: Exception) { }
+                attaching = false
+            }
+            activity.runOnUiThread { toast(if (err.isEmpty()) "Репозиторий прикреплён к диалогу" else "Не прикрепил архив: $err") }
+        }.start()
+        return true
+    }
+
+    /** Выполнить на потоке интерфейса действие с WebView вкладки и дождаться его (не звать из потока интерфейса). */
+    private fun runOnUiAndWait(block: (WebView) -> Unit) {
+        val latch = CountDownLatch(1)
+        var gone = false
+        activity.runOnUiThread {
+            try { val cur = view; if (cur == null) gone = true else block(cur) } catch (e: Exception) { gone = true } finally { latch.countDown() }
+        }
+        if (!latch.await(30, TimeUnit.SECONDS)) throw IOException("страница не отвечает")
+        if (gone) throw IOException("страница Claude закрыта")
+    }
+
+    /** Выполнить скрипт и вернуть его результат (JSON-текст) или null; не звать из потока интерфейса. */
+    private fun evalAndWait(js: String): String? {
+        val latch = CountDownLatch(1)
+        var out: String? = null
+        activity.runOnUiThread {
+            try { val cur = view; if (cur == null) latch.countDown() else cur.evaluateJavascript(js) { r -> out = r; latch.countDown() } } catch (e: Exception) { latch.countDown() }
+        }
+        return if (latch.await(10, TimeUnit.SECONDS)) out else null
     }
 
     private fun readFully(ins: InputStream, buf: ByteArray): Int {

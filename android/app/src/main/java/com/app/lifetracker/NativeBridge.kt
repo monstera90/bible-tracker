@@ -1,4 +1,5 @@
 package com.app.lifetracker
+// Версия: 30.16 (30.11) — `claudeAttachRepo()`: кнопка «ящик со стрелкой вверх» нижнего ряда вкладки Claude — скачать архив репозитория с GitHub и прикрепить его в текущий диалог (ClaudeTabs.attachRepo). Версию моста не меняет — страница проверяет наличие метода. Откат: NativeBridge.kt 30.15.
 // Версия: 30.15 (29.11) — мост версии 46: `utabOpen(id, url)` — ссылка из приложения ложится поверх истории вкладки «Ссылки» ряда «Интернет» (UserTabs 9.0). Откат: NativeBridge.kt 30.14.
 // Версия: 30.15 (29.11) — `claudeHelloAll(skipJson)` / `claudeHelloState()`: «Отправить всем «Привет»» на втором экране вкладки Claude (ClaudeTabs.sendHelloAll, AgentHello). Версию моста не меняет — страница проверяет наличие методов. Откат: NativeBridge.kt 30.14.
 // Версия: 30.14 (28.11) — очередь задач вкладки «Задачи в работе»: `claudeQueueTask` / `claudeQueueState` / `claudeQueueCancel` / `claudeQueueRelease` (ClaudeQueue). Версию моста не меняет — страница проверяет наличие метода. Откат: NativeBridge.kt 30.13.
@@ -1047,6 +1048,20 @@ class NativeBridge(private val activity: MainActivity) {
     fun claudeHelloAll(skipJson: String?): String {
         if (!activity.pageTrusted) return "{}"
         return try { activity.claudeTab.sendHelloAll(skipJson) } catch (e: Exception) { "{}" }
+    }
+
+    /**
+     * Архив репозитория (GitHub, ветка main) прикрепляется в текущий диалог текущей вкладки Claude; сообщение не отправляется.
+     * true — принято (ход и итог показывают подсказки приложения); false — нельзя сейчас (страница не загружена, идёт отправка задачи или прикрепление).
+     */
+    @JavascriptInterface
+    fun claudeAttachRepo(): Boolean {
+        if (!activity.pageTrusted) return false
+        var ok = false
+        val latch = java.util.concurrent.CountDownLatch(1)
+        activity.runOnUiThread { try { ok = activity.claudeTab.attachRepo() } catch (e: Exception) { } finally { latch.countDown() } }
+        latch.await(5, java.util.concurrent.TimeUnit.SECONDS)
+        return ok
     }
 
     /** Окна токенов от «Привета» по агентам: JSON {"tabs":{id:{at, end, pending, busy, err}}}. */

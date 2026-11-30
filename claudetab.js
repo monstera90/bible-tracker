@@ -1,5 +1,6 @@
 /* ===========================================================================
    claudetab.js
+   Версия: 2.10 (30.11) — нижний ряд вкладки Claude: кнопка «ящик со стрелкой вверх» (`claudeAttachRepo`, мост 30.16) — скачать репозиторий с GitHub и прикрепить архив в ТЕКУЩИЙ диалог; сообщение не отправляется. Откат: claudetab.js 2.9.
    Версия: 2.9 (30.11) — экран «Агенты»: кнопка в клетке стоит вплотную к подписи «Агент N:» (а не у правого края); подписи одной ширины, кнопки в колонке ровно. Откат: claudetab.js 2.8.
    Версия: 2.8 (30.11) — экран «Агенты»: вместо списка — сетка в 2 колонки под кнопкой «Отправить всем «Привет»»: «Агент N:» и справа кнопка. Нет «Привета» и окна токенов — кнопка «Привет» (не закрашена, отправляет «Привет» только этому агенту); есть окно — та же кнопка закрашена и показывает время сброса токенов (не нажимается). Пояснение с экрана убрано в «i» (кнопка «i» рядом с домиком в нижнем ряду экрана «Агенты»). Откат: claudetab.js 2.7.
    Версия: 2.7 (29.11) — `ClaudeTabMod.tokenWaitEnd(tabId)`: когда у агента закончится ожидание токенов (окно 5 ч 1 мин от последней задачи или от «Привета»), или 0, если токены уже сброшены; по нему my.js делает кнопку отправки задачи этому агенту недоступной. Стиль `.claude-sub-tab.waiting` в плашке выбора агента. Откат: claudetab.js 2.6.
@@ -133,6 +134,24 @@
         if(b && typeof b.claudeHome === "function"){ try{ b.claudeHome(); }catch(e){} }
       });
     }catch(e){}
+    mountAttachBtn();
+  }
+  // «ящик со стрелкой вверх» слева от «полного экрана»: скачать репозиторий с GitHub и прикрепить архив в ТЕКУЩИЙ диалог (сообщение не отправляется).
+  // Ход и итог показывает оболочка всплывающими подсказками; без метода моста (старая оболочка) кнопки нет.
+  function mountAttachBtn(){
+    try{
+      var b = bridge(), row = document.getElementById("siteFabRow");
+      if(!row || !b || typeof b.claudeAttachRepo !== "function" || document.getElementById("claudeAttachRepoBtn")) return;
+      var btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "mdeditor-fab-btn";
+      btn.id = "claudeAttachRepoBtn";
+      btn.title = "Прикрепить репозиторий с GitHub к этому диалогу";
+      btn.setAttribute("aria-label", btn.title);
+      btn.innerHTML = ICON_ATTACH_REPO;
+      btn.addEventListener("click", function(){ try{ b.claudeAttachRepo(); }catch(e){} });
+      row.insertBefore(btn, row.firstChild);
+    }catch(e){}
   }
 
   // значки кнопок ряда — те же штрихи, что у остальных кнопок (16px, currentColor)
@@ -179,6 +198,7 @@
 
   // ---------- ряд вкладок Claude (слева от бокового ряда) ----------
   var ICON_CLAUDE = svg('<path d="M4 5.5h16a1 1 0 0 1 1 1V16a1 1 0 0 1-1 1h-8l-4.5 3.5V17H4a1 1 0 0 1-1-1V6.5a1 1 0 0 1 1-1z"/><path d="M12 8v5M9.5 9.5l5 2M14.5 9.5l-5 2"/>');
+  var ICON_ATTACH_REPO = svg('<path d="M4 15v4a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-4"/><path d="M12 15V4"/><path d="M7.5 8.5L12 4l4.5 4.5"/>');
   var ICON_AGENTS = svg('<circle cx="9" cy="8" r="3.2"/><path d="M3 20c0-3.3 2.7-6 6-6s6 2.7 6 6"/><path d="M16.5 5.2a3 3 0 0 1 0 5.6"/><path d="M18 14.3c2 .8 3.5 2.8 3.5 5.7"/>');
   var ICON_PLUS = svg('<path d="M12 5v14M5 12h14"/>');
   var ICON_CROSS = svg('<path d="M6 6l12 12M18 6L6 18"/>');

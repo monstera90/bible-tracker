@@ -1,4 +1,5 @@
 package com.app.lifetracker
+// Версия: 2.6 (30.11) — [attachRepo]: «ящик со стрелкой» нижнего ряда — архив репозитория в ТЕКУЩИЙ диалог текущей вкладки (ClaudeTab.attachRepo). Откат: ClaudeTabs.kt 2.5.
 // Версия: 2.5 (29.11) — «Привет» всем агентам: [sendHelloAll] (уходит в новый чат каждого свободного агента как «Обычная задача», запуска и занятости нет) и [helloState] для второго экрана вкладки Claude; окна токенов от «Привета» ([AgentHello]) переживают перезапуск приложения. Откат: ClaudeTabs.kt 2.4.
 // Версия: 2.4 (29.11) — AgentRuns.restore: не закоммиченные запуски fix.zip поднимаются после перезапуска приложения и держат очередь fix.zip. Откат: ClaudeTabs.kt 2.3.
 // Версия: 2.3 (29.11) — работа в фоне: в init подключается AgentKeepAlive (служба переднего плана, процессор и будильник на время работы агентов), при первой отправке задачи один раз показывается системное окно «Не ограничивать работу в фоне». Откат: ClaudeTabs.kt 2.2.
@@ -196,6 +197,9 @@ class ClaudeTabs(private val activity: MainActivity, private val host: FrameLayo
         }
         return JSONObject().put("sent", sent).put("busy", busy).put("active", active).put("skipped", skipped).toString()
     }
+
+    /** Скачать архив репозитория и прикрепить его в открытом чате текущей вкладки (сообщение не отправляется). Поток интерфейса. */
+    fun attachRepo(): Boolean = cur().attachRepo()
 
     /** Состояние «Привета» по агентам для второго экрана вкладки: см. [AgentHello.stateJson]. */
     fun helloState(): String {
