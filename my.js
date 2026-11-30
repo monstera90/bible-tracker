@@ -1,6 +1,7 @@
 /* ===========================================================================
    my.js
    Основная логика приложения «График чтения Библии»
+   Версия: 157.7 (30.11) — перестановка язычков: теперь можно перетаскивать язычки между наборами одной стороны (боковые ряды «Настройки и статистика» и «Задачи и активности» — наборы внутри ряда делят одну зону) и оставлять между язычками пустые места (сколько угодно, пока хватает экрана; tabreorder.js 2.0). Порядок хранится по зонам (`__tabOrder:bottom|statset|tasksact|tools|internet`, «_» — пустое место); прежние порядки по группам (stats/settings/activities/tasks) читаются, пока у зоны нет своей раскладки. Прежний единственный промежуток между наборами (`TASKS_GAP_BTN_ID`) показывается, только пока у зоны нет своей раскладки (`updateTasksGapVisibility`). Откат: my.js 157.6.
    Версия: 157.6 (30.11) — убран «засвет» верхнего язычка боковой полосы: `updateSettingsCornerPatchHeight` ставит на оверлей `--ov-grad-h` — высоту градиента статус-бар→полоса, ограниченную местом над верхним видимым язычком колонки (нет язычка — прежние 44px, переход остаётся). Откат: my.js 157.5.
    Версия: 157.5 (30.11)
    Версия: 157.4 (29.11) — плашка выбора агента для задачи (`openClaudeTaskPicker`: сундучок, молния «сразу», долгое нажатие): кнопка агента, у которого ещё не сбросилось ожидание токенов (`ClaudeTabMod.tokenWaitEnd`, claudetab.js 2.7), неактивна — приглушена, нажатие ничего не отправляет и говорит, когда токены обновятся. Откат: my.js 157.3.
@@ -10499,6 +10500,18 @@
     settingsModalOverlay.classList.remove("open");
     settingsModalOverlay.style.opacity = "";
   }
+  // Прежний единственный промежуток между наборами (settingsTabTasksGapBtn): показывается в рядах «Настройки и статистика» и «Задачи и активности»,
+  // пока у ряда нет своей раскладки язычков (tabreorder.js: у зоны есть сохранённый порядок — между наборами теперь обычные пустые места пользователя)
+  function updateTasksGapVisibility(){
+    var gapBtn = document.getElementById(TASKS_GAP_BTN_ID);
+    if(!gapBtn) return;
+    function custom(zone){
+      try{ return !!(window.TabReorder && window.TabReorder.hasLayout && window.TabReorder.hasLayout(zone)); }catch(e){ return false; }
+    }
+    var on = (bottomAltMode && !custom("statset")) || (getShowAllTasksEnabled() && tasksStackMode && !custom("tasksact"));
+    var want = on ? "flex" : "none";
+    if(gapBtn.style.display !== want) gapBtn.style.display = want;
+  }
   function refreshSettingsTabsVisibility(){
     var showTasks = getShowAllTasksEnabled();
     // «Задачи и активности»: язычок виден всегда (набор активностей от галочки «Показать все мои задачи» не зависит); вкладки задач и промежуток — только при showTasks
@@ -10558,9 +10571,8 @@
       var ab = document.getElementById(ACTIVITIES_STACK_BTN_IDS[key]);
       if(ab) ab.style.display = tasksStackMode ? "flex" : "none";
     });
-    var gapBtn = document.getElementById(TASKS_GAP_BTN_ID);
     // тот же промежуток разделяет и набор статистики с набором настроек в ряду «Настройки и статистика»
-    if(gapBtn) gapBtn.style.display = (bottomAltMode || (showTasks && tasksStackMode)) ? "flex" : "none";
+    updateTasksGapVisibility();
     // вкладки ряда «Интернет»
     Object.keys(CLAUDE_STACK_BTN_IDS).forEach(function(key){
       var cb = document.getElementById(CLAUDE_STACK_BTN_IDS[key]);
@@ -10569,6 +10581,7 @@
     var claudeBtn = document.getElementById(CLAUDE_STACK_BTN_ID);
     // «+» и вкладки-сайты ряда «Интернет» (usertabs.js)
     if(window.UserTabsMod) window.UserTabsMod.applyVisibility(claudeStackMode);
+    try{ if(window.TabReorder && window.TabReorder.layout) window.TabReorder.layout(); }catch(e){} // пустые места между язычками: показ зависит от того, какие язычки видны
     updateBottomGearButtons();
     updateNotesWide();
     // меняет количество видимых язычков в #settingsTabs — пересчитываем заплатку (см.
@@ -20663,9 +20676,22 @@
   var TAB_ORDER_STATE_PREFIX = "__tabOrder:";
   var TAB_ORDER_VALUE_PREFIX = "v1:";
   var TAB_ORDER_LEGACY_KEY = "bibleTabOrder_v1";
+  // ключи хранения: имена зон (с 157.7 порядок хранится по зонам, «_» в списке — пустое место) и прежние группы зон (stats/settings, activities/tasks)
+  function tabOrderKeys(){
+    var gs = tabReorderGroups(), keys = [];
+    Object.keys(gs).forEach(function(name){
+      keys.push(name);
+      (gs[name].legacy || []).forEach(function(l){ if(keys.indexOf(l.key) === -1) keys.push(l.key); });
+    });
+    return keys;
+  }
+  function tabOrderHas(name){
+    var rec = state[TAB_ORDER_STATE_PREFIX + name];
+    return !!(rec && typeof rec.c === "string" && rec.c.indexOf(TAB_ORDER_VALUE_PREFIX) === 0 && rec.c.length > TAB_ORDER_VALUE_PREFIX.length);
+  }
   function tabOrderLoad(){
     var res = {}, legacy = null, migrated = false;
-    Object.keys(tabReorderGroups()).forEach(function(name){
+    tabOrderKeys().forEach(function(name){
       var key = TAB_ORDER_STATE_PREFIX + name, rec = state[key];
       if(rec && typeof rec.c === "string" && rec.c.indexOf(TAB_ORDER_VALUE_PREFIX) === 0){
         res[name] = rec.c.slice(TAB_ORDER_VALUE_PREFIX.length).split(",").filter(function(id){ return !!id; });
@@ -20698,21 +20724,25 @@
   // после слияния с облаком (rerenderAllFromState): язычки встают в порядок, пришедший с другого устройства
   function refreshTabOrderFromState(){
     try{ if(window.TabReorder) window.TabReorder.apply(); }catch(e){}
+    updateTasksGapVisibility(); // у зоны могла появиться (или пропасть) своя раскладка с другого устройства
   }
-  // Перестановка язычков (tabreorder.js): менять местами можно только язычки ОДНОЙ группы, группы не смешиваются.
-  // Нижний ряд — одна группа; в боковом стеке: «Статистика» и «Настройки» (два набора ряда «Настройки и статистика»), «Инструменты»,
-  // «Активности» и «Задачи» (два набора ряда «Задачи и активности»), «Интернет» (Claude и вкладки-сайты). «+» ряда «Интернет» и
-  // невидимые промежутки в группы не входят — они стоят на месте. Порядок — порядок кнопок в DOM (`state["__tabOrder:<группа>"]`).
+  // Перестановка язычков (tabreorder.js): язычки переставляются внутри ЗОНЫ — одной стороны, зоны не смешиваются. Зоны: нижний ряд (bottom); боковой ряд
+  // «Настройки и статистика» — наборы «Статистика» и «Настройки» вместе (statset); боковой ряд «Задачи и активности» — наборы «Активности» и «Задачи» вместе
+  // (tasksact); «Инструменты» (tools); «Интернет» — Claude и вкладки-сайты (internet). Между язычками можно оставлять пустые места. «+» ряда «Интернет»
+  // в зоны не входит — он стоит на месте. Порядок — порядок кнопок в DOM (`state["__tabOrder:<зона>"]`, пустое место — «_»). До 157.7 порядок хранился по
+  // группам (stats, settings, activities, tasks) — `legacy`: их читаем, пока у зоны нет своей раскладки. `gap` — прежний единственный промежуток между наборами.
   function tabReorderGroups(){
     function vals(o){ return Object.keys(o).map(function(k){ return o[k]; }); }
     var ut = window.UserTabsMod;
+    var stats = vals(INFO_STACK_BTN_IDS);
+    var settings = vals(BOTTOM_ALT_TAB_IDS).concat([WHEEL_SYSTEM_TAB_BTN_ID, DLFOLDERS_TAB_BTN_ID, EVENTS_TAB_BTN_ID]);
+    var activities = vals(ACTIVITIES_STACK_BTN_IDS);
+    var tasks = vals(TASK_TAB_IDS).concat([EXTRA_TAB_IDS.extra2]);
     return {
       bottom: { host: "settingsTabsGear", ids: [INFO_STACK_BTN_ID, CLAUDE_STACK_BTN_ID, TOOLS_STACK_BTN_ID, SET2_TAB_IDS[NOTES_TAB_KEY], SET2_TAB_IDS[BOOKS_TAB_KEY], SET2_TAB_IDS[ITEM_CARDS_TAB_KEY], TASKS_STACK_BTN_ID, CALENDAR_TAB_BTN_ID] },
-      stats: { host: "settingsTabs", ids: vals(INFO_STACK_BTN_IDS) },
-      settings: { host: "settingsTabs", ids: vals(BOTTOM_ALT_TAB_IDS).concat([WHEEL_SYSTEM_TAB_BTN_ID, DLFOLDERS_TAB_BTN_ID, EVENTS_TAB_BTN_ID]) },
+      statset: { host: "settingsTabs", ids: stats.concat(settings), gap: TASKS_GAP_BTN_ID, legacy: [{ key: "stats", ids: stats }, { key: "settings", ids: settings }] },
+      tasksact: { host: "settingsTabs", ids: activities.concat(tasks), gap: TASKS_GAP_BTN_ID, legacy: [{ key: "activities", ids: activities }, { key: "tasks", ids: tasks }] },
       tools: { host: "settingsTabs", ids: vals(TOOLS_STACK_BTN_IDS) },
-      activities: { host: "settingsTabs", ids: vals(ACTIVITIES_STACK_BTN_IDS) },
-      tasks: { host: "settingsTabs", ids: vals(TASK_TAB_IDS).concat([EXTRA_TAB_IDS.extra2]) },
       internet: { host: "settingsTabs", ids: vals(CLAUDE_STACK_BTN_IDS).concat(ut ? ut.keys().map(function(k){ return ut.buttonId(k); }) : []) }
     };
   }
@@ -20732,7 +20762,8 @@
       getGroups: tabReorderGroups,
       loadOrder: tabOrderLoad,
       saveOrder: tabOrderSave,
-      onChange: function(){ updateSettingsCornerPatchHeight(); } // самый верхний язычок мог смениться — пересчёт заплаток углов
+      hasOrder: tabOrderHas,
+      onChange: function(){ updateTasksGapVisibility(); updateSettingsCornerPatchHeight(); } // самый верхний язычок мог смениться — пересчёт заплаток углов; прежний промежуток между наборами — по наличию раскладки зоны
     });
   }catch(e){}
 
