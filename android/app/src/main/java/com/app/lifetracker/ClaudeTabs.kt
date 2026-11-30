@@ -1,4 +1,5 @@
 package com.app.lifetracker
+// Версия: 2.7 (30.11) — агент, у которого кончились токены ([AgentRuns.tokensOutUntil]): «Привет» ему не шлётся (в `skipped`), в [helloState] приходит `tok`. Откат: ClaudeTabs.kt 2.6.
 // Версия: 2.6 (30.11) — [attachRepo]: «ящик со стрелкой» нижнего ряда — архив репозитория в ТЕКУЩИЙ диалог текущей вкладки (ClaudeTab.attachRepo). Откат: ClaudeTabs.kt 2.5.
 // Версия: 2.5 (29.11) — «Привет» всем агентам: [sendHelloAll] (уходит в новый чат каждого свободного агента как «Обычная задача», запуска и занятости нет) и [helloState] для второго экрана вкладки Claude; окна токенов от «Привета» ([AgentHello]) переживают перезапуск приложения. Откат: ClaudeTabs.kt 2.4.
 // Версия: 2.4 (29.11) — AgentRuns.restore: не закоммиченные запуски fix.zip поднимаются после перезапуска приложения и держат очередь fix.zip. Откат: ClaudeTabs.kt 2.3.
@@ -181,6 +182,7 @@ class ClaudeTabs(private val activity: MainActivity, private val host: FrameLayo
         for (id in agentIds()) {
             when {
                 id in skip -> skipped.put(id)
+                AgentRuns.tokensOutUntil(id, now) > 0L -> skipped.put(id)
                 AgentHello.windowEnd(id, now) > 0L -> active.put(id)
                 AgentRuns.tabBusy(id, now) -> busy.put(id)
                 else -> {
@@ -204,7 +206,7 @@ class ClaudeTabs(private val activity: MainActivity, private val host: FrameLayo
     /** Состояние «Привета» по агентам для второго экрана вкладки: см. [AgentHello.stateJson]. */
     fun helloState(): String {
         val now = System.currentTimeMillis()
-        return AgentHello.stateJson(agentIds(), { AgentRuns.tabBusy(it, now) }, now)
+        return AgentHello.stateJson(agentIds(), { AgentRuns.tabBusy(it, now) }, now, { AgentRuns.tokensOutUntil(it, now) })
     }
 
     /** Закрыть вкладку насовсем вместе с её входом. «main» удалить нельзя. */

@@ -1,4 +1,5 @@
 package com.app.lifetracker
+// Версия: 3.1 (30.11) — [tokensOutUntil]: токены кончились у АГЕНТА (вкладки) по странице чата — независимо от запусков и задач; до времени снятия лимита (со страницы, иначе окно «Привета», иначе 5 ч 1 мин) агенту нельзя отправить задачу ([ClaudeTabs.helloState] → поле `tok`, страница claudetab.js 2.12). Снимается, когда Claude снова пишет ответ или показано «Далее» / вопрос. Откат: AgentRuns.kt 3.0.
 // Версия: 3.0 (29.11) — токены кончились, а время снятия лимита со страницы не прочитано: если у агента идёт окно токенов от «Привета» ([AgentHello.windowEnd]), ждём его конца (5 ч 1 мин от «Привета»), а не от остановки запуска. Прочитанное со страницы время по-прежнему важнее. Откат: AgentRuns.kt 2.9.
 // Версия: 2.9 (29.11) — «Claude задал вопрос»: состояние [ST_ASK] (кружок с «?» справа от камеры; нажатие открывает вкладку агента, где ждёт вопрос). Запуск, на котором Claude остановился с вопросом (страница сообщила kind "ask"), ждёт человека: держит агента и очередь, как «Далее»; ответ человека (Claude снова пишет) или пришедший fix.zip возвращают его в работу. Откат: AgentRuns.kt 2.8.
 // Версия: 2.8 (29.11)
@@ -229,6 +230,7 @@ object AgentRuns {
      * пока человек не ответит (Claude снова пишет → «идёт») или не придёт fix.zip.
      */
     fun pageState(tabId: String, kind: String, gen: Boolean, now: Long = System.currentTimeMillis(), resetAt: Long = 0L) {
+        trackTokens(tabId, kind, gen, now, resetAt)
         if (gen) {
             list.firstOrNull { it.tabId == tabId && (it.state == ST_NO_TOKENS || it.state == ST_NEXT || it.state == ST_ASK) }?.let { resume(it, now) }
             // обычная задача: Claude пишет ответ — запоминаем это, «простой» сбрасывается
@@ -262,6 +264,29 @@ object AgentRuns {
         r.finishedAt = now
         r.changedAt = now
         mark(r, if (kind == "tokens") M_TOKENS else M_NEXT, now)
+    }
+
+    // токены кончились у вкладки (агента) — по странице её чата, без привязки к запускам: tabId -> до какого времени (мс)
+    private val tokensOut = HashMap<String, Long>()
+
+    /** До какого времени у агента [tabId] нет токенов (мс), или 0, если они есть / лимит не замечен. */
+    fun tokensOutUntil(tabId: String, now: Long = System.currentTimeMillis()): Long = synchronized(tokensOut) {
+        val u = tokensOut[tabId] ?: 0L
+        if (u > now) u else { tokensOut.remove(tabId); 0L }
+    }
+
+    /**
+     * Лимит на странице — запоминаем; Claude снова пишет ответ (gen), показано «Далее» или вопрос — токены есть, забываем.
+     * Пустое состояние ничего не снимает (страница могла уйти из чата, а лимит остался) — отметка кончается сама ко времени снятия.
+     */
+    private fun trackTokens(tabId: String, kind: String, gen: Boolean, now: Long, resetAt: Long) {
+        synchronized(tokensOut) {
+            if (gen || kind == "tools" || kind == "ask") { tokensOut.remove(tabId); return }
+            if (kind != "tokens") return
+            val readable = resetAt > now && resetAt - now <= RENEW_MAX_AHEAD_MS
+            if (readable) tokensOut[tabId] = resetAt + RENEW_AFTER_MS
+            else if ((tokensOut[tabId] ?: 0L) <= now) tokensOut[tabId] = resumeTime(tabId, resetAt, now)
+        }
     }
 
     /**
@@ -554,6 +579,7 @@ object AgentRuns {
         store = null
         restoredOnce = false
         list.clear()
+        synchronized(tokensOut) { tokensOut.clear() }
     }
 
     // ---------- тексты плашки ----------

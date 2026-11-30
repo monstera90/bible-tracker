@@ -1,4 +1,5 @@
 package com.app.lifetracker
+// Версия: 1.1 (30.11) — [stateJson]: поле `tok` — до какого времени у агента нет токенов (AgentRuns.tokensOutUntil; 0 — есть). Откат: AgentHello.kt 1.0.
 // Версия: 1.0 (29.11) — «Привет» всем агентам (второй экран вкладки Claude, кнопка «Отправить всем «Привет»»): сообщение уходит в новый чат агента как «Обычная задача», но агента НЕ занимает (запуска в острове нет, [AgentRuns.tabBusy] остаётся ложным). Зато у агента сразу заводится окно токенов 5 ч 1 мин ([WINDOW_MS]): мы знаем, что через это время токены обновятся. Если агенту потом дадут задачу и токены кончатся, [AgentRuns] ждёт снятия лимита от «Привета», а не от задачи; страница ([claudetab.js] 2.6) тоже считает окно агента от «Привета». Откат: удалить файл и вызовы AgentHello из AgentRuns.kt / ClaudeTabs.kt / ClaudeTask.kt / NativeBridge.kt.
 
 /**
@@ -107,9 +108,9 @@ object AgentHello {
 
     /**
      * Состояние для страницы: `{"tabs":{"main":{"at":…,"end":…,"pending":false,"busy":false,"err":""}}}`.
-     * [at] / [end] — когда «Привет» ушёл и когда окно кончится (0 — окна нет), [busy] — агент работает над задачей.
+     * [at] / [end] — когда «Привет» ушёл и когда окно кончится (0 — окна нет), [busy] — агент работает над задачей, [tok] — до какого времени у него нет токенов (0 — есть).
      */
-    fun stateJson(ids: List<String>, busy: (String) -> Boolean, now: Long = System.currentTimeMillis()): String {
+    fun stateJson(ids: List<String>, busy: (String) -> Boolean, now: Long = System.currentTimeMillis(), tokens: (String) -> Long = { 0L }): String {
         val sb = StringBuilder("{\"tabs\":{")
         var first = true
         for (id in ids) {
@@ -122,6 +123,7 @@ object AgentHello {
                 .append(",\"end\":").append(end)
                 .append(",\"pending\":").append(isPending(id, now))
                 .append(",\"busy\":").append(busy(id))
+                .append(",\"tok\":").append(tokens(id))
                 .append(",\"err\":\"").append(escape(err)).append("\"}")
         }
         return sb.append("}}").toString()

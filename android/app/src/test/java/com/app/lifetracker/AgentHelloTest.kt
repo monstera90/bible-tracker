@@ -1,4 +1,5 @@
 package com.app.lifetracker
+// Версия: 1.1 (30.11) — тесты токенов у агента без запуска ([AgentRuns.tokensOutUntil]): лимит на странице запоминается, Claude снова пишет — снимается, у агента без лимита 0. Откат: убрать два теста внизу файла.
 // Версия: 1.0 (29.11) — тесты «Привета» всем агентам (AgentHello): окно токенов 5 ч 1 мин от момента, когда «Привет» ушёл; агента «Привет» не занимает; повторный «Привет» окно не сдвигает; сбой отправки окна не заводит; окно переживает перезапуск; токены, кончившиеся у агента, которому дали задачу внутри окна, ждут конца окна от «Привета», а не от задачи. Откат: удалить файл.
 
 import org.junit.Assert.assertEquals
@@ -165,5 +166,23 @@ class AgentHelloTest {
         AgentRuns.taskResult("r1", true, "", H + HOUR + 1000L)
         AgentRuns.pageState("main", "tokens", false, H + 2 * HOUR)
         assertEquals(H + 2 * HOUR + AgentHello.WINDOW_MS, AgentRuns.visible(H + 2 * HOUR).first().resumeAt)
+    }
+
+    // ---------- токены кончились у агента без запуска ----------
+
+    @Test fun tokensOutTrackedWithoutRun() {
+        assertEquals(0L, AgentRuns.tokensOutUntil("main", H))
+        AgentRuns.pageState("main", "tokens", false, H, resetAt = H + HOUR)
+        assertEquals(H + HOUR + AgentRuns.RENEW_AFTER_MS, AgentRuns.tokensOutUntil("main", H + MIN))
+        assertEquals(0L, AgentRuns.tokensOutUntil("abc", H + MIN)) // другой агент не затронут
+        assertEquals(0L, AgentRuns.tokensOutUntil("main", H + 2 * HOUR)) // время снятия прошло
+    }
+
+    @Test fun tokensOutClearedWhenClaudeWritesAgain() {
+        AgentRuns.pageState("main", "tokens", false, H, resetAt = H + HOUR)
+        AgentRuns.pageState("main", "", false, H + MIN) // страница без лимита в кадре — отметка не снимается
+        assertTrue(AgentRuns.tokensOutUntil("main", H + 2 * MIN) > 0L)
+        AgentRuns.pageState("main", "", true, H + 3 * MIN) // Claude пишет ответ — токены есть
+        assertEquals(0L, AgentRuns.tokensOutUntil("main", H + 4 * MIN))
     }
 }

@@ -1,5 +1,6 @@
 /* ===========================================================================
    claudetab.js
+   Версия: 2.12 (30.11) — токены кончились у агента (оболочка видит лимит на странице его чата, поле `tok` в `claudeHelloState`): `tokenWaitEnd` блокирует отправку задачи до их обновления, `pickFreeTab` / `nextFreeAt` такого агента не считают свободным, на экране «Агенты» на его кнопке время обновления токенов (закрашена). Откат: claudetab.js 2.11.
    Версия: 2.11 (30.11) — `tokenWaitEnd`: «Привет» больше не делает кнопку отправки задачи агенту недоступной; недоступен он только после задачи (цикл fix.zip), пока не обновятся токены. Откат: claudetab.js 2.10.
    Версия: 2.10 (30.11) — нижний ряд вкладки Claude: кнопка «ящик со стрелкой вверх» (`claudeAttachRepo`, мост 30.16) — скачать репозиторий с GitHub и прикрепить архив в ТЕКУЩИЙ диалог; сообщение не отправляется. Откат: claudetab.js 2.9.
    Версия: 2.9 (30.11) — экран «Агенты»: кнопка в клетке стоит вплотную к подписи «Агент N:» (а не у правого края); подписи одной ширины, кнопки в колонке ровно. Откат: claudetab.js 2.8.
@@ -502,6 +503,8 @@
   // что показывает кнопка агента: {t: текст, sent: закрашена ли}. Закрашена — токены уже идут к сбросу, показано время сброса.
   function agentBtn(id, rec, lm, now){
     if(rec && rec.pending) return { t: "…", sent: false, wait: true };
+    var tok = (rec && typeof rec.tok === "number" && rec.tok > now) ? rec.tok : 0;
+    if(tok) return { t: hhmm(tok), sent: true }; // токены кончились: на кнопке время, когда обновятся
     if(rec && rec.end > now) return { t: hhmm(rec.end), sent: true };
     var last = lastOf(lm, id);
     if(last && now - last < FREE_MS) return { t: hhmm(last + FREE_MS), sent: true }; // окно идёт от задачи
@@ -538,7 +541,7 @@
     if(res.sent && res.sent.length) out.push("Отправляю: " + names(res.sent) + ".");
     var rest = [];
     if(res.busy && res.busy.length) rest.push(names(res.busy) + " — работает над задачей");
-    if(!only && res.skipped && res.skipped.length) rest.push(names(res.skipped) + " — окно токенов уже идёт от задачи");
+    if(!only && res.skipped && res.skipped.length) rest.push(names(res.skipped) + " — токены ещё не обновились или окно уже идёт от задачи");
     if(res.active && res.active.length) rest.push(names(res.active) + " — «Привет» уже отправлен");
     if(rest.length) out.push("Пропущены: " + rest.join("; ") + ".");
     agentsMsg = out.length ? out.join(" ") : "Не удалось отправить «Привет».";
@@ -711,7 +714,7 @@
     tabIds().forEach(function(id){
       if(skip && skip.indexOf(id) >= 0) return;
       var t = lastOf(m, id);
-      if(now - t > FREE_MS && t < bestT){ best = id; bestT = t; }
+      if(now - t > FREE_MS && t < bestT && !tokOf(id, now)){ best = id; bestT = t; }
     });
     return best;
   }
@@ -719,7 +722,7 @@
   function nextFreeAt(){
     var m = lastLoad(), now = Date.now(), min = Infinity, ids = tabIds();
     for(var i = 0; i < ids.length; i++){
-      var at = lastOf(m, ids[i]) + FREE_MS;
+      var at = Math.max(lastOf(m, ids[i]) + FREE_MS, tokOf(ids[i], now));
       if(at < now) return 0;
       if(at < min) min = at;
     }
@@ -732,7 +735,14 @@
     var id = String(tabId || MAIN), now = Date.now(), end = 0;
     var last = lastOf(lastLoad(), id);
     if(last && last + FREE_MS > now) end = last + FREE_MS;
+    var tok = tokOf(id, now);
+    if(tok > end) end = tok;
     return end;
+  }
+  // до какого времени у агента кончились токены (оболочка видит лимит на странице чата агента), или 0
+  function tokOf(id, now){
+    var rec = helloState()[id];
+    return (rec && typeof rec.tok === "number" && rec.tok > now) ? rec.tok : 0;
   }
   function taskPoll(){
     var b = window.LifeTrackerNative;
