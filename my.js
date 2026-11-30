@@ -1,6 +1,7 @@
 /* ===========================================================================
    my.js
    Основная логика приложения «График чтения Библии»
+   Версия: 157.6 (30.11) — убран «засвет» верхнего язычка боковой полосы: `updateSettingsCornerPatchHeight` ставит на оверлей `--ov-grad-h` — высоту градиента статус-бар→полоса, ограниченную местом над верхним видимым язычком колонки (нет язычка — прежние 44px, переход остаётся). Откат: my.js 157.5.
    Версия: 157.5 (30.11)
    Версия: 157.4 (29.11) — плашка выбора агента для задачи (`openClaudeTaskPicker`: сундучок, молния «сразу», долгое нажатие): кнопка агента, у которого ещё не сбросилось ожидание токенов (`ClaudeTabMod.tokenWaitEnd`, claudetab.js 2.7), неактивна — приглушена, нажатие ничего не отправляет и говорит, когда токены обновятся. Откат: my.js 157.3.
    Версия: 157.3 (29.11) — убрана функция «Скорость прокрутки» (бегунок во вкладке «Дополнительные возможности», `SCROLL_SPEED_*`, `initScrollSpeed`): прокрутка пальцем снова целиком у браузера. Откат: my.js 157.2.
@@ -10206,10 +10207,18 @@
   var SETTINGS_TAB_CORNER_RADIUS = 14; // px, см. .settings-tab в modals.css
   var SETTINGS_TAB_FLUSH_TOLERANCE = 4;     // окно: угол области чтения/градиент
   var SETTINGS_TAB_GLUED_TOLERANCE = 0.5;   // сам язычок: скругление убирается, только если он реально прилип
+  var SETTINGS_OV_GRAD_H = 44;              // px, высота градиента статус-бар→полоса (.settings-modal-overlay::after, modals.css)
+  var SETTINGS_OV_GRAD_W = 49;              // px, ширина его колонки (35px полосы + 14px выреза угла)
   function updateSettingsCornerPatchHeight(){
     if(!settingsCornerPatch) return;
     var top = null;
     var topTab = null, topTabY = null;
+    // градиент статус-бар→полоса не должен ложиться на язычок: его высота — только свободное место над верхним язычком колонки
+    var gradH = SETTINGS_OV_GRAD_H;
+    var gradVw = document.documentElement.clientWidth || window.innerWidth || 0;
+    var gradLefty = document.documentElement.classList.contains("lefty");
+    var gradX0 = gradLefty ? 0 : gradVw - SETTINGS_OV_GRAD_W;
+    var gradX1 = gradLefty ? SETTINGS_OV_GRAD_W : gradVw;
     [document.getElementById("settingsTabs"), document.getElementById("settingsTabsSet2")].forEach(function(el){
       if(!el) return;
       var r = el.getBoundingClientRect();
@@ -10220,10 +10229,12 @@
         var tr = tab.getBoundingClientRect();
         if(tr.width <= 0 || tr.height <= 0) return;
         if(topTabY === null || tr.top < topTabY){ topTabY = tr.top; topTab = tab; }
+        if(tr.right > gradX0 && tr.left < gradX1) gradH = Math.min(gradH, Math.max(0, tr.top));
       });
     });
     var h = (top === null) ? 0 : Math.max(0, top) + SETTINGS_TAB_CORNER_RADIUS;
     settingsCornerPatch.style.height = h + "px";
+    if(settingsModalOverlay) settingsModalOverlay.style.setProperty("--ov-grad-h", gradH + "px");
     // вплотную к верху экрана? (вкладка может и вылезать выше — тогда тоже вплотную)
     var flush = (topTab !== null && topTabY <= SETTINGS_TAB_FLUSH_TOLERANCE);
     var glued = (topTab !== null && topTabY <= SETTINGS_TAB_GLUED_TOLERANCE);
