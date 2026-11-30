@@ -1,5 +1,6 @@
 /* ===========================================================================
    claudetab.js
+   Версия: 2.17 (30.11) — вертикальная полоса за вкладками агентов (между страницей Claude и краем окна) закрашена цветом самой страницы Claude (оболочка читает фон страницы, поле `bg` в `claudeGetState`; пока цвета нет — белый, как фон WebView), а у самих вкладок появилась тонкая окантовка (светлая в тёмной странице, тёмная в светлой), чтобы белое не сливалось с белым, а чёрное — с чёрным. Подложка — `#claudeSubBackdrop`. Откат: claudetab.js 2.16.
    Версия: 2.16 (30.11) — экран «Агенты»: (1) кнопки-таймеры стоят на одном расстоянии от «Агент 99:» — подписи с номерами 1–9 дополнены невидимой цифрой, колонки выровнены сеткой, расхождение начнётся только на «Агент 100»; (2) под кнопками агентов — график «Агенты не должны работать» (ПН–ВС, под каждым днём начало и конец перерыва, по умолчанию ПН–ПТ 15:00–21:00; нажатие на день включает/выключает перерыв). В перерыв задачи fix.zip не отдаются агентам, а ждут в очереди оболочки и уходят по одной с концом перерыва, в том числе при погашенном экране; обычные задачи, «Привет» и переписка в чатах от перерыва не зависят (мост `claudeRestGet` / `claudeRestSet`, `ClaudeTabMod.restState`). Откат: claudetab.js 2.15.
    Версия: 2.15 (30.11)
    Версия: 2.14 (30.11)
@@ -96,13 +97,14 @@
       "background:#fffef8;border:1px solid var(--groove-shadow,#b9b0a0);color:var(--wood,#5b4a8a);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}" +
       ".claude-tab-status:empty{display:none;}" +
       "#claudeTabView{width:100%;box-sizing:border-box;}" +
+      ".claude-sub-backdrop{position:absolute;z-index:2;pointer-events:none;background:var(--claude-page-bg,#fff);}" +
       ".claude-sub-tabs{position:absolute;inset-inline-end:0;bottom:0;z-index:3;display:flex;flex-direction:column-reverse;gap:1px;pointer-events:none;}" +
       ".claude-sub-tab,.claude-sub-gap{width:35px;height:var(--tab-len,60px);flex:0 0 var(--tab-len,60px);box-sizing:border-box;}" +
       ".claude-sub-gap{visibility:hidden;}" +
       ".claude-sub-tab{pointer-events:auto;position:relative;display:flex;align-items:center;justify-content:center;padding:0;margin:0;border:none;outline:none;" +
         "-webkit-appearance:none;appearance:none;-webkit-tap-highlight-color:transparent;cursor:pointer;" +
         "background:var(--tab-bg,var(--parchment));color:var(--wood);border-radius:0;border-start-start-radius:14px;border-end-start-radius:14px;" +
-        "box-shadow:calc(-2px * var(--hand-sign,1)) 2px 5px rgba(0,0,0,.3);}" +
+        "box-shadow:0 0 0 1px var(--claude-tab-edge,rgba(0,0,0,.28)),calc(-2px * var(--hand-sign,1)) 2px 5px rgba(0,0,0,.3);}" +
       ".claude-sub-tab svg{width:26px;height:26px;}" +
       ".claude-sub-tab.active{background:var(--wood);color:var(--parchment);}" +
       ".claude-sub-tab .claude-sub-num{position:absolute;bottom:3px;inset-inline-start:5px;font-size:10px;line-height:1;font-weight:700;}" +
@@ -114,7 +116,7 @@
         ".claude-sub-tabs .claude-sub-tab.waiting{opacity:1;filter:grayscale(1);" +
           "background:color-mix(in srgb,var(--tab-bg,var(--parchment)) 40%,var(--parchment));" +
           "color:color-mix(in srgb,var(--wood) 40%,var(--parchment));" +
-          "box-shadow:calc(-2px * var(--hand-sign,1)) 2px 5px rgba(0,0,0,.12);}" +
+          "box-shadow:0 0 0 1px var(--claude-tab-edge,rgba(0,0,0,.28)),calc(-2px * var(--hand-sign,1)) 2px 5px rgba(0,0,0,.12);}" +
         ".claude-sub-tabs .claude-sub-tab.waiting.active{background:color-mix(in srgb,var(--wood) 40%,var(--parchment));color:var(--parchment);}" +
       "}" +
       // плашка выбора вкладки Claude для задачи (сундучок): те же кнопки, что в ряду вкладок, но россыпью
@@ -236,6 +238,8 @@
   function unmountRow(){
     var r = subRow();
     if(r && r.parentNode) r.parentNode.removeChild(r);
+    var bd = document.getElementById("claudeSubBackdrop");
+    if(bd && bd.parentNode) bd.parentNode.removeChild(bd);
     armedId = null;
     if(armTimer){ clearTimeout(armTimer); armTimer = null; }
   }
@@ -249,6 +253,12 @@
       r.id = "claudeSubTabs";
       r.className = "claude-sub-tabs";
       frame.appendChild(r);
+    }
+    if(!document.getElementById("claudeSubBackdrop")){
+      var bd = document.createElement("div");
+      bd.id = "claudeSubBackdrop";
+      bd.className = "claude-sub-backdrop";
+      frame.appendChild(bd);
     }
     paintRow();
   }
@@ -389,12 +399,62 @@
     reloadBtn.addEventListener("click", function(){ try{ b.claudeReload(); }catch(e){} });
 
     if(multi) mountRow(); else unmountRow();
+    refreshPageBg();
     updateStatus();
     active = true;
     lastRect = "";
     startTimer();
     sizeAndPush();
     setTimeout(sizeAndPush, 120);
+  }
+
+  // цвет страницы Claude (читает оболочка) → подложка за колонкой вкладок и цвет окантовки вкладок
+  var pageBg = "";
+  function parseRgb(c){
+    var m = /^rgba?\(\s*(\d+)[\s,]+(\d+)[\s,]+(\d+)(?:[\s,\/]+([\d.]+%?))?\s*\)$/i.exec(String(c || "").trim());
+    if(!m) return null;
+    var a = m[4] === undefined ? 1 : (m[4].slice(-1) === "%" ? parseFloat(m[4]) / 100 : parseFloat(m[4]));
+    if(!(a > 0.5)) return null;
+    return [+m[1], +m[2], +m[3]];
+  }
+  function applyPageBg(){
+    var rgb = parseRgb(pageBg) || [255, 255, 255];
+    var lum = (0.299 * rgb[0] + 0.587 * rgb[1] + 0.114 * rgb[2]) / 255;
+    var root = document.documentElement;
+    root.style.setProperty("--claude-page-bg", "rgb(" + rgb.join(",") + ")");
+    root.style.setProperty("--claude-tab-edge", lum < 0.5 ? "rgba(255,255,255,.4)" : "rgba(0,0,0,.28)");
+  }
+  function refreshPageBg(){
+    var st = readState();
+    var bg = st && typeof st.bg === "string" ? st.bg : "";
+    if(bg !== pageBg){ pageBg = bg; applyPageBg(); }
+  }
+  // подложка: от края страницы Claude до края окна, по высоте страницы (r — прямоугольник страницы)
+  function placeBackdrop(r){
+    var bd = document.getElementById("claudeSubBackdrop");
+    var frame = document.querySelector(".settings-modal-frame");
+    if(!bd || !frame) return;
+    var fr = frame.getBoundingClientRect(), c = document.getElementById("settingsTabContent");
+    var cr = c ? c.getBoundingClientRect() : fr;
+    var sr = subRow(), onRight = true;
+    if(sr){ var kr = sr.getBoundingClientRect(); if(kr.width > 0) onRight = kr.left > (cr.left + cr.right) / 2; }
+    var left, width;
+    if(onRight){ left = r.right - fr.left; width = fr.width - left; }
+    else{ left = 0; width = r.left - fr.left; }
+    if(!(width > 0) || !(r.height > 0)){ bd.style.display = "none"; return; }
+    // нижний ряд кнопок (если он заходит под полосу) подложка не закрывает: кончается над ним
+    var bottom = r.bottom, row = document.getElementById("siteFabRow");
+    if(row){
+      var rr = row.getBoundingClientRect();
+      if(rr.height > 0 && rr.top > r.top && (onRight ? rr.right > r.right : rr.left < r.left)) bottom = Math.min(bottom, rr.top);
+    }
+    var height = bottom - r.top;
+    if(!(height > 0)){ bd.style.display = "none"; return; }
+    bd.style.display = "";
+    bd.style.left = Math.round(left) + "px";
+    bd.style.width = Math.ceil(width) + "px";
+    bd.style.top = Math.round(r.top - fr.top) + "px";
+    bd.style.height = Math.round(height) + "px";
   }
 
   // область под полем ввода растягивается до низа содержимого вкладки (под кнопки); прямоугольник и «окна» под кнопки отправляются оболочке
@@ -433,6 +493,7 @@
     var h = Math.max(160, Math.floor(bottom - top));
     v.style.height = h + "px";
     var r = v.getBoundingClientRect();
+    placeBackdrop(r);
     var key = [r.left, r.top, r.width, r.height].map(Math.round).join(",") + "|" + holes;
     if(key === lastRect) return;
     lastRect = key;
@@ -738,7 +799,7 @@
     timer = setInterval(function(){
       sizeAndPush();
       var now = Date.now();
-      if(now - lastPoll > 2000){ lastPoll = now; updateStatus(); markWaiting(); }
+      if(now - lastPoll > 2000){ lastPoll = now; updateStatus(); markWaiting(); refreshPageBg(); }
     }, 400);
     window.addEventListener("resize", sizeAndPush);
   }

@@ -93,6 +93,8 @@ class ClaudeTab(private val activity: MainActivity, private val host: FrameLayou
     private var view: WebView? = null
     private var shown = false
     private var lastStatus = "{}"
+    /** Фон страницы claude.ai (computed background-color body/html), нужен вкладке для закраски полосы за вкладками агентов. */
+    private var pageBg = ""
     private var rL = 0
     private var rT = 0
     private var rW = 1
@@ -232,6 +234,7 @@ class ClaudeTab(private val activity: MainActivity, private val host: FrameLayou
         .put("auto", autoEnabled())
         .put("text", autoText())
         .put("status", try { JSONObject(lastStatus) } catch (e: Exception) { JSONObject() })
+        .put("bg", pageBg)
         .toString()
 
     fun pause() { try { cookieMgr().flush() } catch (e: Throwable) { } }
@@ -745,6 +748,11 @@ class ClaudeTab(private val activity: MainActivity, private val host: FrameLayou
                 // Приложение свёрнуто или экран погашен: страница скрыта, её таймеры Chromium замедляет (до раза в минуту) — просим скрипты сделать тик самим.
                 if (!NotifyStore.appForeground) {
                     v.evaluateJavascript("(function(){try{var a=window.__ltAgent,b=window.__ltAuto,c=window.__ltFix;a&&a.kick&&a.kick();b&&b.kick&&b.kick();c&&c.kick&&c.kick();}catch(e){}return 0;})()", null)
+                }
+                // Цвет фона страницы (светлая/тёмная тема claude.ai) — для полосы за вкладками агентов в приложении.
+                v.evaluateJavascript("(function(){try{var t=function(e){var c=e?getComputedStyle(e).backgroundColor:'';return(c&&c!=='transparent'&&c!=='rgba(0, 0, 0, 0)')?c:''};return t(document.body)||t(document.documentElement)||''}catch(e){return ''}})()") { raw ->
+                    val c = raw?.trim()?.removeSurrounding("\"") ?: ""
+                    pageBg = if (c.startsWith("rgb")) c else ""
                 }
                 v.evaluateJavascript("(window.__ltAuto?window.__ltAuto.status():null)") { raw ->
                     if (raw != null && raw != "null" && raw.startsWith("{")) lastStatus = raw
