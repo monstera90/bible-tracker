@@ -1,6 +1,7 @@
 /* ===========================================================================
    my.js
    Основная логика приложения «График чтения Библии»
+   Версия: 157.5 (30.11)
    Версия: 157.4 (29.11) — плашка выбора агента для задачи (`openClaudeTaskPicker`: сундучок, молния «сразу», долгое нажатие): кнопка агента, у которого ещё не сбросилось ожидание токенов (`ClaudeTabMod.tokenWaitEnd`, claudetab.js 2.7), неактивна — приглушена, нажатие ничего не отправляет и говорит, когда токены обновятся. Откат: my.js 157.3.
    Версия: 157.3 (29.11) — убрана функция «Скорость прокрутки» (бегунок во вкладке «Дополнительные возможности», `SCROLL_SPEED_*`, `initScrollSpeed`): прокрутка пальцем снова целиком у браузера. Откат: my.js 157.2.
    Версия: 157.2 (29.11) — повторное нажатие на язычок «Claude» (set2s_10) открывает второй экран «Агенты» с кнопкой «Отправить всем «Привет»» (`ClaudeTabMod.toggleAgents`, claudetab.js 2.6), ещё одно — возвращает к Claude. Откат: my.js 157.1.
@@ -24193,6 +24194,7 @@
     }
     if(!id || m[id].done) return;
     m[id].done = Date.now();
+    delete m[id].q; // fix.zip уже закоммичен — задача давно у агента, метка «в очереди» устарела
     claudeTaskMapSave(m);
     try{
       var task = getTaskById(id);
@@ -24201,6 +24203,7 @@
         for(var i = 0; i < btns.length; i++) btns[i].classList.add("committed");
       }
     }catch(e){}
+    claudeQueueRerender();
   }
   // кнопка-сундучок строки задачи (одна на все места, где она рисуется); с цифрой — вместо пиктограммы
   function taskWorktasksBtnHtml(task, id){
@@ -24494,7 +24497,22 @@
     if(claudeQueueTimer){ clearInterval(claudeQueueTimer); claudeQueueTimer = null; }
   }
   // перерисовать вкладку «Задачи в работе», если она открыта и в ней не идёт правка
+  // кнопки-сундучки на экране (любая вкладка задач): у ушедшей из очереди задачи снять метку «в очереди» на месте, без перерисовки списка
+  function claudeQueueRefreshButtons(){
+    try{
+      var btns = document.querySelectorAll(".task-worktasks-btn.is-queued[data-id]");
+      for(var i = 0; i < btns.length; i++){
+        var id = btns[i].getAttribute("data-id");
+        if(claudeTaskQueueKind(id)) continue; // всё ещё ждёт
+        btns[i].classList.remove("is-queued");
+        var n = btns[i].classList.contains("has-claude-num") ? (btns[i].textContent || "").trim() : "";
+        btns[i].title = n ? "В работе: отправлено в Claude " + n : "В работе";
+        if(claudeTaskCommitted(id) && n) btns[i].classList.add("committed");
+      }
+    }catch(e){}
+  }
   function claudeQueueRerender(){
+    claudeQueueRefreshButtons();
     if(currentSettingsTab !== "worktasks") return;
     if(!settingsModalOverlay || !settingsModalOverlay.classList.contains("open")) return;
     var ae = document.activeElement;
@@ -25937,8 +25955,8 @@
     updateTaskTagBtn(tabKey, tagList, tagSelKey);
     // «Задачи в работе»: выполняемые сейчас — сверху, ждущие — под разделителями «Очередь» (обычные) и «Очередь fix.zip»; нет ждущих — разделителя нет
     var queueParts = null;
+    claudeQueueSync(true); // метки «в очереди» у ушедших задач снимаются на любой вкладке (до построения списка)
     if(tabKey === "worktasks"){
-      claudeQueueSync(true); // ушедшие из очереди задачи переходят к выполняемым (перерисовка — эта же)
       queueParts = splitWorkTasksByQueue(tasks);
       if(queueParts.plain.length || queueParts.fix.length) tasks = queueParts.active.concat(queueParts.plain, queueParts.fix);
       else queueParts = null;
@@ -25970,7 +25988,7 @@
         bindTapOrHold(sep, function(){ showShortToast("Удерживайте разделитель, чтобы не ждать текущую задачу", 2600); }, function(){ claudeQueueReleaseAsk(kind); });
       });
     }
-    if(tabKey === "worktasks") claudeQueueSyncStart();
+    claudeQueueSyncStart(); // пока где-то есть ждущая задача, сверка с оболочкой идёт раз в 2 с на любой вкладке задач
     if(anchorVisualOffset != null){
       container.scrollTop = 0; // база для измерения абсолютного положения строки в списке
       var anchorRowNew = container.querySelector('.task-row[data-id="' + anchorTaskId + '"]');
