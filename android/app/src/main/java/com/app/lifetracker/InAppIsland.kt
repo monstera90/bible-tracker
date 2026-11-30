@@ -1,4 +1,5 @@
 package com.app.lifetracker
+// Версия: 26.4 (30.11) — разрешение «Поверх других приложений»: вместо окна с кнопками («Открыть настройки», «Общий экран», «Позже») приложение само открывает страницу разрешений именно этого приложения; повтор — по-прежнему не чаще раза в 12 часов и сразу после обновления APK; параметр `standard` у `openOverlaySettings` убран. Откат: InAppIsland.kt 26.3.
 // Версия: 26.3 (29.11) — журнал нажатий на остров (`dlog` → журнал «bg» через SiteMedia.log): что решили DOWN/UP, состояние окна, исключения при раскрытии; `expand` больше не залипает в «раскрыта», если отрисовка карточки упала. Откат: InAppIsland.kt 26.2.
 // Версия: 26.2 (29.11) — Claude задал вопрос: у запуска агента состояние ST_ASK — справа от камеры голубой кружок с «?», нажатие по нему открывает вкладку Claude этого агента (где ждёт вопрос); такое занятие встаёт в капсуле первым (`Item.urgent`). Откат: InAppIsland.kt 26.1.
 // Версия: 26.1 (28.11) — карточка агента: круглая кнопка-петля «автопродление» у остановленной задачи (токены кончились / «Далее»): нажатие включает и выключает AgentRuns.autoRenew, в строке карточки — когда продолжу. Откат: InAppIsland.kt 26.0.
@@ -14,7 +15,6 @@ package com.app.lifetracker
 // Версия: 23.1 (15.11)
 
 import android.app.Activity
-import android.app.AlertDialog
 import android.content.Context
 import android.content.Intent
 import android.view.Surface
@@ -118,9 +118,9 @@ class InAppIsland private constructor(private val appCtx: Context) {
          * Экран разрешения «Поверх других приложений». На Xiaomi/Redmi/POCO (HyperOS) общий экран открывается списком всех приложений,
          * поэтому сначала — редактор разрешений именно этого приложения; дальше — стандартный экран, запасной — сведения о приложении.
          */
-        fun openOverlaySettings(ctx: Context, standard: Boolean = false) {
+        fun openOverlaySettings(ctx: Context) {
             val maker = Build.MANUFACTURER ?: ""
-            if (!standard && (maker.equals("xiaomi", true) || maker.equals("redmi", true) || maker.equals("poco", true))) {
+            if ((maker.equals("xiaomi", true) || maker.equals("redmi", true) || maker.equals("poco", true))) {
                 try {
                     ctx.startActivity(
                         Intent("miui.intent.action.APP_PERM_EDITOR").apply {
@@ -877,31 +877,23 @@ class InAppIsland private constructor(private val appCtx: Context) {
         cardMusicStyle = null
     }
 
-    private var askDialog: AlertDialog? = null
-
     /**
-     * Предлагает выдать разрешение «Поверх других приложений» (на HyperOS/MIUI — «Отображение всплывающих окон»), пока его нет:
-     * система время от времени его сбрасывает, а без него плашку нельзя нажать. Повторно — не чаще раза в `ASK_EVERY_MS`.
+     * Сам открывает страницу разрешения «Поверх других приложений» (на HyperOS/MIUI — «Отображение всплывающих окон»), пока его нет:
+     * система время от времени его сбрасывает, а без него плашку нельзя нажать. Без вопроса и кнопок.
+     * Повторно — не чаще раза в `ASK_EVERY_MS` (иначе страница открывалась бы снова и снова, пока разрешение не выдано).
      */
     private fun askOverlayOnce() {
-        val act = activity ?: return // вопрос показывается только в открытом приложении
+        val act = activity ?: return // страница открывается только при открытом приложении
         if (Build.VERSION.SDK_INT < 23 || canOverlay() || act.isFinishing) return
-        if (askDialog?.isShowing == true) return
         val prefs = prefs()
         val now = System.currentTimeMillis()
         val last = prefs.getLong("askedAt", 0L)
         val upd = try { appCtx.packageManager.getPackageInfo(appCtx.packageName, 0).lastUpdateTime } catch (e: Exception) { 0L }
-        val updated = upd != 0L && prefs.getLong("askedForUpdate", 0L) != upd // приложение обновили с прошлого вопроса: система могла сбросить разрешение — спрашиваем сразу
+        val updated = upd != 0L && prefs.getLong("askedForUpdate", 0L) != upd // приложение обновили с прошлого раза: система могла сбросить разрешение — открываем сразу
         if (!updated && last in 1..now && now - last < ASK_EVERY_MS) return
         prefs.edit().putLong("askedAt", now).putLong("askedForUpdate", upd).apply()
         try {
-            askDialog = AlertDialog.Builder(act)
-                .setTitle("Плашка таймера")
-                .setMessage("Разрешение «Поверх других приложений» (в настройках Xiaomi — «Отображение всплывающих окон») выключено: система его время от времени сбрасывает. Без него плашку сверху нельзя нажать и раскрыть. Включить?")
-                .setPositiveButton("Открыть настройки") { _, _ -> openOverlaySettings(appCtx) }
-                .setNeutralButton("Общий экран") { _, _ -> openOverlaySettings(appCtx, standard = true) }
-                .setNegativeButton("Позже", null)
-                .show()
+            openOverlaySettings(appCtx)
         } catch (e: Exception) {
         }
     }
