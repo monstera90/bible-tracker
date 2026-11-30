@@ -1,6 +1,7 @@
 /* ===========================================================================
    my.js
    Основная логика приложения «График чтения Библии»
+   Версия: 158.1 (30.11) — мерцание при запуске/возврате: `applyThemeToPage` запоминает номер темы в `ltBootTheme_v1` (index.html 43.1 ставит по нему тему до первой отрисовки); при выключенном «скрывать строку состояния» страница сообщает об этом оболочке (`setFullscreen(false)`, оболочка запоминает режим для следующего запуска — MainActivity 19.0). Откат: my.js 158.0.
    Версия: 158.0 (30.11)
    Версия: 157.9 (30.11) — плашка выбора агента (`openClaudeTaskPicker`): запрет отправки задачи агенту с неистёкшим ожиданием токенов снят — серая (приглушённая) кнопка по-прежнему показывает, что токены ещё не обновились, но нажатие открывает выбор режима и отправляет задачу (у агента могло остаться немного токенов). Правила очереди и fix.zip не менялись. Откат: my.js 157.8.
    Версия: 157.8 (30.11) — график «Агенты не должны работать» (экран «Агенты», claudetab.js 2.16): `claudeQueuedToast` — если fix.zip встала в очередь из-за перерыва, сообщение говорит, до какого времени. Откат: my.js 157.7.
@@ -2367,6 +2368,8 @@
 
   function applyThemeToPage(themeId){
     document.documentElement.setAttribute("data-theme", String(themeId));
+    // номер темы — отдельным крошечным ключом: index.html читает его до первой отрисовки (state слишком велик для head-скрипта)
+    try{ localStorage.setItem("ltBootTheme_v1", String(themeId)); }catch(e){}
     if(typeof window.syncMoodJoyColor === "function") window.syncMoodJoyColor();
     var dots = document.querySelectorAll(".theme-dot");
     dots.forEach(function(dot){
@@ -29062,6 +29065,9 @@
   if(getHideStatusBarEnabled()){
     applyStatusBarFullscreen(true);
     armHideStatusBarAutoRetry();
+  } else {
+    // оболочка запоминает полноэкранный режим для следующего запуска: выключен здесь — пусть и там выключится (если уже выключен, она ничего не делает)
+    try{ if(window.LifeTrackerNative && typeof window.LifeTrackerNative.setFullscreen !== "undefined") window.LifeTrackerNative.setFullscreen(false); }catch(e){}
   }
   initPage();
   ensureFirstReadInitialized();

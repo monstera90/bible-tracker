@@ -1,6 +1,7 @@
 <!DOCTYPE html>
 <html lang="ru">
 <!-- index.html
+   Версия: 43.1 (30.11) — мерцание при запуске и возврате в приложение: (1) тема оформления ставится ДО первой отрисовки из крошечного ключа `ltBootTheme_v1` (его пишет `applyThemeToPage` в my.js) — раньше до конца my.js страница красилась в тему по умолчанию, а потом перекрашивалась; (2) пока страница скрыта (`app-loading`), фон `<html>` — цвет окна настроек (`--theme-color`/`--wood`), а не градиент темы по умолчанию; (3) страница открывается не сразу по DOMContentLoaded, а через два кадра: отложенная раскладка окна (`layoutSettingsModal` в rAF) успевает встать на место до первого показа. Откат: index.html 43.0.
    Версия: 43.0 (29.11) — структурная правка: кнопка вкладки «Ссылки» `settingsTabLinkBtn` (ряд «Интернет», сразу над «Claude»; ключ `utab_links`, логика — usertabs.js 5.6): сюда открываются все внешние ссылки приложения. Откат: index.html 42.1.
    Версия: 42.1 (28.11) — кнопка-колесо `#taskWorkSettingsBtn` (`.task-worktabset-wrap`) в нижнем ряду вкладки «В работе»: экран «Дополнительные настройки вкладки «В работе»» (пока пустой). Откат: index.html 42.0.
      Версия: 42.0 (22.11) — структурная правка: кнопка вкладки «Сохранение загрузок» `settingsTabSet2Btn17` (set2s_17, рядом с «Системой») и подключён `downloadfolders.js` (ТЗ TZ_downloads.md, этап 4). Откат: index.html 41.0.
@@ -52,12 +53,18 @@
    язычок и окно настроек на миг мелькнули бы в обычной раскладке. Тот же
    ключ и то же значение, что в my.js (LEFT_HAND_KEY, applyLeftHanded). */
 try{ if(localStorage.getItem("leftHandedLayout") === "1") document.documentElement.classList.add("lefty"); }catch(e){}
+/* Тема оформления — тоже ДО первой отрисовки (ключ пишет applyThemeToPage в my.js; тот же номер, что и в state.__theme).
+   Без этого до конца большого my.js страница красится в тему по умолчанию, а потом перекрашивается — это и было видно как мерцание. */
+try{ var __bt = localStorage.getItem("ltBootTheme_v1"); if(__bt && /^[0-9]{1,2}$/.test(__bt)) document.documentElement.setAttribute("data-theme", __bt); }catch(e){}
 </script>
 <style>
 /* Пока index.html не догрузил и не выполнил все скрипты (в т.ч. большой my.js),
    в разметке стоят заглушки: «0 из 1189 глав», «Включить плавающую кнопку»,
    язычок настроек и т.п. Прячем страницу до конца запуска — см. скрипт ниже. */
 html.app-loading body{visibility:hidden;}
+/* Пока тело скрыто, виден фон <html>: делаем его тем же цветом, что у окна настроек (modals.css: .settings-modal-overlay),
+   иначе между цветом окна приложения и готовой страницей мелькал градиент темы по умолчанию. */
+html.app-loading{background:var(--theme-color, var(--wood));}
 </style>
 <script>
 /* Класс ставится ДО первой отрисовки и снимается, когда все синхронные скрипты
@@ -66,9 +73,18 @@ html.app-loading body{visibility:hidden;}
    Страховочный таймер — на случай, если событие почему-то не пришло. */
 (function(){
   var root = document.documentElement;
-  function reveal(){ root.classList.remove("app-loading"); }
+  var done = false;
+  function reveal(){ if(done) return; done = true; root.classList.remove("app-loading"); }
   root.classList.add("app-loading");
-  document.addEventListener("DOMContentLoaded", reveal);
+  // Открываем не сразу по DOMContentLoaded, а через два кадра: my.js ставит раскладку окна в requestAnimationFrame
+  // (layoutSettingsModal), и первый показанный кадр должен быть уже с ней. Если кадры не идут (страница скрыта) —
+  // через 500 мс открываем в любом случае.
+  document.addEventListener("DOMContentLoaded", function(){
+    var n = 0;
+    function step(){ if(++n >= 2) reveal(); else requestAnimationFrame(step); }
+    try{ requestAnimationFrame(step); }catch(e){ reveal(); }
+    setTimeout(reveal, 500);
+  });
   setTimeout(reveal, 8000);
 })();
 </script>

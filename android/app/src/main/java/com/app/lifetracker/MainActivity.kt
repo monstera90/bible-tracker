@@ -1,4 +1,5 @@
 package com.app.lifetracker
+// Версия: 19.0 (30.11) — мерцание при запуске и возврате в приложение: цвет окна настроек страницы (тот же, что у строки состояния) запоминается (`rememberBackdrop`, SharedPreferences `boot_ui`) и с первого кадра красит окно, корень, WebView и полосу строки состояния (раньше — светло-сиреневый и фиолетовый по умолчанию, из-за чего на каждом старте и после сворачивания мелькал чужой цвет); полноэкранный режим (`applyFullscreenFromPage`) запоминается и включается при создании окна, а не после загрузки страницы (раньше строка состояния сначала была видна, потом пряталась, и раскладка прыгала). Откат: MainActivity.kt 18.10.
 // Версия: 18.10 (29.11) — внешние ссылки http/https (из заметок, задач, переписки с Claude и т. д.) открываются во вкладке «Ссылки» ряда «Интернет» (`openLink`, страница: window.__ltOpenLink) поверх её истории, а не во внешнем браузере; если страница ссылку не взяла — прежний путь (внешнее приложение). Ссылки на стихи и главы (jw.org/finder) по-прежнему уходят в JW Library. Остальные схемы (mailto, tel, jwlibrary, intent…) — как раньше. Откат: MainActivity.kt 18.9.
 // Версия: 18.9 (28.11) — `AgentHistory.install` при создании: записи об агентах Claude попадают в журнал событий. Откат: MainActivity.kt 18.8.
 // Версия: 18.8 (25.11)
@@ -27,12 +28,14 @@ import android.Manifest
 import android.annotation.SuppressLint
 import android.content.ActivityNotFoundException
 import android.content.ComponentName
+import android.content.Context
 import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.Color
+import android.graphics.drawable.ColorDrawable
 import android.net.Uri
 import android.provider.Settings
 import android.os.Build
@@ -121,6 +124,11 @@ class MainActivity : ComponentActivity() {
         private const val DEFAULT_STATUS_COLOR = 0xFF8F7FB8.toInt()
         private const val PAGE_BG_COLOR = 0xFFF4F0F8.toInt()
 
+        // Запомненное с прошлого запуска (страница сообщает цвет окна настроек и полноэкранный режим): окно встаёт сразу в них.
+        private const val BOOT_PREFS = "boot_ui"
+        private const val BOOT_KEY_COLOR = "backdrop_color"
+        private const val BOOT_KEY_FULLSCREEN = "fullscreen"
+
         // Сторож live-update: если пробная версия веб-части не подтвердила запуск (appReady) за это время после
         // загрузки страницы, откатываемся сразу, а не при следующем запуске.
         private const val TRIAL_TIMEOUT_MS = 30_000L
@@ -143,6 +151,16 @@ class MainActivity : ComponentActivity() {
     /** Полноэкранный режим включён страницей (шаг 4); восстанавливается при возврате фокуса окну. */
     @Volatile
     private var fullscreen = false
+
+    /**
+     * Цвет окна настроек страницы (= цвет строки состояния): им закрашены окно, корень и WebView, пока страница не нарисована или
+     * Chromium заново создаёт поверхность (запуск, возврат из другого приложения). До первого сообщения страницы — запомненный с
+     * прошлого запуска, а при самом первом запуске — цвет темы по умолчанию (как в theme.css).
+     */
+    private var backdropColor = DEFAULT_STATUS_COLOR
+
+    /** Полноэкранный режим, запомненный с прошлого запуска: включается при создании окна, не дожидаясь загрузки страницы. */
+    private var bootFullscreen = false
 
     /**
      * Клавиатура «поверх страницы» (аналог navigator.virtualKeyboard.overlaysContent из Chrome). Включает страница на время
@@ -417,6 +435,8 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         instance = this
+        loadBootUi()
+        window.setBackgroundDrawable(ColorDrawable(backdropColor)) // окно сразу в цвете темы, а не в светло-сиреневом из темы Android
         WindowCompat.setDecorFitsSystemWindows(window, false)
         setupLegacySystemBars()
 
@@ -437,6 +457,7 @@ class MainActivity : ComponentActivity() {
         server = WebAssetServer(applicationContext, bundle)
         buildLayout()
         setContentView(root)
+        if (bootFullscreen) applyFullscreen(true) // строка состояния прячется до загрузки страницы: раскладка потом не прыгает
         setupWebView()
 
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
@@ -812,6 +833,50 @@ class MainActivity : ComponentActivity() {
         statusStrip.setBackgroundColor(shown)
         WindowCompat.getInsetsController(window, root).isAppearanceLightStatusBars =
             ColorUtils.calculateLuminance(shown) > 0.5
+        rememberBackdrop(color)
+    }
+
+    /** Читает запомненные с прошлого запуска цвет окна настроек и полноэкранный режим (до buildLayout). */
+    private fun loadBootUi() {
+        try {
+            val p = getSharedPreferences(BOOT_PREFS, Context.MODE_PRIVATE)
+            if (p.contains(BOOT_KEY_COLOR)) backdropColor = p.getInt(BOOT_KEY_COLOR, DEFAULT_STATUS_COLOR)
+            bootFullscreen = p.getBoolean(BOOT_KEY_FULLSCREEN, false)
+        } catch (e: Exception) {
+            // без запомненного: цвет темы по умолчанию, строка состояния видна до ответа страницы
+        }
+    }
+
+    /**
+     * Страница сообщила цвет окна настроек (он же цвет строки состояния): окно, корень и WebView перекрашиваются в него, чтобы при
+     * пересоздании поверхности (возврат из другого приложения) и на следующем запуске не мелькал светло-сиреневый цвет по умолчанию.
+     */
+    private fun rememberBackdrop(color: Int) {
+        if (color == backdropColor) return
+        backdropColor = color
+        window.setBackgroundDrawable(ColorDrawable(color))
+        root.setBackgroundColor(color)
+        webView.setBackgroundColor(color)
+        try {
+            getSharedPreferences(BOOT_PREFS, Context.MODE_PRIVATE).edit().putInt(BOOT_KEY_COLOR, color).apply()
+        } catch (e: Exception) {
+            // не запомнилось: на следующем запуске цвет придёт от страницы, как раньше
+        }
+    }
+
+    /**
+     * Полноэкранный режим по просьбе страницы (мост setFullscreen): запоминается для следующего запуска (см. onCreate), чтобы окно
+     * вставало без строки состояния сразу. Если режим уже такой — панели не трогаем: лишний пересчёт отступов сдвигает раскладку.
+     */
+    fun applyFullscreenFromPage(enabled: Boolean) {
+        try {
+            val p = getSharedPreferences(BOOT_PREFS, Context.MODE_PRIVATE)
+            if (p.getBoolean(BOOT_KEY_FULLSCREEN, false) != enabled) p.edit().putBoolean(BOOT_KEY_FULLSCREEN, enabled).apply()
+        } catch (e: Exception) {
+            // режим просто не запомнится
+        }
+        if (enabled == fullscreen) return
+        applyFullscreen(enabled)
     }
 
     /**
@@ -1197,7 +1262,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun buildLayout() {
-        statusStrip = View(this).apply { setBackgroundColor(DEFAULT_STATUS_COLOR) }
+        statusStrip = View(this).apply { setBackgroundColor(backdropColor) }
         navStrip = View(this).apply { setBackgroundColor(PAGE_BG_COLOR) }
         webView = SelectionMenuWebView(this) // без системного меню выделения (копирование — своя кнопка страницы)
         InnerScrollCapture.install(webView) // длинный скриншот: прокручивается внутренний блок страницы (Android 12+)
@@ -1209,7 +1274,7 @@ class MainActivity : ComponentActivity() {
 
         root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setBackgroundColor(PAGE_BG_COLOR)
+            setBackgroundColor(backdropColor)
             addView(statusStrip, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0))
             addView(webHost, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
             addView(navStrip, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0))
@@ -1253,7 +1318,7 @@ class MainActivity : ComponentActivity() {
             WindowInsetsCompat.CONSUMED
         }
 
-        applyStatusBarColor(DEFAULT_STATUS_COLOR)
+        applyStatusBarColor(backdropColor)
         WindowCompat.getInsetsController(window, root).isAppearanceLightNavigationBars = true
         ViewCompat.requestApplyInsets(root)
     }
@@ -1271,7 +1336,7 @@ class MainActivity : ComponentActivity() {
         if ((applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0) {
             WebView.setWebContentsDebuggingEnabled(true)
         }
-        webView.setBackgroundColor(PAGE_BG_COLOR)
+        webView.setBackgroundColor(backdropColor)
 
         val settings = webView.settings
         settings.javaScriptEnabled = true
