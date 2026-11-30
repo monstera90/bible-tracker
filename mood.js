@@ -1,5 +1,6 @@
 /* ===========================================================================
    mood.js
+   Версия: 1.5 (30.11) — «Карта настроений»: кнопка справа от заголовка вкладки «Настроение» переключает диаграмму на карту дней года с настроениями (`renderMoodMap`): внизу галочка и выбор цвета у каждого настроения, галочка «Показывать смайлы» (только цвета, если снята); настройки хранятся в `__moodMapCfg` (синхронизируются). `resetMoodTabView` — при входе на вкладку всегда открывается диаграмма.
    Версия: 1.4 (15.11) — `hasMoodMarkToday` (есть ли сегодня отметка настроения, в т.ч. из виджета; экспорт для подсветки вкладки «Настроение» в my.js 149.6).
    Версия: 1.3 (14.11) — карточка «Как настроение?» в виджетах рабочего стола (мост ≥37): `syncWidgetMood` / `syncWidgetMoodSoon` сообщают оболочке время последней отметки настроения, `drainWidgetMood` вносит в журнал (`moodlog:`) настроения, отмеченные кнопками карточки в виджете; `commitMoodTabCheckin` сразу сообщает о новой отметке.
    Версия: 1.2 (02.10) — новое чувство «Подавленность» (ключ `dejected`, эмодзи 😔): запись в `moodCategoriesResolved`, цвет в `computeMoodPalette` (средний тон, не тёмный), кнопка в сетке отметок после «Сонливости» (`CHECKIN_ORDER`). Диаграммы и список по дням берут категории из `moodCategoriesResolved`, отдельных правок не потребовали.
@@ -643,6 +644,7 @@
   function renderSettingsTabMood(){
     var container = document.getElementById("settingsTabContent");
     if(!container) return;
+    if(moodTabView === "map"){ renderMoodMap(); return; }
     var counts = getMoodCounts();
     var total = 0;
     Object.keys(counts).forEach(function(k){ total += counts[k]; });
@@ -650,7 +652,8 @@
     computeMoodPalette(); // до сборки html: цвета нужны и круговой, и столбиковой диаграмме
     var diagramHtml;
     if(total === 0){
-      diagramHtml = '<div class="mood-diagram-empty">Данных о настроении нет. Добавьте настроение — тогда здесь появится диаграмма.</div>';
+      diagramHtml = '<div class="mood-tab-header mood-tab-header-empty">' + moodMapSwitchBtnHtml(false) + '</div>' +
+        '<div class="mood-diagram-empty">Данных о настроении нет. Добавьте настроение — тогда здесь появится диаграмма.</div>';
     } else {
       var firstLogRec = state()[MOOD_FIRST_LOG_KEY];
       var totalDays = 1;
@@ -661,7 +664,7 @@
       var title = "Диаграмма настроения " + formatMoodPeriodLabel(totalDays) +
         " - всего " + sessionsCount + " " + pluralRu(sessionsCount, MARK_FORMS) + " настроения";
       diagramHtml =
-        '<div class="common-tab-title">' + escapeHtml(title) + '</div>' +
+        '<div class="mood-tab-header"><div class="common-tab-title">' + escapeHtml(title) + '</div>' + moodMapSwitchBtnHtml(false) + '</div>' +
         '<div class="mood-diagram-wrap" id="moodDiagramWrap"></div>' +
         buildMoodBarsHtml(counts);
     }
@@ -674,7 +677,217 @@
       buildMoodDiagramSVG(counts, total);
     }
     bindMoodCheckinBlock();
+    var openMapBtn = document.getElementById("moodMapSwitchBtn");
+    if(openMapBtn) openMapBtn.addEventListener("click", function(){ moodTabView = "map"; renderMoodMap(); });
   }
+
+  // ===================== КАРТА НАСТРОЕНИЙ =====================
+  // Та же сетка, что у «Карты дней года» (365 дней, недели сверху вниз, Пн–Вс; классы
+  // .year-grid-v-*), но клетка красится цветом настроения (или полосами, если в день было
+  // несколько отмеченных настроений) и, если включено, содержит смайлы. Внизу — по настроению:
+  // галочка (показывать ли его на карте), цвет клетки; общая галочка «Показывать смайлы».
+  // Настройки лежат одной записью state["__moodMapCfg"] (JSON в c), синхронизируются как остальные
+  // настройки. По умолчанию все настроения включены, смайлы показаны, цвета — палитра диаграммы.
+  var MOOD_MAP_CFG_KEY = "__moodMapCfg";
+  var MOOD_WEEKDAYS = ["Пн","Вт","Ср","Чт","Пт","Сб","Вс"];
+  var MOOD_MONTHS = ["янв","фев","мар","апр","май","июн","июл","авг","сен","окт","ноя","дек"];
+  var moodTabView = "diagram";
+  var moodMapResizeBound = false;
+
+  function moodMapSwitchBtnHtml(isMap){
+    // в карте — значок диаграммы (вернуться), в диаграмме — значок сетки (открыть карту)
+    var icon = isMap
+      ? '<svg viewBox="0 0 24 24" fill="none"><path d="M12,12 L12,2.5 A9.5,9.5 0 0,1 21.5,12 Z" fill="currentColor" opacity="0.7"></path><path d="M12,12 L21.5,12 A9.5,9.5 0 0,1 12,21.5 Z" fill="currentColor" opacity="0.3"></path><path d="M12,12 L12,21.5 A9.5,9.5 0 0,1 2.5,12 Z" fill="currentColor" opacity="0.15"></path><path d="M12,12 L2.5,12 A9.5,9.5 0 0,1 12,2.5 Z" fill="currentColor" opacity="0.5"></path></svg>'
+      : '<svg viewBox="0 0 24 24" fill="currentColor"><rect x="3" y="3" width="5" height="5" rx="1" opacity="0.35"></rect><rect x="9.5" y="3" width="5" height="5" rx="1"></rect><rect x="16" y="3" width="5" height="5" rx="1" opacity="0.6"></rect><rect x="3" y="9.5" width="5" height="5" rx="1" opacity="0.7"></rect><rect x="9.5" y="9.5" width="5" height="5" rx="1" opacity="0.35"></rect><rect x="16" y="9.5" width="5" height="5" rx="1"></rect><rect x="3" y="16" width="5" height="5" rx="1"></rect><rect x="9.5" y="16" width="5" height="5" rx="1" opacity="0.6"></rect><rect x="16" y="16" width="5" height="5" rx="1" opacity="0.35"></rect></svg>';
+    var title = isMap ? "Диаграмма настроения" : "Карта настроений";
+    return '<button type="button" class="mood-map-switch" id="moodMapSwitchBtn" title="' + title + '" aria-label="' + title + '">' + icon + '</button>';
+  }
+
+  function readMoodMapCfg(){
+    var cfg = {sel: {}, col: {}, emo: true};
+    var rec = state()[MOOD_MAP_CFG_KEY];
+    if(rec && typeof rec.c === "string"){
+      try{
+        var o = JSON.parse(rec.c);
+        if(o && typeof o === "object"){
+          if(o.sel && typeof o.sel === "object") cfg.sel = o.sel;
+          if(o.col && typeof o.col === "object") cfg.col = o.col;
+          if(o.emo === false) cfg.emo = false;
+        }
+      }catch(e){}
+    }
+    return cfg;
+  }
+  function writeMoodMapCfg(cfg){
+    setHourState(MOOD_MAP_CFG_KEY, JSON.stringify({sel: cfg.sel, col: cfg.col, emo: cfg.emo}));
+    saveLocalState();
+    scheduleCloudPush();
+  }
+  function moodMapIsOn(cfg, key){ return cfg.sel[key] !== false; }
+  function moodMapColorOf(cfg, key){
+    var c = cfg.col[key];
+    return (typeof c === "string" && /^#[0-9a-fA-F]{6}$/.test(c)) ? c : moodColor(key);
+  }
+
+  function buildMoodMapGridHtml(cfg){
+    var byDay = getMoodsByDay();
+    var cats = moodCategoriesResolved();
+    var todayStart = startOfDay(Date.now());
+    // дни считаются через календарную дату, а не N * DAY_MS (перевод часов), как в buildYearGridMarkup (my.js)
+    function dayShift(baseTs, n){
+      var b = new Date(baseTs);
+      return new Date(b.getFullYear(), b.getMonth(), b.getDate() + n).getTime();
+    }
+    var windowStart = dayShift(todayStart, -364);
+    var windowStartWeekday = (new Date(windowStart).getDay() + 6) % 7;
+    var gridStart = dayShift(windowStart, -windowStartWeekday);
+    var todayWeekday = (new Date(todayStart).getDay() + 6) % 7;
+    var gridEnd = dayShift(todayStart, 6 - todayWeekday);
+    var totalRows = Math.ceil((Math.round((gridEnd - gridStart) / DAY_MS) + 1) / 7);
+
+    var html = '<div class="year-grid-v-row year-grid-v-header"><span class="year-grid-v-month-label"></span>';
+    for(var wd = 0; wd < 7; wd++) html += '<span class="year-grid-v-weekday">' + MOOD_WEEKDAYS[wd] + '</span>';
+    html += '</div>';
+
+    var lastMonthShown = -1;
+    for(var row = 0; row < totalRows; row++){
+      var rowFirstDay = dayShift(gridStart, row * 7);
+      var rowFirstMonth = new Date(rowFirstDay).getMonth();
+      var monthLabel = "";
+      if(rowFirstDay >= windowStart && rowFirstMonth !== lastMonthShown){
+        lastMonthShown = rowFirstMonth;
+        monthLabel = MOOD_MONTHS[rowFirstMonth];
+      }
+      html += '<div class="year-grid-v-row"><span class="year-grid-v-month-label">' + monthLabel + '</span>';
+      for(var col = 0; col < 7; col++){
+        var dayTs = dayShift(rowFirstDay, col);
+        var cls = "year-grid-v-cell mood-map-cell";
+        var style = "", inner = "";
+        if(dayTs < windowStart){
+          cls += " empty";
+        } else if(dayTs > todayStart){
+          cls += " future";
+        } else {
+          if(dayTs === todayStart) cls += " today";
+          var dayCats = byDay[dayTs] || [];
+          // отмеченные в этот день настроения, которые включены галочкой, по одному, в порядке категорий
+          var present = {};
+          dayCats.forEach(function(c){ present[c.key] = true; });
+          var shown = cats.filter(function(c){ return present[c.key] && moodMapIsOn(cfg, c.key); });
+          if(shown.length){
+            cls += " has";
+            if(shown.length === 1){
+              style = ' style="background:' + moodMapColorOf(cfg, shown[0].key) + ';"';
+            } else {
+              var step = 100 / shown.length, stops = [];
+              shown.forEach(function(c, i){
+                var col2 = moodMapColorOf(cfg, c.key);
+                stops.push(col2 + " " + (step * i).toFixed(2) + "%", col2 + " " + (step * (i + 1)).toFixed(2) + "%");
+              });
+              style = ' style="background:linear-gradient(90deg,' + stops.join(",") + ');"';
+            }
+            if(cfg.emo){
+              var show = shown.slice(0, 4);
+              inner = '<span class="mood-map-emo n' + show.length + '">' +
+                show.map(function(c){ return '<span>' + c.emoji + '</span>'; }).join("") + '</span>';
+            }
+          }
+        }
+        html += '<span class="' + cls + '"' + style + '>' + inner + '</span>';
+      }
+      html += '</div>';
+    }
+    // невидимая строка-распорка внизу — как в карте дней года (последняя неделя выходит из-под маски-тумана)
+    html += '<div class="year-grid-v-row year-grid-v-spacer-row"><span class="year-grid-v-month-label"></span>';
+    for(var sp = 0; sp < 7; sp++) html += '<span class="year-grid-v-cell empty"></span>';
+    html += '</div>';
+    return html;
+  }
+
+  // размер смайлов считается от ширины клетки (--mm-cell на ленте)
+  function fitMoodMapEmoji(){
+    var scroll = document.getElementById("moodMapScroll");
+    if(!scroll) return;
+    var cell = scroll.querySelector(".mood-map-cell:not(.empty)");
+    var w = cell ? cell.getBoundingClientRect().width : 0;
+    if(w > 0) scroll.style.setProperty("--mm-cell", w.toFixed(1) + "px");
+  }
+  function refreshMoodMapGrid(cfg){
+    var scroll = document.getElementById("moodMapScroll");
+    if(!scroll) return;
+    var keep = scroll.scrollTop, atEnd = (scroll.scrollHeight - scroll.clientHeight - scroll.scrollTop) < 4;
+    scroll.innerHTML = buildMoodMapGridHtml(cfg);
+    fitMoodMapEmoji();
+    scroll.scrollTop = atEnd ? scroll.scrollHeight : keep;
+  }
+
+  function renderMoodMap(){
+    var container = document.getElementById("settingsTabContent");
+    if(!container) return;
+    computeMoodPalette();
+    var cfg = readMoodMapCfg();
+    var cats = moodCategoriesResolved();
+    var rows = cats.map(function(c){
+      return '<div class="mood-map-row">' +
+        '<label class="mood-map-check"><input type="checkbox" data-mood-sel="' + c.key + '"' + (moodMapIsOn(cfg, c.key) ? ' checked' : '') + '>' +
+        '<span class="emoji">' + c.emoji + '</span></label>' +
+        '<span class="label">' + escapeHtml(c.label) + '</span>' +
+        '<input type="color" class="mood-map-color" data-mood-col="' + c.key + '" value="' + moodMapColorOf(cfg, c.key) + '" title="Цвет клетки: ' + escapeHtml(c.label) + '">' +
+        '</div>';
+    }).join("");
+
+    container.innerHTML =
+      '<div class="year-grid-tab-header">' +
+        '<div class="common-tab-title">Карта настроений</div>' +
+        moodMapSwitchBtnHtml(true) +
+      '</div>' +
+      '<div class="year-grid-v-scroll mood-map-scroll" id="moodMapScroll"></div>' +
+      '<div class="mood-map-panel">' +
+        '<div class="mood-map-rows">' + rows + '</div>' +
+        '<div class="mood-map-foot">' +
+          '<label class="mood-map-check"><input type="checkbox" id="moodMapEmojiChk"' + (cfg.emo ? ' checked' : '') + '><span class="label">Показывать смайлы</span></label>' +
+          '<button type="button" class="year-grid-active-days-btn" id="moodMapResetColorsBtn">Сбросить цвета</button>' +
+        '</div>' +
+      '</div>';
+
+    var scroll = document.getElementById("moodMapScroll");
+    scroll.innerHTML = buildMoodMapGridHtml(cfg);
+    // как в карте дней года: открыта прокрученной вниз, к сегодняшней неделе
+    requestAnimationFrame(function(){ fitMoodMapEmoji(); scroll.scrollTop = scroll.scrollHeight; });
+    if(!moodMapResizeBound){
+      moodMapResizeBound = true;
+      window.addEventListener("resize", function(){ fitMoodMapEmoji(); });
+    }
+
+    document.getElementById("moodMapSwitchBtn").addEventListener("click", function(){
+      moodTabView = "diagram";
+      renderSettingsTabMood();
+    });
+    Array.prototype.forEach.call(container.querySelectorAll("[data-mood-sel]"), function(el){
+      el.addEventListener("change", function(){
+        cfg.sel[el.getAttribute("data-mood-sel")] = !!el.checked;
+        writeMoodMapCfg(cfg);
+        refreshMoodMapGrid(cfg);
+      });
+    });
+    Array.prototype.forEach.call(container.querySelectorAll("[data-mood-col]"), function(el){
+      var key = el.getAttribute("data-mood-col");
+      el.addEventListener("input", function(){ cfg.col[key] = el.value; refreshMoodMapGrid(cfg); });   // живой предпросмотр
+      el.addEventListener("change", function(){ cfg.col[key] = el.value; writeMoodMapCfg(cfg); });     // запись — когда выбор закрыт
+    });
+    document.getElementById("moodMapEmojiChk").addEventListener("change", function(e){
+      cfg.emo = !!e.target.checked;
+      writeMoodMapCfg(cfg);
+      refreshMoodMapGrid(cfg);
+    });
+    document.getElementById("moodMapResetColorsBtn").addEventListener("click", function(){
+      cfg.col = {};
+      writeMoodMapCfg(cfg);
+      renderMoodMap();
+    });
+  }
+  // при входе на вкладку «Настроение» всегда открывается диаграмма (с кнопками отметки), а не карта
+  function resetMoodTabView(){ moodTabView = "diagram"; }
 
   // ===== Подтверждение сброса данных настроения (внутри настроек) =====
   function renderSettingsTabMoodResetConfirm(){
@@ -724,6 +937,7 @@
       moodCategoriesResolved: moodCategoriesResolved,
       resetMoodData: resetMoodData,
       renderSettingsTabMood: renderSettingsTabMood,
+      resetMoodTabView: resetMoodTabView,
       renderSettingsTabMoodResetConfirm: renderSettingsTabMoodResetConfirm,
       getMoodsByDay: getMoodsByDay,
       syncWidgetMood: syncWidgetMood,

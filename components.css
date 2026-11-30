@@ -1,5 +1,6 @@
 /* ===========================================================================
    components.css
+   Версия: 27.2 (30.11) — «Карта настроений» (mood.js 1.5): `.mood-tab-header`, `.mood-map-switch`, `.mood-map-cell`/`.mood-map-emo` (клетка в цвете настроения со смайлами), панель галочек и цветов `.mood-map-panel`. Откат: components.css 27.1.
    Версия: 27.1 (30.11)
    Версия: 26.15 (22.11) — `.cal-wk-trk{z-index:2}`: трекеры занятий поверх мероприятий. Откат: components.css 26.14.
    Версия: 26.14 (21.11) — календарь: перетаскивание блоков недели (`.cal-wk-ghost` — копия за пальцем, `.cal-wk-dragging` — исходный блок, `.cal-wk-drop` — колонка под пальцем, запрет выделения текста у `.cal-wk-ev`), режим «Две недели» (`.cal-wk-two`, граница второй недели `.cal-wk-wk2`), вопрос «Только это / Это и все последующие» (`.cal-scope-ov`, `.cal-scope-box`). Откат: components.css 26.13.
@@ -1376,6 +1377,73 @@
     width:16px;height:16px;
     aspect-ratio:auto;
     cursor:default;
+  }
+
+  /* ---------- карта настроений (mood.js, renderMoodMap): та же сетка, что у карты дней года ---------- */
+  /* шапка вкладки «Настроение»: заголовок + кнопка переключения диаграмма ⇄ карта; линия под заголовком
+     перенесена с самого заголовка на шапку, чтобы кнопка стояла в одной строке с ним */
+  .mood-tab-header{
+    display:flex; align-items:center; gap:8px;
+    margin:8px 0 0 0; padding-bottom:6px;
+    border-bottom:1px solid var(--groove-shadow);
+  }
+  .mood-tab-header.mood-tab-header-empty{ justify-content:flex-end; }
+  .mood-tab-header .common-tab-title{ flex:1 1 auto; margin:0; padding:0; border:none; }
+  .mood-map-switch{
+    flex-shrink:0; width:34px; height:30px; padding:0;
+    display:flex; align-items:center; justify-content:center;
+    background:var(--parchment-dark);
+    border:1px solid var(--groove-shadow); border-radius:12px;
+    color:var(--wood); cursor:pointer;
+  }
+  .mood-map-switch svg{ width:18px; height:18px; }
+  .mood-map-switch:active{ filter:brightness(.96); }
+  .mood-map-cell{
+    display:flex; align-items:center; justify-content:center;
+    overflow:hidden; position:relative; cursor:default;
+  }
+  .mood-map-cell.has{ border-color:rgba(0,0,0,.25); }
+  .mood-map-emo{
+    display:flex; flex-wrap:wrap; align-items:center; align-content:center; justify-content:center;
+    width:100%; height:100%; line-height:1;
+    font-size:calc(var(--mm-cell, 40px) * .56);
+  }
+  .mood-map-emo > span{ display:block; line-height:1; }
+  .mood-map-emo.n2{ font-size:calc(var(--mm-cell, 40px) * .4); }
+  .mood-map-emo.n3, .mood-map-emo.n4{ font-size:calc(var(--mm-cell, 40px) * .3); }
+  .mood-map-emo.n3 > span, .mood-map-emo.n4 > span{ width:50%; text-align:center; }
+  /* нижняя панель: по карточке на настроение (галочка + смайл, подпись, цвет) и строка «Показывать смайлы» */
+  .mood-map-panel{
+    flex:0 0 auto;
+    padding:8px 0 var(--fab-gap, 8px) 0;
+    border-top:1px solid var(--groove-shadow);
+    font-family:"Segoe UI","Tahoma",sans-serif;
+  }
+  .mood-map-rows{ display:grid; grid-template-columns:repeat(4, 1fr); gap:6px; }
+  .mood-map-row{
+    display:flex; flex-direction:column; align-items:center; gap:3px;
+    min-width:0; padding:6px 3px;
+    background:var(--tab-bg, var(--parchment));
+    border:1px solid var(--groove-shadow); border-radius:8px;
+  }
+  .mood-map-row .label{
+    max-width:100%; font-size:9px; color:var(--ink-soft);
+    overflow:hidden; text-overflow:ellipsis; white-space:nowrap;
+  }
+  .mood-map-check{
+    display:flex; align-items:center; gap:6px; cursor:pointer;
+    font-size:12px; color:var(--ink-soft);
+  }
+  .mood-map-check input{ accent-color:var(--wood); margin:0; width:16px; height:16px; flex:none; }
+  .mood-map-check .emoji{ font-size:20px; line-height:1; }
+  .mood-map-color{
+    width:100%; max-width:56px; height:22px; padding:0;
+    border:1px solid var(--groove-shadow); border-radius:6px;
+    background:none; cursor:pointer;
+  }
+  .mood-map-foot{
+    display:flex; align-items:center; justify-content:space-between; gap:10px;
+    margin-top:8px;
   }
 
   /* размер шрифта — та же общая переменная --mdeditor-font-size, что и у

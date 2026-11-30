@@ -1,6 +1,7 @@
 /* ===========================================================================
    my.js
    Основная логика приложения «График чтения Библии»
+   Версия: 159.1 (30.11) — вкладка «Настроение»: при входе всегда открывается диаграмма (`Mood.resetMoodTabView`), «Карта настроений» (mood.js 1.5) открывается кнопкой справа от заголовка. Откат: my.js 159.0.
    Версия: 159.0 (30.11)
    Версия: 158.0 (30.11)
    Версия: 157.9 (30.11) — плашка выбора агента (`openClaudeTaskPicker`): запрет отправки задачи агенту с неистёкшим ожиданием токенов снят — серая (приглушённая) кнопка по-прежнему показывает, что токены ещё не обновились, но нажатие открывает выбор режима и отправляет задачу (у агента могло остаться немного токенов). Правила очереди и fix.zip не менялись. Откат: my.js 157.8.
@@ -11656,7 +11657,7 @@
       // переключении вкладки, не при каждой перерисовке после тапа по кружку)
       if(sharedGroup && isGroupTasksActive()) refreshJointTasksData();
     }
-    if(tab === "mood"){ markMoodOpenedToday(); renderSettingsTabMood(); }
+    if(tab === "mood"){ markMoodOpenedToday(); if(Mood.resetMoodTabView) Mood.resetMoodTabView(); renderSettingsTabMood(); }
     else if(tab === "year") renderSettingsTabYear();
     else if(tab === WORKOUTS_TAB_KEY) renderSettingsTabWorkouts();
     else if(tab === "jointArchive") renderTaskArchiveTab(true);
