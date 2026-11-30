@@ -1,5 +1,6 @@
 /* ===========================================================================
    claudetab.js
+   Версия: 2.15 (30.11)
    Версия: 2.14 (30.11)
    Версия: 2.13 (30.11) — значок Claude агента, которому задачу сейчас отправить нельзя (не обновились токены: `tokenWaitEnd`), в боковом ряду вкладки становится блёклым (класс `waiting`), как в плашке сундучка; обновляется раз в 2 с, в том числе на экране «Агенты». Откат: claudetab.js 2.12.
    Версия: 2.12 (30.11) — токены кончились у агента (оболочка видит лимит на странице его чата, поле `tok` в `claudeHelloState`): `tokenWaitEnd` блокирует отправку задачи до их обновления, `pickFreeTab` / `nextFreeAt` такого агента не считают свободным, на экране «Агенты» на его кнопке время обновления токенов (закрашена). Откат: claudetab.js 2.11.
@@ -170,8 +171,6 @@
 
   // значки кнопок ряда — те же штрихи, что у остальных кнопок (16px, currentColor)
   function svg(d){ return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">' + d + '</svg>'; }
-  var ICON_AUTO = svg('<path d="M17 2l4 4-4 4"/><path d="M3 11V9a3 3 0 0 1 3-3h15"/><path d="M7 22l-4-4 4-4"/><path d="M21 13v2a3 3 0 0 1-3 3H3"/>');
-  var ICON_TIMER = svg('<circle cx="12" cy="13" r="8"/><path d="M12 9v4l2 2"/><path d="M9 2h6"/>');
   var ICON_SEND = svg('<path d="M22 2L11 13"/><path d="M22 2l-7 20-4-9-9-4 20-7z"/>');
   var ICON_RELOAD = svg('<path d="M21 12a9 9 0 1 1-3-6.7"/><path d="M21 3v6h-6"/>');
 
@@ -369,30 +368,8 @@
 
     mountFab(c); // ряд кнопок создаётся здесь; свои кнопки встают в него левее «полного экрана» и «домика»
     var infoBtn = addRowBtn("claudeInfoBtn", "Информация", ICON_INFO);
-    var autoBtn = addRowBtn("claudeAutoBtn", "", ICON_AUTO);
-    var armBtn = addRowBtn("claudeArmBtn", "Отправить через 5 часов, даже если плашка лимита не распознана", ICON_TIMER);
-    var testBtn = addRowBtn("claudeTestBtn", "Отправить текст в чат сейчас", ICON_SEND);
     var reloadBtn = addRowBtn("claudeReloadBtn", "Обновить страницу", ICON_RELOAD);
-    function paintAuto(on){
-      autoBtn.classList.toggle("pressed", !!on);
-      var t = "Авто: " + (on ? "вкл" : "выкл") + " — отправлять текст после снятия лимита";
-      var stt = statusText();
-      if(on && stt) t += ". " + stt;
-      autoBtn.title = t; autoBtn.setAttribute("aria-label", t);
-    }
-    paintAuto(!!st.auto);
-    function apply(enabled){
-      try{ b.claudeSetAuto(!!enabled, text); }catch(e){}
-      paintAuto(enabled);
-      updateStatus();
-    }
-    autoBtn.addEventListener("click", function(){ apply(!autoBtn.classList.contains("pressed")); });
     infoBtn.addEventListener("click", function(){ renderInfo(); });
-    armBtn.addEventListener("click", function(){
-      if(!autoBtn.classList.contains("pressed")) apply(true);
-      try{ b.claudeArm(300); }catch(e){}
-    });
-    testBtn.addEventListener("click", function(){ try{ b.claudeSendNow(); }catch(e){} });
     reloadBtn.addEventListener("click", function(){ try{ b.claudeReload(); }catch(e){} });
 
     if(multi) mountRow(); else unmountRow();
@@ -479,9 +456,6 @@
     c.innerHTML =
       '<h3 class="common-tab-title">Claude — кнопки</h3>' +
       '<div class="task-info-body">' +
-        item(ICON_AUTO, "Авто: после снятия лимита сам отправляет в чат «Дальше». Горит — включено.") +
-        item(ICON_TIMER, "Отправит текст через 5 часов, даже если Claude не показал плашку лимита.") +
-        item(ICON_SEND, "Отправляет текст в чат прямо сейчас — проверить, что всё работает.") +
         item(ICON_RELOAD, "Перезагружает страницу Claude.") +
         item(fs, "Полный экран: скрывает строку состояния телефона.") +
         item(ICON_HOME, "Домик: возвращает на главную страницу Claude.") +
