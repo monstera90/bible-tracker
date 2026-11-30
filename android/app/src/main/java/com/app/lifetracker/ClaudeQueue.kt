@@ -1,4 +1,5 @@
 package com.app.lifetracker
+// Версия: 1.1 (30.11) — график «Агенты не должны работать» ([AgentSchedule]): в перерыв задачи fix.zip не уходят и своего агента не занимают (обычные задачи идут как всегда), ждут в очереди и с концом перерыва уходят по одной (общее правило очереди fix.zip). Пока fix.zip ждёт конца перерыва, служба переднего плана держит процесс и ставит будильник на конец перерыва ([fixWaiting], AgentRuns.keepState). Откат: ClaudeQueue.kt 1.0.
 // Версия: 1.0 (28.11) — очередь задач вкладки «Задачи в работе» (ТЗ пользователя от 28.11): две отдельные очереди — обычных задач и fix.zip. Обычные не ждут друг друга, а только своего агента (две задачи одному агенту — вторая идёт, когда первая закончена). fix.zip: в работе одна задача на все агенты, следующая — когда прошла все циклы (в том числе «Далее») и закоммитилась; если у Claude кончились токены, очередь стоит. Очередь живёт в оболочке и идёт сама, пока страница спит. Откат: удалить файл и вызовы ClaudeQueue из ClaudeTabs.kt / NativeBridge.kt.
 
 import android.content.Context
@@ -21,14 +22,17 @@ object ClaudeQueueLogic {
      * — Обычные задачи разных агентов друг друга не ждут.
      * — fix.zip: идёт строго по порядку и по одной на все агенты — берётся только самая ранняя, и только когда [fixBusy] ложно.
      *   Если она ждёт своего агента, остальные fix.zip ждут вместе с ней (порядок правок важен: следующая может опираться на предыдущую).
+     * — Перерыв ([fixAllowed] ложно): fix.zip не берётся вообще и агента не занимает; обычные задачи идут как всегда.
      */
-    fun pickReady(entries: List<Entry>, tabBusy: (String) -> Boolean, fixBusy: () -> Boolean): List<Entry> {
+    fun pickReady(entries: List<Entry>, tabBusy: (String) -> Boolean, fixBusy: () -> Boolean, fixAllowed: () -> Boolean = { true }): List<Entry> {
         val taken = HashSet<String>() // агенты, у которых есть более ранняя задача (в очереди или уже уходит)
         var fixHead = false           // самая ранняя fix.zip уже встретилась (идёт или ждёт)
         for (e in entries) if (e.sending) { taken.add(e.tabId); if (!e.plain) fixHead = true }
+        val fixOk = fixAllowed()      // false — перерыв («Агенты не должны работать»): fix.zip не уходят
         val out = ArrayList<Entry>()
         for (e in entries) {
             if (e.sending) continue
+            if (!e.plain && !fixOk) continue // fix.zip в перерыв только ждёт: свой агент ей не закреплён, обычные задачи этого агента идут
             val free = taken.add(e.tabId)
             if (e.plain) {
                 if (free && !tabBusy(e.tabId)) out.add(e)
@@ -76,6 +80,7 @@ object ClaudeQueue {
     fun attach(t: ClaudeTabs, appContext: Context) {
         tabs = t
         ctx = appContext.applicationContext
+        AgentSchedule.ensureLoaded(ctx)
         synchronized(lock) {
             if (!loaded) {
                 loaded = true
@@ -83,6 +88,23 @@ object ClaudeQueue {
             }
         }
         kick()
+        wakeService()
+    }
+
+    /** Есть ждущие задачи fix.zip (не уходящие прямо сейчас): если сейчас перерыв — служба должна дожить до его конца. */
+    fun fixWaiting(): Boolean = synchronized(lock) { items.any { !it.plain && !it.entry.sending } }
+
+    /** Разбудить службу переднего плана: ждущая очередь может требовать будильника на конец перерыва. Дёшево, звать откуда угодно. */
+    private fun wakeService() {
+        val c = ctx ?: return
+        try { AgentKeepAlive.ensure(c) } catch (e: Exception) { }
+    }
+
+    /** График изменился (мост): проверить очередь сразу — перерыв мог кончиться — и пересчитать службу. */
+    fun scheduleChanged() {
+        tick()
+        kick()
+        wakeService()
     }
 
     fun detach(t: ClaudeTabs) {
@@ -118,6 +140,7 @@ object ClaudeQueue {
         }
         tick() // свободный агент и свободная очередь — задача уйдёт прямо сейчас
         kick()
+        wakeService()
         return synchronized(lock) {
             val cur = items.firstOrNull { x -> x.reqId == rid }
             if (cur != null && !cur.entry.sending) ST_QUEUED else ST_SENT
@@ -135,6 +158,7 @@ object ClaudeQueue {
             persist()
         }
         kick()
+        wakeService()
         return true
     }
 
@@ -188,7 +212,7 @@ object ClaudeQueue {
         val ready: List<Item> = synchronized(lock) {
             if (items.isEmpty()) return
             val byReq = items.associateBy { it.entry }
-            val picked = ClaudeQueueLogic.pickReady(items.map { it.entry }, { AgentRuns.tabBusy(it, now) }, { AgentRuns.fixBusy(now) })
+            val picked = ClaudeQueueLogic.pickReady(items.map { it.entry }, { AgentRuns.tabBusy(it, now) }, { AgentRuns.fixBusy(now) }, { !AgentSchedule.isRest(now) })
             picked.forEach { it.sending = true }
             picked.mapNotNull { byReq[it] }
         }

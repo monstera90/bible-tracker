@@ -1,4 +1,5 @@
 package com.app.lifetracker
+// Версия: 1.1 (30.11) — подпись уведомления, пока fix.zip ждут конца перерыва («Агенты не должны работать», AgentSchedule). Откат: AgentKeepAlive.kt 1.0.
 // Версия: 1.0 (29.11) — работа агентов при свёрнутом приложении и заблокированном телефоне (ТЗ пользователя от 29.11). Служба переднего плана держит процесс (а с ним вкладки Claude, опросы страницы, очередь задач, автоскачивание fix.zip и автокоммит), пока у агентов есть дело; процессор не засыпает, пока ждём ответа Claude или действовать пора в ближайшие минуты; на моменты «через несколько часов» (снятие лимита токенов) ставится точный будильник. Откат: удалить файл, вызовы AgentKeepAlive из ClaudeTabs.kt, записи службы и приёмника из AndroidManifest.xml.
 
 import android.app.Activity
@@ -292,6 +293,7 @@ class AgentKeepAliveService : Service() {
 
     private fun textOf(keep: AgentRuns.Keep): String = when {
         keep.running > 0 -> "Агентов в работе: " + keep.running
+        keep.restEnd > 0L && keep.waitAt == 0L -> "Агенты отдыхают — задачи в очереди уйдут в " + AgentRuns.clockOf(keep.restEnd)
         keep.waitAt > 0L && !keep.hot -> "Жду снятия лимита токенов — продолжу в " + AgentRuns.clockOf(keep.waitAt + AgentRuns.RENEW_AFTER_MS)
         keep.waitAt > 0L -> "Лимит токенов снят — продолжаю"
         else -> "Продолжаю задачу"

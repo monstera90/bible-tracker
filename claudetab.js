@@ -1,5 +1,6 @@
 /* ===========================================================================
    claudetab.js
+   Версия: 2.16 (30.11) — экран «Агенты»: (1) кнопки-таймеры стоят на одном расстоянии от «Агент 99:» — подписи с номерами 1–9 дополнены невидимой цифрой, колонки выровнены сеткой, расхождение начнётся только на «Агент 100»; (2) под кнопками агентов — график «Агенты не должны работать» (ПН–ВС, под каждым днём начало и конец перерыва, по умолчанию ПН–ПТ 15:00–21:00; нажатие на день включает/выключает перерыв). В перерыв задачи fix.zip не отдаются агентам, а ждут в очереди оболочки и уходят по одной с концом перерыва, в том числе при погашенном экране; обычные задачи, «Привет» и переписка в чатах от перерыва не зависят (мост `claudeRestGet` / `claudeRestSet`, `ClaudeTabMod.restState`). Откат: claudetab.js 2.15.
    Версия: 2.15 (30.11)
    Версия: 2.14 (30.11)
    Версия: 2.13 (30.11) — значок Claude агента, которому задачу сейчас отправить нельзя (не обновились токены: `tokenWaitEnd`), в боковом ряду вкладки становится блёклым (класс `waiting`), как в плашке сундучка; обновляется раз в 2 с, в том числе на экране «Агенты». Откат: claudetab.js 2.12.
@@ -132,12 +133,27 @@
       // второй экран: агенты и «Привет»
       ".claude-agents-note{font-size:13px;line-height:1.4;margin:0 0 10px;}" +
       ".claude-agents-msg{font-size:13px;line-height:1.4;margin:10px 0 0;min-height:1em;}" +
-      ".claude-agents-grid{margin-top:12px;display:grid;grid-template-columns:1fr 1fr;gap:8px;}" +
-      ".claude-agent-cell{display:flex;align-items:center;justify-content:flex-start;gap:4px;min-width:0;font-size:14px;line-height:1.2;}" +
-      ".claude-agent-name{white-space:nowrap;font-weight:700;min-width:4.7em;}" +
+      // сетка из 4 колонок (подпись, кнопка, подпись, кнопка): ширину подписей задаёт самая широкая — «Агент 99:» (номера 1–9 дополнены невидимой цифрой),
+      // поэтому кнопки стоят вплотную и ровно в столбцах; сдвиг начнётся только на «Агент 100»
+      ".claude-agents-grid{margin-top:12px;display:grid;grid-template-columns:max-content max-content max-content max-content;justify-content:start;align-items:center;column-gap:4px;row-gap:8px;}" +
+      ".claude-agent-cell{display:contents;font-size:14px;line-height:1.2;}" +
+      ".claude-agent-name{white-space:nowrap;font-weight:700;font-size:14px;line-height:1.2;font-variant-numeric:tabular-nums;}" +
+      ".claude-agent-cell:nth-child(even) .claude-agent-name{margin-left:14px;}" +
+      ".claude-agent-pad{visibility:hidden;}" +
       ".claude-agent-btn{flex:0 0 66px;width:66px;box-sizing:border-box;padding:7px 0;border-radius:10px;border:1px solid var(--wood,#5b4a8a);background:var(--tab-bg,var(--parchment,#f4f0f8));color:var(--wood,#5b4a8a);font:inherit;font-size:14px;line-height:1.2;text-align:center;box-shadow:1px 2px 5px rgba(0,0,0,.3);cursor:pointer;-webkit-appearance:none;appearance:none;-webkit-tap-highlight-color:transparent;}" +
       ".claude-agent-btn:active{background:var(--wood,#5b4a8a);color:var(--parchment,#f4f0f8);}" +
-      ".claude-agent-btn.sent{background:var(--wood,#5b4a8a);color:var(--parchment,#f4f0f8);cursor:default;}";
+      ".claude-agent-btn.sent{background:var(--wood,#5b4a8a);color:var(--parchment,#f4f0f8);cursor:default;}" +
+      // график «Агенты не должны работать»: 7 колонок (день, начало, конец перерыва)
+      ".claude-rest-title{font-size:16px;line-height:1.3;margin:22px 0 6px;font-weight:700;}" +
+      ".claude-rest-grid{margin-top:8px;display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:4px;}" +
+      ".claude-rest-col{display:flex;flex-direction:column;gap:4px;min-width:0;}" +
+      ".claude-rest-day,.claude-rest-time{display:block;box-sizing:border-box;width:100%;margin:0;padding:6px 0;border-radius:8px;border:1px solid var(--wood,#5b4a8a);background:var(--tab-bg,var(--parchment,#f4f0f8));color:var(--wood,#5b4a8a);font:inherit;font-size:13px;line-height:1.2;text-align:center;box-shadow:1px 2px 4px rgba(0,0,0,.25);-webkit-appearance:none;appearance:none;-webkit-tap-highlight-color:transparent;}" +
+      ".claude-rest-day{font-weight:700;cursor:pointer;}" +
+      ".claude-rest-day.on{background:var(--wood,#5b4a8a);color:var(--parchment,#f4f0f8);}" +
+      ".claude-rest-time{position:relative;font-size:12px;font-variant-numeric:tabular-nums;cursor:pointer;overflow:hidden;}" +
+      ".claude-rest-time input{position:absolute;top:0;left:0;width:100%;height:100%;margin:0;padding:0;border:0;opacity:0;cursor:pointer;}" +
+      ".claude-rest-col.off .claude-rest-time{opacity:.4;box-shadow:none;cursor:default;}" +
+      ".claude-rest-col.off .claude-rest-time input{cursor:default;}";
     document.head.appendChild(st);
   }
 
@@ -516,12 +532,13 @@
     tabIds().forEach(function(id, i){
       var r = st[id], v = agentBtn(id, r, lm, now);
       if(!v.sent && r && r.err && !r.pending) err = "Агент " + (i + 1) + ": «Привет» не отправлен — " + esc(r.err);
-      html += '<div class="claude-agent-cell"><span class="claude-agent-name">Агент ' + (i + 1) + ':</span>' +
+      html += '<div class="claude-agent-cell"><span class="claude-agent-name">Агент ' + (i + 1) + ':' + (i + 1 < 10 ? '<span class="claude-agent-pad" aria-hidden="true">0</span>' : '') + '</span>' +
         '<button type="button" class="claude-agent-btn' + (v.sent ? ' sent' : '') + '" data-id="' + esc(id) + '"' + ((v.sent || v.wait) ? ' disabled' : '') + '>' + v.t + '</button></div>';
     });
     if(html !== lastAgentsHtml){ box.innerHTML = html; lastAgentsHtml = html; }
     var msg = document.getElementById("claudeHelloMsg");
     if(msg) msg.textContent = agentsMsg || err;
+    paintRestStatus();
     markWaiting();
   }
   // only — id одного агента (кнопка «Привет» в его клетке); без него — всем, у кого «Привета» ещё нет
@@ -546,6 +563,112 @@
     agentsMsg = out.length ? out.join(" ") : "Не удалось отправить «Привет».";
     paintAgents();
   }
+  // ---------- график «Агенты не должны работать» ----------
+  // Перерыв по дням недели (ПН…ВС): начало и конец. В перерыв задачи fix.zip не отдаются агентам, а ждут в очереди оболочки (ClaudeQueue) и уходят
+  // по одной, когда перерыв кончится — оболочка делает это сама, и при погашенном экране. Обычные задачи, «Привет» и чаты перерывом не ограничены.
+  // График хранится в оболочке (SharedPreferences): страница только показывает и меняет его.
+  var REST_DAYS = ["ПН", "ВТ", "СР", "ЧТ", "ПТ", "СБ", "ВС"];
+  var restDays = null; // [{on, s, e}] — минуты от полуночи; null — оболочка не умеет или не ответила
+  var restMsg = "";
+  function restBridge(){
+    var b = window.LifeTrackerNative;
+    return (b && typeof b.claudeRestGet === "function" && typeof b.claudeRestSet === "function") ? b : null;
+  }
+  function restRead(){
+    var b = restBridge();
+    if(!b) return null;
+    try{
+      var o = JSON.parse(b.claudeRestGet() || "{}");
+      return (o && Array.isArray(o.days) && o.days.length === 7) ? o : null;
+    }catch(e){ return null; }
+  }
+  // {rest: сейчас перерыв, end: когда кончится (мс)}; без моста — перерыва нет
+  function restState(){
+    var o = restRead();
+    return o ? { rest: !!o.rest, end: Number(o.end) || 0 } : { rest: false, end: 0 };
+  }
+  function p2(n){ return (n < 10 ? "0" : "") + n; }
+  function minText(m){ m = Math.max(0, Math.min(1439, Math.floor(Number(m) || 0))); return p2(Math.floor(m / 60)) + ":" + p2(m % 60); }
+  function minParse(v){
+    var m = /^(\d{1,2}):(\d{2})/.exec(String(v || ""));
+    if(!m) return -1;
+    var h = +m[1], mi = +m[2];
+    return (h < 24 && mi < 60) ? h * 60 + mi : -1;
+  }
+  function restTimeCell(i, k, d){
+    var v = minText(d[k]);
+    return '<label class="claude-rest-time"><span>' + v + '</span><input type="time" step="60" value="' + v + '" data-day="' + i + '" data-k="' + k + '"' + (d.on ? '' : ' disabled') + '></label>';
+  }
+  function paintRestGrid(){
+    var box = document.getElementById("claudeRestGrid");
+    if(!box || !restDays) return;
+    var html = "";
+    restDays.forEach(function(d, i){
+      html += '<div class="claude-rest-col' + (d.on ? '' : ' off') + '">' +
+        '<button type="button" class="claude-rest-day' + (d.on ? ' on' : '') + '" data-day="' + i + '">' + REST_DAYS[i] + '</button>' +
+        restTimeCell(i, "s", d) + restTimeCell(i, "e", d) + '</div>';
+    });
+    box.innerHTML = html;
+  }
+  function restSave(){
+    var b = restBridge();
+    if(!b || !restDays) return;
+    var ok = false;
+    try{ ok = !!b.claudeRestSet(JSON.stringify(restDays.map(function(d){ return { on: !!d.on, s: d.s, e: d.e }; }))); }catch(e){ ok = false; }
+    restMsg = ok ? "" : "Не удалось сохранить график.";
+    paintRestStatus();
+  }
+  // строка под графиком: сейчас перерыв или рабочее время
+  function paintRestStatus(){
+    var el = document.getElementById("claudeRestStatus");
+    if(!el) return;
+    if(!restBridge()){ el.textContent = "Нужна обновлённая оболочка приложения."; return; }
+    var st = restState(), t = "";
+    if(st.rest && st.end){
+      var d = new Date(st.end), same = d.toDateString() === new Date().toDateString();
+      t = "Сейчас перерыв до " + (same ? "" : REST_DAYS[(d.getDay() + 6) % 7] + " ") + hhmm(st.end) + ": задачи fix.zip ждут в очереди.";
+    }else{
+      t = "Сейчас рабочее время: задачи fix.zip уходят агентам.";
+    }
+    el.textContent = restMsg ? restMsg + " " + t : t;
+  }
+  function bindRest(){
+    var box = document.getElementById("claudeRestGrid");
+    if(!box) return;
+    restDays = null;
+    var o = restRead();
+    if(o){
+      restDays = o.days.map(function(d){
+        var s = minParse(minText(d && d.s)), e = minParse(minText(d && d.e));
+        return { on: !!(d && d.on), s: s < 0 ? 900 : s, e: e < 0 ? 1260 : e };
+      });
+    }
+    restMsg = "";
+    paintRestGrid();
+    paintRestStatus();
+    box.addEventListener("click", function(ev){
+      var t = ev.target;
+      while(t && t !== box && !(t.getAttribute && t.getAttribute("data-day") && t.tagName === "BUTTON")) t = t.parentNode;
+      if(!t || t === box || !restDays) return;
+      var d = restDays[+t.getAttribute("data-day")];
+      if(!d) return;
+      d.on = !d.on;
+      paintRestGrid();
+      restSave();
+    });
+    box.addEventListener("change", function(ev){
+      var inp = ev.target;
+      if(!inp || inp.tagName !== "INPUT" || !restDays) return;
+      var d = restDays[+inp.getAttribute("data-day")], k = inp.getAttribute("data-k"), m = minParse(inp.value);
+      if(!d || (k !== "s" && k !== "e")) return;
+      if(m < 0){ inp.value = minText(d[k]); return; } // время стёрто — оставляем прежнее
+      d[k] = m;
+      var sp = inp.previousSibling;
+      if(sp && sp.tagName === "SPAN") sp.textContent = minText(m);
+      restSave();
+    });
+  }
+
   function renderAgents(){
     var c = document.getElementById("settingsTabContent");
     if(!c) return;
@@ -561,6 +684,10 @@
         '<button type="button" class="claude-pick-mode" id="claudeHelloAllBtn">Отправить всем «Привет»</button>' +
         '<div class="claude-agents-msg" id="claudeHelloMsg"></div>' +
         '<div class="claude-agents-grid" id="claudeAgentsList"></div>' +
+        '<h4 class="claude-rest-title">Агенты не должны работать</h4>' +
+        '<div class="claude-agents-note">Сверху — начало перерыва, снизу — конец. Нажмите на день, чтобы включить или выключить перерыв в этот день.</div>' +
+        '<div class="claude-rest-grid" id="claudeRestGrid"></div>' +
+        '<div class="claude-agents-msg" id="claudeRestStatus"></div>' +
       '</div>' +
       '<div class="mdeditor-fab-row">' +
         '<button type="button" class="mdeditor-fab-btn" id="claudeAgentsInfoBtn" title="Информация">' + ICON_INFO + '</button>' +
@@ -573,6 +700,7 @@
       var id = t && t.getAttribute && t.getAttribute("data-id");
       if(id && !t.disabled){ agentsMsg = ""; sendHelloAll(id); }
     });
+    bindRest();
     document.getElementById("claudeAgentsInfoBtn").addEventListener("click", renderAgentsInfo);
     document.getElementById("claudeAgentsHomeBtn").addEventListener("click", function(){ render(); });
     paintAgents();
@@ -591,6 +719,7 @@
       '<div class="task-info-body">' +
         item(ICON_AGENTS, "«Привет» не делает агента занятым: он по-прежнему свободен для задач. Но у него сразу начинается окно токенов 5 ч 1 мин — через это время токены обновятся. Дадите задачу раньше — отсчёт останется от «Привета».") +
         item(ICON_SEND, "«Отправить всем «Привет»» шлёт «Привет» всем агентам, у которых кнопка не закрашена и которые не работают над задачей.") +
+        item(ICON_AGENTS, "«Агенты не должны работать»: под каждым днём недели — начало и конец перерыва (по умолчанию ПН–ПТ с 15:00 до 21:00). Нажмите на время, чтобы изменить, на название дня — чтобы выключить или включить перерыв в этот день. В перерыв задачи fix.zip, отправленные агентам или поставленные на это время, не уходят сразу, а встают в очередь и с концом перерыва отправляются по одной по мере продвижения очереди. Это работает и при заблокированном телефоне. Переписываться с агентами в чатах, отправлять «Обычную задачу» и «Привет» можно в любое время.") +
         item(ICON_PLUS, "У каждого агента своя кнопка. «Привет» (не закрашена) — нажмите, и «Привет» уйдёт только этому агенту. Закрашена — «Привет» ушёл (или агенту дали задачу), на кнопке время, когда токены сбросятся; повторно её нажать нельзя.") +
       '</div>' +
       '<div class="mdeditor-fab-row">' +
@@ -843,6 +972,6 @@
   }
 
   var api = { focusTab: focusTab, render: render, toggleAgents: toggleAgents, onSwitch: onSwitch, hide: hide,
-    tabIds: tabIds, pickFreeTab: pickFreeTab, nextFreeAt: nextFreeAt, tokenWaitEnd: tokenWaitEnd, canSendTask: canSendTask, canSendImages: canSendImages, canSendPlain: canSendPlain, sendTask: sendTask, canQueue: canQueue, queueTask: queueTask, queueState: queueState, queueCancel: queueCancel, queueRelease: queueRelease, pollResults: pollResults, ensureStyle: ensureStyle, tabIconHtml: tabIconHtml, onTaskResult: null, onTaskCommit: null };
+    tabIds: tabIds, pickFreeTab: pickFreeTab, nextFreeAt: nextFreeAt, tokenWaitEnd: tokenWaitEnd, canSendTask: canSendTask, canSendImages: canSendImages, canSendPlain: canSendPlain, sendTask: sendTask, canQueue: canQueue, queueTask: queueTask, queueState: queueState, queueCancel: queueCancel, queueRelease: queueRelease, restState: restState, pollResults: pollResults, ensureStyle: ensureStyle, tabIconHtml: tabIconHtml, onTaskResult: null, onTaskCommit: null };
   window.ClaudeTabMod = api;
 })();

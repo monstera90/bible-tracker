@@ -1,4 +1,5 @@
 package com.app.lifetracker
+// Версия: 30.17 (30.11) — график «Агенты не должны работать»: `claudeRestGet()` / `claudeRestSet(json)` (AgentSchedule): дни недели и время перерыва, в перерыв fix.zip ждут в очереди ClaudeQueue. Версию моста не меняет — страница проверяет наличие методов. Откат: NativeBridge.kt 30.16.
 // Версия: 30.16 (30.11) — `claudeAttachRepo()`: кнопка «ящик со стрелкой вверх» нижнего ряда вкладки Claude — скачать архив репозитория с GitHub и прикрепить его в текущий диалог (ClaudeTabs.attachRepo). Версию моста не меняет — страница проверяет наличие метода. Откат: NativeBridge.kt 30.15.
 // Версия: 30.15 (29.11) — мост версии 46: `utabOpen(id, url)` — ссылка из приложения ложится поверх истории вкладки «Ссылки» ряда «Интернет» (UserTabs 9.0). Откат: NativeBridge.kt 30.14.
 // Версия: 30.15 (29.11) — `claudeHelloAll(skipJson)` / `claudeHelloState()`: «Отправить всем «Привет»» на втором экране вкладки Claude (ClaudeTabs.sendHelloAll, AgentHello). Версию моста не меняет — страница проверяет наличие методов. Откат: NativeBridge.kt 30.14.
@@ -1038,6 +1039,24 @@ class NativeBridge(private val activity: MainActivity) {
     fun claudeQueueRelease(mode: String?): Int {
         if (!activity.pageTrusted) return 0
         return try { ClaudeQueue.release(mode) } catch (e: Exception) { 0 }
+    }
+
+    /** График «Агенты не должны работать»: JSON {days: [{on, s, e}] ПН…ВС (минуты от полуночи), rest: сейчас перерыв, end: когда он кончится (мс, 0 — нет)}. */
+    @JavascriptInterface
+    fun claudeRestGet(): String {
+        if (!activity.pageTrusted) return "{}"
+        return try { AgentSchedule.stateJson(activity.applicationContext) } catch (e: Exception) { "{}" }
+    }
+
+    /** Сохранить график: JSON-массив из 7 объектов {on, s, e} (ПН…ВС). true — сохранён; очередь и служба сразу пересчитываются. */
+    @JavascriptInterface
+    fun claudeRestSet(json: String?): Boolean {
+        if (!activity.pageTrusted) return false
+        return try {
+            val ok = AgentSchedule.save(activity.applicationContext, json)
+            if (ok) ClaudeQueue.scheduleChanged()
+            ok
+        } catch (e: Exception) { false }
     }
 
     /**

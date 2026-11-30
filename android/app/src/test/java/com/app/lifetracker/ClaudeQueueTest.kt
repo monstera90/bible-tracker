@@ -1,4 +1,5 @@
 package com.app.lifetracker
+// Версия: 1.2 (30.11) — тесты перерыва «Агенты не должны работать»: fix.zip не уходят и агента не занимают, обычные задачи идут. Откат: ClaudeQueueTest.kt 1.1.
 // Версия: 1.1 (29.11) — тесты «не закоммиченный fix.zip держит очередь fix.zip» (ответ не пришёл, сбой коммита, перезапуск приложения). Откат: ClaudeQueueTest.kt 1.0.
 // Версия: 1.0 (28.11) — тесты очереди задач: правила отправки (ClaudeQueueLogic.pickReady) и занятость агента / очереди fix.zip (AgentRuns.tabBusy / fixBusy / releaseWaiting).
 
@@ -38,6 +39,21 @@ class ClaudeQueueTest {
     @Test fun onlyOneFixAtATimeAcrossAgents() {
         val q = listOf(e("a", "main", false), e("b", "x1", false))
         assertEquals(listOf("a"), ids(ClaudeQueueLogic.pickReady(q, { false }, { false })))
+    }
+
+    @Test fun restBlocksFixButNotPlain() {
+        val q = listOf(e("a", "main", false), e("b", "x1", true))
+        assertEquals(listOf("b"), ids(ClaudeQueueLogic.pickReady(q, { false }, { false }, { false })))
+    }
+
+    @Test fun restFixDoesNotReserveItsAgentForPlain() {
+        val q = listOf(e("a", "main", false), e("b", "main", true))
+        assertEquals(listOf("b"), ids(ClaudeQueueLogic.pickReady(q, { false }, { false }, { false })))
+    }
+
+    @Test fun afterRestFixesGoOneByOne() {
+        val q = listOf(e("a", "main", false), e("b", "x1", false), e("c", "x2", false))
+        assertEquals(listOf("a"), ids(ClaudeQueueLogic.pickReady(q, { false }, { false }, { true })))
     }
 
     @Test fun fixWaitsWhileFixBusy() {

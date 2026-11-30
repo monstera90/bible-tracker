@@ -1,4 +1,5 @@
 package com.app.lifetracker
+// Версия: 3.2 (30.11) — график «Агенты не должны работать» ([AgentSchedule]): [keepState] учитывает ждущие в очереди fix.zip — пока идёт перерыв, служба переднего плана держит процесс (будильник на конец перерыва, процессор — за [KEEP_LEAD_MS] до него), а после конца ещё [QUEUE_HOT_AFTER_REST_MS], чтобы очередь успела отправить задачу при погашенном экране. Откат: AgentRuns.kt 3.1.
 // Версия: 3.1 (30.11) — [tokensOutUntil]: токены кончились у АГЕНТА (вкладки) по странице чата — независимо от запусков и задач; до времени снятия лимита (со страницы, иначе окно «Привета», иначе 5 ч 1 мин) агенту нельзя отправить задачу ([ClaudeTabs.helloState] → поле `tok`, страница claudetab.js 2.12). Снимается, когда Claude снова пишет ответ или показано «Далее» / вопрос. Откат: AgentRuns.kt 3.0.
 // Версия: 3.0 (29.11) — токены кончились, а время снятия лимита со страницы не прочитано: если у агента идёт окно токенов от «Привета» ([AgentHello.windowEnd]), ждём его конца (5 ч 1 мин от «Привета»), а не от остановки запуска. Прочитанное со страницы время по-прежнему важнее. Откат: AgentRuns.kt 2.9.
 // Версия: 2.9 (29.11) — «Claude задал вопрос»: состояние [ST_ASK] (кружок с «?» справа от камеры; нажатие открывает вкладку агента, где ждёт вопрос). Запуск, на котором Claude остановился с вопросом (страница сообщила kind "ask"), ждёт человека: держит агента и очередь, как «Далее»; ответ человека (Claude снова пишет) или пришедший fix.zip возвращают его в работу. Откат: AgentRuns.kt 2.8.
@@ -522,6 +523,7 @@ object AgentRuns {
     // ---------- работа в фоне (AgentKeepAlive) ----------
 
     const val KEEP_LEAD_MS = 2L * 60_000L // процессор просыпается за столько до момента, когда нужно действовать (снятие лимита)
+    const val QUEUE_HOT_AFTER_REST_MS = 10L * 60_000L // после конца перерыва ждущая fix.zip держит процессор столько, чтобы очередь её отправила
     const val KEEP_GIVEUP_MS = 60L * 60_000L // ждём снятия лимита не дольше, чем столько после назначенного времени (дальше — только руками)
 
     /**
@@ -529,7 +531,7 @@ object AgentRuns {
      * [hot] — процессор не должен засыпать (ответ ждём прямо сейчас или действовать пора в ближайшие минуты); [nextAt] — ближайший момент,
      * к которому надо проснуться, мс (0 — будить не нужно); [running] — сколько запусков идёт; [waitAt] — когда снимется ближайший лимит токенов (0 — нет).
      */
-    class Keep(val alive: Boolean, val hot: Boolean, val nextAt: Long, val running: Int, val waitAt: Long)
+    class Keep(val alive: Boolean, val hot: Boolean, val nextAt: Long, val running: Int, val waitAt: Long, val restEnd: Long = 0L)
 
     /**
      * Нужна ли оболочке служба, процессор и будильник именно сейчас. Правила повторяют то, что приложение делает само:
@@ -547,6 +549,7 @@ object AgentRuns {
         var next = 0L
         var running = 0
         var waitAt = 0L
+        var restEnd = 0L
         for (r in list) {
             when (r.state) {
                 ST_RUN -> if (!r.released) { // снятое человеком ожидание: ответа от Claude уже не ждём
@@ -571,7 +574,23 @@ object AgentRuns {
                 }
             }
         }
-        return Keep(alive, hot, next, running, waitAt)
+        // fix.zip ждут в очереди конца перерыва («Агенты не должны работать»): процесс не должен умереть, а к концу перерыва телефон должен проснуться
+        try {
+            if (ClaudeQueue.fixWaiting()) {
+                val end = AgentSchedule.restEnd(now)
+                if (end > 0L) {
+                    alive = true
+                    restEnd = end
+                    val wake = end - KEEP_LEAD_MS
+                    if (now >= wake) hot = true
+                    else if (next == 0L || wake < next) next = wake
+                } else if (now - AgentSchedule.lastRestEnd(now) < QUEUE_HOT_AFTER_REST_MS) {
+                    alive = true
+                    hot = true
+                }
+            }
+        } catch (e: Exception) { }
+        return Keep(alive, hot, next, running, waitAt, restEnd)
     }
 
     /** Для тестов. */
