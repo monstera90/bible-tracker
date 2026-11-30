@@ -1,6 +1,7 @@
 /* ===========================================================================
    my.js
    Основная логика приложения «График чтения Библии»
+   Версия: 159.2 (30.11) — «Общий таймер» (itemcards.js 53.0): деп `sharedTimers` у `initItemCardsModule` (`active`/`canWrite`/`deviceId`/`put`/`list`) — запись состояния общих таймеров в группу `/groups/<id>/sharedTimers/<id таймера>` = {c: шифротекст (тот же групповой ключ, что у общих задач), t} через `patchGroupCloud`, чтение и расшифровка списка через `fetchGroupCloudPath`/`decryptGroupContent`; записи старше 7 дней при чтении удаляются. Читатель группы (viewer) только получает чужие запуски. Откат: my.js 159.1.
    Версия: 159.1 (30.11) — вкладка «Настроение»: при входе всегда открывается диаграмма (`Mood.resetMoodTabView`), «Карта настроений» (mood.js 1.5) открывается кнопкой справа от заголовка. Откат: my.js 159.0.
    Версия: 159.0 (30.11)
    Версия: 158.0 (30.11)
@@ -11824,6 +11825,38 @@
         },
         addTaskFromQr: addTaskFromQr,
         deleteTaskFromQr: deleteTaskFromQr,
+        // «Общий таймер»: запуск и остановка таймера ходят через группу общих задач (itemcards.js: publishShared / pollShared)
+        sharedTimers: {
+          active: function(){ return !!(sharedGroup && sharedGroup.groupId) && isGroupTasksActive() && !isOfflineMode(); },
+          canWrite: function(){ return !isGroupTasksReadOnly(); },
+          deviceId: function(){ try{ return getDeviceId(); }catch(e){ return ""; } },
+          put: function(id, obj, t){
+            var gid = sharedGroup && sharedGroup.groupId;
+            if(!gid) return Promise.reject(new Error("no_group"));
+            return encryptGroupContent(gid, obj).then(function(c){
+              var patch = {};
+              patch["sharedTimers/" + id] = { c: c, t: Number(t) || Date.now() };
+              return patchGroupCloud(gid, patch);
+            });
+          },
+          list: function(){
+            var gid = sharedGroup && sharedGroup.groupId;
+            if(!gid) return Promise.resolve([]);
+            return fetchGroupCloudPath(gid, "sharedTimers").then(function(o){
+              if(!o || typeof o !== "object") return [];
+              var now = Date.now(), ids = [];
+              Object.keys(o).forEach(function(id){
+                var r = o[id];
+                if(!r || typeof r.c !== "string") return;
+                if(now - (Number(r.t) || 0) > 7 * 24 * 3600 * 1000){ deleteGroupCloudPath(gid, "sharedTimers/" + id).catch(function(){}); return; } // давно не трогали — убираем из базы
+                ids.push(id);
+              });
+              return Promise.all(ids.map(function(id){
+                return decryptGroupContent(gid, o[id].c).then(function(d){ return { id: id, t: Number(o[id].t) || 0, data: d }; }, function(){ return null; });
+              })).then(function(arr){ return arr.filter(Boolean); });
+            });
+          }
+        },
         addClimb: function(m){ ensureWorkoutsStore(); return window.WorkoutsTab && window.WorkoutsTab.addClimb ? window.WorkoutsTab.addClimb(m) : { status: "error" }; }, // «+ к высоте»: метры в сегодняшнюю тренировку / общий счётчик высоты
         // «Комбинированный»: выбор вкладки/закладки, открытие и задача по id
         getComboTabs: getComboTabList,

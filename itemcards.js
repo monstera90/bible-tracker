@@ -1,5 +1,6 @@
 /* ===========================================================================
    itemcards.js
+   Версия: 53.0 (30.11) — структурная правка: «Общий таймер» (пункт «+» после «Скрытого таймера»): обычная карточка-таймер с признаком `shared` (ходит через облако в `cloudShape`), QR — `lt://v1/stimer/<секунды>[/<название>]` (`STIMER_PREFIX`, `qrTextFor`). Запуск и остановка одного участника группы повторяются у остальных: состояние (название, время, момент окончания, «идёт»/«выключен») ходит через группу — `/groups/<id>/sharedTimers/<id таймера>` (шифрование как у общих задач), в my.js это `deps.sharedTimers`. Id таймера считается от времени и названия (`timerCodeId(..., shared)`, «s»-хеш), поэтому у всех участников он один, карточка на другом телефоне не нужна. Новое: `publishShared`/`publishSharedRaw`, `pollShared`/`applySharedList` (опрос раз в 4 с, пока идёт общий таймер, иначе раз в 10 с, только при открытом приложении), очередь `pendingSharedTimers_v1` (скан в окне ярлыка → публикация при открытии приложения), `drainPendingShared`. Остановка в острове, шторке или виджете тоже доходит до остальных (при следующем опросе). Нужны правки cardscan.js 6.1 и my.js 159.2. Откат: itemcards.js 52.0.
    Версия: 52.0 (28.11)
    Версия: 50.0 (21.11) — привычка в приложении как в виджете: одно нажатие (после ожидания 400 мс) открывает карту дней, два подряд отмечают сегодня без слоя (`habitTap`); путь `alarmmark:` использует то же решение по нажатию на будильник. Откат: itemcards.js 49.9.
    Версия: 49.9 (21.11) — карточка «Будильник» в приложении ведёт себя как в виджете: не заведён — заводится (одним или двумя нажатиями); заведён — одно нажатие заглушает звонок (повторы остаются), два подряд выключают совсем (`alarmTapDecision`, `silenceAlarmForCard`; мост ≥ 41: `cardAlarmTap`, `silenceCardAlarm`). Откат: itemcards.js 49.8.
@@ -110,6 +111,7 @@ window.initItemCardsModule = function(deps){
   var QR_PREFIX = "lt://v1/card/";
   var TIMER_PREFIX = "lt://v1/timer/";
   var HTIMER_PREFIX = "lt://v1/htimer/"; // «скрытый таймер»: тот же код таймера, но без острова и уведомления «идёт»
+  var STIMER_PREFIX = "lt://v1/stimer/"; // «общий таймер»: тот же код таймера, запуск и остановка повторяются у остальных участников группы
   var ALARM_PREFIX = "lt://v1/alarm/";   // «будильник»: время, повтор и название в самом коде
   var ALARM_EVERY = [5, 15, 30];         // варианты повтора, минут
   var ALARM_TIMES_MAX = 4;               // повторов не больше четырёх (всего звонков до пяти)
@@ -183,7 +185,7 @@ var PENDING_CLIMB_KEY = "pendingScanClimb_v1"; // очередь «окно яр
     }
     if(c && c.type === "timer" && c.seconds > 0){
       var t = timerQrTitle(c.title);
-      return (c.noIsland ? HTIMER_PREFIX : TIMER_PREFIX) + (c.seconds | 0) + (t ? "/" + t : "") + colorTail(c);
+      return (c.shared ? STIMER_PREFIX : (c.noIsland ? HTIMER_PREFIX : TIMER_PREFIX)) + (c.seconds | 0) + (t ? "/" + t : "") + colorTail(c);
     }
     if(c && c.type === "alarm" && alarmHM(c)){ // будильник: время, повтор и название в самом коде (lt://v1/alarm/0730,15,3/Подъём)
       var ah = alarmHM(c), aev = alarmEvery(c), at0 = timerQrTitle(c.title);
@@ -206,19 +208,20 @@ var PENDING_CLIMB_KEY = "pendingScanClimb_v1"; // очередь «окно яр
   // таймер из отсканированного кода: «виртуальная» карточка (в список не попадает); id считается от времени и названия,
   // поэтому повторный скан того же кода перезапускает тот же таймер, а разные коды не мешают друг другу
   var virtualCards = {};
-  function timerCodeId(seconds, title, hidden){
-    var str = (hidden ? "h|" : "") + seconds + "|" + title, h1 = 5381, h2 = 52711; // у скрытого таймера свой id: не мешает обычному с тем же временем и названием
+  function timerCodeId(seconds, title, hidden, shared){
+    var str = (shared ? "s|" : (hidden ? "h|" : "")) + seconds + "|" + title, h1 = 5381, h2 = 52711; // у скрытого и общего таймера свой id: не мешает обычному с тем же временем и названием; у общего он одинаков на всех устройствах
     for(var i = 0; i < str.length; i++){
       var ch = str.charCodeAt(i);
       h1 = ((h1 * 33) ^ ch) >>> 0;
       h2 = ((h2 * 31) + ch) >>> 0;
     }
-    return "q" + h1.toString(36) + h2.toString(36);
+    return (shared ? "s" : "q") + h1.toString(36) + h2.toString(36);
   }
   function timerFromCode(p){
     var title = String(p.title || "").slice(0, 80);
-    var vc = { id: timerCodeId(p.seconds, title, !!p.hidden), type: "timer", title: title, icon: "", date: "", seconds: p.seconds, virtual: true };
+    var vc = { id: timerCodeId(p.seconds, title, !!p.hidden, !!p.shared), type: "timer", title: title, icon: "", date: "", seconds: p.seconds, virtual: true };
     if(p.hidden) vc.noIsland = 1;
+    if(p.shared) vc.shared = 1; // общий таймер: запуск и остановка уходят в группу
     if(p.color) vc.color = p.color; // цвет из кода (нет — сиреневый по умолчанию)
     virtualCards[vc.id] = vc;
     return vc;
@@ -264,6 +267,7 @@ var PENDING_CLIMB_KEY = "pendingScanClimb_v1"; // очередь «окно яр
   function runId(c){
     if(!c) return "";
     if(c.type === "alarm") return alarmCodeId(c); // у будильника id считается от кода
+    if(c.type === "timer" && c.shared && !c.virtual) return timerCodeId(c.seconds | 0, timerQrTitle(c.title), false, true); // общий: id одинаков у всех участников
     if(c.noIsland && !c.virtual) return timerCodeId(c.seconds | 0, timerQrTitle(c.title), true);
     return c.id;
   }
@@ -508,6 +512,7 @@ var PENDING_CLIMB_KEY = "pendingScanClimb_v1"; // очередь «окно яр
     if(r.hidden) o.hidden = 1; // «скрыть» — общий признак карточки любого типа
     if(r.fav) o.fav = 1; // «избранное» — тоже общий признак
     if(r.type === "timer" && r.noIsland) o.noIsland = 1; // скрытый таймер: без острова и уведомления «идёт»
+    if(r.type === "timer" && r.shared) o.shared = 1;     // общий таймер: запуск и остановка ходят через группу
     var col = cardColor(r); if(col) o.color = col; // цвет карточки — у любого типа (пусто — без цвета)
     if(r.type === "habit"){
       o.days = habitDays(r);
@@ -1014,6 +1019,7 @@ var PENDING_CLIMB_KEY = "pendingScanClimb_v1"; // очередь «окно яр
     var st = timerFaceState(c), a = timerArcAttrs(st.frac), title = String(c.title || "Таймер").trim() || "Таймер";
     var tw = title.length * 10.8 * 0.56, num = st.num;
     var h = '<svg class="item-card-timer-svg" viewBox="0 0 100 102" aria-hidden="true">';
+    if(c.shared) h += '<g class="tf-shared" fill="#fff" fill-opacity="0.85"><circle cx="90" cy="5.4" r="2.3"/><circle cx="95.2" cy="5.4" r="2.3"/></g>'; // метка «общий таймер»: два кружка
     h += '<text x="50" y="18.4" font-size="10.8" text-anchor="middle" fill="#fff" font-weight="700"' + (tw > 86 ? ' textLength="86" lengthAdjust="spacingAndGlyphs"' : '') + ' font-family="\'Palatino Linotype\',Georgia,serif">' + escapeHtml(title) + '</text>';
     h += '<circle class="tf-track" cx="50" cy="59" r="' + TF_R + '" fill="none" stroke="#fff" stroke-width="3.8" stroke-opacity="' + a.trackOpacity + '"/>';
     h += '<circle class="tf-arc" cx="50" cy="59" r="' + TF_R + '" fill="none" stroke="#fff" stroke-width="3.8" pathLength="100" stroke-dasharray="' + a.dash + '" transform="rotate(-90 50 59)"/>';
@@ -1078,6 +1084,7 @@ var PENDING_CLIMB_KEY = "pendingScanClimb_v1"; // очередь «окно яр
     html += '<div class="item-type-menu" id="itemTypeMenu" style="display:none;">' +
       '<button type="button" class="workbooks-run-btn" data-type="timer">Таймер</button>' +
       '<button type="button" class="workbooks-run-btn" data-type="htimer">Скрытый таймер</button>' +
+      '<button type="button" class="workbooks-run-btn" data-type="stimer">Общий таймер</button>' +
       '<button type="button" class="workbooks-run-btn" data-type="alarm">Будильник</button>' +
       '<button type="button" class="workbooks-run-btn" data-type="weather">Погода</button>' +
       '<button type="button" class="workbooks-run-btn" data-type="climb">+ к высоте</button>' +
@@ -1815,7 +1822,7 @@ var PENDING_CLIMB_KEY = "pendingScanClimb_v1"; // очередь «окно яр
     var list = loadCards();
     var c = findCard(id);
     if(!c) return;
-    if(c.type === "timer" && c.noIsland){ try{ var apiD = getTimerApi(); if(apiD && apiD.cancel) apiD.cancel(runId(c)); }catch(e){} } // идущий скрытый таймер без карточки остановить было бы нечем
+    if(c.type === "timer" && (c.noIsland || c.shared)){ try{ var apiD = getTimerApi(); if(apiD && apiD.cancel) apiD.cancel(runId(c)); }catch(e){} } // идущий скрытый таймер без карточки остановить было бы нечем
     if(c.type === "alarm"){ try{ var apiDA = getAlarmApi(); if(apiDA && apiDA.cancel) apiDA.cancel(runId(c)); }catch(e){} } // заведённый будильник без карточки выключить было бы нечем
     cardsCache = list.filter(function(x){ return x.id !== id; });
     delete revealedIds[id];
@@ -1839,7 +1846,7 @@ var PENDING_CLIMB_KEY = "pendingScanClimb_v1"; // очередь «окно яр
   }
 
   // ---------- форма создания / правки ----------
-  var TYPE_LABEL = { timer: "Таймер", alarm: "Будильник", weather: "Погода", climb: "+ к высоте", htimer: "Скрытый таймер", item: "Предмет", task: "Создавать задачу", habit: "Привычка", datenote: DATENOTE_TITLE, reminder: REMINDER_TITLE, remind: "Напоминание", combo: "Комбинированный" };
+  var TYPE_LABEL = { timer: "Таймер", alarm: "Будильник", weather: "Погода", climb: "+ к высоте", htimer: "Скрытый таймер", stimer: "Общий таймер", item: "Предмет", task: "Создавать задачу", habit: "Привычка", datenote: DATENOTE_TITLE, reminder: REMINDER_TITLE, remind: "Напоминание", combo: "Комбинированный" };
   // выбор цвета карточки (необязательный, у любого типа): разметка и привязка; сиреневый квадрат — цвет по умолчанию (пустое значение)
   function colorPaletteHtml(type, domId){
     var h = '<div class="item-form-hint">' + (type === "habit"
@@ -1883,19 +1890,24 @@ var PENDING_CLIMB_KEY = "pendingScanClimb_v1"; // очередь «окно яр
     var isNew = !card;
     ensureHabitStyles();
     var hideIsland = (type === "htimer") || !!(card && card.noIsland && card.type === "timer"); // «Скрытый таймер»: форма как у таймера
-    if(type === "htimer") type = "timer";
-    var colorKey = hideIsland ? "htimer" : type; // цвет по умолчанию запоминается отдельно для скрытых таймеров
+    var isShared = (type === "stimer") || !!(card && card.shared && card.type === "timer");    // «Общий таймер»: форма как у таймера
+    if(type === "htimer" || type === "stimer") type = "timer";
+    var colorKey = isShared ? "stimer" : (hideIsland ? "htimer" : type); // цвет по умолчанию запоминается отдельно для скрытых и общих таймеров
     var isSingle = (type === "datenote" || type === "reminder"); // «Мой дневник» и «Напоминалка»: в форме только цвет
     var data = card ? JSON.parse(JSON.stringify(card)) : {
       type: type, title: isSingle ? TYPE_LABEL[type] : "", icon: DEFAULT_ICON[type] || "", date: isSingle ? "" : todayIso(), seconds: 0
     };
     if(type === "climb" && !card) data.meters = 0;
     if(isNew && hideIsland) data.noIsland = 1;
+    if(isNew && isShared) data.shared = 1;
     data.color = isNew ? defaultColorFor(colorKey) : cardColor(card); // новая карточка — с запомненным цветом этого типа
     var colorTouched = false;
     if(type === "habit" && isNew) data.days = [];
     var html = '<div class="mdeditor-tab item-card-form" id="itemCardForm">';
-    html += '<h3 class="common-tab-title">' + escapeHtml(TYPE_LABEL[hideIsland ? "htimer" : type]) + '</h3>';
+    html += '<h3 class="common-tab-title">' + escapeHtml(TYPE_LABEL[isShared ? "stimer" : (hideIsland ? "htimer" : type)]) + '</h3>';
+    if(isShared){
+      html += '<div class="item-form-hint">Время и название зашиты в код. Кто из участников вашей группы (общие задачи) запустит или остановит такой таймер — карточкой, сканом кода или в виджете, — у остальных он запустится и остановится тоже: у всех идёт один и тот же отсчёт. Карточка на другом телефоне не нужна, достаточно, чтобы приложение было открыто. Без группы таймер работает как обычный.</div>';
+    }
     if(hideIsland){
       html += '<div class="item-form-hint">Работает как обычный таймер, но не показывается ни в динамическом острове, ни в шторке: виден только на этой вкладке и на карточке при сканировании кода. В конце срабатывает как обычный — вибрация и уведомление.</div>';
     }
@@ -2201,7 +2213,8 @@ var PENDING_CLIMB_KEY = "pendingScanClimb_v1"; // очередь «окно яр
       } else {
         var cur = findCard(card.id);
         if(cur){
-          var oldRun = (cur.type === "timer" && cur.noIsland) ? runId(cur) : "";
+          var oldRun = (cur.type === "timer" && (cur.noIsland || cur.shared)) ? runId(cur) : "";
+          var oldSharedSpec = (cur.type === "timer" && cur.shared) ? { id: runId(cur), title: timerQrTitle(cur.title), sec: cur.seconds | 0 } : null;
           var oldAlarm = cur.type === "alarm" ? runId(cur) : "";
           cur.title = data.title;
           cur.icon = data.icon;
@@ -2216,6 +2229,7 @@ var PENDING_CLIMB_KEY = "pendingScanClimb_v1"; // очередь «окно яр
           cur.updatedAt = now;
           // скрытый таймер: id считается от времени и названия — после правки старый (если шёл) снимаем, иначе его никто не увидит
           if(oldRun && oldRun !== runId(cur)){ try{ var api0 = getTimerApi(); if(api0 && api0.cancel) api0.cancel(oldRun); }catch(e){} }
+          if(oldSharedSpec && oldSharedSpec.id !== runId(cur)) publishSharedRaw(oldSharedSpec.id, oldSharedSpec.title, oldSharedSpec.sec, "off", 0); // общий таймер после правки стал другим: прежний останавливается и у остальных
           // будильник: id считается от кода — после правки старый (если был заведён) снимаем, иначе он прозвонит по прежним данным
           if(oldAlarm && oldAlarm !== runId(cur)){ try{ var apiA = getAlarmApi(); if(apiA && apiA.cancel) apiA.cancel(oldAlarm); }catch(e){} }
         }
@@ -2365,6 +2379,7 @@ var PENDING_CLIMB_KEY = "pendingScanClimb_v1"; // очередь «окно яр
     timerStartedAt[runId(c)] = Date.now();
     try{ getTimerApi().start(runId(c), c.title || "", c.seconds, !!c.noIsland); }catch(e){}
     try{ if(window.EventLog) window.EventLog.timerStarted(runId(c), c.title || "", c.seconds); }catch(e){}
+    if(isSharedCard(c)) publishShared(c, "run"); // общий таймер: запуск уходит в группу
     syncTimersView();
   }
   // нажатие на карточку-таймер: идёт или на паузе — отмена, иначе пуск
@@ -2380,7 +2395,169 @@ var PENDING_CLIMB_KEY = "pendingScanClimb_v1"; // очередь «окно яр
     if(!c || c.type !== "timer") return;
     try{ var api = getTimerApi(); if(api && typeof api.cancel === "function") api.cancel(runId(c)); }catch(e){}
     try{ if(window.EventLog) window.EventLog.timerCancelled(runId(c)); }catch(e){}
+    if(isSharedCard(c)) publishShared(c, "off"); // общий таймер: остановка уходит в группу
     syncTimersView();
+  }
+
+  // ---------- общие таймеры ----------
+  // Карточка-таймер с признаком `shared` (QR `lt://v1/stimer/…`). Сам отсчёт у каждого устройства свой (CardTimers: остров, уведомление, звонок
+  // в конце), а ЗАПУСК и ОСТАНОВКА ходят через группу общих задач: запись `/groups/<id>/sharedTimers/<id таймера>` = {c: шифротекст, t},
+  // внутри {id, title, sec, state: "run"|"off", endAt (мс, абсолютное время окончания), by}. Секунды никто никому не «передаёт» —
+  // у всех один и тот же момент окончания, поэтому остаток одинаков и на карточке, и в острове, и в виджете.
+  // Id таймера считается от времени и названия (`timerCodeId(..., shared)`), а не от id карточки: у участников карточки разные.
+  // Правила согласования (last-write-wins по t записи):
+  //  • запись новее виденной и «идёт» с остатком — запускаем свой таймер на остаток (если у нас уже идёт с тем же концом — не трогаем);
+  //  • запись «выключен» — снимаем свой таймер;
+  //  • запись, с которой мы согласованы, «идёт», а у нас таймера нет (остановили в острове, шторке или виджете, при этом таймер у нас
+  //    раньше был) — публикуем «выключен»; закончившийся сам таймер остановкой не считается (остаток записи меньше SHARED_END_MARGIN_MS).
+  // Без группы (или у читателя группы) таймер работает только локально, чужие запуски читатель получает.
+  var SHARED_POLL_IDLE_MS = 10000;     // опрос, пока общих таймеров не видно
+  var SHARED_POLL_LIVE_MS = 4000;      // опрос, пока идёт общий таймер
+  var SHARED_END_MARGIN_MS = 1500;     // «остаток меньше» = таймер уже закончился сам
+  var SHARED_SEEN_KEY = "itemCardsSharedSeen_v1"; // {id: {t, had, at}} — какую запись мы уже согласовали и был ли таймер у нас (переживает перезапуск)
+  var PENDING_SHARED_KEY = "pendingSharedTimers_v1"; // очередь «окно ярлыка → приложение»: окно группы не знает, публикует приложение
+  var sharedSeen = null, sharedBusy = false, sharedPollTimer = 0, sharedLive = false;
+  function sharedApi(){ return (!standalone && deps.sharedTimers) ? deps.sharedTimers : null; }
+  function isSharedCard(c){ return !!(c && c.type === "timer" && c.shared); }
+  function loadSharedSeen(){
+    if(sharedSeen) return sharedSeen;
+    try{ sharedSeen = JSON.parse(localStorage.getItem(SHARED_SEEN_KEY) || "{}") || {}; }catch(e){ sharedSeen = {}; }
+    if(typeof sharedSeen !== "object") sharedSeen = {};
+    return sharedSeen;
+  }
+  function saveSharedSeen(){
+    var o = loadSharedSeen(), cut = Date.now() - 3 * 24 * 3600 * 1000;
+    Object.keys(o).forEach(function(k){ if(!o[k] || !(o[k].at > cut)) delete o[k]; });
+    try{ localStorage.setItem(SHARED_SEEN_KEY, JSON.stringify(o)); }catch(e){}
+  }
+  function setSharedSeen(id, t, had){
+    var o = loadSharedSeen();
+    o[id] = { t: t, had: !!had, at: Date.now() };
+    saveSharedSeen();
+  }
+  function sharedSeenT(id){ var e = loadSharedSeen()[id]; return e ? (Number(e.t) || 0) : 0; }
+  function sharedHad(id){ var e = loadSharedSeen()[id]; return !!(e && e.had); }
+  function validSharedRec(d){
+    return !!d && typeof d.id === "string" && /^s[0-9a-z]{4,30}$/.test(d.id) && (d.state === "run" || d.state === "off") &&
+      (d.sec | 0) >= 1 && (d.sec | 0) <= 359999;
+  }
+  // запись в группу; в окне ярлыка группы нет — запись встаёт в очередь, приложение опубликует её при запуске или возврате
+  function publishSharedRaw(id, title, sec, state, endAt){
+    var api = sharedApi();
+    if(!api){
+      if(!standalone) return;
+      try{
+        var q = JSON.parse(localStorage.getItem(PENDING_SHARED_KEY) || "[]");
+        if(!Array.isArray(q)) q = [];
+        q.push({ id: id, title: title, sec: sec, state: state, endAt: endAt, at: Date.now() });
+        localStorage.setItem(PENDING_SHARED_KEY, JSON.stringify(q.slice(-20)));
+      }catch(e){}
+      return;
+    }
+    var ok = false;
+    try{ ok = !!(api.active() && api.canWrite()); }catch(e){}
+    if(!ok) return;
+    var t = Math.max(Date.now(), sharedSeenT(id) + 1); // время записи не меньше уже виденного: чужие часы не должны «перебить» нашу правку
+    setSharedSeen(id, t, state === "run");
+    var rec = { id: id, title: String(title || "").slice(0, 80), sec: sec | 0, state: state, endAt: Number(endAt) || 0, by: String(api.deviceId ? api.deviceId() : "") };
+    var tries = 0;
+    (function send(){
+      api.put(id, rec, t).catch(function(){ if(++tries < 3) setTimeout(send, 4000 * tries); }); // сеть моргнула — ещё две попытки
+    })();
+    sharedLive = sharedLive || state === "run";
+    ensureSharedPoll();
+  }
+  function publishShared(c, state){
+    if(!isSharedCard(c)) return;
+    var id = runId(c), sec = c.seconds | 0, endAt = 0;
+    if(state === "run"){
+      refreshTimers();
+      var inf = timerInfo(id);
+      endAt = (inf && inf.running) ? inf.endAt : Date.now() + sec * 1000;
+    }
+    publishSharedRaw(id, timerQrTitle(c.title), sec, state, endAt);
+  }
+  function applySharedList(list){
+    var now = Date.now(), live = false, changed = false;
+    refreshTimers();
+    (list || []).forEach(function(r){
+      var d = r && r.data;
+      if(!validSharedRec(d)) return;
+      var id = d.id, t = Number(r.t) || 0, seenT = sharedSeenT(id);
+      if(t < seenT) return; // запись старше уже согласованной (в том числе нашей, ещё не дошедшей до базы)
+      var local = timerInfo(id);
+      var leftMs = (Number(d.endAt) || 0) - now;
+      var runningRemote = d.state === "run" && leftMs > SHARED_END_MARGIN_MS;
+      if(runningRemote) live = true;
+      if(t === seenT){
+        if(runningRemote && !local && sharedHad(id)){ // у нас таймер был и пропал до конца срока: остановили в острове, шторке или виджете
+          publishSharedRaw(id, d.title, d.sec, "off", 0);
+          changed = true;
+        } else if(runningRemote && local && !sharedHad(id)){ setSharedSeen(id, t, true); }
+        return;
+      }
+      if(runningRemote){
+        if(local && local.running && Math.abs((local.endAt || 0) - d.endAt) < 3000){ setSharedSeen(id, t, true); return; } // уже идёт с тем же концом
+        var secLeft = Math.max(1, Math.ceil(leftMs / 1000)), title = String(d.title || "").slice(0, 80);
+        try{ getTimerApi().start(id, title, secLeft, false); }catch(e){}
+        timerStartedAt[id] = now;
+        refreshTimers();
+        setSharedSeen(id, t, !!timerInfo(id));
+        evLog("Общий таймер" + (title ? " «" + title + "»" : "") + " запущен у участника группы: " + formatTimer(secLeft));
+        changed = true;
+      } else {
+        setSharedSeen(id, t, false);
+        if(d.state === "off" && local){
+          try{ var api = getTimerApi(); if(api && typeof api.cancel === "function") api.cancel(id); }catch(e){}
+          try{ if(window.EventLog) window.EventLog.timerCancelled(id); }catch(e){}
+          evLog("Общий таймер" + (d.title ? " «" + String(d.title).slice(0, 80) + "»" : "") + " остановлен участником группы");
+          changed = true;
+        }
+      }
+    });
+    sharedLive = live;
+    if(changed) syncTimersView();
+  }
+  function pollShared(){
+    var api = sharedApi();
+    if(!api || sharedBusy || (typeof document !== "undefined" && document.hidden)) return;
+    var on = false;
+    try{ on = !!api.active(); }catch(e){}
+    if(!on) return;
+    sharedBusy = true;
+    var done = function(){ sharedBusy = false; };
+    try{
+      api.list().then(function(list){ done(); applySharedList(list); }, done);
+    }catch(e){ done(); }
+  }
+  function ensureSharedPoll(){
+    if(!sharedApi()) return;
+    if(sharedPollTimer) clearTimeout(sharedPollTimer);
+    sharedPollTimer = setTimeout(function(){
+      sharedPollTimer = 0;
+      pollShared();
+      ensureSharedPoll();
+    }, sharedLive ? SHARED_POLL_LIVE_MS : SHARED_POLL_IDLE_MS);
+  }
+  // очередь из окна ярлыка: публикуем последнюю запись по каждому таймеру; запуск, который уже закончился, не публикуем
+  function drainPendingShared(){
+    var api = sharedApi();
+    if(!api) return;
+    var q = [];
+    try{ q = JSON.parse(localStorage.getItem(PENDING_SHARED_KEY) || "[]"); }catch(e){ q = []; }
+    if(!Array.isArray(q) || !q.length) return;
+    try{ localStorage.removeItem(PENDING_SHARED_KEY); }catch(e){}
+    var now = Date.now(), last = {};
+    q.forEach(function(x){
+      if(!x || typeof x.id !== "string" || now - (Number(x.at) || 0) > 6 * 3600 * 1000) return;
+      last[x.id] = x;
+    });
+    Object.keys(last).forEach(function(id){
+      var x = last[id];
+      if(!validSharedRec(x)) return;
+      if(x.state === "run" && (Number(x.endAt) || 0) - now <= SHARED_END_MARGIN_MS) return;
+      publishSharedRaw(id, x.title, x.sec, x.state, x.endAt);
+    });
   }
 
   // ---------- будильники карточек ----------
@@ -2977,6 +3154,10 @@ var PENDING_CLIMB_KEY = "pendingScanClimb_v1"; // очередь «окно яр
     arr.forEach(function(ev){
       if(!ev || typeof ev.n !== "number" || typeof ev.id !== "string") return;
       try{ if(window.EventLog) window.EventLog.timerStarted(ev.id, String(ev.title || ""), Number(ev.sec) || 0); }catch(e){}
+      try{ // запущен общий таймер — сообщить остальным участникам группы (виджет группы не знает)
+        var shc = loadCards().filter(function(x){ return isSharedCard(x) && runId(x) === ev.id; })[0];
+        if(shc) publishShared(shc, "run");
+      }catch(e){}
       ack.push(ev.n);
     });
     if(ack.length){ try{ n.widgetTimerAck(JSON.stringify(ack)); }catch(e){} }
@@ -2985,7 +3166,10 @@ var PENDING_CLIMB_KEY = "pendingScanClimb_v1"; // очередь «окно яр
   function drainPendingTasks(silent){
     cacheTaskTabs();
     drainWidgetAlarms();
+    reloadCards();
     drainWidgetTimers(); // будильники из виджета — в журнал событий
+    drainPendingShared(); // общие таймеры, запущенные в окне ярлыка: публикуем в группу
+    pollShared();         // и сразу подтягиваем чужие запуски
     drainPendingClimbs(); // «+ к высоте», отсканированный в окне ярлыка
     drainPendingCombos(false); // задачи из «Комбинированного», отсканированного в окне ярлыка («открыть» ждёт своего входа)
     var q = [];
@@ -3528,8 +3712,13 @@ var PENDING_CLIMB_KEY = "pendingScanClimb_v1"; // очередь «окно яр
       if(c.noIsland) f.noIsland = 1; // скрытый таймер: оболочка запускает его без острова и уведомления «идёт»
       f.seconds = c.seconds | 0; // заданное время: по нему оболочка рисует кольцо и минуты карточки «Таймеры» в виджете
       var tt = timerQrTitle(c.title);
-      f.live.push({ k: "timer", id: timerCodeId(c.seconds | 0, tt, !!c.noIsland) }); // запущенный по коду
-      f.live.push({ k: "timer", id: runId(c) });                                       // запущенный кнопкой карточки
+      if(c.shared){
+        f.shared = 1;
+        f.live.push({ k: "timer", id: runId(c) }); // общий таймер: один id у всех участников (первым — по нему виджет запускает таймер, и запуск попадает в группу)
+      } else {
+        f.live.push({ k: "timer", id: timerCodeId(c.seconds | 0, tt, !!c.noIsland) }); // запущенный по коду
+        f.live.push({ k: "timer", id: runId(c) });                                       // запущенный кнопкой карточки
+      }
     } else if(c.type === "alarm"){
       f.big = alarmClock(c); f.title = c.title || "Будильник"; f.alarmId = runId(c); var ahm = alarmHM(c); f.alarmSpec = ahm ? { h: ahm.h, m: ahm.m, every: alarmEvery(c), times: alarmTimes(c), title: c.title || "" } : null; // alarmSpec: по ним оболочка сама заводит/выключает будильник по нажатию в виджете, без окна; alarmId: по нему оболочка узнаёт, заведён ли будильник (лицо с надписью «Заведён»)
     } else if(c.type === "weather"){
@@ -4359,6 +4548,9 @@ var PENDING_CLIMB_KEY = "pendingScanClimb_v1"; // очередь «окно яр
     syncTimersView();
   }
 
+  // общие таймеры: чужие запуски подтягиваем, пока приложение открыто (только в самом приложении — окно ярлыка группы не знает)
+  if(!standalone && deps.sharedTimers){ setTimeout(pollShared, 4000); ensureSharedPoll(); }
+
   return {
     renderSettingsTabItemCards: renderSettingsTabItemCards,
     noteTimerMount: noteTimerMount,
@@ -4372,7 +4564,7 @@ var PENDING_CLIMB_KEY = "pendingScanClimb_v1"; // очередь «окно яр
     drainPendingCombos: drainPendingCombos,
     startStandaloneScan: startStandaloneScan,
     runScannedCode: runScannedCode,
-    onAppResume: function(){ cardsCache = null; if(gridVisible()) renderGrid(); }, // карточку могли сработать из виджета (окно ярлыка): состояние таймеров, будильников и привычек — заново
+    onAppResume: function(){ cardsCache = null; if(gridVisible()) renderGrid(); pollShared(); }, // карточку могли сработать из виджета (окно ярлыка): состояние таймеров, будильников и привычек — заново
     widgetCards: widgetCardList,
     widgetFilters: widgetFilterList,
     widgetAlarms: widgetAlarmList,

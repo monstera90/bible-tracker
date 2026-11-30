@@ -1,5 +1,6 @@
 /* ===========================================================================
    cardscan.js
+   Версия: 6.1 (30.11) — `parseCode` узнаёт QR «Общего таймера» `lt://v1/stimer/<секунды>[/<название>]` → `{kind:"timer", seconds, title, shared:true}` (остальное — как у обычного таймера). Откат: cardscan.js 6.0.
    Версия: 6.0 (11.11)
    Версия: 3.1 (26.10) — удержание кода вдвое короче (`HOLD_MIN_MS` 125, `HOLD_EDGE_MS` 300, `HOLD_SIDE_EFFECT_MS` 250, `EXCEED_PENALTY_MS` 75); в действиях «музыка» комбо-кода появилось поле `hp` («наушники обязательны», пятый элемент `["m"|"f", id, цикл, громкость, 1]`, при 0 не пишется). Откат: cardscan.js 3.0.
    Версия: 3.1 (28.10) — «Комбинированный»: действие `{k:"workout"}` «Запустить тренировку» (код `["w"]`, категория «тренировка»).
@@ -40,6 +41,7 @@ window.CardScan = (function(){
   var NOTE_PREFIX = "lt://v1/note/";
   var TIMER_PREFIX = "lt://v1/timer/";
   var HTIMER_PREFIX = "lt://v1/htimer/"; // скрытый таймер: тот же код, но без острова
+  var STIMER_PREFIX = "lt://v1/stimer/"; // общий таймер: тот же код таймера, но состояние ходит через группу
   var ALARM_PREFIX = "lt://v1/alarm/";   // будильник: время, повтор и название в коде
   var WEATHER_PREFIX = "lt://v1/weather/"; // погода: координаты и название города в коде
   var HABIT_PREFIX = "lt://v1/habit/";
@@ -189,14 +191,15 @@ var CLIMB_PREFIX = "lt://v1/climb/";   // «+ к высоте»: метры в �
       if(/^[A-Za-z0-9]{4,32}$/.test(id)) return { kind: "card", id: id };
       return { kind: "unknown", text: t };
     }
-    if(t.indexOf(TIMER_PREFIX) === 0 || t.indexOf(HTIMER_PREFIX) === 0){
+    if(t.indexOf(TIMER_PREFIX) === 0 || t.indexOf(HTIMER_PREFIX) === 0 || t.indexOf(STIMER_PREFIX) === 0){
       // таймер, зашитый в сам код: lt://v1/timer/<секунды>[/<название>] (скрытый — lt://v1/htimer/…) — карточка на устройстве не нужна
-      var thid = t.indexOf(HTIMER_PREFIX) === 0;
-      var tm = /^(\d{1,6})(?:\/([\s\S]*))?$/.exec(t.slice((thid ? HTIMER_PREFIX : TIMER_PREFIX).length));
+      var thid = t.indexOf(HTIMER_PREFIX) === 0, tshr = t.indexOf(STIMER_PREFIX) === 0;
+      var tm = /^(\d{1,6})(?:\/([\s\S]*))?$/.exec(t.slice((thid ? HTIMER_PREFIX : (tshr ? STIMER_PREFIX : TIMER_PREFIX)).length));
       var tsec = tm ? parseInt(tm[1], 10) : 0;
       if(tm && tsec >= 1 && tsec <= 359999){
         var tres = { kind: "timer", seconds: tsec, title: (tm[2] || "").replace(/\s+/g, " ").replace(/^ | $/g, "").slice(0, 80) };
         if(thid) tres.hidden = true;
+        if(tshr) tres.shared = true; // общий таймер: состояние ходит через группу
         return tres;
       }
       return { kind: "unknown", text: t };
