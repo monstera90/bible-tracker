@@ -1,4 +1,5 @@
 package com.app.lifetracker
+// Версия: 1.1 (30.11) — шаг FloatingClock.restore: плавающие часы после перезагрузки. Откат: BootRestore.kt 1.0.
 // Версия: 1.0 (22.11)
 
 import android.content.Context
@@ -50,6 +51,7 @@ object BootRestore {
         step { VolumeBoost.restore(c) }       // усиление громкости: эффект и служба заново, если было включено
         step { PomodoroTimer.restore(c) }     // помодоро: будильник фазы и служба заново, опоздавшие переходы догоняются
         step { StopwatchService.refresh(c) }  // секундомер: служба и остров заново, если он шёл (из фона на новых Android может быть запрещено)
+        step { FloatingClock.restore(c) }     // плавающие часы: служба с окном заново, если галочка включена и есть «Поверх других приложений»
     }
 
     private fun step(f: () -> Unit) {

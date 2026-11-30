@@ -1,6 +1,7 @@
 /* ===========================================================================
    my.js
    Основная логика приложения «График чтения Библии»
+   Версия: 159.4 (30.11) — «Дополнительные возможности»: галочка «Отображать плавающие часы» (только в приложении: мост `floatingClockGet` / `floatingClockSet`, `hasFloatingClockBridge`) — маленькая непрозрачная пилюля с часами, минутами и секундами поверх всех приложений и строки состояния; без разрешения «Поверх других приложений» открывается его настройка. Откат: my.js 159.3.
    Версия: 159.3 (30.11) — видео в задаче: у задачи со ссылкой на видео на карточке кнопка «воспроизвести» (`taskVideoBtnHtml`, `bindTaskRowActions`) — тап открывает видео с запомненного места (`c.vpos` = {id видео: секунды}, ездит вместе с задачей), долгое нажатие (или несколько видео) — окно `openTaskVideoPlaque`, где место вводится вручную (12:34 / 1:02:03), кнопки «С начала» и «Продолжить»; ссылка уходит в оболочку (`LifeTrackerNative.openVideoLink` → MainActivity.openLink → приложение, выбранное на вкладке «Система» → «Ссылки на видео», system.js 2.4), в браузере — новая вкладка. Пояснение к кнопке — на экране «Кнопки задач». Откат: my.js 159.2.
    Версия: 159.2 (30.11) — «Общий таймер» (itemcards.js 53.0): деп `sharedTimers` у `initItemCardsModule` (`active`/`canWrite`/`deviceId`/`put`/`list`) — запись состояния общих таймеров в группу `/groups/<id>/sharedTimers/<id таймера>` = {c: шифротекст (тот же групповой ключ, что у общих задач), t} через `patchGroupCloud`, чтение и расшифровка списка через `fetchGroupCloudPath`/`decryptGroupContent`; записи старше 7 дней при чтении удаляются. Читатель группы (viewer) только получает чужие запуски. Откат: my.js 159.1.
    Версия: 159.1 (30.11) — вкладка «Настроение»: при входе всегда открывается диаграмма (`Mood.resetMoodTabView`), «Карта настроений» (mood.js 1.5) открывается кнопкой справа от заголовка. Откат: my.js 159.0.
@@ -12086,6 +12087,13 @@
   function hasScanShortcutBridge(){
     return !!(window.LifeTrackerNative && typeof window.LifeTrackerNative.createScanShortcut === "function");
   }
+  // плавающие часы (пилюля «ЧЧ:ММ:СС» поверх всех приложений) — тоже только оболочка; метод есть не в каждой сборке APK
+  function hasFloatingClockBridge(){
+    return !!(window.LifeTrackerNative && typeof window.LifeTrackerNative.floatingClockGet === "function" && typeof window.LifeTrackerNative.floatingClockSet === "function");
+  }
+  function floatingClockState(){
+    try{ return JSON.parse(String(window.LifeTrackerNative.floatingClockGet() || "{}")) || {}; }catch(e){ return {}; }
+  }
   function renderSettingsTabItemCards(){
     ensureItemCards().renderSettingsTabItemCards();
   }
@@ -20123,6 +20131,11 @@
       '<div class="settings-row"><span>Добавить дополнительный счётчик</span><input type="checkbox" id="settingsHourCb"' + (hourOn ? " checked" : "") + '></div>' +
       '<div class="settings-row" id="settingsHourNotesRow" style="' + (hourOn ? "" : "display:none;") + '"><span>Добавить комментарий в дополнительный счётчик</span><input type="checkbox" id="settingsHourNotesCb"' + (hourNotesOn ? " checked" : "") + '></div>' +
       '<div class="settings-row"><span>Показать все мои задачи</span><input type="checkbox" id="settingsShowAllTasksCb"' + (showAllTasksOn ? " checked" : "") + '></div>' +
+      // плавающие часы: окно поверх всех приложений умеет показывать только оболочка (NativeBridge: floatingClockGet / floatingClockSet)
+      (hasFloatingClockBridge() ?
+        '<div class="settings-row"><span>Отображать плавающие часы</span><input type="checkbox" id="settingsFloatingClockCb"' + (floatingClockState().on ? " checked" : "") + '></div>' +
+        '<div class="modal-note" id="settingsFloatingClockNote" style="display:none;"></div>'
+        : '') +
       '<div class="settings-row" style="border-bottom:none;"><span>Включить режим отладки</span><input type="checkbox" id="settingsDebugModeCb"' + (debugModeOn ? " checked" : "") + '></div>' +
       // ярлык сканера QR-кодов карточек на рабочий стол: только в приложении (оболочка), в браузере создать ярлык нельзя
       (hasScanShortcutBridge() ?
@@ -20166,6 +20179,28 @@
       // передаём галочку туда.
       if(window.Debug) window.Debug.setEnabled(this.checked);
     });
+
+    // «Отображать плавающие часы»: включение запускает службу с окном поверх всех приложений; без разрешения «Поверх других приложений»
+    // открывается его настройка, а часы появятся сами, когда разрешение выдано и приложение открыто снова (FloatingClock.sync в onResume).
+    var floatingClockCb = document.getElementById("settingsFloatingClockCb");
+    if(floatingClockCb){
+      var floatingClockNote = document.getElementById("settingsFloatingClockNote");
+      floatingClockCb.addEventListener("change", function(){
+        var on = this.checked;
+        var st = {};
+        try{ st = JSON.parse(String(window.LifeTrackerNative.floatingClockSet(on) || "{}")); }catch(e){ st = {}; }
+        if(on && st.overlay === false){
+          if(floatingClockNote){
+            floatingClockNote.className = "modal-note";
+            floatingClockNote.textContent = "Чтобы часы показывались поверх других приложений, разрешите приложению «Поверх других приложений» — открываю настройку. Когда выдадите разрешение и вернётесь в приложение, часы появятся сами.";
+            floatingClockNote.style.display = "";
+          }
+          try{ window.LifeTrackerNative.islandOpenOverlaySettings(); }catch(e){}
+        } else if(floatingClockNote){
+          floatingClockNote.style.display = "none";
+        }
+      });
+    }
 
     var scanShortcutBtn = document.getElementById("settingsScanShortcutBtn");
     if(scanShortcutBtn){

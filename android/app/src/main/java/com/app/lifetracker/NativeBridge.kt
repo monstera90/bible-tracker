@@ -1,4 +1,5 @@
 package com.app.lifetracker
+// Версия: 30.20 (30.11) — `floatingClockGet()` / `floatingClockSet(on)`: галочка «Отображать плавающие часы» во вкладке «Дополнительные возможности» (FloatingClock, FloatingClockService). Версию моста не меняет — страница проверяет наличие метода. Откат: NativeBridge.kt 30.19.
 // Версия: 30.19 (30.11) — `videoLinksGet()` / `videoLinksSet(target)` / `openVideoLink(url)`: выбор приложения для ссылок на видео (вкладка «Система») и открытие ссылки из страницы (кнопка «Продолжить» у задачи; VideoLinks). Версию моста не меняет — страница проверяет наличие методов. Откат: NativeBridge.kt 30.18.
 // Версия: 30.18 (30.11) — `setFullscreen` идёт через `MainActivity.applyFullscreenFromPage` (режим запоминается для следующего запуска, повтор того же режима ничего не пересчитывает). Версию моста не меняет. Откат: NativeBridge.kt 30.17.
 // Версия: 30.17 (30.11) — график «Агенты не должны работать»: `claudeRestGet()` / `claudeRestSet(json)` (AgentSchedule): дни недели и время перерыва, в перерыв fix.zip ждут в очереди ClaudeQueue. Версию моста не меняет — страница проверяет наличие методов. Откат: NativeBridge.kt 30.16.
@@ -1395,6 +1396,22 @@ class NativeBridge(private val activity: MainActivity) {
     fun islandOpenOverlaySettings() {
         if (!activity.pageTrusted) return
         activity.runOnUiThread { InAppIsland.openOverlaySettings(activity.applicationContext) }
+    }
+
+    // ---------- вкладка «Дополнительные возможности»: плавающие часы (FloatingClock; метод проверяется страницей) ----------
+
+    /** JSON: {"on":true|false,"overlay":true|false,"running":true|false}; on — галочка, overlay — выдано ли «Поверх других приложений», running — окно с часами сейчас на экране. */
+    @JavascriptInterface
+    fun floatingClockGet(): String {
+        if (!activity.pageTrusted) return "{}"
+        return FloatingClock.stateJson(activity.applicationContext)
+    }
+
+    /** Включить/выключить плавающие часы (запускает или останавливает службу); возвращает состояние, как [floatingClockGet]. */
+    @JavascriptInterface
+    fun floatingClockSet(on: Boolean): String {
+        if (!activity.pageTrusted) return "{}"
+        return FloatingClock.set(activity.applicationContext, on)
     }
 
     // ---------- скачивание файлов (мост ≥42) ----------
