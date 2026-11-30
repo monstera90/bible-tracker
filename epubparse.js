@@ -284,23 +284,37 @@
 
   var INLINE_TAGS_RE = "(b|strong|i|em|a|span|sup|sub|small|font|code|u|abbr|cite)";
 
+  // Значок сноски в тексте: <a epub:type="noteref" ...> / role="doc-noteref" (стандарт EPUB 3), либо ссылка с классом
+  // «fn/footnote/noteref/...», внутри <sup> или с таким классом, чей текст - только маркер (1, *, [2], †).
+  var NOTEREF_ATTR_RE = /\b(?:epub:type|role)\s*=\s*["'][^"']*\b(?:doc-)?noteref\b/i;
+  var NOTEREF_CLASS_RE = /\bclass\s*=\s*["'][^"']*(?:footnote|fnref|fn-ref|noteref|note-ref|note_ref|\bfn\b|\bnote\b)/i;
+  var NOTE_MARKER_RE = /^[\[(]?(?:\d{1,3}|[*\u2020\u2021\u00A7#]+|[a-z\u0430-\u044F])[\])]?$/i;
+
   function paragraphRuns(innerXml) {
     var runs = [];
     var boldDepth = 0, italicDepth = 0;
     var curHref = null; // href открытой сейчас <a href="..."> (как в разметке, разворачивается позже, см. resolveLink)
+    var curNoteHint = 0; // 2 - явная ссылка-сноска (epub:type="noteref"), 1 - похоже на значок сноски (класс fn/note), 0 - обычная
+    var supDepth = 0, bufInSup = false; // bufInSup: часть накопленного текста стояла внутри <sup> (в т.ч. <a><sup>1</sup></a>)
     var buf = "";
     function flush() {
       if (buf) {
         var run = { text: decodeEntities(buf), bold: boldDepth > 0, italic: italicDepth > 0 };
-        if (curHref) run.href = curHref;
+        if (curHref) {
+          run.href = curHref;
+          // run.noteref - служебный признак «это значок сноски» (его место: надпись-маркер 1, *, [2] и т.п.): по нему parseEpub
+          // находит тексты сносок и убирает их из основного текста (показываются только во всплывающем окне). Из результата удаляется.
+          if (curNoteHint === 2 || (curNoteHint === 1 || bufInSup) && NOTE_MARKER_RE.test(run.text.trim())) run.noteref = true;
+        }
         runs.push(run);
         buf = "";
       }
+      bufInSup = false;
     }
     var tokenRe = new RegExp("<(\\/)?" + INLINE_TAGS_RE + "(?:\\s[^>]*)?>|<br\\s*\\/?>|([^<]+)", "gi");
     var m;
     while ((m = tokenRe.exec(innerXml))) {
-      if (m[3] !== undefined) { buf += m[3]; continue; }
+      if (m[3] !== undefined) { buf += m[3]; if (supDepth > 0) bufInSup = true; continue; }
       if (m[0].charAt(1) === "b" && m[0].charAt(2) === "r") continue; // <br> / <br/> - перенос строки внутри абзаца, игнорируем как разметку
       var closing = !!m[1], tag = (m[2] || "").toLowerCase();
       if (tag === "b" || tag === "strong" || tag === "i" || tag === "em") {
@@ -318,7 +332,11 @@
           flush();
           curHref = hm ? decodeEntities(hm[1] !== undefined ? hm[1] : hm[2]) : null;
           if (curHref === "") curHref = null;
+          curNoteHint = NOTEREF_ATTR_RE.test(m[0]) ? 2 : (NOTEREF_CLASS_RE.test(m[0]) ? 1 : 0);
         }
+      } else if (tag === "sup") {
+        supDepth += closing ? -1 : 1;
+        if (supDepth < 0) supDepth = 0;
       }
       // остальные инлайн-теги (span/sup/sub/small/font/code/u/abbr/cite) -
       // текст сохраняется, своё оформление тегов теряется (см. шапку файла)
@@ -376,7 +394,24 @@
   // вызывается уже на "остатке") -> Block[], в порядке следования по
   // документу - тот же приём слияния+сортировки по позиции, что
   // parseBlocksFromXml в fb2parse.js.
-  function extractBodyBlocks(xml) {
+  // Диапазоны [start,end) контейнеров сносок по разметке EPUB 3 (epub:type / role = footnote, endnote, rearnote и их множественные
+  // формы: <aside epub:type="footnote">, <section epub:type="endnotes">, <li role="doc-endnote"> ...).
+  var NOTE_CONTAINER_OPEN_RE = /<([a-zA-Z][\w:.-]*)\b[^>]*?\b(?:epub:type|role)\s*=\s*["'][^"']*\b(?:doc-)?(?:foot|end|rear)notes?\b[^"']*["'][^>]*>/gi;
+  function noteContainerRanges(xml) {
+    var out = [], m;
+    NOTE_CONTAINER_OPEN_RE.lastIndex = 0;
+    while ((m = NOTE_CONTAINER_OPEN_RE.exec(xml))) {
+      if (m[0].slice(-2) === "/>") continue;
+      var whole = elementXmlAt(xml, m.index, m[1].toLowerCase());
+      if (whole) { out.push({ start: m.index, end: m.index + whole.length }); NOTE_CONTAINER_OPEN_RE.lastIndex = m.index + whole.length; }
+    }
+    return out;
+  }
+
+  // opts.dropNotes - выбросить из потока блоки, лежащие в контейнерах сносок (их текст показывается только во всплывающем окне по
+  // тапу на значок сноски, см. makeNoteReader); opts.extraRanges - дополнительные диапазоны (тексты сносок без семантической
+  // разметки, найденные по ссылкам, см. noteTargetRange); opts.stat.dropped - сколько блоков выброшено. Без opts - как раньше.
+  function extractBodyBlocks(xml, opts) {
     var combined = [];
     TEXT_BLOCK_TAGS.forEach(function (tag) {
       extractTagBlocks(xml, tag).forEach(function (b) { combined.push({ start: b.start, kind: "text", xml: b.xml }); });
@@ -386,6 +421,18 @@
     });
     extractImageRefBlocks(xml).forEach(function (b) { combined.push({ start: b.start, kind: "image", href: b.href }); });
     combined.sort(function (a, b) { return a.start - b.start; });
+
+    if (opts && opts.dropNotes) {
+      var ranges = noteContainerRanges(xml).concat(opts.extraRanges || []);
+      if (ranges.length) {
+        var before = combined.length;
+        combined = combined.filter(function (item) {
+          for (var i = 0; i < ranges.length; i++) if (item.start >= ranges[i].start && item.start < ranges[i].end) return false;
+          return true;
+        });
+        if (opts.stat) opts.stat.dropped += before - combined.length;
+      }
+    }
 
     // Абзацы-«навигация» (class содержит "navigation", например хлебные крошки «Бытие 3 : 1 - 24» со ссылками в
     // epub «Перевод Нового мира») - это не текст книги, а ссылки на соседние страницы; в ридере они только мешают.
@@ -446,13 +493,19 @@
     return { b: links[0], n: n };
   }
 
-  function parseChapterXhtml(rawXhtml) {
+  // noteFrags - якоря (id) этой главы, на которые ведут значки сносок из текста книги (см. parseEpub, второй проход): их тексты
+  // (без семантической разметки EPUB 3) тоже выбрасываются из основного текста. Без noteFrags отбрасываются только сноски по разметке.
+  function parseChapterXhtml(rawXhtml, noteFrags) {
     var bodyXml = findBodyXml(rawXhtml);
     var titleResult = extractChapterTitle(bodyXml);
-    var blocks = extractBodyBlocks(titleResult.rest);
+    var stat = { dropped: 0 };
+    var extra = [];
+    if (noteFrags) noteFrags.forEach(function (frag) { var r = noteTargetRange(titleResult.rest, frag); if (r) extra.push(r); });
+    var blocks = extractBodyBlocks(titleResult.rest, { dropNotes: true, extraRanges: extra, stat: stat });
     // Страница навигации: нет ни текста, ни картинок, зато есть ссылки (оглавление, таблицы «книга/глава/стих»). Их сотни
     // в таких книгах (у Библии - 1252), и в «Главах» и в тексте они выглядели как пустые «главы». Здесь только помечаем.
-    var navLike = !blocks.length && (bodyXml.match(/<a\b/gi) || []).length >= 2;
+    // Страница, целиком состоящая из сносок (файл «Примечания»), после их отбрасывания пуста - это тоже не глава.
+    var navLike = !blocks.length && ((bodyXml.match(/<a\b/gi) || []).length >= 2 || stat.dropped > 0);
     return { title: titleResult.title, docTitle: extractDocTitle(rawXhtml), blocks: blocks, navLike: navLike, bk: extractBibleRef(bodyXml) };
   }
 
@@ -545,6 +598,11 @@
   // Ближайший текстовый блок вокруг позиции idx (якорь - пустой <a id="n1"/> или маленькая метка внутри абзаца), а если якорь
   // стоит между блоками - следующий за ним блок. -> xml блока | null.
   function blockAround(xml, idx) {
+    var b = blockRangeAround(xml, idx);
+    return b ? b.xml : null;
+  }
+
+  function blockRangeAround(xml, idx) {
     var best = null, next = null;
     NOTE_BLOCK_TAGS.forEach(function (tag) {
       extractTagBlocks(xml, tag).forEach(function (b) {
@@ -552,8 +610,26 @@
         else if (b.start > idx && (!next || b.start < next.start)) next = b;
       });
     });
-    var pick = best || next;
-    return pick ? pick.xml : null;
+    return best || next;
+  }
+
+  // Диапазон [start,end) в xml, который makeNoteReader показывает как текст сноски для якоря frag (тот же выбор элемента), либо
+  // null: якорь не найден, это не блок сноски (тело/раздел главы) или текст длиннее предела сноски (гигантский якорь не сноска).
+  function noteTargetRange(xml, frag) {
+    var found = findElementById(xml, frag);
+    if (!found || found.tag === "body" || found.tag === "html") return null;
+    var start = -1, end = -1, whole = null;
+    if (!INLINE_NOTE_TAGS[found.tag] && !found.selfClosing) {
+      whole = elementXmlAt(xml, found.index, found.tag);
+      if (whole && plainTextOf(stripOuterTag(whole))) { start = found.index; end = found.index + whole.length; }
+    }
+    if (start < 0) {
+      var b = blockRangeAround(xml, found.index);
+      if (!b) return null;
+      start = b.start; end = b.end; whole = b.xml;
+    }
+    if (plainTextOf(whole).length > NOTE_MAX_CHARS) return null;
+    return { start: start, end: end };
   }
 
   function noteParasFromXml(xml) {
@@ -629,9 +705,34 @@
 
   // Версия формата результата для кэша разобранных книг (my.js): при любом изменении разбора глав — увеличить, и старые
   // записи кэша перестанут подходить.
-  var PARSER_VERSION = 5;
+  var PARSER_VERSION = 6;
 
   function nextTick() { return new Promise(function (r) { setTimeout(r, 0); }); }
+
+  // Ссылки в абзацах главы: href каждого run приводится к "путь-в-архиве#якорь" (внешние ссылки теряют href); служебный признак
+  // run.noteref снимается, а куда ведёт значок сноски - запоминается в noteTargets (путь -> {якорь: true}).
+  function finalizeChapterLinks(blocks, path, chDir, noteTargets) {
+    blocks.forEach(function (block) {
+      // href из <img>/<image> - относительно САМОЙ главы; приводим к тому же виду абсолютного пути внутри архива,
+      // каким ключуются записи images выше (resolveHref(opfDir, ...) в manifest) - оба способа дают один путь.
+      if (block.type === "image" && block.imageId) block.imageId = resolveHref(chDir, block.imageId);
+      if (block.type !== "paragraph") return;
+      block.runs.forEach(function (run) {
+        var isNote = !!run.noteref;
+        delete run.noteref;
+        if (!run.href) return;
+        var resolved = resolveLink(path, chDir, run.href);
+        if (resolved) run.href = resolved; else delete run.href;
+        if (resolved && isNote && noteTargets) {
+          var at = resolved.indexOf("#");
+          if (at > 0 && at < resolved.length - 1) {
+            var tp = resolved.slice(0, at);
+            (noteTargets[tp] || (noteTargets[tp] = {}))[resolved.slice(at + 1)] = true;
+          }
+        }
+      });
+    });
+  }
 
   // Разбор глав порциями: после каждых ~12 мс работы отдаём поток браузеру, чтобы разбор большой книги не «замораживал»
   // интерфейс (раньше все главы разбирались одним синхронным циклом).
@@ -654,6 +755,8 @@
     var images = makeLazyImages(archive, imageEntries);
 
     var chapters = [];
+    var noteTargets = {};   // путь главы -> {якорь: true}: куда ведут значки сносок из текста книги
+    var pathToChapter = {}; // путь главы -> индекс в chapters
     var paths = structure.chapterPaths;
     var BATCH = 24, sliceStart = performance.now();
     for (var i = 0; i < paths.length; i += BATCH) {
@@ -665,17 +768,8 @@
         var path = batch[j];
         var chDir = dirname(path);
         var parsedChapter = parseChapterXhtml(decodeXhtmlBytes(entry));
-        parsedChapter.blocks.forEach(function (block) {
-          // href из <img>/<image> - относительно САМОЙ главы; приводим к тому же виду абсолютного пути внутри архива,
-          // каким ключуются записи images выше (resolveHref(opfDir, ...) в manifest) - оба способа дают один путь.
-          if (block.type === "image" && block.imageId) block.imageId = resolveHref(chDir, block.imageId);
-          // ссылки в тексте: href каждого run приводится к "путь-в-архиве#якорь" (внешние ссылки теряют href)
-          if (block.type === "paragraph") block.runs.forEach(function (run) {
-            if (!run.href) return;
-            var resolved = resolveLink(path, chDir, run.href);
-            if (resolved) run.href = resolved; else delete run.href;
-          });
-        });
+        finalizeChapterLinks(parsedChapter.blocks, path, chDir, noteTargets);
+        pathToChapter[path] = chapters.length;
         var chap = { id: null, index: chapters.length, title: parsedChapter.title, blocks: parsedChapter.blocks };
         if (parsedChapter.navLike) { chap.nav = true; chap.title = ""; } // индексы глав не меняются - позиции чтения/закладки остаются верными
         if (parsedChapter.bk) chap.bk = parsedChapter.bk;
@@ -685,6 +779,26 @@
       }
     }
     if (!chapters.length) throw new Error("Не удалось извлечь ни одной главы из .epub");
+
+    // Второй проход: тексты сносок без семантической разметки EPUB 3 (epub2: просто абзац с id в конце главы или в файле
+    // «Примечания»), на которые ведут значки сносок. Они показываются во всплывающем окне, поэтому из основного текста
+    // выбрасываются. Перечитываются только главы, содержащие такие якоря.
+    var notePaths = Object.keys(noteTargets).filter(function (tp) { return pathToChapter.hasOwnProperty(tp); });
+    sliceStart = performance.now();
+    for (var k = 0; k < notePaths.length; k++) {
+      var np = notePaths[k];
+      var nBytes = await archive.readBytes(np);
+      if (nBytes) {
+        var fragSet = Object.keys(noteTargets[np]);
+        var re2 = parseChapterXhtml(decodeXhtmlBytes(nBytes), fragSet);
+        finalizeChapterLinks(re2.blocks, np, dirname(np), null);
+        var target = chapters[pathToChapter[np]];
+        target.blocks = re2.blocks;
+        if (re2.navLike && !target.nav) { target.nav = true; target.title = ""; }
+      }
+      if (performance.now() - sliceStart > 12) { await nextTick(); sliceStart = performance.now(); }
+    }
+
     applyDocTitles(chapters, structure.title);
 
     return {
