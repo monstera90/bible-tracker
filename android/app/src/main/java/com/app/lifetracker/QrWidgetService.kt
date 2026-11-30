@@ -1,4 +1,5 @@
 package com.app.lifetracker
+// Версия: 2.23 (30.11) — после добавления карточки (особенно нового типа) виджет какое-то время не отвечал и не листался: карточки, картинки и группы фабрики теперь публикуются ОДНИМ неизменяемым снимком ([Factory.State]), а не тремя отдельными присвоениями (getViewAt на соседнем потоке видел новые карточки со старыми картинками/группами и отдавал лицо-заготовку группы, которую система кэшировала); getViewAt при сбое отдаёт заглушку, а не исключение (иначе система оставляла позицию «загружается» навсегда). Откат: QrWidgetService.kt 2.22.
 // Версия: 2.22 (19.11) — у служебной карточки «Заряд телефона достиг 80 %» ([QrCharge.KEY]) нет нажатия (как у карточек заряда). Откат: QrWidgetService.kt 2.21.
 // Версия: 2.22 (20.11) — нажатие на карточку «Книги»/«Заметки» несёт ещё `wid`, `slot` и `bkey` (полный ключ показанного элемента): ScanActivity запоминает открытый последним (QrWidgets.groupOpened). Откат: QrWidgetService.kt 2.21.
 // Версия: 2.21 (19.11) — ТОЛЬКО ДИАГНОСТИКА (журнал `QrDiag`, QrWidgets.diag): что собрала фабрика (ключи карточек, группы, размеры картинок), что отдано в getViewAt, запрос заглушки загрузки; исключение в onDataSetChanged больше не проглатывается молча — пишется в журнал (поведение прежнее). Откат: QrWidgetService.kt 2.20.
@@ -41,9 +42,14 @@ class QrWidgetService : RemoteViewsService() {
 
     private class Factory(private val ctx: Context, private val widgetId: Int) : RemoteViewsFactory {
 
-        private var cards: List<QrWidgets.Card> = emptyList()
-        private var bitmaps: Map<String, Bitmap> = emptyMap()
-        private var groupViews: Map<String, QrWidgets.GroupView> = emptyMap()
+        /** Всё, что фабрика отдаёт системе, — одним снимком: getCount/getViewAt идут с других потоков и не должны видеть полуобновлённое состояние. */
+        private class State(
+            val cards: List<QrWidgets.Card>,
+            val bitmaps: Map<String, Bitmap>,
+            val groupViews: Map<String, QrWidgets.GroupView>
+        )
+
+        @Volatile private var st = State(emptyList(), emptyMap(), emptyMap())
 
         // Первые обращения после загрузки данных — не смахивание: точки показываем только после этой паузы.
         @Volatile private var quietUntil = 0L
@@ -72,24 +78,36 @@ class QrWidgetService : RemoteViewsService() {
                     }
                 }
                 QrWidgets.diag("svc-data:" + widgetId, "фабрика wid=" + widgetId + " cfg=" + (cfg?.id ?: "НЕТ") + " карточек=" + list.size + " ключи=" + list.map { it.key + "/" + it.dyn } + " группы=" + gviews.map { it.key + "→" + it.value.card.key + " " + (it.value.index + 1) + "/" + it.value.total } + " картинки=" + fresh.map { it.key + ":" + it.value.width + "x" + it.value.height })
-                cards = list
+                st = State(list, fresh, gviews)
                 QrWidgets.noteShown(widgetId, list)
-                bitmaps = fresh
-                groupViews = gviews
             } catch (e: Throwable) {
                 // не хватило памяти или сбой данных — остаются прежние карточки
-                QrWidgets.diagErr("фабрика wid=" + widgetId + ": onDataSetChanged УПАЛ, остались прежние карточки (" + cards.size + ")", e)
+                QrWidgets.diagErr("фабрика wid=" + widgetId + ": onDataSetChanged УПАЛ, остались прежние карточки (" + st.cards.size + ")", e)
             }
             quietUntil = SystemClock.uptimeMillis() + QUIET_MS
         }
 
         override fun onDestroy() {
-            bitmaps = emptyMap()
+            st = State(st.cards, emptyMap(), st.groupViews)
         }
 
-        override fun getCount(): Int = if (cards.size >= 2) cards.size * VIRT else cards.size
+        override fun getCount(): Int {
+            val n = st.cards.size
+            return if (n >= 2) n * VIRT else n
+        }
 
-        override fun getViewAt(position: Int): RemoteViews {
+        override fun getViewAt(position: Int): RemoteViews = try {
+            buildView(position, st)
+        } catch (e: Throwable) {
+            // сбой на одной карточке не должен оставлять позицию стопки «загружающейся» навсегда: отдаём заглушку, следующая перезагрузка данных исправит
+            QrWidgets.diagErr("getViewAt wid=" + widgetId + " pos=" + position + " УПАЛ", e)
+            RemoteViews(ctx.packageName, R.layout.qr_widget_item).also { it.setImageViewBitmap(R.id.qr_card_img, QrWidgets.skeletonBitmap()) }
+        }
+
+        private fun buildView(position: Int, state: State): RemoteViews {
+            val cards = state.cards
+            val bitmaps = state.bitmaps
+            val groupViews = state.groupViews
             val rv = RemoteViews(ctx.packageName, R.layout.qr_widget_item)
             val n = cards.size
             if (n == 0) {
@@ -171,7 +189,7 @@ class QrWidgetService : RemoteViewsService() {
 
         override fun getLoadingView(): RemoteViews? {
             val rv = RemoteViews(ctx.packageName, R.layout.qr_widget_item)
-            QrWidgets.diag("svc-loading:" + widgetId, "getLoadingView wid=" + widgetId + ": система просит заглушку загрузки (карточек сейчас " + cards.size + ")")
+            QrWidgets.diag("svc-loading:" + widgetId, "getLoadingView wid=" + widgetId + ": система просит заглушку загрузки (карточек сейчас " + st.cards.size + ")")
             rv.setImageViewBitmap(R.id.qr_card_img, QrWidgets.skeletonBitmap())
             return rv
         }
