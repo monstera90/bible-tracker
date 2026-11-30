@@ -1,7 +1,7 @@
 /* ===========================================================================
    my.js
    Основная логика приложения «График чтения Библии»
-   Версия: 158.1 (30.11) — мерцание при запуске/возврате: `applyThemeToPage` запоминает номер темы в `ltBootTheme_v1` (index.html 43.1 ставит по нему тему до первой отрисовки); при выключенном «скрывать строку состояния» страница сообщает об этом оболочке (`setFullscreen(false)`, оболочка запоминает режим для следующего запуска — MainActivity 19.0). Откат: my.js 158.0.
+   Версия: 159.0 (30.11)
    Версия: 158.0 (30.11)
    Версия: 157.9 (30.11) — плашка выбора агента (`openClaudeTaskPicker`): запрет отправки задачи агенту с неистёкшим ожиданием токенов снят — серая (приглушённая) кнопка по-прежнему показывает, что токены ещё не обновились, но нажатие открывает выбор режима и отправляет задачу (у агента могло остаться немного токенов). Правила очереди и fix.zip не менялись. Откат: my.js 157.8.
    Версия: 157.8 (30.11) — график «Агенты не должны работать» (экран «Агенты», claudetab.js 2.16): `claudeQueuedToast` — если fix.zip встала в очередь из-за перерыва, сообщение говорит, до какого времени. Откат: my.js 157.7.
@@ -15311,6 +15311,7 @@
   // пересоздаётся между экранами.
   var bookReaderImageObserver = null;
   function destroyBookReaderScrollListener(){
+    closeBookNotePopup();
     if(bookReaderImageObserver){ try{ bookReaderImageObserver.disconnect(); }catch(e){} bookReaderImageObserver = null; }
     if(bookReaderPositionSaveTimer) flushBookReaderPositionNow();
     if(bookReaderScrollContainer && bookReaderScrollHandler){
@@ -15669,6 +15670,7 @@
         hash: res.hash, name: name, transient: !!transientFile, file: transientFile,
         chapters: res.parsed.chapters, imageUrls: imageUrls, imageBase64: imageBase64,
         pdf: res.pdf || null, pdfPos: null,
+        readNote: res.parsed.readNote || null, // содержимое внутренней ссылки epub по тапу (всплывающий блок, openBookNotePopup)
         mode: res.pdf ? "pdf" : "text", textScrollTop: 0, chaptersScrollTop: 0,
         restorePosition: forcedPosition || (savedBookState && savedBookState.position) || null,
         restoreSource: forcedPosition ? "переход (закладка/глава)" : "сохранённая позиция чтения"
@@ -15705,13 +15707,19 @@
     });
   }
 
+  // Внутренняя ссылка epub (сноска и т.п.): run.href — «путь-в-архиве#якорь» (см. epubparse.js). Обёртка <a> не меняет
+  // текст абзаца (смещения подчёркиваний/закладок считаются по тексту), тап обрабатывает onBookReaderLinkClick.
+  function wrapRunLink(r, t){
+    return r.href ? '<a class="book-reader-link" data-href="' + escapeHtml(r.href) + '">' + t + '</a>' : t;
+  }
+
   function renderRunsHtml(runs, ranges){
     if(!ranges || !ranges.length){
       return runs.map(function(r){
         var t = escapeHtml(r.text);
         if(r.bold) t = "<b>" + t + "</b>";
         if(r.italic) t = "<i>" + t + "</i>";
-        return t;
+        return wrapRunLink(r, t);
       }).join("");
     }
     var html = "", offset = 0;
@@ -15736,6 +15744,7 @@
         var t = escapeHtml(text.slice(pos, segEnd));
         if(r.bold) t = "<b>" + t + "</b>";
         if(r.italic) t = "<i>" + t + "</i>";
+        t = wrapRunLink(r, t);
         if(active) t = '<mark class="book-reader-underline" data-underline-id="' + escapeHtml(active.id) + '">' + t + '</mark>';
         html += t;
         pos = segEnd;
@@ -15743,6 +15752,102 @@
       offset += len;
     });
     return html;
+  }
+
+  // ===================== ВСПЛЫВАЮЩИЙ БЛОК ССЫЛКИ (СНОСКИ) В РИДЕРЕ =====================
+  // Тап по внутренней ссылке epub (сноска, примечание, перекрёстная ссылка) не уводит с места чтения: содержимое цели
+  // показывается в блоке у нижнего края окна, над рядом кнопок. Два положения: свёрнутый (одна строка: метка + начало
+  // текста) и развёрнутый (прокручиваемый текст); переключается тапом по строке или стрелкой, закрывается крестиком.
+  // Положение запоминается на время сеанса: следующая ссылка открывается в том же положении.
+  var bookNotePopExpanded = true;
+  var bookNotePopToken = 0;
+  var BOOK_NOTE_CHEVRON_UP = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 15l6-6 6 6"></path></svg>';
+  var BOOK_NOTE_CHEVRON_DOWN = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"></path></svg>';
+  var BOOK_NOTE_CLOSE_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 6l12 12M18 6L6 18"></path></svg>';
+
+  function closeBookNotePopup(){
+    bookNotePopToken++; // ответ на уже закрытый запрос больше не нужен
+    var el = document.getElementById("bookNotePop");
+    if(el && el.parentNode) el.parentNode.removeChild(el);
+  }
+
+  function setBookNotePopExpanded(pop, expanded){
+    bookNotePopExpanded = !!expanded;
+    pop.classList.toggle("expanded", bookNotePopExpanded);
+    var tg = pop.querySelector(".book-note-toggle");
+    if(tg){
+      tg.innerHTML = bookNotePopExpanded ? BOOK_NOTE_CHEVRON_DOWN : BOOK_NOTE_CHEVRON_UP;
+      tg.setAttribute("aria-label", bookNotePopExpanded ? "Свернуть" : "Развернуть");
+    }
+  }
+
+  // Метка блока по тексту ссылки: «1»/«*»/«[2]» -> «Сноска 1», короткий текст («Быт 1:1») — как есть, иначе «Ссылка».
+  function bookNoteLabel(linkText){
+    var t = String(linkText || "").replace(/\s+/g, " ").trim();
+    if(/^[\[\(]?[\d*\u2020\u2021]+[\]\)]?$/.test(t)) return "Сноска " + t.replace(/^[\[\(]|[\]\)]$/g, "");
+    if(t && t.length <= 28) return t;
+    return "Ссылка";
+  }
+
+  function bookNotePreviewText(paras){
+    var out = "";
+    for(var i = 0; i < paras.length && out.length < 200; i++){
+      out += (out ? " " : "") + paras[i].map(function(r){ return r.text; }).join("").replace(/\s+/g, " ").trim();
+    }
+    return out;
+  }
+
+  function openBookNotePopup(href, linkText){
+    if(!settingsModalBox || !bookReaderState || typeof bookReaderState.readNote !== "function") return;
+    var myToken = ++bookNotePopToken;
+    var pop = document.getElementById("bookNotePop");
+    if(!pop){
+      pop = document.createElement("div");
+      pop.id = "bookNotePop";
+      pop.className = "book-note-pop";
+      pop.innerHTML =
+        '<div class="book-note-head">' +
+          '<button type="button" class="book-note-bar">' +
+            '<span class="book-note-label"></span>' +
+            '<span class="book-note-preview"></span>' +
+          '</button>' +
+          '<button type="button" class="book-note-btn book-note-toggle"></button>' +
+          '<button type="button" class="book-note-btn book-note-close" aria-label="Закрыть">' + BOOK_NOTE_CLOSE_ICON + '</button>' +
+        '</div>' +
+        '<div class="book-note-body"></div>';
+      settingsModalBox.appendChild(pop);
+      var toggle = function(){ setBookNotePopExpanded(pop, !pop.classList.contains("expanded")); };
+      pop.querySelector(".book-note-bar").addEventListener("click", toggle);
+      pop.querySelector(".book-note-toggle").addEventListener("click", toggle);
+      pop.querySelector(".book-note-close").addEventListener("click", closeBookNotePopup);
+      setBookNotePopExpanded(pop, bookNotePopExpanded);
+    }
+    pop.querySelector(".book-note-label").textContent = bookNoteLabel(linkText);
+    var previewEl = pop.querySelector(".book-note-preview");
+    var bodyEl = pop.querySelector(".book-note-body");
+    previewEl.textContent = "Загрузка\u2026";
+    bodyEl.innerHTML = "";
+    bodyEl.scrollTop = 0;
+    bookReaderState.readNote(href).then(function(note){
+      if(myToken !== bookNotePopToken || !pop.parentNode) return; // успели закрыть или нажать другую ссылку
+      if(!note || !note.paras || !note.paras.length){
+        previewEl.textContent = "Не удалось открыть содержимое ссылки";
+        bodyEl.innerHTML = '<p class="book-note-empty">Не удалось открыть содержимое ссылки.</p>';
+        return;
+      }
+      previewEl.textContent = bookNotePreviewText(note.paras);
+      bodyEl.innerHTML = note.paras.map(function(runs){ return "<p>" + renderRunsHtml(runs) + "</p>"; }).join("");
+    });
+  }
+
+  // Делегат тапа по тексту книги: ловит только ссылки (a.book-reader-link).
+  function onBookReaderLinkClick(ev){
+    var a = ev.target;
+    while(a && a !== ev.currentTarget && !(a.classList && a.classList.contains("book-reader-link"))) a = a.parentNode; // без Element.closest — на старом WebView его нет
+    if(!a || a === ev.currentTarget || !a.classList) return;
+    ev.preventDefault();
+    var href = a.getAttribute("data-href");
+    if(href) openBookNotePopup(href, a.textContent);
   }
 
   function renderBookReader(){
@@ -16192,6 +16297,8 @@
     html += iconRow(READER_CHAPTERS_ICON_SVG, false,
       "Показывает список глав: нажатие на главу открывает книгу с её начала. В списке глав та же кнопка меняется на раскрытую книгу " +
       '<span class="task-icon-btn" style="display:inline-flex;vertical-align:middle;width:1.3em;height:1.3em;">' + READER_TEXT_ICON_SVG + '</span> и возвращает к тексту на прежнем месте.');
+    html += iconRow('<span style="font-weight:600;font-size:13px;line-height:1;">[1]</span>', false,
+      "Ссылки в тексте epub (сноски, примечания, перекрёстные ссылки) выделены цветом. Нажатие на ссылку открывает её содержимое в блоке у нижнего края, не уводя с места чтения. Блок можно свернуть до одной строки или развернуть (стрелка справа или нажатие на строку) и закрыть крестиком.");
     html += iconRow(FULLSCREEN_MODE_ICON_SVG, false,
       "Полноэкранный режим: скрывает системные панели Android вместе с вкладками. Повторное нажатие (пиктограмма с закрашенным экраном) возвращает обычный вид.");
     if(!isIpkd){
@@ -16537,6 +16644,7 @@
     container.innerHTML = '<div class="book-reader-tab">' + bookReaderFabRowHtml() +
       '<div class="book-reader" id="bookReaderTextRoot" style="visibility:hidden"></div></div>';
     var rootEl = container.querySelector("#bookReaderTextRoot");
+    rootEl.addEventListener("click", onBookReaderLinkClick); // тап по ссылке-сноске — один обработчик на весь текст (сегменты наполняются лениво)
     var chapters = bookReaderState.chapters;
     var chapterIdx = 0;
     var RENDER_CHUNK_BUDGET_MS = bookCvLegacy ? 30 : 8; // 69.0: на старом WebView между порциями ждать кадр (≥16 мс) дороже самой сборки — порции крупнее. Держим "тик" короче кадра — остаётся время и на сам кадр, и на успевший накопиться ввод

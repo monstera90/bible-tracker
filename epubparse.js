@@ -1,5 +1,6 @@
 /* ===========================================================================
    epubparse.js
+   Версия: 2.0 (30.11)
    Разбор .epub (zip-архив с XHTML-главами внутри) в ТОЧНО ТАКУЮ ЖЕ
    структуру глав -> абзацев (с полужирным/курсивом) -> изображений, что и
    fb2parse.js — так весь экран чтения книги в my.js (renderRunsHtml,
@@ -286,10 +287,13 @@
   function paragraphRuns(innerXml) {
     var runs = [];
     var boldDepth = 0, italicDepth = 0;
+    var curHref = null; // href открытой сейчас <a href="..."> (как в разметке, разворачивается позже, см. resolveLink)
     var buf = "";
     function flush() {
       if (buf) {
-        runs.push({ text: decodeEntities(buf), bold: boldDepth > 0, italic: italicDepth > 0 });
+        var run = { text: decodeEntities(buf), bold: boldDepth > 0, italic: italicDepth > 0 };
+        if (curHref) run.href = curHref;
+        runs.push(run);
         buf = "";
       }
     }
@@ -305,12 +309,37 @@
         else italicDepth += closing ? -1 : 1;
         if (boldDepth < 0) boldDepth = 0;
         if (italicDepth < 0) italicDepth = 0;
+      } else if (tag === "a") {
+        // Ссылка (сноска, перекрёстная ссылка): текст между <a href> и </a> получает href. Самозакрывающийся
+        // <a id="n1"/> (просто якорь-метка) и <a> без href ссылкой не являются.
+        if (closing) { flush(); curHref = null; }
+        else if (m[0].slice(-2) !== "/>") {
+          var hm = /\bhref\s*=\s*(?:"([^"]*)"|'([^']*)')/i.exec(m[0]);
+          flush();
+          curHref = hm ? decodeEntities(hm[1] !== undefined ? hm[1] : hm[2]) : null;
+          if (curHref === "") curHref = null;
+        }
       }
-      // остальные инлайн-теги (a/span/sup/sub/small/font/code/u/abbr/cite) -
+      // остальные инлайн-теги (span/sup/sub/small/font/code/u/abbr/cite) -
       // текст сохраняется, своё оформление тегов теряется (см. шапку файла)
     }
     flush();
     return runs;
+  }
+
+  // href из <a> -> "путь/внутри/архива.xhtml#якорь" (путь уже развёрнут от папки главы, как у картинок), либо null, если
+  // ссылка внешняя (http:, mailto: и т.п.) или ведёт не на текстовый документ книги.
+  function resolveLink(chPath, chDir, href) {
+    if (!href || /^[a-z][a-z0-9+.\-]*:/i.test(href)) return null;
+    var hashAt = href.indexOf("#");
+    var filePart = hashAt === -1 ? href : href.slice(0, hashAt);
+    var frag = hashAt === -1 ? "" : href.slice(hashAt + 1);
+    try { frag = decodeURIComponent(frag); } catch (e) {}
+    var target = filePart ? resolveHref(chDir, filePart) : chPath;
+    if (!target) return null;
+    var ext = /\.([a-z0-9]+)$/i.exec(target);
+    if (ext && !/^(x?html?|xml)$/i.test(ext[1])) return null;
+    return target + (frag ? "#" + frag : "");
   }
 
   // <img src="..."> (обычно самозакрывающийся, но встречается и без "/") и
@@ -477,11 +506,130 @@
     return images;
   }
 
+  // ===================== СОДЕРЖИМОЕ ССЫЛКИ (СНОСКИ) ПО ТРЕБОВАНИЮ =====================
+  // Тап по ссылке в тексте (my.js, всплывающий блок снизу) -> текст места, на которое она ведёт: сноска, примечание,
+  // стих перекрёстной ссылки. Достаётся из архива в момент тапа (в кэш разобранных глав не кладётся). href — как в
+  // run.href: "путь-в-архиве#якорь". Результат: Promise<{paras: Run[][]} | null>, Run — {text, bold, italic} (без href).
+  var NOTE_MAX_CHARS = 4000;       // предел текста сноски: гигантский якорь (например, на всю главу) не должен раздувать блок
+  var NOTE_NOANCHOR_CHARS = 1200;  // ссылка на документ целиком (без якоря): показываем только его начало
+  var INLINE_NOTE_TAGS = { a: 1, span: 1, sup: 1, sub: 1, i: 1, b: 1, em: 1, strong: 1, small: 1, font: 1, code: 1, u: 1, abbr: 1, cite: 1 };
+  var NOTE_BLOCK_TAGS = ["p", "li", "dd", "dt", "td", "blockquote", "h1", "h2", "h3", "h4", "h5", "h6"];
+
+  function escapeRegExp(str) { return str.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"); }
+
+  // Первый элемент с id="frag" (или name="frag" - так помечены якоря в старых epub) -> {index, tag, selfClosing} | null.
+  function findElementById(xml, frag) {
+    var re = new RegExp("<([a-zA-Z][\\w:.-]*)\\b[^>]*?\\s(?:id|name)\\s*=\\s*([\"'])" + escapeRegExp(frag) + "\\2[^>]*>", "i");
+    var m = re.exec(xml);
+    if (!m) return null;
+    return { index: m.index, tag: m[1].toLowerCase(), selfClosing: m[0].slice(-2) === "/>" };
+  }
+
+  // Элемент, открывающийся на openIdx, целиком (с учётом вложенных тегов с тем же именем) -> xml | null.
+  function elementXmlAt(xml, openIdx, tagName) {
+    var re = new RegExp("<" + tagName + "(?:\\s[^>]*)?/>|<" + tagName + "(?:\\s[^>]*)?>|</" + tagName + ">", "gi");
+    re.lastIndex = openIdx;
+    var depth = 0, m;
+    while ((m = re.exec(xml))) {
+      if (m[0].slice(-2) === "/>") { if (depth === 0) return m[0]; continue; }
+      if (m[0].charAt(1) === "/") { depth--; if (depth === 0) return xml.slice(openIdx, re.lastIndex); }
+      else depth++;
+    }
+    return null;
+  }
+
+  function plainTextOf(innerXml) {
+    return decodeEntities(innerXml.replace(/<[^>]*>/g, "")).replace(/\s+/g, " ").trim();
+  }
+
+  // Ближайший текстовый блок вокруг позиции idx (якорь - пустой <a id="n1"/> или маленькая метка внутри абзаца), а если якорь
+  // стоит между блоками - следующий за ним блок. -> xml блока | null.
+  function blockAround(xml, idx) {
+    var best = null, next = null;
+    NOTE_BLOCK_TAGS.forEach(function (tag) {
+      extractTagBlocks(xml, tag).forEach(function (b) {
+        if (b.start <= idx && b.end > idx) { if (!best || b.start > best.start) best = b; }
+        else if (b.start > idx && (!next || b.start < next.start)) next = b;
+      });
+    });
+    var pick = best || next;
+    return pick ? pick.xml : null;
+  }
+
+  function noteParasFromXml(xml) {
+    xml = xml.replace(/<a\b[^>]*\bepub:type\s*=\s*"[^"]*backlink[^"]*"[^>]*>[\s\S]*?<\/a>/gi, "");
+    var paras = [];
+    var ps = extractTagBlocks(xml, "p");
+    var sources = ps.length ? ps.map(function (b) { return stripOuterTag(b.xml); }) : [stripOuterTag(xml) || xml];
+    sources.forEach(function (inner) {
+      var runs = paragraphRuns(inner).map(function (r) { return { text: r.text, bold: r.bold, italic: r.italic }; });
+      // значки «вернуться к месту ссылки» (↩ ↑) - не содержимое сноски
+      runs = runs.filter(function (r) { return !/^[\s\u21A9\u21A9\uFE0E\u2191\u21B5\u2190\u23CE^]+$/.test(r.text); });
+      if (runs.some(function (r) { return r.text.trim(); })) paras.push(runs);
+    });
+    return paras;
+  }
+
+  function limitNoteParas(paras, maxChars) {
+    var total = 0, out = [];
+    for (var i = 0; i < paras.length; i++) {
+      var runs = [];
+      for (var j = 0; j < paras[i].length; j++) {
+        var r = paras[i][j], left = maxChars - total;
+        if (left <= 0) break;
+        if (r.text.length > left) { runs.push({ text: r.text.slice(0, left).replace(/\s+\S*$/, "") + "\u2026", bold: r.bold, italic: r.italic }); total = maxChars; break; }
+        runs.push(r); total += r.text.length;
+      }
+      if (runs.length) out.push(runs);
+      if (total >= maxChars) break;
+    }
+    return out;
+  }
+
+  function makeNoteReader(archive) {
+    var xmlCache = {}, xmlCacheKeys = [];
+    function loadXml(path) {
+      if (xmlCache.hasOwnProperty(path)) return Promise.resolve(xmlCache[path]);
+      return archive.readBytes(path).then(function (bytes) {
+        var xml = bytes ? decodeXhtmlBytes(bytes) : null;
+        xmlCache[path] = xml; xmlCacheKeys.push(path);
+        if (xmlCacheKeys.length > 4) delete xmlCache[xmlCacheKeys.shift()];
+        return xml;
+      });
+    }
+    return function readNote(href) {
+      return Promise.resolve().then(function () {
+        if (!href) return null;
+        var hashAt = href.indexOf("#");
+        var path = hashAt === -1 ? href : href.slice(0, hashAt);
+        var frag = hashAt === -1 ? "" : href.slice(hashAt + 1);
+        return loadXml(path).then(function (raw) {
+          if (!raw) return null;
+          var paras;
+          if (!frag) {
+            var blocks = extractBodyBlocks(findBodyXml(raw)).filter(function (b) { return b.type === "paragraph"; });
+            paras = limitNoteParas(blocks.map(function (b) { return b.runs.map(function (r) { return { text: r.text, bold: r.bold, italic: r.italic }; }); }), NOTE_NOANCHOR_CHARS);
+          } else {
+            var xml = findBodyXml(raw);
+            var found = findElementById(xml, frag);
+            if (!found) return null;
+            var noteXml = null;
+            if (!INLINE_NOTE_TAGS[found.tag] && !found.selfClosing) noteXml = elementXmlAt(xml, found.index, found.tag);
+            if (!noteXml || !plainTextOf(stripOuterTag(noteXml))) noteXml = blockAround(xml, found.index);
+            if (!noteXml) return null;
+            paras = limitNoteParas(noteParasFromXml(noteXml), NOTE_MAX_CHARS);
+          }
+          return paras.length ? { paras: paras } : null;
+        });
+      }).catch(function () { return null; });
+    };
+  }
+
   // ===================== ОСНОВНАЯ ФУНКЦИЯ =====================
 
   // Версия формата результата для кэша разобранных книг (my.js): при любом изменении разбора глав — увеличить, и старые
   // записи кэша перестанут подходить.
-  var PARSER_VERSION = 4;
+  var PARSER_VERSION = 5;
 
   function nextTick() { return new Promise(function (r) { setTimeout(r, 0); }); }
 
@@ -521,6 +669,12 @@
           // href из <img>/<image> - относительно САМОЙ главы; приводим к тому же виду абсолютного пути внутри архива,
           // каким ключуются записи images выше (resolveHref(opfDir, ...) в manifest) - оба способа дают один путь.
           if (block.type === "image" && block.imageId) block.imageId = resolveHref(chDir, block.imageId);
+          // ссылки в тексте: href каждого run приводится к "путь-в-архиве#якорь" (внешние ссылки теряют href)
+          if (block.type === "paragraph") block.runs.forEach(function (run) {
+            if (!run.href) return;
+            var resolved = resolveLink(path, chDir, run.href);
+            if (resolved) run.href = resolved; else delete run.href;
+          });
         });
         var chap = { id: null, index: chapters.length, title: parsedChapter.title, blocks: parsedChapter.blocks };
         if (parsedChapter.navLike) { chap.nav = true; chap.title = ""; } // индексы глав не меняются - позиции чтения/закладки остаются верными
@@ -535,6 +689,7 @@
 
     return {
       chapters: chapters, images: images, title: structure.title, author: structure.author,
+      readNote: makeNoteReader(archive), // содержимое внутренней ссылки (сноски) по тапу, см. EpubParse выше
       // imageEntries — для кэша разобранной книги (см. attachImages): по ним картинки находятся в архиве без повторного разбора
       imageEntries: imageEntries
     };
@@ -547,7 +702,8 @@
     var archive = MiniZip.openArchive(bytes);
     return {
       chapters: record.chapters, images: makeLazyImages(archive, record.imageEntries || []),
-      title: record.title || "", author: record.author || "", imageEntries: record.imageEntries || []
+      title: record.title || "", author: record.author || "", imageEntries: record.imageEntries || [],
+      readNote: makeNoteReader(archive)
     };
   }
 
