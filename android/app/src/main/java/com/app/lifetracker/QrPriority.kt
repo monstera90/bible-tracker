@@ -561,13 +561,17 @@ object QrPriority {
     const val NOTE_SLOT_PREFIX = "nt_"
     const val NOTE_SLOT_KEY = NOTE_SLOT_PREFIX + "0"
 
+    /** Ключ карточки «Прогресс» в стопке (одна на все кольца прогресса: чтение, часы, цели — по одному кольцу на странице карточки). */
+    const val PROGRESS_SLOT_PREFIX = "pr_"
+    const val PROGRESS_SLOT_KEY = PROGRESS_SLOT_PREFIX + "0"
+
     /** Ключ карточки-группы? Один список на все виды: оболочка и [check] различают по нему слот и обычную карточку. */
-    fun isGroupKey(key: String): Boolean = key == HABIT_SLOT_KEY || key == ALARM_SLOT_KEY || key == TIMER_SLOT_KEY || key == BOOK_SLOT_KEY || key == NOTE_SLOT_KEY
+    fun isGroupKey(key: String): Boolean = key == HABIT_SLOT_KEY || key == ALARM_SLOT_KEY || key == TIMER_SLOT_KEY || key == BOOK_SLOT_KEY || key == NOTE_SLOT_KEY || key == PROGRESS_SLOT_KEY
 
     private fun isGroup(c: Card): Boolean = isGroupKey(c.key)
 
     /** Все карточки-группы виджета с их элементами и баллами (пустые группы — нет карточки). Единственное место, где перечислены виды групп. */
-    fun groups(cfg: Cfg, s: Snapshot): List<Group> = listOfNotNull(timerGroup(cfg, s), alarmGroup(cfg, s), habitGroup(cfg, s), bookGroup(cfg), noteGroup(cfg, s))
+    fun groups(cfg: Cfg, s: Snapshot): List<Group> = listOfNotNull(timerGroup(cfg, s), alarmGroup(cfg, s), habitGroup(cfg, s), bookGroup(cfg), noteGroup(cfg, s), progressGroup(cfg))
 
     /** Карточка группы в стопке: лицо элемента по умолчанию, [Card.cycleN] — очередей круга, [Card.gscore] / [Card.greason] — балл и причина. */
     private fun slotOf(g: Group): Card {
@@ -605,6 +609,21 @@ object QrPriority {
         val list = bookList(cfg)
         if (list.isEmpty()) return null
         return Group(BOOK_SLOT_KEY, "book", list, list.map { 0 }, list.map { "" }, 0)
+    }
+
+    // ---------- карточка «Прогресс» ----------
+
+    /** Сколько колец принимает карточка «Прогресс» (то же число — PROGRESS_MAX в widgets.js). */
+    const val PROGRESS_NAV_MAX = 30
+
+    /** Кольца карточки «Прогресс»: в порядке вкладки «Прогресс», не больше [PROGRESS_NAV_MAX]; нет галочки — пусто. */
+    fun progressList(cfg: Cfg): List<Card> = if (!cfg.progress) emptyList() else cfg.progressCards.take(PROGRESS_NAV_MAX)
+
+    /** Прогресс: элемент — одно кольцо. Баллов нет (все 0): карточка не поднимается наверх и в круг равных не входит; показано первое кольцо, остальные — краями карточки. */
+    private fun progressGroup(cfg: Cfg): Group? {
+        val list = progressList(cfg)
+        if (list.isEmpty()) return null
+        return Group(PROGRESS_SLOT_KEY, "progress", list, list.map { 0 }, list.map { "" }, 0)
     }
 
     // ---------- карточка «Заметки» ----------

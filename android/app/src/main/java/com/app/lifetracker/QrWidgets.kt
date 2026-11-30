@@ -1,4 +1,5 @@
 package com.app.lifetracker
+// Версия: 17.2 (30.11) — карточка «Прогресс» ([QrPriority.PROGRESS_SLOT_KEY], поля `prg`/`prgs` в настройках виджета, widgets.js 7.15): одна карточка-группа вместо трёх карточек по четыре кольца; на странице одно кольцо, края листают кольца ([groupNav], точки внизу, [withEventDots]) так же, как события и книги; колец может быть сколько угодно (до [QrPriority.PROGRESS_NAV_MAX]); нажатие по центру открывает вкладку «Прогресс». Ряд точек сжимается, если их много. Откат: QrWidgets.kt 17.1.
 // Версия: 17.1 (30.11) — после добавления карточки (особенно нового типа) виджет какое-то время не отвечал и не листался: число/порядок карточек сверялись с тем, что ПОСЛЕ загрузки записала фабрика ([noteShown]); пока новый адаптер грузился, каждое следующее обновление (sync страницы, тики, будильники) видело «расхождение» и пересоздавало адаптер заново — загрузка начиналась сначала. Теперь порядок, под который адаптер пересоздан, записывается сразу, в том же [update]. Откат: QrWidgets.kt 17.0.
 // Версия: 17.0 (25.11)
 // Версия: 16.8 (23.11) — порядок карточек изменился при прежнем числе (верх тот же, поменялись соседи), а адаптер не пересоздан: закэшированные системой виды соседних позиций остались от прежнего порядка — в начале стопки одна карточка стояла дважды («Мой дневник», «Мой дневник», «Напоминалка»…), после круга всё было верно. Теперь смена порядка при том же числе тоже пересоздаёт адаптер ([update]); пока стопка заморожена, порядок для сравнения — замороженный, ложных пересозданий нет. Откат: QrWidgets.kt 16.7.
@@ -276,7 +277,7 @@ private const val K_LASTOPEN = "lastopen"   // id виджета констру�
     class AlarmSpec(val hour: Int, val minute: Int, val every: Int, val times: Int, val title: String)
     /** [dyn] — "task" / "event" у карточек задач и событий календаря ([at] — их время, мс), иначе пусто. */
     class Card(val key: String, val code: String, val title: String, val live: List<Live>, val times: Set<String>, val days: Set<Int>, val after: String = "none", val color: Int = QrBattery.DEFAULT_FACE, val dyn: String = "", val at: Long = 0L, val habit: Boolean = false, val tid: String = "", val eid: String = "", val alarmId: String = "", val alarmSpec: AlarmSpec? = null, val prio: String = "normal", val doneDay: Int = 0, val cycleN: Int = 1, val gscore: Int = 0, val greason: String = "", val sec: Int = 0, val hid: Boolean = false)
-    class Cfg(val id: String, val name: String, val rotate: Boolean, val rotateMin: Int, val relevance: Boolean, val cards: List<Card>, val battery: Boolean = false, val batteryMulti: Boolean = false, val tasks: Boolean = false, val events: Boolean = false, val rpeAsk: Boolean = false, val alarms: Boolean = false, val moodAsk: Boolean = false, val rpeColor: Int = QrRpe.DEFAULT_COLOR, val moodColor: Int = QrMood.DEFAULT_COLOR, val habits: Boolean = false, val habitCards: List<Card> = emptyList(), val eventsSoon: Boolean = false, val timers: Boolean = false, val timerCards: List<Card> = emptyList(), val eventsDays: Int = 2, val books: Boolean = false, val bookCards: List<Card> = emptyList(), val notes: Boolean = false, val noteCards: List<Card> = emptyList(), val chargeDone: Boolean = false, val chargeColor: Int = QrCharge.DEFAULT_COLOR) {
+    class Cfg(val id: String, val name: String, val rotate: Boolean, val rotateMin: Int, val relevance: Boolean, val cards: List<Card>, val battery: Boolean = false, val batteryMulti: Boolean = false, val tasks: Boolean = false, val events: Boolean = false, val rpeAsk: Boolean = false, val alarms: Boolean = false, val moodAsk: Boolean = false, val rpeColor: Int = QrRpe.DEFAULT_COLOR, val moodColor: Int = QrMood.DEFAULT_COLOR, val habits: Boolean = false, val habitCards: List<Card> = emptyList(), val eventsSoon: Boolean = false, val timers: Boolean = false, val timerCards: List<Card> = emptyList(), val eventsDays: Int = 2, val books: Boolean = false, val bookCards: List<Card> = emptyList(), val notes: Boolean = false, val noteCards: List<Card> = emptyList(), val chargeDone: Boolean = false, val chargeColor: Int = QrCharge.DEFAULT_COLOR, val progress: Boolean = false, val progressCards: List<Card> = emptyList()) {
         /** Включена ли хоть одна карточка заряда (обычная или «несколько устройств»). */
         val anyBattery: Boolean get() = battery || batteryMulti
     }
@@ -448,6 +449,18 @@ private const val K_LASTOPEN = "lastopen"   // id виджета констру�
                         if (bookList.size >= QrPriority.BOOK_NAV_MAX) break
                     }
                 }
+                val progressOn = o.optBoolean("prg", false)
+                val prgs = o.optJSONArray("prgs")
+                val progressList = ArrayList<Card>()
+                if (prgs != null && progressOn) {
+                    for (j in 0 until prgs.length()) {
+                        val d = prgs.optJSONObject(j) ?: continue
+                        val key = d.optString("key", "")
+                        if (!KEY_RE.matches(key) || progressList.any { it.key == key }) continue
+                        progressList.add(Card(key, d.optString("code", ""), d.optString("title", ""), emptyList(), emptySet(), emptySet(), "none", QrBattery.DEFAULT_FACE, "progress")) // лицо — картинка `<ключ>.png` от страницы (одно кольцо); нажатие — код «открыть вкладку Прогресс»
+                        if (progressList.size >= QrPriority.PROGRESS_NAV_MAX) break
+                    }
+                }
                 val notesOn = o.optBoolean("notes", false)
                 val nts = o.optJSONArray("nts")
                 val noteList = ArrayList<Card>()
@@ -473,7 +486,7 @@ private const val K_LASTOPEN = "lastopen"   // id виджета констру�
                 out.add(
                     Cfg(
                         id, o.optString("name", "Виджет"), o.optBoolean("rotate", false),
-                        o.optInt("rotateMin", 5).coerceIn(1, 720), o.optBoolean("relevance", false), cards, battery, batteryMulti, tasksOn, eventsOn, rpeAskOn, alarmsOn, moodAskOn, rpeColor, moodColor, habits = habitsOn, habitCards = habitList, eventsSoon = o.optBoolean("eventsSoon", false) && eventsOn, timers = timersOn, timerCards = timerList, books = booksOn, bookCards = bookList, notes = notesOn, noteCards = noteList, chargeDone = chargeDoneOn, chargeColor = chargeColor,
+                        o.optInt("rotateMin", 5).coerceIn(1, 720), o.optBoolean("relevance", false), cards, battery, batteryMulti, tasksOn, eventsOn, rpeAskOn, alarmsOn, moodAskOn, rpeColor, moodColor, habits = habitsOn, habitCards = habitList, eventsSoon = o.optBoolean("eventsSoon", false) && eventsOn, timers = timersOn, timerCards = timerList, books = booksOn, bookCards = bookList, notes = notesOn, noteCards = noteList, chargeDone = chargeDoneOn, chargeColor = chargeColor, progress = progressOn, progressCards = progressList,
                         eventsDays = o.optInt("eventsDays", 2).coerceIn(1, QrPriority.EVENTS_DAYS_MAX) // нет числа (страница старой версии) — как было: сегодня и завтра
                     )
                 )
@@ -638,7 +651,7 @@ private const val K_LASTOPEN = "lastopen"   // id виджета констру�
         if (text.isNullOrEmpty()) return ""
         return try {
             val root = JSONObject(text)
-            root.optJSONArray("widgets")?.let { ws -> for (i in 0 until ws.length()) ws.optJSONObject(i)?.let { it.remove("dyn"); it.remove("alm"); it.remove("hab"); it.remove("tmr"); it.remove("bks"); it.remove("nts") } }
+            root.optJSONArray("widgets")?.let { ws -> for (i in 0 until ws.length()) ws.optJSONObject(i)?.let { it.remove("dyn"); it.remove("alm"); it.remove("hab"); it.remove("tmr"); it.remove("bks"); it.remove("nts"); it.remove("prgs") } }
             root.toString()
         } catch (e: Exception) {
             text
@@ -844,7 +857,7 @@ private const val K_LASTOPEN = "lastopen"   // id виджета констру�
         if (cfg.moodAsk) at = Math.min(at, QrMood.nextChangeAt(now)) // 20:30 — «Как настроение?» появится, полночь — уйдёт
         if (cfg.events) eventResetAt(ctx, cfg.id, now)?.let { at = Math.min(at, it) } // пролистанный ряд событий вернётся к первому
         if (cfg.tasks) rowResetAt(ctx, K_TKIDX, cfg.id, now)?.let { at = Math.min(at, it) } // то же для ряда задач
-        if (cfg.habits || cfg.alarms || cfg.timers || cfg.books || cfg.notes) groupResetAt(ctx, cfg.id, now)?.let { at = Math.min(at, it) } // и для выбранных нажатием элементов карточек-групп (привычки, будильники, таймеры)
+        if (cfg.habits || cfg.alarms || cfg.timers || cfg.books || cfg.notes || cfg.progress) groupResetAt(ctx, cfg.id, now)?.let { at = Math.min(at, it) } // и для выбранных нажатием элементов карточек-групп (привычки, будильники, таймеры)
         return at
     }
 
@@ -965,7 +978,7 @@ private const val K_LASTOPEN = "lastopen"   // id виджета констру�
 
     /** Ключ карточки-группы → элемент, который она показывает (пусто, если групп нет: нет галочек или нет элементов). */
     fun groupViews(ctx: Context, cfg: Cfg): Map<String, GroupView> {
-        if (!cfg.habits && !cfg.alarms && !cfg.timers && !cfg.books && !cfg.notes) return emptyMap()
+        if (!cfg.habits && !cfg.alarms && !cfg.timers && !cfg.books && !cfg.notes && !cfg.progress) return emptyMap()
         val app = ctx.applicationContext
         return groupViewsOf(app, cfg, snapshot(app, cfg))
     }
@@ -1131,7 +1144,7 @@ private const val K_LASTOPEN = "lastopen"   // id виджета констру�
             val w = out.width.toFloat()
             val p = Paint(Paint.ANTI_ALIAS_FLAG)
             val r = w * 0.0125f
-            val step = w * 0.048f
+            val step = Math.min(w * 0.048f, w * 0.84f / (total - 1)) // колец прогресса может быть много (до 30): ряд точек не шире карточки
             val x0 = w / 2f - step * (total - 1) / 2f
             val y = w * 0.972f
             for (k in 0 until total) {
@@ -1914,7 +1927,7 @@ private const val K_LASTOPEN = "lastopen"   // id виджета констру�
             val cfg = cfgFor(app, id)
             if (cfg != null && cfg.anyBattery) anyBattery = true
             if (cfg != null && cfg.chargeDone) anyCharge = true
-            if (cfg != null && (cfg.tasks || cfg.events || cfg.relevance || cfg.moodAsk || cfg.habits || cfg.alarms || cfg.timers || cfg.books || cfg.notes)) dynAt = Math.min(dynAt, nextDynChange(app, cfg))
+            if (cfg != null && (cfg.tasks || cfg.events || cfg.relevance || cfg.moodAsk || cfg.habits || cfg.alarms || cfg.timers || cfg.books || cfg.notes || cfg.progress)) dynAt = Math.min(dynAt, nextDynChange(app, cfg))
             if (cfg != null && cfg.rotate && visibleCount(app, cfg) > 1) {
                 if (force || rotatePi(app, id, false) == null) {
                     cancelRotate(app, id)

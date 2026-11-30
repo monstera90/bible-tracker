@@ -980,6 +980,31 @@ class QrPriorityTest {
         assertEquals(listOf("bk_0", "nt_0"), keys(run(cf, snap(cal(8)))))
     }
 
+    // ---------- карточка «Прогресс» (одно кольцо на странице, края листают) ----------
+
+    private fun cfgProgress(n: Int, cards: List<Card> = emptyList()) =
+        Cfg(id = "w", name = "w", rotate = false, rotateMin = 5, relevance = true, cards = cards, progress = n > 0,
+            progressCards = (0 until n).map { card("pg_w_$it", dyn = "progress") })
+
+    @Test fun progress_manyRings_stillExactlyOneCard() {
+        val cf = cfgProgress(15, listOf(card("cal")))
+        val s = snap(cal(8))
+        assertEquals(listOf("cal", "pr_0"), keys(run(cf, s))) // 15 колец — одна карточка, а не по четыре на карточку
+        val g = QrPriority.groups(cf, s).first { it.key == QrPriority.PROGRESS_SLOT_KEY }
+        assertEquals(15, g.items.size) // листаются все кольца
+        assertEquals(0, g.defaultIdx)
+        assertEquals(0, g.best) // наверх сама не поднимается
+    }
+
+    @Test fun progress_noRings_noCard() {
+        assertEquals(emptyList<String>(), keys(run(cfgProgress(0), snap(cal(8)))))
+    }
+
+    @Test fun progress_capped() {
+        val cf = cfgProgress(QrPriority.PROGRESS_NAV_MAX + 10)
+        assertEquals(QrPriority.PROGRESS_NAV_MAX, QrPriority.progressList(cf).size)
+    }
+
     @Test fun habits_manyDue_stillExactlyOneCard() {
         val hs = listOf(hab("a", setOf("m")), hab("b", setOf("m")), hab("c", setOf("m")), hab("d", setOf("m")))
         val cf = cfgH(hs, listOf(card("cal"), card("x")))

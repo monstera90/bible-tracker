@@ -150,6 +150,9 @@ class QrWidgetService : RemoteViewsService() {
                     val tap = if (c.dyn == "habit") {
                         // привычка: ScanActivity ждёт второго нажатия (одно открывает карту дней показанной привычки, двойное отмечает её и убирает из стопки до полуночи)
                         Intent().putExtra("key", item.key).putExtra("habit", true).putExtra("code", item.code)
+                    } else if (c.dyn == "progress") {
+                        // кольцо прогресса: нажатие по центру — код «открыть вкладку Прогресс» (как у обычной карточки)
+                        Intent().putExtra("key", item.key).putExtra("habit", false).putExtra("code", item.code)
                     } else if (c.dyn == "timer") {
                         // таймер: не запущен — запуск прямо в оболочке без окна (ScanActivity, `timerstart`; если не вышло — прежний путь кодом карточки, как скан); идёт или на паузе — повторное нажатие останавливает его (ScanActivity, `timerstop`)
                         if (QrWidgets.timerStateOf(ctx, item) != null) Intent().putExtra("timerstop", item.key).putExtra("wid", widgetId) else Intent().putExtra("timerstart", item.key).putExtra("code", item.code).putExtra("wid", widgetId)
