@@ -1,5 +1,6 @@
 /* ===========================================================================
    claudetab.js
+   Версия: 2.13 (30.11) — значок Claude агента, которому задачу сейчас отправить нельзя (не обновились токены: `tokenWaitEnd`), в боковом ряду вкладки становится блёклым (класс `waiting`), как в плашке сундучка; обновляется раз в 2 с, в том числе на экране «Агенты». Откат: claudetab.js 2.12.
    Версия: 2.12 (30.11) — токены кончились у агента (оболочка видит лимит на странице его чата, поле `tok` в `claudeHelloState`): `tokenWaitEnd` блокирует отправку задачи до их обновления, `pickFreeTab` / `nextFreeAt` такого агента не считают свободным, на экране «Агенты» на его кнопке время обновления токенов (закрашена). Откат: claudetab.js 2.11.
    Версия: 2.11 (30.11) — `tokenWaitEnd`: «Привет» больше не делает кнопку отправки задачи агенту недоступной; недоступен он только после задачи (цикл fix.zip), пока не обновятся токены. Откат: claudetab.js 2.10.
    Версия: 2.10 (30.11) — нижний ряд вкладки Claude: кнопка «ящик со стрелкой вверх» (`claudeAttachRepo`, мост 30.16) — скачать репозиторий с GitHub и прикрепить архив в ТЕКУЩИЙ диалог; сообщение не отправляется. Откат: claudetab.js 2.9.
@@ -103,6 +104,8 @@
       ".claude-sub-tab.active{background:var(--wood);color:var(--parchment);}" +
       ".claude-sub-tab .claude-sub-num{position:absolute;bottom:3px;inset-inline-start:5px;font-size:10px;line-height:1;font-weight:700;}" +
       ".claude-sub-tab.armed{background:#b23b3b;color:#fff;}" +
+      // агент, которому задачу сейчас отправить нельзя (токены не обновились): значок в боковом ряду блёклый, как в плашке сундучка
+      ".claude-sub-tabs .claude-sub-tab.waiting{opacity:.4;filter:grayscale(1);}" +
       // плашка выбора вкладки Claude для задачи (сундучок): те же кнопки, что в ряду вкладок, но россыпью
       ".claude-pick-overlay{position:fixed;inset:0;z-index:1700;display:flex;align-items:center;justify-content:center;background:rgba(0,0,0,.35);padding:16px;box-sizing:border-box;}" +
       ".claude-pick{max-width:92vw;max-height:80vh;overflow:auto;box-sizing:border-box;padding:12px 14px 14px;border-radius:16px;background:var(--parchment,#f4f0f8);color:var(--wood,#5b4a8a);border:1px solid var(--wood,#5b4a8a);box-shadow:0 4px 18px rgba(0,0,0,.4);}" +
@@ -259,7 +262,19 @@
     add.innerHTML = ICON_PLUS;
     add.addEventListener("click", addTab);
     r.appendChild(add);
+    markWaiting();
     lastRect = ""; // колонка могла сдвинуться — пересчитать область claude.ai
+  }
+  // значки агентов, у которых не сбросилось ожидание токенов (tokenWaitEnd), — блёклые; зовётся при перерисовке ряда и по таймеру
+  function markWaiting(){
+    try{
+      var r = subRow(); if(!r) return;
+      var now = Date.now(), list = r.querySelectorAll("[data-claude-tab]");
+      for(var i = 0; i < list.length; i++){
+        var w = tokenWaitEnd(list[i].getAttribute("data-claude-tab")) > now;
+        if(list[i].classList.contains("waiting") !== w) list[i].classList.toggle("waiting", w);
+      }
+    }catch(e){}
   }
   function bindTab(bt, id){
     var timer2 = null, longFired = false;
@@ -524,6 +539,7 @@
     if(html !== lastAgentsHtml){ box.innerHTML = html; lastAgentsHtml = html; }
     var msg = document.getElementById("claudeHelloMsg");
     if(msg) msg.textContent = agentsMsg || err;
+    markWaiting();
   }
   // only — id одного агента (кнопка «Привет» в его клетке); без него — всем, у кого «Привета» ещё нет
   function sendHelloAll(only){
@@ -610,7 +626,7 @@
     timer = setInterval(function(){
       sizeAndPush();
       var now = Date.now();
-      if(now - lastPoll > 2000){ lastPoll = now; updateStatus(); }
+      if(now - lastPoll > 2000){ lastPoll = now; updateStatus(); markWaiting(); }
     }, 400);
     window.addEventListener("resize", sizeAndPush);
   }
