@@ -4355,6 +4355,70 @@
      списках задач */
   .search-results .task-row{ margin-top:8px; }
   .search-results .task-row:first-child{ margin-top:0; }
+
+  /* ---------- Поиск, единая выдача (search.js 5.0) ----------
+     Один запрос — три блока подряд сверху вниз: «Задачи», «Заметки», «PDF». Блок: шапка (значок, название, счётчик,
+     у PDF справа ссылка «папка») и до 3 самых релевантных результатов; остальное — по кнопке «Показать ещё N».
+     Карточка заметки/PDF компактнее прежней: название в одну строку, один фрагмент не длиннее двух строк.
+     Порядок сверху вниз (а не column-reverse, как было у одиночной выдачи): блоки читаются подряд. */
+  .search-results.search-results-blocks{ flex-direction:column; }
+  .search-results-blocks [hidden]{ display:none; }
+  .search-block{ margin-top:10px; }
+  .search-block:first-child{ margin-top:0; }
+  .search-block-head{
+    display:flex;
+    align-items:center;
+    gap:6px;
+    margin-bottom:4px;
+    font-family:"Palatino Linotype",Georgia,serif;
+    font-size:13px;
+    color:var(--ink-soft);
+  }
+  .search-block.is-empty .search-block-head{ margin-bottom:1px; }
+  .search-block-icon{ display:inline-flex; color:var(--wood); }
+  .search-block-icon svg{ width:20px; height:20px; display:block; }
+  .search-block-title{ font-weight:bold; color:var(--wood); }
+  .search-block-count{ color:var(--ink-soft); }
+  .search-block-link{ margin-left:auto; font-size:12.5px; }
+  .search-block-msg{
+    font-family:"Palatino Linotype",Georgia,serif;
+    font-size:12.5px;
+    line-height:1.35;
+    color:var(--ink-soft);
+    padding:1px 0 0 2px;
+  }
+  .search-block .search-result-card{ margin-top:5px; padding:6px 9px; }
+  .search-block .search-result-title{
+    font-size:14px;
+    margin-bottom:2px;
+    white-space:nowrap;
+    overflow:hidden;
+    text-overflow:ellipsis;
+  }
+  .search-block .search-result-fragment{
+    display:-webkit-box;
+    -webkit-box-orient:vertical;
+    -webkit-line-clamp:2;
+    overflow:hidden;
+    font-size:13px;
+    line-height:1.35;
+  }
+  .search-block .task-row{ margin-top:5px; }
+  .search-block-more{
+    display:block;
+    width:100%;
+    margin-top:4px;
+    padding:3px 0;
+    font-family:"Palatino Linotype",Georgia,serif;
+    font-size:12.5px;
+    color:var(--wood);
+    background:none;
+    border:none;
+    text-align:center;
+    text-decoration:underline;
+    cursor:pointer;
+    -webkit-tap-highlight-color:transparent;
+  }
   /* ---------- Поиск, режим «PDF» (search.js) ----------
      Строка состояния под полем поиска (папка, число файлов, итог последней сверки, «сменить папку») и список файлов,
      не попавших в поиск (сканы без текста и т.п.). Сама выдача — те же .search-result-card/.search-result-fragment. */

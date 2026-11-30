@@ -1,5 +1,18 @@
 /* ===========================================================================
    search.js
+   Версия: 5.0 (30.11) — ЕДИНЫЙ ПОИСК. Один запрос ищет сразу по задачам, заметкам и PDF; выдача — три
+   отдельных блока («Задачи», «Заметки», «PDF»), у каждого шапка со счётчиком. Кнопок выбора режима внизу
+   больше нет (осталась только «обновить PDF»; смена папки — ссылка «папка» в шапке блока PDF). Чтобы
+   выдача помещалась на одном экране или чуть больше: в каждом блоке по умолчанию видны только самые
+   релевантные результаты (по 3, свободные места пустых блоков отдаются соседним), у заметок и PDF — один
+   самый показательный фрагмент (где слова запроса ближе всего друг к другу), «Показать ещё N» разворачивает
+   блок (до 40). Порядок внутри блока — по важности (scoreMatch): слово в названии, число и точность
+   вхождений, близость слов, плотность. Поиск живой: через 300 мс после последнего символа, Enter — сразу.
+   Отдельный блок «совпадение по названию» убран — совпадение в названии теперь поднимает результат
+   наверх и подсвечивается в заголовке карточки (заметка/PDF, где слово есть только в названии, тоже
+   показываются). Правила совпадения слова (начало слова, несколько слов через И) и просмотр PDF не менялись.
+   Откат: search.js 4.2 + components.css без блока «Поиск, единая выдача».
+   (Ниже — история версий; описание «двух независимых режимов» и кнопок выбора режима устарело с 5.0.)
    Версия: 4.2 (21.11) — в строке результата по задачам нет кнопок «крестик/карандаш/галочка»: правка, «выполнено» и удаление — жестами на строке (тап, два тапа, долгое нажатие; их вешает bindTaskRowActions из my.js). Строка получает признак `data-editable`. Откат: search.js 4.1.
    Версия: 4.1 (13.11)
    Версия: 2.5 (19.09) — в строке результата по задачам добавлена пиктограмма-часы
@@ -140,59 +153,379 @@ window.initSearchModule = function(deps){
   }
 
   // см. пояснение алгоритма в шапке файла
-  function pickExampleOccurrences(occurrences){
-    if(!occurrences.length) return [];
-    var sorted = occurrences.slice().sort(function(a, b){ return a.from - b.from; });
-    if(sorted.length === 1) return [sorted[0]];
-    var first = sorted[0];
-    var best = sorted[1];
-    var bestDist = Math.abs(sorted[1].from - first.from);
-    for(var i = 2; i < sorted.length; i++){
-      var d = Math.abs(sorted[i].from - first.from);
-      if(d > bestDist){ bestDist = d; best = sorted[i]; }
+
+  // ---------------------------------------------------------------------
+  // 5.0: общие помощники для единой выдачи (ранжирование и компактные фрагменты)
+  // ---------------------------------------------------------------------
+  // Самое короткое окно в тексте, где встретились ВСЕ слова запроса (occ — по возрастанию from).
+  function minSpan(occ, n){
+    var counts = [], have = 0, l = 0, best = null, i;
+    for(i = 0; i < n; i++) counts[i] = 0;
+    for(var r = 0; r < occ.length; r++){
+      if(counts[occ[r].qIndex]++ === 0) have++;
+      while(have === n){
+        var span = occ[r].to - occ[l].from;
+        if(!best || span < best.span) best = { span: span, l: l, r: r };
+        if(--counts[occ[l].qIndex] === 0) have--;
+        l++;
+      }
     }
-    return first.from <= best.from ? [first, best] : [best, first];
+    return best;
   }
 
-  // фрагмент — 4-5 слов до/после найденного слова (по индексу токена в
-  // общем массиве tokens, не по символам — иначе "слова" считались бы
-  // неровно на границах пунктуации)
-  function buildFragmentHtml(text, tokens, occ){
-    var idx = -1;
-    for(var i = 0; i < tokens.length; i++){
-      if(tokens[i].from === occ.from && tokens[i].to === occ.to){ idx = i; break; }
+  // Оценка важности совпадения (чем больше, тем выше в блоке). Складывается из: совпадение слова в названии,
+  // число вхождений, точные слова (а не только начала), близость слов друг к другу, ранние вхождения и
+  // «плотность» (короткий текст с совпадением важнее одной строки в огромном файле).
+  function scoreMatch(occ, queryWords, title, textLen){
+    var n = queryWords.length, s = 0, exact = 0, i;
+    var lim = Math.min(occ.length, 300);
+    for(i = 0; i < lim; i++){
+      if(occ[i].text.toLowerCase() === queryWords[occ[i].qIndex]) exact++;
     }
-    if(idx === -1) return escapeHtml(occ.text);
-    var startTok = tokens[Math.max(0, idx - 4)];
-    var endTok = tokens[Math.min(tokens.length - 1, idx + 4)];
-    var from = startTok.from, to = endTok.to;
+    s += Math.min(occ.length, 10) * 2 + Math.min(exact, 10) * 3;
+    if(n > 1 && occ.length){
+      var b = minSpan(occ, n);
+      if(b) s += b.span <= 60 ? 24 : (b.span <= 200 ? 12 : (b.span <= 800 ? 5 : 0));
+    }
+    if(occ.length && occ[0].from < 300) s += 4;
+    if(title && titleMatchesQuery(title, queryWords)) s += 60;
+    if(occ.length) s += Math.min(10, occ.length * 1000 / Math.max(textLen || 1, 1));
+    return s;
+  }
+
+  function tokenIndexAt(tokens, from){
+    var lo = 0, hi = tokens.length - 1;
+    while(lo <= hi){
+      var mid = (lo + hi) >> 1;
+      if(tokens[mid].from < from) lo = mid + 1;
+      else if(tokens[mid].from > from) hi = mid - 1;
+      else return mid;
+    }
+    return Math.min(Math.max(lo, 0), tokens.length - 1);
+  }
+
+  function lowerBoundOcc(occ, from){
+    var lo = 0, hi = occ.length;
+    while(lo < hi){
+      var mid = (lo + hi) >> 1;
+      if(occ[mid].from < from) lo = mid + 1; else hi = mid;
+    }
+    return lo;
+  }
+
+  // Окно из токенов a..b (включительно); подсвечиваются ВСЕ найденные слова, попавшие в окно.
+  function windowHtml(text, tokens, occ, a, b){
+    var from = tokens[a].from, to = tokens[b].to;
     var clean = function(s){ return s.replace(/\s+/g, " "); };
-    var before = clean(text.slice(from, occ.from));
-    var word = text.slice(occ.from, occ.to);
-    var after = clean(text.slice(occ.to, to));
-    return (from > 0 ? "…" : "") + escapeHtml(before) +
-      '<mark class="search-highlight-mark">' + escapeHtml(word) + '</mark>' +
-      escapeHtml(after) + (to < text.length ? "…" : "");
+    var html = "", last = from;
+    for(var k = lowerBoundOcc(occ, from); k < occ.length && occ[k].from < to; k++){
+      html += escapeHtml(clean(text.slice(last, occ[k].from))) +
+        '<mark class="search-highlight-mark">' + escapeHtml(text.slice(occ[k].from, occ[k].to)) + '</mark>';
+      last = occ[k].to;
+    }
+    html += escapeHtml(clean(text.slice(last, to)));
+    return (from > 0 ? "…" : "") + html + (to < text.length ? "…" : "");
   }
 
-  function scrollSearchToBottom(){
-    var scroller = document.getElementById("settingsTabContent");
-    if(scroller) scroller.scrollTop = scroller.scrollHeight;
+  // ОДИН самый показательный фрагмент: где слова запроса стоят ближе всего друг к другу (для одного слова — первое
+  // точное совпадение, иначе первое вхождение). Если слова далеко — два коротких куска, склеенных многоточием.
+  function bestFragmentHtml(text, tokens, occ, queryWords){
+    if(!occ.length || !tokens.length) return "";
+    var n = queryWords.length, last = tokens.length - 1, idx;
+    if(n > 1){
+      var best = minSpan(occ, n);
+      if(best){
+        var a = tokenIndexAt(tokens, occ[best.l].from);
+        var b = tokenIndexAt(tokens, occ[best.r].from);
+        if(b - a <= 14) return windowHtml(text, tokens, occ, Math.max(0, a - 3), Math.min(last, b + 3));
+        return windowHtml(text, tokens, occ, Math.max(0, a - 3), Math.min(last, a + 3)) + " " +
+               windowHtml(text, tokens, occ, Math.max(0, b - 3), Math.min(last, b + 3));
+      }
+    }
+    var pick = occ[0];
+    for(var i = 0; i < occ.length && i < 200; i++){
+      if(occ[i].text.toLowerCase() === queryWords[occ[i].qIndex]){ pick = occ[i]; break; }
+    }
+    idx = tokenIndexAt(tokens, pick.from);
+    return windowHtml(text, tokens, occ, Math.max(0, idx - 4), Math.min(last, idx + 4));
   }
 
-  var activeMode = null; // "notes" | "tasks" | "pdf"
-  // Последний реально выполненный запрос — чтобы при возврате на вкладку
-  // (например, кнопкой "назад" после перехода в открытую по клику
-  // заметку) выдача была на месте, а не начиналась заново с пустого
-  // поля/подсказки. Живёт на уровне модуля (не внутри
-  // renderSettingsTabSearch), поэтому переживает пересоздание разметки
-  // вкладки при каждом заходе (ТЗ пользователя от 08.09, второй заход).
-  var lastQuery = "";
-  // Режим PDF: номер последнего поиска (устаревшие ответы отбрасываются), ход разбора и итог последней сверки.
+  function sortByScore(list){
+    list.sort(function(x, y){
+      if(y.score !== x.score) return y.score - x.score;
+      var a = String(x.name || "").toLowerCase(), b = String(y.name || "").toLowerCase();
+      return a < b ? -1 : (a > b ? 1 : 0);
+    });
+    return list;
+  }
+
+  // ---------------------------------------------------------------------
+  // Состояние единой выдачи
+  // ---------------------------------------------------------------------
+  var BASE_LIMIT = 3;      // сколько результатов видно в каждом блоке в свёрнутом виде
+  var EXPANDED_CAP = 40;   // потолок в развёрнутом блоке
+  var KINDS = ["tasks", "notes", "pdf"];
+  var KIND_TITLE = { tasks: "Задачи", notes: "Заметки", pdf: "PDF" };
+  var state = {
+    tasks: { items: [], total: 0, msg: "", busy: false },
+    notes: { items: [], total: 0, msg: "", busy: false },
+    pdf:   { items: [], total: 0, msg: "", busy: false, folderSet: null }
+  };
+  var expanded = { tasks: false, notes: false, pdf: false };
+  var curWords = [];       // слова текущего запроса
+  var lastWordsKey = "";   // чтобы сворачивать блоки только при НОВОМ запросе
+  var lastQuery = "";      // последний запрос — переживает пересоздание вкладки (возврат из заметки/PDF)
   var pdfSearchSeq = 0;
   var pdfProgress = null;
   var pdfNote = "";
+  var lastReport = null;   // итог последней сверки PDF (список не попавших в поиск) — показывается, пока запроса нет
 
+  function kindIcon(kind){
+    return kind === "tasks" ? SEARCH_TASKS_ICON_SVG : (kind === "notes" ? SEARCH_NOTES_ICON_SVG : SEARCH_PDF_ICON_SVG);
+  }
+
+  // Сколько строк показать в каждом блоке: у каждого BASE_LIMIT, а места пустых/коротких блоков отдаются тем,
+  // где результатов больше, — экран заполняется самым релевантным, а не пустотой.
+  function blockLimits(){
+    var lim = {}, spare = 0, want = [];
+    KINDS.forEach(function(k){
+      var st = state[k], cnt = st.items.length;
+      if(expanded[k]){ lim[k] = Math.min(cnt, EXPANDED_CAP); return; }
+      if(st.busy && !cnt){ lim[k] = 0; return; } // ещё ищется — места не отдаём, чтобы экран не прыгал
+      if(cnt <= BASE_LIMIT){ lim[k] = cnt; spare += BASE_LIMIT - cnt; }
+      else { lim[k] = BASE_LIMIT; want.push(k); }
+    });
+    var moved = true;
+    while(spare > 0 && want.length && moved){
+      moved = false;
+      want.forEach(function(k){
+        if(spare > 0 && lim[k] < Math.min(state[k].items.length, EXPANDED_CAP)){ lim[k]++; spare--; moved = true; }
+      });
+    }
+    return lim;
+  }
+
+  function paintBlock(kind, limits){
+    var el = document.getElementById("searchBlock_" + kind);
+    if(!el) return;
+    var st = state[kind];
+    limits = limits || blockLimits();
+    var lim = limits[kind];
+    var shown = st.items.slice(0, lim);
+    var count = (st.busy && !st.items.length) ? "…" : String(st.total);
+    var folderLink = "";
+    if(kind === "pdf" && pdfIndex && !pdfIndex.reason()){
+      folderLink = '<button type="button" class="search-pdf-link search-block-link" data-act="pdf-folder">' +
+        (st.folderSet === false ? "выбрать папку" : "папка") + '</button>';
+    }
+    var html = '<div class="search-block-head">' +
+      '<span class="search-block-icon">' + kindIcon(kind) + '</span>' +
+      '<span class="search-block-title">' + KIND_TITLE[kind] + '</span>' +
+      '<span class="search-block-count">' + count + '</span>' + folderLink + '</div>';
+    var empty = false;
+    if(st.msg){
+      html += '<div class="search-block-msg">' + escapeHtml(st.msg) + '</div>';
+      empty = true;
+    } else if(st.busy && !st.items.length){
+      html += '<div class="search-block-msg">Ищу…</div>';
+      empty = true;
+    } else if(!st.items.length){
+      html += '<div class="search-block-msg">Ничего не найдено.</div>';
+      empty = true;
+    } else if(kind === "tasks"){
+      html += shown.map(function(m){
+        return '<div class="task-row" data-id="' + escapeHtml(String(m.id)) + '"><div class="task-body" data-id="' + escapeHtml(String(m.id)) + '"></div></div>';
+      }).join("");
+    } else {
+      html += shown.map(function(r){
+        return '<div class="search-result-card" data-kind="' + kind + '" data-id="' + escapeHtml(String(r.id)) + '">' +
+          '<div class="search-result-title">' + highlightTitleMatches(r.name || "", curWords) + '</div>' +
+          (r.frag ? '<div class="search-result-fragment">' + r.frag + '</div>' : '') +
+          '</div>';
+      }).join("");
+    }
+    if(!empty){
+      if(!expanded[kind] && st.items.length > lim){
+        html += '<button type="button" class="search-block-more" data-act="more" data-kind="' + kind + '">Показать ещё ' +
+          (Math.min(st.items.length, EXPANDED_CAP) - lim) + '</button>';
+      } else if(expanded[kind] && st.items.length > BASE_LIMIT){
+        html += '<button type="button" class="search-block-more" data-act="less" data-kind="' + kind + '">Свернуть</button>';
+      }
+      if(expanded[kind] && st.total > EXPANDED_CAP){
+        html += '<div class="search-block-msg">Показаны первые ' + EXPANDED_CAP + ' из ' + st.total + ' — уточните запрос.</div>';
+      }
+    }
+    el.className = "search-block" + (empty ? " is-empty" : "");
+    el.innerHTML = html;
+    if(kind === "tasks" && !empty){
+      shown.forEach(function(m){ renderSearchTaskRow(m.id, m.occ); });
+    }
+  }
+
+  function paintAll(){
+    var limits = blockLimits();
+    KINDS.forEach(function(k){ paintBlock(k, limits); });
+  }
+
+  // Подсказка/итог сверки — вместо блоков, пока запрос пуст
+  function pdfProgressText(){
+    var p = pdfProgress;
+    if(!p) return "";
+    if(p.phase === "parse"){
+      return "Читаю PDF: " + p.index + " из " + p.total + " — " + p.name +
+        (p.pages ? " (стр. " + p.page + " из " + p.pages + ")" : "");
+    }
+    return "Проверяю папку…";
+  }
+
+  function paintHint(){
+    var hint = document.getElementById("searchHint");
+    var blocks = document.getElementById("searchBlocks");
+    if(!hint || !blocks) return;
+    var noQuery = !curWords.length;
+    hint.hidden = !noQuery;
+    blocks.hidden = noQuery;
+    if(!noQuery) return;
+    var txt = pdfProgress ? pdfProgressText()
+      : ((pdfNote ? pdfNote + " " : "") + "Введите слово — поиск идёт сразу по задачам, заметкам и PDF.");
+    hint.innerHTML = '<div class="search-empty">' + escapeHtml(txt) + '</div>' + (pdfProgress ? "" : pdfFailedHtml(lastReport));
+  }
+
+  // ---------------------------------------------------------------------
+  // Три поиска
+  // ---------------------------------------------------------------------
+  function runTasks(){
+    var st = state.tasks;
+    var tasks = getSearchableTasks ? getSearchableTasks() : [];
+    var found = [];
+    tasks.forEach(function(t){
+      var text = t.c.text || "";
+      var occ = findOccurrences(tokenize(text), curWords);
+      if(!coversAllQueryWords(occ, curWords.length)) return;
+      var score = scoreMatch(occ, curWords, "", text.length) + (text.length <= 80 ? 4 : 0);
+      found.push({ id: t.id, occ: occ, score: score, name: text });
+    });
+    sortByScore(found);
+    st.total = found.length;
+    st.items = found.slice(0, EXPANDED_CAP);
+    st.msg = "";
+    st.busy = false;
+  }
+
+  function runNotes(){
+    var st = state.notes;
+    var notes = getSearchableNotes ? getSearchableNotes() : [];
+    var found = [];
+    notes.forEach(function(rec){
+      var text = rec.text || "", name = rec.name || "";
+      var titleOk = titleMatchesQuery(name, curWords);
+      if(!titleOk){
+        var lower = text.toLowerCase();
+        for(var i = 0; i < curWords.length; i++){ if(lower.indexOf(curWords[i]) === -1) return; }
+      }
+      var tokens = tokenize(text);
+      var occ = findOccurrences(tokens, curWords);
+      var bodyOk = coversAllQueryWords(occ, curWords.length);
+      if(!bodyOk && !titleOk) return;
+      found.push({
+        id: rec.id, name: name,
+        frag: bodyOk ? bestFragmentHtml(text, tokens, occ, curWords) : "",
+        score: scoreMatch(bodyOk ? occ : [], curWords, name, text.length)
+      });
+    });
+    sortByScore(found);
+    st.total = found.length;
+    st.items = found.slice(0, EXPANDED_CAP);
+    st.msg = "";
+    st.busy = false;
+  }
+
+  function runPdf(){
+    var seq = ++pdfSearchSeq, words = curWords, st = state.pdf;
+    var done = function(items, total, msg){
+      if(seq !== pdfSearchSeq) return;
+      st.items = items || []; st.total = total || 0; st.msg = msg || ""; st.busy = false;
+      paintAll();
+    };
+    if(!pdfIndex){ done(null, 0, "Поиск по PDF недоступен: не загружен модуль индекса."); return; }
+    var why = pdfIndex.reason();
+    if(why){ done(null, 0, why); return; }
+    if(pdfIndex.isSyncing()){ done(null, 0, pdfProgressText() || "Идёт обновление PDF…"); return; }
+    st.busy = true; st.msg = "";
+    paintAll();
+    pdfIndex.getFolder().then(function(f){
+      if(seq !== pdfSearchSeq) return null;
+      st.folderSet = !!f.set;
+      if(!f.set){ done(null, 0, "Папка с PDF не выбрана."); return null; }
+      return pdfIndex.loadMeta().then(function(meta){
+        if(seq !== pdfSearchSeq) return null;
+        var withText = meta.filter(function(m){ return !m.err; });
+        if(!withText.length){
+          done(null, 0, meta.length ? "В найденных PDF нет текста, который можно искать." : "Индекс PDF пуст. Нажмите кнопку «обновить PDF» (листок со стрелкой).");
+          return null;
+        }
+        var byId = {}, seen = {}, found = [];
+        meta.forEach(function(m){ byId[m.id] = m; });
+        return pdfIndex.eachText(function(rec){
+          if(seq !== pdfSearchSeq) return false;
+          var m = byId[rec.id], name = m ? pdfTitleOf(m) : rec.id;
+          var text = rec.text || "", lower = text.toLowerCase();
+          var titleOk = titleMatchesQuery(name, words);
+          var all = true;
+          for(var i = 0; i < words.length; i++){ if(lower.indexOf(words[i]) === -1){ all = false; break; } }
+          var tokens = null, occ = [], bodyOk = false;
+          if(all){
+            tokens = tokenize(text);
+            occ = findOccurrences(tokens, words);
+            bodyOk = coversAllQueryWords(occ, words.length);
+          }
+          if(!bodyOk && !titleOk) return true;
+          seen[rec.id] = 1;
+          found.push({
+            id: rec.id, name: name,
+            frag: bodyOk ? bestFragmentHtml(text, tokens, occ, words) : "",
+            score: scoreMatch(bodyOk ? occ : [], words, name, text.length)
+          });
+          return true;
+        }).then(function(){
+          if(seq !== pdfSearchSeq) return;
+          // файл без извлечённого текста, но с подходящим названием — тоже показываем (как прежний блок «по названию»)
+          meta.forEach(function(m){
+            if(!seen[m.id] && titleMatchesQuery(pdfTitleOf(m), words)){
+              found.push({ id: m.id, name: pdfTitleOf(m), frag: "", score: 60 });
+            }
+          });
+          sortByScore(found);
+          done(found.slice(0, EXPANDED_CAP), found.length, "");
+        });
+      });
+    }).then(null, function(e){
+      done(null, 0, "Не удалось выполнить поиск по PDF: " + ((e && e.message) ? e.message : e));
+    });
+  }
+
+  // Общая точка: один запрос — три поиска сразу
+  function runAll(raw, keepExpanded){
+    lastQuery = raw;
+    curWords = splitQueryWords(raw);
+    var key = curWords.join(" ");
+    if(!keepExpanded && key !== lastWordsKey){ expanded = { tasks: false, notes: false, pdf: false }; }
+    lastWordsKey = key;
+    if(!curWords.length){
+      pdfSearchSeq++; // отбрасываем ответ незаконченного PDF-поиска
+      KINDS.forEach(function(k){ state[k].items = []; state[k].total = 0; state[k].msg = ""; state[k].busy = false; });
+      paintHint();
+      return;
+    }
+    runTasks();
+    runNotes();
+    paintHint();
+    runPdf();       // сам перерисует все блоки (сразу — «Ищу…», потом итог)
+  }
+
+  // ---------------------------------------------------------------------
+  // Экран вкладки
+  // ---------------------------------------------------------------------
   function renderSettingsTabSearch(){
     var container = document.getElementById("settingsTabContent");
     if(!container) return;
@@ -202,73 +535,31 @@ window.initSearchModule = function(deps){
         '<div class="search-input-row">' +
           '<input type="text" class="search-input" id="searchQueryInput" placeholder="Слово или несколько слов…" enterkeyhint="search">' +
         '</div>' +
-        '<div class="search-title-matches" id="searchTitleMatchesWrap"></div>' +
-        '<div class="search-pdf-status" id="searchPdfStatus" hidden></div>' +
       '</div>' +
       '<div class="mdeditor-tab settings-content-bottom">' +
-        '<div class="search-results" id="searchResultsWrap">' +
-          '<div class="search-empty">Выберите, что искать — задачи, заметки или PDF, — и введите слово.</div>' +
+        '<div class="search-results search-results-blocks" id="searchResultsWrap">' +
+          '<div id="searchHint"></div>' +
+          '<div id="searchBlocks" hidden>' +
+            '<div class="search-block" id="searchBlock_tasks"></div>' +
+            '<div class="search-block" id="searchBlock_notes"></div>' +
+            '<div class="search-block" id="searchBlock_pdf"></div>' +
+          '</div>' +
         '</div>' +
       '</div>' +
       '<div class="mdeditor-fab-row">' +
-        '<button type="button" class="mdeditor-fab-btn" id="searchTasksBtn" title="Поиск по задачам">' + SEARCH_TASKS_ICON_SVG + '</button>' +
-        '<button type="button" class="mdeditor-fab-btn" id="searchNotesBtn" title="Поиск по заметкам">' + SEARCH_NOTES_ICON_SVG + '</button>' +
-        '<button type="button" class="mdeditor-fab-btn" id="searchPdfBtn" title="Поиск по PDF">' + SEARCH_PDF_ICON_SVG + '</button>' +
         '<button type="button" class="mdeditor-fab-btn" id="searchPdfSyncBtn" title="Обновить PDF: найти новые файлы и разобрать их текст">' + SEARCH_PDF_SYNC_ICON_SVG + '</button>' +
       '</div>';
 
     var input = document.getElementById("searchQueryInput");
-    var tasksBtn = document.getElementById("searchTasksBtn");
-    var notesBtn = document.getElementById("searchNotesBtn");
-    var pdfBtn = document.getElementById("searchPdfBtn");
-    var pdfSyncBtn = document.getElementById("searchPdfSyncBtn");
+    var blocks = document.getElementById("searchBlocks");
+    var syncBtn = document.getElementById("searchPdfSyncBtn");
     applyReadingModeVisual();
 
-    function runActiveSearch(){
-      lastQuery = input.value;
-      if(activeMode === "notes") runNotesSearch(input.value);
-      else if(activeMode === "tasks") runTasksSearch(input.value);
-      else if(activeMode === "pdf") runPdfSearch(input.value);
-    }
-    function updatePressed(){
-      if(tasksBtn) tasksBtn.classList.toggle("pressed", activeMode === "tasks");
-      if(notesBtn) notesBtn.classList.toggle("pressed", activeMode === "notes");
-      if(pdfBtn) pdfBtn.classList.toggle("pressed", activeMode === "pdf");
-    }
-    // Живой блок "совпадение по заголовку" сразу под строкой поиска — не
-    // ждёт Enter, обновляется на каждое нажатие клавиши. Показывается
-    // только в режиме "по заметкам" (в режиме "по задачам" заголовков
-    // заметок искать незачем — блок просто очищается).
-    function syncTitleMatches(query){
-      if(activeMode === "notes"){ runTitleSearch(query); return; }
-      if(activeMode === "pdf"){ runPdfTitleSearch(query); return; }
-      var wrap = document.getElementById("searchTitleMatchesWrap");
-      if(wrap) wrap.innerHTML = "";
-    }
-    function pressMode(mode){
-      activeMode = mode;
-      updatePressed();
-      renderPdfStatus();
-      runActiveSearch();
-      syncTitleMatches(input ? input.value : "");
-      // "в поле ввода сразу ставится курсор и появляется клавиатура" — по
-      // ТЗ, при нажатии ЛЮБОЙ из двух кнопок, независимо от того, есть ли
-      // уже что искать.
-      if(input){ input.focus(); }
-    }
-    // ----- режим PDF -----
-    // Первое нажатие (папка ещё не выбрана) открывает выбор папки и сразу разбирает файлы; дальше — обычный режим поиска.
-    function enterPdfMode(){
-      activeMode = "pdf";
-      updatePressed();
-      renderPdfStatus();
-      runActiveSearch();
-      syncTitleMatches(input ? input.value : "");
-      if(input) input.focus();
-    }
+    // ----- PDF: папка и сверка -----
     function startPdfSync(){
       if(!pdfIndex) return;
       pdfNote = "";
+      lastReport = null;
       pdfProgress = { phase: "scan" };
       renderPdfProgress();
       // даём экрану прорисовать «Проверяю папку…» до обхода папки (мост считает синхронно)
@@ -276,112 +567,104 @@ window.initSearchModule = function(deps){
         pdfIndex.sync({ onProgress: function(p){ pdfProgress = p; renderPdfProgress(); } }).then(function(r){
           pdfProgress = null;
           pdfNote = pdfSummaryText(r);
-          renderPdfStatus();
-          if(activeMode === "pdf") runPdfSearch(input ? input.value : "", r);
+          lastReport = r;
+          if(curWords.length) runPdf();
+          paintHint();
         }, function(e){
           pdfProgress = null;
-          pdfNote = "";
-          renderPdfStatus();
-          var wrap = document.getElementById("searchResultsWrap");
-          if(wrap && activeMode === "pdf"){
-            wrap.innerHTML = '<div class="search-empty">' + escapeHtml((e && e.message) ? e.message : "Не удалось обновить PDF.") + '</div>';
-          }
+          pdfNote = (e && e.message) ? e.message : "Не удалось обновить PDF.";
+          if(curWords.length){ state.pdf.items = []; state.pdf.total = 0; state.pdf.msg = pdfNote; state.pdf.busy = false; paintBlock("pdf"); }
+          paintHint();
         });
       }, 60);
     }
-    function chooseFolder(thenSync){
+    function renderPdfProgress(){
+      if(curWords.length){
+        pdfSearchSeq++;
+        state.pdf.items = []; state.pdf.total = 0; state.pdf.busy = false;
+        state.pdf.msg = pdfProgressText();
+        paintBlock("pdf");
+      }
+      paintHint();
+    }
+    function chooseFolder(){
       if(!pdfIndex) return;
       pdfIndex.pickFolder().then(function(ok){
-        if(!ok){
-          if(thenSync === "first"){ enterPdfMode(); }
-          return;
-        }
-        enterPdfMode();
+        if(!ok) return;
+        state.pdf.folderSet = true;
         startPdfSync();
       });
     }
-    function onPdfPress(){
-      if(!pdfIndex || pdfIndex.reason()){ enterPdfMode(); return; }
-      pdfIndex.getFolder().then(function(f){
-        if(!f.set){ chooseFolder("first"); return; }
-        enterPdfMode();
-      });
-    }
     function onPdfSyncPress(){
-      if(!pdfIndex || pdfIndex.reason()){ enterPdfMode(); return; }
+      if(!pdfIndex || pdfIndex.reason()){
+        if(curWords.length) runPdf(); else { pdfNote = pdfIndex ? pdfIndex.reason() : "Поиск по PDF недоступен."; paintHint(); }
+        return;
+      }
       pdfIndex.getFolder().then(function(f){
-        if(!f.set){ chooseFolder("first"); return; }
-        if(activeMode !== "pdf") enterPdfMode();
+        if(!f.set){ chooseFolder(); return; }
         if(!pdfIndex.isSyncing()) startPdfSync();
       });
     }
-    if(pdfBtn) pdfBtn.addEventListener("click", onPdfPress);
-    if(pdfSyncBtn) pdfSyncBtn.addEventListener("click", onPdfSyncPress);
-    var statusEl = document.getElementById("searchPdfStatus");
-    if(statusEl){
-      statusEl.addEventListener("click", function(ev){
-        var t = ev.target;
-        if(t && t.id === "searchPdfChangeBtn") chooseFolder("change");
-      });
-    }
+    if(syncBtn) syncBtn.addEventListener("click", onPdfSyncPress);
 
-    if(tasksBtn) tasksBtn.addEventListener("click", function(){ pressMode("tasks"); });
-    if(notesBtn) notesBtn.addEventListener("click", function(){ pressMode("notes"); });
+    // ----- клики по выдаче (одним обработчиком на весь блок) -----
+    if(blocks) blocks.addEventListener("click", function(ev){
+      var t = ev.target;
+      var act = t && t.closest ? t.closest("[data-act]") : null;
+      if(act){
+        var a = act.getAttribute("data-act"), k = act.getAttribute("data-kind");
+        if(a === "more" && k){ expanded[k] = true; paintAll(); }
+        else if(a === "less" && k){ expanded[k] = false; paintAll(); }
+        else if(a === "pdf-folder"){ chooseFolder(); }
+        return;
+      }
+      var card = t && t.closest ? t.closest(".search-result-card") : null;
+      if(!card) return;
+      var id = card.getAttribute("data-id");
+      if(card.getAttribute("data-kind") === "notes"){
+        if(switchSettingsTab) switchSettingsTab("set2s_1");
+        if(openNoteByIdExternally) openNoteByIdExternally(id, curWords);
+      } else if(openPdf){
+        openPdf(id, curWords);
+      }
+    });
+
+    // ----- ввод: живой поиск с небольшой задержкой, Enter — сразу -----
+    var timer = null;
     if(input){
       input.addEventListener("keydown", function(e){
         if(e.key === "Enter"){
           e.preventDefault();
+          clearTimeout(timer);
           input.blur(); // прячем клавиатуру, как обычно ожидается по Enter
-          runActiveSearch();
+          runAll(input.value);
         }
       });
-      // Живой поиск по заголовкам — на каждое изменение текста, без
-      // ожидания Enter (в отличие от основной выдачи внизу).
       input.addEventListener("input", function(){
-        syncTitleMatches(input.value);
-      });
-      // Нажатие/фокус на само поле ввода — если пользователь ещё не выбрал
-      // режим кнопкой внизу (activeMode === null), по умолчанию включаем
-      // "Поиск по заметкам" и сразу выполняем поиск (как при нажатии
-      // кнопки notesBtn, только без принудительного повторного фокуса —
-      // поле и так в фокусе). Если режим уже выбран — ничего не трогаем,
-      // повторный запуск поиска тут не нужен.
-      input.addEventListener("focus", function(){
-        if(!activeMode){
-          activeMode = "notes";
-          if(notesBtn) notesBtn.classList.add("pressed");
-          if(tasksBtn) tasksBtn.classList.remove("pressed");
-          runActiveSearch();
-          syncTitleMatches(input.value);
-        }
+        clearTimeout(timer);
+        if(!input.value.trim()){ runAll(input.value); return; }
+        timer = setTimeout(function(){ runAll(input.value); }, 300);
       });
     }
 
-    // Восстановление последнего запроса при возврате на вкладку — без
-    // фокуса/клавиатуры (в отличие от pressMode выше): это не новое
-    // нажатие кнопки пользователем, а просто повторный показ уже
-    // выполненного поиска.
-    if(activeMode && input){
+    // имя папки/«выбрать папку» в шапке блока PDF — узнаём один раз при входе на вкладку
+    if(pdfIndex && !pdfIndex.reason()){
+      pdfIndex.getFolder().then(function(f){
+        state.pdf.folderSet = !!f.set;
+        if(curWords.length) paintBlock("pdf");
+      }, function(){});
+    }
+
+    // Возврат на вкладку (например, «назад» из открытой заметки или PDF) — выдача на месте, без фокуса и клавиатуры.
+    if(lastQuery && input){
       input.value = lastQuery;
-      updatePressed();
-      renderPdfStatus();
-      if(activeMode === "notes") runNotesSearch(lastQuery);
-      else if(activeMode === "tasks") runTasksSearch(lastQuery);
-      else if(activeMode === "pdf") runPdfSearch(lastQuery);
-      syncTitleMatches(lastQuery);
+      runAll(lastQuery, true);
+    } else {
+      curWords = [];
+      paintHint();
     }
   }
 
-  // ---------------------------------------------------------------------
-  // Пиктограммы — свои, придуманы под эту вкладку. "По задачам" — галочка
-  // (выполненное дело) + лупа. "По заметкам" — листок с загнутым уголком,
-  // из-под которого выступает ярлычок-бирка с надписью "md" (формат
-  // заметок), + лупа. Лупа на обеих кнопках одинаковая (тот же кружок и
-  // ручка, та же позиция), меняется только основной объект иконки. Тот
-  // же стиль обводки, что и у остальных иконок проекта (stroke=
-  // currentColor, viewBox 24x24); буквы "md" — единственная заливка
-  // (fill=currentColor вместо обводки), иначе на 24px нечитаемо.
-  // ---------------------------------------------------------------------
   var SEARCH_TASKS_ICON_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round">' +
     '<path d="M3 9.3l4.2 4.4L15.5 3.8" stroke-width="2.3"></path>' +
     '<circle cx="17.6" cy="18.6" r="3.1" stroke-width="1.7"></circle>' +
@@ -454,81 +737,7 @@ window.initSearchModule = function(deps){
     return html;
   }
 
-  function runTitleSearch(rawQuery){
-    var wrap = document.getElementById("searchTitleMatchesWrap");
-    if(!wrap) return;
-    var queryWords = splitQueryWords(rawQuery);
-    if(!queryWords.length){
-      wrap.innerHTML = "";
-      return;
-    }
-    var notes = getSearchableNotes ? getSearchableNotes() : [];
-    var matches = notes.filter(function(rec){ return titleMatchesQuery(rec.name || "", queryWords); });
-    if(!matches.length){
-      wrap.innerHTML = "";
-      return;
-    }
-    wrap.innerHTML = matches.map(function(r){
-      return '<div class="search-title-match" data-note-id="' + r.id + '">' +
-        highlightTitleMatches(r.name || "", queryWords) +
-        '</div>';
-    }).join("");
-    Array.prototype.forEach.call(wrap.querySelectorAll(".search-title-match"), function(el){
-      el.addEventListener("click", function(){
-        var id = el.getAttribute("data-note-id");
-        if(switchSettingsTab) switchSettingsTab("set2s_1");
-        if(openNoteByIdExternally) openNoteByIdExternally(id, queryWords);
-      });
-    });
-  }
-
-  // ===================== ПОИСК ПО ЗАМЕТКАМ =====================
-  function runNotesSearch(rawQuery){
-    var wrap = document.getElementById("searchResultsWrap");
-    if(!wrap) return;
-    var queryWords = splitQueryWords(rawQuery);
-    if(!queryWords.length){
-      wrap.innerHTML = '<div class="search-empty">Введите слово для поиска.</div>';
-      return;
-    }
-    var notes = getSearchableNotes ? getSearchableNotes() : [];
-    var results = [];
-    notes.forEach(function(rec){
-      var text = rec.text || "";
-      var tokens = tokenize(text);
-      var occurrences = findOccurrences(tokens, queryWords);
-      if(!coversAllQueryWords(occurrences, queryWords.length)) return;
-      var examples = pickExampleOccurrences(occurrences).map(function(o){
-        return buildFragmentHtml(text, tokens, o);
-      });
-      results.push({ id: rec.id, name: rec.name, fragments: examples });
-    });
-    if(!results.length){
-      wrap.innerHTML = '<div class="search-empty">Ничего не найдено.</div>';
-      return;
-    }
-    wrap.innerHTML = results.map(function(r){
-      return '<div class="search-result-card" data-note-id="' + r.id + '">' +
-        '<div class="search-result-title">' + escapeHtml(r.name) + '</div>' +
-        r.fragments.map(function(f){ return '<div class="search-result-fragment">' + f + '</div>'; }).join("") +
-        '</div>';
-    }).join("");
-    var qWordsForHighlight = queryWords;
-    Array.prototype.forEach.call(wrap.querySelectorAll(".search-result-card"), function(card){
-      card.addEventListener("click", function(){
-        var id = card.getAttribute("data-note-id");
-        if(switchSettingsTab) switchSettingsTab("set2s_1");
-        if(openNoteByIdExternally) openNoteByIdExternally(id, qWordsForHighlight);
-      });
-    });
-    scrollSearchToBottom();
-  }
-
-
-  // ===================== ПОИСК ПО PDF =====================
-  // Правила те же, что у заметок (runNotesSearch): слово документа подходит, если НАЧИНАЕТСЯ с искомого, несколько
-  // слов — через И, до двух фрагментов-примеров. Тексты берутся из индекса pdfindex.js по одному (курсор IndexedDB):
-  // сначала быстрая проверка «слово встречается как подстрока» и только потом разбор на слова.
+  // ===================== ПОИСК ПО PDF: вспомогательное =====================
   function pdfTitleOf(meta){
     return String(meta.path || meta.name || "").replace(/\.pdf$/i, "");
   }
@@ -542,45 +751,6 @@ window.initSearchModule = function(deps){
     return "Готово — " + parts.join(", ") + ".";
   }
 
-  function renderPdfStatus(){
-    var el = document.getElementById("searchPdfStatus");
-    if(!el) return;
-    if(activeMode !== "pdf" || !pdfIndex || pdfIndex.reason()){
-      el.hidden = true;
-      el.innerHTML = "";
-      return;
-    }
-    el.hidden = false;
-    var paint = function(folderName, count){
-      var cur = document.getElementById("searchPdfStatus");
-      if(!cur || activeMode !== "pdf") return;
-      cur.innerHTML = (folderName === null ? "Папка с PDF не выбрана." : escapeHtml("Папка «" + folderName + "», в поиске PDF: " + count + ".")) +
-        (pdfNote ? " " + escapeHtml(pdfNote) : "") +
-        ' <button type="button" class="search-pdf-link" id="searchPdfChangeBtn">' + (folderName === null ? "выбрать папку" : "сменить папку") + '</button>';
-    };
-    Promise.all([pdfIndex.getFolder(), pdfIndex.loadMeta()]).then(function(r){
-      if(!r[0].set){ paint(null, 0); return; }
-      var withText = r[1].filter(function(m){ return !m.err; }).length;
-      paint(r[0].name || "PDF", withText);
-      // список названий для живого блока «совпадение по названию» теперь загружен
-      var inp = document.getElementById("searchQueryInput");
-      if(activeMode === "pdf" && inp && inp.value) runPdfTitleSearch(inp.value);
-    }, function(){ paint("PDF", 0); });
-  }
-
-  function renderPdfProgress(){
-    var wrap = document.getElementById("searchResultsWrap");
-    if(!wrap || activeMode !== "pdf" || !pdfProgress) return;
-    var p = pdfProgress, text;
-    if(p.phase === "parse"){
-      text = "Читаю PDF: " + p.index + " из " + p.total + " — " + p.name +
-        (p.pages ? " (стр. " + p.page + " из " + p.pages + ")" : "");
-    } else {
-      text = "Проверяю папку…";
-    }
-    wrap.innerHTML = '<div class="search-empty">' + escapeHtml(text) + '</div>';
-  }
-
   function pdfFailedHtml(r){
     if(!r || !r.failed || !r.failed.length) return "";
     var shown = r.failed.slice(0, 8).map(function(f){
@@ -588,96 +758,6 @@ window.initSearchModule = function(deps){
     }).join("");
     var more = r.failed.length > 8 ? '<div class="search-pdf-failed-row">… и ещё ' + (r.failed.length - 8) + '</div>' : "";
     return '<div class="search-pdf-failed"><div class="search-pdf-failed-title">Не попали в поиск:</div>' + shown + more + '</div>';
-  }
-
-  // Живой блок «совпадение по названию файла» (как у заметок, но по именам PDF)
-  function runPdfTitleSearch(rawQuery){
-    var wrap = document.getElementById("searchTitleMatchesWrap");
-    if(!wrap) return;
-    var queryWords = splitQueryWords(rawQuery);
-    if(!queryWords.length || !pdfIndex){ wrap.innerHTML = ""; return; }
-    var list = pdfIndex.metaCache().filter(function(m){ return titleMatchesQuery(pdfTitleOf(m), queryWords); });
-    if(!list.length){ wrap.innerHTML = ""; return; }
-    wrap.innerHTML = list.map(function(m){
-      return '<div class="search-title-match" data-pdf-id="' + escapeHtml(m.id) + '">' +
-        highlightTitleMatches(pdfTitleOf(m), queryWords) + '</div>';
-    }).join("");
-    Array.prototype.forEach.call(wrap.querySelectorAll(".search-title-match"), function(el){
-      el.addEventListener("click", function(){
-        if(openPdf) openPdf(el.getAttribute("data-pdf-id"), queryWords);
-      });
-    });
-  }
-
-  // report — итог только что завершённой сверки (показывается, если запроса нет)
-  function runPdfSearch(rawQuery, report){
-    var wrap = document.getElementById("searchResultsWrap");
-    if(!wrap) return;
-    var seq = ++pdfSearchSeq;
-    var empty = function(text, extra){
-      if(seq !== pdfSearchSeq) return;
-      wrap.innerHTML = '<div class="search-empty">' + escapeHtml(text) + '</div>' + (extra || "");
-    };
-    if(!pdfIndex){ empty("Поиск по PDF недоступен: не загружен модуль индекса."); return; }
-    var why = pdfIndex.reason();
-    if(why){ empty(why); return; }
-    if(pdfIndex.isSyncing()){ renderPdfProgress(); return; }
-    var queryWords = splitQueryWords(rawQuery);
-    if(!queryWords.length){
-      if(report){ empty(pdfSummaryText(report) + " Введите слово для поиска.", pdfFailedHtml(report)); }
-      else empty("Введите слово для поиска.");
-      return;
-    }
-    pdfIndex.loadMeta().then(function(meta){
-      if(seq !== pdfSearchSeq) return null;
-      var withText = meta.filter(function(m){ return !m.err; });
-      if(!withText.length){
-        empty(meta.length ? "В найденных PDF нет текста, который можно искать." : "Индекс PDF пуст. Нажмите кнопку «обновить PDF» (листок со стрелкой).", pdfFailedHtml(report));
-        return null;
-      }
-      wrap.innerHTML = '<div class="search-empty">Ищу…</div>';
-      var byId = {};
-      meta.forEach(function(m){ byId[m.id] = m; });
-      var results = [];
-      return pdfIndex.eachText(function(rec){
-        if(seq !== pdfSearchSeq) return false;
-        var text = rec.text || "";
-        var lower = text.toLowerCase();
-        for(var i = 0; i < queryWords.length; i++){
-          if(lower.indexOf(queryWords[i]) === -1) return true;
-        }
-        var tokens = tokenize(text);
-        var occurrences = findOccurrences(tokens, queryWords);
-        if(!coversAllQueryWords(occurrences, queryWords.length)) return true;
-        var examples = pickExampleOccurrences(occurrences).map(function(o){
-          return buildFragmentHtml(text, tokens, o);
-        });
-        var m = byId[rec.id];
-        results.push({ id: rec.id, name: m ? pdfTitleOf(m) : rec.id, fragments: examples });
-        return true;
-      }).then(function(){
-        if(seq !== pdfSearchSeq) return;
-        if(!results.length){ empty("Ничего не найдено."); return; }
-        results.sort(function(a, b){
-          var x = a.name.toLowerCase(), y = b.name.toLowerCase();
-          return x < y ? -1 : (x > y ? 1 : 0);
-        });
-        wrap.innerHTML = results.map(function(r){
-          return '<div class="search-result-card" data-pdf-id="' + escapeHtml(r.id) + '">' +
-            '<div class="search-result-title">' + escapeHtml(r.name) + '</div>' +
-            r.fragments.map(function(f){ return '<div class="search-result-fragment">' + f + '</div>'; }).join("") +
-            '</div>';
-        }).join("");
-        Array.prototype.forEach.call(wrap.querySelectorAll(".search-result-card"), function(card){
-          card.addEventListener("click", function(){
-            if(openPdf) openPdf(card.getAttribute("data-pdf-id"), queryWords);
-          });
-        });
-        scrollSearchToBottom();
-      });
-    }).then(null, function(e){
-      empty("Не удалось выполнить поиск по PDF: " + ((e && e.message) ? e.message : e));
-    });
   }
 
   // ===================== ПРОСМОТР PDF ТЕКСТОМ =====================
@@ -807,59 +887,22 @@ window.initSearchModule = function(deps){
     });
   }
 
-  // ===================== ПОИСК ПО ЗАДАЧАМ =====================
-  function runTasksSearch(rawQuery){
-    var wrap = document.getElementById("searchResultsWrap");
-    if(!wrap) return;
-    var queryWords = splitQueryWords(rawQuery);
-    if(!queryWords.length){
-      wrap.innerHTML = '<div class="search-empty">Введите слово для поиска.</div>';
-      return;
-    }
-    var tasks = getSearchableTasks ? getSearchableTasks() : [];
-    var matches = [];
-    tasks.forEach(function(t){
-      var text = t.c.text || "";
-      var tokens = tokenize(text);
-      var occurrences = findOccurrences(tokens, queryWords);
-      if(coversAllQueryWords(occurrences, queryWords.length)){
-        matches.push({ task: t, occurrences: occurrences });
-      }
-    });
-    if(!matches.length){
-      wrap.innerHTML = '<div class="search-empty">Ничего не найдено.</div>';
-      return;
-    }
-    wrap.innerHTML = matches.map(function(m){
-      return '<div class="task-row" data-id="' + m.task.id + '"><div class="task-body" data-id="' + m.task.id + '"></div></div>';
-    }).join("");
-    matches.forEach(function(m){ renderSearchTaskRow(m.task.id, m.occurrences); });
-    scrollSearchToBottom();
-  }
 
+  // Строка задачи в результатах поиска — те же кнопки/логика, что и у обычной строки задачи (renderTaskRowView
+  // в my.js), но с декоративной подсветкой найденных слов прямо в тексте вместо linkifyHtml. После архивации/
+  // переноса/удаления задача убирается из выдачи (onAfterAction), после редактирования строка возвращается к
+  // обычному виду my.js (уже без подсветки — сознательное упрощение).
   function removeSearchTaskRow(id){
-    var row = document.querySelector('.search-results .task-row[data-id="' + id + '"]');
-    if(row && row.parentNode) row.parentNode.removeChild(row);
-    var wrap = document.getElementById("searchResultsWrap");
-    if(wrap && !wrap.querySelector(".task-row")){
-      wrap.innerHTML = '<div class="search-empty">Ничего не найдено.</div>';
-    }
+    var st = state.tasks;
+    var before = st.items.length;
+    st.items = st.items.filter(function(m){ return m.id !== id; });
+    if(st.items.length !== before) st.total = Math.max(0, st.total - 1);
+    paintAll();
   }
 
-  // Строка задачи в результатах поиска — те же кнопки/логика, что и у
-  // обычной строки задачи (renderTaskRowView в my.js), но с декоративной
-  // подсветкой найденных слов прямо в тексте вместо linkifyHtml (см. ТЗ:
-  // подсветка "никак не влияет на форматирование и текущие функции" —
-  // проще всего гарантировать это, не пропуская текст через автоссылки
-  // здесь; после архивации/переноса задача убирается из выдачи (см.
-  // onAfterAction ниже), после редактирования/смены приоритета строка
-  // возвращается к обычному виду my.js — там уже без подсветки, это
-  // сознательное упрощение).
   function renderSearchTaskRow(id, occurrences){
     var body = document.querySelector('.task-body[data-id="' + id + '"]');
     if(!body) return;
-    // getTaskById не передан отдельным депом — достаточно найти саму
-    // задачу среди getSearchableTasks() (то же самое хранилище).
     var all = getSearchableTasks ? getSearchableTasks() : [];
     var found = null;
     for(var i = 0; i < all.length; i++){ if(all[i].id === id){ found = all[i]; break; } }
@@ -886,9 +929,9 @@ window.initSearchModule = function(deps){
         getReminderBtnHtml(found) +
       '</span>';
     var onAfterAction = function(){ removeSearchTaskRow(id); };
-    // правка/«выполнено»/удаление — жестами на самой строке (тап, двойной тап, долгое нажатие), их
-    // вешает bindTaskRowActions (my.js, bindTaskRowGestures); признак «строку можно править» —
-    // для маркера удержанием в режиме чтения (taskHoldTarget)
+    // правка/«выполнено»/удаление — жестами на самой строке (тап, двойной тап, долгое нажатие), их вешает
+    // bindTaskRowActions (my.js, bindTaskRowGestures); признак «строку можно править» — для маркера удержанием
+    // в режиме чтения (taskHoldTarget)
     if(ro) body.removeAttribute("data-editable"); else body.setAttribute("data-editable", "1");
     bindTaskRowActions(body, id, found.c.tab, onAfterAction);
     fitTaskActions(body);
