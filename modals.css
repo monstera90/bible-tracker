@@ -1,5 +1,6 @@
 /* ===========================================================================
    modals.css
+   Версия: 23.13 (30.11) — видео в задаче (my.js 159.3): кнопка «воспроизвести» `.task-video-btn` на карточке (закрашена, когда место запомнено, `.has-pos`) и окно «Видео в задаче» `.vid-pick-*` (поле места, «С начала», «Продолжить»). Откат: modals.css 23.12.
    Версия: 23.12 (30.11) — убран «засвет» верхнего язычка боковой полосы: высота градиента статус-бар→полоса (`.settings-modal-overlay::after`) берётся из `--ov-grad-h` (по умолчанию 44px; my.js 157.6 ставит её равной месту над верхним язычком колонки, так что поверх язычка градиента нет, а при пустом верху переход остаётся). Откат: modals.css 23.11.
    Версия: 23.11 (28.11) — очередь задач на вкладке «Задачи в работе»: разделитель очереди `.task-queue-sep` (подпись + линия потолще цветом темы), список ждущих задач `.task-queue-list`, сундучок ждущей задачи `.task-worktasks-btn.is-queued` (кольцо с номером агента вместо заливки; my.js 154.8). Откат: modals.css 23.10.
    Версия: 23.10 (28.11) — колесо «Дополнительные настройки вкладки «В работе»» `.task-worktabset-wrap` (слот 2, место снятой «+»): позиция, левша, ползунок ряда, перетаскивание, размер. Откат: modals.css 23.9.
@@ -3280,3 +3281,42 @@ html.lefty .task-joint-menu-popup > *{ direction:ltr; }
 .task-info-item .task-flag-dot.flag-cyan .task-flag-dot-inner{ background:var(--tc-flag-cyan, #2ec4f1); }
 .task-info-item .task-flag-dot.flag-blue .task-flag-dot-inner{ background:var(--tc-flag-blue, #3d6bff); }
 .task-info-item .task-flag-dot.flag-purple .task-flag-dot-inner{ background:var(--tc-flag-purple, #8000ff); }
+
+/* ВИДЕО В ЗАДАЧЕ (my.js 159.3): кнопка на карточке — закрашена, когда место запомнено */
+.task-body.task-card .task-icon-btn.task-video-btn.has-pos{
+  background:var(--wood);
+  border-color:var(--wood);
+  color:var(--parchment);
+}
+/* окно «Видео в задаче»: по строке на видео — название, место (мин:сек), «С начала» и «Продолжить» */
+.vid-pick-overlay{
+  position:fixed;inset:0;z-index:1700;
+  display:flex;align-items:center;justify-content:center;
+  background:rgba(0,0,0,.35);padding:16px;box-sizing:border-box;
+}
+.vid-pick{
+  width:min(420px, 92vw);max-height:80vh;overflow:auto;box-sizing:border-box;
+  padding:12px 14px 14px;border-radius:16px;
+  background:var(--parchment,#f4f0f8);color:var(--wood,#5b4a8a);
+  border:1px solid var(--wood,#5b4a8a);box-shadow:0 4px 18px rgba(0,0,0,.4);
+}
+.vid-pick-title{ font-size:16px;font-weight:700;margin:0 0 6px; }
+.vid-pick-hint{ font-size:12px;line-height:1.35;color:var(--ink-soft,#6a6080);margin:0 0 8px; }
+.vid-pick-item{ padding:8px 0 4px;border-top:1px solid rgba(128,128,128,.25); }
+.vid-pick-name{ font-size:14px;line-height:1.3;color:var(--ink,#3b3350);margin:0 0 6px;word-break:break-word; }
+.vid-pick-row{ display:flex;align-items:center;gap:8px; }
+.vid-pick-time{
+  flex:0 0 82px;width:82px;box-sizing:border-box;
+  font:inherit;font-size:16px;text-align:center;
+  padding:8px 6px;border-radius:10px;
+  border:1px solid var(--wood,#5b4a8a);background:var(--parchment,#f4f0f8);color:var(--ink,#3b3350);
+}
+.vid-pick-time.bad{ border-color:#b0432e;color:#b0432e; }
+.vid-pick-btn{
+  display:inline-flex;align-items:center;justify-content:center;gap:6px;
+  font:inherit;font-size:14px;font-weight:600;
+  padding:8px 10px;border-radius:10px;cursor:pointer;
+  border:1px solid var(--wood,#5b4a8a);background:transparent;color:var(--wood,#5b4a8a);
+}
+.vid-pick-btn.go{ flex:1 1 auto;background:var(--wood,#5b4a8a);color:var(--parchment,#f4f0f8); }
+.vid-pick-btn svg{ width:16px;height:16px;flex:0 0 auto; }

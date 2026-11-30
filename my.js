@@ -1,6 +1,7 @@
 /* ===========================================================================
    my.js
    Основная логика приложения «График чтения Библии»
+   Версия: 159.3 (30.11) — видео в задаче: у задачи со ссылкой на видео на карточке кнопка «воспроизвести» (`taskVideoBtnHtml`, `bindTaskRowActions`) — тап открывает видео с запомненного места (`c.vpos` = {id видео: секунды}, ездит вместе с задачей), долгое нажатие (или несколько видео) — окно `openTaskVideoPlaque`, где место вводится вручную (12:34 / 1:02:03), кнопки «С начала» и «Продолжить»; ссылка уходит в оболочку (`LifeTrackerNative.openVideoLink` → MainActivity.openLink → приложение, выбранное на вкладке «Система» → «Ссылки на видео», system.js 2.4), в браузере — новая вкладка. Пояснение к кнопке — на экране «Кнопки задач». Откат: my.js 159.2.
    Версия: 159.2 (30.11) — «Общий таймер» (itemcards.js 53.0): деп `sharedTimers` у `initItemCardsModule` (`active`/`canWrite`/`deviceId`/`put`/`list`) — запись состояния общих таймеров в группу `/groups/<id>/sharedTimers/<id таймера>` = {c: шифротекст (тот же групповой ключ, что у общих задач), t} через `patchGroupCloud`, чтение и расшифровка списка через `fetchGroupCloudPath`/`decryptGroupContent`; записи старше 7 дней при чтении удаляются. Читатель группы (viewer) только получает чужие запуски. Откат: my.js 159.1.
    Версия: 159.1 (30.11) — вкладка «Настроение»: при входе всегда открывается диаграмма (`Mood.resetMoodTabView`), «Карта настроений» (mood.js 1.5) открывается кнопкой справа от заголовка. Откат: my.js 159.0.
    Версия: 159.0 (30.11)
@@ -682,6 +683,211 @@
       linkTitleCache.delete(href); // сброс "error"
       ensureYoutubeTitle(href);
     });
+  }
+
+  // ===================== ВИДЕО В ЗАДАЧЕ: ПРОДОЛЖИТЬ С ЗАПОМНЕННОГО МЕСТА =====================
+  // У задачи со ссылкой на видео на карточке появляется кнопка «воспроизвести»: нажатие открывает видео с места, которое пользователь запомнил
+  // (запись `c.vpos` = { <id видео>: секунды }, едет между устройствами вместе с задачей), долгое нажатие — окно, где место вводится вручную
+  // (внешний плеер сообщить, на чём остановились, не может). Куда откроется ссылка, решает оболочка: вкладка «Система» → «Ссылки на видео»
+  // (мост `openVideoLink`, MainActivity.openLink); в браузере — новая вкладка. Адреса сервиса собираются из частей: само слово в коде
+  // и комментариях не пишется (просьба автора).
+  var VIDEO_BASE = "you" + "tube";
+  var VIDEO_SHORT = "you" + "tu.be";
+
+  // «12:34», «1:02:03», «754», «12m34s», «1h2m3s» → секунды; не разобралось — null
+  function parseVideoTime(str){
+    var s = String(str == null ? "" : str).trim().toLowerCase();
+    if(!s) return null;
+    var m = /^(\d{1,2}):(\d{1,2})(?::(\d{1,2}))?$/.exec(s);
+    if(m){
+      var a = +m[1], b = +m[2], c = m[3] === undefined ? null : +m[3];
+      if(c === null) return b < 60 ? a * 60 + b : null;
+      return (b < 60 && c < 60) ? a * 3600 + b * 60 + c : null;
+    }
+    m = /^(?:(\d+)h)?(?:(\d+)m)?(?:(\d+)s?)?$/.exec(s);
+    if(m && /\d/.test(s)) return (+(m[1] || 0)) * 3600 + (+(m[2] || 0)) * 60 + (+(m[3] || 0));
+    return null;
+  }
+  function fmtVideoTime(sec){
+    sec = Math.max(0, Math.floor(Number(sec) || 0));
+    var h = Math.floor(sec / 3600), mi = Math.floor((sec % 3600) / 60), se = sec % 60;
+    function p(n){ return (n < 10 ? "0" : "") + n; }
+    return h ? h + ":" + p(mi) + ":" + p(se) : mi + ":" + p(se);
+  }
+  // секунды → «1h2m3s» / «12m34s» / «45s»: в таком виде позицию понимают и сайт, и сторонние плееры
+  function videoTimeParam(sec){
+    sec = Math.max(0, Math.floor(Number(sec) || 0));
+    var h = Math.floor(sec / 3600), mi = Math.floor((sec % 3600) / 60), se = sec % 60;
+    return (h ? h + "h" : "") + ((h || mi) ? mi + "m" : "") + se + "s";
+  }
+  // адрес → { id, list, start } (start — секунды из самой ссылки: t=, start=, time_continue=, #t=) или null, если это не ссылка на видео
+  function videoLinkInfo(href){
+    var raw = String(href || "").trim();
+    if(/^www\./i.test(raw)) raw = "https://" + raw;
+    var u;
+    try{ u = new URL(raw); }catch(e){ return null; }
+    if(u.protocol !== "http:" && u.protocol !== "https:") return null;
+    var host = u.hostname.toLowerCase().replace(/^(?:www|m|music)\./, "");
+    var id = "";
+    if(host === VIDEO_SHORT){
+      id = u.pathname.split("/")[1] || "";
+    }else if(host === VIDEO_BASE + ".com" || host === VIDEO_BASE + "-nocookie.com"){
+      if(u.pathname === "/watch") id = u.searchParams.get("v") || "";
+      else{
+        var m = /^\/(?:shorts|embed|live|v)\/([^\/?#]+)/.exec(u.pathname);
+        if(m) id = m[1];
+      }
+    }else{
+      return null;
+    }
+    if(!/^[A-Za-z0-9_-]{6,}$/.test(id)) return null;
+    var tv = u.searchParams.get("t") || u.searchParams.get("start") || u.searchParams.get("time_continue");
+    if(!tv){ var hm = /[#&]t=([^&]+)/.exec(u.hash || ""); if(hm) tv = hm[1]; }
+    return { id: id, list: u.searchParams.get("list") || "", start: parseVideoTime(tv) || 0 };
+  }
+  // все разные видео в тексте задачи, по порядку: [{ href, id, list, start }]
+  function taskVideoLinks(rawText){
+    var out = [], seen = {}, text = String(rawText || ""), re = new RegExp(LINKIFY_URL_RE.source, "gi"), m;
+    while((m = re.exec(text))){
+      var href = m[1].replace(LINKIFY_TRAIL_RE, "");
+      var info = videoLinkInfo(href);
+      if(!info || seen[info.id]) continue;
+      seen[info.id] = 1;
+      out.push({ href: href, id: info.id, list: info.list, start: info.start });
+    }
+    return out;
+  }
+  // запомненное место видео в задаче; ничего не запомнено — место из самой ссылки (или 0)
+  function getTaskVideoPos(task, v){
+    var map = task && task.c && task.c.vpos;
+    var saved = map && typeof map === "object" ? map[v.id] : null;
+    return (typeof saved === "number" && isFinite(saved) && saved >= 0) ? Math.floor(saved) : (v.start || 0);
+  }
+  function setTaskVideoPos(id, videoId, sec){
+    if(isGroupTaskId(id) && isGroupTasksReadOnly()) return false;
+    var task = getTaskById(id);
+    if(!task || !(sec >= 0)) return false;
+    var map = {}, old = task.c.vpos;
+    if(old && typeof old === "object") Object.keys(old).forEach(function(k){ map[k] = old[k]; });
+    if(map[videoId] === Math.floor(sec)) return true;
+    map[videoId] = Math.floor(sec);
+    task.c.vpos = map;
+    saveTaskData(id, task.c);
+    return true;
+  }
+  function videoUrlAt(v, sec){
+    return "https://www." + VIDEO_BASE + ".com/watch?v=" + v.id +
+      (v.list ? "&list=" + encodeURIComponent(v.list) : "") + (sec > 0 ? "&t=" + videoTimeParam(sec) : "");
+  }
+  // оболочка (APK) открывает ссылку по выбору пользователя; без неё (браузер, старый APK без метода) — как обычную ссылку страницы
+  function openVideoLinkUrl(url){
+    var N = window.LifeTrackerNative;
+    try{ if(N && typeof N.openVideoLink === "function" && N.openVideoLink(url)) return; }catch(e){}
+    try{
+      var a = document.createElement("a");
+      a.href = url; a.target = "_blank"; a.rel = "noopener noreferrer";
+      document.body.appendChild(a); a.click(); document.body.removeChild(a);
+    }catch(e2){}
+  }
+  // кнопка на карточке: только у задачи со ссылкой на видео; закрашена, когда место запомнено (у задачи с одним видео)
+  function taskVideoBtnHtml(task){
+    var vids = taskVideoLinks(task && task.c ? task.c.text : "");
+    if(!vids.length) return "";
+    var many = vids.length > 1, pos = many ? 0 : getTaskVideoPos(task, vids[0]);
+    var title = many ? "Видео в задаче (" + vids.length + ")" : (pos > 0 ? "Продолжить с " + fmtVideoTime(pos) : "Смотреть видео");
+    return '<button type="button" class="task-icon-btn task-video-btn' + (pos > 0 ? ' has-pos' : '') + '" title="' + title + '">' + PLAY_ICON_SVG + '</button>';
+  }
+  function closeVideoPlaque(){
+    var o = document.getElementById("videoPickOverlay");
+    if(o && o.parentNode) o.parentNode.removeChild(o);
+  }
+  // окно «Видео в задаче»: по строке на каждое видео — название, поле «где остановились» и кнопки «С начала» / «Продолжить».
+  // afterChange() — перерисовать карточку (место могло поменяться).
+  function openTaskVideoPlaque(id, afterChange){
+    closeVideoPlaque();
+    var task = getTaskById(id);
+    if(!task) return;
+    var vids = taskVideoLinks(task.c.text);
+    var openedAt = Date.now();
+    function done(){ closeVideoPlaque(); if(typeof afterChange === "function") afterChange(); }
+    var ov = document.createElement("div");
+    ov.id = "videoPickOverlay";
+    ov.className = "vid-pick-overlay";
+    var box = document.createElement("div");
+    box.className = "vid-pick";
+    var title = document.createElement("div");
+    title.className = "vid-pick-title";
+    title.textContent = vids.length ? "Видео в задаче" : "В задаче нет ссылки на видео";
+    box.appendChild(title);
+    if(vids.length){
+      var hint = document.createElement("div");
+      hint.className = "vid-pick-hint";
+      hint.textContent = "Впишите, на какой минуте остановились (12:34 или 1:02:03) — в следующий раз видео откроется с этого места.";
+      box.appendChild(hint);
+    }
+    vids.slice(0, 8).forEach(function(v){
+      var cached = linkTitleCache.get(v.href);
+      var item = document.createElement("div");
+      item.className = "vid-pick-item";
+      var name = document.createElement("div");
+      name.className = "vid-pick-name";
+      name.textContent = (cached && cached.title) ? cached.title : hostLabel(videoUrlAt(v, 0)) + " · " + v.id;
+      var row = document.createElement("div");
+      row.className = "vid-pick-row";
+      var input = document.createElement("input");
+      input.type = "text";
+      input.className = "vid-pick-time";
+      input.setAttribute("inputmode", "text");
+      input.setAttribute("autocomplete", "off");
+      input.setAttribute("aria-label", "Место в видео");
+      input.value = fmtVideoTime(getTaskVideoPos(getTaskById(id) || task, v));
+      var bStart = document.createElement("button");
+      bStart.type = "button";
+      bStart.className = "vid-pick-btn";
+      bStart.textContent = "С начала";
+      var bGo = document.createElement("button");
+      bGo.type = "button";
+      bGo.className = "vid-pick-btn go";
+      bGo.innerHTML = PLAY_ICON_SVG + "<span>Продолжить</span>";
+      // записывает введённое место; null — не разобрано (поле краснеет)
+      function commit(){
+        var sec = parseVideoTime(input.value);
+        input.classList.toggle("bad", sec === null);
+        if(sec === null) return null;
+        setTaskVideoPos(id, v.id, sec);
+        input.value = fmtVideoTime(sec);
+        return sec;
+      }
+      input.addEventListener("change", commit);
+      input.addEventListener("keydown", function(e){ if(e.key === "Enter"){ e.preventDefault(); bGo.click(); } });
+      bStart.addEventListener("click", function(e){
+        e.stopPropagation();
+        setTaskVideoPos(id, v.id, 0);
+        done();
+        openVideoLinkUrl(videoUrlAt(v, 0));
+      });
+      bGo.addEventListener("click", function(e){
+        e.stopPropagation();
+        var sec = commit();
+        if(sec === null) return;
+        done();
+        openVideoLinkUrl(videoUrlAt(v, sec));
+      });
+      row.appendChild(input); row.appendChild(bStart); row.appendChild(bGo);
+      item.appendChild(name); item.appendChild(row);
+      box.appendChild(item);
+    });
+    if(vids.length > 8){
+      var more = document.createElement("div");
+      more.className = "vid-pick-hint";
+      more.textContent = "…и ещё " + (vids.length - 8) + " — остальные откройте ссылками в тексте.";
+      box.appendChild(more);
+    }
+    ov.addEventListener("click", function(e){
+      if(e.target === ov && Date.now() - openedAt > 350) done(); // тап мимо окна; «призрак» того же нажатия игнорируем
+    });
+    ov.appendChild(box);
+    document.body.appendChild(ov);
   }
 
   // Единая функция ИНЛАЙН-форматирования одной строки (без переносов) — ссылки на Библию, [[ссылки
@@ -2192,6 +2398,7 @@
   // общепринятая пиктограмма "копировать" (два листа внахлёст) — кнопка "Скопировать субтитры"
   // вкладки "Извлечение субтитров" (см. renderSettingsTabSubtitleExtract ниже)
   var COPY_ICON_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="8" y="8" width="12" height="13" rx="1.5"></rect><path d="M16 8V5a1 1 0 0 0-1-1H5a1 1 0 0 0-1 1v11a1 1 0 0 0 1 1h3"></path></svg>';
+  var PLAY_ICON_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8.5"></circle><path d="M10.2 8.6v6.8l5.6-3.4z" fill="currentColor"></path></svg>'; // «воспроизвести» — кнопка видео у задачи
   // общепринятая пиктограмма "поделиться" (три узла, соединённые линиями) — кнопка "Поделиться" в
   // списке книг — открывает системное меню "Поделиться" Android через navigator.share (см.
   // shareBookFile).
@@ -26588,6 +26795,7 @@
         '<button type="button" class="task-icon-btn task-bottom-btn" title="В конец списка">' + ARROW_BOTTOM_ICON_SVG + '</button>' +
         (isProjectsTab ? '<button type="button" class="task-icon-btn task-next-btn" title="Все задачи проекта">' + LINK_NEXT_ICON_SVG + '</button>' : '') +
         '<button type="button" class="task-icon-btn task-copy-btn" title="Копировать">' + COPY_ICON_SVG + '</button>' +
+        taskVideoBtnHtml(task) +
         '<button type="button" class="task-flag-dot' + flagClass + '" data-id="' + task.id + '" title="Приоритет"><span class="task-flag-dot-inner"></span></button>' +
         taskWorktasksBtnHtml(task, task.id) +
         taskReminderBtnHtml(task) +
@@ -26658,6 +26866,7 @@
     html += iconRow(ARROW_BOTTOM_ICON_SVG, false, "Переносит задачу в самый конец списка.");
     html += iconRow(LINK_NEXT_ICON_SVG, false, "Только на вкладке «Проекты»: открывает список всех next-задач, привязанных к этому проекту.");
     html += iconRow(COPY_ICON_SVG, false, "Копирует текст задачи в буфер обмена.");
+    html += iconRow(PLAY_ICON_SVG, false, "Появляется у задачи со ссылкой на видео. Нажатие открывает видео с запомненного места — в приложении, которое выбрано на вкладке «Система» → «Ссылки на видео». Долгое нажатие открывает окно: впишите, на какой минуте остановились (12:34 или 1:02:03), — место запомнится для этого видео и уедет на другие устройства вместе с задачей. Если в задаче несколько видео, нажатие сразу открывает это окно. Кнопка закрашена, когда место запомнено.");
     html += iconRow(
       '<span class="task-flag-dot" style="pointer-events:none;"><span class="task-flag-dot-inner"></span></span>', false,
       "Цветная полоса слева на карточке — отметка приоритета (по умолчанию цвета темы). Нажатие переключает по кругу: " +
@@ -26826,6 +27035,27 @@
         setTimeout(function(){
           if(document.body.contains(copyBtn)) copyBtn.innerHTML = COPY_ICON_SVG;
         }, 1200);
+      });
+    }
+    // видео в задаче: тап — открыть с запомненного места (несколько видео — выбор в окне), долгое нажатие — окно, где место вводится вручную
+    var videoBtn = body.querySelector(".task-video-btn");
+    if(videoBtn){
+      var afterVideoChange = function(){
+        taskKeepListStill(body, function(){ renderTaskRowView(id, tabKey, onAfterAction); });
+      };
+      bindTapOrHold(videoBtn, function(){
+        flushPendingTaskEdits();
+        var cur = getTaskById(id), vids = cur ? taskVideoLinks(cur.c.text) : [];
+        if(vids.length === 1){
+          var vpos = getTaskVideoPos(cur, vids[0]);
+          showShortToast(vpos > 0 ? "Видео с " + fmtVideoTime(vpos) : "Открываю видео", 1500);
+          openVideoLinkUrl(videoUrlAt(vids[0], vpos));
+        }else{
+          openTaskVideoPlaque(id, afterVideoChange);
+        }
+      }, function(){
+        flushPendingTaskEdits();
+        openTaskVideoPlaque(id, afterVideoChange);
       });
     }
     var nextBtn = body.querySelector(".task-next-btn");
@@ -27178,6 +27408,7 @@
         '<button type="button" class="task-icon-btn task-bottom-btn" title="В конец списка">' + ARROW_BOTTOM_ICON_SVG + '</button>' +
         (isProjectsTab ? '<button type="button" class="task-icon-btn task-next-btn" title="Все задачи проекта">' + LINK_NEXT_ICON_SVG + '</button>' : '') +
         '<button type="button" class="task-icon-btn task-copy-btn" title="Копировать">' + COPY_ICON_SVG + '</button>' +
+        taskVideoBtnHtml(task) +
         '<button type="button" class="task-flag-dot' + flagClass + '" data-id="' + id + '" title="Приоритет"><span class="task-flag-dot-inner"></span></button>' +
         taskWorktasksBtnHtml(task, id) +
         taskReminderBtnHtml(task) +

@@ -1,6 +1,7 @@
 /* ===========================================================================
    system.js
-   Версия: 2.3 (23.11)
+   Версия: 2.4 (30.11)
+   2.4 (30.11): блок «Ссылки на видео» — в каком приложении открывать ссылки на видео (из задач, заметок, переписки с Claude): «во вкладке «Ссылки»» (как раньше), «спрашивать каждый раз» или любое установленное приложение, которое умеет открывать такие адреса (мост `videoLinksGet` / `videoLinksSet`; VideoLinks.kt). Откат: system.js 2.3.
    2.3 (23.11): починено — выбранное число потоков скачивания пропадало (раз в 2 с `paint` усиления громкости снимал «on» со всех кнопок `.sys-opt`, в том числе потоков); теперь он трогает только кнопки с `data-pct`. Откат: system.js 2.2.
    2.2 (21.11): блок «Скачивание файлов» — число потоков по умолчанию 2–8 (мост ≥42 `downloadThreadsGet` / `downloadThreadsSet`; FileDownloads.kt).
    Вкладка «Система» (set2s_15, кнопка settingsTabSet2Btn15; язычок режима колеса — в вертикальном стеке набора 1 самый нижний).
@@ -54,6 +55,45 @@
     for(var i = 0; i < btns.length; i++) btns[i].classList.toggle("on", Number(btns[i].getAttribute("data-thr")) === n);
   }
 
+  // Ссылки на видео: нужны методы моста videoLinksGet / videoLinksSet (версию моста не меняют); на старой оболочке блок не показывается.
+  function vlBridge(){
+    var b = window.LifeTrackerNative;
+    return (b && typeof b.videoLinksGet === "function" && typeof b.videoLinksSet === "function") ? b : null;
+  }
+  function readVideo(){
+    var b = vlBridge(); if(!b) return null;
+    try{ var st = JSON.parse(b.videoLinksGet() || "{}"); return st && st.apps ? st : null; }catch(e){ return null; }
+  }
+  function vlBtn(value, label, hint, on){
+    return '<button type="button" class="sys-opt sys-vl' + (on ? " on" : "") + '" data-vl="' + esc(value) + '">' + esc(label) +
+      (hint ? '<span class="sys-vl-hint">' + esc(hint) + '</span>' : "") + '</button>';
+  }
+  function paintVideo(st){
+    var box = document.getElementById("systemVideoList");
+    var status = document.getElementById("systemVideoStatus");
+    if(!box) return;
+    if(!st){ box.innerHTML = ""; if(status){ status.className = "sys-status err"; status.textContent = "Не удалось получить список приложений."; } return; }
+    var t = st.target || "";
+    var apps = st.apps || [], special = [], other = [];
+    for(var i = 0; i < apps.length; i++) (apps[i].specific ? special : other).push(apps[i]);
+    var html = vlBtn("", "Во вкладке «Ссылки»", "как раньше, внутри приложения", t === "") +
+               vlBtn("ask", "Спрашивать каждый раз", "системное окно выбора", t === "ask");
+    if(special.length){
+      html += '<div class="sys-vl-group">Подходят для видео</div>';
+      for(var a = 0; a < special.length; a++) html += vlBtn(special[a].pkg, special[a].label, "", t === special[a].pkg);
+    }
+    if(other.length){
+      html += '<div class="sys-vl-group">Другие приложения (браузеры и т. п.)</div>';
+      for(var o = 0; o < other.length; o++) html += vlBtn(other[o].pkg, other[o].label, "", t === other[o].pkg);
+    }
+    box.innerHTML = html;
+    if(status){
+      if(st.missing){ status.className = "sys-status err"; status.textContent = "Выбранного приложения больше нет на телефоне — ссылки открываются во вкладке «Ссылки». Выберите другое."; }
+      else if(!special.length){ status.className = "sys-status"; status.textContent = "Приложений для видео не найдено. Установите плеер — он появится в этом списке."; }
+      else { status.className = "sys-status"; status.textContent = ""; }
+    }
+  }
+
   function ensureStyle(){
     if(document.getElementById("systemTabStyle")) return;
     var st = document.createElement("style");
@@ -73,6 +113,10 @@
       ".sys-island-perm{font:inherit;font-size:14px;font-weight:600;padding:8px 12px;margin:6px 0 0;border-radius:10px;border:1px solid var(--wood,#8f7fb8);" +
       "background:var(--parchment,#f4f0f8);color:var(--wood-dark,#6a5a91);cursor:pointer;}" +
       ".sys-divider{border:0;border-top:1px solid var(--wood,#8f7fb8);opacity:.25;margin:14px 0;}" +
+      ".sys-vl-list{display:flex;flex-direction:column;gap:8px;margin:0 0 10px;}" +
+      ".sys-vl{flex:none;text-align:left;display:flex;flex-direction:column;gap:2px;}" +
+      ".sys-vl-hint{font-size:12px;font-weight:400;opacity:.8;}" +
+      ".sys-vl-group{font-size:13px;font-weight:600;color:var(--ink,#3b3350);margin:6px 0 0;}" +
       ".sys-status{font-size:13px;line-height:1.35;min-height:18px;color:var(--ink-soft,#6a6080);}" +
       ".sys-status.ok{color:var(--status-ok,#2fa15f);}" +
       ".sys-status.err{color:var(--status-err,#b0432e);}";
@@ -175,10 +219,18 @@
           '<div class="sys-opts">' + thr + '</div>' +
         '</div><hr class="sys-divider">';
     }
+    var vb = vlBridge();
+    var vlHtml = vb ?
+      '<div class="sys-card">' +
+        '<div class="sys-title">Ссылки на видео</div>' +
+        '<div class="sys-sub">В каком приложении открывать ссылки на видео — из задач, заметок и переписки с Claude. Видео в задаче можно продолжить с запомненного места: кнопка со значком «воспроизвести» на карточке задачи.</div>' +
+        '<div class="sys-vl-list" id="systemVideoList"></div>' +
+        '<div class="sys-status" id="systemVideoStatus"></div>' +
+      '</div><hr class="sys-divider">' : '';
     c.innerHTML =
       '<div id="' + ROOT_ID + '">' +
         '<h3 class="common-tab-title">Система</h3>' +
-        islandHtml + dlHtml +
+        islandHtml + vlHtml + dlHtml +
         '<div class="sys-card">' +
           '<div class="sys-title">Усиление громкости в системе</div>' +
           '<div class="sys-sub">Усиливает звук всех приложений. 100 % — без усиления. Выше 100 % звук может хрипеть, а на полной громкости — вредить слуху и динамикам: начните со 125 %.</div>' +
@@ -196,6 +248,12 @@
       var t = ev.target;
       while(t && t !== root && !(t.classList && t.classList.contains("sys-opt"))) t = t.parentNode;
       if(!t || t === root) return;
+      if(t.classList.contains("sys-vl")){
+        var vst = null;
+        try{ vst = JSON.parse(vb.videoLinksSet(t.getAttribute("data-vl") || "") || "{}"); }catch(e){ vst = null; }
+        paintVideo(vst && vst.apps ? vst : readVideo());
+        return;
+      }
       if(t.classList.contains("sys-thr")){
         var tn = 0;
         try{ tn = Number(db.downloadThreadsSet(Number(t.getAttribute("data-thr")))) || 0; }catch(e){ tn = 0; }
@@ -227,6 +285,7 @@
     }
     paint(readState());
     paintIsland(readIsland());
+    if(vb) paintVideo(readVideo());
     if(db){ var cur = 0; try{ cur = Number(db.downloadThreadsGet()) || 0; }catch(e){ cur = 0; } paintThreads(cur); }
     startPoll();
   }

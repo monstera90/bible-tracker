@@ -1,4 +1,5 @@
 package com.app.lifetracker
+// Версия: 30.19 (30.11) — `videoLinksGet()` / `videoLinksSet(target)` / `openVideoLink(url)`: выбор приложения для ссылок на видео (вкладка «Система») и открытие ссылки из страницы (кнопка «Продолжить» у задачи; VideoLinks). Версию моста не меняет — страница проверяет наличие методов. Откат: NativeBridge.kt 30.18.
 // Версия: 30.18 (30.11) — `setFullscreen` идёт через `MainActivity.applyFullscreenFromPage` (режим запоминается для следующего запуска, повтор того же режима ничего не пересчитывает). Версию моста не меняет. Откат: NativeBridge.kt 30.17.
 // Версия: 30.17 (30.11) — график «Агенты не должны работать»: `claudeRestGet()` / `claudeRestSet(json)` (AgentSchedule): дни недели и время перерыва, в перерыв fix.zip ждут в очереди ClaudeQueue. Версию моста не меняет — страница проверяет наличие методов. Откат: NativeBridge.kt 30.16.
 // Версия: 30.16 (30.11) — `claudeAttachRepo()`: кнопка «ящик со стрелкой вверх» нижнего ряда вкладки Claude — скачать архив репозитория с GitHub и прикрепить его в текущий диалог (ClaudeTabs.attachRepo). Версию моста не меняет — страница проверяет наличие метода. Откат: NativeBridge.kt 30.15.
@@ -38,6 +39,7 @@ package com.app.lifetracker
 // Версия: 1.0 (17.10) — мост версии 7: методы таймеров карточек (startCardTimer и др.).
 
 import android.graphics.Color
+import android.net.Uri
 import android.os.Build
 import android.webkit.JavascriptInterface
 import androidx.core.content.pm.PackageInfoCompat
@@ -1141,6 +1143,36 @@ class NativeBridge(private val activity: MainActivity) {
     fun utabOpen(id: String?, url: String?) {
         if (!activity.pageTrusted || id == null) return
         activity.runOnUiThread { activity.userTabs.open(id, url ?: "") }
+    }
+
+    // ---------- ссылки на видео: приложение по выбору пользователя (VideoLinks; версию моста не меняет) ----------
+
+    /** JSON {"target":"" | "ask" | "<пакет>", "missing":bool, "apps":[{"pkg","label","specific"}]}: что выбрано и какие приложения умеют открывать такие ссылки. */
+    @JavascriptInterface
+    fun videoLinksGet(): String {
+        if (!activity.pageTrusted) return "{}"
+        return try { VideoLinks.stateJson(activity.applicationContext) } catch (e: Exception) { "{}" }
+    }
+
+    /** Запоминает выбор: "" — вкладка «Ссылки» (как раньше), "ask" — спрашивать каждый раз, иначе имя пакета приложения. Возвращает то же, что [videoLinksGet]. */
+    @JavascriptInterface
+    fun videoLinksSet(target: String?): String {
+        if (!activity.pageTrusted) return "{}"
+        return try {
+            VideoLinks.setTarget(activity.applicationContext, target)
+            VideoLinks.stateJson(activity.applicationContext)
+        } catch (e: Exception) { "{}" }
+    }
+
+    /** Открывает http/https-ссылку так же, как любую ссылку приложения: ссылка на видео — в выбранном приложении, остальные — по прежним правилам (MainActivity.openLink). */
+    @JavascriptInterface
+    fun openVideoLink(url: String?): Boolean {
+        if (!activity.pageTrusted || url.isNullOrBlank()) return false
+        val uri = try { Uri.parse(url.trim()) } catch (e: Exception) { return false }
+        val scheme = uri.scheme?.lowercase()
+        if (scheme != "http" && scheme != "https") return false
+        activity.runOnUiThread { activity.openLink(uri) }
+        return true
     }
 
     /** Новый адрес вкладки: сохранённое место сбрасывается, грузится новая страница. */
