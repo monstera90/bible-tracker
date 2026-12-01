@@ -1,5 +1,6 @@
 /* ===========================================================================
    claudetab.js
+   Версия: 3.1 (01.12) — исправлена ошибка «commitPoll is not a function» (красная плашка JS ERROR): функция опроса коммитов fix.zip называлась так же, как переменная-таймер `commitPoll` (`var commitSince = 0, commitPoll = null`), и при запуске переменная затирала функцию. Функция переименована в `pollCommits`. Откат: claudetab.js 3.0.
    Версия: 3.0 (01.12) — экран «Агенты»: под кнопкой «Отправить всем «Привет»» — кнопка «Закоммитить fix.zip». По нажатию оболочка берёт fix.zip из папки «Загрузки» и коммитит его в репозиторий (мост `commitFixZip` / `commitFixZipState`, `AutoCommit.commitFromDownloads`); на кнопке «Коммичу…», под ней итог. Нет доступа ко всем файлам — оболочка откроет запрос, после выдачи нажмите кнопку ещё раз. Откат: claudetab.js 2.23.
    Версия: 2.23 (01.12) — «Привет» по расписанию теперь уходит и при закрытом приложении (оболочка держит страницы агентов в фоне, ClaudeTab 4.0): строка под графиком и экран «i» сообщают, что нужно разрешение «Поверх других приложений» (поле `overlay` из claudeHelloSchedGet), что для надёжности после перезагрузки стоит добавить на рабочий стол виджет «Стопка QR-карточек» (поле `widget`), и что делать, если приложение остановлено принудительно. Откат: claudetab.js 2.22.
    Версия: 2.22 (01.12) — экран «Агенты»: «Привет» по расписанию. Под каждым днём недели в графике — кнопка «+»: нажмите, выберите время, и в это время в этот день недели оболочка САМА отправит «Привет» всем агентам в фоне (мост `claudeHelloSchedGet` / `claudeHelloSchedSet`, `AgentHelloSchedule.kt`). Добавленное время — плашка: нажатие меняет время, «×» убирает. Под графиком строка состояния: ближайший «Привет», идущая отправка (кто ждёт и почему), итог последнего («отправлен всем» или кому не ушёл). Откат: claudetab.js 2.21.
@@ -1299,7 +1300,7 @@
   // забрать итоги отправок сейчас (страница опрашивает, пока в очереди что-то ждёт)
   function pollResults(){ taskPollStart(); taskPoll(); }
   // успешные коммиты fix.zip: оболочка копит их, пока страница не заберёт (пережили и перезапуск приложения)
-  function commitPoll(){
+  function pollCommits(){
     var b = window.LifeTrackerNative;
     if(!b || typeof b.claudeTaskCommits !== "function") return;
     var arr = [];
@@ -1310,9 +1311,9 @@
       try{ if(typeof api.onTaskCommit === "function") api.onTaskCommit(String(r.id || ""), String(r.tab || ""), Number(r.t) || 0); }catch(e){}
     });
   }
-  setInterval(commitPoll, 3000);
-  setTimeout(commitPoll, 1500);
-  try{ document.addEventListener("visibilitychange", function(){ if(!document.hidden) commitPoll(); }); }catch(e){}
+  setInterval(pollCommits, 3000);
+  setTimeout(pollCommits, 1500);
+  try{ document.addEventListener("visibilitychange", function(){ if(!document.hidden) pollCommits(); }); }catch(e){}
   // итоги прежних отправок (страницу могли перезагрузить, пока шла отправка)
   setTimeout(function(){ if(canSendTask()){ taskPendingCount = 1; taskPoll(); } }, 3000);
 
