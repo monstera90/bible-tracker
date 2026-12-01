@@ -1,6 +1,7 @@
 /* ===========================================================================
    my.js
    Основная логика приложения «График чтения Библии»
+   Версия: 159.5 (01.12)
    Версия: 159.4 (30.11) — «Дополнительные возможности»: галочка «Отображать плавающие часы» (только в приложении: мост `floatingClockGet` / `floatingClockSet`, `hasFloatingClockBridge`) — маленькая непрозрачная пилюля с часами, минутами и секундами поверх всех приложений и строки состояния; без разрешения «Поверх других приложений» открывается его настройка. Откат: my.js 159.3.
    Версия: 159.3 (30.11) — видео в задаче: у задачи со ссылкой на видео на карточке кнопка «воспроизвести» (`taskVideoBtnHtml`, `bindTaskRowActions`) — тап открывает видео с запомненного места (`c.vpos` = {id видео: секунды}, ездит вместе с задачей), долгое нажатие (или несколько видео) — окно `openTaskVideoPlaque`, где место вводится вручную (12:34 / 1:02:03), кнопки «С начала» и «Продолжить»; ссылка уходит в оболочку (`LifeTrackerNative.openVideoLink` → MainActivity.openLink → приложение, выбранное на вкладке «Система» → «Ссылки на видео», system.js 2.4), в браузере — новая вкладка. Пояснение к кнопке — на экране «Кнопки задач». Откат: my.js 159.2.
    Версия: 159.2 (30.11) — «Общий таймер» (itemcards.js 53.0): деп `sharedTimers` у `initItemCardsModule` (`active`/`canWrite`/`deviceId`/`put`/`list`) — запись состояния общих таймеров в группу `/groups/<id>/sharedTimers/<id таймера>` = {c: шифротекст (тот же групповой ключ, что у общих задач), t} через `patchGroupCloud`, чтение и расшифровка списка через `fetchGroupCloudPath`/`decryptGroupContent`; записи старше 7 дней при чтении удаляются. Читатель группы (viewer) только получает чужие запуски. Откат: my.js 159.1.
@@ -16236,6 +16237,12 @@
     if(shortToastTimer) clearTimeout(shortToastTimer);
     if(shortToastHideTimer) clearTimeout(shortToastHideTimer);
     shortToastEl.textContent = text;
+    // пока открыта экранная клавиатура (она перекрывает страницу), сообщение поднимаем над ней, иначе оно скрыто под клавиатурой
+    var kbTop = null;
+    try{ kbTop = (window.AppKeyboard && window.AppKeyboard.getTop) ? window.AppKeyboard.getTop() : null; }catch(e){}
+    shortToastEl.style.bottom = (kbTop != null && kbTop > 0)
+      ? Math.max(96, Math.round(window.innerHeight - kbTop + 16)) + "px"
+      : "calc(env(safe-area-inset-bottom, 0px) + 96px)";
     shortToastEl.style.display = "block";
     void shortToastEl.offsetWidth;
     shortToastEl.style.opacity = "1";
