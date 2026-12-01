@@ -1,4 +1,5 @@
 package com.app.lifetracker
+// Версия: 3.7 (01.12) — автоскачивание fix.zip не зависает, если страница тормозит (полноэкранное видео другой вкладки): опрос подталкивает скрипты (kick) и когда вкладка не на экране, а не только при свёрнутом приложении; странице передаётся «агент ждёт fix.zip» (waiting, AgentRuns.awaitingFix) — работает вместе с auto_fix.js 1.7 (повторы вместо одной попытки). Откат: ClaudeTab.kt 3.6.
 // Версия: 3.6 (30.11) — [attachRepo]: кнопка «ящик со стрелкой вверх» вкладки Claude — архив репозитория с GitHub скачивается и прикрепляется в ТЕКУЩИЙ диалог (поле ввода открытого чата, assets/claude/attach_repo.js); сообщение не отправляется. Во время отправки задачи и пока идёт прикрепление не принимается. Откат: ClaudeTab.kt 3.5.
 // Версия: 3.5 (29.11) — чужие адреса из чата Claude открываются во вкладке «Ссылки» ряда «Интернет» (`MainActivity.openLink`), а не во внешнем браузере. Откат: ClaudeTab.kt 3.4.
 // Версия: 3.4 (29.11) — зависший чат: если «Стоп» на странице горит, а ответ не меняется дольше STALL_MS (потеря сети, страница скрыта), и агент ждёт ответа — страница перезагружается (не чаще раза в STALL_GAP_MS), потерянный fix.zip подхватывает auto_fix.js 1.6; сбой загрузки страницы при ждущем агенте — повтор через RETRY_MS. Откат: ClaudeTab.kt 3.3.
@@ -751,8 +752,10 @@ class ClaudeTab(private val activity: MainActivity, private val host: FrameLayou
         override fun run() {
             val v = view
             if (v != null) {
-                // Приложение свёрнуто или экран погашен: страница скрыта, её таймеры Chromium замедляет (до раза в минуту) — просим скрипты сделать тик самим.
-                if (!NotifyStore.appForeground) {
+                // Приложение свёрнуто или экран погашен — страница скрыта, её таймеры Chromium замедляет (до раза в минуту); вкладка не на экране
+                // (человек в другой вкладке, например смотрит полноэкранное видео — страницы приложения делят процесс рендера и тормозят) — то же:
+                // просим скрипты сделать тик самим.
+                if (!NotifyStore.appForeground || !shown) {
                     v.evaluateJavascript("(function(){try{var a=window.__ltAgent,b=window.__ltAuto,c=window.__ltFix;a&&a.kick&&a.kick();b&&b.kick&&b.kick();c&&c.kick&&c.kick();}catch(e){}return 0;})()", null)
                 }
                 // Цвет фона страницы (светлая/тёмная тема claude.ai) — для полосы за вкладками агентов в приложении.
@@ -789,7 +792,7 @@ class ClaudeTab(private val activity: MainActivity, private val host: FrameLayou
                     } catch (e: Exception) { }
                 }
                 // Автоскачивание fix.zip (auto_fix.js): свежая настройка в страницу и ошибка скрипта — в «Последний результат».
-                v.evaluateJavascript("window.__ltFixCfg={enabled:" + (AutoCommit.autoClickReady(activity) && !inPlainChat(v)) + "};(window.__ltFix?window.__ltFix.status():null)") { raw ->
+                v.evaluateJavascript("window.__ltFixCfg={enabled:" + (AutoCommit.autoClickReady(activity) && !inPlainChat(v)) + ",waiting:" + AgentRuns.awaitingFix(tabId) + "};(window.__ltFix?window.__ltFix.status():null)") { raw ->
                     try {
                         if (raw != null && raw.startsWith("{")) {
                             val o = JSONObject(raw)
@@ -820,7 +823,7 @@ class ClaudeTab(private val activity: MainActivity, private val host: FrameLayou
         } catch (e: Exception) {
             return
         }
-        v.evaluateJavascript("window.__ltFixCfg={enabled:" + (AutoCommit.autoClickReady(activity) && !inPlainChat(v)) + "};\n" + script, null)
+        v.evaluateJavascript("window.__ltFixCfg={enabled:" + (AutoCommit.autoClickReady(activity) && !inPlainChat(v)) + ",waiting:" + AgentRuns.awaitingFix(tabId) + "};\n" + script, null)
     }
 
     /** Скрипт состояния чата (agent_state.js): токены кончились / инструменты кончились — для плашки агента в острове. */

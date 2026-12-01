@@ -1,4 +1,5 @@
 /* auto_fix.js
+   Версия: 1.7 (01.12) — автоскачивание больше не сдаётся с первой неудачи. Раньше скрипт ждал страницу через setInterval/setTimeout с жёстким лимитом (≈3 с + 12×0,7 с + 6 с); если страница в это время тормозила (рядом шло полноэкранное видео другой вкладки — все страницы приложения делят один процесс рендера, или таймеры скрытой страницы замедлены), лимит истекал, скрипт записывал ошибку, переставлял baseline и больше карточку не трогал: просмотр fix.zip оставался открытым, шаг 2 в острове вис, пока файл не скачивали руками. Теперь: (1) ожидание ведёт tick() по часам (Date.now), а не отдельные таймеры, и его подталкивает kick() оболочки; каждая фаза получает свежее окно с момента, когда страница реально отозвалась; (2) неудача не ставит baseline — карточка остаётся «новой», повтор через 5/10/20/30/60 с (до MAX_TRIES попыток), кнопка «Скачать» ищется в том числе среди уже открытых элементов (просмотр мог остаться открытым с прошлой попытки); (3) подсказка оболочки window.__ltFixCfg.waiting (агент ждёт fix.zip на шаге 2): ответ мог закончиться между двумя тиками замедленной страницы — рост числа карточек тогда не считается историей; (4) страж зависшего busy (3 мин). Откат: auto_fix.js 1.6.
    Версия: 1.6 (29.11) — «видел ответ в процессе» и число карточек переживают перезагрузку страницы (sessionStorage): если чат завис и оболочка его перезагрузила, а fix.zip за это время появился, он скачивается сразу, а не считается «старой» карточкой истории. Откат: auto_fix.js 1.5.
    Версия: 1.5 (29.11) — kick(): тик по просьбе оболочки при свёрнутом приложении (таймеры скрытой страницы замедлены). Откат: auto_fix.js 1.4.
    Версия: 1.4 (25.11)
@@ -131,33 +132,55 @@
     return out.join(", ");
   }
 
-  function done(count){ baseline = count; sawGen = false; stable = 0; busy = false; save(); }
-  function fail(msg, count){ errText = "автоскачивание fix.zip: " + msg; seq++; done(count); }
+  var MAX_TRIES = 6, RETRY_MS = [5000, 10000, 20000, 30000, 60000];
+  var WAIT_CLICK_MS = 4000, WAIT_BTN_MS = 20000, WAIT_DL_MS = 10000, BUSY_MAX_MS = 180000;
+  var attempt = 0, retryAt = 0, firstSnapshot = null, pend = null, busySince = 0, lastFail = "";
 
-  function waitDownload(t0, count, snapshot){
-    var tries = 0;
-    var iv = setInterval(function(){
-      tries++;
-      if((window.__ltFixDl || 0) >= t0){ clearInterval(iv); errText = ""; done(count); return; } // приложение уже забрало файл
-      var all = allControls(), found = null;
-      for(var i = 0; i < all.length; i++){
-        if(snapshot.indexOf(all[i]) === -1 && isDownloadControl(all[i])){ found = all[i]; break; }
-      }
+  function resetRetry(){ attempt = 0; retryAt = 0; firstSnapshot = null; pend = null; lastFail = ""; }
+  function done(count){ baseline = count; sawGen = false; stable = 0; busy = false; resetRetry(); save(); }
+  function fail(msg, count){ errText = "автоскачивание fix.zip: " + msg; seq++; done(count); }
+  function waitingHint(){ var c = window.__ltFixCfg || {}; return !!c.waiting; }
+
+  // Попытка не удалась: карточка остаётся «новой» (baseline не трогаем), повтор позже; после MAX_TRIES — сдаёмся с ошибкой.
+  function failAttempt(msg, count){
+    pend = null; busy = false; lastFail = msg;
+    if(attempt >= MAX_TRIES){ fail(msg + " (попыток: " + attempt + ")", count); return; }
+    retryAt = Date.now() + RETRY_MS[Math.min(attempt - 1, RETRY_MS.length - 1)];
+  }
+
+  function newDownloadControl(snapshot){
+    var all = allControls();
+    for(var i = 0; i < all.length; i++){
+      if(snapshot.indexOf(all[i]) === -1 && isDownloadControl(all[i])) return all[i];
+    }
+    return null;
+  }
+
+  // Ход ожидания после нажатия — по часам, из tick(): страница могла тормозить, и тогда фаза начинается с момента, когда мы реально смогли её проверить.
+  function advance(){
+    var p = pend, now = Date.now();
+    if(!p) return;
+    if((window.__ltFixDl || 0) >= p.t0){ errText = ""; done(p.count); return; } // приложение уже забрало файл
+    if(p.phase === "click"){            // нажали значок на карточке: ждём, не началось ли скачивание
+      if(now >= p.until){ p.phase = "button"; p.until = now + WAIT_BTN_MS; }
+      return;
+    }
+    if(p.phase === "button"){           // нажатие открыло просмотр: ищем в нём кнопку «Скачать»
+      var found = newDownloadControl(p.snapshot);
       if(found){
-        clearInterval(iv);
         fire(found);
-        setTimeout(function(){
-          if((window.__ltFixDl || 0) >= t0){ errText = ""; done(count); }
-          else fail("нажал «Скачать», но скачивание не началось", count);
-        }, 6000);
+        p.phase = "after"; p.until = now + WAIT_DL_MS;
         return;
       }
-      if(tries >= 12){
-        clearInterval(iv);
-        var nc = newControls(snapshot);
-        fail("после нажатия на " + (lastClicked || "карточку") + " не нашёл кнопку «Скачать»; нового на экране: " + (nc || "ничего"), count);
+      if(now >= p.until){
+        var nc = newControls(p.snapshot);
+        failAttempt("после нажатия на " + (lastClicked || "карточку") + " не нашёл кнопку «Скачать»; нового на экране: " + (nc || "ничего"), p.count);
       }
-    }, 700);
+      return;
+    }
+    if(p.phase === "after" && now >= p.until){
+      failAttempt("нажал «Скачать», но скачивание не началось", p.count);
+    }
   }
 
   // Значок скачивания лежит справа от названия (иногда снаружи найденного блока), а рядом могут быть другие файлы и «Скачать все».
@@ -182,37 +205,58 @@
     return null;
   }
 
-  function start(card, count, list){
-    busy = true;
+  function start(card, count){
+    busy = true; busySince = Date.now(); attempt++; retryAt = 0;
     try{ sessionStorage.removeItem(SAVE_KEY); }catch(e){} // нажатие началось — повторно после перезагрузки не нажимаем
     var t0 = Date.now();
     window.__ltFixExpect = t0; // приложению: ближайшее скачивание zip — это ожидаемый fix.zip, даже если имя файла не передалось
-    var snapshot = Array.prototype.slice.call(allControls());
+    // «Что было на экране до первого нажатия» — одно на все попытки: просмотр, оставшийся открытым с прошлой попытки, виден как новый.
+    if(!firstSnapshot) firstSnapshot = Array.prototype.slice.call(allControls());
+    var snapshot = firstSnapshot;
+    // 0) повтор: просмотр уже открыт, кнопка «Скачать» на экране — нажимаем её, карточку не трогаем (повторное нажатие могло бы закрыть просмотр)
+    if(attempt > 1){
+      var open = newDownloadControl(snapshot);
+      if(open){
+        lastClicked = describe(open);
+        fire(open);
+        pend = { phase: "after", t0: t0, until: t0 + WAIT_DL_MS, count: count, snapshot: snapshot };
+        return;
+      }
+    }
     // 1) значок/кнопка скачивания на карточке или рядом с ней
     var ctrl = findCtrl(card);
     if(ctrl){
       lastClicked = describe(ctrl);
       fire(ctrl);
-      setTimeout(function(){
-        if((window.__ltFixDl || 0) >= t0){ errText = ""; done(count); }
-        else waitDownload(t0, count, snapshot);   // нажатие открыло просмотр — ищем кнопку «Скачать» в нём
-      }, 3000);
+      pend = { phase: "click", t0: t0, until: t0 + WAIT_CLICK_MS, count: count, snapshot: snapshot };
       return;
     }
     // 2) нажать на саму карточку и подождать, что появится
     lastClicked = "карточку (" + card.tagName.toLowerCase() + ", значка рядом нет)";
     fire(clickable(card));
-    waitDownload(t0, count, snapshot);
+    pend = { phase: "button", t0: t0, until: t0 + WAIT_BTN_MS, count: count, snapshot: snapshot };
   }
 
   var lastTickAt = 0;
   function tick(){
     lastTickAt = Date.now();
     try{
-      if(!enabled()){ baseline = -1; return; }
-      if(busy) return;
-      if(location.pathname !== lastPath){ lastPath = location.pathname; baseline = -1; sawGen = false; stable = 0; save(); }
+      if(!enabled()){ baseline = -1; resetRetry(); busy = false; return; }
+      if(busy){
+        if(pend){ advance(); if(busy && Date.now() - busySince <= BUSY_MAX_MS) return; }
+        if(busy && Date.now() - busySince > BUSY_MAX_MS){ errText = "автоскачивание fix.zip: ожидание зависло, начинаю заново"; seq++; busy = false; pend = null; }
+        else if(busy) return;
+      }
+      if(location.pathname !== lastPath){ lastPath = location.pathname; baseline = -1; sawGen = false; stable = 0; resetRetry(); save(); }
       var list = cards(), n = list.length;
+      // повтор после неудачной попытки: карточка всё ещё «новая» (baseline не менялся)
+      if(retryAt){
+        if(Date.now() < retryAt) return;
+        retryAt = 0;
+        if(n > baseline && baseline >= 0) start(list[n - 1], n);
+        else resetRetry();
+        return;
+      }
       if(baseline < 0){
         var sv = loadSaved();
         if(sv && n >= sv.baseline){ baseline = sv.baseline; sawGen = true; stable = 0; return; } // страницу перезагрузили посреди ответа
@@ -220,20 +264,22 @@
       }
       if(generating()){ if(!sawGen){ sawGen = true; save(); } stable = 0; return; }
       if(n < baseline){ baseline = n; if(sawGen) save(); return; }
+      // агент ждёт fix.zip (шаг 2), а карточек стало больше: «идёт ответ» мы могли не застать (замедленная страница) — это новая карточка, не история
+      if(!sawGen && n > baseline && waitingHint()){ sawGen = true; save(); }
       if(!sawGen){ if(n > baseline) baseline = n; return; } // карточки подгрузились сами (история), а не появились в ответе
       stable++;
       if(n > baseline){
-        if(stable >= 2) start(list[n - 1], n, list);   // новая карточка в законченном ответе
+        if(stable >= 2) start(list[n - 1], n);   // новая карточка в законченном ответе
       } else if(stable >= 4){
         sawGen = false; stable = 0; save();       // ответ закончился без файла
       }
-    }catch(e){ errText = "автоскачивание fix.zip: " + (e && e.message ? e.message : "ошибка"); seq++; busy = false; }
+    }catch(e){ errText = "автоскачивание fix.zip: " + (e && e.message ? e.message : "ошибка"); seq++; busy = false; pend = null; }
   }
 
   window.__ltFix = {
     // Зовёт оболочка при свёрнутом приложении (таймеры скрытой страницы замедлены): тик, если свой запоздал.
     kick: function(){ if(Date.now() - lastTickAt > POLL_MS * 1.5) tick(); },
-    status: function(){ return { seq: seq, error: errText, on: enabled() }; }
+    status: function(){ return { seq: seq, error: errText, on: enabled(), attempt: attempt, retry: !!retryAt, lastFail: lastFail }; }
   };
   setInterval(tick, POLL_MS);
 })();

@@ -1,4 +1,5 @@
 package com.app.lifetracker
+// Версия: 1.8 (01.12) — тест awaitingFix: подсказка странице «агент ждёт fix.zip» только на шаге «Claude думает» и не для «Обычной задачи». Откат: AgentRunsTest.kt 1.7.
 // Версия: 1.7 (29.11) — тесты «Claude задал вопрос» (ST_ASK): запуск встаёт на вопрос, держит агента и очередь, ответ человека и fix.zip возвращают его в работу, токены важнее вопроса, «Обычная задача» с вопросом не получает галочку. Откат: AgentRunsTest.kt 1.6.
 // Версия: 1.6 (29.11)
 // Версия: 1.5 (28.11) — тесты автопродления: время и дата снятия лимита, перезагрузка и «Дальше» в назначенное время, выключенное автопродление, «токены» важнее «Далее». Откат: AgentRunsTest.kt 1.4.
@@ -541,5 +542,17 @@ class AgentRunsTest {
         AgentRuns.taskResult("q10", true, "", 1L)
         AgentRuns.pageState("main", "ask", false, 100L)
         assertFalse(AgentRuns.keepState(200L).alive) // ждём человека, не процессор
+    }
+
+    @Test fun awaitingFixOnlyWhileThinking() {
+        assertFalse(AgentRuns.awaitingFix("main"))
+        val r = AgentRuns.start("main", "w1", 0L)
+        assertFalse(AgentRuns.awaitingFix("main")) // шаг 1: репозиторий ещё качается
+        AgentRuns.taskResult("w1", true, "", 10L)
+        assertTrue(AgentRuns.awaitingFix("main"))
+        assertFalse(AgentRuns.awaitingFix("other"))
+        AgentRuns.beginFix("main", 20L)
+        assertFalse(AgentRuns.awaitingFix("main")) // fix.zip уже пришёл
+        assertEquals(AgentRuns.STEP_DOWNLOAD, r.step)
     }
 }
