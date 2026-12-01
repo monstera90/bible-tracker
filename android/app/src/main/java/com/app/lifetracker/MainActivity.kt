@@ -1,4 +1,5 @@
 package com.app.lifetracker
+// Версия: 20.0 (01.12) — `dispatchTouchEvent`: касание по плашке острова, дошедшее до окна приложения (а не до окна острова), забирает сам остров (`InAppIsland.onActivityTouch`) — остров нажимается и листается при открытом приложении, даже когда его окно «поверх всех» перестало получать касания. Откат: MainActivity.kt 19.3.
 // Версия: 19.3 (01.12) — onStop / onStart: `claudeTab.onAppHidden()` / `onAppVisible()` — в свёрнутом приложении страницы агентов Claude, у которых есть работа, переезжают в крошечное окно поверх приложений и продолжают получать кадры (ClaudeTab 3.9: без кадров панель просмотра fix.zip не достраивалась, автоскачивание не находило «Скачать»). Откат: MainActivity.kt 19.2.
 // Версия: 19.2 (30.11) — onResume: `FloatingClock.sync` — плавающие часы поднимаются при входе в приложение (в том числе сразу после выдачи «Поверх других приложений»). Откат: MainActivity.kt 19.1.
 // Версия: 19.1 (30.11) — `openLink`: ссылка на видео сначала уходит в приложение, которое пользователь выбрал для таких ссылок (`VideoLinks.open`); выбора нет — всё как раньше. Откат: MainActivity.kt 19.0.
@@ -45,6 +46,7 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
@@ -690,6 +692,19 @@ class MainActivity : ComponentActivity() {
         // ключ проверен (только буквы, цифры и «_»): в строку скрипта попадать нечему; допустимость вкладки решает страница
         if (!TAB_KEY_RE.matches(key)) return
         if (pageTrusted) webView.evaluateJavascript("window.__ltOpenTab && window.__ltOpenTab('$key')", null)
+    }
+
+    /**
+     * Остров при открытом приложении: если его окно «поверх всех» не получило касание (система отдала его окну приложения),
+     * а палец лёг на плашку, касание забирает остров ([InAppIsland.onActivityTouch]). Касания, что дошли до окна острова, сюда не приходят.
+     */
+    override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
+        try {
+            if (::inAppIsland.isInitialized && inAppIsland.onActivityTouch(ev)) return true
+        } catch (e: Exception) {
+            // остров — украшение: касание идёт странице как обычно
+        }
+        return super.dispatchTouchEvent(ev)
     }
 
     override fun onPause() {

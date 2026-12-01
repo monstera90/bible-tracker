@@ -1,4 +1,5 @@
 package com.app.lifetracker
+// Версия: 27.0 (01.12) — остров не нажимался при открытом приложении, хотя рисовался и обновлялся: его окно «поверх всех» переставало получать касания, и они доставались окну приложения под ним (свёрнутое приложение — работало, окна под островом нет). Логика острова (`trackTap`, `healCollapsed`) тут ни при чём, поэтому прежние правки не помогали. Теперь: (1) `onActivityTouch` — касание по плашке, дошедшее до окна приложения, обрабатывает сам остров (то же нажатие и смахивание, что в `trackTap`); (2) после него окно острова пересоздаётся (`recreateWindow`) и встаёт выше остальных; (3) окно острова принимает разделённые касания (FLAG_SPLIT_TOUCH): второй палец не глушит остров; (4) в журнал «bg» — строка «касание дошло до окна приложения». Откат: InAppIsland.kt 26.6.
 // Версия: 26.6 (01.12) — остров не нажимался после запуска нового агента, пока приложение не свернёшь и не развернёшь: (1) при появлении нового агента окно острова поднимается выше всех окон «поверх всех» (`raiseSoon`, отложенно — не внутри собственного тапа, чтобы не рвать жест); (2) самолечение свёрнутой плашки (`healCollapsed`): не раскрыта и не движется, а прогресс/карточка/прозрачность плашки/размер окна не в исходном состоянии — приводятся в исходное, как при сворачивании приложения; (3) журнал нажатий: в строке DOWN причина (`why=`), состояние карточки и прозрачность плашки. Откат: InAppIsland.kt 26.5.
 // Версия: 26.5 (01.12) — агент Claude ждёт человека (задал вопрос / кончились токены — крестик / остановился на «Далее» / ошибка): остров занимает капсулу первым, при появлении такого занятия поднимается выше окна видео (`raiseToTop`) и остаётся на экране, даже когда играет полноэкранное видео сайта или экран повёрнут в альбомный (вместо «прятаться» — капсула по центру сверху, размер как в портрете). Откат: InAppIsland.kt 26.4.
 // Версия: 26.4 (30.11) — разрешение «Поверх других приложений»: вместо окна с кнопками («Открыть настройки», «Общий экран», «Позже») приложение само открывает страницу разрешений именно этого приложения; повтор — по-прежнему не чаще раза в 12 часов и сразу после обновления APK; параметр `standard` у `openOverlaySettings` убран. Откат: InAppIsland.kt 26.3.
@@ -543,7 +544,7 @@ class InAppIsland private constructor(private val appCtx: Context) {
                 // не более 80 % непрозрачным (полупрозрачная плашка). Поэтому оно принимает нажатия, а размер подгоняется под
                 // плашку/карточку (см. setWindowBig), чтобы не перекрывать строку состояния и страницу вокруг.
                 val flags = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
-                    WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH or
+                    WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH or WindowManager.LayoutParams.FLAG_SPLIT_TOUCH or
                     WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS
                 val big = expanded || animating
                 val wl = WindowManager.LayoutParams(max(if (big) winW else pillW, 1), max(if (big) winH else pillH, 1), windowType(), flags, PixelFormat.TRANSLUCENT)
@@ -1085,6 +1086,59 @@ class InAppIsland private constructor(private val appCtx: Context) {
                 handler.removeCallbacks(longStopTask)
                 tapArmed = false
             }
+        }
+    }
+
+    private var fbActive = false // касание, начатое на плашке, но пришедшее в окно приложения: ведёт остров сам до UP/CANCEL
+    private var lastRecreateAt = 0L
+
+    /**
+     * Из MainActivity.dispatchTouchEvent (главный поток). Касание, что дошло до окна приложения, а не до окна острова, но легло на видимую
+     * свёрнутую плашку, — признак, что окно острова перестало получать касания. Остров забирает такое касание сам (нажатие, смахивание,
+     * долгое нажатие — всё как в [trackTap]) и после него пересоздаёт своё окно. true — касание забрано, странице его не отдавать.
+     */
+    fun onActivityTouch(ev: MotionEvent): Boolean {
+        if (activity == null || mode != 2 || !attached) return false
+        val act = ev.actionMasked
+        if (act == MotionEvent.ACTION_DOWN) {
+            fbActive = false
+            if (layer.visibility != View.VISIBLE || expanded || (animating && animTo != 0f) || pill.visibility != View.VISIBLE || curItems.isEmpty()) return false
+            val loc = IntArray(2)
+            layer.getLocationOnScreen(loc)
+            if (!inPill(ev.rawX - loc[0], ev.rawY - loc[1])) return false
+            fbActive = true
+            dlog("касание дошло до окна приложения, не до окна острова: берём сами xy=${ev.rawX.toInt()},${ev.rawY.toInt()} win=${winLp?.width}x${winLp?.height}@${winLp?.x},${winLp?.y}")
+        }
+        if (!fbActive) return false
+        val loc = IntArray(2)
+        layer.getLocationOnScreen(loc)
+        val e = MotionEvent.obtain(ev)
+        try {
+            e.setLocation(ev.rawX - loc[0], ev.rawY - loc[1])
+            trackTap(e)
+        } catch (x: Exception) {
+            // распознавание — украшение
+        } finally {
+            e.recycle()
+        }
+        if (act == MotionEvent.ACTION_UP || act == MotionEvent.ACTION_CANCEL) {
+            fbActive = false
+            handler.post { recreateWindow() }
+        }
+        return true
+    }
+
+    /** Окно острова снимается и ставится заново (оно оказывается выше остальных окон «поверх всех» и получает новый канал касаний); не чаще раза в 2 с и не посреди раскрытия. */
+    private fun recreateWindow() {
+        val now = SystemClock.uptimeMillis()
+        if (now - lastRecreateAt < 2000L || expanded || animating || mode != 2 || !attached) return
+        lastRecreateAt = now
+        dlog("окно острова пересоздаётся")
+        try {
+            detach()
+            refresh()
+        } catch (e: Exception) {
+            // следующий тик поставит окно заново
         }
     }
 
