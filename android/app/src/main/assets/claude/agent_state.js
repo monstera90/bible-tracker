@@ -1,4 +1,5 @@
 /* agent_state.js
+   Версия: 1.5 (01.12) — баг: токены кончились, а приложение считало, что кончились инструменты, и без конца нажимало «Далее». Причина: лимит токенов искался только при закрытом поле ввода (канал `!canType()`), а при открытом поле (плашка лимита + «Продолжить» / кнопка в чате) чат сходил за «tools»; к тому же TOOLS_RE ловил «reached … length» из сообщения о длине диалога. Теперь плашка лимита токенов ищется всегда и раньше «tools» (строки про инструменты / приостановленный ответ в «токены» не берутся). Откат: agent_state.js 1.4.
    Версия: 1.4 (29.11) — status() отдаёт stall: сколько мс ответ идёт («Стоп» на экране), а текст последнего ответа не меняется. Оболочка (ClaudeTab) по нему видит зависший поток (пропала сеть, страница скрыта) и перезагружает чат. Откат: agent_state.js 1.3.
    Версия: 1.3 (29.11) — kind "ask": Claude закончил ответ вопросом (последняя строка последнего ответа кончается на «?») или показал карточку с вариантами ответа (две и больше кнопок с короткими подписями в последнем ответе, в тексте есть «?»). status() отдаёт ask — начало строки вопроса (для проверки). Откат: agent_state.js 1.2.
    Версия: 1.2 (29.11) — kick(): оболочка (ClaudeTab) сама просит тик, когда приложение свёрнуто и таймеры скрытой страницы замедлены. Откат: agent_state.js 1.1.
@@ -28,6 +29,8 @@
     "tool[- ]use (limit|maximum)|(limit|maximum|max)[^.\\n]{0,30}tool[- ]use|reached[^.\\n]{0,40}(tool|length)|" +
     "max(imum)? length for a message|paused (its|the) response|" +
     "(лимит|предел)[^.\\n]{0,40}инструмент|инструмент[^.\\n]{0,40}(лимит|исчерп|законч)|приостанов[^.\\n]{0,30}ответ", "i");
+  // строка про инструменты / приостановленный ответ — это не «токены», даже если в ней есть слово «limit»
+  var TOOLS_LINE_RE = /tool|инструмент|paused|приостанов/i;
   var CONT_RE = /^(continue|продолжить|далее|дальше)$/i;
   // кнопки ответа Claude, которые не являются вариантами ответа на вопрос
   var NOT_OPTION_RE = /^(copy|copied|retry|regenerate|share|edit|download|save|publish|open|view|show more|скопировать|копировать|скопировано|повторить|поделиться|изменить|редактировать|скачать|сохранить|опубликовать|открыть|показать ещё)$/i;
@@ -60,13 +63,13 @@
     return !!c && c.getAttribute("contenteditable") !== "false";
   }
   // последние короткие строки страницы: плашки claude.ai («лимит достигнут», «ответ приостановлен») — отдельные короткие строки внизу чата
-  function noticeLine(re){
+  function noticeLine(re, skip){
     var t = "";
     try{ t = String(document.body.innerText || ""); }catch(e){}
     var lines = t.slice(-2500).split(/\n+/);
     for(var i = lines.length - 1, n = 0; i >= 0 && n < 14; i--, n++){
       var l = lines[i];
-      if(l.length <= MAX_LINE && re.test(l)) return l;
+      if(l.length <= MAX_LINE && re.test(l) && !(skip && skip.test(l))) return l;
     }
     return "";
   }
@@ -153,9 +156,10 @@
     if(!inChat() || generating()) return "";
     var fl = noticeLine(FREE_RE); // раньше всего: поле ввода при этом доступно, и без этой проверки чат сошёл бы за «ждёт Далее»
     if(fl){ lastLine = fl; return "tokens"; }
+    // лимит токенов — раньше «tools» и независимо от поля ввода: при лимите поле часто остаётся доступным, а рядом может быть кнопка «Продолжить»
+    var tl = noticeLine(TOKENS_RE, TOOLS_LINE_RE);
+    if(tl){ lastLine = tl; return "tokens"; }
     if(!canType()){
-      var tl = noticeLine(TOKENS_RE);
-      if(tl){ lastLine = tl; return "tokens"; }
       return readAsk() ? "ask" : ""; // карточка с вариантами может закрывать поле ввода
     }
     if(continueBtn() || noticeLine(TOOLS_RE)) return "tools";

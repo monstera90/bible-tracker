@@ -1,4 +1,5 @@
 package com.app.lifetracker
+// Версия: 1.9 (01.12) — тесты пустого «Далее» (fruitless): если после «Далее» ответ не пошёл, а страница снова просит «Далее», само больше не нажимаем; если ответ шёл — снова можно. Откат: AgentRunsTest.kt 1.8.
 // Версия: 1.8 (01.12) — тест awaitingFix: подсказка странице «агент ждёт fix.zip» только на шаге «Claude думает» и не для «Обычной задачи». Откат: AgentRunsTest.kt 1.7.
 // Версия: 1.7 (29.11) — тесты «Claude задал вопрос» (ST_ASK): запуск встаёт на вопрос, держит агента и очередь, ответ человека и fix.zip возвращают его в работу, токены важнее вопроса, «Обычная задача» с вопросом не получает галочку. Откат: AgentRunsTest.kt 1.6.
 // Версия: 1.6 (29.11)
@@ -292,6 +293,31 @@ class AgentRunsTest {
         assertTrue(AgentRuns.autoNextDue("main", 100L + AgentRuns.AUTO_NEXT_DELAY_MS))
         assertFalse(AgentRuns.autoNextDue("main", 100L + AgentRuns.AUTO_NEXT_DELAY_MS + 1)) // попытка уже была
         assertTrue(AgentRuns.autoNextDue("main", 100L + AgentRuns.AUTO_NEXT_DELAY_MS + AgentRuns.AUTO_NEXT_RETRY_MS)) // не вышло — повтор
+    }
+
+    @Test fun autoNextStopsAfterEmptyNext() {
+        val r = AgentRuns.start("main", "e1", 0L)
+        AgentRuns.taskResult("e1", true, "", 1L)
+        AgentRuns.pageState("main", "tools", false, 100L)
+        assertTrue(AgentRuns.autoNextDue("main", 100L + AgentRuns.AUTO_NEXT_DELAY_MS))
+        AgentRuns.resumeTab("main", 30_000L) // «Далее» нажато
+        val later = 30_000L + AgentRuns.RESUME_GRACE_MS + 1
+        AgentRuns.pageState("main", "tools", false, later) // ответ не пошёл, страница опять просит «Далее»
+        assertEquals(AgentRuns.ST_NEXT, r.state)
+        assertTrue(r.fruitless)
+        assertFalse(AgentRuns.autoNextDue("main", later + AgentRuns.AUTO_NEXT_DELAY_MS * 10))
+    }
+
+    @Test fun autoNextAllowedAgainAfterRealAnswer() {
+        val r = AgentRuns.start("main", "e2", 0L)
+        AgentRuns.taskResult("e2", true, "", 1L)
+        AgentRuns.pageState("main", "tools", false, 100L)
+        AgentRuns.resumeTab("main", 30_000L)
+        AgentRuns.pageState("main", "", true, 31_000L) // Claude пишет ответ
+        val later = 31_000L + AgentRuns.RESUME_GRACE_MS + 1
+        AgentRuns.pageState("main", "tools", false, later)
+        assertFalse(r.fruitless)
+        assertTrue(AgentRuns.autoNextDue("main", later + AgentRuns.AUTO_NEXT_DELAY_MS))
     }
 
     @Test fun autoNextNotAfterFixDelivered() {

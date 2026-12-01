@@ -2,6 +2,7 @@ package com.app.lifetracker
 // Версия: 3.3 (01.12) — [awaitingFix]: подсказка странице автоскачивания (auto_fix.js 1.7), что агент вкладки ждёт fix.zip на шаге «Claude думает». Откат: AgentRuns.kt 3.2.
 // Версия: 3.3 (01.12) — «Привет» по расписанию ([AgentHelloSchedule]): [keepState] учитывает расписание — пока в нём есть время, служба переднего плана держит процесс (будильник за [AgentHelloSchedule.HOT_LEAD_MS] до срабатывания, процессор — с этого момента и первые минуты запуска); [Keep] получил поля `helloAt` (ближайшее срабатывание) и `helloRun` (запуск «Привета» идёт). Откат: AgentRuns.kt 3.2.
 // Версия: 3.2 (30.11) — график «Агенты не должны работать» ([AgentSchedule]): [keepState] учитывает ждущие в очереди fix.zip — пока идёт перерыв, служба переднего плана держит процесс (будильник на конец перерыва, процессор — за [KEEP_LEAD_MS] до него), а после конца ещё [QUEUE_HOT_AFTER_REST_MS], чтобы очередь успела отправить задачу при погашенном экране. Откат: AgentRuns.kt 3.1.
+// Версия: 3.2 (01.12) — защита от пустого «Далее»: если после нажатия «Далее» Claude не начал писать ответ, а страница снова показывает «инструменты кончились» ([Run.fruitless]), приложение больше само не нажимает (скорее всего это токены или иная остановка, которую страница не распознала) — дальше только руками (круг в острове). Откат: AgentRuns.kt 3.1.
 // Версия: 3.1 (30.11) — [tokensOutUntil]: токены кончились у АГЕНТА (вкладки) по странице чата — независимо от запусков и задач; до времени снятия лимита (со страницы, иначе окно «Привета», иначе 5 ч 1 мин) агенту нельзя отправить задачу ([ClaudeTabs.helloState] → поле `tok`, страница claudetab.js 2.12). Снимается, когда Claude снова пишет ответ или показано «Далее» / вопрос. Откат: AgentRuns.kt 3.0.
 // Версия: 3.0 (29.11) — токены кончились, а время снятия лимита со страницы не прочитано: если у агента идёт окно токенов от «Привета» ([AgentHello.windowEnd]), ждём его конца (5 ч 1 мин от «Привета»), а не от остановки запуска. Прочитанное со страницы время по-прежнему важнее. Откат: AgentRuns.kt 2.9.
 // Версия: 2.9 (29.11) — «Claude задал вопрос»: состояние [ST_ASK] (кружок с «?» справа от камеры; нажатие открывает вкладку агента, где ждёт вопрос). Запуск, на котором Claude остановился с вопросом (страница сообщила kind "ask"), ждёт человека: держит агента и очередь, как «Далее»; ответ человека (Claude снова пишет) или пришедший fix.zip возвращают его в работу. Откат: AgentRuns.kt 2.8.
@@ -162,6 +163,8 @@ object AgentRuns {
         @Volatile var sawGen = false // обычная задача: после отправки видели, как Claude пишет ответ
         @Volatile var idleSince = 0L // обычная задача: с какого момента ответ не идёт (0 — идёт или не начинался)
         @Volatile var autoNexts = 0 // сколько раз приложение само пыталось нажать «Далее» в этом запуске
+        @Volatile var genSinceResume = true // после последнего возобновления видели, как Claude пишет ответ
+        @Volatile var fruitless = false // «Далее» нажали, а ответ не пошёл и страница опять просит «Далее»: само больше не нажимаем
         @Volatile var autoNextAt = 0L // когда была последняя такая попытка
         @Volatile var autoRenew = true // автопродление (кнопка-петля на карточке): по умолчанию включено у любого невыполненного запуска
         @Volatile var resumeAt = 0L // токены кончились: когда можно запускать снова (мс, с датой); 0 — не ждём
@@ -236,6 +239,7 @@ object AgentRuns {
         trackTokens(tabId, kind, gen, now, resetAt)
         if (gen) {
             list.firstOrNull { it.tabId == tabId && (it.state == ST_NO_TOKENS || it.state == ST_NEXT || it.state == ST_ASK) }?.let { resume(it, now) }
+            for (r in list) if (r.tabId == tabId) { r.genSinceResume = true; r.fruitless = false }
             // обычная задача: Claude пишет ответ — запоминаем это, «простой» сбрасывается
             for (r in list) if (r.plain && r.tabId == tabId && r.state == ST_RUN && r.sent) {
                 r.sawGen = true
@@ -258,6 +262,7 @@ object AgentRuns {
         // «токены» важнее «Далее» и вопроса: запуск, который встал на «Далее» (или «вопрос»), а страница показывает лимит, переходит на «не выполнена»
         val r = list.firstOrNull { it.tabId == tabId && ((it.state == ST_RUN && it.step == STEP_THINK) || (kind == "tokens" && (it.state == ST_NEXT || it.state == ST_ASK))) } ?: return
         if (r.state == ST_RUN && r.resumedAt != 0L && now - r.resumedAt < RESUME_GRACE_MS) return
+        if (kind != "tokens" && r.resumedAt != 0L && !r.genSinceResume) r.fruitless = true // «Далее» не дало ответа
         r.state = if (kind == "tokens") ST_NO_TOKENS else ST_NEXT
         r.resumeAt = if (kind == "tokens") resumeTime(tabId, resetAt, now) else 0L
         r.renewTries = 0
@@ -375,7 +380,7 @@ object AgentRuns {
     fun autoNextDue(tabId: String, now: Long = System.currentTimeMillis()): Boolean {
         val r = list.firstOrNull { it.tabId == tabId && it.state == ST_NEXT && !it.plain && it.autoRenew } ?: return false
         if (now - r.finishedAt < AUTO_NEXT_DELAY_MS) return false
-        if (r.autoNexts >= AUTO_NEXT_MAX) return false
+        if (r.autoNexts >= AUTO_NEXT_MAX || r.fruitless) return false
         if (r.autoNextAt != 0L && now - r.autoNextAt < AUTO_NEXT_RETRY_MS) return false
         r.autoNexts++
         r.autoNextAt = now
@@ -388,6 +393,7 @@ object AgentRuns {
         r.step = STEP_THINK
         r.frac = -1f
         r.finishedAt = 0L
+        r.genSinceResume = false
         r.resumedAt = now
         r.changedAt = now
         r.resumeAt = 0L
@@ -569,7 +575,7 @@ object AgentRuns {
                     alive = true
                     hot = true
                 }
-                ST_NEXT -> if (!r.plain && r.autoRenew && r.autoNexts < AUTO_NEXT_MAX && now - r.finishedAt < STOP_HOLD_MS) {
+                ST_NEXT -> if (!r.plain && r.autoRenew && r.autoNexts < AUTO_NEXT_MAX && !r.fruitless && now - r.finishedAt < STOP_HOLD_MS) {
                     alive = true
                     hot = true
                 }
