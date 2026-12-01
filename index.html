@@ -1,6 +1,7 @@
 <!DOCTYPE html>
 <html lang="ru">
 <!-- index.html
+   Версия: 43.3 (01.12) — структурная правка: подключён `magicbutton.js` (невидимая magic-button в правом нижнем углу: пока палец удержан в углу, над язычками нижнего ряда показываются их названия). Откат: index.html 43.2.
    Версия: 43.2 (01.12) — структурная правка: кнопка вкладки «Редактор фото» `settingsTabSet2Btn18` (set2s_18, ряд «Инструменты», под «Изменением размера изображения») и подключён `photoedit.js`. Откат: index.html 43.1.
    Версия: 43.1 (30.11) — мерцание при запуске и возврате в приложение: (1) тема оформления ставится ДО первой отрисовки из крошечного ключа `ltBootTheme_v1` (его пишет `applyThemeToPage` в my.js) — раньше до конца my.js страница красилась в тему по умолчанию, а потом перекрашивалась; (2) пока страница скрыта (`app-loading`), фон `<html>` — цвет окна настроек (`--theme-color`/`--wood`), а не градиент темы по умолчанию; (3) страница открывается не сразу по DOMContentLoaded, а через два кадра: отложенная раскладка окна (`layoutSettingsModal` в rAF) успевает встать на место до первого показа. Откат: index.html 43.0.
    Версия: 43.0 (29.11) — структурная правка: кнопка вкладки «Ссылки» `settingsTabLinkBtn` (ряд «Интернет», сразу над «Claude»; ключ `utab_links`, логика — usertabs.js 5.6): сюда открываются все внешние ссылки приложения. Откат: index.html 42.1.
@@ -1062,6 +1063,7 @@ window.addEventListener("error", function(e){
 <script src="tabreorder.js"></script>
 <script src="tabscroll.js"></script>
 <script src="hotkeys.js"></script>
+<script src="magicbutton.js"></script>
 <script src="system.js"></script>
 <script src="downloadfolders.js"></script>
 <script src="music.js"></script>

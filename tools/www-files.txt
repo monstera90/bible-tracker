@@ -57,6 +57,7 @@ usertabs.js
 tabreorder.js
 tabscroll.js
 hotkeys.js
+magicbutton.js
 system.js
 downloadfolders.js
 music.js
