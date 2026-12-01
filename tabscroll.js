@@ -1,0 +1,444 @@
+/* ===========================================================================
+   tabscroll.js
+   Версия: 1.0 (30.11) — листание боковых вкладок: если вкладок ряда больше, чем помещается между низом окна и закруглением его верхнего угла, ряд листается
+   пальцем (мышью, колесом). Сейчас включено для ряда «Интернет»; другие ряды подключаются строкой в `row()` (my.js, `TabScroll.init`).
+
+   КАК ЭТО РАБОТАЕТ.
+   Место. Вкладки стоят в #settingsTabs снизу вверх (flex-direction:column-reverse, прибит к низу окна). Нижняя вкладка — от самого низа окна, как и раньше; верхняя
+   не должна заходить на закругление правого верхнего угла окна (его радиус читается из стилей окна: 14px на телефоне, 10px на большом экране). Отсюда
+   ёмкость ряда: cap = floor((высота от низа окна до закругления + зазор) / (длина вкладки + зазор)); длина вкладки зависит от настройки «Размер язычков»
+   (--tab-len), поэтому ёмкость считается заново при каждом пересчёте геометрии окна. Пустые места (`.settings-tab-spacer`, `.settings-tab-gap`) тоже занимают
+   место и листаются как обычные вкладки. Помещаются все (мест ≤ cap) — прокрутки нет, ряд выглядит как раньше.
+   Прокрутка. Положение `s` — в местах (дробное во время жеста): 0 — первая вкладка внизу, s = мест − cap — последняя вкладка на самом верху. Весь ряд едет
+   целиком (transform самого #settingsTabs), поэтому код перестановки (tabreorder.js) продолжает считать в координатах контейнера. Вкладки за пределами окна
+   скрыты (класс `lt-ts-off`: visibility:hidden). Края — «вдаль»: вкладка, уходящая вниз, сжимается к нижней кромке, а входящая сверху растёт от верхней кромки
+   (ни одна из них не заходит ни на закругление, ни ниже окна); у обеих по ходу движения пропадает/появляется заливка и тень вкладки, а вокруг значка, пока
+   вкладки нет, виден ореол цвета её фона (радиальная заливка на самой кнопке).
+   Остановка. Отпустили палец — прокрутка сама докручивается до ближайшего целого места (200 мс); промежуточное положение на экране не остаётся.
+   Жесты: палец (touch) и мышь — перетаскивание по колонке вкладок, в том числе от пустого места; колесо мыши. Сдвиг до 8px — это ещё нажатие (вкладка
+   открывается); после прокрутки нажатие, которым закончился жест, гасится. Долгое нажатие/перетаскивание вкладки (перестановка, tabreorder.js) не мешает: если
+   язычок «поднят», прокрутка не начинается. Вибрации нет.
+   Публично: window.TabScroll.{init, update, reveal, viewTop, capacity, bounds, isOn}.
+     update() — пересчитать (my.js зовёт из updateSettingsCornerPatchHeight, то есть при любом изменении числа вкладок/размеров окна);
+     reveal() — если активная вкладка сменилась и не видна, докрутить до неё (my.js зовёт из applySideActive);
+     viewTop() — y верхней кромки самой верхней полной вкладки (для заплатки угла), null — прокрутка выключена;
+     capacity() — сколько мест помещается в ряд (tabreorder.js не создаёт пустое место-подсказку сверх этого числа), null — ряд не подключён;
+     bounds() — границы видимой части в координатах контейнера {lo, hi} (tabreorder.js не даёт утащить вкладку за них), null — прокрутка выключена.
+   Жесты — touch + мышь + колесо, без pointer events и без options-объекта в addEventListener (старый WebView, Android 5.0).
+   Откат: убрать tabscroll.js из index.html/sw.js/tools/www-files.txt и вызовы TabScroll в my.js/tabreorder.js.
+   =========================================================================== */
+(function(){
+  "use strict";
+
+  var HOST_ID = "settingsTabs";
+  var BOX_ID = "settingsModalBox";
+  var SLOP = 8;             // сдвиг пальца, с которого жест считается прокруткой
+  var SNAP_MS = 200;        // докрутка до ближайшего места
+  var CLICK_GUARD_MS = 300; // сколько после прокрутки гасим click
+  var BODY_FROM = 0.35;     // масштаб, при котором у вкладки уже нет заливки (и выше которого она проявляется)
+  var HALO_SOLID = 0.62;    // доля радиуса ореола, залитая сплошным цветом
+
+  var deps = null;
+  var host = null;
+  var box = null;
+  var on = false;           // прокрутка сейчас включена (мест больше, чем помещается)
+  var rowName = null;       // имя текущего ряда (deps.row()) или null
+  var pos = {};             // ряд -> положение прокрутки (в местах), переживает смену ряда
+  var s = 0;                // положение сейчас
+  var smax = 0;
+  var cap = 0;              // ёмкость ряда (0 — не измерена)
+  var pitch = 0;            // длина вкладки + зазор
+  var viewTopY = null;
+  var lastActive = null;    // id активной вкладки, до которой уже докручивали
+  var anim = null;
+  var gesture = null;
+  var guardUntil = 0;
+  var lastTouchAt = 0;
+  var wheelTimer = null;
+  var dirty = [];           // вкладки, на которых стоят собственные стили краёв
+
+  // ---- поддержка passive-опции (в старых WebView третий аргумент-объект читается как capture=true) ----
+  var passiveOk = false;
+  try{
+    var o = Object.defineProperty({}, "passive", { get: function(){ passiveOk = true; return false; } });
+    window.addEventListener("ts-test", null, o);
+    window.removeEventListener("ts-test", null, o);
+  }catch(e){}
+  function noPassive(){ return passiveOk ? { passive: false } : false; }
+
+  function byId(id){ return document.getElementById(id); }
+  function clamp(v, a, b){ return v < a ? a : (v > b ? b : v); }
+  function now(){ return (window.performance && performance.now) ? performance.now() : Date.now(); }
+  function raf(fn){ return (window.requestAnimationFrame || function(f){ return setTimeout(function(){ f(now()); }, 16); })(fn); }
+  function caf(id){ if(window.cancelAnimationFrame) window.cancelAnimationFrame(id); else clearTimeout(id); }
+  function reorderBusy(){
+    try{ return !!(window.TabReorder && window.TabReorder.busy && window.TabReorder.busy()); }catch(e){ return false; }
+  }
+  // язычок «поднят» долгим нажатием или уже тащится — это жест перестановки, не прокрутка
+  function reorderArmed(){
+    try{ return !!(window.TabReorder && window.TabReorder.armed && window.TabReorder.armed()); }catch(e){ return false; }
+  }
+  function shown(el){
+    try{ return window.getComputedStyle(el).display !== "none"; }catch(e){ return el.offsetWidth > 0; }
+  }
+  function slotsOf(){
+    var res = [];
+    if(!host) return res;
+    for(var i = 0; i < host.children.length; i++){
+      var ch = host.children[i];
+      if(ch.classList && ch.classList.contains("settings-tab") && shown(ch)) res.push(ch);
+    }
+    return res;
+  }
+
+  // ---- стиль ----
+  function ensureStyle(){
+    if(byId("tabScrollStyle")) return;
+    var st = document.createElement("style");
+    st.id = "tabScrollStyle";
+    st.textContent =
+      "#settingsTabs.lt-ts-on{touch-action:none;}" +
+      "#settingsTabs.lt-ts-on .settings-tab.lt-ts-off{visibility:hidden !important;pointer-events:none !important;}";
+    document.head.appendChild(st);
+  }
+
+  // ---- геометрия ----
+  // радиус закругления верхнего угла окна со стороны вкладок; пока вкладка вплотную к верху экрана, угол прямой (радиус 0) — берём обычный
+  function cornerRadius(){
+    var fallback = (window.matchMedia && window.matchMedia("(max-width:600px)").matches) ? 14 : 10;
+    var r = 0;
+    try{
+      var cs = window.getComputedStyle(box);
+      var lefty = document.documentElement.classList.contains("lefty");
+      r = parseFloat(lefty ? cs.borderTopLeftRadius : cs.borderTopRightRadius) || 0;
+    }catch(e){}
+    return Math.max(r, fallback);
+  }
+  function measure(list){
+    var frame = host.parentNode;
+    var fr = frame.getBoundingClientRect();
+    var br = box.getBoundingClientRect();
+    var cs = window.getComputedStyle(host);
+    var gap = parseFloat(cs.rowGap) || parseFloat(cs.gap) || 1;
+    var len = list[0].offsetHeight;
+    if(!(len > 0) || !(fr.height > 0)) return false;
+    var areaTop = br.top + cornerRadius();
+    var avail = fr.bottom - areaTop;
+    pitch = len + gap;
+    cap = Math.max(1, Math.floor((avail + gap) / pitch + 1e-6));
+    viewTopY = fr.bottom - (cap * pitch - gap);
+    return true;
+  }
+
+  // ---- цвета ----
+  function parseRgb(c){
+    var m = /^rgba?\(\s*([\d.]+)[,\s]+([\d.]+)[,\s]+([\d.]+)(?:[,\s\/]+([\d.]+%?))?\s*\)$/.exec(String(c || ""));
+    if(!m) return null;
+    var a = 1;
+    if(m[4] != null) a = m[4].slice(-1) === "%" ? parseFloat(m[4]) / 100 : parseFloat(m[4]);
+    return { r: +m[1], g: +m[2], b: +m[3], a: a };
+  }
+  // настоящий цвет заливки вкладки в её состоянии (обычная, выбранная, подсвеченная…): собственные стили краёв на миг снимаем
+  function baseColor(el){
+    var prev = el.style.getPropertyValue("background-color");
+    var prio = el.style.getPropertyPriority("background-color");
+    if(prev) el.style.removeProperty("background-color");
+    var c = parseRgb(window.getComputedStyle(el).backgroundColor);
+    if(prev) el.style.setProperty("background-color", prev, prio);
+    return c;
+  }
+  function rgba(c, a){ return "rgba(" + c.r + "," + c.g + "," + c.b + "," + a + ")"; }
+
+  // ---- собственные стили краёв ----
+  function clearFx(el){
+    if(!el.__tsFx) return;
+    el.__tsFx = false;
+    el.style.removeProperty("transform");
+    el.style.removeProperty("transform-origin");
+    el.style.removeProperty("background-color");
+    el.style.removeProperty("background-image");
+    el.style.removeProperty("box-shadow");
+    el.style.removeProperty("opacity");
+  }
+  // k — масштаб (0…1), ty — смещение, origin — точка, к которой вкладка сжимается
+  function applyFx(el, k, ty, origin){
+    var body = clamp((k - BODY_FROM) / (1 - BODY_FROM), 0, 1);
+    var base = baseColor(el);
+    el.__tsFx = true;
+    el.style.setProperty("transform-origin", origin);
+    el.style.setProperty("transform", "translateY(" + ty + "px) scale(" + k + ")");
+    if(base){
+      el.style.setProperty("background-color", rgba(base, base.a * body), "important");
+      el.style.setProperty("box-shadow", body >= 1 ? "calc(2px * var(--hand-sign, 1)) 2px 5px rgba(0,0,0,.3)" : "calc(2px * var(--hand-sign, 1)) 2px 5px rgba(0,0,0," + (0.3 * body) + ")", "important");
+      var h = 1 - body;       // ореол цвета фона вокруг значка, пока вкладки (заливки) нет
+      var solid = Math.round(HALO_SOLID * 100);
+      el.style.setProperty("background-image",
+        "radial-gradient(circle closest-side at 50% 50%," + rgba(base, h) + " " + solid + "%," + rgba(base, 0) + " 100%)", "important");
+    } else {
+      el.style.setProperty("opacity", String(clamp(k, 0, 1)));
+    }
+  }
+
+  // ---- показ ----
+  function setOff(el, off){
+    var has = el.classList.contains("lt-ts-off");
+    if(off && !has) el.classList.add("lt-ts-off");
+    else if(!off && has) el.classList.remove("lt-ts-off");
+  }
+  function render(list){
+    if(!on || !list) return;
+    var shift = s * pitch;
+    var tr = shift ? "translateY(" + shift + "px)" : "";
+    if(host.style.transform !== tr) host.style.transform = tr;
+    for(var i = 0; i < list.length; i++){
+      var el = list[i];
+      var p = i - s;
+      if(p <= -1 || p >= cap){            // за пределами окна
+        setOff(el, true);
+        clearFx(el);
+      } else if(p < 0){                   // уходит вниз: сжимается к нижней кромке окна
+        var t = -p;
+        setOff(el, false);
+        applyFx(el, 1 - t, p * pitch, "50% 100%");
+      } else if(p > cap - 1){             // входит сверху: растёт от верхней кромки области вкладок
+        var e = cap - p;
+        setOff(el, false);
+        applyFx(el, e, pitch * (1 - e), "50% 0%");
+      } else {
+        setOff(el, false);
+        clearFx(el);
+      }
+    }
+    // собственные изменения не должны считаться «показом/скрытием язычков» наблюдателем tabreorder.js дважды в кадр — он и так сглаживает
+  }
+  function release(){
+    if(host){
+      host.classList.remove("lt-ts-on");
+      if(host.style.transform) host.style.transform = "";
+      for(var i = 0; i < host.children.length; i++){
+        var el = host.children[i];
+        if(el.classList && el.classList.contains("lt-ts-off")) el.classList.remove("lt-ts-off");
+        clearFx(el);
+      }
+    }
+    on = false;
+    smax = 0;
+    s = 0;
+    viewTopY = null;
+  }
+  function turnOff(){
+    stopAnim();
+    gesture = null;
+    if(on || (host && host.classList.contains("lt-ts-on"))) release();
+  }
+
+  function setS(v, list){
+    s = clamp(v, 0, smax);
+    if(rowName) pos[rowName] = s;
+    render(list || slotsOf());
+  }
+  function stopAnim(){ if(anim){ caf(anim.id); anim = null; } }
+  function animateTo(target, ms){
+    stopAnim();
+    target = clamp(Math.round(target), 0, smax);
+    if(Math.abs(target - s) < 0.001 || !ms){ setS(target); return; }
+    var from = s, t0 = now();
+    var a = anim = { id: 0 };
+    function step(){
+      if(anim !== a) return;
+      var k = clamp((now() - t0) / ms, 0, 1);
+      var ease = 1 - Math.pow(1 - k, 3);
+      if(k >= 1){ anim = null; setS(target); return; }
+      setS(from + (target - from) * ease);
+      a.id = raf(step);
+    }
+    a.id = raf(step);
+  }
+
+  // ---- пересчёт ----
+  function update(){
+    if(!deps) return;
+    if(reorderBusy()) return; // идёт перестановка: раскладка стоит
+    host = host || byId(HOST_ID);
+    box = box || byId(BOX_ID);
+    if(!host || !box) return;
+    var name = null;
+    try{ name = (deps.row && deps.row()) || null; }catch(e){ name = null; }
+    if(name !== rowName){
+      stopAnim();
+      if(on) release();
+      rowName = name;
+      lastActive = null;
+    }
+    if(!name || host.offsetWidth <= 0){
+      cap = 0;
+      if(on || host.classList.contains("lt-ts-on")) release();
+      return;
+    }
+    var list = slotsOf();
+    if(!list.length || !measure(list)){ cap = 0; if(on) release(); return; }
+    if(list.length <= cap){ // помещаются — прокрутка не нужна
+      stopAnim();
+      if(on || host.classList.contains("lt-ts-on")) release();
+      viewTopY = null;
+      return;
+    }
+    ensureStyle();
+    on = true;
+    host.classList.add("lt-ts-on");
+    smax = list.length - cap;
+    var cur = anim || gesture ? s : Math.round(clamp(pos[name] != null ? pos[name] : s, 0, smax));
+    var active = null, ai = -1;
+    for(var i = 0; i < list.length; i++){ if(list[i].classList.contains("active")){ active = list[i]; ai = i; break; } }
+    var activeId = active ? active.id : null;
+    if(!anim && !gesture && activeId && activeId !== lastActive){
+      // выбранная вкладка не видна (ряд только что открыли, вкладку выбрали кнопкой/ссылкой) — докручиваем до неё
+      if(ai < cur) cur = ai;
+      else if(ai > cur + cap - 1) cur = ai - cap + 1;
+    }
+    lastActive = activeId;
+    s = clamp(cur, 0, smax);
+    pos[name] = s;
+    render(list);
+  }
+
+  // выбранная вкладка сменилась (например, ссылка открылась во вкладке «Ссылки», а ряд уже прокручен): докрутить до неё плавно
+  function reveal(){
+    if(!on || gesture || reorderBusy()) return;
+    var list = slotsOf();
+    var ai = -1, id = null;
+    for(var i = 0; i < list.length; i++){ if(list[i].classList.contains("active")){ ai = i; id = list[i].id; break; } }
+    if(ai < 0 || id === lastActive) return;
+    lastActive = id;
+    var target = s;
+    var cur = Math.round(s);
+    if(ai < cur) target = ai;
+    else if(ai > cur + cap - 1) target = ai - cap + 1;
+    if(target !== s) animateTo(target, SNAP_MS);
+  }
+
+  // ---- жесты ----
+  function inColumn(x, y){
+    if(!on || !host) return false;
+    var hr = host.getBoundingClientRect();
+    var br = box.getBoundingClientRect();
+    var fr = host.parentNode.getBoundingClientRect();
+    return x >= hr.left - 2 && x <= hr.right + 2 && y >= br.top && y <= fr.bottom;
+  }
+  function begin(x, y, id){
+    stopAnim();
+    gesture = { sx: x, sy: y, s0: s, active: false, id: id, mouse: id === "mouse" };
+  }
+  function moveTo(x, y, e){
+    var g = gesture;
+    if(!g) return;
+    if(reorderArmed()){ gesture = null; return; }
+    if(!g.active){
+      var dx = x - g.sx, dy = y - g.sy;
+      if(Math.abs(dx) < SLOP && Math.abs(dy) < SLOP) return;
+      if(Math.abs(dx) > Math.abs(dy)){ gesture = null; return; } // горизонтальный жест — не наш
+      g.active = true;
+      g.sy = y;      // отсчёт — от места, где жест стал прокруткой: без рывка
+      g.s0 = s;
+    }
+    // палец вниз — ряд едет вниз: снизу уходит вкладка, сверху входит следующая
+    setS(g.s0 + (y - g.sy) / pitch);
+    if(e && e.cancelable) e.preventDefault();
+  }
+  function end(e){
+    var g = gesture;
+    gesture = null;
+    if(!g || !g.active) return;
+    guardUntil = Date.now() + CLICK_GUARD_MS;
+    if(e && e.cancelable) e.preventDefault(); // без click и эмуляции мыши
+    animateTo(s, SNAP_MS);
+  }
+  function touchById(list, id){
+    for(var i = 0; list && i < list.length; i++) if(list[i].identifier === id) return list[i];
+    return null;
+  }
+  function onTouchStart(e){
+    lastTouchAt = Date.now();
+    if(!on || gesture) return;
+    if(e.touches.length !== 1) return;
+    var t = e.touches[0];
+    if(!inColumn(t.clientX, t.clientY)) return;
+    begin(t.clientX, t.clientY, t.identifier);
+  }
+  function onTouchMove(e){
+    if(!gesture || gesture.mouse) return;
+    var t = touchById(e.touches, gesture.id) || touchById(e.changedTouches, gesture.id);
+    if(!t) return;
+    if(e.touches.length > 1){ gesture = null; return; }
+    moveTo(t.clientX, t.clientY, e);
+  }
+  function onTouchEnd(e){
+    if(!gesture || gesture.mouse) return;
+    end(e);
+  }
+  function onMouseDown(e){
+    if(e.button !== 0 || !on || gesture) return;
+    if(Date.now() - lastTouchAt < 800) return; // эмуляция мыши после касания
+    if(!inColumn(e.clientX, e.clientY)) return;
+    begin(e.clientX, e.clientY, "mouse");
+  }
+  function onMouseMove(e){ if(gesture && gesture.mouse) moveTo(e.clientX, e.clientY, e); }
+  function onMouseUp(e){ if(gesture && gesture.mouse) end(e); }
+  function onWheel(e){
+    if(!on || !inColumn(e.clientX, e.clientY)) return;
+    var dy = e.deltaY;
+    if(e.deltaMode === 1) dy *= 16;
+    else if(e.deltaMode === 2) dy *= 120;
+    if(!dy) return;
+    stopAnim();
+    // колесо «вниз» листает содержимое вверх: к первым вкладкам; «вверх» — к следующим, скрытым сверху
+    setS(s - dy / pitch);
+    if(e.cancelable) e.preventDefault();
+    if(wheelTimer) clearTimeout(wheelTimer);
+    wheelTimer = setTimeout(function(){ wheelTimer = null; if(on && !gesture) animateTo(s, SNAP_MS); }, 140);
+  }
+  function onClickCapture(e){
+    if(Date.now() >= guardUntil) return;
+    var t = e.target;
+    while(t && t !== host){ t = t.parentNode; }
+    if(t === host){
+      e.stopPropagation();
+      e.stopImmediatePropagation();
+      e.preventDefault();
+    }
+  }
+
+  function init(d){
+    if(deps) return;
+    deps = d || {};
+    host = byId(HOST_ID);
+    box = byId(BOX_ID);
+    if(!host || !box) return;
+    document.addEventListener("touchstart", onTouchStart, true);
+    document.addEventListener("touchmove", onTouchMove, noPassive());
+    document.addEventListener("touchend", onTouchEnd, noPassive());
+    document.addEventListener("touchcancel", onTouchEnd, noPassive());
+    document.addEventListener("mousedown", onMouseDown, true);
+    document.addEventListener("mousemove", onMouseMove, true);
+    document.addEventListener("mouseup", onMouseUp, true);
+    document.addEventListener("wheel", onWheel, noPassive());
+    document.addEventListener("click", onClickCapture, true);
+    update();
+  }
+
+  window.TabScroll = {
+    init: init,
+    update: update,
+    reveal: reveal,
+    isOn: function(){ return on; },
+    viewTop: function(){ return on ? viewTopY : null; },
+    capacity: function(){ return rowName && cap > 0 ? cap : null; },
+    bounds: function(){
+      if(!on || !host) return null;
+      var list = slotsOf();
+      var a = Math.round(s), b = a + cap - 1;
+      if(!list[a] || !list[b]) return null;
+      return { lo: list[b].offsetTop, hi: list[a].offsetTop + list[a].offsetHeight };
+    }
+  };
+})();

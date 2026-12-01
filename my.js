@@ -1,6 +1,7 @@
 /* ===========================================================================
    my.js
    Основная логика приложения «График чтения Библии»
+   Версия: 159.7 (01.12) — листание вкладок ряда «Интернет» (tabscroll.js 1.0): если вкладок больше, чем помещается между низом окна и закруглением его верхнего угла, ряд листается пальцем и докручивается до ближайшей вкладки; `updateSettingsCornerPatchHeight` сначала зовёт `TabScroll.update()`, не считает скрытые прокруткой вкладки и берёт верх ряда у `TabScroll.viewTop()`; `applySideActive` зовёт `TabScroll.reveal()`; `TabScroll.init` и deps `capacity`/`bounds` у `TabReorder.init` (tabreorder.js 2.1). Откат: my.js 159.6.
    Версия: 159.6 (01.12) — вкладка «Редактор фото» (`set2s_18`, кнопка `settingsTabSet2Btn18`, модуль `photoedit.js`, `renderSettingsTabPhotoEdit`): боковой ряд «Инструменты», под «Изменением размера изображения» (`TOOLS_STACK_TABS`/`TOOLS_STACK_BTN_IDS`, `SET2_TAB_IDS`, ветка в `switchSettingsTab`). Откат: my.js 159.5.
    Версия: 159.5 (01.12)
    Версия: 159.4 (30.11) — «Дополнительные возможности»: галочка «Отображать плавающие часы» (только в приложении: мост `floatingClockGet` / `floatingClockSet`, `hasFloatingClockBridge`) — маленькая непрозрачная пилюля с часами, минутами и секундами поверх всех приложений и строки состояния; без разрешения «Поверх других приложений» открывается его настройка. Откат: my.js 159.3.
@@ -10445,6 +10446,8 @@
   var SETTINGS_OV_GRAD_W = 49;              // px, ширина его колонки (35px полосы + 14px выреза угла)
   function updateSettingsCornerPatchHeight(){
     if(!settingsCornerPatch) return;
+    // листание ряда (tabscroll.js): сначала пересчитываем, какие вкладки сейчас на экране — ниже считаем только их
+    try{ if(window.TabScroll) window.TabScroll.update(); }catch(e){}
     var top = null;
     var topTab = null, topTabY = null;
     // градиент статус-бар→полоса не должен ложиться на язычок: его высота — только свободное место над верхним язычком колонки
@@ -10457,9 +10460,13 @@
       if(!el) return;
       var r = el.getBoundingClientRect();
       if(r.width <= 0 || r.height <= 0) return;
-      if(top === null || r.top < top) top = r.top;
-      // самый верхний ВИДИМЫЙ язычок этого стека (скрытые — display:none — пропускаем)
+      // ряд листается: его рамка уходит за экран, а видимая часть начинается с верхней кромки самой верхней полной вкладки
+      var scrollTop = (el.id === "settingsTabs" && window.TabScroll) ? window.TabScroll.viewTop() : null;
+      var rTop = scrollTop !== null ? scrollTop : r.top;
+      if(top === null || rTop < top) top = rTop;
+      // самый верхний ВИДИМЫЙ язычок этого стека (скрытые — display:none, а также скрытые прокруткой — пропускаем)
       Array.prototype.forEach.call(el.querySelectorAll(".settings-tab"), function(tab){
+        if(tab.classList.contains("lt-ts-off")) return;
         var tr = tab.getBoundingClientRect();
         if(tr.width <= 0 || tr.height <= 0) return;
         if(topTabY === null || tr.top < topTabY){ topTabY = tr.top; topTab = tab; }
@@ -21185,7 +21192,16 @@
       loadOrder: tabOrderLoad,
       saveOrder: tabOrderSave,
       hasOrder: tabOrderHas,
+      capacity: function(){ return window.TabScroll ? window.TabScroll.capacity() : null; }, // сколько мест помещается в листаемый ряд (null — ряд не листается)
+      bounds: function(){ return window.TabScroll ? window.TabScroll.bounds() : null; },     // видимая часть листаемого ряда: дальше язычок не утащить
       onChange: function(){ updateTasksGapVisibility(); updateSettingsCornerPatchHeight(); } // самый верхний язычок мог смениться — пересчёт заплаток углов; прежний промежуток между наборами — по наличию раскладки зоны
+    });
+  }catch(e){}
+
+  // Листание боковых вкладок (tabscroll.js): сейчас только ряд «Интернет»; другой ряд — ещё одна строка в `row` (имя ряда, пока он включён)
+  try{
+    if(window.TabScroll) window.TabScroll.init({
+      row: function(){ return claudeStackMode ? "internet" : null; }
     });
   }catch(e){}
 
@@ -21227,6 +21243,7 @@
     });
     if(window.UserTabsMod) window.UserTabsMod.applyActive(tab); // вкладки-сайты ряда «Интернет»; «+» не красится никогда
     stripDecorClasses(); // декоративные язычки режима колеса никогда не выглядят выбранными
+    try{ if(window.TabScroll) window.TabScroll.reveal(); }catch(e){} // выбранная вкладка листаемого ряда не на экране — докручиваем до неё
   }
   function bottomHighlightIds(){
     return ["settingsTabGearBtnSet2", TASKS_STACK_BTN_ID, CALENDAR_TAB_BTN_ID, INFO_STACK_BTN_ID, TOOLS_STACK_BTN_ID, CLAUDE_STACK_BTN_ID, SET2_TAB_IDS[NOTES_TAB_KEY], SET2_TAB_IDS[BOOKS_TAB_KEY], SET2_TAB_IDS[ITEM_CARDS_TAB_KEY]];

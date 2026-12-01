@@ -55,6 +55,7 @@ widgets.js
 claudetab.js
 usertabs.js
 tabreorder.js
+tabscroll.js
 hotkeys.js
 system.js
 downloadfolders.js

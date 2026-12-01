@@ -1,5 +1,6 @@
 /* ===========================================================================
    tabreorder.js
+   Версия: 2.1 (30.11) — совместно с листанием боковых вкладок (tabscroll.js): если ряд листается, язычок нельзя утащить за видимую часть (`deps.bounds`), пустое место-подсказка на открытом краю не создаётся сверх числа вкладок, которое помещается в ряд (`deps.capacity`); `TabReorder.armed()` — язычок «поднят» (листание в этот момент не начинается). Без этих deps поведение прежнее. Откат: tabreorder.js 2.0.
    Версия: 2.0 (30.11) — перетаскивание между наборами одной стороны + пустые места между язычками.
    (1.1 (07.11): перестановка внутри одной группы.)
 
@@ -403,6 +404,14 @@
   function roomForMore(){
     var host = st.host;
     if(st.axis === "y"){
+      // ряд, который листается (tabscroll.js): место есть, пока вместе с новым помещается в видимую часть (не заходя на закругление угла окна)
+      var capN = null;
+      try{ capN = deps.capacity ? deps.capacity(host.id) : null; }catch(err){ capN = null; }
+      if(capN != null){
+        var cnt = 0;
+        for(var c = 0; c < host.children.length; c++){ if(shown(host.children[c])) cnt++; }
+        return cnt + 1 <= capN;
+      }
       var r = host.getBoundingClientRect();
       var any = null;
       for(var i = 0; i < host.children.length; i++){ if(visible(host.children[i])){ any = host.children[i]; break; } }
@@ -544,6 +553,10 @@
       // границы зоны (видимые члены, включая пустые места): язычок за них не выходит
       var lo = Infinity, hi = -Infinity;
       vis.forEach(function(m){ lo = Math.min(lo, startOf(m, axis)); hi = Math.max(hi, startOf(m, axis) + sizeOf(m, axis)); });
+      // ряд листается (tabscroll.js): за видимую часть язычок не уходит — иначе он «пропал» бы за краем окна
+      var bnd = null;
+      try{ bnd = (axis === "y" && deps.bounds) ? deps.bounds(st.host.id) : null; }catch(err){ bnd = null; }
+      if(bnd){ lo = Math.max(lo, bnd.lo); hi = Math.min(hi, bnd.hi); }
       var half = sizeOf(el, axis) / 2;
       var v = pointerLocal(p, axis) - st.grab;                // где должен быть центр язычка
       v = Math.max(lo + half, Math.min(hi - half, v));
@@ -681,6 +694,7 @@
   window.TabReorder = {
     init: init,
     busy: function(){ return dragging; }, // идёт перетаскивание (поднятый, но не сдвинутый язычок не считается)
+    armed: function(){ return !!(st && (st.ready || dragging)); }, // язычок поднят долгим нажатием (или уже тащится): это жест перестановки
     apply: applyAll,
     layout: function(){ if(deps && !dragging) layoutAll(); },
     hasLayout: hasLayout
