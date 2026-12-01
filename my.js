@@ -1,6 +1,7 @@
 /* ===========================================================================
    my.js
    Основная логика приложения «График чтения Библии»
+   Версия: 159.6 (01.12) — вкладка «Редактор фото» (`set2s_18`, кнопка `settingsTabSet2Btn18`, модуль `photoedit.js`, `renderSettingsTabPhotoEdit`): боковой ряд «Инструменты», под «Изменением размера изображения» (`TOOLS_STACK_TABS`/`TOOLS_STACK_BTN_IDS`, `SET2_TAB_IDS`, ветка в `switchSettingsTab`). Откат: my.js 159.5.
    Версия: 159.5 (01.12)
    Версия: 159.4 (30.11) — «Дополнительные возможности»: галочка «Отображать плавающие часы» (только в приложении: мост `floatingClockGet` / `floatingClockSet`, `hasFloatingClockBridge`) — маленькая непрозрачная пилюля с часами, минутами и секундами поверх всех приложений и строки состояния; без разрешения «Поверх других приложений» открывается его настройка. Откат: my.js 159.3.
    Версия: 159.3 (30.11) — видео в задаче: у задачи со ссылкой на видео на карточке кнопка «воспроизвести» (`taskVideoBtnHtml`, `bindTaskRowActions`) — тап открывает видео с запомненного места (`c.vpos` = {id видео: секунды}, ездит вместе с задачей), долгое нажатие (или несколько видео) — окно `openTaskVideoPlaque`, где место вводится вручную (12:34 / 1:02:03), кнопки «С начала» и «Продолжить»; ссылка уходит в оболочку (`LifeTrackerNative.openVideoLink` → MainActivity.openLink → приложение, выбранное на вкладке «Система» → «Ссылки на видео», system.js 2.4), в браузере — новая вкладка. Пояснение к кнопке — на экране «Кнопки задач». Откат: my.js 159.2.
@@ -2063,12 +2064,12 @@
   var INFO_STACK_BTN_IDS = { set2s_4: "settingsTabSet2Btn4", extra3: "settingsTabExtra3Btn", year: "settingsTabYearBtn", screentime: "settingsTabScreenTimeBtn", mood: "settingsTabMoodBtn" };
   function isInfoStackTab(tab){ return INFO_STACK_TABS.indexOf(tab) !== -1; }
   // «Инструменты» (нижний язычок settingsTabToolsStackBtn между шестерёнкой и «Статистикой»): свой боковой ряд набора 1 (режим toolsStackMode),
-  // работает как шестерёнка. Вкладки ряда сверху вниз: Поиск, Стол, Изменение размера изображения, Разделение epub, Извлечение субтитров,
+  // работает как шестерёнка. Вкладки ряда сверху вниз: Поиск, Стол, Изменение размера изображения, Редактор фото, Разделение epub, Извлечение субтитров,
   // Извлечение информации из графиков, Заполнение бланков, Объединение заметок. Ключи и кнопки у них прежние (set2s_*/set2b_*), живут в наборе 1.
   var TOOLS_STACK_BTN_ID = "settingsTabToolsStackBtn";
-  var TOOLS_STACK_TABS = ["set2s_3", "set2s_14", "set2s_6", "set2s_5", "set2b_4", "set2b_1", "set2b_2", "set2b_3"];
+  var TOOLS_STACK_TABS = ["set2s_3", "set2s_14", "set2s_6", "set2s_18", "set2s_5", "set2b_4", "set2b_1", "set2b_2", "set2b_3"];
   var TOOLS_STACK_BTN_IDS = {
-    set2s_3: "settingsTabSet2Btn3", set2s_14: "settingsTabSet2Btn14", set2s_6: "settingsTabSet2Btn6", set2s_5: "settingsTabSet2Btn5",
+    set2s_3: "settingsTabSet2Btn3", set2s_14: "settingsTabSet2Btn14", set2s_6: "settingsTabSet2Btn6", set2s_18: "settingsTabSet2Btn18", set2s_5: "settingsTabSet2Btn5",
     set2b_4: "settingsTabSet2GearBtn4", set2b_1: "settingsTabSet2GearBtn1", set2b_2: "settingsTabSet2GearBtn2", set2b_3: "settingsTabSet2GearBtn3"
   };
   function isToolsStackTab(tab){ return TOOLS_STACK_TABS.indexOf(tab) !== -1; }
@@ -2320,7 +2321,8 @@
     set2s_7: "settingsTabSet2Btn7", set2s_8: "settingsTabSet2Btn8", set2s_9: "settingsTabSet2Btn9",
     set2s_10: "settingsTabSet2Btn10",
     set2s_16: "settingsTabSet2Btn16",
-    set2s_17: "settingsTabSet2Btn17"
+    set2s_17: "settingsTabSet2Btn17",
+    set2s_18: "settingsTabSet2Btn18"
   };
   var SET2_EXTRA_TAB_IDS = {
     set2b_1: "settingsTabSet2GearBtn1", set2b_2: "settingsTabSet2GearBtn2", set2b_3: "settingsTabSet2GearBtn3",
@@ -7605,6 +7607,20 @@
   });
   var renderSettingsTabDesk = Desk.renderSettingsTabDesk;
 
+  // ===================== РЕДАКТОР ФОТО =====================
+  // Вкладка «Редактор фото» (set2s_18, кнопка settingsTabSet2Btn18, в стеке «Инструментов» под «Изменением размера изображения»):
+  // коррекция, резкость, обрезка, горизонт, зум пальцами. Вынесена в photoedit.js (см. index.html, sw.js); всё считается на устройстве.
+  var PhotoEdit = window.initPhotoEditModule({
+    PAPERCLIP_ICON_SVG: PAPERCLIP_ICON_SVG,
+    DOWNLOAD_ICON_SVG: DOWNLOAD_ICON_SVG,
+    handleFullscreenBtnTap: handleFullscreenBtnTap,
+    bindTapOrHold: bindTapOrHold,
+    getHideStatusBarEnabled: getHideStatusBarEnabled,
+    FULLSCREEN_MODE_ICON_SVG: FULLSCREEN_MODE_ICON_SVG,
+    FULLSCREEN_MODE_ON_ICON_SVG: FULLSCREEN_MODE_ON_ICON_SVG
+  });
+  var renderSettingsTabPhotoEdit = PhotoEdit.renderSettingsTabPhotoEdit;
+
   // ===================== СИСТЕМА =====================
   // Вкладка «Система» (set2s_15, кнопка settingsTabSet2Btn15, язычок режима колеса: в стеке набора 1 самый нижний): функции, связанные с работой
   // всей системы телефона (сейчас — усиление громкости). Вынесена в system.js; звук усиливает оболочка (мост версии 20).
@@ -11920,6 +11936,8 @@
     else if(tab === "set2s_6") renderSettingsTabImgResize();
     // вкладка «Стол» (set2s_14, над «Изменением размера изображения»): картинки на столе по страницам, см. desk.js
     else if(tab === "set2s_14") renderSettingsTabDesk();
+    // вкладка «Редактор фото» (set2s_18, под «Изменением размера изображения»): коррекция, резкость, обрезка, горизонт, см. photoedit.js
+    else if(tab === "set2s_18") renderSettingsTabPhotoEdit();
     // седьмая боковая вкладка второго набора (set2s_7) — ЭТО БОЛЬШЕ НЕ ЗАГЛУШКА: список книг
     // (fb2/epub) из books/ (OPFS), тем же способом вынесена ДО общей проверки на
     // renderSettingsTabSet2Stub, что и остальные уже не-заглушки этого набора выше — см.
