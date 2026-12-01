@@ -1,4 +1,5 @@
 package com.app.lifetracker
+// Версия: 26.6 (01.12) — остров не нажимался после запуска нового агента, пока приложение не свернёшь и не развернёшь: (1) при появлении нового агента окно острова поднимается выше всех окон «поверх всех» (`raiseSoon`, отложенно — не внутри собственного тапа, чтобы не рвать жест); (2) самолечение свёрнутой плашки (`healCollapsed`): не раскрыта и не движется, а прогресс/карточка/прозрачность плашки/размер окна не в исходном состоянии — приводятся в исходное, как при сворачивании приложения; (3) журнал нажатий: в строке DOWN причина (`why=`), состояние карточки и прозрачность плашки. Откат: InAppIsland.kt 26.5.
 // Версия: 26.5 (01.12) — агент Claude ждёт человека (задал вопрос / кончились токены — крестик / остановился на «Далее» / ошибка): остров занимает капсулу первым, при появлении такого занятия поднимается выше окна видео (`raiseToTop`) и остаётся на экране, даже когда играет полноэкранное видео сайта или экран повёрнут в альбомный (вместо «прятаться» — капсула по центру сверху, размер как в портрете). Откат: InAppIsland.kt 26.4.
 // Версия: 26.4 (30.11) — разрешение «Поверх других приложений»: вместо окна с кнопками («Открыть настройки», «Общий экран», «Позже») приложение само открывает страницу разрешений именно этого приложения; повтор — по-прежнему не чаще раза в 12 часов и сразу после обновления APK; параметр `standard` у `openOverlaySettings` убран. Откат: InAppIsland.kt 26.3.
 // Версия: 26.3 (29.11) — журнал нажатий на остров (`dlog` → журнал «bg» через SiteMedia.log): что решили DOWN/UP, состояние окна, исключения при раскрытии; `expand` больше не залипает в «раскрыта», если отрисовка карточки упала. Откат: InAppIsland.kt 26.2.
@@ -490,6 +491,9 @@ class InAppIsland private constructor(private val appCtx: Context) {
     private var needsAttn = false // сейчас есть занятие, ждущее человека (Item.attn)
     private var lastAttn = "" // его подпись на прошлом обновлении
     private var lastRaiseKey = "" // при какой подписи/полноэкранности остров уже поднимали
+    private var lastAgentKeys = emptySet<String>() // агенты, что были в острове на прошлом обновлении: новый — повод поднять окно
+    private var raisePending = false // отложенный подъём окна уже запланирован
+    private var lastHeal = "" // что лечила последняя починка свёрнутой плашки (журнал — без повторов)
 
 
     private val tick = object : Runnable {
@@ -584,6 +588,38 @@ class InAppIsland private constructor(private val appCtx: Context) {
             attached = false // окно не встало: refresh() поставит его заново при следующем обновлении
             mode = 0
         }
+    }
+
+    /** То же, что [raiseToTop], но не сразу: вызов может идти из собственного тапа по острову (trackTap → expand → refresh), а пересоздание окна посреди жеста его рвёт. */
+    private fun raiseSoon() {
+        if (raisePending) return
+        raisePending = true
+        handler.post {
+            raisePending = false
+            try {
+                raiseToTop()
+            } catch (e: Exception) {
+                // плашка — украшение
+            }
+        }
+    }
+
+    /**
+     * Свёрнутая плашка (не раскрыта и не движется) обязана быть в исходном виде: прогресс 0, карточки не видно, плашка непрозрачна и видна,
+     * окно ровно по плашке. Иначе нажатие по капсуле не распознаётся (`tapArmed` требует видимую плашку), а чинилось только сворачиванием
+     * приложения (`hide()`). Здесь то же приведение в исходное — без сворачивания.
+     */
+    private fun healCollapsed() {
+        var why = ""
+        if (progress > 0.001f) { applyProgress(0f); why += " progress" }
+        if (card.visibility == View.VISIBLE) { card.visibility = View.GONE; why += " card" }
+        if (pill.visibility != View.VISIBLE || pill.alpha < 1f) { pill.alpha = 1f; pill.visibility = View.VISIBLE; why += " pill" }
+        if (mode == 2) {
+            val lp = winLp
+            if (lp != null && (lp.width != max(pillW, 1) || lp.height != max(pillH, 1) || lp.x != pillShift)) { setWindowBig(false); why += " window" }
+        }
+        if (why.isNotEmpty() && why != lastHeal) dlog("самолечение свёрнутой плашки:$why")
+        lastHeal = why
     }
 
     private fun detach() {
@@ -1005,7 +1041,16 @@ class InAppIsland private constructor(private val appCtx: Context) {
                 tapItem = if (tapArmed) curItems.firstOrNull() else null
                 if (tapItem == null) tapArmed = false
                 swipeArmed = tapArmed && curItems.size > 1
-                dlog("DOWN armed=$tapArmed item=${tapItem?.key} first=${curItems.firstOrNull()?.key} exp=$expanded anim=$animating prog=$progress pillVis=${pill.visibility == View.VISIBLE} inPill=${inPill(ev.x, ev.y)} xy=${ev.x.toInt()},${ev.y.toInt()} mode=$mode attached=$attached win=${winLp?.width}x${winLp?.height}@${winLp?.x},${winLp?.y} pill=${pill.left},${pill.top},${pill.right},${pill.bottom}")
+                val why = when {
+                    tapArmed -> "ok"
+                    expanded -> "раскрыта"
+                    animating && animTo != 0f -> "анимация раскрытия"
+                    pill.visibility != View.VISIBLE -> "плашка скрыта"
+                    !inPill(ev.x, ev.y) -> "мимо плашки"
+                    curItems.isEmpty() -> "нет занятий"
+                    else -> "?"
+                }
+                dlog("DOWN armed=$tapArmed why=$why card=${card.visibility == View.VISIBLE} pillAlpha=${pill.alpha} item=${tapItem?.key} first=${curItems.firstOrNull()?.key} exp=$expanded anim=$animating prog=$progress pillVis=${pill.visibility == View.VISIBLE} inPill=${inPill(ev.x, ev.y)} xy=${ev.x.toInt()},${ev.y.toInt()} mode=$mode attached=$attached win=${winLp?.width}x${winLp?.height}@${winLp?.x},${winLp?.y} pill=${pill.left},${pill.top},${pill.right},${pill.bottom}")
                 tapX = ev.x
                 tapY = ev.y
                 handler.removeCallbacks(longStopTask)
@@ -1480,8 +1525,16 @@ class InAppIsland private constructor(private val appCtx: Context) {
         }
         // Остров выше окна видео (плавающее окно, полноэкранный вид): поднимается, когда появилось ждущее занятие или сменилась полноэкранность.
         val raiseKey = if (needsAttn) attn + "|" + fs else ""
-        if (raiseKey.isNotEmpty() && raiseKey != lastRaiseKey) raiseToTop()
+        if (raiseKey.isNotEmpty() && raiseKey != lastRaiseKey) raiseSoon()
         lastRaiseKey = raiseKey
+        // Новый агент: окно острова могло оказаться ниже окон, что появились после него, и нажатия до острова не доходили (помогало только свернуть и открыть приложение).
+        val agentKeys = items.filter { it.kind == K_AGENT }.map { it.key }.toSet()
+        if (agentKeys.any { it !in lastAgentKeys }) {
+            dlog("новый агент в острове: $agentKeys mode=$mode attached=$attached exp=$expanded anim=$animating prog=$progress win=${winLp?.width}x${winLp?.height}@${winLp?.x},${winLp?.y}")
+            raiseSoon()
+        }
+        lastAgentKeys = agentKeys
+        if (!expanded && !animating) healCollapsed()
         askOverlayOnce()
         if (expanded && mode == 1 && System.currentTimeMillis() - expandedAt > 6000L) collapse() // без окна поверх всех «мимо» не поймать — по таймеру
         bindCompact(items)
