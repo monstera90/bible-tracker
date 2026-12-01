@@ -1,4 +1,5 @@
 package com.app.lifetracker
+// Версия: 2.6 (01.12) — onUpdate и тик виджета звонят AgentHelloSchedule.widgetBeat: «Привет» агентам по расписанию — будильник перепоставляется, если его потеряли, наступившее время ловится; цепочка «перезагрузка → виджет → BootRestore.ensure → будильник → служба» не требует открывать приложение (ТЗ TASK_HEADLESS_AGENTS.md, 3.5). Службу из виджета напрямую не запускаем. Тики виджета не учащаются, вид и логика виджета не менялись. Откат: QrWidgetProvider.kt 2.5.
 // Версия: 2.5 (22.11) — после загрузки телефона onUpdate/onEnabled/тик восстанавливают будильники и таймеры (BootRestore.ensure), если BOOT_COMPLETED приложению не пришёл. Откат: QrWidgetProvider.kt 2.4.
 // Версия: 2.4 (14.11)
 
@@ -19,6 +20,7 @@ class QrWidgetProvider : AppWidgetProvider() {
     override fun onUpdate(context: Context, appWidgetManager: AppWidgetManager, appWidgetIds: IntArray) {
         // после загрузки телефона система зовёт onUpdate у виджетов, даже когда запрещён автозапуск: заодно ставим будильники заново
         try { BootRestore.ensure(context) } catch (e: Exception) { /* виджет работает и без этого */ }
+        AgentHelloSchedule.widgetBeat(context) // страховка будильника «Привета» (сама ловит сбои)
         for (id in appWidgetIds) {
             try {
                 QrWidgets.update(context, appWidgetManager, id)
@@ -54,6 +56,7 @@ class QrWidgetProvider : AppWidgetProvider() {
             }
             QrWidgets.ACTION_TICK -> {
                 try { BootRestore.ensure(context) } catch (e: Exception) { /* см. onUpdate */ }
+                AgentHelloSchedule.widgetBeat(context)
                 QrWidgets.refreshAll(context)
             }
             QrWidgets.ACTION_BATTERY -> QrWidgets.onBatteryTick(context)

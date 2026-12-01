@@ -1,4 +1,5 @@
 package com.app.lifetracker
+// Версия: 20.1 (01.12) — вкладки Claude принадлежат процессу ([ClaudeRuntime]), а не окну (ТЗ «Привет по расписанию без открытого приложения», 3.1): buildLayout «усыновляет» их ([ClaudeRuntime.adopt]) через переходник [claudeWindow], onDestroy «отпускает» ([ClaudeRuntime.release]) — WebView агентов больше не уничтожаются вместе с окном, а остаются жить в окне-насесте; закрытие окна (смахивание) во время «Привета» или задачи fix.zip их не прерывает. Откат: MainActivity.kt 20.0.
 // Версия: 20.0 (01.12) — `dispatchTouchEvent`: касание по плашке острова, дошедшее до окна приложения (а не до окна острова), забирает сам остров (`InAppIsland.onActivityTouch`) — остров нажимается и листается при открытом приложении, даже когда его окно «поверх всех» перестало получать касания. Откат: MainActivity.kt 19.3.
 // Версия: 19.3 (01.12) — onStop / onStart: `claudeTab.onAppHidden()` / `onAppVisible()` — в свёрнутом приложении страницы агентов Claude, у которых есть работа, переезжают в крошечное окно поверх приложений и продолжают получать кадры (ClaudeTab 3.9: без кадров панель просмотра fix.zip не достраивалась, автоскачивание не находило «Скачать»). Откат: MainActivity.kt 19.2.
 // Версия: 19.2 (30.11) — onResume: `FloatingClock.sync` — плавающие часы поднимаются при входе в приложение (в том числе сразу после выдачи «Поверх других приложений»). Откат: MainActivity.kt 19.1.
@@ -201,7 +202,26 @@ class MainActivity : ComponentActivity() {
     /** Плашка таймера вокруг выреза камеры, пока приложение на экране (как остров Xiaomi, которого в приложении нет). */
     private lateinit var inAppIsland: InAppIsland
 
-    /** Вкладка Claude (set2s_10): второй WebView поверх области содержимого; управляется мостом (claude*). */
+    /**
+     * Переходник окна для вкладок Claude, которые живут в процессе ([ClaudeRuntime]): всё, что вкладке нужно от окна (показ, клавиатура, меню выделения,
+     * хоткеи, выбор файла, ссылки, скачивание), — прежние методы этой активности. Без окна вкладки эти возможности просто не используют.
+     */
+    private val claudeWindow = object : ClaudeWindow {
+        override val activity: android.app.Activity get() = this@MainActivity
+        override val webHost: FrameLayout get() = this@MainActivity.webHost
+        override val siteSelectionMenu: SiteSelectionMenu get() = this@MainActivity.siteSelectionMenu
+        override fun setSiteKeyboardOverlay(enabled: Boolean) { this@MainActivity.setSiteKeyboardOverlay(enabled) }
+        override fun forwardHotkey(combo: String) { this@MainActivity.forwardHotkey(combo) }
+        override fun handleFileChooser(callback: ValueCallback<Array<Uri>>?, params: WebChromeClient.FileChooserParams?): Boolean =
+            this@MainActivity.handleFileChooser(callback, params)
+        override fun openLink(uri: Uri) { this@MainActivity.openLink(uri) }
+        override fun downloadPageFile(
+            view: WebView, url: String?, userAgent: String?, contentDisposition: String?, mimeType: String?,
+            referer: String?, originTab: String, cookies: android.webkit.CookieManager?
+        ): Boolean = DownloadLauncher.handlePage(this@MainActivity, view, url, userAgent, contentDisposition, mimeType, referer, originTab, cookies)
+    }
+
+    /** Вкладка Claude (set2s_10): второй WebView поверх области содержимого; управляется мостом (claude*). Сами вкладки живут в процессе ([ClaudeRuntime]), здесь — они же. */
     lateinit var claudeTab: ClaudeTabs
         private set
 
@@ -836,7 +856,7 @@ class MainActivity : ComponentActivity() {
         handler.removeCallbacks(keyboardPush)
         fileSaver.cancelAll()
         hideSiteFullscreen()
-        claudeTab.destroy()
+        ClaudeRuntime.release(claudeWindow) // вкладки Claude НЕ уничтожаются: их WebView остаются жить в окне-насесте
         userTabs.destroy()
         (webView.parent as? ViewGroup)?.removeView(webView)
         webView.destroy()
@@ -1292,7 +1312,7 @@ class MainActivity : ComponentActivity() {
         InnerScrollCapture.install(webView) // длинный скриншот: прокручивается внутренний блок страницы (Android 12+)
         webHost = FrameLayout(this).apply { addView(webView, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)) }
         siteSelectionMenu = SiteSelectionMenu(this, webHost)
-        claudeTab = ClaudeTabs(this, webHost)
+        claudeTab = ClaudeRuntime.adopt(claudeWindow) // вкладки процесса (в том числе созданные без окна) переходят в это окно; WebView не пересоздаются
         userTabs = UserTabs(this, webHost)
         inAppIsland = InAppIsland.get(applicationContext)
 

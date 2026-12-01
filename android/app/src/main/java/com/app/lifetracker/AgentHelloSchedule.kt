@@ -1,4 +1,5 @@
 package com.app.lifetracker
+// Версия: 1.1 (01.12) — «Привет» уходит и БЕЗ открытого приложения (ТЗ TASK_HEADLESS_AGENTS.md, 3.4–3.5): [advance] берёт вкладки у процесса ([ClaudeRuntime.get]) вместо «приложение закрыто → уведомление»; вкладки создаются безоконно, только когда процесс поднят службой переднего плана или точным будильником (из виджета WebView не создаётся: там при наступившем времени ставится запуск службы через [AgentKeepAlive.ensure] — отказ системы заменяет будильник «через секунду»). Нет разрешения «Поверх других приложений» — запасное уведомление с причиной. [widgetBeat]: страховка от потери будильника на тиках и обновлении виджета «Стопка QR-карточек» (tick + rearm без force; тики виджета не учащаются). [stateJson]: поля `overlay` (есть ли разрешение) и `widget` (есть ли виджет на рабочем столе) для подсказок на экране «Агенты». Откат: AgentHelloSchedule.kt 1.0.
 // Версия: 1.0 (01.12) — «Привет» всем агентам по расписанию (экран «Агенты» вкладки Claude, кнопка «+» под каждым днём недели): время (минуты от полуночи) задаётся по дням недели, в это время оболочка САМА отправляет «Привет» каждому агенту в новый чат — при свёрнутом приложении и погашенном экране. Надёжность держится на четырёх опорах: (1) точный будильник [AgentHelloAlarmReceiver] на ближайшее время; (2) служба переднего плана AgentKeepAlive держит процесс, пока в расписании есть время, и за 2 минуты до него берёт процессор и сама дёргает [tick] каждые 5 с; (3) опрос на Handler раз в 15 с, пока приложение живо; (4) «догон»: время, пропущенное, пока приложение/телефон были выключены, но не старше 2 часов ([GRACE_MS]), отправляется при следующем запуске ([attach] / [restore]). Агент, который сейчас работает над задачей, или у которого кончились токены, не трогается — «Привет» ему повторяется, пока не получится или пока не пройдёт 2 часа ([RETRY_MS]). Расписание, запуск и итоговый отчёт хранятся в SharedPreferences и переживают перезапуск процесса и перезагрузку телефона. Откат: удалить файл и вызовы AgentHelloSchedule из ClaudeTabs.kt / AgentRuns.kt / AgentKeepAlive.kt / BootRestore.kt / NativeBridge.kt, приёмник из AndroidManifest.xml, поле okAt и параметр force из AgentHello.kt.
 
 import android.app.AlarmManager
@@ -149,6 +150,10 @@ object AgentHelloSchedule {
     private const val REQUEST_ALARM = 7422
     private const val NOTIFICATION_ID = 14
     private const val CHANNEL = "agent_hello_missed"
+    /** После сигнала будильника процессу разрешено создавать страницы без окна: службу запустят сразу следом. */
+    private const val HEADLESS_WINDOW_MS = 10L * 60_000L
+    /** Процесс не может создать страницы (нет ни службы, ни будильника), а запуск стоит дольше этого — показываем запасное уведомление. */
+    private const val MISSED_AFTER_MS = 3L * 60_000L
 
     /** Один запуск «Привета» по расписанию: [slot] — время срабатывания, [done] — агенты, которым «Привет» уже ушёл. */
     private class Run(val slot: Long, val startedAt: Long, val deadline: Long, val done: Set<String>)
@@ -169,6 +174,8 @@ object AgentHelloSchedule {
     private val tried = HashMap<String, Long>()
     private var notified = false
     @Volatile private var armedAt = 0L
+    @Volatile private var alarmKickAt = 0L
+    @Volatile private var noOverlay = false
     private val handler by lazy { Handler(Looper.getMainLooper()) }
     @Volatile private var looping = false
 
@@ -269,8 +276,21 @@ object AgentHelloSchedule {
     /** Сработал точный будильник. Процесс мог быть поднят только ради него — тогда вкладок Claude нет, и покажется напоминание открыть приложение. */
     fun onAlarm(c: Context) {
         ensureLoaded(c)
+        alarmKickAt = System.currentTimeMillis() // из приёмника точного будильника запуск службы и безоконных страниц разрешён
         checkNow(System.currentTimeMillis())
         try { AgentKeepAlive.ensure(c.applicationContext, fromAlarm = true) } catch (e: Exception) { }
+    }
+
+    /**
+     * Тик и обновление виджета «Стопка QR-карточек» (опора после перезагрузки): будильник перепоставится, если система или менеджер батареи его потеряли,
+     * и наступившее время поймается. Дёшево, сам ловит сбои; службу из виджета напрямую не запускает (см. [advance]).
+     */
+    fun widgetBeat(c: Context) {
+        try {
+            ensureLoaded(c)
+            tick()
+            rearm(c.applicationContext, force = false)
+        } catch (e: Exception) { }
     }
 
     /** Дешёвая проверка из любого потока и откуда угодно (опрос, служба, будильник). */
@@ -299,10 +319,16 @@ object AgentHelloSchedule {
                     .put("slot", r.slot)
                     .put("done", JSONArray(r.done.toList()))
                     .put("wait", waitJson(lastWait, r.done))
-                    .put("closed", tabs == null))
+                    .put("closed", ClaudeRuntime.peek() == null)
+                    .put("noOverlay", noOverlay))
             }
             val rep = report
             if (rep != null) o.put("last", rep)
+        }
+        val cc = c ?: ctx
+        if (cc != null) {
+            try { o.put("overlay", ClaudeRuntime.canPerch(cc)) } catch (e: Exception) { }
+            try { o.put("widget", ClaudeRuntime.hasWidget(cc)) } catch (e: Exception) { }
         }
         return o.toString()
     }
@@ -386,11 +412,24 @@ object AgentHelloSchedule {
 
     private fun advance(c: Context, now: Long) {
         val r = synchronized(lock) { job } ?: return
-        val t = tabs
-        if (t == null) { // приложение закрыто: отправлять некому, запуск ждёт входа в приложение
-            showMissedNotification(c)
-            return
+        var found: ClaudeTabs? = tabs ?: ClaudeRuntime.peek()
+        if (found == null) {
+            // Окна и вкладок нет. Создавать страницы безоконно можно, только когда процесс поднят службой или будильником (из виджета — нельзя).
+            val allowed = AgentKeepAlive.serviceUp || now - alarmKickAt < HEADLESS_WINDOW_MS
+            if (!allowed) {
+                try { AgentKeepAlive.ensure(c) } catch (e: Exception) { } // служба (а при отказе системы — будильник «через секунду») поднимет процесс по-настоящему
+                if (now - r.startedAt > MISSED_AFTER_MS) showMissedNotification(c, false)
+                return
+            }
+            if (!ClaudeRuntime.canPerch(c)) {
+                noOverlay = true
+                showMissedNotification(c, true)
+                return
+            }
+            found = ClaudeRuntime.get(c)
         }
+        noOverlay = false
+        val t = found ?: return
         val ids = t.helloAgentIds()
         val done = HashSet<String>(r.done)
         for (id in ids) if (AgentHello.okAt(id) >= r.startedAt) done.add(id)
@@ -464,7 +503,7 @@ object AgentHelloSchedule {
 
     // ---------- напоминание «приложение закрыто» ----------
 
-    private fun showMissedNotification(c: Context) {
+    private fun showMissedNotification(c: Context, needPermission: Boolean) {
         synchronized(lock) {
             if (notified) return
             notified = true
@@ -480,8 +519,8 @@ object AgentHelloSchedule {
             val pi = PendingIntent.getActivity(c, 6006, open, Compat.pendingFlags())
             val n = NotificationCompat.Builder(c, CHANNEL)
                 .setSmallIcon(R.drawable.ic_stat_notify)
-                .setContentTitle("«Привет» агентам не отправлен")
-                .setContentText("Подошло время, но приложение закрыто. Откройте его — «Привет» уйдёт сам.")
+                .setContentTitle(if (needPermission) "«Привет» не отправлен: нужно разрешение" else "«Привет» агентам не отправлен")
+                .setContentText(if (needPermission) "Нужно разрешение «Поверх других приложений»: без него «Привет» не уходит при закрытом приложении. Откройте приложение — «Привет» уйдёт сам." else "Подошло время, но приложение не смогло отправить «Привет» само. Откройте его — «Привет» уйдёт сам.")
                 .setAutoCancel(true)
                 .setContentIntent(pi)
                 .build()
@@ -500,6 +539,8 @@ object AgentHelloSchedule {
         synchronized(lock) {
             ctx = null
             tabs = null
+            alarmKickAt = 0L
+            noOverlay = false
             loaded = false
             days = AgentHelloPlan.empty()
             lastCheck = 0L

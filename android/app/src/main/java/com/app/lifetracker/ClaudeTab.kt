@@ -1,4 +1,5 @@
 package com.app.lifetracker
+// Версия: 4.0 (01.12) — страницы Claude живут независимо от окна приложения (ТЗ «Привет по расписанию без открытого приложения», TASK_HEADLESS_AGENTS.md, 3.1–3.4). (1) Вместо ссылки на MainActivity вкладка берёт у процесса [ClaudeRuntime] (контекст приложения, поток интерфейса, assets, окно-насест), а возможности окна (показ, клавиатура, меню выделения, хоткеи, выбор файла, ссылки, скачивание) — у необязательного [ClaudeWindow]; без окна они пустые заглушки, ничего не падает. (2) WebView создаётся с контекстом приложения в теме приложения ([ClaudeRuntime.viewContext]); профили, cookies и скрипты assets работают без Activity. (3) [onWindowAdopted] / [onWindowReleased]: окно закрыли — WebView не уничтожается, а переезжает в окно-насест (если у агента есть работа) или остаётся отцепленным; окно открыли — те же WebView возвращаются на место, идущая отправка не теряется. (4) Окно-насест каждый раз в РАЗНОМ месте экрана ([PerchSpot]: случайная точка не ближе четверти меньшей стороны экрана к прежней, не повторяет недавние) и перемещается раз в 2–3 минуты ([perchMove], updateViewLayout, без перезагрузки страницы) — чтобы на AMOLED не «мучился» один пиксель; размер 1×1 px и alpha 0,01 прежние. (5) Страховка для погашенного экрана ([screenAssist]): если безоконная отправка стоит без движения 20 с при выключенном экране, экран на время отправки (не дольше 90 с) включается приглушённо; не застряла — экран не включается. Не проверено на телефоне. Откат: ClaudeTab.kt 3.9.
 // Версия: 3.9 (01.12) — НАСТОЯЩАЯ причина, что в фоне шаг 2 висит, а fix.zip не скачивается и не коммитится, пока человек не зайдёт на вкладку: когда приложение свёрнуто, окно Activity останавливается и перестаёт рисоваться, а WebView в нём получает кадры (BeginFrame) только от рисования окна. Без кадров у страницы не работают requestAnimationFrame, CSS-анимации и всё, что на них держится в интерфейсе claude.ai: панель просмотра fix.zip открывается, но кнопка «Скачать» не собирается — скрипт её не находит. Видимость окна (keepAwake, 3.8) кадров не даёт; поэтому видео в фоне играет (звуку кадры не нужны, а у видео WebView вдобавок переезжает в плавающее окно поверх приложений, FloatingVideo), а страница Claude замирала. Теперь, пока приложение свёрнуто ([onAppHidden], MainActivity.onStop) и у агента есть работа, WebView вкладки переезжает в крошечное (1×1 px, почти прозрачное, без касаний) окно поверх приложений — [perchOn]: оно остаётся на экране и рисуется, страница получает кадры; размер WebView прежний, страница не перестраивается. При возврате ([onAppVisible]) или когда работа кончилась — WebView возвращается на место ([perchOff]). Нужно разрешение «Поверх других приложений» (то же, что для плавающего видео); без него — запись в «Последний результат». Откат: ClaudeTab.kt 3.8.
 // Версия: 3.8 (01.12) — (причина названа не верно, см. 3.9) зависание шага 2 в фоне: свёрнутое приложение получает видимость окна GONE, и Chromium считал страницу Claude скрытой (кадры не рисуются, таймеры замедлены, панель просмотра fix.zip не собирается — автоскачивание не находило кнопку «Скачать», пока человек сам не заходил на вкладку). Теперь, пока у агента есть работа ([needsRender]), включается SiteWebView.keepAwake ([setKeepAwake]): страница остаётся «видимой» и в свёрнутом приложении, как у вкладок-сайтов с фоновым видео. Также: подталкивание скриптов (kick) работает и когда вкладка не на экране (как обещала запись 3.7), а скрытая вкладка в простое всегда паркуется за краем экрана (раньше после ухода с вкладки окно Claude оставалось поверх интерфейса). Откат: ClaudeTab.kt 3.7.
 // Версия: 3.7 (01.12) — автоскачивание fix.zip не зависает, если страница тормозит (полноэкранное видео другой вкладки): опрос подталкивает скрипты (kick) и когда вкладка не на экране, а не только при свёрнутом приложении; странице передаётся «агент ждёт fix.zip» (waiting, AgentRuns.awaitingFix) — работает вместе с auto_fix.js 1.7 (повторы вместо одной попытки). Откат: ClaudeTab.kt 3.6.
@@ -25,7 +26,7 @@ import android.os.Build
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
-import android.provider.Settings
+import android.os.PowerManager
 import android.util.Base64
 import android.view.Gravity
 import android.view.View
@@ -51,6 +52,7 @@ import java.util.ArrayDeque
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import kotlin.math.roundToInt
+import kotlin.random.Random
 
 /**
  * Вкладка «Claude» (set2s_10): отдельный WebView с https://claude.ai, который лежит поверх области содержимого
@@ -60,7 +62,7 @@ import kotlin.math.roundToInt
  * статус раз в несколько секунд читается из страницы и отдаётся вкладке (claudeState).
  * Скрытие — сдвиг за край (а не INVISIBLE): скрытый WebView Chromium считает невидимым и душит таймеры страницы.
  */
-class ClaudeTab(private val activity: MainActivity, private val host: FrameLayout, val tabId: String = MAIN_ID) {
+class ClaudeTab(private val appCtx: Context, val tabId: String = MAIN_ID) {
 
     companion object {
         const val HOME_URL = "https://claude.ai/"
@@ -88,6 +90,10 @@ class ClaudeTab(private val activity: MainActivity, private val host: FrameLayou
         private const val KEY_PLAIN_CHATS = "plain_chats"
         private const val MAX_PLAIN_CHATS = 60
         private const val OFFSCREEN_X = 20000f
+        /** Безоконная отправка стоит без движения столько при погашенном экране — включаем экран приглушённо ([screenAssist]). */
+        private const val SCREEN_ASSIST_AFTER_MS = 20_000L
+        /** Экран, включённый страховкой, гаснет сам не позже чем через столько. */
+        private const val SCREEN_ASSIST_MS = 90_000L
         private const val STATUS_POLL_MS = 4000L
         /** На сколько dp страница claude.ai шире видимой области с каждой стороны (боковые поля уходят за границы; было ~17 dp, станет ~6 dp). 0 — как раньше. */
         private const val CROP_DP = 11f
@@ -101,7 +107,11 @@ class ClaudeTab(private val activity: MainActivity, private val host: FrameLayou
     private val profileName: String? = if (tabId == MAIN_ID) null else "claude_$tabId"
     private fun k(base: String): String = if (tabId == MAIN_ID) base else base + "_" + tabId
     private val handler = Handler(Looper.getMainLooper())
-    private val prefs = activity.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+    private val prefs = appCtx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+    /** Окно приложения, если оно сейчас есть; null — страницы живут без окна (в окне-насесте). */
+    private val window: ClaudeWindow? get() = ClaudeRuntime.window
+    /** FrameLayout окна, куда кладётся WebView, когда приложение на экране; null — окна нет. */
+    private val host: FrameLayout? get() = window?.webHost
     private var view: WebView? = null
     private var shown = false
     private var lastStatus = "{}"
@@ -138,7 +148,7 @@ class ClaudeTab(private val activity: MainActivity, private val host: FrameLayou
     /** Прямоугольник области в CSS-пикселях страницы приложения (координаты внутри главного WebView). */
     fun show(x: Double, y: Double, w: Double, h: Double) {
         val v = ensureView()
-        val d = activity.resources.displayMetrics.density
+        val d = appCtx.resources.displayMetrics.density
         val wPx = (w * d).roundToInt().coerceAtLeast(1)
         val hPx = (h * d).roundToInt().coerceAtLeast(1)
         // WebView шире видимой области на CROP_DP с каждой стороны: боковые поля claude.ai уходят за границы (SiteWebView.setCrop)
@@ -156,7 +166,7 @@ class ClaudeTab(private val activity: MainActivity, private val host: FrameLayou
         } // иначе WebView в окне-насесте: положение восстановит perchOff
         shown = true
         if (visSentGone) { visSentGone = false; try { v.dispatchWindowVisibilityChanged(View.VISIBLE) } catch (e: Throwable) { } }
-        activity.setSiteKeyboardOverlay(true)
+        window?.setSiteKeyboardOverlay(true)
         // Зашли на вкладку, а отправка стоит без движения (скрипт не запустился) — подталкиваем: страница грузится заново.
         job?.let { if (!it.done && (it.lastSig.isEmpty() || it.lastSig.startsWith("idle")) && System.currentTimeMillis() - it.lastChangeAt > TASK_KICK_MS) restartJob(it, v) }
     }
@@ -164,7 +174,8 @@ class ClaudeTab(private val activity: MainActivity, private val host: FrameLayou
     /** Экранная клавиатура окно не сжимает (вкладки на местах): WebView укорачивается до её верха. */
     private fun layoutShown(v: WebView) {
         if (perch != null) return // в окне-насесте размер WebView не трогаем
-        val h = if (kb > 0) minOf(rH, maxOf(1, host.height - kb - rT)) else rH
+        val hostNow = host ?: return // окна нет — класть некуда
+        val h = if (kb > 0) minOf(rH, maxOf(1, hostNow.height - kb - rT)) else rH
         val cur = v.layoutParams as? FrameLayout.LayoutParams
         if (cur != null && cur.width == rW && cur.height == h && cur.leftMargin == rL && cur.topMargin == rT) return
         val lp = FrameLayout.LayoutParams(rW, h)
@@ -186,7 +197,7 @@ class ClaudeTab(private val activity: MainActivity, private val host: FrameLayou
      */
     fun setHoles(spec: String?) {
         if (Build.VERSION.SDK_INT < 29) return
-        val d = activity.resources.displayMetrics.density
+        val d = appCtx.resources.displayMetrics.density
         val list = ArrayList<RectF>()
         if (!spec.isNullOrEmpty() && spec.length < 400) {
             for (part in spec.split(";")) {
@@ -203,8 +214,7 @@ class ClaudeTab(private val activity: MainActivity, private val host: FrameLayou
     fun hide() {
         shown = false
         (view as? SiteWebView)?.setCrop(0, 0)
-        activity.siteSelectionMenu.hide()
-        activity.setSiteKeyboardOverlay(false)
+        window?.let { it.siteSelectionMenu.hide(); it.setSiteKeyboardOverlay(false) }
         val v = view ?: return
         v.clearFocus()
         syncRender(v)
@@ -246,7 +256,7 @@ class ClaudeTab(private val activity: MainActivity, private val host: FrameLayou
     }
 
     private fun toast(msg: String) {
-        try { android.widget.Toast.makeText(activity, msg, android.widget.Toast.LENGTH_SHORT).show() } catch (e: Exception) { }
+        ClaudeRuntime.ui { try { android.widget.Toast.makeText(appCtx, msg, android.widget.Toast.LENGTH_SHORT).show() } catch (e: Exception) { } }
     }
 
     /** JSON для вкладки: настройки + последний прочитанный из страницы статус. */
@@ -263,6 +273,7 @@ class ClaudeTab(private val activity: MainActivity, private val host: FrameLayou
     fun destroy() {
         failAllTasks("вкладка закрыта")
         handler.removeCallbacksAndMessages(null)
+        screenAssist(false)
         dropPerch()
         val v = view ?: return
         view = null
@@ -293,6 +304,8 @@ class ClaudeTab(private val activity: MainActivity, private val host: FrameLayou
         val attempt: String = java.util.UUID.randomUUID().toString().replace("-", "").take(16)
         /** Сообщение уже могло уйти (скрипт дошёл до «Отправить» или страница в чате): страницу заново не грузим. */
         @Volatile var sentSeen = false
+        /** Страховка погашенного экрана уже включалась для этой отправки. */
+        @Volatile var assisted = false
         fun deleteFiles() {
             try { zip?.delete() } catch (e: Exception) { }
             images.forEach { try { it.file.delete() } catch (e: Exception) { } }
@@ -313,7 +326,7 @@ class ClaudeTab(private val activity: MainActivity, private val host: FrameLayou
         val v = ensureView()
         j.lastChangeAt = System.currentTimeMillis()
         renderBehind(v)
-        if (appHidden) syncRender(v) // приложение свёрнуто: страницу сразу в окно-насест, чтобы она получала кадры
+        if (hiddenNow()) syncRender(v) // приложение свёрнуто или окна нет: страницу сразу в окно-насест, чтобы она получала кадры
         v.loadUrl(NEW_URL)
         handler.postDelayed(jobTimeout, TASK_TIMEOUT_MS)
         handler.postDelayed(taskPoll, TASK_POLL_MS)
@@ -329,7 +342,7 @@ class ClaudeTab(private val activity: MainActivity, private val host: FrameLayou
      * Закрытый, но нарисованный WebView Chromium не усыпляет; вне экрана страницу могут не рисовать, и claude.ai не успевает собрать поле ввода.
      */
     private fun renderBehind(v: WebView) {
-        if (shown || perch != null) return
+        if (shown || perch != null || host == null) return
         behind = true
         setKeepAwake(v, true)
         try { v.onResume(); v.resumeTimers() } catch (e: Throwable) { }
@@ -370,34 +383,92 @@ class ClaudeTab(private val activity: MainActivity, private val host: FrameLayou
     // замирают requestAnimationFrame и CSS-анимации, и панель просмотра fix.zip не достраивается (нет кнопки «Скачать»). Поэтому на время работы
     // агента WebView переезжает в отдельное окно поверх приложений — его система продолжает рисовать (так же держится видео вкладок-сайтов: FloatingVideo).
 
-    /** Окно-насест с WebView этой вкладки; null — WebView лежит в [host]. */
+    /** Окно-насест с WebView этой вкладки; null — WebView лежит в [host] (или окна нет и WebView отцеплен). */
     private var perch: FrameLayout? = null
+    private var perchLp: WindowManager.LayoutParams? = null
     private var perchNoted = false
+    /** Где сейчас точка (px экрана) и недавние места: см. [PerchSpot]. Живут, пока жива вкладка, — новое окно-насест не повторяет прежние места. */
+    private var perchX = -1
+    private var perchY = -1
+    private val perchRecent = ArrayList<Pair<Int, Int>>()
+    private val perchRnd: Random = Random.Default
 
-    private fun overlayAllowed(): Boolean = try {
-        Build.VERSION.SDK_INT < 23 || Settings.canDrawOverlays(activity)
-    } catch (e: Exception) { false }
+    private fun overlayAllowed(): Boolean = ClaudeRuntime.canPerch(appCtx)
 
-    private fun windowManager(): WindowManager = activity.getSystemService(Context.WINDOW_SERVICE) as WindowManager
+    private fun windowManager(): WindowManager = appCtx.getSystemService(Context.WINDOW_SERVICE) as WindowManager
 
     private fun perchNote(msg: String) {
         if (perchNoted) return
         perchNoted = true
-        try { AutoCommit.recordNote(activity, msg) } catch (e: Exception) { }
+        try { AutoCommit.recordNote(appCtx, msg) } catch (e: Exception) { }
+    }
+
+    /** Приложение свёрнуто или окна приложения нет вовсе: страница живёт без окна приложения. */
+    private fun hiddenNow(): Boolean = appHidden || window == null
+
+    /** Размер экрана в px (вместе с системными панелями): в его пределах выбирается место точки. */
+    @Suppress("DEPRECATION")
+    private fun screenSize(): Pair<Int, Int> {
+        try {
+            val wm = windowManager()
+            if (Build.VERSION.SDK_INT >= 30) {
+                val b = wm.currentWindowMetrics.bounds
+                if (b.width() > 0 && b.height() > 0) return Pair(b.width(), b.height())
+            } else {
+                val dm = android.util.DisplayMetrics()
+                wm.defaultDisplay.getRealMetrics(dm)
+                if (dm.widthPixels > 0 && dm.heightPixels > 0) return Pair(dm.widthPixels, dm.heightPixels)
+            }
+        } catch (e: Throwable) { }
+        val dm = appCtx.resources.displayMetrics
+        return Pair(dm.widthPixels, dm.heightPixels)
+    }
+
+    /** Новое случайное место точки (см. [PerchSpot.next]); запоминается в недавних. */
+    private fun pickPerchSpot(): Pair<Int, Int> {
+        val size = screenSize()
+        val p = PerchSpot.next(perchX, perchY, size.first, size.second, perchRecent, perchRnd)
+        perchX = p.first
+        perchY = p.second
+        PerchSpot.remember(perchRecent, p)
+        android.util.Log.d("ClaudeTab", "perch " + tabId + " x=" + p.first + " y=" + p.second + " screen=" + size.first + "x" + size.second)
+        return p
+    }
+
+    /** Каждые 2–3 минуты точка перескакивает на новое место: тот же WebView, страница не перезагружается и не мигает. */
+    private val perchMove = object : Runnable {
+        override fun run() {
+            val box = perch
+            val lp = perchLp
+            if (box == null || lp == null) return
+            try {
+                val spot = pickPerchSpot()
+                lp.x = spot.first
+                lp.y = spot.second
+                windowManager().updateViewLayout(box, lp)
+            } catch (e: Exception) { }
+            handler.postDelayed(this, PerchSpot.delayMs(perchRnd))
+        }
+    }
+
+    private fun schedulePerchMove() {
+        handler.removeCallbacks(perchMove)
+        handler.postDelayed(perchMove, PerchSpot.delayMs(perchRnd))
     }
 
     /** WebView переезжает в крошечное окно поверх приложений. true — он там (уже был или переехал). */
     private fun perchOn(v: WebView): Boolean {
         if (perch != null) return true
         if (!overlayAllowed()) {
-            perchNote("свёрнутому приложению нужно разрешение «Поверх других приложений»: без него страница Claude в фоне не рисуется и fix.zip не скачивается")
+            perchNote("страницам Claude без открытого приложения нужно разрешение «Поверх других приложений»: без него страница в фоне не рисуется, «Привет» по расписанию и fix.zip не работают")
             return false
         }
-        val dm = activity.resources.displayMetrics
+        val dm = appCtx.resources.displayMetrics
+        val hostNow = host
         // размер WebView остаётся прежним — страница не перестраивается, окно показывает лишь его угол
-        val w = if (v.width > 0) v.width else if (host.width > 0) host.width else dm.widthPixels
-        val h = if (v.height > 0) v.height else if (host.height > 0) host.height else dm.heightPixels
-        val box = FrameLayout(activity)
+        val w = if (v.width > 0) v.width else if (hostNow != null && hostNow.width > 0) hostNow.width else dm.widthPixels
+        val h = if (v.height > 0) v.height else if (hostNow != null && hostNow.height > 0) hostNow.height else dm.heightPixels
+        val box = FrameLayout(ClaudeRuntime.viewContext())
         box.clipChildren = true
         val type = if (Build.VERSION.SDK_INT >= 26) WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY else WindowManager.LayoutParams.TYPE_PHONE
         val flags = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
@@ -405,8 +476,12 @@ class ClaudeTab(private val activity: MainActivity, private val host: FrameLayou
             WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS or
             WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED // без него WebView в окне не рисуется
         val lp = WindowManager.LayoutParams(1, 1, type, flags, PixelFormat.TRANSLUCENT)
-        lp.gravity = Gravity.BOTTOM or Gravity.END
-        lp.alpha = 0.01f // точка 1×1 px в углу экрана, глазом не видна
+        // абсолютные координаты экрана; место каждый раз случайное (AMOLED: один и тот же пиксель постоянно гореть не должен)
+        lp.gravity = Gravity.TOP or Gravity.START
+        val spot = pickPerchSpot()
+        lp.x = spot.first
+        lp.y = spot.second
+        lp.alpha = 0.01f // точка 1×1 px, глазом не видна
         try {
             (v.parent as? ViewGroup)?.removeView(v)
             v.translationX = 0f
@@ -417,6 +492,8 @@ class ClaudeTab(private val activity: MainActivity, private val host: FrameLayou
             box.addView(v, FrameLayout.LayoutParams(w, h))
             windowManager().addView(box, lp)
             perch = box
+            perchLp = lp
+            schedulePerchMove()
             return true
         } catch (e: Exception) {
             try { box.removeView(v) } catch (e2: Exception) { }
@@ -427,10 +504,12 @@ class ClaudeTab(private val activity: MainActivity, private val host: FrameLayou
         }
     }
 
-    /** Окно-насест убирается, WebView возвращается в [host] на своё место. */
+    /** Окно-насест убирается, WebView возвращается в [host] на своё место (окна нет — остаётся отцепленным). */
     private fun perchOff(v: WebView?) {
         val box = perch ?: return
         perch = null
+        perchLp = null
+        handler.removeCallbacks(perchMove)
         try { windowManager().removeViewImmediate(box) } catch (e: Exception) { }
         val w = v ?: view
         if (w != null) backToHost(w)
@@ -440,15 +519,18 @@ class ClaudeTab(private val activity: MainActivity, private val host: FrameLayou
     private fun dropPerch() {
         val box = perch ?: return
         perch = null
+        perchLp = null
+        handler.removeCallbacks(perchMove)
         try { windowManager().removeViewImmediate(box) } catch (e: Exception) { }
         try { box.removeAllViews() } catch (e: Exception) { }
     }
 
-    /** WebView снова в [host]: на экране (если вкладка открыта), под главным окном (агент работает) или за краем (простой). */
+    /** WebView снова в [host]: на экране (если вкладка открыта), под главным окном (агент работает) или за краем (простой). Окна нет — WebView просто отцепляется. */
     private fun backToHost(v: WebView) {
         (v.parent as? ViewGroup)?.removeView(v)
-        host.addView(v, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
-        val d = activity.resources.displayMetrics.density
+        val hostNow = host ?: return
+        hostNow.addView(v, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+        val d = appCtx.resources.displayMetrics.density
         (v as? SiteWebView)?.setHoles(holes, 8f * d)
         if (shown) {
             val crop = if (Build.VERSION.SDK_INT >= 29) (CROP_DP * d).roundToInt() else 0
@@ -476,6 +558,59 @@ class ClaudeTab(private val activity: MainActivity, private val host: FrameLayou
         syncRender(v)
     }
 
+    /**
+     * Открылось окно приложения ([ClaudeRuntime.adopt], MainActivity.buildLayout): WebView подписывается на меню выделения нового окна.
+     * Если он сидит в окне-насесте, там и остаётся до [onAppVisible] (идущая отправка не прерывается); если отцеплен — возвращается в окно.
+     */
+    fun onWindowAdopted() {
+        val v = view ?: return
+        (v as? SiteWebView)?.selectionListener = window?.siteSelectionMenu
+        if (perch != null) return
+        backToHost(v)
+    }
+
+    /**
+     * Окно приложения уничтожено ([ClaudeRuntime.release], MainActivity.onDestroy): WebView НЕ уничтожается. Он выходит из окна приложения
+     * (иначе держит дерево уничтоженной Activity) и, если у агента есть работа, живёт в окне-насесте; без работы остаётся отцепленным.
+     */
+    fun onWindowReleased() {
+        shown = false
+        val v = view ?: return
+        (v as? SiteWebView)?.let { it.selectionListener = null; it.setCrop(0, 0); it.setHoles(emptyList(), 0f) }
+        try { v.clearFocus() } catch (e: Exception) { }
+        if (perch == null) (v.parent as? ViewGroup)?.removeView(v)
+        syncRender(v)
+    }
+
+    // ---------- страховка: отправка без окна при погашенном экране ----------
+    // Неизвестное (ТЗ 3.4): получает ли окно-насест кадры при выключенном экране. Если отправка «Привета» стоит без движения при погашенном экране —
+    // экран на время отправки включается приглушённо (SCREEN_DIM + ACQUIRE_CAUSES_WAKEUP), не дольше SCREEN_ASSIST_MS; в нормальном случае экран не трогается.
+    private var screenLock: PowerManager.WakeLock? = null
+
+    private fun screenIsOff(): Boolean = try {
+        !(appCtx.getSystemService(Context.POWER_SERVICE) as PowerManager).isInteractive
+    } catch (e: Throwable) { false }
+
+    @Suppress("DEPRECATION")
+    private fun screenAssist(on: Boolean) {
+        try {
+            if (on) {
+                if (screenLock?.isHeld == true) return
+                val pm = appCtx.getSystemService(Context.POWER_SERVICE) as PowerManager
+                val l = pm.newWakeLock(PowerManager.SCREEN_DIM_WAKE_LOCK or PowerManager.ACQUIRE_CAUSES_WAKEUP, "lifetracker:agentscreen")
+                l.setReferenceCounted(false)
+                l.acquire(SCREEN_ASSIST_MS)
+                screenLock = l
+            } else {
+                val l = screenLock
+                screenLock = null
+                if (l != null && l.isHeld) l.release()
+            }
+        } catch (e: Throwable) {
+            // без страховки отправка идёт как есть
+        }
+    }
+
     private fun parkOffscreen(v: WebView) {
         if (perch != null) return // за краем экрана WebView в окне-насесте кадров не получает
         behind = false
@@ -501,9 +636,10 @@ class ClaudeTab(private val activity: MainActivity, private val host: FrameLayou
         val need = needsRender()
         setKeepAwake(v, need)
         // Приложение свёрнуто, а у агента есть работа: WebView живёт в окне-насесте (там страница получает кадры), иначе возвращается на место.
-        if (appHidden && need) {
+        if (hiddenNow() && need) {
             if (perch != null || perchOn(v)) return
         } else if (perch != null) perchOff(v)
+        if (host == null) return // окна нет, насеста тоже: WebView отцеплен, класть некуда
         if (shown) return
         if (need) {
             if (!behind) renderBehind(v)
@@ -574,11 +710,13 @@ class ClaudeTab(private val activity: MainActivity, private val host: FrameLayou
                     // страница ушла в чат — сообщение отправлено, скрипт остался в прежней странице; заново не отправляем
                     if (j.gen > 0 && onChatPage(v)) { j.sentSeen = true; finishJob(j, true, ""); return@evaluateJavascript }
                     // скрипт отправки ещё не стартовал (или страница потеряла его): ждём, а если долго — грузим заново
+                    assistScreenIfStuck(j, now)
                     if (now - j.lastChangeAt > TASK_STALL_MS) restartJob(j, v)
                     return@evaluateJavascript
                 }
                 val sig = o.optString("state") + "|" + o.optString("msg")
                 if (sig != j.lastSig) { j.lastSig = sig; j.lastChangeAt = now }
+                assistScreenIfStuck(j, now)
                 if (o.optString("state") == "working") j.stage = o.optString("msg")
                 if (o.optString("msg") == STAGE_SENT) j.sentSeen = true
                 o.optString("path").let { if (it.startsWith("/chat/")) j.chatPath = it }
@@ -591,9 +729,20 @@ class ClaudeTab(private val activity: MainActivity, private val host: FrameLayou
         }
     }
 
+    /** Отправка стоит без движения, окно приложения не рисуется (или его нет), а экран погашен — на время отправки включаем экран приглушённо. Один раз за отправку. */
+    private fun assistScreenIfStuck(j: TaskJob, now: Long) {
+        if (j.assisted || j.done) return
+        if (!hiddenNow() || now - j.lastChangeAt < SCREEN_ASSIST_AFTER_MS) return
+        if (!screenIsOff()) return
+        j.assisted = true
+        screenAssist(true)
+        try { AutoCommit.recordNote(appCtx, "отправка без окна при погашенном экране застряла на " + (SCREEN_ASSIST_AFTER_MS / 1000) + " с — экран включён приглушённо на время отправки") } catch (e: Exception) { }
+    }
+
     private fun finishJob(j: TaskJob, ok: Boolean, msg: String) {
         if (j.done) return
         j.done = true
+        if (j.assisted) screenAssist(false)
         handler.removeCallbacks(jobTimeout)
         handler.removeCallbacks(taskPoll)
         // обычная задача ушла: чат запоминается, чтобы fix.zip в нём не забирался автоматически (адрес берём у страницы, а если её нет — у самой вкладки)
@@ -617,6 +766,7 @@ class ClaudeTab(private val activity: MainActivity, private val host: FrameLayou
     private fun finishJobNoNext(j: TaskJob, msg: String) {
         if (j.done) return
         j.done = true
+        if (j.assisted) screenAssist(false)
         ClaudeTaskResults.add(j.reqId, false, msg)
         j.deleteFiles()
     }
@@ -643,7 +793,7 @@ class ClaudeTab(private val activity: MainActivity, private val host: FrameLayou
     private fun startUpload(v: WebView, j: TaskJob) {
         val myGen = ++j.gen
         val script = try {
-            activity.assets.open("claude/send_task.js").bufferedReader(Charsets.UTF_8).use { it.readText() }
+            appCtx.assets.open("claude/send_task.js").bufferedReader(Charsets.UTF_8).use { it.readText() }
         } catch (e: Exception) {
             finishJob(j, false, "в приложении нет скрипта отправки")
             return
@@ -659,7 +809,7 @@ class ClaudeTab(private val activity: MainActivity, private val host: FrameLayou
                 for ((idx, f) in files) {
                     if (idx > 0) {
                         val size = f.length()
-                        activity.runOnUiThread {
+                        ClaudeRuntime.ui {
                             val cur = view
                             if (cur != null && !j.done && j.gen == myGen) cur.evaluateJavascript("window.__ltTaskInit(" + size + ", " + idx + ")", null)
                         }
@@ -673,7 +823,7 @@ class ClaudeTab(private val activity: MainActivity, private val host: FrameLayou
                             if (n <= 0) break
                             val b64 = Base64.encodeToString(raw, 0, n, Base64.NO_WRAP)
                             val latch = CountDownLatch(1)
-                            activity.runOnUiThread {
+                            ClaudeRuntime.ui {
                                 val cur = view
                                 if (cur == null || j.done || j.gen != myGen) latch.countDown()
                                 else cur.evaluateJavascript("window.__ltTaskPut&&window.__ltTaskPut('" + b64 + "', " + idx + ")") { latch.countDown() }
@@ -687,11 +837,11 @@ class ClaudeTab(private val activity: MainActivity, private val host: FrameLayou
                 val imgs = JSONArray()
                 j.images.forEach { imgs.put(JSONObject().put("name", it.name).put("type", it.mime)) }
                 val cfg = JSONObject().put("reqId", j.reqId).put("text", j.text).put("name", if (zip != null) ClaudeTaskZip.FILE_NAME else "").put("plain", j.plain).put("images", imgs).put("attempt", j.attempt).toString()
-                activity.runOnUiThread {
+                ClaudeRuntime.ui {
                     if (!j.done && j.gen == myGen) view?.evaluateJavascript("window.__ltTaskStart(" + cfg + ")", null)
                 }
             } catch (e: Exception) {
-                activity.runOnUiThread { if (j.gen == myGen) finishJob(j, false, "не удалось передать архив странице: " + (e.message ?: "ошибка")) }
+                ClaudeRuntime.ui { if (j.gen == myGen) finishJob(j, false, "не удалось передать архив странице: " + (e.message ?: "ошибка")) }
             }
         }.start()
     }
@@ -712,12 +862,12 @@ class ClaudeTab(private val activity: MainActivity, private val host: FrameLayou
             var zip: File? = null
             var err = ""
             try {
-                val file: File = try { ClaudeTaskZip.download(activity.cacheDir, rid) } catch (e: Exception) { throw IOException("не удалось скачать репозиторий: " + (e.message ?: "нет сети")) }
+                val file: File = try { ClaudeTaskZip.download(appCtx.cacheDir, rid) } catch (e: Exception) { throw IOException("не удалось скачать репозиторий: " + (e.message ?: "нет сети")) }
                 zip = file
                 val script = try {
-                    activity.assets.open("claude/attach_repo.js").bufferedReader(Charsets.UTF_8).use { it.readText() }
+                    appCtx.assets.open("claude/attach_repo.js").bufferedReader(Charsets.UTF_8).use { it.readText() }
                 } catch (e: Exception) { throw IOException("в приложении нет скрипта прикрепления") }
-                activity.runOnUiThread { toast("Прикрепляю архив к диалогу…") }
+                ClaudeRuntime.ui { toast("Прикрепляю архив к диалогу…") }
                 runOnUiAndWait { cur -> cur.evaluateJavascript(script + "\nwindow.__ltAttachInit(" + file.length() + ");", null) }
                 file.inputStream().use { ins ->
                     val raw = ByteArray(TASK_CHUNK)
@@ -756,7 +906,7 @@ class ClaudeTab(private val activity: MainActivity, private val host: FrameLayou
                 try { zip?.delete() } catch (e: Exception) { }
                 attaching = false
             }
-            activity.runOnUiThread { toast(if (err.isEmpty()) "Репозиторий прикреплён к диалогу" else "Не прикрепил архив: $err") }
+            ClaudeRuntime.ui { toast(if (err.isEmpty()) "Репозиторий прикреплён к диалогу" else "Не прикрепил архив: $err") }
         }.start()
         return true
     }
@@ -765,7 +915,7 @@ class ClaudeTab(private val activity: MainActivity, private val host: FrameLayou
     private fun runOnUiAndWait(block: (WebView) -> Unit) {
         val latch = CountDownLatch(1)
         var gone = false
-        activity.runOnUiThread {
+        ClaudeRuntime.ui {
             try { val cur = view; if (cur == null) gone = true else block(cur) } catch (e: Exception) { gone = true } finally { latch.countDown() }
         }
         if (!latch.await(30, TimeUnit.SECONDS)) throw IOException("страница не отвечает")
@@ -776,7 +926,7 @@ class ClaudeTab(private val activity: MainActivity, private val host: FrameLayou
     private fun evalAndWait(js: String): String? {
         val latch = CountDownLatch(1)
         var out: String? = null
-        activity.runOnUiThread {
+        ClaudeRuntime.ui {
             try { val cur = view; if (cur == null) latch.countDown() else cur.evaluateJavascript(js) { r -> out = r; latch.countDown() } } catch (e: Exception) { latch.countDown() }
         }
         return if (latch.await(10, TimeUnit.SECONDS)) out else null
@@ -797,7 +947,7 @@ class ClaudeTab(private val activity: MainActivity, private val host: FrameLayou
     @SuppressLint("SetJavaScriptEnabled")
     private fun ensureView(): WebView {
         view?.let { return it }
-        val v = SiteWebView(activity)
+        val v = SiteWebView(ClaudeRuntime.viewContext()) // контекст приложения в теме приложения: WebView не привязан к Activity
         // Профиль задаётся до любых других действий с WebView. Не вышло — вкладка не грузит claude.ai (общий вход подставлять нельзя).
         var profileOk = true
         if (profileName != null) {
@@ -809,9 +959,9 @@ class ClaudeTab(private val activity: MainActivity, private val host: FrameLayou
                 }
             } catch (e: Throwable) { false }
         }
-        v.setHoles(holes, 8f * activity.resources.displayMetrics.density)
-        v.selectionListener = activity.siteSelectionMenu
-        v.hotkeyForwarder = { combo -> activity.forwardHotkey(combo) }
+        v.setHoles(holes, 8f * appCtx.resources.displayMetrics.density)
+        v.selectionListener = window?.siteSelectionMenu // нет окна — нет и меню; подпишется при открытии окна (onWindowAdopted)
+        v.hotkeyForwarder = { combo -> window?.forwardHotkey(combo) }
         v.setBackgroundColor(0xFFFFFFFF.toInt())
         v.isVerticalScrollBarEnabled = false
         v.isHorizontalScrollBarEnabled = false
@@ -839,10 +989,10 @@ class ClaudeTab(private val activity: MainActivity, private val host: FrameLayou
                 val decide = { expected: Boolean ->
                     // в чате «обычной задачи» fix.zip не коммитится: файл скачивается как любой другой
                     val taken = if (inPlainChat(v)) false else try {
-                        AutoCommit.intercept(activity, v, PageDownloadLogic.pageFileName(disposition, mime), url, ua, mime, cookieMgr(), expected, tabId)
+                        AutoCommit.intercept(appCtx, v, PageDownloadLogic.pageFileName(disposition, mime), url, ua, mime, cookieMgr(), expected, tabId)
                     } catch (e: Exception) { false }
                     if (!taken) {
-                        try { DownloadLauncher.handlePage(activity, v, url, ua, disposition, mime, v.url, "set2s_10", cookieMgr()) } catch (e: Exception) { }
+                        try { window?.downloadPageFile(v, url, ua, disposition, mime, v.url, "set2s_10", cookieMgr()) } catch (e: Exception) { } // без окна файл со страницы не сохраняется: fix.zip забирает AutoCommit выше
                     }
                 }
                 try {
@@ -892,9 +1042,10 @@ class ClaudeTab(private val activity: MainActivity, private val host: FrameLayou
 
             override fun onRenderProcessGone(view: WebView?, detail: RenderProcessGoneDetail?): Boolean {
                 // Процесс рендера упал: убираем WebView, при следующем заходе на вкладку он создастся заново.
-                activity.runOnUiThread {
+                ClaudeRuntime.ui {
                     val old = this@ClaudeTab.view
                     this@ClaudeTab.view = null
+                    dropPerch() // WebView упавшей страницы мог сидеть в окне-насесте: окно снимается вместе с ним
                     if (old != null) {
                         (old.parent as? ViewGroup)?.removeView(old)
                         old.destroy()
@@ -911,11 +1062,16 @@ class ClaudeTab(private val activity: MainActivity, private val host: FrameLayou
                 view: WebView?,
                 callback: ValueCallback<Array<Uri>>?,
                 params: FileChooserParams?
-            ): Boolean = activity.handleFileChooser(callback, params)
+            ): Boolean {
+                val w = window
+                if (w != null) return w.handleFileChooser(callback, params)
+                try { callback?.onReceiveValue(null) } catch (e: Exception) { } // без окна выбирать файл некому
+                return true
+            }
         }
 
         v.translationX = OFFSCREEN_X
-        host.addView(v, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+        host?.addView(v, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)) // окна нет — WebView отцеплен, насест подставит syncRender
         view = v
         if (profileOk) v.loadUrl(HOME_URL)
         else v.loadDataWithBaseURL(null,
@@ -959,7 +1115,7 @@ class ClaudeTab(private val activity: MainActivity, private val host: FrameLayou
                             if (o.optBoolean("gen", false) && o.optLong("stall", 0L) >= STALL_MS &&
                                 now - lastStallReload >= STALL_GAP_MS && AgentRuns.tabBusy(tabId)) {
                                 lastStallReload = now
-                                AutoCommit.recordNote(activity, "страница Claude зависла на ответе — перезагружена")
+                                AutoCommit.recordNote(appCtx, "страница Claude зависла на ответе — перезагружена")
                                 v.reload()
                             }
                             // инструменты кончились, а fix.zip ещё не отдан — сами отправляем «Далее» (если fix.zip уже пришёл, запуск сюда не попадёт)
@@ -973,7 +1129,7 @@ class ClaudeTab(private val activity: MainActivity, private val host: FrameLayou
                     } catch (e: Exception) { }
                 }
                 // Автоскачивание fix.zip (auto_fix.js): свежая настройка в страницу и ошибка скрипта — в «Последний результат».
-                v.evaluateJavascript("window.__ltFixCfg={enabled:" + (AutoCommit.autoClickReady(activity) && !inPlainChat(v)) + ",waiting:" + AgentRuns.awaitingFix(tabId) + "};(window.__ltFix?window.__ltFix.status():null)") { raw ->
+                v.evaluateJavascript("window.__ltFixCfg={enabled:" + (AutoCommit.autoClickReady(appCtx) && !inPlainChat(v)) + ",waiting:" + AgentRuns.awaitingFix(tabId) + "};(window.__ltFix?window.__ltFix.status():null)") { raw ->
                     try {
                         if (raw != null && raw.startsWith("{")) {
                             val o = JSONObject(raw)
@@ -981,7 +1137,7 @@ class ClaudeTab(private val activity: MainActivity, private val host: FrameLayou
                             if (sq != fixSeq) {
                                 fixSeq = sq
                                 val err = o.optString("error", "")
-                                if (err.isNotEmpty()) AutoCommit.recordNote(activity, err)
+                                if (err.isNotEmpty()) AutoCommit.recordNote(appCtx, err)
                             }
                         }
                     } catch (e: Exception) { }
@@ -1000,18 +1156,18 @@ class ClaudeTab(private val activity: MainActivity, private val host: FrameLayou
     private fun injectAutoFix(v: WebView?) {
         if (v == null) return
         val script = try {
-            activity.assets.open("claude/auto_fix.js").bufferedReader(Charsets.UTF_8).use { it.readText() }
+            appCtx.assets.open("claude/auto_fix.js").bufferedReader(Charsets.UTF_8).use { it.readText() }
         } catch (e: Exception) {
             return
         }
-        v.evaluateJavascript("window.__ltFixCfg={enabled:" + (AutoCommit.autoClickReady(activity) && !inPlainChat(v)) + ",waiting:" + AgentRuns.awaitingFix(tabId) + "};\n" + script, null)
+        v.evaluateJavascript("window.__ltFixCfg={enabled:" + (AutoCommit.autoClickReady(appCtx) && !inPlainChat(v)) + ",waiting:" + AgentRuns.awaitingFix(tabId) + "};\n" + script, null)
     }
 
     /** Скрипт состояния чата (agent_state.js): токены кончились / инструменты кончились — для плашки агента в острове. */
     private fun injectAgentState(v: WebView?) {
         if (v == null) return
         val script = try {
-            activity.assets.open("claude/agent_state.js").bufferedReader(Charsets.UTF_8).use { it.readText() }
+            appCtx.assets.open("claude/agent_state.js").bufferedReader(Charsets.UTF_8).use { it.readText() }
         } catch (e: Exception) {
             return
         }
@@ -1021,7 +1177,7 @@ class ClaudeTab(private val activity: MainActivity, private val host: FrameLayou
     private fun injectAuto(v: WebView?) {
         if (v == null) return
         val script = try {
-            activity.assets.open("claude/auto_next.js").bufferedReader(Charsets.UTF_8).use { it.readText() }
+            appCtx.assets.open("claude/auto_next.js").bufferedReader(Charsets.UTF_8).use { it.readText() }
         } catch (e: Exception) {
             return
         }
@@ -1035,7 +1191,7 @@ class ClaudeTab(private val activity: MainActivity, private val host: FrameLayou
         if (scheme == "about" || scheme == "blob" || scheme == "data") return false
         val h = uri.host?.lowercase() ?: return true
         if (scheme == "https" && ALLOWED_HOSTS.any { h == it || h.endsWith(".$it") }) return false
-        activity.openLink(uri)
+        window?.openLink(uri) // без окна ссылку открывать некому: переход просто не выполняется
         return true
     }
 }

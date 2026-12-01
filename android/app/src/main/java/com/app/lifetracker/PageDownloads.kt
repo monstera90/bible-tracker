@@ -1,4 +1,5 @@
 package com.app.lifetracker
+// Версия: 1.2 (01.12) — [fetchBlobBytes] принимает Context вместо MainActivity (параметр не использовался; автокоммит fix.zip работает и при закрытом окне приложения, ТЗ «Привет без открытого приложения»). Откат: PageDownloads.kt 1.1.
 // Версия: 1.1 (24.11) — `fetchBlobBytes`: тот же канал, но байты собираются в памяти (автокоммит fix.zip, AutoCommit). Откат: PageDownloads.kt 1.0.
 // Версия: 1.0 (22.11) — ТЗ «скачивание файлов» (TZ_downloads.md 1.1), этап 6 (6.6): сохранение `data:` и `blob:` со вкладок-сайтов и вкладки Claude внутри приложения, без внешнего браузера.
 
@@ -125,7 +126,7 @@ object PageDownloads {
      * [onDone] вызывается один раз: (байты, null) или (null, причина). Android 6.0+.
      */
     @RequiresApi(Build.VERSION_CODES.M)
-    fun fetchBlobBytes(activity: MainActivity, view: WebView, blobUrl: String, limit: Long, onDone: (ByteArray?, String?) -> Unit) {
+    fun fetchBlobBytes(activity: android.content.Context, view: WebView, blobUrl: String, limit: Long, onDone: (ByteArray?, String?) -> Unit) {
         try {
             val ports = view.createWebMessageChannel()
             val token = newToken()

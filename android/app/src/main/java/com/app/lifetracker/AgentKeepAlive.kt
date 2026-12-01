@@ -1,4 +1,5 @@
 package com.app.lifetracker
+// Версия: 1.3 (01.12) — служба, пока она работает, создаёт вкладки Claude процесса ([ClaudeRuntime.get], WebView при этом не создаются): так «Привет» по расписанию и очередь ClaudeQueue работают без открытого приложения (ТЗ TASK_HEADLESS_AGENTS.md). Откат: AgentKeepAlive.kt 1.2.
 // Версия: 1.2 (01.12) — «Привет» по расписанию ([AgentHelloSchedule]): [ensure] и служба подгружают расписание и дёргают [AgentHelloSchedule.tick] (раз в 5 с, пока горячо), подпись уведомления показывает ближайшее время «Привета». Откат: AgentKeepAlive.kt 1.1.
 // Версия: 1.1 (30.11) — подпись уведомления, пока fix.zip ждут конца перерыва («Агенты не должны работать», AgentSchedule). Откат: AgentKeepAlive.kt 1.0.
 // Версия: 1.0 (29.11) — работа агентов при свёрнутом приложении и заблокированном телефоне (ТЗ пользователя от 29.11). Служба переднего плана держит процесс (а с ним вкладки Claude, опросы страницы, очередь задач, автоскачивание fix.zip и автокоммит), пока у агентов есть дело; процессор не засыпает, пока ждём ответа Claude или действовать пора в ближайшие минуты; на моменты «через несколько часов» (снятие лимита токенов) ставится точный будильник. Откат: удалить файл, вызовы AgentKeepAlive из ClaudeTabs.kt, записи службы и приёмника из AndroidManifest.xml.
@@ -199,6 +200,7 @@ class AgentKeepAliveService : Service() {
     /** Одна проверка: нужна ли ещё служба, процессор, будильник. */
     private fun step() {
         handler.removeCallbacks(tick)
+        try { if (ClaudeRuntime.peek() == null) ClaudeRuntime.get(applicationContext) } catch (e: Exception) { } // без окна вкладки создаёт служба: к ним подключаются расписание «Привета» и очередь
         AgentHelloSchedule.tick() // подошло ли время «Привета» по расписанию (дёшево; сам ловит свои сбои)
         val now = System.currentTimeMillis()
         val keep = AgentRuns.keepState(now)

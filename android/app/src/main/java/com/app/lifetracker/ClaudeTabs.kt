@@ -1,4 +1,5 @@
 package com.app.lifetracker
+// Версия: 3.0 (01.12) — вкладки принадлежат процессу, а не окну (ТЗ «Привет без открытого приложения», 3.1–3.2): конструктор берёт контекст приложения вместо MainActivity и FrameLayout окна, создаёт и держит [ClaudeRuntime]; поток интерфейса — [ClaudeRuntime.ui]; окно подключается через [onWindowAdopted] / [onWindowReleased] (вкладки не уничтожаются вместе с окном); в [sendTask] исключение из экономии батареи спрашивается только при открытом окне, остров — через контекст приложения. Откат: ClaudeTabs.kt 2.9.
 // Версия: 2.9 (01.12) — «Привет» по расписанию ([AgentHelloSchedule]): [helloAgentIds] и [sendScheduledHello] (проход по всем агентам: занятым и без токенов «Привет» откладывается, остальным уходит принудительно), расписание подключается в init и отключается в destroy. Откат: ClaudeTabs.kt 2.8.
 // Версия: 2.8 (01.12) — [onAppHidden] / [onAppVisible]: свёрнутое приложение — страницы агентов с работой переезжают в окно-насест (ClaudeTab 3.9). Откат: ClaudeTabs.kt 2.7.
 // Версия: 2.7 (30.11) — агент, у которого кончились токены ([AgentRuns.tokensOutUntil]): «Привет» ему не шлётся (в `skipped`), в [helloState] приходит `tok`. Откат: ClaudeTabs.kt 2.6.
@@ -17,12 +18,11 @@ package com.app.lifetracker
 // Версия: 1.0 (24.11) — несколько вкладок Claude: диспетчер экземпляров [ClaudeTab]. Вкладка «main» — прежняя (общий вход приложения), остальные создаются кнопкой «+» ряда внутри вкладки Claude (claudetab.js), каждая со своим входом (профиль WebView). Методы повторяют [ClaudeTab]: вызовы моста claude* и MainActivity идут к ТЕКУЩЕЙ вкладке ([select]).
 
 import android.content.Context
-import android.widget.FrameLayout
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 
-class ClaudeTabs(private val activity: MainActivity, private val host: FrameLayout) {
+class ClaudeTabs(private val appCtx: Context) {
 
     companion object {
         private const val PREFS = "claude_tabs"
@@ -45,34 +45,34 @@ class ClaudeTabs(private val activity: MainActivity, private val host: FrameLayo
         }
     }
 
-    private val prefs = activity.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+    private val prefs = appCtx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
     private val tabs = LinkedHashMap<String, ClaudeTab>()
     @Volatile private var curId = ClaudeTab.MAIN_ID
     private var kb = 0
     private var holesSpec: String? = null
 
     init {
-        tabs[ClaudeTab.MAIN_ID] = ClaudeTab(activity, host, ClaudeTab.MAIN_ID)
+        tabs[ClaudeTab.MAIN_ID] = ClaudeTab(appCtx, ClaudeTab.MAIN_ID)
         inst = this
         AgentRuns.restore(object : AgentRuns.PendingStore { // запуски fix.zip, не доведённые до коммита, переживают перезапуск приложения
-            private val sp = activity.applicationContext.getSharedPreferences("agent_pending_fix", Context.MODE_PRIVATE)
+            private val sp = appCtx.getSharedPreferences("agent_pending_fix", Context.MODE_PRIVATE)
             override fun load(): String = sp.getString("runs", "") ?: ""
             override fun save(data: String) { sp.edit().putString("runs", data).apply() }
         })
         AgentHello.attach(object : AgentHello.Store { // окна токенов от «Привета» переживают перезапуск приложения
-            private val sp = activity.applicationContext.getSharedPreferences("agent_hello", Context.MODE_PRIVATE)
+            private val sp = appCtx.getSharedPreferences("agent_hello", Context.MODE_PRIVATE)
             override fun load(): String = sp.getString("tabs", "") ?: ""
             override fun save(data: String) { sp.edit().putString("tabs", data).apply() }
         })
-        ClaudeQueue.attach(this, activity.applicationContext)
-        AgentKeepAlive.attach(activity.applicationContext)
-        AgentHelloSchedule.attach(this, activity.applicationContext) // «Привет» по расписанию: будильник, догон пропущенного, опрос
+        ClaudeQueue.attach(this, appCtx)
+        AgentKeepAlive.attach(appCtx)
+        AgentHelloSchedule.attach(this, appCtx) // «Привет» по расписанию: будильник, догон пропущенного, опрос
     }
 
     /** Отправить «Далее» в текущий чат вкладки [id]; плашка агента снова «идёт», когда отправка удалась. */
     fun continueTask(id: String) {
         val tab = synchronized(this) { tabs[id] } ?: return
-        activity.runOnUiThread { tab.continueTask() }
+        ClaudeRuntime.ui { tab.continueTask() }
     }
 
     @Synchronized private fun cur(): ClaudeTab = tabs[curId] ?: tabs.getValue(ClaudeTab.MAIN_ID)
@@ -87,7 +87,7 @@ class ClaudeTabs(private val activity: MainActivity, private val host: FrameLayo
     @Synchronized private fun obtain(id: String): ClaudeTab? {
         tabs[id]?.let { return it }
         if (id == ClaudeTab.MAIN_ID || !ID_RE.matches(id)) return null
-        val t = ClaudeTab(activity, host, id)
+        val t = ClaudeTab(appCtx, id)
         if (kb > 0) t.setKeyboardInset(kb)
         holesSpec?.let { t.setHoles(it) }
         tabs[id] = t
@@ -105,7 +105,7 @@ class ClaudeTabs(private val activity: MainActivity, private val host: FrameLayo
         val prev = cur()
         curId = want
         // Выбор вступает в силу сразу (страница тут же читает claudeGetState), прятать прежнюю вкладку — в потоке интерфейса, до следующего claudeShow.
-        if (prev !== t) activity.runOnUiThread { prev.hide() }
+        if (prev !== t) ClaudeRuntime.ui { prev.hide() }
         if (want != ClaudeTab.MAIN_ID) {
             val ids = savedIds()
             if (want !in ids) saveIds(ids + want)
@@ -138,24 +138,26 @@ class ClaudeTabs(private val activity: MainActivity, private val host: FrameLayo
         }
         if (!ClaudeTaskResults.begin(rid)) return true // эта задача уже отправляется: вторую отправку не ставим
         AgentRuns.start(want, rid, plain = plain) // плашка агента в острове: шаг 1; у обычной задачи один шаг — «Claude думает», потом галочка
-        InAppIsland.ensureBackground(activity)
-        activity.runOnUiThread { AgentKeepAlive.askBatteryExemptionOnce(activity) } // один раз: без исключения из экономии батареи Doze замораживает агентов при долгом простое экрана
+        InAppIsland.ensureBackground(appCtx)
+        // один раз: без исключения из экономии батареи Doze замораживает агентов при долгом простое экрана; системное окно — только при открытом окне приложения
+        val win = ClaudeRuntime.window
+        if (win != null) ClaudeRuntime.ui { try { AgentKeepAlive.askBatteryExemptionOnce(win.activity) } catch (e: Exception) { } }
         Thread {
             try {
                 val images = try {
-                    ClaudeTaskImages.save(activity.cacheDir, rid, imagesJson)
+                    ClaudeTaskImages.save(appCtx.cacheDir, rid, imagesJson)
                 } catch (e: Exception) {
                     ClaudeTaskResults.add(rid, false, "не удалось принять картинки задачи: " + (e.message ?: "ошибка"))
                     return@Thread
                 }
                 val zip: File? = if (plain) null else try {
-                    ClaudeTaskZip.download(activity.cacheDir, rid)
+                    ClaudeTaskZip.download(appCtx.cacheDir, rid)
                 } catch (e: Exception) {
                     images.forEach { try { it.file.delete() } catch (x: Exception) { } }
                     ClaudeTaskResults.add(rid, false, "не удалось скачать репозиторий: " + (e.message ?: "нет сети"))
                     return@Thread
                 }
-                activity.runOnUiThread { tab.enqueueTask(rid, body, zip, images, plain) }
+                ClaudeRuntime.ui { tab.enqueueTask(rid, body, zip, images, plain) }
             } catch (e: Exception) {
                 ClaudeTaskResults.add(rid, false, "не удалось отправить: " + (e.message ?: "ошибка"))
             }
@@ -193,7 +195,7 @@ class ClaudeTabs(private val activity: MainActivity, private val host: FrameLayo
                     val rid = AgentHello.newReqId(id, now)
                     if (tab != null) {
                         if (AgentHello.begin(id, rid, now)) {
-                            activity.runOnUiThread { tab.enqueueTask(rid, AgentHello.TEXT, null, emptyList(), true) }
+                            ClaudeRuntime.ui { tab.enqueueTask(rid, AgentHello.TEXT, null, emptyList(), true) }
                             sent.put(id)
                         } else active.put(id) // «Привет» этому агенту уже отправляется
                     }
@@ -229,7 +231,7 @@ class ClaudeTabs(private val activity: MainActivity, private val host: FrameLayo
                 if (tab == null) {
                     wait[id] = "вкладка недоступна"
                 } else if (AgentHello.begin(id, rid, now, true)) {
-                    activity.runOnUiThread { tab.enqueueTask(rid, AgentHello.TEXT, null, emptyList(), true) }
+                    ClaudeRuntime.ui { tab.enqueueTask(rid, AgentHello.TEXT, null, emptyList(), true) }
                     started.add(id)
                 } else {
                     wait[id] = "отправляется"
@@ -252,7 +254,7 @@ class ClaudeTabs(private val activity: MainActivity, private val host: FrameLayo
     @Synchronized fun remove(id: String?) {
         val rid = id ?: return
         if (rid == ClaudeTab.MAIN_ID || !ID_RE.matches(rid)) return
-        val t = tabs.remove(rid) ?: ClaudeTab(activity, host, rid)
+        val t = tabs.remove(rid) ?: ClaudeTab(appCtx, rid)
         t.hide()
         t.purge()
         saveIds(savedIds().filter { it != rid })
@@ -297,6 +299,24 @@ class ClaudeTabs(private val activity: MainActivity, private val host: FrameLayo
     @Synchronized fun onAppHidden() { ClaudeTab.appHidden = true; tabs.values.forEach { it.onAppHidden() } }
     /** MainActivity.onStart: приложение снова на экране. */
     @Synchronized fun onAppVisible() { ClaudeTab.appHidden = false; tabs.values.forEach { it.onAppVisible() } }
+    /**
+     * Открылось окно приложения ([ClaudeRuntime.adopt]): уже существующие вкладки подхватываются — их WebView остаются теми же (страница и идущая отправка не теряются).
+     * Вкладка, чей WebView сидит в окне-насесте, вернётся на место, когда приложение станет видимым ([onAppVisible]).
+     */
+    @Synchronized fun onWindowAdopted() {
+        kb = 0
+        holesSpec = null
+        tabs.values.forEach { it.onWindowAdopted() }
+    }
+
+    /** Окно приложения уничтожено ([ClaudeRuntime.release]): вкладки живут дальше без окна — их WebView уходят в окно-насест. */
+    @Synchronized fun onWindowReleased() {
+        kb = 0
+        holesSpec = null
+        tabs.values.forEach { it.onWindowReleased() }
+    }
+
+    /** Процесс закрывает вкладки насовсем (в обычной работе не зовётся: окно приложения вкладки больше НЕ уничтожает). */
     @Synchronized fun destroy() {
         ClaudeQueue.detach(this)
         AgentHelloSchedule.detach(this)
