@@ -140,6 +140,7 @@ class ClaudeTab(private val activity: MainActivity, private val host: FrameLayou
         rH = hPx
         (v as? SiteWebView)?.setCrop(crop, crop)
         layoutShown(v)
+        behind = false
         v.translationZ = 0f
         v.translationX = 0f
         shown = true
@@ -193,7 +194,7 @@ class ClaudeTab(private val activity: MainActivity, private val host: FrameLayou
         activity.setSiteKeyboardOverlay(false)
         val v = view ?: return
         v.clearFocus()
-        if (taskActive()) renderBehind(v) else parkOffscreen(v)
+        syncRender(v)
     }
 
     fun reload() { view?.reload() }
@@ -314,6 +315,7 @@ class ClaudeTab(private val activity: MainActivity, private val host: FrameLayou
      */
     private fun renderBehind(v: WebView) {
         if (shown) return
+        behind = true
         try { v.onResume(); v.resumeTimers() } catch (e: Throwable) { }
         val cur = v.layoutParams as? FrameLayout.LayoutParams
         if (cur == null || cur.width != ViewGroup.LayoutParams.MATCH_PARENT || cur.height != ViewGroup.LayoutParams.MATCH_PARENT || cur.leftMargin != 0 || cur.topMargin != 0) {
@@ -324,11 +326,29 @@ class ClaudeTab(private val activity: MainActivity, private val host: FrameLayou
     }
 
     private fun parkOffscreen(v: WebView) {
+        behind = false
         v.translationZ = 0f
         v.translationX = OFFSCREEN_X
     }
 
     private fun taskActive(): Boolean = job?.let { !it.done } == true
+
+    /** Страница стоит под главным окном и рисуется (а не запаркована за краем экрана). */
+    @Volatile private var behind = false
+
+    /**
+     * Агенту нужна рисуемая страница: идёт отправка задачи или у него есть незаконченный запуск (ждёт ответа Claude, скачивает и коммитит fix.zip).
+     * Запаркованную за краем экрана страницу Chromium не рисует: ни кадров, ни анимаций, и интерфейс claude.ai (панель просмотра файла с кнопкой
+     * «Скачать») собирается нестабильно — автоскачивание fix.zip тогда не находит кнопку, а шаг 2 в острове висит. Поэтому, пока у агента есть
+     * работа, страница остаётся нарисованной под главным окном ([renderBehind]), а паркуется только в простое.
+     */
+    private fun needsRender(): Boolean = taskActive() || AgentRuns.tabBusy(tabId)
+
+    /** Привести положение скрытой вкладки в соответствие с работой агента (зовётся при скрытии, после задачи и из опроса). */
+    private fun syncRender(v: WebView) {
+        if (shown) return
+        if (needsRender()) { if (!behind) renderBehind(v) } else if (behind) parkOffscreen(v)
+    }
 
     // ---------- чаты «обычной задачи» ----------
     // В таких чатах fix.zip не качается автоматически и не коммитится: адреса (/chat/<id>) помнит вкладка (SharedPreferences, не больше MAX_PLAIN_CHATS).
@@ -423,7 +443,7 @@ class ClaudeTab(private val activity: MainActivity, private val host: FrameLayou
         ClaudeTaskResults.add(j.reqId, ok, msg)
         j.deleteFiles()
         if (job === j) job = null
-        if (taskQueue.isEmpty() && !shown) view?.let { parkOffscreen(it) }
+        if (taskQueue.isEmpty() && !shown) view?.let { if (ok) renderBehind(it) else syncRender(it) } // задача ушла — агент ждёт ответа, страница должна рисоваться
         nextTask()
     }
 
@@ -752,10 +772,10 @@ class ClaudeTab(private val activity: MainActivity, private val host: FrameLayou
         override fun run() {
             val v = view
             if (v != null) {
-                // Приложение свёрнуто или экран погашен — страница скрыта, её таймеры Chromium замедляет (до раза в минуту); вкладка не на экране
-                // (человек в другой вкладке, например смотрит полноэкранное видео — страницы приложения делят процесс рендера и тормозят) — то же:
-                // просим скрипты сделать тик самим.
-                if (!NotifyStore.appForeground || !shown) {
+                // Положение скрытой вкладки: рисуется под главным окном, пока у агента есть работа, иначе запаркована.
+                syncRender(v)
+                // Приложение свёрнуто или экран погашен: страница скрыта, её таймеры Chromium замедляет (до раза в минуту) — просим скрипты сделать тик самим.
+                if (!NotifyStore.appForeground) {
                     v.evaluateJavascript("(function(){try{var a=window.__ltAgent,b=window.__ltAuto,c=window.__ltFix;a&&a.kick&&a.kick();b&&b.kick&&b.kick();c&&c.kick&&c.kick();}catch(e){}return 0;})()", null)
                 }
                 // Цвет фона страницы (светлая/тёмная тема claude.ai) — для полосы за вкладками агентов в приложении.
