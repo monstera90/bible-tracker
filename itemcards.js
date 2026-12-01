@@ -3416,6 +3416,7 @@ var PENDING_CLIMB_KEY = "pendingScanClimb_v1"; // очередь «окно яр
     Object.keys(st).forEach(function(k){
       if(k.indexOf("comment:") !== 0) return;
       var rec = st[k];
+      if(rec && rec.c && rec.c.archivedAt) return; // архив комментариев (my.js, archiveComment) — в «Напоминалку» не попадает
       var text = rec && rec.c && typeof rec.c.text === "string" ? cleanReminderText(rec.c.text) : "";
       if(text) list.push({ id: k.slice(8), text: text });
     });

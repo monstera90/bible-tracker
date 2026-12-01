@@ -3320,3 +3320,22 @@ html.lefty .task-joint-menu-popup > *{ direction:ltr; }
 }
 .vid-pick-btn.go{ flex:1 1 auto;background:var(--wood,#5b4a8a);color:var(--parchment,#f4f0f8); }
 .vid-pick-btn svg{ width:16px;height:16px;flex:0 0 auto; }
+
+/* ---------- архив комментариев (вкладка «Комментарии», my.js renderCommentsArchive) ---------- */
+.comment-archive-link{
+  display:flex;align-items:center;gap:8px;
+  margin:6px 14px 14px;padding:8px 4px;
+  font:inherit;font-size:13px;color:var(--ink-soft);
+  background:transparent;border:0;cursor:pointer;
+}
+.comment-archive-link svg{ width:18px;height:18px;flex:0 0 auto; }
+.comment-archive-head{
+  display:flex;align-items:center;gap:8px;
+  padding:4px 14px 10px;
+}
+.comment-archive-back{ position:static; }
+.comment-archive-body{ cursor:pointer; }
+.comment-archive-date{
+  display:block;margin-top:2px;
+  font-size:11px;color:var(--ink-soft);
+}

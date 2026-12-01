@@ -1,6 +1,7 @@
 /* ===========================================================================
    my.js
    Основная логика приложения «График чтения Библии»
+   Версия: 160.0 (01.12) — вкладка «Комментарии»: архив. В строке комментария новая кнопка «В архив» (`archiveComment`, поле `c.archivedAt`), внизу списка — «Архив (N)» (`commentsArchiveOpen`, `renderCommentsArchive`): экран только для чтения, записи хранятся постоянно (удалить и вернуть нельзя). Архивные комментарии не показываются в списке вкладки и не попадают в «Напоминалку» (itemcards.js, `reminderPool`), но входят в экспорт (`archived: true`) и учитываются при проверке картинок (`getAllCommentsWithArchived`). Откат: my.js 159.9, itemcards.js без фильтра `archivedAt`.
    Версия: 159.9 (01.12) — круговое меню выделения (ctxmenu.js 2.4): в хук `cm` добавлен `selectAll` (mdeditor.js `ctxSelectAll`) для кнопки «Выделить весь текст в области». Откат: my.js 159.8.
    Версия: 159.8 (01.12) — листание боковых вкладок включено для всех рядов набора 1 («Интернет», «Инструменты», «Задачи и активности», «Настройки и статистика»): `TabScroll.init` → `row()` возвращает имя ряда по включённому режиму (claudeStackMode / toolsStackMode / tasksStackMode / bottomAltMode); в ряд помещается на одну вкладку больше (tabscroll.js 1.1). Откат: my.js 159.7.
    Версия: 159.7 (01.12) — листание вкладок ряда «Интернет» (tabscroll.js 1.0): если вкладок больше, чем помещается между низом окна и закруглением его верхнего угла, ряд листается пальцем и докручивается до ближайшей вкладки; `updateSettingsCornerPatchHeight` сначала зовёт `TabScroll.update()`, не считает скрытые прокруткой вкладки и берёт верх ряда у `TabScroll.viewTop()`; `applySideActive` зовёт `TabScroll.reveal()`; `TabScroll.init` и deps `capacity`/`bounds` у `TabReorder.init` (tabreorder.js 2.1). Откат: my.js 159.6.
@@ -7663,7 +7664,7 @@
   function collectTaskAndCommentTextsForMediaScan(){
     var texts = [];
     getAllTasks().forEach(function(t){ if(t.c && t.c.text) texts.push(t.c.text); });
-    getAllComments().forEach(function(c){ if(c.c && c.c.text) texts.push(c.c.text); });
+    getAllCommentsWithArchived().forEach(function(c){ if(c.c && c.c.text) texts.push(c.c.text); });
     // ⚠️ (правка после ревью): общие задачи (и их архив) живут в своём хранилище
     // (groupTasksState/groupArchiveState, TASK_SHARED_TASKS), не в state. Картинка, вставленная
     // кнопкой-скрепкой ТОЛЬКО в общую задачу (вкладка "Общие задачи" её тоже показывает), считалась
@@ -9051,9 +9052,11 @@
       data.goalCompletions.dailyLog.push({date:d, completed: goalByDate[d]});
     });
 
-    getAllComments().forEach(function(c){
+    getAllCommentsWithArchived().forEach(function(c){
       if(!c.c.text) return;
-      data.customComments.list.push({date: isoDate(c.t), text: c.c.text});
+      var ce = {date: isoDate(c.t), text: c.c.text};
+      if(isCommentArchived(c.c)) ce.archived = true;
+      data.customComments.list.push(ce);
     });
     var yearCommentsByDay = getYearCommentsByDayAll();
     Object.keys(yearCommentsByDay).sort(function(a,b){ return Number(a)-Number(b); }).forEach(function(dayTs){
@@ -11813,6 +11816,7 @@
     flushPendingYearCommentEdits();
     flushPendingTaskEdits();
     flushPendingCommentEdits();
+    commentsArchiveOpen = false;
     flushReviewEdit(); // правка текста выполненной задачи на вкладке «Обзор»
     flushPendingMdEditorEdit();
     destroySubtitleScrollListener();
@@ -25548,10 +25552,30 @@
   function genCommentId(){
     return "cm" + Date.now() + Math.random().toString(36).slice(2,7);
   }
-  function getAllComments(){
+  // Архив комментариев (ТЗ 01.12): запись с c.archivedAt (время переноса) остаётся в том же хранилище
+  // "comment:<id>", но не входит в getAllComments — не видна в списке вкладки «Комментарии», не попадает
+  // в «Напоминалку» (itemcards.js, reminderPool) и в moveCommentToEdge. Из архива записи НЕ удаляются
+  // (крестика там нет) и не возвращаются; для экспорта и для проверки «используется ли картинка»
+  // архивные берутся через getAllCommentsWithArchived.
+  function isCommentArchived(c){ return !!(c && c.archivedAt); }
+  function getAllCommentsWithArchived(){
     var list = [];
     Object.keys(state).forEach(function(k){
       if(k.indexOf("comment:") === 0 && state[k] && state[k].c){
+        list.push({id: k.slice(8), c: state[k].c, t: state[k].t});
+      }
+    });
+    return list;
+  }
+  // архив: свежеперенесённые сверху
+  function getArchivedComments(){
+    return getAllCommentsWithArchived().filter(function(x){ return isCommentArchived(x.c); })
+      .sort(function(a,b){ return b.c.archivedAt - a.c.archivedAt; });
+  }
+  function getAllComments(){
+    var list = [];
+    Object.keys(state).forEach(function(k){
+      if(k.indexOf("comment:") === 0 && state[k] && state[k].c && !isCommentArchived(state[k].c)){
         list.push({id: k.slice(8), c: state[k].c, t: state[k].t});
       }
     });
@@ -25626,6 +25650,15 @@
     // см. пояснение у setTaskText выше
     if(MdEditor && MdEditor.markMediaReferencesDirty) MdEditor.markMediaReferencesDirty();
     if(MdEditor && MdEditor.deleteImagesOfText) MdEditor.deleteImagesOfText(ownText);
+  }
+  // «В архив»: запись уходит из списка и из «Напоминалки», но остаётся в хранилище навсегда.
+  // Пустой комментарий (нечего хранить) просто удаляется.
+  function archiveComment(id){
+    var comment = getCommentById(id);
+    if(!comment) return;
+    if(!(comment.c.text || "").trim()){ deleteCommentPermanently(id); return; }
+    comment.c.archivedAt = Date.now();
+    saveCommentData(id, comment.c);
   }
 
   // Перенос задачи в "Комментарии" через сетку "Перенести задачу": задачи и комментарии — два
@@ -25738,6 +25771,9 @@
   // своя карта развёрнутых id — id-пространство комментариев отдельное от задач, использовать ту же
   // карту было бы неверно.
   var expandedCommentIds = {};
+  // открыт ли экран «Архив комментариев» внутри вкладки «Комментарии» (сбрасывается при смене вкладки)
+  var commentsArchiveOpen = false;
+  var COMMENT_ARCHIVE_ICON_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="4.5" rx="1"></rect><path d="M5 8.5V19a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V8.5"></path><path d="M10 12.5h4"></path></svg>';
   var REVIEW_TAB_ICON_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M5 19V10"></path><path d="M12 19V5"></path><path d="M19 19v-7"></path></svg>';
   var CROSS_SMALL_ICON_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 6l12 12"></path><path d="M18 6L6 18"></path></svg>';
 
@@ -25770,11 +25806,23 @@
     var anchorRowOld = anchorCommentId ? container.querySelector('.task-row[data-id="' + anchorCommentId + '"]') : null;
     var anchorVisualOffset = null;
     if(anchorRowOld) anchorVisualOffset = anchorRowOld.getBoundingClientRect().top - container.getBoundingClientRect().top;
+    if(commentsArchiveOpen){ renderCommentsArchive(container); return; }
     var comments = getAllComments();
     var rowsHtml = comments.map(function(c){ return buildCommentRowHtml(c); }).join("");
+    var archivedCount = getArchivedComments().length;
     container.innerHTML =
       '<div class="task-list" id="commentListWrap">' + rowsHtml + TASK_LIST_BOTTOM_SPACER_HTML + '</div>' +
-      (comments.length === 0 ? '<div class="task-empty">Здесь пока нет комментариев.</div>' : '');
+      (comments.length === 0 ? '<div class="task-empty">Здесь пока нет комментариев.</div>' : '') +
+      '<button type="button" class="comment-archive-link" id="commentArchiveOpenBtn">' + COMMENT_ARCHIVE_ICON_SVG +
+        '<span>Архив' + (archivedCount ? ' (' + archivedCount + ')' : '') + '</span></button>';
+    var archiveOpenBtn = document.getElementById("commentArchiveOpenBtn");
+    if(archiveOpenBtn) archiveOpenBtn.addEventListener("click", function(){
+      flushPendingCommentEdits();
+      commentsArchiveOpen = true;
+      renderCommentsTab();
+      var sc = document.getElementById("settingsTabContent");
+      if(sc) sc.scrollTop = 0;
+    });
     comments.forEach(function(c){ renderCommentRowView(c.id); });
     if(anchorVisualOffset != null){
       container.scrollTop = 0; // база для измерения абсолютного положения строки в списке
@@ -25793,6 +25841,7 @@
     if(fab){
       fab.onclick = function(){
         flushPendingCommentEdits();
+        commentsArchiveOpen = false; // «+» на экране архива — возврат к списку и новая запись там
         if(window.AppKeyboard && window.AppKeyboard.cancelScrollGuards) window.AppKeyboard.cancelScrollGuards();
         var id = createComment();
         var wrap = document.getElementById("commentListWrap");
@@ -25819,6 +25868,43 @@
     }
   }
 
+  // Экран «Архив комментариев»: только чтение — тап по записи разворачивает/сворачивает текст, кнопок
+  // удаления и возврата нет (записи хранятся постоянно). Заголовок со стрелкой «назад» ведёт к списку.
+  function renderCommentsArchive(container){
+    var archived = getArchivedComments();
+    var rowsHtml = archived.map(function(x){
+      var isExpanded = !!expandedCommentIds[x.id];
+      var d = new Date(x.c.archivedAt);
+      var dateStr = ("0" + d.getDate()).slice(-2) + "." + ("0" + (d.getMonth() + 1)).slice(-2) + "." + d.getFullYear();
+      return '<div class="task-row" data-id="' + x.id + '">' +
+        '<div class="task-body comment-archive-body" data-id="' + x.id + '">' +
+          '<span class="task-text-view' + (isExpanded ? '' : ' task-text-clamped') + '">' + linkifyHtml(x.c.text || "") + '</span>' +
+          '<span class="comment-archive-date">' + dateStr + '</span>' +
+        '</div>' +
+      '</div>';
+    }).join("");
+    container.innerHTML =
+      '<div class="comment-archive-head"><button type="button" class="task-icon-btn comment-archive-back" id="commentArchiveBackBtn" title="К комментариям">' +
+        ARROW_TOP_ICON_SVG.replace("rotate(-90deg)", "rotate(180deg)") + '</button>' +
+        '<span class="year-grid-tab-title">Архив комментариев</span></div>' +
+      '<div class="task-list" id="commentArchiveWrap">' + rowsHtml + TASK_LIST_BOTTOM_SPACER_HTML + '</div>' +
+      (archived.length === 0 ? '<div class="task-empty">Архив пуст.</div>' : '');
+    var backBtn = document.getElementById("commentArchiveBackBtn");
+    if(backBtn) backBtn.addEventListener("click", function(){
+      commentsArchiveOpen = false;
+      renderCommentsTab();
+    });
+    Array.prototype.forEach.call(container.querySelectorAll(".comment-archive-body"), function(body){
+      body.addEventListener("click", function(e){
+        if(e.target && e.target.closest && e.target.closest("a")) return; // ссылка внутри текста — не сворачиваем
+        var id = body.getAttribute("data-id");
+        if(expandedCommentIds[id]) delete expandedCommentIds[id]; else expandedCommentIds[id] = true;
+        var textEl = body.querySelector(".task-text-view");
+        if(textEl) textEl.classList.toggle("task-text-clamped", !expandedCommentIds[id]);
+      });
+    });
+  }
+
   function buildCommentRowHtml(comment){
     return '<div class="task-row" data-id="' + comment.id + '">' +
       '<div class="task-body" data-id="' + comment.id + '"></div>' +
@@ -25840,6 +25926,7 @@
         '<button type="button" class="task-icon-btn comment-edit-btn" title="Редактировать">' + PENCIL_ICON_SVG + '</button>' +
         '<button type="button" class="task-icon-btn comment-top-btn" title="В начало списка">' + ARROW_TOP_ICON_SVG + '</button>' +
         '<button type="button" class="task-icon-btn comment-bottom-btn" title="В конец списка">' + ARROW_BOTTOM_ICON_SVG + '</button>' +
+        '<button type="button" class="task-icon-btn comment-archive-btn" title="В архив">' + COMMENT_ARCHIVE_ICON_SVG + '</button>' +
         '<button type="button" class="task-icon-btn comment-delete-btn" title="Удалить">' + CROSS_SMALL_ICON_SVG + '</button>' +
       '</span>';
     body.querySelector(".task-expand-btn").addEventListener("click", function(e){
@@ -25856,6 +25943,10 @@
     body.querySelector(".comment-bottom-btn").addEventListener("click", function(){
       moveCommentToEdge(id, "bottom");
       renderCommentsTab(id);
+    });
+    body.querySelector(".comment-archive-btn").addEventListener("click", function(){
+      archiveComment(id);
+      renderCommentsTab();
     });
     body.querySelector(".comment-delete-btn").addEventListener("click", function(){
       deleteCommentPermanently(id);
@@ -25875,6 +25966,7 @@
       '<span class="task-actions">' +
         '<button type="button" class="task-icon-btn comment-top-btn" title="В начало списка">' + ARROW_TOP_ICON_SVG + '</button>' +
         '<button type="button" class="task-icon-btn comment-bottom-btn" title="В конец списка">' + ARROW_BOTTOM_ICON_SVG + '</button>' +
+        '<button type="button" class="task-icon-btn comment-archive-btn" title="В архив">' + COMMENT_ARCHIVE_ICON_SVG + '</button>' +
         '<button type="button" class="task-icon-btn comment-delete-btn" title="Удалить">' + CROSS_SMALL_ICON_SVG + '</button>' +
       '</span>';
     var editable = document.getElementById("commentEditable_" + id);
@@ -25931,6 +26023,11 @@
       flushPendingCommentEdits();
       moveCommentToEdge(id, "bottom");
       renderCommentsTab(id);
+    });
+    body.querySelector(".comment-archive-btn").addEventListener("click", function(){
+      flushPendingCommentEdits();
+      archiveComment(id);
+      renderCommentsTab();
     });
     body.querySelector(".comment-delete-btn").addEventListener("click", function(){
       deleteCommentPermanently(id);
