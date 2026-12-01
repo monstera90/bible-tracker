@@ -1,5 +1,6 @@
 /* ===========================================================================
    claudetab.js
+   Версия: 3.0 (01.12) — экран «Агенты»: под кнопкой «Отправить всем «Привет»» — кнопка «Закоммитить fix.zip». По нажатию оболочка берёт fix.zip из папки «Загрузки» и коммитит его в репозиторий (мост `commitFixZip` / `commitFixZipState`, `AutoCommit.commitFromDownloads`); на кнопке «Коммичу…», под ней итог. Нет доступа ко всем файлам — оболочка откроет запрос, после выдачи нажмите кнопку ещё раз. Откат: claudetab.js 2.22.
    Версия: 2.22 (01.12) — экран «Агенты»: «Привет» по расписанию. Под каждым днём недели в графике — кнопка «+»: нажмите, выберите время, и в это время в этот день недели оболочка САМА отправит «Привет» всем агентам в фоне (мост `claudeHelloSchedGet` / `claudeHelloSchedSet`, `AgentHelloSchedule.kt`). Добавленное время — плашка: нажатие меняет время, «×» убирает. Под графиком строка состояния: ближайший «Привет», идущая отправка (кто ждёт и почему), итог последнего («отправлен всем» или кому не ушёл). Откат: claudetab.js 2.21.
    Версия: 2.21 (30.11) — экраны «i», «Агенты» и «Агенты — как это работает»: (1) фон экрана — цвет страницы Claude (`--claude-page-bg`), как у полосы за вкладками; (2) текст не заходит под вкладки агентов — у содержимого отступ до края колонки, подложка колонки на этих экранах ставится по рамке содержимого (раньше оставалась там, где её оставил показ страницы Claude, и резала текст); (3) тёмные темы: если тема приложения и страница Claude разные (тёмная тема — белая страница или наоборот), на этих экранах переопределяются цвета текста, акцента и кнопок, чтобы всё читалось. Откат: claudetab.js 2.20.
    Версия: 2.20 (30.11) — боковые поля страницы Claude уменьшены: оболочка (ClaudeTab.kt, `CROP_DP` = 11 dp, SiteWebView.setCrop) делает WebView шире видимой области на 11 dp с каждой стороны и не рисует эти края, так что поля поля ввода и текста сжимаются примерно втрое; сам claudetab.js не менялся, прямоугольник, который он отдаёт оболочке, прежний. Откат: ClaudeTab.kt/UserTabs.kt прежние, CROP_DP = 0f.
@@ -673,7 +674,7 @@
   // «Отправить всем «Привет»»: оболочка (AgentHello) шлёт «Привет» в новый чат каждого свободного агента. Агента это не занимает —
   // он по-прежнему считается незадействованным, — но у него сразу идёт окно токенов 5 ч 1 мин: через это время токены обновятся.
   var agentsOpen = false, agentsTimer = null, agentsMsg = "";
-  function stopAgentsTimer(){ if(agentsTimer){ clearInterval(agentsTimer); agentsTimer = null; } }
+  function stopAgentsTimer(){ if(agentsTimer){ clearInterval(agentsTimer); agentsTimer = null; } if(commitPoll){ clearTimeout(commitPoll); commitPoll = null; } }
   function helloBridge(){
     var b = window.LifeTrackerNative;
     return (b && typeof b.claudeHelloAll === "function" && typeof b.claudeHelloState === "function") ? b : null;
@@ -725,6 +726,7 @@
     if(msg) msg.textContent = agentsMsg || err;
     paintRestStatus();
     paintHelloStatus();
+    paintCommit();
     markWaiting();
   }
   // only — id одного агента (кнопка «Привет» в его клетке); без него — всем, у кого «Привета» ещё нет
@@ -748,6 +750,42 @@
     if(rest.length) out.push("Пропущены: " + rest.join("; ") + ".");
     agentsMsg = out.length ? out.join(" ") : "Не удалось отправить «Привет».";
     paintAgents();
+  }
+  // ---------- «Закоммитить fix.zip» ----------
+  // Кнопка под «Отправить всем «Привет»»: оболочка (AutoCommit.commitFromDownloads) берёт самый свежий fix.zip из «Загрузок» и коммитит его в репозиторий.
+  // Ход и итог страница узнаёт опросом commitFixZipState: busy — идёт коммит; last — последний результат автокоммита (общий с настройками).
+  var commitSince = 0, commitPoll = null;
+  function commitBridge(){
+    var b = window.LifeTrackerNative;
+    return (b && typeof b.commitFixZip === "function" && typeof b.commitFixZipState === "function") ? b : null;
+  }
+  function paintCommit(){
+    var btn = document.getElementById("claudeCommitBtn"), msg = document.getElementById("claudeCommitMsg");
+    if(!btn || !msg) return;
+    var b = commitBridge(), st = {};
+    if(b){ try{ st = JSON.parse(b.commitFixZipState() || "{}") || {}; }catch(e){ st = {}; } }
+    var busy = !!st.busy;
+    btn.disabled = busy;
+    btn.textContent = busy ? "Коммичу…" : "Закоммитить fix.zip";
+    if(busy){
+      if(!commitPoll) commitPoll = setTimeout(function(){ commitPoll = null; paintCommit(); }, 700); // пока идёт коммит — опрос чаще
+      return;
+    }
+    var last = st.last;
+    if(commitSince && last && last.time >= commitSince){
+      var t = String(last.text || "");
+      msg.textContent = last.status === "ok" ? ("Закоммичено: " + t + ".") : last.status === "nothing" ? "Нечего коммитить: всё из fix.zip уже в репозитории." : ("Не удалось: " + t + ".");
+    }
+  }
+  function commitFix(){
+    var b = commitBridge(), msg = document.getElementById("claudeCommitMsg");
+    if(!b){ if(msg) msg.textContent = "Нужна обновлённая оболочка приложения."; return; }
+    commitSince = Date.now() - 1000; // запас на разницу в миллисекундах между страницей и оболочкой
+    if(msg) msg.textContent = "";
+    var ok = false;
+    try{ ok = !!b.commitFixZip(); }catch(e){ ok = false; }
+    if(!ok && msg){ msg.textContent = "Предыдущий коммит ещё идёт."; }
+    paintCommit();
   }
   // ---------- график «Агенты не должны работать» ----------
   // Перерыв по дням недели (ПН…ВС): начало и конец. В перерыв задачи fix.zip не отдаются агентам, а ждут в очереди оболочки (ClaudeQueue) и уходят
@@ -979,11 +1017,15 @@
     agentsOpen = true;
     agentsMsg = "";
     lastAgentsHtml = "";
+    commitSince = 0;
+    if(commitPoll){ clearTimeout(commitPoll); commitPoll = null; }
     c.innerHTML =
       '<h3 class="common-tab-title">Агенты Claude</h3>' +
       '<div class="task-info-body">' +
         '<button type="button" class="claude-pick-mode" id="claudeHelloAllBtn">Отправить всем «Привет»</button>' +
         '<div class="claude-agents-msg" id="claudeHelloMsg"></div>' +
+        '<button type="button" class="claude-pick-mode" id="claudeCommitBtn">Закоммитить fix.zip</button>' +
+        '<div class="claude-agents-msg" id="claudeCommitMsg"></div>' +
         '<div class="claude-agents-grid" id="claudeAgentsList"></div>' +
         '<h4 class="claude-rest-title">Агенты не должны работать</h4>' +
         '<div class="claude-agents-note">Сверху — начало перерыва, снизу — конец. Нажмите на день, чтобы включить или выключить перерыв в этот день. Кнопка «+» под днём — время, в которое в этот день недели всем агентам автоматически уйдёт «Привет» (нажмите на добавленное время, чтобы изменить, на «×» — убрать).</div>' +
@@ -996,6 +1038,7 @@
         '<button type="button" class="mdeditor-fab-btn" id="claudeAgentsHomeBtn" title="Назад к Claude">' + ICON_HOME + '</button>' +
       '</div>';
     document.getElementById("claudeHelloAllBtn").addEventListener("click", function(){ agentsMsg = ""; sendHelloAll(); });
+    document.getElementById("claudeCommitBtn").addEventListener("click", commitFix);
     document.getElementById("claudeAgentsList").addEventListener("click", function(e){
       var t = e.target;
       while(t && t !== this && !(t.getAttribute && t.getAttribute("data-id"))) t = t.parentNode;
@@ -1024,6 +1067,7 @@
         item(ICON_SEND, "«Отправить всем «Привет»» шлёт «Привет» всем агентам, у которых кнопка не закрашена и которые не работают над задачей.") +
         item(ICON_AGENTS, "«Агенты не должны работать»: под каждым днём недели — начало и конец перерыва (по умолчанию ПН–ПТ с 15:00 до 21:00). Нажмите на время, чтобы изменить, на название дня — чтобы выключить или включить перерыв в этот день. В перерыв задачи fix.zip, отправленные агентам или поставленные на это время, не уходят сразу, а встают в очередь и с концом перерыва отправляются по одной по мере продвижения очереди. Это работает и при заблокированном телефоне. Переписываться с агентами в чатах, отправлять «Обычную задачу» и «Привет» можно в любое время.") +
         item(ICON_SEND, "«Привет» по расписанию: нажмите «+» под днём недели и выберите время — в это время в этот день недели «Привет» уйдёт всем агентам сам, в фоне, при свёрнутом приложении и заблокированном телефоне. Один раз после включения телефона приложение нужно открыть (на любой вкладке) — дальше оно работает само. Не закрывайте приложение смахиванием из списка недавних. Агент, который работает над задачей или у которого кончились токены, получит «Привет» позже — повтор идёт до 2 часов. Если время пропущено, потому что телефон был выключен (не больше 2 часов назад), «Привет» уйдёт при следующем запуске. Итог последней отправки виден под графиком.") +
+        item(ICON_SEND, "«Закоммитить fix.zip»: берёт самый свежий fix.zip из папки «Загрузки» и коммитит его в репозиторий так же, как автокоммит (настройки и токен — те же). Итог виден под кнопкой. Если у приложения нет доступа ко всем файлам, откроется экран настроек: выдайте доступ и нажмите кнопку ещё раз.") +
         item(ICON_PLUS, "У каждого агента своя кнопка. «Привет» (не закрашена) — нажмите, и «Привет» уйдёт только этому агенту. Закрашена — «Привет» ушёл (или агенту дали задачу), на кнопке время, когда токены сбросятся; повторно её нажать нельзя.") +
       '</div>' +
       '<div class="mdeditor-fab-row">' +

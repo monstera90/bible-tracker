@@ -1,4 +1,5 @@
 package com.app.lifetracker
+// Версия: 31.0 (01.12) — `commitFixZip()` / `commitFixZipState()` (AutoCommit.commitFromDownloads): кнопка «Закоммитить fix.zip» на экране «Агенты» — архив из папки «Загрузки» коммитится в репозиторий. Версию моста не меняет — страница проверяет наличие методов. Откат: NativeBridge.kt 30.21.
 // Версия: 30.21 (01.12) — `utabErasedCount(id)` / `utabErasedClear(id)`: число элементов, убранных на вкладке-сайте удержанием и ластиком, и «вернуть всё» (UserTabs 9.1, ElementEraser). Версию моста не меняет: страница проверяет наличие метода.
 // Версия: 30.20 (30.11) — `floatingClockGet()` / `floatingClockSet(on)`: галочка «Отображать плавающие часы» во вкладке «Дополнительные возможности» (FloatingClock, FloatingClockService). Версию моста не меняет — страница проверяет наличие метода. Откат: NativeBridge.kt 30.19.
 // Версия: 30.19 (30.11) — `videoLinksGet()` / `videoLinksSet(target)` / `openVideoLink(url)`: выбор приложения для ссылок на видео (вкладка «Система») и открытие ссылки из страницы (кнопка «Продолжить» у задачи; VideoLinks). Версию моста не меняет — страница проверяет наличие методов. Откат: NativeBridge.kt 30.18.
@@ -1122,6 +1123,26 @@ class NativeBridge(private val activity: MainActivity) {
     fun claudeTaskCommits(): String {
         if (!activity.pageTrusted) return "[]"
         return try { AutoCommit.takeTaskCommits(activity.applicationContext) } catch (e: Exception) { "[]" }
+    }
+
+    /**
+     * «Закоммитить fix.zip»: самый свежий fix.zip из папки «Загрузки» коммитится в репозиторий в фоне (настройки и токен — как у автокоммита).
+     * true — запущено; false — страница не доверенная или предыдущий ручной коммит ещё идёт. Итог — в [commitFixZipState].
+     */
+    @JavascriptInterface
+    fun commitFixZip(): Boolean {
+        if (!activity.pageTrusted) return false
+        return try { AutoCommit.commitFromDownloads(activity) } catch (e: Exception) { false }
+    }
+
+    /** Ход ручного коммита: JSON {busy, last: {time, status: "ok"|"nothing"|"error", text}} — последний результат автокоммита (общий с настройками). */
+    @JavascriptInterface
+    fun commitFixZipState(): String {
+        if (!activity.pageTrusted) return "{}"
+        return try {
+            val last = JSONObject(AutoCommit.stateJson(activity.applicationContext)).optJSONObject("last") ?: JSONObject()
+            JSONObject().put("busy", AutoCommit.manualRunning()).put("last", last).toString()
+        } catch (e: Exception) { "{}" }
     }
 
     /** Проверка: отправить текст в чат прямо сейчас. */

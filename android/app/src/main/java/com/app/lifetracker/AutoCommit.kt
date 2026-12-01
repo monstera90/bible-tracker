@@ -1,4 +1,5 @@
 package com.app.lifetracker
+// Версия: 2.0 (01.12) — ручной коммит: [commitFromDownloads] берёт самый свежий fix.zip из папки «Загрузки» и коммитит его той же цепочкой (кнопка «Закоммитить fix.zip» на экране «Агенты»; мост commitFixZip / commitFixZipState). [process] принимает run = null (без плашки в острове). Откат: AutoCommit.kt 1.4.
 // Версия: 1.4 (28.11) — успешный коммит (не «нечего коммитить» и не ошибка) запоминает id задачи и вкладку ([noteTaskCommit]); страница забирает их через [takeTaskCommits] (мост claudeTaskCommits) и рисует у сундучка задачи белую окантовку. Очередь в SharedPreferences — переживает перезапуск приложения. Откат: AutoCommit.kt 1.3.
 // Версия: 1.3 (25.11) — плашка агента в острове (AgentRuns): fix.zip пришёл — шаг 3 с долей по Content-Length (blob: — без доли), коммит — шаг 4 с долей по запросам GitHubCommit; итог — галочка / «нечего коммитить» / ошибка. `intercept(..., tabId)`. Откат: AutoCommit.kt 1.2.
 // Версия: 1.2 (24.11) — intercept(expected): скачивание zip сразу после автонажатия на карточку считается fix.zip даже без имени. Откат: AutoCommit.kt 1.1.
@@ -8,6 +9,7 @@ package com.app.lifetracker
 import android.content.Context
 import android.content.SharedPreferences
 import android.os.Build
+import android.os.Environment
 import android.os.Handler
 import android.os.Looper
 import android.util.Base64
@@ -18,6 +20,7 @@ import android.webkit.WebView
 import android.widget.Toast
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
+import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
 import java.security.SecureRandom
@@ -25,6 +28,7 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * Цепочка: вкладка Claude скачивает `fix.zip` → [intercept] забирает байты (blob: / https: / data:) → [GitHubCommit] коммитит в ветку.
@@ -270,8 +274,8 @@ object AutoCommit {
 
     // ---------- распаковка и коммит ----------
 
-    private fun process(activity: MainActivity, bytes: ByteArray, run: AgentRuns.Run) {
-        AgentRuns.setStep(run, AgentRuns.STEP_COMMIT, 0f) // шаг 4: коммит
+    private fun process(activity: MainActivity, bytes: ByteArray, run: AgentRuns.Run?) {
+        if (run != null) AgentRuns.setStep(run, AgentRuns.STEP_COMMIT, 0f) // шаг 4: коммит (ручной коммит — run = null, плашки нет)
         val p = plain(activity)
         val owner = p.getString(K_OWNER, "")?.trim().orEmpty()
         val repo = p.getString(K_REPO, "")?.trim().orEmpty()
@@ -292,21 +296,72 @@ object AutoCommit {
             return
         }
         val message = "fix.zip " + SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US).format(Date())
-        when (val r = GitHubCommit.commit(GitHubCommit.Config(tk, owner, repo, branch), content.entries, message) { d, t -> AgentRuns.progress(run, d.toFloat() / t) }) {
+        when (val r = GitHubCommit.commit(GitHubCommit.Config(tk, owner, repo, branch), content.entries, message) { d, t -> if (run != null) AgentRuns.progress(run, d.toFloat() / t) }) {
             is GitHubCommit.Result.Committed -> {
                 val skip = if (content.skipped.isEmpty()) "" else "; пропущено небезопасных путей: ${content.skipped.size}"
-                AgentRuns.done(run, "${r.files} файлов, ${r.sha.take(7)}")
-                try { noteTaskCommit(activity, run.reqId, run.tabId) } catch (e: Exception) { }
+                if (run != null) {
+                    AgentRuns.done(run, "${r.files} файлов, ${r.sha.take(7)}")
+                    try { noteTaskCommit(activity, run.reqId, run.tabId) } catch (e: Exception) { }
+                }
                 record(activity, "ok", "${r.files} файлов, ${r.sha.take(7)}$skip")
                 toast(activity, "Закоммичено: ${r.files} файлов" + (if (content.skipped.isEmpty()) "" else "\nПропущено небезопасных путей: ${content.skipped.size}"))
             }
             is GitHubCommit.Result.NothingToCommit -> {
-                AgentRuns.nothing(run)
+                if (run != null) AgentRuns.nothing(run)
                 record(activity, "nothing", "Нечего коммитить")
                 toast(activity, "Нечего коммитить")
             }
             is GitHubCommit.Result.Failed -> fail(activity, r.reason, run)
         }
+    }
+
+    // ---------- ручной коммит из «Загрузок» ----------
+
+    private val manualBusy = AtomicBoolean(false)
+
+    /** Идёт ли сейчас ручной коммит (страница рисует кнопку недоступной и ждёт итог). */
+    fun manualRunning(): Boolean = manualBusy.get()
+
+    /** Самый свежий `fix.zip` (в том числе `fix (1).zip`) среди обычных файлов папки «Загрузки»; null — такого нет. */
+    private fun findFixZip(): File? {
+        val dir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
+        val files = try { dir.listFiles() } catch (e: Exception) { null }
+        return files?.filter { it.isFile && isFixZipName(it.name) }?.maxByOrNull { it.lastModified() }
+    }
+
+    /**
+     * Кнопка «Закоммитить fix.zip» (экран «Агенты»): архив из папки «Загрузки» коммитится так же, как при автокоммите, независимо от переключателя «включено».
+     * Работает в фоне; итог — в «Последний результат» ([record]) и тостом, страница видит его через [stateJson] и [manualRunning].
+     * @return true — запущено; false — предыдущий ручной коммит ещё идёт.
+     */
+    fun commitFromDownloads(activity: MainActivity): Boolean {
+        if (!manualBusy.compareAndSet(false, true)) return false
+        worker.execute {
+            try {
+                manualCommit(activity)
+            } catch (e: Throwable) {
+                fail(activity, "ошибка: " + (e.message ?: e.javaClass.simpleName))
+            } finally {
+                manualBusy.set(false)
+            }
+        }
+        return true
+    }
+
+    private fun manualCommit(activity: MainActivity) {
+        if (!AllFilesAccess.granted(activity.applicationContext)) {
+            // без доступа ко всем файлам чужой файл из «Загрузок» не прочитать: открываем запрос, дальше — повторное нажатие
+            main.post { try { activity.requestAllFilesAccess() } catch (e: Exception) { } }
+            fail(activity, "нужен доступ ко всем файлам: выдайте его на открывшемся экране и нажмите кнопку ещё раз")
+            return
+        }
+        val file = findFixZip()
+        if (file == null) { fail(activity, "fix.zip в папке «Загрузки» не найден"); return }
+        if (file.length() > MAX_DOWNLOAD_BYTES) { fail(activity, "fix.zip слишком большой"); return }
+        val bytes = try { file.readBytes() } catch (e: Exception) {
+            fail(activity, "не удалось прочитать fix.zip: " + (e.message ?: e.javaClass.simpleName)); return
+        }
+        process(activity, bytes, null)
     }
 
     // ---------- blob: на Android 5.0–5.1 ----------
