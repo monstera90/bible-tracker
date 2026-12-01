@@ -1,4 +1,5 @@
 package com.app.lifetracker
+// Версия: 2.9 (01.12) — «Привет» по расписанию ([AgentHelloSchedule]): [helloAgentIds] и [sendScheduledHello] (проход по всем агентам: занятым и без токенов «Привет» откладывается, остальным уходит принудительно), расписание подключается в init и отключается в destroy. Откат: ClaudeTabs.kt 2.8.
 // Версия: 2.8 (01.12) — [onAppHidden] / [onAppVisible]: свёрнутое приложение — страницы агентов с работой переезжают в окно-насест (ClaudeTab 3.9). Откат: ClaudeTabs.kt 2.7.
 // Версия: 2.7 (30.11) — агент, у которого кончились токены ([AgentRuns.tokensOutUntil]): «Привет» ему не шлётся (в `skipped`), в [helloState] приходит `tok`. Откат: ClaudeTabs.kt 2.6.
 // Версия: 2.6 (30.11) — [attachRepo]: «ящик со стрелкой» нижнего ряда — архив репозитория в ТЕКУЩИЙ диалог текущей вкладки (ClaudeTab.attachRepo). Откат: ClaudeTabs.kt 2.5.
@@ -65,6 +66,7 @@ class ClaudeTabs(private val activity: MainActivity, private val host: FrameLayo
         })
         ClaudeQueue.attach(this, activity.applicationContext)
         AgentKeepAlive.attach(activity.applicationContext)
+        AgentHelloSchedule.attach(this, activity.applicationContext) // «Привет» по расписанию: будильник, догон пропущенного, опрос
     }
 
     /** Отправить «Далее» в текущий чат вкладки [id]; плашка агента снова «идёт», когда отправка удалась. */
@@ -201,6 +203,42 @@ class ClaudeTabs(private val activity: MainActivity, private val host: FrameLayo
         return JSONObject().put("sent", sent).put("busy", busy).put("active", active).put("skipped", skipped).toString()
     }
 
+    /** Id всех агентов (вкладок Claude) — для расписания «Привета». */
+    fun helloAgentIds(): List<String> = agentIds()
+
+    /**
+     * Один проход «Привета» по расписанию ([AgentHelloSchedule]): каждому агенту из [skip]-дополнения, кому сейчас можно, в новый чат уходит «Привет»
+     * (принудительно: даже если окно токенов уже идёт). Не трогаются: агенты из [skip] (уже получили или недавно пробовали), агент, у которого «Привет»
+     * ещё отправляется, у которого кончились токены или который работает над задачей — их причина попадает в [HelloPass.wait], и расписание повторит проход.
+     */
+    fun sendScheduledHello(skip: Set<String>): HelloPass {
+        val now = System.currentTimeMillis()
+        val started = ArrayList<String>()
+        val wait = LinkedHashMap<String, String>()
+        for (id in agentIds()) {
+            if (id in skip) continue
+            if (AgentHello.isPending(id, now)) {
+                wait[id] = "отправляется"
+            } else if (AgentRuns.tokensOutUntil(id, now) > 0L) {
+                wait[id] = "нет токенов"
+            } else if (AgentRuns.tabBusy(id, now)) {
+                wait[id] = "работает над задачей"
+            } else {
+                val tab = synchronized(this) { obtain(id) }
+                val rid = AgentHello.newReqId(id, now)
+                if (tab == null) {
+                    wait[id] = "вкладка недоступна"
+                } else if (AgentHello.begin(id, rid, now, true)) {
+                    activity.runOnUiThread { tab.enqueueTask(rid, AgentHello.TEXT, null, emptyList(), true) }
+                    started.add(id)
+                } else {
+                    wait[id] = "отправляется"
+                }
+            }
+        }
+        return HelloPass(started, wait)
+    }
+
     /** Скачать архив репозитория и прикрепить его в открытом чате текущей вкладки (сообщение не отправляется). Поток интерфейса. */
     fun attachRepo(): Boolean = cur().attachRepo()
 
@@ -261,6 +299,7 @@ class ClaudeTabs(private val activity: MainActivity, private val host: FrameLayo
     @Synchronized fun onAppVisible() { ClaudeTab.appHidden = false; tabs.values.forEach { it.onAppVisible() } }
     @Synchronized fun destroy() {
         ClaudeQueue.detach(this)
+        AgentHelloSchedule.detach(this)
         tabs.values.forEach { it.destroy() }
     }
 }

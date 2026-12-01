@@ -1,5 +1,6 @@
 /* ===========================================================================
    claudetab.js
+   Версия: 2.22 (01.12) — экран «Агенты»: «Привет» по расписанию. Под каждым днём недели в графике — кнопка «+»: нажмите, выберите время, и в это время в этот день недели оболочка САМА отправит «Привет» всем агентам в фоне (мост `claudeHelloSchedGet` / `claudeHelloSchedSet`, `AgentHelloSchedule.kt`). Добавленное время — плашка: нажатие меняет время, «×» убирает. Под графиком строка состояния: ближайший «Привет», идущая отправка (кто ждёт и почему), итог последнего («отправлен всем» или кому не ушёл). Откат: claudetab.js 2.21.
    Версия: 2.21 (30.11) — экраны «i», «Агенты» и «Агенты — как это работает»: (1) фон экрана — цвет страницы Claude (`--claude-page-bg`), как у полосы за вкладками; (2) текст не заходит под вкладки агентов — у содержимого отступ до края колонки, подложка колонки на этих экранах ставится по рамке содержимого (раньше оставалась там, где её оставил показ страницы Claude, и резала текст); (3) тёмные темы: если тема приложения и страница Claude разные (тёмная тема — белая страница или наоборот), на этих экранах переопределяются цвета текста, акцента и кнопок, чтобы всё читалось. Откат: claudetab.js 2.20.
    Версия: 2.20 (30.11) — боковые поля страницы Claude уменьшены: оболочка (ClaudeTab.kt, `CROP_DP` = 11 dp, SiteWebView.setCrop) делает WebView шире видимой области на 11 dp с каждой стороны и не рисует эти края, так что поля поля ввода и текста сжимаются примерно втрое; сам claudetab.js не менялся, прямоугольник, который он отдаёт оболочке, прежний. Откат: ClaudeTab.kt/UserTabs.kt прежние, CROP_DP = 0f.
    Версия: 2.19 (30.11) — колонка вкладок агентов сдвинута на одну вкладку вверх: снизу две пустые ячейки вместо одной, «Агент 1» напротив третьей снизу вкладки бокового ряда (первой вкладки «Интернет»). Откат: claudetab.js 2.18.
@@ -159,7 +160,12 @@
       ".claude-rest-time{position:relative;font-size:12px;font-variant-numeric:tabular-nums;cursor:pointer;overflow:hidden;}" +
       ".claude-rest-time input{position:absolute;top:0;left:0;width:100%;height:100%;margin:0;padding:0;border:0;opacity:0;cursor:pointer;}" +
       ".claude-rest-col.off .claude-rest-time{opacity:.4;box-shadow:none;cursor:default;}" +
-      ".claude-rest-col.off .claude-rest-time input{cursor:default;}";
+      ".claude-rest-col.off .claude-rest-time input{cursor:default;}" +
+      ".claude-hello-box{display:flex;flex-direction:column;gap:6px;margin-top:4px;padding-top:8px;border-top:1px dashed var(--wood,#5b4a8a);min-width:0;}" +
+      ".claude-hello-chip,.claude-hello-add{position:relative;display:block;box-sizing:border-box;width:100%;margin:0;padding:6px 0;border-radius:8px;border:1px solid var(--wood,#5b4a8a);background:var(--tab-bg,var(--parchment,#f4f0f8));color:var(--wood,#5b4a8a);font-size:12px;line-height:1.2;text-align:center;font-variant-numeric:tabular-nums;cursor:pointer;box-shadow:1px 2px 4px rgba(0,0,0,.25);-webkit-tap-highlight-color:transparent;}" +
+      ".claude-hello-add{font-size:17px;font-weight:700;line-height:1.1;}" +
+      ".claude-hello-chip input,.claude-hello-add input{position:absolute;top:0;left:0;width:100%;height:100%;margin:0;padding:0;border:0;opacity:0;cursor:pointer;z-index:1;}" +
+      ".claude-hello-x{position:absolute;z-index:2;top:-8px;right:-5px;width:20px;height:20px;padding:0;margin:0;border-radius:50%;border:1px solid var(--wood,#5b4a8a);background:var(--wood,#5b4a8a);color:var(--parchment,#f4f0f8);font-size:13px;line-height:16px;text-align:center;cursor:pointer;-webkit-tap-highlight-color:transparent;}";
     document.head.appendChild(st);
   }
 
@@ -718,6 +724,7 @@
     var msg = document.getElementById("claudeHelloMsg");
     if(msg) msg.textContent = agentsMsg || err;
     paintRestStatus();
+    paintHelloStatus();
     markWaiting();
   }
   // only — id одного агента (кнопка «Привет» в его клетке); без него — всем, у кого «Привета» ещё нет
@@ -778,6 +785,119 @@
     var v = minText(d[k]);
     return '<label class="claude-rest-time"><span>' + v + '</span><input type="time" step="60" value="' + v + '" data-day="' + i + '" data-k="' + k + '"' + (d.on ? '' : ' disabled') + '></label>';
   }
+  // ---------- «Привет» по расписанию ----------
+  // Под каждым днём графика — «+»: время, в которое в этот день недели оболочка (AgentHelloSchedule) сама отправит «Привет» всем агентам, в том числе
+  // при свёрнутом приложении и погашенном экране. Расписание хранится в оболочке; страница только показывает и меняет его.
+  var helloTimes = null; // [[минуты от полуночи] × 7] (ПН…ВС); null — оболочка не умеет или не ответила
+  var helloMsg = "";
+  var HELLO_MAX = 12;
+  function helloSchedBridge(){
+    var b = window.LifeTrackerNative;
+    return (b && typeof b.claudeHelloSchedGet === "function" && typeof b.claudeHelloSchedSet === "function") ? b : null;
+  }
+  function helloSchedRead(){
+    var b = helloSchedBridge();
+    if(!b) return null;
+    try{
+      var o = JSON.parse(b.claudeHelloSchedGet() || "{}");
+      return (o && Array.isArray(o.days) && o.days.length === 7) ? o : null;
+    }catch(e){ return null; }
+  }
+  function helloNorm(list){
+    var seen = {}, out = [];
+    (Array.isArray(list) ? list : []).forEach(function(v){
+      var m = Math.floor(Number(v));
+      if(m >= 0 && m <= 1439 && !seen[m]){ seen[m] = 1; out.push(m); }
+    });
+    out.sort(function(a, b){ return a - b; });
+    return out.slice(0, HELLO_MAX);
+  }
+  function helloLoad(){
+    var o = helloSchedRead();
+    helloTimes = o ? o.days.map(helloNorm) : null;
+  }
+  function helloSchedSave(){
+    var b = helloSchedBridge();
+    if(!b || !helloTimes) return;
+    var ok = false;
+    try{ ok = !!b.claudeHelloSchedSet(JSON.stringify(helloTimes)); }catch(e){ ok = false; }
+    helloMsg = ok ? "" : "Не удалось сохранить расписание «Привета».";
+    paintHelloStatus();
+  }
+  function helloCell(i){
+    var list = (helloTimes && helloTimes[i]) || [], h = '<div class="claude-hello-box">';
+    list.forEach(function(m, j){
+      var v = minText(m);
+      h += '<label class="claude-hello-chip"><span>' + v + '</span><input type="time" step="60" value="' + v + '" data-hday="' + i + '" data-hidx="' + j + '">' +
+        '<button type="button" class="claude-hello-x" data-hdel="' + i + ':' + j + '" title="Убрать время">×</button></label>';
+    });
+    if(helloTimes && list.length < HELLO_MAX){
+      h += '<label class="claude-hello-add" title="Добавить время «Привета»"><span>+</span><input type="time" step="60" value="" data-hday="' + i + '" data-hidx="new"></label>';
+    }
+    return h + '</div>';
+  }
+  function dayTimeText(ts){
+    var d = new Date(ts), same = d.toDateString() === new Date().toDateString();
+    return (same ? "" : REST_DAYS[(d.getDay() + 6) % 7] + " ") + hhmm(ts);
+  }
+  function helloNames(a){ return (Array.isArray(a) ? a : []).map(function(x){ return agentName(typeof x === "string" ? x : x.id); }); }
+  // строка под графиком: ближайший «Привет», идущая отправка, итог последней
+  function paintHelloStatus(){
+    var el = document.getElementById("claudeHelloSchedStatus");
+    if(!el) return;
+    if(!helloSchedBridge()){ el.textContent = "Для «Привета» по расписанию нужна обновлённая оболочка приложения."; return; }
+    var o = helloSchedRead(), parts = [];
+    if(helloMsg) parts.push(helloMsg);
+    if(o){
+      var run = o.run, last = o.last, next = Number(o.next) || 0;
+      var any = o.days.some(function(a){ return Array.isArray(a) && a.length > 0; });
+      if(run){
+        var w = (Array.isArray(run.wait) ? run.wait : []).map(function(x){ return agentName(x.id) + " — " + x.why; });
+        if(run.closed) parts.push("«Привет» в " + dayTimeText(run.slot) + " ещё не отправлен: приложение было закрыто. Откройте его — «Привет» уйдёт сам.");
+        else parts.push("«Привет» в " + dayTimeText(run.slot) + " отправляется" + (w.length ? " (ждут: " + w.join("; ") + ")" : "") + ".");
+      }else if(last && last.slot){
+        var bad = Array.isArray(last.bad) ? last.bad : [], ok = helloNames(last.ok);
+        var t = "«Привет» по расписанию в " + dayTimeText(last.slot) + ": ";
+        if(last.closed) t += "не отправлен — приложение было закрыто.";
+        else if(!bad.length) t += ok.length ? "отправлен всем агентам (" + ok.length + ")." : "отправлять было некому.";
+        else t += (ok.length ? "отправлен: " + ok.join(", ") + "; " : "") + "не отправлен: " + bad.map(function(x){ return agentName(x.id) + " — " + x.why; }).join("; ") + ".";
+        parts.push(t);
+      }
+      if(next) parts.push("Следующий «Привет»: " + dayTimeText(next) + ".");
+      else if(!any) parts.push("Время «Привета» не задано: нажмите «+» под днём недели.");
+    }
+    el.textContent = parts.join(" ");
+  }
+  function bindHello(){
+    var box = document.getElementById("claudeRestGrid");
+    if(!box) return;
+    helloMsg = "";
+    helloLoad();
+    box.addEventListener("click", function(ev){
+      var t = ev.target;
+      if(!t || !t.getAttribute) return;
+      var del = t.getAttribute("data-hdel");
+      if(!del || !helloTimes) return;
+      ev.preventDefault();
+      ev.stopPropagation();
+      var p = del.split(":"), i = +p[0], j = +p[1];
+      if(!helloTimes[i] || !(j >= 0 && j < helloTimes[i].length)) return;
+      helloTimes[i].splice(j, 1);
+      helloSchedSave();
+      paintRestGrid();
+    });
+    box.addEventListener("change", function(ev){
+      var inp = ev.target;
+      if(!inp || inp.tagName !== "INPUT" || !inp.getAttribute || inp.getAttribute("data-hday") === null || !helloTimes) return;
+      var i = +inp.getAttribute("data-hday"), idx = inp.getAttribute("data-hidx"), m = minParse(inp.value);
+      if(!helloTimes[i]) return;
+      if(m < 0){ if(idx === "new") inp.value = ""; else inp.value = minText(helloTimes[i][+idx]); return; } // время стёрто — всё как было
+      if(idx === "new") helloTimes[i].push(m); else helloTimes[i][+idx] = m;
+      helloTimes[i] = helloNorm(helloTimes[i]);
+      helloSchedSave();
+      paintRestGrid();
+    });
+  }
   function paintRestGrid(){
     var box = document.getElementById("claudeRestGrid");
     if(!box || !restDays) return;
@@ -785,7 +905,7 @@
     restDays.forEach(function(d, i){
       html += '<div class="claude-rest-col' + (d.on ? '' : ' off') + '">' +
         '<button type="button" class="claude-rest-day' + (d.on ? ' on' : '') + '" data-day="' + i + '">' + REST_DAYS[i] + '</button>' +
-        restTimeCell(i, "s", d) + restTimeCell(i, "e", d) + '</div>';
+        restTimeCell(i, "s", d) + restTimeCell(i, "e", d) + helloCell(i) + '</div>';
     });
     box.innerHTML = html;
   }
@@ -823,8 +943,10 @@
       });
     }
     restMsg = "";
+    bindHello(); // расписание «Привета»: читается до первой отрисовки графика
     paintRestGrid();
     paintRestStatus();
+    paintHelloStatus();
     box.addEventListener("click", function(ev){
       var t = ev.target;
       while(t && t !== box && !(t.getAttribute && t.getAttribute("data-day") && t.tagName === "BUTTON")) t = t.parentNode;
@@ -864,9 +986,10 @@
         '<div class="claude-agents-msg" id="claudeHelloMsg"></div>' +
         '<div class="claude-agents-grid" id="claudeAgentsList"></div>' +
         '<h4 class="claude-rest-title">Агенты не должны работать</h4>' +
-        '<div class="claude-agents-note">Сверху — начало перерыва, снизу — конец. Нажмите на день, чтобы включить или выключить перерыв в этот день.</div>' +
+        '<div class="claude-agents-note">Сверху — начало перерыва, снизу — конец. Нажмите на день, чтобы включить или выключить перерыв в этот день. Кнопка «+» под днём — время, в которое в этот день недели всем агентам автоматически уйдёт «Привет» (нажмите на добавленное время, чтобы изменить, на «×» — убрать).</div>' +
         '<div class="claude-rest-grid" id="claudeRestGrid"></div>' +
         '<div class="claude-agents-msg" id="claudeRestStatus"></div>' +
+        '<div class="claude-agents-msg" id="claudeHelloSchedStatus"></div>' +
       '</div>' +
       '<div class="mdeditor-fab-row">' +
         '<button type="button" class="mdeditor-fab-btn" id="claudeAgentsInfoBtn" title="Информация">' + ICON_INFO + '</button>' +
@@ -900,6 +1023,7 @@
         item(ICON_AGENTS, "«Привет» не делает агента занятым: он по-прежнему свободен для задач. Но у него сразу начинается окно токенов 5 ч 1 мин — через это время токены обновятся. Дадите задачу раньше — отсчёт останется от «Привета».") +
         item(ICON_SEND, "«Отправить всем «Привет»» шлёт «Привет» всем агентам, у которых кнопка не закрашена и которые не работают над задачей.") +
         item(ICON_AGENTS, "«Агенты не должны работать»: под каждым днём недели — начало и конец перерыва (по умолчанию ПН–ПТ с 15:00 до 21:00). Нажмите на время, чтобы изменить, на название дня — чтобы выключить или включить перерыв в этот день. В перерыв задачи fix.zip, отправленные агентам или поставленные на это время, не уходят сразу, а встают в очередь и с концом перерыва отправляются по одной по мере продвижения очереди. Это работает и при заблокированном телефоне. Переписываться с агентами в чатах, отправлять «Обычную задачу» и «Привет» можно в любое время.") +
+        item(ICON_SEND, "«Привет» по расписанию: нажмите «+» под днём недели и выберите время — в это время в этот день недели «Привет» уйдёт всем агентам сам, в фоне, при свёрнутом приложении и заблокированном телефоне. Один раз после включения телефона приложение нужно открыть (на любой вкладке) — дальше оно работает само. Не закрывайте приложение смахиванием из списка недавних. Агент, который работает над задачей или у которого кончились токены, получит «Привет» позже — повтор идёт до 2 часов. Если время пропущено, потому что телефон был выключен (не больше 2 часов назад), «Привет» уйдёт при следующем запуске. Итог последней отправки виден под графиком.") +
         item(ICON_PLUS, "У каждого агента своя кнопка. «Привет» (не закрашена) — нажмите, и «Привет» уйдёт только этому агенту. Закрашена — «Привет» ушёл (или агенту дали задачу), на кнопке время, когда токены сбросятся; повторно её нажать нельзя.") +
       '</div>' +
       '<div class="mdeditor-fab-row">' +

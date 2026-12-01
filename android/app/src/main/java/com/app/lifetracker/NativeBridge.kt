@@ -2,6 +2,7 @@ package com.app.lifetracker
 // Версия: 30.20 (30.11) — `floatingClockGet()` / `floatingClockSet(on)`: галочка «Отображать плавающие часы» во вкладке «Дополнительные возможности» (FloatingClock, FloatingClockService). Версию моста не меняет — страница проверяет наличие метода. Откат: NativeBridge.kt 30.19.
 // Версия: 30.19 (30.11) — `videoLinksGet()` / `videoLinksSet(target)` / `openVideoLink(url)`: выбор приложения для ссылок на видео (вкладка «Система») и открытие ссылки из страницы (кнопка «Продолжить» у задачи; VideoLinks). Версию моста не меняет — страница проверяет наличие методов. Откат: NativeBridge.kt 30.18.
 // Версия: 30.18 (30.11) — `setFullscreen` идёт через `MainActivity.applyFullscreenFromPage` (режим запоминается для следующего запуска, повтор того же режима ничего не пересчитывает). Версию моста не меняет. Откат: NativeBridge.kt 30.17.
+// Версия: 30.18 (01.12) — `claudeHelloSchedGet()` / `claudeHelloSchedSet(json)` (AgentHelloSchedule): «Привет» всем агентам по расписанию — время по дням недели, оболочка шлёт сама в фоне. Версию моста не меняет — страница проверяет наличие методов. Откат: NativeBridge.kt 30.17.
 // Версия: 30.17 (30.11) — график «Агенты не должны работать»: `claudeRestGet()` / `claudeRestSet(json)` (AgentSchedule): дни недели и время перерыва, в перерыв fix.zip ждут в очереди ClaudeQueue. Версию моста не меняет — страница проверяет наличие методов. Откат: NativeBridge.kt 30.16.
 // Версия: 30.16 (30.11) — `claudeAttachRepo()`: кнопка «ящик со стрелкой вверх» нижнего ряда вкладки Claude — скачать архив репозитория с GitHub и прикрепить его в текущий диалог (ClaudeTabs.attachRepo). Версию моста не меняет — страница проверяет наличие метода. Откат: NativeBridge.kt 30.15.
 // Версия: 30.15 (29.11) — мост версии 46: `utabOpen(id, url)` — ссылка из приложения ложится поверх истории вкладки «Ссылки» ряда «Интернет» (UserTabs 9.0). Откат: NativeBridge.kt 30.14.
@@ -1059,6 +1060,27 @@ class NativeBridge(private val activity: MainActivity) {
         return try {
             val ok = AgentSchedule.save(activity.applicationContext, json)
             if (ok) ClaudeQueue.scheduleChanged()
+            ok
+        } catch (e: Exception) { false }
+    }
+
+    /** «Привет» по расписанию: JSON {days: [[минуты] ПН…ВС], next: ближайшее время (мс, 0 — нет), run: идущий запуск, last: итог последнего}. */
+    @JavascriptInterface
+    fun claudeHelloSchedGet(): String {
+        if (!activity.pageTrusted) return "{}"
+        return try { AgentHelloSchedule.stateJson(activity.applicationContext) } catch (e: Exception) { "{}" }
+    }
+
+    /**
+     * Сохранить расписание «Привета»: JSON-массив из 7 массивов минут от полуночи (ПН…ВС). true — сохранено, будильник и служба сразу пересчитаны.
+     * При первом сохранении (приложение на экране) один раз показывается системное окно «Не ограничивать работу в фоне»: без него в Doze будильник может опоздать.
+     */
+    @JavascriptInterface
+    fun claudeHelloSchedSet(json: String?): Boolean {
+        if (!activity.pageTrusted) return false
+        return try {
+            val ok = AgentHelloSchedule.save(activity.applicationContext, json)
+            if (ok) activity.runOnUiThread { try { AgentKeepAlive.askBatteryExemptionOnce(activity) } catch (e: Exception) { } }
             ok
         } catch (e: Exception) { false }
     }

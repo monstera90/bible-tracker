@@ -1,4 +1,5 @@
 package com.app.lifetracker
+// Версия: 1.2 (01.12) — «Привет» по расписанию ([AgentHelloSchedule]): [ensure] и служба подгружают расписание и дёргают [AgentHelloSchedule.tick] (раз в 5 с, пока горячо), подпись уведомления показывает ближайшее время «Привета». Откат: AgentKeepAlive.kt 1.1.
 // Версия: 1.1 (30.11) — подпись уведомления, пока fix.zip ждут конца перерыва («Агенты не должны работать», AgentSchedule). Откат: AgentKeepAlive.kt 1.0.
 // Версия: 1.0 (29.11) — работа агентов при свёрнутом приложении и заблокированном телефоне (ТЗ пользователя от 29.11). Служба переднего плана держит процесс (а с ним вкладки Claude, опросы страницы, очередь задач, автоскачивание fix.zip и автокоммит), пока у агентов есть дело; процессор не засыпает, пока ждём ответа Claude или действовать пора в ближайшие минуты; на моменты «через несколько часов» (снятие лимита токенов) ставится точный будильник. Откат: удалить файл, вызовы AgentKeepAlive из ClaudeTabs.kt, записи службы и приёмника из AndroidManifest.xml.
 
@@ -68,6 +69,7 @@ object AgentKeepAlive {
      */
     fun ensure(ctx: Context, fromAlarm: Boolean = false) {
         val app = ctx.applicationContext
+        try { AgentHelloSchedule.ensureLoaded(app) } catch (e: Exception) { } // свежий процесс (будильник, перезагрузка): расписание нужно знать до решения «жить или нет»
         val keep = try { AgentRuns.keepState() } catch (e: Exception) { return }
         if (!keep.alive && !serviceUp) return
         if (!start(app)) {
@@ -143,6 +145,7 @@ object AgentKeepAlive {
 class AgentKeepAliveReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         if (intent.action != AgentKeepAlive.ACTION_TICK) return
+        try { AgentHelloSchedule.ensureLoaded(context.applicationContext); AgentHelloSchedule.tick() } catch (e: Exception) { }
         AgentKeepAlive.ensure(context.applicationContext, fromAlarm = true)
     }
 }
@@ -179,6 +182,7 @@ class AgentKeepAliveService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        try { AgentHelloSchedule.ensureLoaded(applicationContext) } catch (e: Exception) { }
         // после startForegroundService система требует перейти на передний план сразу
         enterForeground(AgentRuns.keepState())
         step()
@@ -195,6 +199,7 @@ class AgentKeepAliveService : Service() {
     /** Одна проверка: нужна ли ещё служба, процессор, будильник. */
     private fun step() {
         handler.removeCallbacks(tick)
+        AgentHelloSchedule.tick() // подошло ли время «Привета» по расписанию (дёшево; сам ловит свои сбои)
         val now = System.currentTimeMillis()
         val keep = AgentRuns.keepState(now)
         if (!keep.alive) {
@@ -296,6 +301,8 @@ class AgentKeepAliveService : Service() {
         keep.restEnd > 0L && keep.waitAt == 0L -> "Агенты отдыхают — задачи в очереди уйдут в " + AgentRuns.clockOf(keep.restEnd)
         keep.waitAt > 0L && !keep.hot -> "Жду снятия лимита токенов — продолжу в " + AgentRuns.clockOf(keep.waitAt + AgentRuns.RENEW_AFTER_MS)
         keep.waitAt > 0L -> "Лимит токенов снят — продолжаю"
+        keep.helloRun -> "Отправляю «Привет» агентам"
+        keep.helloAt > 0L -> "«Привет» агентам — в " + AgentRuns.clockOf(keep.helloAt)
         else -> "Продолжаю задачу"
     }
 

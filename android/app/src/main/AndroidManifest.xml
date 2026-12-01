@@ -1,4 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!-- Версия: 3.12 (01.12) — приёмник AgentHelloAlarmReceiver: точный будильник «Привета» агентам по расписанию (AgentHelloSchedule). Откат: AndroidManifest.xml 3.11. -->
 <!-- Версия: 3.11 (30.11) — служба FloatingClockService (specialUse): плавающие часы поверх всех приложений. Откат: AndroidManifest.xml 3.10. -->
 <!-- Версия: 3.10 (30.11) — разрешение QUERY_ALL_PACKAGES: список установленных приложений для выбора «в каком приложении открывать ссылки на видео» (VideoLinks; на Android 11+ без него система скрывает приложения, которые открывают только свои сайты). Обычное разрешение, окно запроса не показывается. Откат: AndroidManifest.xml 3.9. -->
 <!-- Версия: 3.9 (29.11) — работа агентов в фоне: служба AgentKeepAliveService (specialUse), приёмник AgentKeepAliveReceiver (будильник), разрешение REQUEST_IGNORE_BATTERY_OPTIMIZATIONS. Откат: AndroidManifest.xml 3.8. -->
@@ -314,6 +315,11 @@
         <!-- Точный будильник AgentKeepAlive: момент, к которому надо проснуться (снятие лимита токенов), и страховка, пока агенты работают. -->
         <receiver
             android:name=".AgentKeepAliveReceiver"
+            android:exported="false" />
+
+        <!-- Точный будильник «Привета» агентам по расписанию (AgentHelloSchedule): подошло время — отправить; пока запуск идёт, повторяется каждые 30 с. -->
+        <receiver
+            android:name=".AgentHelloAlarmReceiver"
             android:exported="false" />
 
         <!-- Скачивание файлов самим приложением (DownloadService): служба переднего плана, ход виден в плавающем острове. Тип specialUse — dataSync на Android 15+ ограничен по времени. -->

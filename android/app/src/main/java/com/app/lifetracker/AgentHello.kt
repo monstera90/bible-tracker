@@ -1,4 +1,5 @@
 package com.app.lifetracker
+// Версия: 1.2 (01.12) — «Привет» по расписанию ([AgentHelloSchedule]): [begin] с `force` отправляет, даже если окно токенов уже идёт (расписание — явная воля пользователя; начало идущего окна при этом НЕ сдвигается), [okAt] — когда агенту последний раз успешно ушёл «Привет» (в памяти; по нему расписание видит, кому уже отправлено). Откат: AgentHello.kt 1.1.
 // Версия: 1.1 (30.11) — [stateJson]: поле `tok` — до какого времени у агента нет токенов (AgentRuns.tokensOutUntil; 0 — есть). Откат: AgentHello.kt 1.0.
 // Версия: 1.0 (29.11) — «Привет» всем агентам (второй экран вкладки Claude, кнопка «Отправить всем «Привет»»): сообщение уходит в новый чат агента как «Обычная задача», но агента НЕ занимает (запуска в острове нет, [AgentRuns.tabBusy] остаётся ложным). Зато у агента сразу заводится окно токенов 5 ч 1 мин ([WINDOW_MS]): мы знаем, что через это время токены обновятся. Если агенту потом дадут задачу и токены кончатся, [AgentRuns] ждёт снятия лимита от «Привета», а не от задачи; страница ([claudetab.js] 2.6) тоже считает окно агента от «Привета». Откат: удалить файл и вызовы AgentHello из AgentRuns.kt / ClaudeTabs.kt / ClaudeTask.kt / NativeBridge.kt.
 
@@ -25,6 +26,7 @@ object AgentHello {
     private val sentAt = HashMap<String, Long>()
     private val pending = HashMap<String, Pending>()
     private val errors = HashMap<String, String>()
+    private val okAtMap = HashMap<String, Long>()
     private var store: Store? = null
     private var loaded = false
 
@@ -71,10 +73,10 @@ object AgentHello {
 
     /**
      * Начать отправку «Привета» вкладке [tabId]. false — отправлять не нужно: окно уже идёт (повторный «Привет» его не сдвигает)
-     * или предыдущий ещё отправляется.
+     * или предыдущий ещё отправляется. [force] — расписание ([AgentHelloSchedule]): окно уже идёт, а «Привет» всё равно нужен (его начало не меняется).
      */
-    fun begin(tabId: String, reqId: String, now: Long = System.currentTimeMillis()): Boolean = synchronized(lock) {
-        if (windowEnd(tabId, now) > 0L) return false
+    fun begin(tabId: String, reqId: String, now: Long = System.currentTimeMillis(), force: Boolean = false): Boolean = synchronized(lock) {
+        if (!force && windowEnd(tabId, now) > 0L) return false
         if (isPending(tabId, now)) return false
         pending[tabId] = Pending(reqId, now)
         errors.remove(tabId)
@@ -87,14 +89,20 @@ object AgentHello {
             val tab = pending.entries.firstOrNull { it.value.reqId == reqId }?.key ?: return
             pending.remove(tab)
             if (ok) {
-                sentAt[tab] = now
+                if (windowEnd(tab, now) == 0L) { // идущее окно «Привет» по расписанию не сдвигает: токены у Claude считаются от первого сообщения
+                    sentAt[tab] = now
+                    persist()
+                }
+                okAtMap[tab] = now
                 errors.remove(tab)
-                persist()
             } else {
                 errors[tab] = msg.ifEmpty { "не удалось отправить" }
             }
         }
     }
+
+    /** Когда «Привет» вкладке [tabId] последний раз успешно ушёл (мс, только в этом запуске приложения); 0 — не уходил. */
+    fun okAt(tabId: String): Long = synchronized(lock) { okAtMap[tabId] ?: 0L }
 
     /** Вкладку закрыли насовсем: её окно и отметки забываются. */
     fun forget(tabId: String) {
@@ -102,6 +110,7 @@ object AgentHello {
             sentAt.remove(tabId)
             pending.remove(tabId)
             errors.remove(tabId)
+            okAtMap.remove(tabId)
             persist()
         }
     }
@@ -157,6 +166,7 @@ object AgentHello {
             sentAt.clear()
             pending.clear()
             errors.clear()
+            okAtMap.clear()
             store = null
             loaded = false
         }

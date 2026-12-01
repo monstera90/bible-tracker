@@ -1,5 +1,6 @@
 package com.app.lifetracker
 // Версия: 3.3 (01.12) — [awaitingFix]: подсказка странице автоскачивания (auto_fix.js 1.7), что агент вкладки ждёт fix.zip на шаге «Claude думает». Откат: AgentRuns.kt 3.2.
+// Версия: 3.3 (01.12) — «Привет» по расписанию ([AgentHelloSchedule]): [keepState] учитывает расписание — пока в нём есть время, служба переднего плана держит процесс (будильник за [AgentHelloSchedule.HOT_LEAD_MS] до срабатывания, процессор — с этого момента и первые минуты запуска); [Keep] получил поля `helloAt` (ближайшее срабатывание) и `helloRun` (запуск «Привета» идёт). Откат: AgentRuns.kt 3.2.
 // Версия: 3.2 (30.11) — график «Агенты не должны работать» ([AgentSchedule]): [keepState] учитывает ждущие в очереди fix.zip — пока идёт перерыв, служба переднего плана держит процесс (будильник на конец перерыва, процессор — за [KEEP_LEAD_MS] до него), а после конца ещё [QUEUE_HOT_AFTER_REST_MS], чтобы очередь успела отправить задачу при погашенном экране. Откат: AgentRuns.kt 3.1.
 // Версия: 3.1 (30.11) — [tokensOutUntil]: токены кончились у АГЕНТА (вкладки) по странице чата — независимо от запусков и задач; до времени снятия лимита (со страницы, иначе окно «Привета», иначе 5 ч 1 мин) агенту нельзя отправить задачу ([ClaudeTabs.helloState] → поле `tok`, страница claudetab.js 2.12). Снимается, когда Claude снова пишет ответ или показано «Далее» / вопрос. Откат: AgentRuns.kt 3.0.
 // Версия: 3.0 (29.11) — токены кончились, а время снятия лимита со страницы не прочитано: если у агента идёт окно токенов от «Привета» ([AgentHello.windowEnd]), ждём его конца (5 ч 1 мин от «Привета»), а не от остановки запуска. Прочитанное со страницы время по-прежнему важнее. Откат: AgentRuns.kt 2.9.
@@ -538,7 +539,7 @@ object AgentRuns {
      * [hot] — процессор не должен засыпать (ответ ждём прямо сейчас или действовать пора в ближайшие минуты); [nextAt] — ближайший момент,
      * к которому надо проснуться, мс (0 — будить не нужно); [running] — сколько запусков идёт; [waitAt] — когда снимется ближайший лимит токенов (0 — нет).
      */
-    class Keep(val alive: Boolean, val hot: Boolean, val nextAt: Long, val running: Int, val waitAt: Long, val restEnd: Long = 0L)
+    class Keep(val alive: Boolean, val hot: Boolean, val nextAt: Long, val running: Int, val waitAt: Long, val restEnd: Long = 0L, val helloAt: Long = 0L, val helloRun: Boolean = false)
 
     /**
      * Нужна ли оболочке служба, процессор и будильник именно сейчас. Правила повторяют то, что приложение делает само:
@@ -597,7 +598,18 @@ object AgentRuns {
                 }
             }
         } catch (e: Exception) { }
-        return Keep(alive, hot, next, running, waitAt, restEnd)
+        // «Привет» по расписанию: процесс не должен умереть до ближайшего времени, а к нему телефон должен проснуться
+        var helloAt = 0L
+        var helloRun = false
+        try {
+            val h = AgentHelloSchedule.keep(now)
+            if (h.alive) alive = true
+            if (h.hot) hot = true
+            if (h.wakeAt > 0L && (next == 0L || h.wakeAt < next)) next = h.wakeAt
+            helloAt = h.dueAt
+            helloRun = h.running
+        } catch (e: Exception) { }
+        return Keep(alive, hot, next, running, waitAt, restEnd, helloAt, helloRun)
     }
 
     /** Для тестов. */
