@@ -1,4 +1,5 @@
 package com.app.lifetracker
+// Версия: 2.8 (01.12) — [onAppHidden] / [onAppVisible]: свёрнутое приложение — страницы агентов с работой переезжают в окно-насест (ClaudeTab 3.9). Откат: ClaudeTabs.kt 2.7.
 // Версия: 2.7 (30.11) — агент, у которого кончились токены ([AgentRuns.tokensOutUntil]): «Привет» ему не шлётся (в `skipped`), в [helloState] приходит `tok`. Откат: ClaudeTabs.kt 2.6.
 // Версия: 2.6 (30.11) — [attachRepo]: «ящик со стрелкой» нижнего ряда — архив репозитория в ТЕКУЩИЙ диалог текущей вкладки (ClaudeTab.attachRepo). Откат: ClaudeTabs.kt 2.5.
 // Версия: 2.5 (29.11) — «Привет» всем агентам: [sendHelloAll] (уходит в новый чат каждого свободного агента как «Обычная задача», запуска и занятости нет) и [helloState] для второго экрана вкладки Claude; окна токенов от «Привета» ([AgentHello]) переживают перезапуск приложения. Откат: ClaudeTabs.kt 2.4.
@@ -254,6 +255,10 @@ class ClaudeTabs(private val activity: MainActivity, private val host: FrameLayo
     @Synchronized fun sendNow() { cur().sendNow() }
     @Synchronized fun stateJson(): String = cur().stateJson()
     @Synchronized fun pause() { tabs.values.forEach { it.pause() } }
+    /** MainActivity.onStop: окно приложения больше не рисуется. */
+    @Synchronized fun onAppHidden() { ClaudeTab.appHidden = true; tabs.values.forEach { it.onAppHidden() } }
+    /** MainActivity.onStart: приложение снова на экране. */
+    @Synchronized fun onAppVisible() { ClaudeTab.appHidden = false; tabs.values.forEach { it.onAppVisible() } }
     @Synchronized fun destroy() {
         ClaudeQueue.detach(this)
         tabs.values.forEach { it.destroy() }

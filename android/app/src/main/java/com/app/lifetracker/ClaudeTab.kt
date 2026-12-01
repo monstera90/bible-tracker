@@ -1,5 +1,6 @@
 package com.app.lifetracker
-// Версия: 3.8 (01.12) — корень зависания шага 2 в фоне: свёрнутое приложение получает видимость окна GONE, и Chromium считал страницу Claude скрытой (кадры не рисуются, таймеры замедлены, панель просмотра fix.zip не собирается — автоскачивание не находило кнопку «Скачать», пока человек сам не заходил на вкладку). Теперь, пока у агента есть работа ([needsRender]), включается SiteWebView.keepAwake ([setKeepAwake]): страница остаётся «видимой» и в свёрнутом приложении, как у вкладок-сайтов с фоновым видео. Также: подталкивание скриптов (kick) работает и когда вкладка не на экране (как обещала запись 3.7), а скрытая вкладка в простое всегда паркуется за краем экрана (раньше после ухода с вкладки окно Claude оставалось поверх интерфейса). Откат: ClaudeTab.kt 3.7.
+// Версия: 3.9 (01.12) — НАСТОЯЩАЯ причина, что в фоне шаг 2 висит, а fix.zip не скачивается и не коммитится, пока человек не зайдёт на вкладку: когда приложение свёрнуто, окно Activity останавливается и перестаёт рисоваться, а WebView в нём получает кадры (BeginFrame) только от рисования окна. Без кадров у страницы не работают requestAnimationFrame, CSS-анимации и всё, что на них держится в интерфейсе claude.ai: панель просмотра fix.zip открывается, но кнопка «Скачать» не собирается — скрипт её не находит. Видимость окна (keepAwake, 3.8) кадров не даёт; поэтому видео в фоне играет (звуку кадры не нужны, а у видео WebView вдобавок переезжает в плавающее окно поверх приложений, FloatingVideo), а страница Claude замирала. Теперь, пока приложение свёрнуто ([onAppHidden], MainActivity.onStop) и у агента есть работа, WebView вкладки переезжает в крошечное (1×1 px, почти прозрачное, без касаний) окно поверх приложений — [perchOn]: оно остаётся на экране и рисуется, страница получает кадры; размер WebView прежний, страница не перестраивается. При возврате ([onAppVisible]) или когда работа кончилась — WebView возвращается на место ([perchOff]). Нужно разрешение «Поверх других приложений» (то же, что для плавающего видео); без него — запись в «Последний результат». Откат: ClaudeTab.kt 3.8.
+// Версия: 3.8 (01.12) — (причина названа не верно, см. 3.9) зависание шага 2 в фоне: свёрнутое приложение получает видимость окна GONE, и Chromium считал страницу Claude скрытой (кадры не рисуются, таймеры замедлены, панель просмотра fix.zip не собирается — автоскачивание не находило кнопку «Скачать», пока человек сам не заходил на вкладку). Теперь, пока у агента есть работа ([needsRender]), включается SiteWebView.keepAwake ([setKeepAwake]): страница остаётся «видимой» и в свёрнутом приложении, как у вкладок-сайтов с фоновым видео. Также: подталкивание скриптов (kick) работает и когда вкладка не на экране (как обещала запись 3.7), а скрытая вкладка в простое всегда паркуется за краем экрана (раньше после ухода с вкладки окно Claude оставалось поверх интерфейса). Откат: ClaudeTab.kt 3.7.
 // Версия: 3.7 (01.12) — автоскачивание fix.zip не зависает, если страница тормозит (полноэкранное видео другой вкладки): опрос подталкивает скрипты (kick) и когда вкладка не на экране, а не только при свёрнутом приложении; странице передаётся «агент ждёт fix.zip» (waiting, AgentRuns.awaitingFix) — работает вместе с auto_fix.js 1.7 (повторы вместо одной попытки). Откат: ClaudeTab.kt 3.6.
 // Версия: 3.6 (30.11) — [attachRepo]: кнопка «ящик со стрелкой вверх» вкладки Claude — архив репозитория с GitHub скачивается и прикрепляется в ТЕКУЩИЙ диалог (поле ввода открытого чата, assets/claude/attach_repo.js); сообщение не отправляется. Во время отправки задачи и пока идёт прикрепление не принимается. Откат: ClaudeTab.kt 3.5.
 // Версия: 3.5 (29.11) — чужие адреса из чата Claude открываются во вкладке «Ссылки» ряда «Интернет» (`MainActivity.openLink`), а не во внешнем браузере. Откат: ClaudeTab.kt 3.4.
@@ -18,14 +19,18 @@ package com.app.lifetracker
 
 import android.annotation.SuppressLint
 import android.content.Context
+import android.graphics.PixelFormat
 import android.graphics.RectF
 import android.os.Build
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
+import android.provider.Settings
 import android.util.Base64
+import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
+import android.view.WindowManager
 import android.webkit.CookieManager
 import android.webkit.RenderProcessGoneDetail
 import android.webkit.ValueCallback
@@ -70,6 +75,8 @@ class ClaudeTab(private val activity: MainActivity, private val host: FrameLayou
         private const val STAGE_SENT = "Отправлено, жду подтверждения"
         private const val TASK_CHUNK = 393216 // кратно 3: куски base64 декодируются по отдельности
         const val MAIN_ID = "main"
+        /** Приложение свёрнуто (Activity остановлена): окно приложения не рисуется. Ставит ClaudeTabs из MainActivity.onStop / onStart. */
+        @Volatile var appHidden = false
         /** Умеет ли установленный Android System WebView отдельные профили (отдельный вход на вкладку). */
         fun profilesSupported(): Boolean = try {
             WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)
@@ -140,11 +147,13 @@ class ClaudeTab(private val activity: MainActivity, private val host: FrameLayou
         rT = (y * d).roundToInt()
         rW = wPx + 2 * crop
         rH = hPx
-        (v as? SiteWebView)?.setCrop(crop, crop)
-        layoutShown(v)
-        behind = false
-        v.translationZ = 0f
-        v.translationX = 0f
+        if (perch == null) {
+            (v as? SiteWebView)?.setCrop(crop, crop)
+            layoutShown(v)
+            behind = false
+            v.translationZ = 0f
+            v.translationX = 0f
+        } // иначе WebView в окне-насесте: положение восстановит perchOff
         shown = true
         if (visSentGone) { visSentGone = false; try { v.dispatchWindowVisibilityChanged(View.VISIBLE) } catch (e: Throwable) { } }
         activity.setSiteKeyboardOverlay(true)
@@ -154,6 +163,7 @@ class ClaudeTab(private val activity: MainActivity, private val host: FrameLayou
 
     /** Экранная клавиатура окно не сжимает (вкладки на местах): WebView укорачивается до её верха. */
     private fun layoutShown(v: WebView) {
+        if (perch != null) return // в окне-насесте размер WebView не трогаем
         val h = if (kb > 0) minOf(rH, maxOf(1, host.height - kb - rT)) else rH
         val cur = v.layoutParams as? FrameLayout.LayoutParams
         if (cur != null && cur.width == rW && cur.height == h && cur.leftMargin == rL && cur.topMargin == rT) return
@@ -187,7 +197,7 @@ class ClaudeTab(private val activity: MainActivity, private val host: FrameLayou
             }
         }
         holes = list
-        (view as? SiteWebView)?.setHoles(list, 8f * d)
+        if (perch == null) (view as? SiteWebView)?.setHoles(list, 8f * d)
     }
 
     fun hide() {
@@ -253,6 +263,7 @@ class ClaudeTab(private val activity: MainActivity, private val host: FrameLayou
     fun destroy() {
         failAllTasks("вкладка закрыта")
         handler.removeCallbacksAndMessages(null)
+        dropPerch()
         val v = view ?: return
         view = null
         (v.parent as? ViewGroup)?.removeView(v)
@@ -302,6 +313,7 @@ class ClaudeTab(private val activity: MainActivity, private val host: FrameLayou
         val v = ensureView()
         j.lastChangeAt = System.currentTimeMillis()
         renderBehind(v)
+        if (appHidden) syncRender(v) // приложение свёрнуто: страницу сразу в окно-насест, чтобы она получала кадры
         v.loadUrl(NEW_URL)
         handler.postDelayed(jobTimeout, TASK_TIMEOUT_MS)
         handler.postDelayed(taskPoll, TASK_POLL_MS)
@@ -317,7 +329,7 @@ class ClaudeTab(private val activity: MainActivity, private val host: FrameLayou
      * Закрытый, но нарисованный WebView Chromium не усыпляет; вне экрана страницу могут не рисовать, и claude.ai не успевает собрать поле ввода.
      */
     private fun renderBehind(v: WebView) {
-        if (shown) return
+        if (shown || perch != null) return
         behind = true
         setKeepAwake(v, true)
         try { v.onResume(); v.resumeTimers() } catch (e: Throwable) { }
@@ -346,14 +358,126 @@ class ClaudeTab(private val activity: MainActivity, private val host: FrameLayou
             if (on) {
                 visSentGone = false
                 sv.dispatchWindowVisibilityChanged(View.VISIBLE)
-            } else if (!NotifyStore.appForeground && !shown) {
+            } else if (!NotifyStore.appForeground && !shown && perch == null) {
                 visSentGone = true
                 sv.dispatchWindowVisibilityChanged(View.GONE)
             }
         } catch (e: Throwable) { }
     }
 
+    // ---------- окно-насест: страница получает кадры и в свёрнутом приложении ----------
+    // Окно Activity в свёрнутом приложении не рисуется, а WebView получает кадры (BeginFrame) только от рисования своего окна. Без кадров у страницы
+    // замирают requestAnimationFrame и CSS-анимации, и панель просмотра fix.zip не достраивается (нет кнопки «Скачать»). Поэтому на время работы
+    // агента WebView переезжает в отдельное окно поверх приложений — его система продолжает рисовать (так же держится видео вкладок-сайтов: FloatingVideo).
+
+    /** Окно-насест с WebView этой вкладки; null — WebView лежит в [host]. */
+    private var perch: FrameLayout? = null
+    private var perchNoted = false
+
+    private fun overlayAllowed(): Boolean = try {
+        Build.VERSION.SDK_INT < 23 || Settings.canDrawOverlays(activity)
+    } catch (e: Exception) { false }
+
+    private fun windowManager(): WindowManager = activity.getSystemService(Context.WINDOW_SERVICE) as WindowManager
+
+    private fun perchNote(msg: String) {
+        if (perchNoted) return
+        perchNoted = true
+        try { AutoCommit.recordNote(activity, msg) } catch (e: Exception) { }
+    }
+
+    /** WebView переезжает в крошечное окно поверх приложений. true — он там (уже был или переехал). */
+    private fun perchOn(v: WebView): Boolean {
+        if (perch != null) return true
+        if (!overlayAllowed()) {
+            perchNote("свёрнутому приложению нужно разрешение «Поверх других приложений»: без него страница Claude в фоне не рисуется и fix.zip не скачивается")
+            return false
+        }
+        val dm = activity.resources.displayMetrics
+        // размер WebView остаётся прежним — страница не перестраивается, окно показывает лишь его угол
+        val w = if (v.width > 0) v.width else if (host.width > 0) host.width else dm.widthPixels
+        val h = if (v.height > 0) v.height else if (host.height > 0) host.height else dm.heightPixels
+        val box = FrameLayout(activity)
+        box.clipChildren = true
+        val type = if (Build.VERSION.SDK_INT >= 26) WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY else WindowManager.LayoutParams.TYPE_PHONE
+        val flags = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
+            WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+            WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS or
+            WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED // без него WebView в окне не рисуется
+        val lp = WindowManager.LayoutParams(1, 1, type, flags, PixelFormat.TRANSLUCENT)
+        lp.gravity = Gravity.BOTTOM or Gravity.END
+        lp.alpha = 0.01f // точка 1×1 px в углу экрана, глазом не видна
+        try {
+            (v.parent as? ViewGroup)?.removeView(v)
+            v.translationX = 0f
+            v.translationY = 0f
+            v.translationZ = 0f
+            // вырезы и обрезка по краям рисуют страницу не с угла: в окне-насесте они не нужны
+            (v as? SiteWebView)?.let { it.setCrop(0, 0); it.setHoles(emptyList(), 0f) }
+            box.addView(v, FrameLayout.LayoutParams(w, h))
+            windowManager().addView(box, lp)
+            perch = box
+            return true
+        } catch (e: Exception) {
+            try { box.removeView(v) } catch (e2: Exception) { }
+            try { windowManager().removeViewImmediate(box) } catch (e3: Exception) { }
+            backToHost(v)
+            perchNote("не удалось поставить страницу Claude в фоновое окно: " + (e.message ?: e.javaClass.simpleName))
+            return false
+        }
+    }
+
+    /** Окно-насест убирается, WebView возвращается в [host] на своё место. */
+    private fun perchOff(v: WebView?) {
+        val box = perch ?: return
+        perch = null
+        try { windowManager().removeViewImmediate(box) } catch (e: Exception) { }
+        val w = v ?: view
+        if (w != null) backToHost(w)
+    }
+
+    /** Вкладку закрывают: окно-насест убирается вместе с WebView в нём (сам WebView уничтожит destroy). */
+    private fun dropPerch() {
+        val box = perch ?: return
+        perch = null
+        try { windowManager().removeViewImmediate(box) } catch (e: Exception) { }
+        try { box.removeAllViews() } catch (e: Exception) { }
+    }
+
+    /** WebView снова в [host]: на экране (если вкладка открыта), под главным окном (агент работает) или за краем (простой). */
+    private fun backToHost(v: WebView) {
+        (v.parent as? ViewGroup)?.removeView(v)
+        host.addView(v, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+        val d = activity.resources.displayMetrics.density
+        (v as? SiteWebView)?.setHoles(holes, 8f * d)
+        if (shown) {
+            val crop = if (Build.VERSION.SDK_INT >= 29) (CROP_DP * d).roundToInt() else 0
+            (v as? SiteWebView)?.setCrop(crop, crop)
+            layoutShown(v)
+            behind = false
+            v.translationZ = 0f
+            v.translationX = 0f
+        } else if (needsRender()) {
+            behind = false
+            renderBehind(v)
+        } else parkOffscreen(v)
+    }
+
+    /** Приложение свёрнуто (MainActivity.onStop): страницам, у которых есть работа, нужно окно-насест. */
+    fun onAppHidden() {
+        val v = view ?: return
+        syncRender(v)
+    }
+
+    /** Приложение снова на экране (MainActivity.onStart): WebView возвращается из окна-насеста. */
+    fun onAppVisible() {
+        val v = view ?: return
+        perchOff(v)
+        syncRender(v)
+    }
+
     private fun parkOffscreen(v: WebView) {
+        if (perch != null) return // за краем экрана WebView в окне-насесте кадров не получает
         behind = false
         v.translationZ = 0f
         v.translationX = OFFSCREEN_X
@@ -376,6 +500,10 @@ class ClaudeTab(private val activity: MainActivity, private val host: FrameLayou
     private fun syncRender(v: WebView) {
         val need = needsRender()
         setKeepAwake(v, need)
+        // Приложение свёрнуто, а у агента есть работа: WebView живёт в окне-насесте (там страница получает кадры), иначе возвращается на место.
+        if (appHidden && need) {
+            if (perch != null || perchOn(v)) return
+        } else if (perch != null) perchOff(v)
         if (shown) return
         if (need) {
             if (!behind) renderBehind(v)
