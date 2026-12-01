@@ -1,4 +1,5 @@
 package com.app.lifetracker
+// Версия: 1.4 (30.11) — ластик убирает не только выделенный текст, но и ЭЛЕМЕНТ страницы: удерживаете любой блок/картинку/рекламную «пустышку» на вкладке-сайте — элемент подсвечивается красной рамкой, рядом с пальцем появляется круг, в котором активен ластик (на тексте круг тот же, ластик теперь активен и у обычного, не редактируемого текста — убирает подсвеченный блок). Убранное запоминает UserTabs (`eraseSink`) и применяет при каждой загрузке страницы (ElementEraser.kt). Работает только там, где у WebView задан `eraseSink` (вкладки-сайты, не Claude). Откат: SiteSelectionMenu.kt 1.3.
 // Версия: 1.3 (19.11) — круг: центральная кнопка крупнее (радиус 27, внутренний радиус колец 30; было 22 и 25 — соседние сектора отдали ей место) и теперь «Переслать в задачи»; ластик — на её прежнем месте, четвёртым сектором (как в ctxmenu.js 2.3). Откат: SiteSelectionMenu.kt 1.2.
 // Версия: 1.2 (16.11) — табличка «Переслать в задачи» больше не закрывается сама при касании: пока она на экране, снятие выделения сайта (сайт теряет фокус от нажатия на табличку), сдвиг и прокрутка круг/табличку не убирают; сама табличка не берёт фокус. Раньше табличка пропадала до клика и текст в задачу не уходил.
 // Версия: 1.1 (16.11) — «Переслать в задачи» открывает табличку выбора списка задач (как в заметках), а не окно быстрой задачи; без `window.LTSiteTask` страницы (старая веб-часть) — прежнее окно быстрой задачи.
@@ -19,6 +20,7 @@ import android.graphics.RectF
 import android.graphics.drawable.GradientDrawable
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.text.TextUtils
 import android.view.Gravity
 import android.view.MotionEvent
@@ -76,6 +78,8 @@ class SiteSelectionMenu(
         private const val UP_DELAY_MS = 250L
         private const val DISP_DP = 116f   // сторона круга, dp (как DISP в ctxmenu.js)
         private const val PAD_DP = 10f     // поле вокруг круга под тень
+        private const val BLANK_DELAY_MS = 300L  // сколько ждём выделения текста после удержания, прежде чем показать круг «только ластик»
+        private const val SAME_GESTURE_MS = 700L // выделение, начатое так давно, — не от этого удержания (ручки выделения, повторное касание)
 
         /** Что выделено на странице: {t: текст, e: можно ли менять}. Пароли не отдаются. */
         private const val SEL_JS = """(function(){try{
@@ -146,9 +150,22 @@ return ok?1:0;
     /** Круг для пустого выделения (курсор в поле: «Вставить») показывается один раз за сеанс выделения. */
     private var blankShown = false
 
+    // выбор элемента удержанием (ластик для элемента страницы, ElementEraser)
+    private var selActive = false   // у страницы сейчас есть выделение текста (системный режим действий открыт)
+    private var selSince = 0L       // когда оно началось
+    private var pickActive = false  // элемент под пальцем выбран и подсвечен на странице
+    private var pickView: WebView? = null
+    private var lpSeq = 0           // номер удержания: устаревшие ответы страницы отбрасываются
+    private var lpX = 0f
+    private var lpY = 0f
+
     // ---------------------------------------------------------------- события WebView
 
     override fun onSelectionRect(view: WebView, rect: Rect) {
+        if (!selActive) {
+            selActive = true
+            selSince = SystemClock.uptimeMillis()
+        }
         if (pickerBox != null) return // табличка выбора списка открыта: выделение уже взято в неё
         removeViews()
         target = view
@@ -157,6 +174,7 @@ return ok?1:0;
     }
 
     override fun onSelectionEnd(view: WebView) {
+        selActive = false
         // нажатие на табличку забирает фокус у сайта, и тот снимает выделение: табличку из-за этого не закрываем
         if (pickerBox != null) return
         if (view !== target) return
@@ -169,6 +187,32 @@ return ok?1:0;
         blankShown = false
         cancelPending()
         removeViews()
+        // новое касание вне выделения снимает подсветку элемента (при выделении касание может быть за ручку — подсветка остаётся)
+        if (!selActive) clearPick()
+    }
+
+    /**
+     * Удержание пальца: берём элемент под ним (скрипт страницы подсвечивает его). Если выделения текста при этом не началось
+     * (картинка, пустой блок, реклама) — показываем круг, в котором активен только ластик; если началось — тот же круг покажет [query],
+     * и ластик в нём уберёт подсвеченный элемент.
+     */
+    override fun onLongPress(view: WebView, x: Float, y: Float) {
+        if (pickerBox != null) return
+        if (selActive && SystemClock.uptimeMillis() - selSince > SAME_GESTURE_MS) return
+        val seq = ++lpSeq
+        lpX = x
+        lpY = y
+        target = view
+        view.evaluateJavascript(ElementEraser.pickJs(x, y)) { raw ->
+            if (seq != lpSeq || target !== view) return@evaluateJavascript
+            if (!pickOk(raw)) {
+                clearPick()
+                return@evaluateJavascript
+            }
+            pickActive = true
+            pickView = view
+            if (!selActive) handler.postDelayed({ showBlank(view, seq) }, BLANK_DELAY_MS)
+        }
     }
 
     override fun onTouchUp(view: WebView) {
@@ -189,6 +233,7 @@ return ok?1:0;
     fun hide() {
         cancelPending()
         removeViews()
+        clearPick()
         target = null
         sel = null
     }
@@ -283,7 +328,8 @@ return ok?1:0;
         }
         if (top.isNaN()) top = max(topLimit, (botLimit - size) / 2f)
 
-        val en = booleanArrayOf(s.has, s.editable, s.editable && s.has, s.editable && s.has, s.editable, s.has) // порядок — номера ACT_*: 3 — ластик, 5 — переслать (центр)
+        // порядок — номера ACT_*: 3 — ластик (текст в поле ввода или подсвеченный элемент страницы), 5 — переслать (центр)
+        val en = booleanArrayOf(s.has, s.editable, s.editable && s.has, (s.editable && s.has) || (pickActive && pickView === v), s.editable, s.has)
         val cv = CircleView(activity, size, pad, en, QuickTaskStore.palette(activity.applicationContext)) { idx -> onAct(idx) }
         val lp = FrameLayout.LayoutParams(size + 2 * pad, size + 2 * pad)
         lp.leftMargin = (left - pad).roundToInt()
@@ -309,12 +355,88 @@ return ok?1:0;
         }
         dismissedKey = s.key
         removeViews()
+        if (idx != ACT_ERASE) clearPick()
         when (idx) {
             ACT_COPY -> copyText(s.text)
             ACT_PASTE -> pasteInto(v, clipboardText())
             ACT_CUT -> if (copyText(s.text)) deleteSelection(v)
             ACT_FWD -> forward(v, s.text)
-            ACT_ERASE -> deleteSelection(v)
+            ACT_ERASE -> if (s.editable && s.has) {
+                clearPick()
+                deleteSelection(v)
+            } else if (pickActive && pickView === v) {
+                eraseElement(v)
+            }
+        }
+    }
+
+    // ---------------------------------------------------------------- ластик для элемента страницы
+
+    /** Круг «только ластик» там, где удержание не начало выделение текста. */
+    private fun showBlank(v: WebView, seq: Int) {
+        if (seq != lpSeq || selActive || !pickActive || pickView !== v || target !== v || pickerBox != null || circle != null) return
+        val r = (12f * d).roundToInt()
+        anchor = Rect((lpX - r).roundToInt(), (lpY - r).roundToInt(), (lpX + r).roundToInt(), (lpY + r).roundToInt())
+        val s = Sel("", false)
+        sel = s
+        showCircle(v, s)
+    }
+
+    /** Ответ скрипта выбора: пустая строка — брать нечего (поле ввода, сама страница), иначе JSON с ok = 1. */
+    private fun pickOk(raw: String?): Boolean {
+        if (raw == null || raw == "null") return false
+        return try {
+            val str = JSONTokener(raw).nextValue() as? String ?: return false
+            str.isNotEmpty() && JSONObject(str).optInt("ok", 0) == 1
+        } catch (e: Exception) {
+            false
+        }
+    }
+
+    /** Снимает подсветку выбранного элемента и забывает выбор. Ещё не пришедший ответ скрипта выбора после этого отбрасывается. */
+    private fun clearPick() {
+        val v = pickView
+        pickActive = false
+        pickView = null
+        lpSeq++
+        if (v != null) {
+            try {
+                v.evaluateJavascript(ElementEraser.CLEAR_JS, null)
+            } catch (e: Exception) {
+            }
+        }
+    }
+
+    /** Убирает подсвеченный элемент: страница строит его селектор и скрывает, правило запоминает владелец вида ([SelectionMenuWebView.eraseSink]). */
+    private fun eraseElement(v: WebView) {
+        val sink = (v as? SelectionMenuWebView)?.eraseSink
+        pickActive = false
+        pickView = null
+        lpSeq++
+        v.evaluateJavascript(ElementEraser.COMMIT_JS) { raw ->
+            val rule = parseRule(raw)
+            if (rule == null) {
+                activity.toast("Не удалось убрать элемент")
+                return@evaluateJavascript
+            }
+            if (rule.third.isEmpty()) {
+                activity.toast("Элемент убран до перезагрузки страницы")
+                return@evaluateJavascript
+            }
+            sink?.invoke(rule.first, rule.second, rule.third)
+            activity.toast("Элемент убран")
+        }
+    }
+
+    private fun parseRule(raw: String?): Triple<String, String, String>? {
+        if (raw == null || raw == "null") return null
+        return try {
+            val str = JSONTokener(raw).nextValue() as? String ?: return null
+            if (str.isEmpty()) return null
+            val o = JSONObject(str)
+            Triple(o.optString("h", ""), o.optString("p", ""), o.optString("s", ""))
+        } catch (e: Exception) {
+            null
         }
     }
 

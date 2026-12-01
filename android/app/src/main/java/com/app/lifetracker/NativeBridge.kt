@@ -1,4 +1,5 @@
 package com.app.lifetracker
+// Версия: 30.21 (01.12) — `utabErasedCount(id)` / `utabErasedClear(id)`: число элементов, убранных на вкладке-сайте удержанием и ластиком, и «вернуть всё» (UserTabs 9.1, ElementEraser). Версию моста не меняет: страница проверяет наличие метода.
 // Версия: 30.20 (30.11) — `floatingClockGet()` / `floatingClockSet(on)`: галочка «Отображать плавающие часы» во вкладке «Дополнительные возможности» (FloatingClock, FloatingClockService). Версию моста не меняет — страница проверяет наличие метода. Откат: NativeBridge.kt 30.19.
 // Версия: 30.19 (30.11) — `videoLinksGet()` / `videoLinksSet(target)` / `openVideoLink(url)`: выбор приложения для ссылок на видео (вкладка «Система») и открытие ссылки из страницы (кнопка «Продолжить» у задачи; VideoLinks). Версию моста не меняет — страница проверяет наличие методов. Откат: NativeBridge.kt 30.18.
 // Версия: 30.18 (30.11) — `setFullscreen` идёт через `MainActivity.applyFullscreenFromPage` (режим запоминается для следующего запуска, повтор того же режима ничего не пересчитывает). Версию моста не меняет. Откат: NativeBridge.kt 30.17.
@@ -1237,6 +1238,20 @@ class NativeBridge(private val activity: MainActivity) {
     fun utabAdHideGet(id: String?): Boolean {
         if (!activity.pageTrusted || id == null) return true
         return try { activity.userTabs.adHide(id) } catch (e: Exception) { true }
+    }
+
+    /** Сколько элементов страниц убрано на вкладке-сайте [id] удержанием и ластиком (UserTabs 9.1, ElementEraser). */
+    @JavascriptInterface
+    fun utabErasedCount(id: String?): Int {
+        if (!activity.pageTrusted || id == null) return 0
+        return try { activity.userTabs.erasedCount(id) } catch (e: Exception) { 0 }
+    }
+
+    /** Возвращает всё, что убрано на вкладке-сайте [id]; открытая страница меняется сразу. */
+    @JavascriptInterface
+    fun utabErasedClear(id: String?) {
+        if (!activity.pageTrusted || id == null) return
+        activity.runOnUiThread { activity.userTabs.clearErased(id) }
     }
 
     /** Значок сайта как data:image/png;base64 (пусто, пока сайт его не отдал). */

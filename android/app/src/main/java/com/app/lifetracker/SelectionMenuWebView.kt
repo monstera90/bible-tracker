@@ -1,4 +1,5 @@
 package com.app.lifetracker
+// Версия: 2.2 (30.11) — удержание пальца на месте дольше долгого нажатия сообщает слушателю (`onLongPress`), если у вида задан `eraseSink` (вкладки-сайты): так круговое меню может убрать элемент страницы, а не только выделенный текст (ElementEraser.kt, SiteSelectionMenu 1.4). У видов без `eraseSink` (вкладка Claude) поведение прежнее. Откат: SelectionMenuWebView.kt 2.1.
 // Версия: 2.1 (16.11) — hotkeyForwarder: Ctrl+стрелки / Ctrl+1…9 / Ctrl+F с физической клавиатуры из WebView сайта уходят странице приложения. Откат: SelectionMenuWebView.kt 2.0.
 
 import android.content.Context
@@ -8,10 +9,14 @@ import android.view.ActionMode
 import android.view.Menu
 import android.view.MenuInflater
 import android.view.KeyEvent
+import android.os.Handler
+import android.os.Looper
 import android.view.MotionEvent
 import android.view.View
+import android.view.ViewConfiguration
 import android.widget.PopupMenu
 import android.webkit.WebView
+import kotlin.math.hypot
 
 /**
  * WebView без системного меню выделения текста («Копировать / Поделиться / Выбрать все / Веб-поиск»).
@@ -44,6 +49,12 @@ open class SelectionMenuWebView(context: Context) : WebView(context) {
 
         /** Страница прокручена. */
         fun onScroll(view: WebView)
+
+        /**
+         * Палец удержан на месте дольше долгого нажатия; [x], [y] — px этого вида. Приходит только у видов с [eraseSink],
+         * уже после того, как Chromium начал выделение текста (если оно начинается).
+         */
+        fun onLongPress(view: WebView, x: Float, y: Float) {}
     }
 
     var selectionListener: SelectionListener? = null
@@ -82,8 +93,24 @@ open class SelectionMenuWebView(context: Context) : WebView(context) {
         }
         return super.dispatchKeyEvent(event)
     }
+    /**
+     * Куда отдавать «убранный» элемент страницы: (хост, путь или пусто, CSS-селектор). Задан — включается удержание-ластик
+     * ([SelectionListener.onLongPress]); не задан — удержание обрабатывает один только Chromium.
+     */
+    var eraseSink: ((host: String, path: String, selector: String) -> Unit)? = null
+
     private var lastX = 0
     private var lastY = 0
+    private val lpHandler = Handler(Looper.getMainLooper())
+    private var lpDownX = 0f
+    private var lpDownY = 0f
+    private val lpRun = Runnable {
+        if (eraseSink != null) selectionListener?.onLongPress(this, lpDownX, lpDownY)
+    }
+
+    private fun lpCancel() {
+        lpHandler.removeCallbacks(lpRun)
+    }
 
     override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
         val a = ev.actionMasked
@@ -91,10 +118,28 @@ open class SelectionMenuWebView(context: Context) : WebView(context) {
             lastX = ev.x.toInt()
             lastY = ev.y.toInt()
         }
-        if (a == MotionEvent.ACTION_DOWN) selectionListener?.onTouchDown(this)
+        if (a == MotionEvent.ACTION_DOWN) {
+            selectionListener?.onTouchDown(this)
+            lpCancel()
+            if (eraseSink != null && selectionListener != null) {
+                lpDownX = ev.x
+                lpDownY = ev.y
+                // чуть позже порога Chromium: к этому времени выделение текста (если оно будет) уже началось
+                lpHandler.postDelayed(lpRun, ViewConfiguration.getLongPressTimeout() + 60L)
+            }
+        } else if (a == MotionEvent.ACTION_MOVE) {
+            if (hypot(ev.x - lpDownX, ev.y - lpDownY) > ViewConfiguration.get(context).scaledTouchSlop) lpCancel()
+        } else if (a == MotionEvent.ACTION_POINTER_DOWN || a == MotionEvent.ACTION_UP || a == MotionEvent.ACTION_CANCEL) {
+            lpCancel()
+        }
         val handled = super.dispatchTouchEvent(ev)
         if (a == MotionEvent.ACTION_UP || a == MotionEvent.ACTION_CANCEL) selectionListener?.onTouchUp(this)
         return handled
+    }
+
+    override fun onDetachedFromWindow() {
+        lpCancel()
+        super.onDetachedFromWindow()
     }
 
     override fun onScrollChanged(l: Int, t: Int, oldl: Int, oldt: Int) {

@@ -1,5 +1,6 @@
 /* ===========================================================================
    usertabs.js
+   Версия: 5.7 (30.11) — в форме адреса строка «Убрано элементов: N» и кнопка «Вернуть убранное» (мост `utabErasedCount` / `utabErasedClear`, UserTabs.kt 9.1): элементы, которые убрали на сайте удержанием и ластиком в круговом меню, запоминаются за вкладкой; кнопка возвращает их все. Без нового метода моста строки нет. Откат: usertabs.js 5.6.
    Версия: 5.6 (29.11) — встроенная вкладка «Ссылки» (`links`, ключ `utab_links`, кнопка `settingsTabLinkBtn` стоит в #settingsTabs сразу над «Claude»): сюда открываются ВСЕ внешние ссылки приложения (из заметок, задач, переписки с Claude и т. д.; оболочка зовёт `window.__ltOpenLink` → `UserTabsMod.openLink`). Каждая новая ссылка ложится поверх истории вкладки (мост `utabOpen`, UserTabs.kt 9.0): кнопка/жест «назад» возвращает на прежнюю страницу; делиться ссылкой во внешнее приложение — кнопкой «Поделиться» внизу страницы. Долгое нажатие на кнопку вкладки — закрыть все открытые ссылки. Вкладка не входит в список `userTabs_v1` и не синхронизируется между устройствами; без `utabOpen` в оболочке кнопки нет, ссылки открываются во внешнем приложении, как раньше. Откат: usertabs.js 5.5.
    Версия: 5.5 (24.11) — «Зафиксировать иконку» теперь ездит вместе с вкладкой на другие устройства аккаунта: в записи вкладки (`utab`) — `lock` (1/0) и `icon` (data:image/png зафиксированного значка, до ICON_SYNC_MAX символов; больше — фиксация идёт без картинки). Включение/снятие галочки двигает `updatedAt` (новее побеждает, как адрес). Записи без `lock` (старые версии) не трогают фиксацию; фиксация, поставленная до этой версии, один раз уходит в облако сама. Kotlin не менялся. Откат: usertabs.js 5.4.
    Версия: 5.4 (24.11) — в форме адреса галочка «Скрывать пустые рекламные блоки» (по вкладке, по умолчанию включена; хранит оболочка, `utabAdHide` / `utabAdHideGet`, UserTabs.kt 8.9). Без нового метода моста галочки нет. Откат: usertabs.js 5.3.
@@ -67,6 +68,12 @@
     var b = window.LifeTrackerNative;
     if(!b || typeof b.utabAdHide !== "function" || typeof b.utabAdHideGet !== "function") return null;
     try{ return !!b.utabAdHideGet(id); }catch(e){ return null; }
+  }
+  // сколько элементов убрано на вкладке удержанием и ластиком: число, а null — оболочка так не умеет (строку не показываем)
+  function erasedN(id){
+    var b = window.LifeTrackerNative;
+    if(!b || typeof b.utabErasedCount !== "function" || typeof b.utabErasedClear !== "function") return null;
+    try{ return Number(b.utabErasedCount(id)) || 0; }catch(e){ return null; }
   }
   function esc(s){
     return String(s == null ? "" : s).replace(/[&<>"']/g, function(c){
@@ -476,6 +483,7 @@
         '<div class="ut-err" id="utErr"></div>' +
         '<label class="ut-lock"><input type="checkbox" id="utLockIcon"' + (locked(t.id) ? ' checked' : '') + '>Зафиксировать иконку для этой вкладки</label>' +
         (adHideOn(t.id) === null ? '' : '<label class="ut-lock"><input type="checkbox" id="utAdHide"' + (adHideOn(t.id) ? ' checked' : '') + '>Скрывать пустые рекламные блоки</label>') +
+        (erasedN(t.id) ? '<div class="modal-note" id="utErasedRow">Убрано элементов: ' + erasedN(t.id) + '. Чтобы убрать ещё, удерживайте элемент на странице и нажмите ластик. <button type="button" id="utErasedClear">Вернуть убранное</button></div>' : '') +
         '<div class="ut-btns">' +
           '<button type="button" class="primary" id="utOpen">Открыть</button>' +
           (hasHome ? '<button type="button" id="utBack">К странице</button><button type="button" id="utReload">Обновить</button><button type="button" id="utDel">Удалить вкладку</button>' : '') +
@@ -518,6 +526,13 @@
     if(adBox) adBox.addEventListener("change", function(){
       var nb = bridge();
       if(nb && typeof nb.utabAdHide === "function"){ try{ nb.utabAdHide(t.id, !!this.checked); }catch(e){} }
+    });
+    var erBtn = el("utErasedClear");
+    if(erBtn) erBtn.addEventListener("click", function(){
+      var nb = bridge();
+      if(nb && typeof nb.utabErasedClear === "function"){ try{ nb.utabErasedClear(t.id); }catch(e){} }
+      var row = el("utErasedRow");
+      if(row && row.parentNode) row.parentNode.removeChild(row);
     });
     el("utOpen").addEventListener("click", openIt);
     input.addEventListener("keydown", function(e){ if(e.key === "Enter" || e.keyCode === 13){ e.preventDefault(); openIt(); } });

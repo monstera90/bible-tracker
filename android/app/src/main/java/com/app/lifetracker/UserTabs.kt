@@ -1,4 +1,5 @@
 package com.app.lifetracker
+// Версия: 9.1 (30.11) — «убрать элемент удержанием»: у WebView вкладки задан `eraseSink` (SelectionMenuWebView 2.2), ластик в круговом меню (SiteSelectionMenu 1.4) убирает элемент страницы, а правило (хост, путь, CSS-селектор) запоминается за вкладкой (`erased`, до 300 штук) и применяется при каждой загрузке страницы (скрипт на начало документа + запасной путь в pageFinished, ElementEraser.kt). `erasedCount` / `clearErased` — число убранного и «вернуть всё» (мост `utabErasedCount` / `utabErasedClear`, кнопка в форме адреса, usertabs.js 5.7). Скрытие пустых блоков (AdHider 2.0) не менялось. Откат: UserTabs.kt 9.0.
 // Версия: 9.0 (29.11) — `open(id, url)`: ссылка из приложения ложится ПОВЕРХ истории вкладки (вкладка «Ссылки» ряда «Интернет», usertabs.js 5.6): «назад» возвращает на прежнюю страницу, сохранённая история и место не стираются (в отличие от `go`). Откат: UserTabs.kt 8.9.
 // Версия: 8.9 (24.11) — скрытие пустых рекламных блоков на странице (AdHider.kt): `setAdHide` / `adHide` (по вкладке, по умолчанию включено), скрипт ставится на начало документа, а если WebView так не умеет — после загрузки страницы. Откат: UserTabs.kt 8.8.
 // Версия: 8.8 (22.11) — `setDownloadListener`: `data:` и `blob:` сохраняет приложение (DownloadLauncher.handlePage, ТЗ TZ_downloads.md, этап 6). Откат: UserTabs.kt 8.7.
@@ -237,6 +238,7 @@ class UserTabs(private val activity: MainActivity, private val host: FrameLayout
 
     companion object {
         private const val PREFS = "user_tabs"
+        private const val ERASE_MAX = 300 // правил «убрать элемент» на вкладку; старые вытесняются
         private const val KEY_LAST = "last"
         private const val KEY_RECT = "rect"
         private const val DIR = "user_tabs"
@@ -486,6 +488,7 @@ return (location.host||'?')+' | медиа='+o.length+(o.length?' ['+o.join('; '
         var frameSeen = 0L     // когда кадр сообщил состояние последний раз
         var diagAt = 0L        // когда он записан (пробы раз в секунду пишут не чаще раза в DIAG_EVERY_MS)
         var adScript: ScriptHandler? = null // скрипт скрытия пустых рекламных блоков (AdHider), поставленный на начало документа
+        var eraseScript: ScriptHandler? = null // скрипт применения убранных элементов (ElementEraser), поставленный на начало документа
     }
 
     private val handler = Handler(Looper.getMainLooper())
@@ -781,7 +784,7 @@ return (location.host||'?')+' | медиа='+o.length+(o.length?' ['+o.join('; '
         stateFile(id).delete()
         iconFile(id).delete()
         val e = prefs.edit()
-        for (name in listOf("home", "url", "sy", "title", "rev", "adhide")) e.remove(k(id, name))
+        for (name in listOf("home", "url", "sy", "title", "rev", "adhide", "erased")) e.remove(k(id, name))
         if (prefs.getString(KEY_LAST, null) == id) e.remove(KEY_LAST)
         e.apply()
     }
@@ -1435,6 +1438,65 @@ return (location.host||'?')+' | медиа='+o.length+(o.length?' ['+o.join('; '
         }
     }
 
+    // ---------- убранные элементы страницы (ElementEraser) ----------
+
+    private fun eraseRules(id: String): JSONArray {
+        return try {
+            JSONArray(prefs.getString(k(id, "erased"), "[]") ?: "[]")
+        } catch (e: Exception) {
+            JSONArray()
+        }
+    }
+
+    /** Сколько элементов убрано на вкладке [id] (на всех её сайтах). */
+    fun erasedCount(id: String): Int = if (ID_RE.matches(id)) eraseRules(id).length() else 0
+
+    /** Запоминает убранный элемент: [host] и [path] (пусто — на всём сайте) — где действует, [selector] — что скрывать. Главный поток. */
+    fun addErased(id: String, host: String, path: String, selector: String) {
+        if (!ID_RE.matches(id) || selector.isEmpty()) return
+        val arr = eraseRules(id)
+        var dup = false
+        for (i in 0 until arr.length()) {
+            val o = arr.optJSONObject(i) ?: continue
+            if (o.optString("h") == host && o.optString("p") == path && o.optString("s") == selector) dup = true
+        }
+        if (!dup) arr.put(JSONObject().put("h", host).put("p", path).put("s", selector))
+        val out = JSONArray()
+        for (i in maxOf(0, arr.length() - ERASE_MAX) until arr.length()) out.put(arr.get(i))
+        prefs.edit().putString(k(id, "erased"), out.toString()).apply()
+        refreshEraser(id)
+    }
+
+    /** Возвращает всё убранное на вкладке [id]; открытая страница меняется сразу. Главный поток. */
+    fun clearErased(id: String) {
+        if (!ID_RE.matches(id)) return
+        prefs.edit().remove(k(id, "erased")).apply()
+        refreshEraser(id)
+    }
+
+    /** Правила изменились: скрипт на начало документа ставится заново, а открытая страница получает новые правила сразу. */
+    private fun refreshEraser(id: String) {
+        val t = tabs[id] ?: return
+        val v = t.view ?: return
+        try { t.eraseScript?.remove() } catch (e: Throwable) { }
+        t.eraseScript = null
+        installEraser(v, t)
+        v.evaluateJavascript(ElementEraser.applyScript(eraseRules(id).toString()), null)
+    }
+
+    private fun installEraser(v: WebView, t: Tab) {
+        if (t.eraseScript != null) return
+        val json = eraseRules(t.id).toString()
+        if (json == "[]") return
+        try {
+            if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
+                t.eraseScript = WebViewCompat.addDocumentStartJavaScript(v, ElementEraser.applyScript(json), setOf("*"))
+            }
+        } catch (e: Throwable) {
+            // скрипт на начало документа недоступен — правила применит pageFinished
+        }
+    }
+
     // ---------- ролик в iframe (чужое происхождение): сообщения скрипта FRAME_JS ----------
 
     private fun installFrameHook(v: WebView, t: Tab) {
@@ -1562,6 +1624,7 @@ return (location.host||'?')+' | медиа='+o.length+(o.length?' ['+o.join('; '
         evictIfNeeded(t)
         val v = SiteWebView(activity)
         v.selectionListener = activity.siteSelectionMenu
+        v.eraseSink = { h, p, s -> addErased(t.id, h, p, s) }
         v.hotkeyForwarder = { combo -> activity.forwardHotkey(combo) }
         v.setHoles(holes, 8f * activity.resources.displayMetrics.density)
         v.setBackgroundColor(0xFFFFFFFF.toInt())
@@ -1629,6 +1692,7 @@ return (location.host||'?')+' | медиа='+o.length+(o.length?' ['+o.join('; '
 
         installFrameHook(v, t)
         if (adHide(t.id)) installAdHider(v, t)
+        installEraser(v, t)
 
         // http/https — скачивает само приложение (DownloadLauncher, остров показывает ход); blob: и data: — тоже само (PageDownloads, этап 6)
         v.setDownloadListener { url, ua, cd, mime, _ ->
@@ -1762,6 +1826,10 @@ return (location.host||'?')+' | медиа='+o.length+(o.length?' ['+o.join('; '
     private fun pageFinished(t: Tab, v: WebView?) {
         if (v == null || t.view !== v) return
         if (t.adScript == null && adHide(t.id)) v.evaluateJavascript(AdHider.JS, null) // WebView без скриптов на начало документа: ставим после загрузки
+        if (t.eraseScript == null) {
+            val er = eraseRules(t.id).toString()
+            if (er != "[]") v.evaluateJavascript(ElementEraser.applyScript(er), null) // то же для убранных элементов
+        }
         t.canBack = v.canGoBack()
         val u = v.url
         if (!u.isNullOrEmpty() && u != "about:blank") t.curUrl = u
