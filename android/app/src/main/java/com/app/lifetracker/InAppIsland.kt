@@ -1,4 +1,5 @@
 package com.app.lifetracker
+// Версия: 26.5 (01.12) — агент Claude ждёт человека (задал вопрос / кончились токены — крестик / остановился на «Далее» / ошибка): остров занимает капсулу первым, при появлении такого занятия поднимается выше окна видео (`raiseToTop`) и остаётся на экране, даже когда играет полноэкранное видео сайта или экран повёрнут в альбомный (вместо «прятаться» — капсула по центру сверху, размер как в портрете). Откат: InAppIsland.kt 26.4.
 // Версия: 26.4 (30.11) — разрешение «Поверх других приложений»: вместо окна с кнопками («Открыть настройки», «Общий экран», «Позже») приложение само открывает страницу разрешений именно этого приложения; повтор — по-прежнему не чаще раза в 12 часов и сразу после обновления APK; параметр `standard` у `openOverlaySettings` убран. Откат: InAppIsland.kt 26.3.
 // Версия: 26.3 (29.11) — журнал нажатий на остров (`dlog` → журнал «bg» через SiteMedia.log): что решили DOWN/UP, состояние окна, исключения при раскрытии; `expand` больше не залипает в «раскрыта», если отрисовка карточки упала. Откат: InAppIsland.kt 26.2.
 // Версия: 26.2 (29.11) — Claude задал вопрос: у запуска агента состояние ST_ASK — справа от камеры голубой кружок с «?», нажатие по нему открывает вкладку Claude этого агента (где ждёт вопрос); такое занятие встаёт в капсуле первым (`Item.urgent`). Откат: InAppIsland.kt 26.1.
@@ -87,6 +88,7 @@ private class Item(val key: String, val kind: Int) {
     var ringFn: ((Int) -> Bitmap)? = null // null — у занятия обычное время справа
     var urgent = false // занятие ждёт человека (агент Claude задал вопрос): встаёт в капсуле первым, чтобы кружок был справа от камеры
     var onRing: (() -> Unit)? = null // нажатие на кружок занятия (агент Claude: «Далее» или открыть вкладку с вопросом); null — кружок ничего не делает, нажатие раскрывает карточку как обычно
+    var attn = "" // занятие требует человека (агент: вопрос, токены кончились, «Далее», ошибка): непусто — остров над видео и не прячется; значение меняется со сменой состояния
     var onDone: (() -> Unit)? = null // сработавший таймер: капсула висит прежнего размера, одинарное нажатие гасит вибрацию и убирает её; карточки нет
 
     /** Есть карточка, которая листается смахиванием: у всех занятий. Нажатием на капсулу раскрываются все ([activate]). */
@@ -411,7 +413,7 @@ class InAppIsland private constructor(private val appCtx: Context) {
 
     private val hideAfterCutoutLoss = Runnable {
         cutout = null
-        hide()
+        if (!needsAttn) hide() // остров с занятием, ждущим человека, остаётся (в альбомной — по запомненному вырезу, см. refresh)
     }
 
     fun start() {
@@ -452,6 +454,12 @@ class InAppIsland private constructor(private val appCtx: Context) {
 
     /** Вне приложения плашка рисуется только при обычном портретном положении экрана (вырез сохранён из портрета). */
     @Suppress("DEPRECATION")
+    /** Ширина экрана в портрете: размеры острова считаются от неё и в альбомной ориентации (иначе капсула выходит огромной). */
+    private fun baseW(): Int {
+        val dm = appCtx.resources.displayMetrics
+        return min(dm.widthPixels, dm.heightPixels)
+    }
+
     private fun isUpright(): Boolean = try {
         wm().defaultDisplay.rotation == Surface.ROTATION_0
     } catch (e: Exception) {
@@ -463,7 +471,7 @@ class InAppIsland private constructor(private val appCtx: Context) {
     /** Вырез, виденный приложением в портрете, запоминается: без приложения (служба, ярлык) WindowInsets взять неоткуда. */
     private fun saveCutout(r: Rect) {
         if (!isUpright()) return
-        val key = "" + r.left + "," + r.top + "," + r.right + "," + r.bottom + "," + appCtx.resources.displayMetrics.widthPixels
+        val key = "" + r.left + "," + r.top + "," + r.right + "," + r.bottom + "," + baseW()
         val sp = prefs()
         if (sp.getString("cut", "") == key) return
         sp.edit().putString("cut", key).apply()
@@ -474,11 +482,15 @@ class InAppIsland private constructor(private val appCtx: Context) {
         if (parts.size != 5) return null
         val v = IntArray(5)
         for (i in 0 until 5) v[i] = parts[i].toIntOrNull() ?: return null
-        if (v[4] != appCtx.resources.displayMetrics.widthPixels) return null // ширина другая (другой масштаб экрана) — вырез не тот
+        if (v[4] != baseW()) return null // ширина другая (другой масштаб экрана) — вырез не тот
         return Rect(v[0], v[1], v[2], v[3])
     }
 
     private var idleTicks = 0
+    private var needsAttn = false // сейчас есть занятие, ждущее человека (Item.attn)
+    private var lastAttn = "" // его подпись на прошлом обновлении
+    private var lastRaiseKey = "" // при какой подписи/полноэкранности остров уже поднимали
+
 
     private val tick = object : Runnable {
         override fun run() {
@@ -1334,8 +1346,11 @@ class InAppIsland private constructor(private val appCtx: Context) {
         m.sub = AgentRuns.detail(r, num, now)
         m.onStop = { AgentRuns.dismiss(id) }
         if (state == AgentRuns.ST_NEXT) m.onRing = { ClaudeTabs.continueAgent(r.tabId) } // круг с треугольником: «Далее» в чат этого агента
+        if (state == AgentRuns.ST_ASK || state == AgentRuns.ST_NEXT || state == AgentRuns.ST_NO_TOKENS || state == AgentRuns.ST_ERROR) {
+            m.urgent = true // вопрос / «Далее» / токены кончились / ошибка: капсула первой, остров над видео
+            m.attn = "$id:$state"
+        }
         if (state == AgentRuns.ST_ASK) { // круг с «?»: открыть вкладку Claude этого агента — там чат, в котором Claude ждёт ответа
-            m.urgent = true
             val tab = m.tabKey
             if (!tab.isNullOrEmpty()) m.onRing = {
                 collapse() // из раскрытой карточки: сначала сворачиваем, затем переходим в приложение
@@ -1428,13 +1443,29 @@ class InAppIsland private constructor(private val appCtx: Context) {
         return m
     }
 
+    /** Вырез для альбомной ориентации и полноэкранного видео: портретный (запомненный) вырез, поставленный по центру повёрнутого экрана. */
+    private fun landscapeCutout(): Rect? {
+        val base = cutout?.takeIf { isUpright() } ?: loadCutout() ?: return null
+        val cx = appCtx.resources.displayMetrics.widthPixels / 2
+        val half = base.width() / 2
+        return Rect(cx - half, base.top, cx - half + base.width(), base.bottom)
+    }
+
     private fun refresh() {
-        val r = if (activity != null) cutout else if (isUpright()) loadCutout() else null
-        if ((activity as? MainActivity)?.isSiteFullscreen == true) { // полноэкранное видео сайта: поверх него плашка не нужна
+        val fs = (activity as? MainActivity)?.isSiteFullscreen == true
+        var r = if (activity != null) cutout else if (isUpright()) loadCutout() else null
+        val raw = collectItems()
+        val attn = raw.filter { it.attn.isNotEmpty() }.joinToString(",") { it.attn }
+        needsAttn = attn.isNotEmpty()
+        // Агент ждёт человека — остров не прячется ни в полноэкранном видео, ни в альбомной ориентации (вырез там пропадает).
+        if (needsAttn && (fs || !isUpright())) r = landscapeCutout() ?: r
+        if (fs && !needsAttn) { // полноэкранное видео сайта: поверх него плашка не нужна
             hide()
             return
         }
-        val items = if (r == null) emptyList() else orderItems(collectItems())
+        if (attn != lastAttn && needsAttn) frontKey = null // новое такое занятие встаёт в капсулу первым, даже если листали вручную
+        lastAttn = attn
+        val items = if (r == null) emptyList() else orderItems(raw)
         if (r == null || items.isEmpty()) {
             hide()
             return
@@ -1447,6 +1478,10 @@ class InAppIsland private constructor(private val appCtx: Context) {
             hide()
             return
         }
+        // Остров выше окна видео (плавающее окно, полноэкранный вид): поднимается, когда появилось ждущее занятие или сменилась полноэкранность.
+        val raiseKey = if (needsAttn) attn + "|" + fs else ""
+        if (raiseKey.isNotEmpty() && raiseKey != lastRaiseKey) raiseToTop()
+        lastRaiseKey = raiseKey
         askOverlayOnce()
         if (expanded && mode == 1 && System.currentTimeMillis() - expandedAt > 6000L) collapse() // без окна поверх всех «мимо» не поймать — по таймеру
         bindCompact(items)
@@ -1667,7 +1702,7 @@ class InAppIsland private constructor(private val appCtx: Context) {
         if (builtFor == r) return
         builtFor = Rect(r)
         if (attached) detach() // геометрия поменялась: окно с картинкой создаётся заново уже нужного размера
-        val screenW = appCtx.resources.displayMetrics.widthPixels
+        val screenW = baseW()
         scrW = screenW
         // Рамка выреза у Xiaomi — размером со всю строку состояния, по ней плашка выходит огромной. Размеры берём
         // от ширины экрана, как у настоящего острова (замер на Poco X6 Pro: 500 × 105 px при ширине 1220, отступ сверху 13 px).
