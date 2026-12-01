@@ -960,6 +960,7 @@ class InAppIsland private constructor(private val appCtx: Context) {
     }
 
     private var tapArmed = false
+    private var swipeArmed = false // палец лёг на свёрнутую капсулу — смахивание влево/вправо листает занятия по кругу
     private var tapX = 0f
     private var tapY = 0f
     private val tapSlop = ViewConfiguration.get(appCtx).scaledTouchSlop
@@ -991,6 +992,7 @@ class InAppIsland private constructor(private val appCtx: Context) {
                 tapArmed = !expanded && (!animating || animTo == 0f) && pill.visibility == View.VISIBLE && inPill(ev.x, ev.y)
                 tapItem = if (tapArmed) curItems.firstOrNull() else null
                 if (tapItem == null) tapArmed = false
+                swipeArmed = tapArmed && curItems.size > 1
                 dlog("DOWN armed=$tapArmed item=${tapItem?.key} first=${curItems.firstOrNull()?.key} exp=$expanded anim=$animating prog=$progress pillVis=${pill.visibility == View.VISIBLE} inPill=${inPill(ev.x, ev.y)} xy=${ev.x.toInt()},${ev.y.toInt()} mode=$mode attached=$attached win=${winLp?.width}x${winLp?.height}@${winLp?.x},${winLp?.y} pill=${pill.left},${pill.top},${pill.right},${pill.bottom}")
                 tapX = ev.x
                 tapY = ev.y
@@ -1005,6 +1007,15 @@ class InAppIsland private constructor(private val appCtx: Context) {
                 handler.removeCallbacks(longStopTask)
                 val m = tapItem
                 val fire = tapArmed && !expanded && (!animating || animTo == 0f) && inPill(ev.x, ev.y)
+                val sdx = ev.x - tapX
+                val sdy = ev.y - tapY
+                val swiped = swipeArmed && !expanded && !animating && abs(sdx) > max(dp(28f), tapSlop * 2) && abs(sdx) > abs(sdy) * 1.5f
+                swipeArmed = false
+                if (swiped) {
+                    tapArmed = false
+                    stepPill(if (sdx < 0) 1 else -1)
+                    return
+                }
                 dlog("UP fire=$fire armed=${tapArmed} item=${m?.key} exp=$expanded anim=$animating inPill=${inPill(ev.x, ev.y)}")
                 tapArmed = false
                 if (fire && m != null) {
@@ -1013,10 +1024,19 @@ class InAppIsland private constructor(private val appCtx: Context) {
             }
             MotionEvent.ACTION_CANCEL -> {
                 dlog("CANCEL armed=$tapArmed exp=$expanded anim=$animating")
+                swipeArmed = false
                 handler.removeCallbacks(longStopTask)
                 tapArmed = false
             }
         }
+    }
+
+    /** Смахивание по свёрнутой капсуле: влево — следующее занятие, вправо — предыдущее; по кругу (после последнего снова первое). */
+    private fun stepPill(dir: Int) {
+        val n = curItems.size
+        if (n < 2) return
+        frontKey = curItems[if (dir > 0) 1 else n - 1].key
+        refresh()
     }
 
     private fun expand(key: String) {
