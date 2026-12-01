@@ -1,4 +1,5 @@
 package com.app.lifetracker
+// Версия: 1.5 (01.12) — «ножницы» и «ластик» делят один сектор пополам (у каждой половины своя кнопка, значки поменьше); на месте ластика — «Выделить весь текст в области» (рамка-выделение со строками текста): растягивает выделение на всё поле ввода / редактируемый блок / абзац-блок страницы (повторное нажатие — блок выше) и круг НЕ закрывает: он остаётся на месте, «Копировать» и остальные кнопки сразу работают с новым выделением. Откат: SiteSelectionMenu.kt 1.4.
 // Версия: 1.4 (30.11) — ластик убирает не только выделенный текст, но и ЭЛЕМЕНТ страницы: удерживаете любой блок/картинку/рекламную «пустышку» на вкладке-сайте — элемент подсвечивается красной рамкой, рядом с пальцем появляется круг, в котором активен ластик (на тексте круг тот же, ластик теперь активен и у обычного, не редактируемого текста — убирает подсвеченный блок). Убранное запоминает UserTabs (`eraseSink`) и применяет при каждой загрузке страницы (ElementEraser.kt). Работает только там, где у WebView задан `eraseSink` (вкладки-сайты, не Claude). Откат: SiteSelectionMenu.kt 1.3.
 // Версия: 1.3 (19.11) — круг: центральная кнопка крупнее (радиус 27, внутренний радиус колец 30; было 22 и 25 — соседние сектора отдали ей место) и теперь «Переслать в задачи»; ластик — на её прежнем месте, четвёртым сектором (как в ctxmenu.js 2.3). Откат: SiteSelectionMenu.kt 1.2.
 // Версия: 1.2 (16.11) — табличка «Переслать в задачи» больше не закрывается сама при касании: пока она на экране, снятие выделения сайта (сайт теряет фокус от нажатия на табличку), сдвиг и прокрутка круг/табличку не убирают; сама табличка не берёт фокус. Раньше табличка пропадала до клика и текст в задачу не уходил.
@@ -43,18 +44,22 @@ import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
 
-// номера частей круга: 0..4 — сектора по часовой стрелке от верхнего (копировать, вставить, вырезать, ластик, история), 5 — «Переслать в задачи» в центре
+// номера частей круга (по ним же индексируется массив «доступно»): 0..4 — копировать, вставить, вырезать, ластик, история;
+// 5 — «Переслать в задачи» в центре; 6 — «Выделить весь текст в области». Расположение по часовой стрелке от верхнего места:
+// копировать, вставить, [вырезать | ластик] (одно место пополам), выделить всё, история.
 private const val ACT_COPY = 0
 private const val ACT_PASTE = 1
 private const val ACT_CUT = 2
 private const val ACT_ERASE = 3
 private const val ACT_HIST = 4
 private const val ACT_FWD = 5
+private const val ACT_SELALL = 6
+private const val ACT_COUNT = 7
 
 /**
  * Круговое меню выделения текста на страницах вкладок-сайтов и вкладки «Claude» — то же, что `ctxmenu.js` в странице
  * приложения (сайты лежат отдельными WebView поверх неё, DOM страницы приложения над ними рисовать не может).
- * Пять секторов (копировать, вставить, вырезать, ластик, последние 10 скопированных) и «Переслать в задачи» в центре:
+ * Пять мест (копировать, вставить, [вырезать | ластик] пополам, выделить весь текст в области, последние 10 скопированных) и «Переслать в задачи» в центре:
  * ластик удаляет выделенный текст, если его можно менять (поле ввода, contenteditable); у обычного текста страницы
  * неактивен — как остальные недоступные кнопки.
  *
@@ -125,6 +130,38 @@ ae.setRangeText(t,ae.selectionStart,ae.selectionEnd,'end');ae.dispatchEvent(new 
 return ok?1:0;
 }catch(e){return 0;}})(__T__)"""
 
+        /**
+         * «Выделить весь текст в области»: в поле ввода — весь его текст; в редактируемом блоке — весь блок; в обычном тексте —
+         * ближайший блок вокруг выделения, выделенный не целиком (повторное нажатие поднимается на блок выше, до body). 1 — получилось.
+         */
+        private const val SELALL_JS = """(function(){try{
+var D=document,W=window,ae=D.activeElement;
+try{while(ae&&ae.tagName==='IFRAME'&&ae.contentDocument){D=ae.contentDocument;W=ae.contentWindow;ae=D.activeElement;}}catch(e){}
+var tn=ae?ae.tagName:'',ty=((ae&&ae.getAttribute)?(ae.getAttribute('type')||'text'):'').toLowerCase();
+if(tn==='INPUT'&&ty==='password'){return 0;}
+var s=W.getSelection();
+if(tn==='TEXTAREA'||(tn==='INPUT'&&['text','search','url','tel','email'].indexOf(ty)>=0)){
+ae.focus();ae.setSelectionRange(0,ae.value.length);return 1;
+}
+var area=null;
+if(ae&&ae.isContentEditable){
+area=ae;while(area.parentElement&&area.parentElement.isContentEditable){area=area.parentElement;}
+}else{
+if(!s||!s.rangeCount){return 0;}
+var rg=s.getRangeAt(0),n=rg.commonAncestorContainer,el=(n&&n.nodeType===1)?n:(n?n.parentElement:null);
+var cov=function(e){try{var r=D.createRange();r.selectNodeContents(e);return rg.compareBoundaryPoints(W.Range.START_TO_START,r)<=0&&rg.compareBoundaryPoints(W.Range.END_TO_END,r)>=0;}catch(x){return true;}};
+while(el&&el!==D.documentElement){
+if(el===D.body){area=el;break;}
+var d='';try{d=W.getComputedStyle(el).display;}catch(x){}
+if(d&&d.indexOf('inline')!==0&&d!=='contents'&&d!=='none'&&!cov(el)&&el.textContent&&el.textContent.replace(/\s+/g,'')){area=el;break;}
+el=el.parentElement;
+}
+if(!area){return 1;}
+}
+var r2=D.createRange();r2.selectNodeContents(area);s.removeAllRanges();s.addRange(r2);
+return 1;
+}catch(e){return 0;}})()"""
+
     }
 
     private class Sel(val text: String, val editable: Boolean) {
@@ -159,6 +196,10 @@ return ok?1:0;
     private var lpX = 0f
     private var lpY = 0f
 
+    // «Выделить весь текст»: до этого момента смена выделения не убирает круг, а обновляет его на том же месте
+    private var keepUntil = 0L
+    private val refreshRun = Runnable { target?.let { refreshAfterSelAll(it) } }
+
     // ---------------------------------------------------------------- события WebView
 
     override fun onSelectionRect(view: WebView, rect: Rect) {
@@ -167,6 +208,12 @@ return ok?1:0;
             selSince = SystemClock.uptimeMillis()
         }
         if (pickerBox != null) return // табличка выбора списка открыта: выделение уже взято в неё
+        if (circle != null && view === target && SystemClock.uptimeMillis() < keepUntil) {
+            // сразу после «Выделить весь текст»: круг остаётся, обновится по новому выделению
+            handler.removeCallbacks(refreshRun)
+            handler.postDelayed(refreshRun, 160L)
+            return
+        }
         removeViews()
         target = view
         anchor = Rect(rect)
@@ -178,6 +225,7 @@ return ok?1:0;
         // нажатие на табличку забирает фокус у сайта, и тот снимает выделение: табличку из-за этого не закрываем
         if (pickerBox != null) return
         if (view !== target) return
+        if (circle != null && SystemClock.uptimeMillis() < keepUntil) return // выделение пересобирается после «Выделить весь текст»
         blankShown = false
         hide()
     }
@@ -328,8 +376,7 @@ return ok?1:0;
         }
         if (top.isNaN()) top = max(topLimit, (botLimit - size) / 2f)
 
-        // порядок — номера ACT_*: 3 — ластик (текст в поле ввода или подсвеченный элемент страницы), 5 — переслать (центр)
-        val en = booleanArrayOf(s.has, s.editable, s.editable && s.has, (s.editable && s.has) || (pickActive && pickView === v), s.editable, s.has)
+        val en = enabledFor(v, s)
         val cv = CircleView(activity, size, pad, en, QuickTaskStore.palette(activity.applicationContext)) { idx -> onAct(idx) }
         val lp = FrameLayout.LayoutParams(size + 2 * pad, size + 2 * pad)
         lp.leftMargin = (left - pad).roundToInt()
@@ -353,6 +400,10 @@ return ok?1:0;
             openList(v)
             return
         }
+        if (idx == ACT_SELALL) {
+            selectAll(v)
+            return
+        }
         dismissedKey = s.key
         removeViews()
         if (idx != ACT_ERASE) clearPick()
@@ -367,6 +418,45 @@ return ok?1:0;
             } else if (pickActive && pickView === v) {
                 eraseElement(v)
             }
+        }
+    }
+
+    /** Какие части круга доступны; порядок — номера ACT_*: 3 — ластик (текст в поле ввода или подсвеченный элемент), 5 — переслать (центр), 6 — выделить всё. */
+    private fun enabledFor(v: WebView, s: Sel): BooleanArray = booleanArrayOf(
+        s.has,
+        s.editable,
+        s.editable && s.has,
+        (s.editable && s.has) || (pickActive && pickView === v),
+        s.editable,
+        s.has,
+        s.has || s.editable
+    )
+
+    // ---------------------------------------------------------------- выделить весь текст в области
+
+    /** Растягивает выделение; круг остаётся на месте и обновляется по новому выделению ([refreshAfterSelAll]). */
+    private fun selectAll(v: WebView) {
+        keepUntil = SystemClock.uptimeMillis() + 900L
+        v.evaluateJavascript(SELALL_JS) { raw ->
+            if (raw != "1") {
+                keepUntil = 0L
+                activity.toast("Не удалось выделить")
+                return@evaluateJavascript
+            }
+            handler.removeCallbacks(refreshRun)
+            handler.postDelayed(refreshRun, 160L)
+        }
+    }
+
+    private fun refreshAfterSelAll(v: WebView) {
+        if (target !== v || circle == null || pickerBox != null) return
+        v.evaluateJavascript(SEL_JS) { raw ->
+            if (target !== v || circle == null) return@evaluateJavascript
+            val s = parseSel(raw) ?: return@evaluateJavascript
+            if (!s.has) return@evaluateJavascript
+            sel = s
+            dismissedKey = null
+            circle?.updateEnabled(enabledFor(v, s))
         }
     }
 
@@ -765,15 +855,16 @@ return ok?1:0;
     // ---------------------------------------------------------------- круг
 
     /**
-     * Круг 156×156 условных единиц (как SVG в ctxmenu.js): кольцо R=74 / r=30 из пяти секторов по 72° (первый — вверху по
-     * центру), в середине — кнопка «Переслать в задачи» радиусом 27. Рисуется в пикселях (тень — setShadowLayer, поэтому программный слой).
-     * [enabled]: 0..4 — сектора (3 — ластик), 5 — центральная «Переслать»; недоступные рисуются полупрозрачными и не нажимаются.
+     * Круг 156×156 условных единиц (как SVG в ctxmenu.js): кольцо R=74 / r=30 из пяти мест по 72° (первое — вверху по центру), в середине —
+     * кнопка «Переслать в задачи» радиусом 27. Третье место поделено пополам: «вырезать» (первая половина по часовой) и «ластик» (вторая),
+     * у половинок значки уменьшены до 0,72. Рисуется в пикселях (тень — setShadowLayer, поэтому программный слой).
+     * [enabled] — по номерам ACT_*: недоступные рисуются полупрозрачными и не нажимаются; [updateEnabled] меняет их, не пересоздавая круг.
      */
     private class CircleView(
         ctx: Context,
         private val size: Int,
         private val pad: Int,
-        private val enabled: BooleanArray,
+        private var enabled: BooleanArray,
         pal: QuickTaskStore.Palette,
         private val onAct: (Int) -> Unit
     ) : View(ctx) {
@@ -785,9 +876,19 @@ return ok?1:0;
         private val innerR = 30f
         private val hubR = 27f
 
-        private val sectors = ArrayList<Path>()
-        private val icons = ArrayList<Path>()
-        private val eraserFill: Path = PathParser.createPathFromPathData("M9.132,6.404 L16.095,1.528 L21.831,9.72 L14.868,14.596 Z") // заливка ластика-сектора; переносится в сектор в init
+        // части кольца: {действие, место 0..4 по часовой от верхнего, половина: -1 — целое место, 0 — первая, 1 — вторая}
+        private val layout = arrayOf(
+            intArrayOf(ACT_COPY, 0, -1),
+            intArrayOf(ACT_PASTE, 1, -1),
+            intArrayOf(ACT_CUT, 2, 0),
+            intArrayOf(ACT_ERASE, 2, 1),
+            intArrayOf(ACT_SELALL, 3, -1),
+            intArrayOf(ACT_HIST, 4, -1)
+        )
+        private val sectors = arrayOfNulls<Path>(ACT_COUNT)
+        private val icons = arrayOfNulls<Path>(ACT_COUNT)
+        private val smallIcon = BooleanArray(ACT_COUNT)
+        private val eraserFill: Path = PathParser.createPathFromPathData("M9.132,6.404 L16.095,1.528 L21.831,9.72 L14.868,14.596 Z") // заливка ластика; переносится на его половину в init
         private val hubIcon: Path // стрелка «переслать» в центре
         private val hub = RectF()
 
@@ -813,6 +914,7 @@ return ok?1:0;
             strokeWidth = 1.7f * k
             color = iconColor
         }
+        private val icoSmall = Paint(ico).apply { strokeWidth = 1.6f * k } // значки половинок (путь уменьшен, штрих — нет)
         private val icoEraser = Paint(ico).apply { strokeWidth = 1.5f * k }
         private val icoFill = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.FILL
@@ -830,10 +932,13 @@ return ok?1:0;
             m.postTranslate(pad.toFloat(), pad.toFloat())
             val outer = RectF(c - outerR, c - outerR, c + outerR, c + outerR)
             val inner = RectF(c - innerR, c - innerR, c + innerR, c + innerR)
-            val step = 72f
-            for (i in 0 until 5) {
-                val a0 = -90f - step / 2f + step * i + 1f
-                val sweep = step - 2f
+            for (part in layout) {
+                val act = part[0]
+                val slot = part[1]
+                val half = part[2]
+                val s0 = -90f - 36f + 72f * slot + 1f // начало места (зазор 1° с каждой стороны)
+                val sweep = if (half < 0) 70f else 34.5f // половинки разделены зазором в 1°
+                val a0 = if (half < 0) s0 else s0 + half * (sweep + 1f)
                 val p = Path()
                 val o0 = pt(outerR, a0)
                 p.moveTo(o0[0], o0[1])
@@ -843,17 +948,26 @@ return ok?1:0;
                 p.arcTo(inner, a0 + sweep, -sweep)
                 p.close()
                 p.transform(m)
-                sectors.add(p)
+                sectors[act] = p
+                val sc = if (half < 0) 1f else 0.72f
+                smallIcon[act] = half >= 0
                 val mp = pt((outerR + innerR) / 2f, a0 + sweep / 2f)
-                val ip = iconPath(i)
-                ip.transform(iconMatrix(mp[0] - 12f, mp[1] - 12f))
-                icons.add(ip)
-                if (i == ACT_ERASE) eraserFill.transform(iconMatrix(mp[0] - 12f, mp[1] - 12f))
+                val ip = iconPath(act)
+                ip.transform(iconMatrix(mp[0] - 12f * sc, mp[1] - 12f * sc, sc))
+                icons[act] = ip
+                if (act == ACT_ERASE) eraserFill.transform(iconMatrix(mp[0] - 12f * sc, mp[1] - 12f * sc, sc))
             }
             // «Переслать в задачи» — стрелка 24×24 в центре круга
             hubIcon = iconPath(ACT_FWD)
-            hubIcon.transform(iconMatrix(c - 12f, c - 12f))
+            hubIcon.transform(iconMatrix(c - 12f, c - 12f, 1f))
             hub.set(pad + (c - hubR) * k, pad + (c - hubR) * k, pad + (c + hubR) * k, pad + (c + hubR) * k)
+        }
+
+        /** Меняет доступность частей, не пересоздавая круг (после «Выделить весь текст»). */
+        fun updateEnabled(a: BooleanArray) {
+            if (a.size < ACT_COUNT) return
+            enabled = a
+            invalidate()
         }
 
         private fun pt(r: Float, deg: Float): FloatArray {
@@ -861,10 +975,10 @@ return ok?1:0;
             return floatArrayOf((c + r * Math.cos(a)).toFloat(), (c + r * Math.sin(a)).toFloat())
         }
 
-        /** Масштаб сетки 24×24 значка и перенос в точку (gx, gy) сетки круга (в px с полем под тень). */
-        private fun iconMatrix(gx: Float, gy: Float): Matrix {
+        /** Масштаб [sc] сетки 24×24 значка и перенос в точку (gx, gy) сетки круга (в px с полем под тень). */
+        private fun iconMatrix(gx: Float, gy: Float, sc: Float): Matrix {
             val m = Matrix()
-            m.setScale(k, k)
+            m.setScale(k * sc, k * sc)
             m.postTranslate(pad + gx * k, pad + gy * k)
             return m
         }
@@ -897,6 +1011,15 @@ return ok?1:0;
                     p.addPath(parse("M9.132,6.404 L14.868,14.596"))
                     p.addPath(parse("M5,22 H19"))
                 }
+                ACT_SELALL -> { // рамка выделения (четыре уголка) со строками текста внутри
+                    p.addPath(parse("M4 9V5a1 1 0 0 1 1-1h4"))
+                    p.addPath(parse("M15 4h4a1 1 0 0 1 1 1v4"))
+                    p.addPath(parse("M20 15v4a1 1 0 0 1-1 1h-4"))
+                    p.addPath(parse("M9 20H5a1 1 0 0 1-1-1v-4"))
+                    p.addPath(parse("M8 9.5h8"))
+                    p.addPath(parse("M8 12.5h8"))
+                    p.addPath(parse("M8 15.5h5"))
+                }
                 else -> {
                     p.addPath(parse("M3.5 12a8.5 8.5 0 1 0 2.6-6.1"))
                     p.addPath(parse("M3.5 4v4.5H8"))
@@ -907,17 +1030,18 @@ return ok?1:0;
         }
 
         override fun onDraw(canvas: Canvas) {
-            for (i in 0 until 5) {
+            for (part in layout) {
+                val i = part[0]
                 val on = enabled[i]
                 val save = if (on) canvas.save() else canvas.saveLayerAlpha(0f, 0f, width.toFloat(), height.toFloat(), 97)
                 fill.color = if (on && pressed == i) pressedColor else cardColor
-                canvas.drawPath(sectors[i], fill)
-                canvas.drawPath(sectors[i], edge)
+                canvas.drawPath(sectors[i]!!, fill)
+                canvas.drawPath(sectors[i]!!, edge)
                 if (i == ACT_ERASE) { // ластик: бледная заливка резинки и штрих чуть тоньше остальных значков
                     canvas.drawPath(eraserFill, icoFill)
-                    canvas.drawPath(icons[i], icoEraser)
+                    canvas.drawPath(icons[i]!!, icoEraser)
                 } else {
-                    canvas.drawPath(icons[i], ico)
+                    canvas.drawPath(icons[i]!!, if (smallIcon[i]) icoSmall else ico)
                 }
                 canvas.restoreToCount(save)
             }
@@ -930,7 +1054,7 @@ return ok?1:0;
             canvas.restoreToCount(save)
         }
 
-        /** Номер нажатой части: 0..4 — сектор (3 — ластик), 5 — центральная «Переслать», -1 — мимо (нажатие уходит странице под кругом). */
+        /** Номер нажатой части (ACT_*): центральная «Переслать» или часть кольца, -1 — мимо (нажатие уходит странице под кругом). */
         private fun hit(x: Float, y: Float): Int {
             val gx = (x - pad) / k - c
             val gy = (y - pad) / k - c
@@ -939,7 +1063,15 @@ return ok?1:0;
             if (dist < innerR || dist > outerR) return -1
             var a = Math.toDegrees(atan2(gy, gx).toDouble()).toFloat()
             a = ((a + 126f) % 360f + 360f) % 360f
-            return min((a / 72f).toInt(), 4)
+            val slot = min((a / 72f).toInt(), 4)
+            val frac = a - slot * 72f
+            return when (slot) {
+                0 -> ACT_COPY
+                1 -> ACT_PASTE
+                2 -> if (frac < 36f) ACT_CUT else ACT_ERASE
+                3 -> ACT_SELALL
+                else -> ACT_HIST
+            }
         }
 
         override fun onTouchEvent(e: MotionEvent): Boolean {

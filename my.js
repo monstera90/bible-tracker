@@ -1,6 +1,7 @@
 /* ===========================================================================
    my.js
    Основная логика приложения «График чтения Библии»
+   Версия: 159.9 (01.12) — круговое меню выделения (ctxmenu.js 2.4): в хук `cm` добавлен `selectAll` (mdeditor.js `ctxSelectAll`) для кнопки «Выделить весь текст в области». Откат: my.js 159.8.
    Версия: 159.8 (01.12) — листание боковых вкладок включено для всех рядов набора 1 («Интернет», «Инструменты», «Задачи и активности», «Настройки и статистика»): `TabScroll.init` → `row()` возвращает имя ряда по включённому режиму (claudeStackMode / toolsStackMode / tasksStackMode / bottomAltMode); в ряд помещается на одну вкладку больше (tabscroll.js 1.1). Откат: my.js 159.7.
    Версия: 159.7 (01.12) — листание вкладок ряда «Интернет» (tabscroll.js 1.0): если вкладок больше, чем помещается между низом окна и закруглением его верхнего угла, ряд листается пальцем и докручивается до ближайшей вкладки; `updateSettingsCornerPatchHeight` сначала зовёт `TabScroll.update()`, не считает скрытые прокруткой вкладки и берёт верх ряда у `TabScroll.viewTop()`; `applySideActive` зовёт `TabScroll.reveal()`; `TabScroll.init` и deps `capacity`/`bounds` у `TabReorder.init` (tabreorder.js 2.1). Откат: my.js 159.6.
    Версия: 159.6 (01.12) — вкладка «Редактор фото» (`set2s_18`, кнопка `settingsTabSet2Btn18`, модуль `photoedit.js`, `renderSettingsTabPhotoEdit`): боковой ряд «Инструменты», под «Изменением размера изображения» (`TOOLS_STACK_TABS`/`TOOLS_STACK_BTN_IDS`, `SET2_TAB_IDS`, ветка в `switchSettingsTab`). Откат: my.js 159.5.
@@ -7790,7 +7791,7 @@
   // Круговое меню выделения (ctxmenu.js): мост к CodeMirror заметок и «Переслать» в задачи (sendTextToTaskList).
   if(window.LTCtx && window.LTCtx.init){
     window.LTCtx.init({
-      cm: { info: MdEditor.ctxInfo, replace: MdEditor.ctxReplace },
+      cm: { info: MdEditor.ctxInfo, replace: MdEditor.ctxReplace, selectAll: MdEditor.ctxSelectAll },
       sendToTask: function(text, opts){ sendTextToTaskList(text, opts); }
     });
   }

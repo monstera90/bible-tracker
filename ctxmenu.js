@@ -1,5 +1,6 @@
 /* ===========================================================================
    ctxmenu.js
+   Версия: 2.4 (01.12) — «ножницы» и «ластик» делят один сектор пополам (каждая половина — своя кнопка, значки уменьшены); на месте ластика — новая кнопка «Выделить весь текст в области» (пиктограмма: рамка-выделение с строками текста). Она круг НЕ прячет: выделение растягивается на весь текст поля ввода / заметки (CodeMirror) / абзаца-блока страницы (повторное нажатие шагает на блок выше), круг остаётся на месте, «Копировать» (и остальные кнопки) сразу работают с новым выделением. У подчёркнутого фрагмента книги (круг по тапу) новая кнопка неактивна. Хук `cm.selectAll` (mdeditor.js 27.1). Откат: ctxmenu.js 2.3.
    Версия: 2.3 (19.11) — центральная кнопка круга стала больше (радиус 27 вместо 22: внутренний радиус колец 30 вместо 25, соседние сектора отдали ей место) и теперь «Переслать в задачи» (стрелка); ластик перешёл на её прежнее место — четвёртый сектор. Действия `fwd`/`erase` те же. Откат: ctxmenu.js 2.2.
    Версия: 2.2 (17.11) — `toast(msg, ms)`: необязательная длительность (по умолчанию 1,9 с). Откат: ctxmenu.js 2.1.
    Версия: 2.1 (11.11)
@@ -68,7 +69,9 @@
     touchAt: 0,
     lpT: 0, lpX: 0, lpY: 0,
     lpAt: 0,         // когда начато нажатие, подходящее под долгое
-    lpGuard: 0       // до этого момента (мс) смена выделения не прячет круг долгого нажатия
+    lpGuard: 0,      // до этого момента (мс) смена выделения не прячет круг долгого нажатия
+    saGuard: 0,      // то же после «Выделить весь текст в области»: круг остаётся и обновляется на том же месте
+    keepPos: null    // где стоял круг в этот момент
   };
 
   // ===================== СТИЛИ (вставляет сам модуль) =====================
@@ -86,6 +89,7 @@
       ".lt-ctx-sec path.lt-ctx-bg{fill:var(--parchment);stroke:var(--wood);stroke-width:1.5;stroke-linejoin:round;}" +
       ".lt-ctx-sec:active path.lt-ctx-bg{fill:var(--gold);}" +
       ".lt-ctx-ico{fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round;pointer-events:none;}" +
+      ".lt-ctx-ico-s path,.lt-ctx-ico-s circle,.lt-ctx-ico-s rect{stroke-width:2.2px;}" +
       ".lt-ctx-dis{opacity:.38;cursor:default;}" +
       ".lt-ctx-dis:active path.lt-ctx-bg{fill:var(--parchment);}" +
       ".lt-ctx-hubg{color:var(--wood-dark);cursor:pointer;}" +
@@ -120,12 +124,17 @@
            '<path d="M9.132 6.404L14.868 14.596" stroke-width="1.5"></path>' +
            '<path d="M5 22H19" stroke-width="1.5"></path>'
   };
-  var SECTORS = [
-    { act: "copy",  title: "Копировать" },
-    { act: "paste", title: "Вставить" },
-    { act: "cut",   title: "Вырезать" },
-    { act: "erase", title: "" }, // название подставляет menuSvg (у книги — своё)
-    { act: "hist",  title: "Последние скопированные" }
+  ICONS.selall =
+    '<path d="M4 9V5a1 1 0 0 1 1-1h4"></path><path d="M15 4h4a1 1 0 0 1 1 1v4"></path>' +
+    '<path d="M20 15v4a1 1 0 0 1-1 1h-4"></path><path d="M9 20H5a1 1 0 0 1-1-1v-4"></path>' +
+    '<path d="M8 9.5h8"></path><path d="M8 12.5h8"></path><path d="M8 15.5h5"></path>';
+  // пять мест круга по часовой стрелке от верхнего; в месте с двумя кнопками они делят его пополам («ножницы» и «ластик»)
+  var SLOTS = [
+    [{ act: "copy",   title: "Копировать" }],
+    [{ act: "paste",  title: "Вставить" }],
+    [{ act: "cut",    title: "Вырезать" }, { act: "erase", title: "" }], // название ластика подставляет menuSvg (у книги — своё)
+    [{ act: "selall", title: "Выделить весь текст в области" }],
+    [{ act: "hist",   title: "Последние скопированные" }]
   ];
 
   function pt(cx, cy, r, deg){
@@ -139,19 +148,26 @@
   }
 
   function menuSvg(en, eraseTitle){
-    var c = SIZE / 2, R = c - 4, r = 30, n = SECTORS.length, step = 360 / n;
+    var c = SIZE / 2, R = c - 4, r = 30, n = SLOTS.length, step = 360 / n;
     var html = '<svg viewBox="0 0 ' + SIZE + ' ' + SIZE + '" xmlns="http://www.w3.org/2000/svg">';
     for(var i = 0; i < n; i++){
-      var a0 = -90 - step / 2 + step * i + 1, a1 = a0 + step - 2, mid = a0 + (step - 2) / 2;
-      var mp = pt(c, c, (R + r) / 2, mid).split(" ");
-      var sec = SECTORS[i];
-      html += '<g class="lt-ctx-sec' + (en[sec.act] ? '' : ' lt-ctx-dis') + '" data-act="' + sec.act + '">' +
-        '<title>' + (sec.act === "erase" ? eraseTitle : sec.title) + '</title>' +
-        '<path class="lt-ctx-bg" d="' + sectorPath(c, c, R, r, a0, a1) + '"></path>' +
-        '<g class="lt-ctx-ico" transform="translate(' + (parseFloat(mp[0]) - 12).toFixed(2) + ' ' + (parseFloat(mp[1]) - 12).toFixed(2) + ')">' + ICONS[sec.act] + '</g>' +
-        '</g>';
+      var s0 = -90 - step / 2 + step * i + 1, span = step - 2; // границы места круга, градусы
+      var parts = SLOTS[i], k = parts.length;
+      var each = (span - (k - 1)) / k; // ширина одной кнопки (между половинами зазор 1°)
+      for(var j = 0; j < k; j++){
+        var a0 = s0 + j * (each + 1), a1 = a0 + each, mid = a0 + each / 2;
+        var mp = pt(c, c, (R + r) / 2, mid).split(" ");
+        var sec = parts[j];
+        var sc = k > 1 ? 0.72 : 1; // половинки круга — значки поменьше
+        var tx = parseFloat(mp[0]) - 12 * sc, ty = parseFloat(mp[1]) - 12 * sc;
+        html += '<g class="lt-ctx-sec' + (en[sec.act] ? '' : ' lt-ctx-dis') + '" data-act="' + sec.act + '">' +
+          '<title>' + (sec.act === "erase" ? eraseTitle : sec.title) + '</title>' +
+          '<path class="lt-ctx-bg" d="' + sectorPath(c, c, R, r, a0, a1) + '"></path>' +
+          '<g class="lt-ctx-ico' + (k > 1 ? ' lt-ctx-ico-s' : '') + '" transform="translate(' + tx.toFixed(2) + ' ' + ty.toFixed(2) + ')' + (k > 1 ? ' scale(' + sc + ')' : '') + '">' + ICONS[sec.act] + '</g>' +
+          '</g>';
+      }
     }
-    // центр — «Переслать в задачи» (крупная кнопка); ластик — четвёртый сектор
+    // центр — «Переслать в задачи» (крупная кнопка); ножницы и ластик делят третий сектор
     html += '<g class="lt-ctx-hubg' + (en.fwd ? '' : ' lt-ctx-dis') + '" data-act="fwd"><title>Переслать в задачи</title>' +
       '<circle class="lt-ctx-hub" cx="' + c + '" cy="' + c + '" r="' + (r - 3) + '"></circle>' +
       '<g class="lt-ctx-ico" transform="translate(' + (c - 12) + ' ' + (c - 12) + ')">' + ICONS.fwd + '</g></g>';
@@ -233,7 +249,7 @@
       while(root.parentElement && root.parentElement.isContentEditable) root = root.parentElement;
       return { kind: "ce", root: root, range: range.cloneRange(), text: text, rect: rectOfRange(range) };
     }
-    return { kind: "ro", text: text, rect: rectOfRange(range) };
+    return { kind: "ro", text: text, range: range.cloneRange(), rect: rectOfRange(range) };
   }
 
   // ===================== ДЕЙСТВИЯ НАД ИСТОЧНИКОМ =====================
@@ -289,6 +305,71 @@
     return false; // "ro": читать можно, менять нельзя
   }
 
+  // ===================== ВЫДЕЛИТЬ ВЕСЬ ТЕКСТ В ОБЛАСТИ =====================
+  function isBlockEl(el){
+    var d = "";
+    try{ d = window.getComputedStyle(el).display; }catch(e){}
+    return !!d && d.indexOf("inline") !== 0 && d !== "contents" && d !== "none";
+  }
+  function coversEl(range, el){
+    try{
+      var r = document.createRange();
+      r.selectNodeContents(el);
+      return range.compareBoundaryPoints(Range.START_TO_START, r) <= 0 && range.compareBoundaryPoints(Range.END_TO_END, r) >= 0;
+    }catch(e){ return true; }
+  }
+  // Ближайший блок вокруг выделения, который выделен не целиком; нажатие ещё раз — блок выше (до <body>).
+  function nextBlockArea(range){
+    var node = range.commonAncestorContainer;
+    var el = node && node.nodeType === 1 ? node : (node ? node.parentElement : null);
+    while(el && el !== document.documentElement){
+      if(el === document.body) return el;
+      if(inOwnUi(el) || skipEl(el)) return null;
+      if(isBlockEl(el) && !coversEl(range, el) && el.textContent && el.textContent.replace(/\s+/g, "")) return el;
+      el = el.parentElement;
+    }
+    return null;
+  }
+  // true — выделение изменено (или уже охватывает всё)
+  function selectAllArea(c){
+    if(c.kind === "cm"){
+      var cmh = S.hooks.cm;
+      return !!(cmh && cmh.selectAll && cmh.selectAll());
+    }
+    if(c.kind === "field"){
+      var f = c.el;
+      if(!f || !document.body.contains(f)) return false;
+      try{ f.focus(); f.setSelectionRange(0, f.value.length); }catch(e){ return false; }
+      return true;
+    }
+    var sel = window.getSelection && window.getSelection();
+    if(!sel) return false;
+    var area = null;
+    if(c.kind === "ce"){
+      area = c.root;
+      if(!area || !document.body.contains(area)) return false;
+      try{ area.focus(); }catch(e0){}
+    }else{
+      var rg = c.range;
+      try{ if(sel.rangeCount) rg = sel.getRangeAt(0); }catch(e1){}
+      if(!rg) return false;
+      area = nextBlockArea(rg);
+      if(!area) return true; // выше выделять нечего
+    }
+    try{
+      var r2 = document.createRange();
+      r2.selectNodeContents(area);
+      sel.removeAllRanges(); sel.addRange(r2);
+    }catch(e2){ return false; }
+    return true;
+  }
+  function reshowAfterSelAll(){
+    if(S.listEl || !S.keepPos) return;
+    var c2 = readCtx();
+    if(!c2 || !c2.text || !c2.text.replace(/\s+/g, "")) return;
+    show(c2, c2.rect, S.keepPos);
+  }
+
   // ===================== БУФЕР ОБМЕНА =====================
   function copyText(text){
     if(window.LTCopyText) return window.LTCopyText(text);
@@ -336,7 +417,7 @@
     if(c && typeof c.onHide === "function"){ try{ c.onHide(); }catch(e){} }
   }
 
-  function show(ctx, rect){
+  function show(ctx, rect, fixedPos){
     injectStyle();
     removeEls();
     var prev = S.ctx;
@@ -350,11 +431,12 @@
       cut: editable && has,
       fwd: has && !!S.hooks.sendToTask,
       hist: editable,
+      selall: !ctx.pinned, // у подчёркнутого фрагмента книги расширять выделение нечего
       // ластик: у книги и других мест со своим действием — всегда; иначе удаляет выделенный текст, если его можно менять
       erase: typeof ctx.erase === "function" || (editable && has)
     };
     var a = rect || ctx.rect || { left: window.innerWidth / 2, right: window.innerWidth / 2, top: window.innerHeight / 2, bottom: window.innerHeight / 2 };
-    var pos = placeBox(DISP, DISP, a);
+    var pos = fixedPos || placeBox(DISP, DISP, a);
     var root = document.createElement("div");
     root.className = "lt-ctx-root";
     root.style.left = pos.left + "px";
@@ -429,6 +511,14 @@
     if(!c){ hide(); return; }
     if(g.getAttribute("class") && g.getAttribute("class").indexOf("lt-ctx-dis") !== -1) return;
     if(act === "hist"){ openList(); return; }
+    if(act === "selall"){
+      // единственная кнопка, после которой круг остаётся: выделение растёт, круг переживает смену выделения на том же месте
+      S.keepPos = { left: Math.round(S.cx - DISP / 2), top: Math.round(S.cy - DISP / 2) };
+      S.saGuard = Date.now() + 800;
+      if(!selectAllArea(c)){ S.saGuard = 0; toast("Не удалось выделить"); return; }
+      setTimeout(reshowAfterSelAll, 140);
+      return;
+    }
     S.dismissed = sigOf(c);
     hide();
     var N = window.LifeTrackerNative;
@@ -474,6 +564,12 @@
   document.addEventListener("selectionchange", function(){
     if(S.listEl) return;
     if(S.ctx && S.ctx.pinned) return; // круг подчёркнутого фрагмента привязан к тапу, а не к выделению
+    if(S.root && S.keepPos && Date.now() < S.saGuard){
+      // «Выделить весь текст»: круг не прячем, а перерисуем на том же месте с новым выделением
+      clearTimeout(S.armT);
+      S.armT = setTimeout(function(){ S.armT = 0; if(S.root) reshowAfterSelAll(); }, 120);
+      return;
+    }
     if(S.ctx && S.ctx.lp && S.root && Date.now() < S.lpGuard){
       // Chromium ещё доделывает долгое нажатие (курсор/слово): круг не прячем, а перерисуем, если выделилось слово
       clearTimeout(S.armT);
