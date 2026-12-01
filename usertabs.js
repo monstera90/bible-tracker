@@ -1,5 +1,6 @@
 /* ===========================================================================
    usertabs.js
+   Версия: 5.8 (01.12)
    Версия: 5.7 (30.11) — в форме адреса строка «Убрано элементов: N» и кнопка «Вернуть убранное» (мост `utabErasedCount` / `utabErasedClear`, UserTabs.kt 9.1): элементы, которые убрали на сайте удержанием и ластиком в круговом меню, запоминаются за вкладкой; кнопка возвращает их все. Без нового метода моста строки нет. Откат: usertabs.js 5.6.
    Версия: 5.6 (29.11) — встроенная вкладка «Ссылки» (`links`, ключ `utab_links`, кнопка `settingsTabLinkBtn` стоит в #settingsTabs сразу над «Claude»): сюда открываются ВСЕ внешние ссылки приложения (из заметок, задач, переписки с Claude и т. д.; оболочка зовёт `window.__ltOpenLink` → `UserTabsMod.openLink`). Каждая новая ссылка ложится поверх истории вкладки (мост `utabOpen`, UserTabs.kt 9.0): кнопка/жест «назад» возвращает на прежнюю страницу; делиться ссылкой во внешнее приложение — кнопкой «Поделиться» внизу страницы. Долгое нажатие на кнопку вкладки — закрыть все открытые ссылки. Вкладка не входит в список `userTabs_v1` и не синхронизируется между устройствами; без `utabOpen` в оболочке кнопки нет, ссылки открываются во внешнем приложении, как раньше. Откат: usertabs.js 5.5.
    Версия: 5.5 (24.11) — «Зафиксировать иконку» теперь ездит вместе с вкладкой на другие устройства аккаунта: в записи вкладки (`utab`) — `lock` (1/0) и `icon` (data:image/png зафиксированного значка, до ICON_SYNC_MAX символов; больше — фиксация идёт без картинки). Включение/снятие галочки двигает `updatedAt` (новее побеждает, как адрес). Записи без `lock` (старые версии) не трогают фиксацию; фиксация, поставленная до этой версии, один раз уходит в облако сама. Kotlin не менялся. Откат: usertabs.js 5.4.
@@ -68,6 +69,22 @@
     var b = window.LifeTrackerNative;
     if(!b || typeof b.utabAdHide !== "function" || typeof b.utabAdHideGet !== "function") return null;
     try{ return !!b.utabAdHideGet(id); }catch(e){ return null; }
+  }
+  // убираются ли на вкладке поля: true/false, а null — оболочка так не умеет (галочку не показываем)
+  function trimOn(id){
+    var b = window.LifeTrackerNative;
+    if(!b || typeof b.utabTrim !== "function" || typeof b.utabTrimGet !== "function") return null;
+    try{ return !!b.utabTrimGet(id); }catch(e){ return null; }
+  }
+  function trimHtml(id){
+    return trimOn(id) === null ? '' : '<label class="ut-lock"><input type="checkbox" id="utTrim"' + (trimOn(id) ? ' checked' : '') + '>Убирать поля на вкладке</label>';
+  }
+  function bindTrim(id){
+    var box = el("utTrim");
+    if(box) box.addEventListener("change", function(){
+      var nb = window.LifeTrackerNative;
+      if(nb && typeof nb.utabTrim === "function"){ try{ nb.utabTrim(id, !!this.checked); }catch(e){} }
+    });
   }
   // сколько элементов убрано на вкладке удержанием и ластиком: число, а null — оболочка так не умеет (строку не показываем)
   function erasedN(id){
@@ -462,6 +479,7 @@
       return;
     }
     ensureStyle();
+    if(formFor === LINK_ID){ renderLinkForm(c); mountFab(c, t); return; }
     if(!homeOf(t)){
       hide(); // страницы нет — нативный WebView убран
       c.innerHTML = '<div class="mood-diagram-empty">Здесь открываются ссылки из приложения: из заметок, задач, переписки с Claude. Пока ни одной нет.</div>';
@@ -470,6 +488,19 @@
       renderPage(c, t);
     }
     mountFab(c, t);
+  }
+
+  // настройки «Ссылок» (повторное нажатие на кнопку вкладки): сейчас одна галочка
+  function renderLinkForm(c){
+    hide(); // форма лежит в странице приложения: нативный WebView на это время убран
+    c.innerHTML =
+      '<div class="ut-form">' +
+        '<h3 class="common-tab-title">Ссылки</h3>' +
+        trimHtml(LINK_ID) +
+        '<div class="ut-btns"><button type="button" class="primary" id="utLinkBack">К странице</button></div>' +
+      '</div>';
+    bindTrim(LINK_ID);
+    el("utLinkBack").addEventListener("click", function(){ formFor = null; render(keyOf(LINK_ID)); });
   }
 
   function renderForm(c, t){
@@ -483,6 +514,7 @@
         '<div class="ut-err" id="utErr"></div>' +
         '<label class="ut-lock"><input type="checkbox" id="utLockIcon"' + (locked(t.id) ? ' checked' : '') + '>Зафиксировать иконку для этой вкладки</label>' +
         (adHideOn(t.id) === null ? '' : '<label class="ut-lock"><input type="checkbox" id="utAdHide"' + (adHideOn(t.id) ? ' checked' : '') + '>Скрывать пустые рекламные блоки</label>') +
+        trimHtml(t.id) +
         (erasedN(t.id) ? '<div class="modal-note" id="utErasedRow">Убрано элементов: ' + erasedN(t.id) + '. Чтобы убрать ещё, удерживайте элемент на странице и нажмите ластик. <button type="button" id="utErasedClear">Вернуть убранное</button></div>' : '') +
         '<div class="ut-btns">' +
           '<button type="button" class="primary" id="utOpen">Открыть</button>' +
@@ -522,6 +554,7 @@
       save();
       syncSoon(false);
     });
+    bindTrim(t.id);
     var adBox = el("utAdHide");
     if(adBox) adBox.addEventListener("change", function(){
       var nb = bridge();
@@ -880,6 +913,7 @@
     if(!u) return "";
     try{ window.LifeTrackerNative.utabOpen(LINK_ID, u); }catch(e){ return ""; }
     linkUrl = u;
+    if(formFor === LINK_ID) formFor = null; // новая ссылка — сразу страница, а не настройки
     lastRect = ""; // показанная страница получит прямоугольник заново
     return keyOf(LINK_ID);
   }
@@ -914,7 +948,11 @@
     if(lb && !lb.__ltBound){
       lb.__ltBound = true;
       bindLongPress(lb, onLinkLong); // до click: сработавшее долгое нажатие гасит последующий click
-      lb.addEventListener("click", function(){ if(deps.switchTab) deps.switchTab(keyOf(LINK_ID)); });
+      lb.addEventListener("click", function(){
+        // повторное нажатие на уже открытую вкладку — её настройки (как у вкладок-сайтов)
+        if(linkOk() && deps.getCurrentTab && deps.getCurrentTab() === keyOf(LINK_ID)){ openForm(LINK_ID); return; }
+        if(deps.switchTab) deps.switchTab(keyOf(LINK_ID));
+      });
     }
     tabs.forEach(buildButton);
     tabs.forEach(function(t){ syncIcon(t.id); });

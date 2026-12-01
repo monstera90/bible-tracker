@@ -1,4 +1,5 @@
 package com.app.lifetracker
+// Версия: 9.2 (01.12)
 // Версия: 9.1 (30.11) — «убрать элемент удержанием»: у WebView вкладки задан `eraseSink` (SelectionMenuWebView 2.2), ластик в круговом меню (SiteSelectionMenu 1.4) убирает элемент страницы, а правило (хост, путь, CSS-селектор) запоминается за вкладкой (`erased`, до 300 штук) и применяется при каждой загрузке страницы (скрипт на начало документа + запасной путь в pageFinished, ElementEraser.kt). `erasedCount` / `clearErased` — число убранного и «вернуть всё» (мост `utabErasedCount` / `utabErasedClear`, кнопка в форме адреса, usertabs.js 5.7). Скрытие пустых блоков (AdHider 2.0) не менялось. Откат: UserTabs.kt 9.0.
 // Версия: 9.0 (29.11) — `open(id, url)`: ссылка из приложения ложится ПОВЕРХ истории вкладки (вкладка «Ссылки» ряда «Интернет», usertabs.js 5.6): «назад» возвращает на прежнюю страницу, сохранённая история и место не стираются (в отличие от `go`). Откат: UserTabs.kt 8.9.
 // Версия: 8.9 (24.11) — скрытие пустых рекламных блоков на странице (AdHider.kt): `setAdHide` / `adHide` (по вкладке, по умолчанию включено), скрипт ставится на начало документа, а если WebView так не умеет — после загрузки страницы. Откат: UserTabs.kt 8.8.
@@ -243,6 +244,8 @@ class UserTabs(private val activity: MainActivity, private val host: FrameLayout
         private const val KEY_RECT = "rect"
         private const val DIR = "user_tabs"
         private const val OFFSCREEN_X = 20000f
+        /** На сколько dp страница шире видимой области с каждой стороны (как у вкладок Claude, ClaudeTab.CROP_DP). */
+        private const val CROP_DP = 11f
         private const val SAVE_EVERY_MS = 4000L
         private const val SAVE_DEBOUNCE_MS = 1500L
         private const val REVEAL_TIMEOUT_MS = 4000L
@@ -498,6 +501,8 @@ return (location.host||'?')+' | медиа='+o.length+(o.length?' ['+o.join('; '
     private var rL = 0
     private var rT = 0
     private var rW = 1
+    private var baseL = 0 // положение и ширина видимой области без обрезки полей (px)
+    private var baseW = 1
     private var rH = 1
     private var kb = 0
     private var holes: List<RectF> = emptyList() // окна под кнопки страницы, px родителя
@@ -573,11 +578,11 @@ return (location.host||'?')+' | медиа='+o.length+(o.length?' ['+o.join('; '
         val top = (y * d).roundToInt()
         val wPx = (w * d).roundToInt().coerceAtLeast(1)
         val hPx = (h * d).roundToInt().coerceAtLeast(1)
-        rL = left
+        baseL = left
+        baseW = wPx
         rT = top
-        rW = wPx
         rH = hPx
-        layoutShown(v)
+        applyTrim(id, v)
         activity.setSiteKeyboardOverlay(true)
         val wasShown = t.shown
         t.shown = true
@@ -595,6 +600,31 @@ return (location.host||'?')+' | медиа='+o.length+(o.length?' ['+o.join('; '
         }
         startPeriodicSave()
         startProbe()
+    }
+
+    /**
+     * Поля у вкладки-сайта уменьшены так же, как у вкладок Claude: WebView шире видимой области на [CROP_DP] с каждой стороны,
+     * а края не рисуются и касаний не получают (SiteWebView.setCrop). Работает с Android 10 (API 29); галочка «Убирать поля на вкладке».
+     */
+    private fun applyTrim(id: String, v: WebView) {
+        val d = activity.resources.displayMetrics.density
+        val crop = if (Build.VERSION.SDK_INT >= 29 && trim(id)) (CROP_DP * d).roundToInt() else 0
+        rL = baseL - crop
+        rW = baseW + 2 * crop
+        (v as? SiteWebView)?.setCrop(crop, crop)
+        layoutShown(v)
+    }
+
+    /** Убирать ли поля на вкладке [id]; по умолчанию да. */
+    fun trim(id: String): Boolean = prefs.getBoolean(k(id, "trim"), true)
+
+    /** Включает или выключает уменьшение полей для вкладки [id]: открытая страница меняется сразу. Главный поток. */
+    fun setTrim(id: String, on: Boolean) {
+        if (!ID_RE.matches(id)) return
+        prefs.edit().putBoolean(k(id, "trim"), on).apply()
+        val t = tabs[id] ?: return
+        val v = t.view ?: return
+        if (t.shown && !t.floating) applyTrim(id, v)
     }
 
     /** Экранная клавиатура окно не сжимает (вкладки на местах): WebView укорачивается до её верха. */
@@ -784,7 +814,7 @@ return (location.host||'?')+' | медиа='+o.length+(o.length?' ['+o.join('; '
         stateFile(id).delete()
         iconFile(id).delete()
         val e = prefs.edit()
-        for (name in listOf("home", "url", "sy", "title", "rev", "adhide", "erased")) e.remove(k(id, name))
+        for (name in listOf("home", "url", "sy", "title", "rev", "adhide", "erased", "trim")) e.remove(k(id, name))
         if (prefs.getString(KEY_LAST, null) == id) e.remove(KEY_LAST)
         e.apply()
     }
@@ -1065,6 +1095,7 @@ return (location.host||'?')+' | медиа='+o.length+(o.length?' ['+o.join('; '
         if (prev != null && prev !== t) closeFloat(prev, true)
         val w = win()
         (v as? SiteWebView)?.setHoles(emptyList(), 0f)
+        (v as? SiteWebView)?.setCrop(0, 0) // в плавающем окне поля не режутся
         w.show(v, vw, vh, rw, rh)
         if (!w.isShown) {
             // окно не встало (разрешение отозвано и т. п.) — всё возвращается как было

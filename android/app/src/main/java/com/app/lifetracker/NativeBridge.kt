@@ -1,4 +1,5 @@
 package com.app.lifetracker
+// Версия: 31.1 (01.12)
 // Версия: 31.0 (01.12) — `commitFixZip()` / `commitFixZipState()` (AutoCommit.commitFromDownloads): кнопка «Закоммитить fix.zip» на экране «Агенты» — архив из папки «Загрузки» коммитится в репозиторий. Версию моста не меняет — страница проверяет наличие методов. Откат: NativeBridge.kt 30.21.
 // Версия: 30.21 (01.12) — `utabErasedCount(id)` / `utabErasedClear(id)`: число элементов, убранных на вкладке-сайте удержанием и ластиком, и «вернуть всё» (UserTabs 9.1, ElementEraser). Версию моста не меняет: страница проверяет наличие метода.
 // Версия: 30.20 (30.11) — `floatingClockGet()` / `floatingClockSet(on)`: галочка «Отображать плавающие часы» во вкладке «Дополнительные возможности» (FloatingClock, FloatingClockService). Версию моста не меняет — страница проверяет наличие метода. Откат: NativeBridge.kt 30.19.
@@ -1259,6 +1260,20 @@ class NativeBridge(private val activity: MainActivity) {
     fun utabAdHideGet(id: String?): Boolean {
         if (!activity.pageTrusted || id == null) return true
         return try { activity.userTabs.adHide(id) } catch (e: Exception) { true }
+    }
+
+    /** Включает/выключает уменьшение полей на вкладке-сайте [id]; действует на открытую страницу сразу. */
+    @JavascriptInterface
+    fun utabTrim(id: String?, on: Boolean) {
+        if (!activity.pageTrusted || id == null) return
+        activity.runOnUiThread { activity.userTabs.setTrim(id, on) }
+    }
+
+    /** Убираются ли поля на вкладке-сайте [id] (по умолчанию да). */
+    @JavascriptInterface
+    fun utabTrimGet(id: String?): Boolean {
+        if (!activity.pageTrusted || id == null) return true
+        return try { activity.userTabs.trim(id) } catch (e: Exception) { true }
     }
 
     /** Сколько элементов страниц убрано на вкладке-сайте [id] удержанием и ластиком (UserTabs 9.1, ElementEraser). */
