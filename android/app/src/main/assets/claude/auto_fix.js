@@ -1,4 +1,5 @@
 /* auto_fix.js
+   Версия: 1.8 (01.12) — после окончательной неудачи скрипт не бросает карточку навсегда: пока оболочка сообщает «агент ждёт fix.zip» (`waiting`) и та же карточка на месте, через 90 с попытки начинаются заново (раньше, если страница была скрыта в свёрнутом приложении, шаг 2 висел до ручного скачивания). Откат: auto_fix.js 1.7.
    Версия: 1.7 (01.12) — автоскачивание больше не сдаётся с первой неудачи. Раньше скрипт ждал страницу через setInterval/setTimeout с жёстким лимитом (≈3 с + 12×0,7 с + 6 с); если страница в это время тормозила (рядом шло полноэкранное видео другой вкладки — все страницы приложения делят один процесс рендера, или таймеры скрытой страницы замедлены), лимит истекал, скрипт записывал ошибку, переставлял baseline и больше карточку не трогал: просмотр fix.zip оставался открытым, шаг 2 в острове вис, пока файл не скачивали руками. Теперь: (1) ожидание ведёт tick() по часам (Date.now), а не отдельные таймеры, и его подталкивает kick() оболочки; каждая фаза получает свежее окно с момента, когда страница реально отозвалась; (2) неудача не ставит baseline — карточка остаётся «новой», повтор через 5/10/20/30/60 с (до MAX_TRIES попыток), кнопка «Скачать» ищется в том числе среди уже открытых элементов (просмотр мог остаться открытым с прошлой попытки); (3) подсказка оболочки window.__ltFixCfg.waiting (агент ждёт fix.zip на шаге 2): ответ мог закончиться между двумя тиками замедленной страницы — рост числа карточек тогда не считается историей; (4) страж зависшего busy (3 мин). Откат: auto_fix.js 1.6.
    Причина «зависания» в целом — не в самом скрипте, а в том, что страница агента после отправки задачи паркуется за краем экрана и не рисуется (ClaudeTab 3.7 держит её нарисованной, пока у агента есть работа); повторы здесь — страховка, а диагностика (видимость и возраст последнего кадра) попадает в текст ошибки.
    Версия: 1.6 (29.11) — «видел ответ в процессе» и число карточек переживают перезагрузку страницы (sessionStorage): если чат завис и оболочка его перезагрузила, а fix.zip за это время появился, он скачивается сразу, а не считается «старой» карточкой истории. Откат: auto_fix.js 1.5.
@@ -139,7 +140,9 @@
 
   function resetRetry(){ attempt = 0; retryAt = 0; firstSnapshot = null; pend = null; lastFail = ""; }
   function done(count){ baseline = count; sawGen = false; stable = 0; busy = false; resetRetry(); save(); }
-  function fail(msg, count){ errText = "автоскачивание fix.zip: " + msg; seq++; done(count); }
+  var lastFailCount = 0, lastFailAt = 0, REARM_MS = 90000;
+  // Окончательная неудача не забывает карточку насовсем: пока агент всё ещё ждёт fix.zip (шаг 2), через REARM_MS попытки начинаются заново (tick).
+  function fail(msg, count){ errText = "автоскачивание fix.zip: " + msg; seq++; lastFailCount = count; lastFailAt = Date.now(); done(count); }
   // Диагностика для «Последнего результата»: рисует ли страница кадры (запаркованную за краем экрана Chromium не рисует) и видна ли она.
   var lastRaf = 0;
   function diag(){
@@ -257,7 +260,7 @@
         if(busy && Date.now() - busySince > BUSY_MAX_MS){ errText = "автоскачивание fix.zip: ожидание зависло, начинаю заново"; seq++; busy = false; pend = null; }
         else if(busy) return;
       }
-      if(location.pathname !== lastPath){ lastPath = location.pathname; baseline = -1; sawGen = false; stable = 0; resetRetry(); save(); }
+      if(location.pathname !== lastPath){ lastPath = location.pathname; lastFailCount = 0; baseline = -1; sawGen = false; stable = 0; resetRetry(); save(); }
       var list = cards(), n = list.length;
       // повтор после неудачной попытки: карточка всё ещё «новая» (baseline не менялся)
       if(retryAt){
@@ -271,6 +274,11 @@
         var sv = loadSaved();
         if(sv && n >= sv.baseline){ baseline = sv.baseline; sawGen = true; stable = 0; return; } // страницу перезагрузили посреди ответа
         baseline = n; sawGen = false; save(); return;
+      }
+      // сдались, а агент всё ещё ждёт fix.zip и та же карточка на месте — пробуем заново (страница могла быть скрыта, пока приложение свёрнуто)
+      if(lastFailCount > 0){
+        if(n !== lastFailCount) lastFailCount = 0;
+        else if(waitingHint() && !generating() && Date.now() - lastFailAt > REARM_MS){ lastFailCount = 0; baseline = n - 1; sawGen = true; stable = 2; resetRetry(); save(); return; }
       }
       if(generating()){ if(!sawGen){ sawGen = true; save(); } stable = 0; return; }
       if(n < baseline){ baseline = n; if(sawGen) save(); return; }

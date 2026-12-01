@@ -1,5 +1,5 @@
 package com.app.lifetracker
-// Версия: 3.8 (01.12) — исправлено: окно Claude оставалось поверх всего интерфейса после ухода с вкладки (и при простое агента). Причина: hide() вызывал syncRender, а тот убирал страницу за край экрана только если она была в режиме «под главным окном» (behind); после show() behind = false, и при простое страница так и оставалась на экране на месте вкладки. Теперь при простое страница паркуется за краем всегда. Откат: ClaudeTab.kt 3.7.
+// Версия: 3.8 (01.12) — корень зависания шага 2 в фоне: свёрнутое приложение получает видимость окна GONE, и Chromium считал страницу Claude скрытой (кадры не рисуются, таймеры замедлены, панель просмотра fix.zip не собирается — автоскачивание не находило кнопку «Скачать», пока человек сам не заходил на вкладку). Теперь, пока у агента есть работа ([needsRender]), включается SiteWebView.keepAwake ([setKeepAwake]): страница остаётся «видимой» и в свёрнутом приложении, как у вкладок-сайтов с фоновым видео. Также: подталкивание скриптов (kick) работает и когда вкладка не на экране (как обещала запись 3.7), а скрытая вкладка в простое всегда паркуется за краем экрана (раньше после ухода с вкладки окно Claude оставалось поверх интерфейса). Откат: ClaudeTab.kt 3.7.
 // Версия: 3.7 (01.12) — автоскачивание fix.zip не зависает, если страница тормозит (полноэкранное видео другой вкладки): опрос подталкивает скрипты (kick) и когда вкладка не на экране, а не только при свёрнутом приложении; странице передаётся «агент ждёт fix.zip» (waiting, AgentRuns.awaitingFix) — работает вместе с auto_fix.js 1.7 (повторы вместо одной попытки). Откат: ClaudeTab.kt 3.6.
 // Версия: 3.6 (30.11) — [attachRepo]: кнопка «ящик со стрелкой вверх» вкладки Claude — архив репозитория с GitHub скачивается и прикрепляется в ТЕКУЩИЙ диалог (поле ввода открытого чата, assets/claude/attach_repo.js); сообщение не отправляется. Во время отправки задачи и пока идёт прикрепление не принимается. Откат: ClaudeTab.kt 3.5.
 // Версия: 3.5 (29.11) — чужие адреса из чата Claude открываются во вкладке «Ссылки» ряда «Интернет» (`MainActivity.openLink`), а не во внешнем браузере. Откат: ClaudeTab.kt 3.4.
@@ -24,6 +24,7 @@ import android.net.Uri
 import android.os.Handler
 import android.os.Looper
 import android.util.Base64
+import android.view.View
 import android.view.ViewGroup
 import android.webkit.CookieManager
 import android.webkit.RenderProcessGoneDetail
@@ -145,6 +146,7 @@ class ClaudeTab(private val activity: MainActivity, private val host: FrameLayou
         v.translationZ = 0f
         v.translationX = 0f
         shown = true
+        if (visSentGone) { visSentGone = false; try { v.dispatchWindowVisibilityChanged(View.VISIBLE) } catch (e: Throwable) { } }
         activity.setSiteKeyboardOverlay(true)
         // Зашли на вкладку, а отправка стоит без движения (скрипт не запустился) — подталкиваем: страница грузится заново.
         job?.let { if (!it.done && (it.lastSig.isEmpty() || it.lastSig.startsWith("idle")) && System.currentTimeMillis() - it.lastChangeAt > TASK_KICK_MS) restartJob(it, v) }
@@ -317,6 +319,7 @@ class ClaudeTab(private val activity: MainActivity, private val host: FrameLayou
     private fun renderBehind(v: WebView) {
         if (shown) return
         behind = true
+        setKeepAwake(v, true)
         try { v.onResume(); v.resumeTimers() } catch (e: Throwable) { }
         val cur = v.layoutParams as? FrameLayout.LayoutParams
         if (cur == null || cur.width != ViewGroup.LayoutParams.MATCH_PARENT || cur.height != ViewGroup.LayoutParams.MATCH_PARENT || cur.leftMargin != 0 || cur.topMargin != 0) {
@@ -324,6 +327,30 @@ class ClaudeTab(private val activity: MainActivity, private val host: FrameLayou
         }
         v.translationZ = -1f
         v.translationX = 0f
+    }
+
+    /** Мы сказали Chromium «окно скрыто» (GONE) — при следующем показе или включении keepAwake это нужно отменить. */
+    private var visSentGone = false
+
+    /**
+     * Пока у агента есть работа, страница не должна считаться скрытой, даже когда приложение свёрнуто. Свёрнутое окно получает видимость GONE,
+     * Chromium признаёт страницу скрытой: кадры не рисуются, таймеры замедлены, а интерфейс claude.ai (панель просмотра fix.zip с кнопкой «Скачать»)
+     * не собирается — автоскачивание тогда виснет на шаге 2, пока человек не зайдёт на вкладку. SiteWebView.keepAwake подменяет GONE на VISIBLE
+     * (так же держатся вкладки-сайты с фоновым видео); если окно уже скрыто, видимость отправляется странице заново.
+     */
+    private fun setKeepAwake(v: WebView, on: Boolean) {
+        val sv = v as? SiteWebView ?: return
+        if (sv.keepAwake == on) return
+        sv.keepAwake = on
+        try {
+            if (on) {
+                visSentGone = false
+                sv.dispatchWindowVisibilityChanged(View.VISIBLE)
+            } else if (!NotifyStore.appForeground && !shown) {
+                visSentGone = true
+                sv.dispatchWindowVisibilityChanged(View.GONE)
+            }
+        } catch (e: Throwable) { }
     }
 
     private fun parkOffscreen(v: WebView) {
@@ -347,8 +374,13 @@ class ClaudeTab(private val activity: MainActivity, private val host: FrameLayou
 
     /** Привести положение скрытой вкладки в соответствие с работой агента (зовётся при скрытии, после задачи и из опроса). */
     private fun syncRender(v: WebView) {
+        val need = needsRender()
+        setKeepAwake(v, need)
         if (shown) return
-        if (needsRender()) { if (!behind) renderBehind(v) } else parkOffscreen(v) // паркуем всегда: после show() страница стоит на экране (behind = false), и без этого скрытая вкладка оставалась поверх интерфейса
+        if (need) {
+            if (!behind) renderBehind(v)
+            else if (!NotifyStore.appForeground) { try { v.onResume(); v.resumeTimers() } catch (e: Throwable) { } }
+        } else parkOffscreen(v) // паркуем всегда: после show() страница стоит на экране (behind = false), и без этого скрытая вкладка оставалась поверх интерфейса
     }
 
     // ---------- чаты «обычной задачи» ----------
@@ -776,7 +808,7 @@ class ClaudeTab(private val activity: MainActivity, private val host: FrameLayou
                 // Положение скрытой вкладки: рисуется под главным окном, пока у агента есть работа, иначе запаркована.
                 syncRender(v)
                 // Приложение свёрнуто или экран погашен: страница скрыта, её таймеры Chromium замедляет (до раза в минуту) — просим скрипты сделать тик самим.
-                if (!NotifyStore.appForeground) {
+                if (!NotifyStore.appForeground || !shown) {
                     v.evaluateJavascript("(function(){try{var a=window.__ltAgent,b=window.__ltAuto,c=window.__ltFix;a&&a.kick&&a.kick();b&&b.kick&&b.kick();c&&c.kick&&c.kick();}catch(e){}return 0;})()", null)
                 }
                 // Цвет фона страницы (светлая/тёмная тема claude.ai) — для полосы за вкладками агентов в приложении.
