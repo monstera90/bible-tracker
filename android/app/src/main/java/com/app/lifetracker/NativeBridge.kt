@@ -2,6 +2,7 @@ package com.app.lifetracker
 // Версия: 31.1 (01.12)
 // Версия: 31.0 (01.12) — `commitFixZip()` / `commitFixZipState()` (AutoCommit.commitFromDownloads): кнопка «Закоммитить fix.zip» на экране «Агенты» — архив из папки «Загрузки» коммитится в репозиторий. Версию моста не меняет — страница проверяет наличие методов. Откат: NativeBridge.kt 30.21.
 // Версия: 30.21 (01.12) — `utabErasedCount(id)` / `utabErasedClear(id)`: число элементов, убранных на вкладке-сайте удержанием и ластиком, и «вернуть всё» (UserTabs 9.1, ElementEraser). Версию моста не меняет: страница проверяет наличие метода.
+// Версия: 30.21 (01.12) — `floatingClockSetStyle(style)` / `floatingClockPreviews()`: выбор из 10 стилей плавающих часов под галочкой и превью плашек. Версию моста не меняет — страница проверяет наличие методов. Откат: NativeBridge.kt 30.20.
 // Версия: 30.20 (30.11) — `floatingClockGet()` / `floatingClockSet(on)`: галочка «Отображать плавающие часы» во вкладке «Дополнительные возможности» (FloatingClock, FloatingClockService). Версию моста не меняет — страница проверяет наличие метода. Откат: NativeBridge.kt 30.19.
 // Версия: 30.19 (30.11) — `videoLinksGet()` / `videoLinksSet(target)` / `openVideoLink(url)`: выбор приложения для ссылок на видео (вкладка «Система») и открытие ссылки из страницы (кнопка «Продолжить» у задачи; VideoLinks). Версию моста не меняет — страница проверяет наличие методов. Откат: NativeBridge.kt 30.18.
 // Версия: 30.18 (30.11) — `setFullscreen` идёт через `MainActivity.applyFullscreenFromPage` (режим запоминается для следующего запуска, повтор того же режима ничего не пересчитывает). Версию моста не меняет. Откат: NativeBridge.kt 30.17.
@@ -1485,6 +1486,31 @@ class NativeBridge(private val activity: MainActivity) {
     fun floatingClockSet(on: Boolean): String {
         if (!activity.pageTrusted) return "{}"
         return FloatingClock.set(activity.applicationContext, on)
+    }
+
+    /** Выбрать стиль плавающих часов (0..9); возвращает состояние, как [floatingClockGet]. */
+    @JavascriptInterface
+    fun floatingClockSetStyle(style: Int): String {
+        if (!activity.pageTrusted) return "{}"
+        return FloatingClock.setStyleState(activity.applicationContext, style)
+    }
+
+    /** JSON-массив из 10 картинок `data:image/png;base64,…` — превью стилей плавающих часов (рисуются на главном потоке). */
+    @JavascriptInterface
+    fun floatingClockPreviews(): String {
+        if (!activity.pageTrusted) return "[]"
+        var out = "[]"
+        val latch = java.util.concurrent.CountDownLatch(1)
+        activity.runOnUiThread {
+            try {
+                out = FloatingClock.previewsJson(activity.applicationContext)
+            } catch (e: Exception) {
+                out = "[]"
+            }
+            latch.countDown()
+        }
+        latch.await(5, java.util.concurrent.TimeUnit.SECONDS)
+        return out
     }
 
     // ---------- скачивание файлов (мост ≥42) ----------

@@ -1,4 +1,5 @@
 package com.app.lifetracker
+// Версия: 1.1 (01.12) — 10 стилей плавающих часов (FloatingClockView): окно рисует выбранный стиль, смена стиля на лету через ACTION_REFRESH. Откат: FloatingClockService.kt 1.0.
 // Версия: 1.0 (30.11) — плавающие часы: непрозрачная пилюля «ЧЧ:ММ:СС» поверх всех приложений и строки состояния (ТЗ: свой аналог плавающих часов).
 
 import android.app.Notification
@@ -12,26 +13,20 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.ServiceInfo
 import android.content.res.Configuration
-import android.graphics.Color
 import android.graphics.PixelFormat
 import android.graphics.Point
-import android.graphics.Typeface
-import android.graphics.drawable.GradientDrawable
 import android.os.Build
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
 import android.os.PowerManager
 import android.text.format.DateFormat
-import android.util.TypedValue
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.ViewConfiguration
 import android.view.WindowManager
-import android.widget.TextView
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
-import kotlin.math.ceil
 import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.min
@@ -49,6 +44,8 @@ import kotlin.math.roundToInt
  * и размер цифр подстраиваются под высоту строки состояния (она другая в портрете и ландшафте), ширина зафиксирована по самому
  * широкому времени («88:88:88»), чтобы плашка не «дышала» при смене цифр. Формат — 24 или 12 часов, как в системе.
  *
+ * Вид плашки — один из десяти стилей ([FloatingClockView], выбор — [FloatingClock.style]); размер окна зависит от стиля.
+ *
  * Секунды обновляются ровно на границе секунды; при погашенном экране обновление останавливается.
  */
 class FloatingClockService : Service() {
@@ -57,14 +54,17 @@ class FloatingClockService : Service() {
         const val CHANNEL = "floating_clock"
         const val NOTIFICATION_ID = 13
         private const val ACTION_OFF = "com.app.lifetracker.floatingclock.OFF"
+        private const val ACTION_REFRESH = "com.app.lifetracker.floatingclock.REFRESH"
         private const val PREFS = "floating_clock"
-        private const val SAMPLE = "88:88:88" // самое широкое время: по нему считается ширина плашки
 
         @Volatile
         var running = false
             private set
 
         fun start(ctx: Context) = send(ctx, null)
+
+        /** Окно уже на экране: пересчитать вид и размер (сменили стиль). */
+        fun refresh(ctx: Context) = send(ctx, ACTION_REFRESH)
 
         fun stop(ctx: Context) {
             // службу, которой нет, запускать ради остановки не нужно
@@ -124,7 +124,7 @@ class FloatingClockService : Service() {
     }
 
     private val handler = Handler(Looper.getMainLooper())
-    private var view: TextView? = null
+    private var view: FloatingClockView? = null
     private var lp: WindowManager.LayoutParams? = null
     private var attached = false
     private var ticking = false
@@ -180,6 +180,15 @@ class FloatingClockService : Service() {
         if (!ensureWindow()) {
             shutdown()
             return START_NOT_STICKY
+        }
+        if (intent?.action == ACTION_REFRESH && attached) {
+            // сменили стиль: новый вид и размер окна
+            try {
+                applyLook()
+                applyGeometry(true)
+            } catch (e: Exception) {
+                // следующая смена конфигурации поправит
+            }
         }
         registerScreenReceiver()
         if (isInteractive()) startTicking() else updateText()
@@ -253,8 +262,7 @@ class FloatingClockService : Service() {
 
     private fun updateText() {
         val v = view ?: return
-        val pattern = if (DateFormat.is24HourFormat(this)) "HH:mm:ss" else "h:mm:ss"
-        v.text = DateFormat.format(pattern, System.currentTimeMillis())
+        v.setTime(System.currentTimeMillis(), DateFormat.is24HourFormat(this))
     }
 
     // ---------- окно ----------
@@ -298,15 +306,11 @@ class FloatingClockService : Service() {
     /** Создаёт и ставит окно, если его ещё нет. false — окно не встало (разрешение отозвано). */
     private fun ensureWindow(): Boolean {
         if (attached) return true
-        val tv = TextView(this)
-        tv.gravity = Gravity.CENTER
-        tv.includeFontPadding = false
-        tv.setSingleLine(true)
-        tv.typeface = Typeface.DEFAULT_BOLD
-        tv.fontFeatureSettings = "tnum" // цифры одной ширины
+        val tv = FloatingClockView(this)
         tv.setOnTouchListener { _, e -> onDrag(e) }
         view = tv
         applyLook()
+        updateText()
 
         val flags = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
             WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS
@@ -351,25 +355,10 @@ class FloatingClockService : Service() {
         lp = null
     }
 
-    /** Цвета и размер цифр: тема системы и высота строки состояния. */
+    /** Вид плашки: выбранный стиль и тема системы (часть стилей подстраивается под тёмную/светлую). */
     private fun applyLook() {
         val v = view ?: return
-        val d = resources.displayMetrics.density
-        val h = pillHeight()
-        val night = isNight()
-        val bg = if (night) Color.BLACK else Color.WHITE
-        val fg = if (night) Color.WHITE else Color.rgb(17, 17, 17)
-        val stroke = if (night) Color.argb(96, 255, 255, 255) else Color.argb(72, 0, 0, 0)
-        val shape = GradientDrawable()
-        shape.shape = GradientDrawable.RECTANGLE
-        shape.cornerRadius = h / 2f
-        shape.setColor(bg) // непрозрачный
-        shape.setStroke(max(1, d.roundToInt()), stroke)
-        v.background = shape
-        v.setTextColor(fg)
-        v.setTextSize(TypedValue.COMPLEX_UNIT_PX, h * 0.56f)
-        val padH = (h * 0.42f).roundToInt()
-        v.setPadding(padH, 0, padH, 0)
+        v.setStyle(FloatingClock.style(applicationContext), isNight())
     }
 
     private fun pillHeight(): Int {
@@ -383,9 +372,9 @@ class FloatingClockService : Service() {
         val v = view ?: return
         val l = lp ?: return
         val d = resources.displayMetrics.density
-        val h = pillHeight()
-        val textW = ceil(v.paint.measureText(SAMPLE)).toInt()
-        val w = textW + v.paddingLeft + v.paddingRight
+        val size = v.desiredSize(pillHeight())
+        val w = size.x
+        val h = size.y
         l.width = w
         l.height = h
         val k = portraitKey()

@@ -6,6 +6,7 @@
    Версия: 159.7 (01.12) — листание вкладок ряда «Интернет» (tabscroll.js 1.0): если вкладок больше, чем помещается между низом окна и закруглением его верхнего угла, ряд листается пальцем и докручивается до ближайшей вкладки; `updateSettingsCornerPatchHeight` сначала зовёт `TabScroll.update()`, не считает скрытые прокруткой вкладки и берёт верх ряда у `TabScroll.viewTop()`; `applySideActive` зовёт `TabScroll.reveal()`; `TabScroll.init` и deps `capacity`/`bounds` у `TabReorder.init` (tabreorder.js 2.1). Откат: my.js 159.6.
    Версия: 159.6 (01.12) — вкладка «Редактор фото» (`set2s_18`, кнопка `settingsTabSet2Btn18`, модуль `photoedit.js`, `renderSettingsTabPhotoEdit`): боковой ряд «Инструменты», под «Изменением размера изображения» (`TOOLS_STACK_TABS`/`TOOLS_STACK_BTN_IDS`, `SET2_TAB_IDS`, ветка в `switchSettingsTab`). Откат: my.js 159.5.
    Версия: 159.5 (01.12)
+   Версия: 159.5 (01.12) — «Дополнительные возможности»: под галочкой «Отображать плавающие часы» (когда она включена) список из 10 стилей плашки с картинками-превью (мост `floatingClockSetStyle` / `floatingClockPreviews`, `fillFloatingClockStyles`); выбор применяется сразу, без перезапуска. Откат: my.js 159.4.
    Версия: 159.4 (30.11) — «Дополнительные возможности»: галочка «Отображать плавающие часы» (только в приложении: мост `floatingClockGet` / `floatingClockSet`, `hasFloatingClockBridge`) — маленькая непрозрачная пилюля с часами, минутами и секундами поверх всех приложений и строки состояния; без разрешения «Поверх других приложений» открывается его настройка. Откат: my.js 159.3.
    Версия: 159.3 (30.11) — видео в задаче: у задачи со ссылкой на видео на карточке кнопка «воспроизвести» (`taskVideoBtnHtml`, `bindTaskRowActions`) — тап открывает видео с запомненного места (`c.vpos` = {id видео: секунды}, ездит вместе с задачей), долгое нажатие (или несколько видео) — окно `openTaskVideoPlaque`, где место вводится вручную (12:34 / 1:02:03), кнопки «С начала» и «Продолжить»; ссылка уходит в оболочку (`LifeTrackerNative.openVideoLink` → MainActivity.openLink → приложение, выбранное на вкладке «Система» → «Ссылки на видео», system.js 2.4), в браузере — новая вкладка. Пояснение к кнопке — на экране «Кнопки задач». Откат: my.js 159.2.
    Версия: 159.2 (30.11) — «Общий таймер» (itemcards.js 53.0): деп `sharedTimers` у `initItemCardsModule` (`active`/`canWrite`/`deviceId`/`put`/`list`) — запись состояния общих таймеров в группу `/groups/<id>/sharedTimers/<id таймера>` = {c: шифротекст (тот же групповой ключ, что у общих задач), t} через `patchGroupCloud`, чтение и расшифровка списка через `fetchGroupCloudPath`/`decryptGroupContent`; записи старше 7 дней при чтении удаляются. Читатель группы (viewer) только получает чужие запуски. Откат: my.js 159.1.
@@ -12122,6 +12123,70 @@
   function floatingClockState(){
     try{ return JSON.parse(String(window.LifeTrackerNative.floatingClockGet() || "{}")) || {}; }catch(e){ return {}; }
   }
+  // выбор из 10 стилей плашки: методы есть не в каждой сборке APK (старая сборка просто не покажет список)
+  function hasFloatingClockStylesBridge(){
+    return !!(window.LifeTrackerNative && typeof window.LifeTrackerNative.floatingClockSetStyle === "function");
+  }
+  function floatingClockPreviews(){
+    try{
+      if(typeof window.LifeTrackerNative.floatingClockPreviews !== "function") return [];
+      var a = JSON.parse(String(window.LifeTrackerNative.floatingClockPreviews() || "[]"));
+      return Array.isArray(a) ? a : [];
+    }catch(e){ return []; }
+  }
+  // Список стилей под галочкой: строка = кружок выбора + название + превью плашки (та же отрисовка, что в окне поверх приложений).
+  function fillFloatingClockStyles(box){
+    if(!box) return;
+    var st = floatingClockState();
+    var names = Array.isArray(st.names) ? st.names : [];
+    var cur = typeof st.style === "number" ? st.style : 0;
+    var imgs = floatingClockPreviews();
+    box.innerHTML = "";
+    var title = document.createElement("div");
+    title.className = "fclock-styles-title";
+    title.textContent = "Стиль плавающих часов";
+    box.appendChild(title);
+    var rows = [];
+    function mark(){
+      for(var k = 0; k < rows.length; k++){
+        var on = (k === cur);
+        rows[k].classList.toggle("selected", on);
+        rows[k].setAttribute("aria-checked", on ? "true" : "false");
+      }
+    }
+    names.forEach(function(name, i){
+      var row = document.createElement("button");
+      row.type = "button";
+      row.className = "fclock-style-opt";
+      row.setAttribute("role", "radio");
+      var dot = document.createElement("span");
+      dot.className = "fclock-style-dot";
+      var label = document.createElement("span");
+      label.className = "fclock-style-name";
+      label.textContent = String(name);
+      row.appendChild(dot);
+      row.appendChild(label);
+      if(imgs[i]){
+        var img = document.createElement("img");
+        img.className = "fclock-style-img";
+        img.alt = "";
+        img.draggable = false;
+        // картинка нарисована в физических пикселях телефона — на странице показываем в CSS-пикселях
+        img.onload = function(){ img.style.width = (img.naturalWidth / (window.devicePixelRatio || 1)) + "px"; };
+        img.src = imgs[i];
+        row.appendChild(img);
+      }
+      row.addEventListener("click", function(){
+        var res = {};
+        try{ res = JSON.parse(String(window.LifeTrackerNative.floatingClockSetStyle(i) || "{}")) || {}; }catch(e){ res = {}; }
+        cur = typeof res.style === "number" ? res.style : i;
+        mark();
+      });
+      rows.push(row);
+      box.appendChild(row);
+    });
+    mark();
+  }
   function renderSettingsTabItemCards(){
     ensureItemCards().renderSettingsTabItemCards();
   }
@@ -20168,7 +20233,8 @@
       // плавающие часы: окно поверх всех приложений умеет показывать только оболочка (NativeBridge: floatingClockGet / floatingClockSet)
       (hasFloatingClockBridge() ?
         '<div class="settings-row"><span>Отображать плавающие часы</span><input type="checkbox" id="settingsFloatingClockCb"' + (floatingClockState().on ? " checked" : "") + '></div>' +
-        '<div class="modal-note" id="settingsFloatingClockNote" style="display:none;"></div>'
+        '<div class="modal-note" id="settingsFloatingClockNote" style="display:none;"></div>' +
+        (hasFloatingClockStylesBridge() ? '<div class="fclock-styles" id="settingsFloatingClockStyles" role="radiogroup" style="display:none;"></div>' : '')
         : '') +
       '<div class="settings-row" style="border-bottom:none;"><span>Включить режим отладки</span><input type="checkbox" id="settingsDebugModeCb"' + (debugModeOn ? " checked" : "") + '></div>' +
       // ярлык сканера QR-кодов карточек на рабочий стол: только в приложении (оболочка), в браузере создать ярлык нельзя
@@ -20219,8 +20285,17 @@
     var floatingClockCb = document.getElementById("settingsFloatingClockCb");
     if(floatingClockCb){
       var floatingClockNote = document.getElementById("settingsFloatingClockNote");
+      var floatingClockStyles = document.getElementById("settingsFloatingClockStyles");
+      // список стилей виден, пока галочка включена; картинки рисует приложение, поэтому список наполняется только при показе
+      function syncFloatingClockStyles(on){
+        if(!floatingClockStyles) return;
+        if(on){ fillFloatingClockStyles(floatingClockStyles); floatingClockStyles.style.display = ""; }
+        else { floatingClockStyles.style.display = "none"; floatingClockStyles.innerHTML = ""; }
+      }
+      syncFloatingClockStyles(!!floatingClockCb.checked);
       floatingClockCb.addEventListener("change", function(){
         var on = this.checked;
+        syncFloatingClockStyles(on);
         var st = {};
         try{ st = JSON.parse(String(window.LifeTrackerNative.floatingClockSet(on) || "{}")); }catch(e){ st = {}; }
         if(on && st.overlay === false){
