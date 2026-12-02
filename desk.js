@@ -1,5 +1,6 @@
 /* ===========================================================================
    desk.js
+   Версия: 8.2 (02.12) — карточка задачи на столе: масштабируется ЦЕЛИКОМ, как картинка (внутри всегда сверстана на базовой ширине вкладок задач, снаружи — `transform: scale`; число строк текста, кнопки и поля не меняются; щипок и точка в углу — по диагонали); перемещение свободное, а не только по одной оси (на карточке и её содержимом `touch-action:none`, иначе браузер забирал жест на родной скролл). Нужен только desk.js. Откат: desk.js 8.1.
    Версия: 8.1 (02.12)
    Версия: 8.0 (02.12) — на стол можно выкладывать любые карточки, по одной: кнопка «карточка+» (`deskAddCardBtn`) открывает окно выбора (`deskPick`: вкладки «Карточки» / «Книги» / «Заметки», поиск по названию); нажатие на строку кладёт на стол ОДНУ карточку (в отличие от виджета, где выбирается набор). Карточка — элемент страницы `{ id, type:"card", src, ref, t, x, y, w, ar }`: `src` — откуда (`item` — карточка вкладки «QR-коды», `book` — книга, `note` — заметка), `ref` — id карточки / `bookWidgetId` книги / id заметки, `t` — название на момент добавления. Лицо рисуется заново при каждом показе страницы теми же стилями `.item-card`, что в сетках (ширина × 1,02, цветной выступ снизу; размер — `--item-card-w` = ширина карточки на столе), поэтому цвет, название и обложка всегда свежие; состояние таймеров и будильников живое (`deps.syncCards` после каждой вставки лица: идущий таймер тикает, у будильника верная строка «Заведён» / «Не заведён»). Двигается, масштабируется, переставляется по слоям и убирается со стола так же, как картинка (сама карточка/книга/заметка остаётся); одна и та же карточка на странице — один раз. Источник удалён — вместо лица серая заглушка с прежним названием. Синхронизация 7.0: карточка едет в записи страницы как есть (ссылка на источник, а источники карточек, книг и заметок и так общие у устройств одного аккаунта); в реестр картинок она НЕ попадает (манифест, `registerImage`/`unregisterImages` её пропускают). Нужны правки my.js 160.4 (`cardSources`, `cardNode`, `fitCardText`, `syncCards`) и itemcards.js 54.0 (`deskCardList`, `deskCardNode`, `deskSyncLive`, `fitCardText`). Откат: desk.js 7.0.
    Версия: 7.0 (02.12) — синхронизация раскладки стола между устройствами одного аккаунта (одного кода синхронизации): страницы с картинками,
@@ -876,6 +877,10 @@ var MAX_ZOOM = 5;
       "#deskTabRoot .desk-task .task-row{display:block;padding:0;border:0;}" +
       "#deskTabRoot .desk-task > .desk-handle{right:-5px;bottom:-5px;width:26px;height:26px;}" +
       "#deskTabRoot .desk-task > .desk-handle:after{right:3px;bottom:3px;}" +
+      "#deskTabRoot .desk-task > .desk-handle{-webkit-transform:scale(var(--desk-inv,1));transform:scale(var(--desk-inv,1));-webkit-transform-origin:100% 100%;transform-origin:100% 100%;}" +
+      // на столе карточку двигаем сами: родной скролл браузера по касанию задачи «уводил» жест на одну ось (только вверх-вниз или влево-вправо)
+      "#deskTabRoot .desk-task,#deskTabRoot .desk-task *{-ms-touch-action:none;touch-action:none;}" +
+      "#deskTabRoot .desk-task .task-editable,#deskTabRoot .desk-task .task-editable *{-ms-touch-action:auto;touch-action:auto;}" +
       "#deskTabRoot .desk-tp{position:absolute;left:0;top:0;right:0;bottom:0;z-index:25;display:none;background:rgba(0,0,0,.35);}" +
       "#deskTabRoot .desk-tp.on{display:block;}" +
       "#deskTabRoot .desk-tp-box{position:absolute;left:8px;right:8px;bottom:calc(var(--fab-size,30px) + var(--fab-gap,8px) * 2 + 4px);max-height:72%;overflow-y:auto;-webkit-overflow-scrolling:touch;padding:8px;box-sizing:border-box;border-radius:12px;background:#fffef8;box-shadow:0 3px 12px rgba(0,0,0,.45);}" +
@@ -1060,13 +1065,31 @@ var MAX_ZOOM = 5;
   function resetZoom(){ Z.z = 1; Z.tx = 0; Z.ty = 0; applyZoom(); }
 
   // Прямоугольник картинки в пикселях стола, всегда целиком внутри него (только для показа, в данные не пишется).
+  // Карточка задачи на столе ведёт себя как картинка: внутри она всегда сверстана на «базовой» ширине (как во вкладках задач,
+  // listCardW) и целиком масштабируется transform: scale — число строк текста, кнопки и поля при смене размера не меняются.
+  function taskRect(it, W, H){
+    var B = listCardW(W), te = itemEl(it.id);
+    var w = it.fit ? B : it.w * W;
+    if(w > W) w = W;
+    if(w < 1) w = 1;
+    if(te && te.style.width !== B + "px") te.style.width = B + "px"; // высота снимается при базовой ширине
+    var h0 = (te && te.offsetHeight > 0) ? te.offsetHeight : B * it.ar;
+    var h = h0 * (w / B);
+    if(H > 0 && h > H){ w = w * H / h; h = H; }
+    var x = it.x * W, y = it.y * W;
+    if(x > W - w) x = W - w;
+    if(y > H - h) y = H - h;
+    if(x < 0) x = 0;
+    if(y < 0) y = 0;
+    return { x: x, y: y, w: w, h: h };
+  }
   function rectOf(it, W, H){
-    var w = (it.type === "task" && it.fit) ? listCardW(W) : it.w * W;
+    if(it.type === "task") return taskRect(it, W, H);
+    var w = it.w * W;
     var maxW = Math.min(W, H / it.ar);
     if(w > maxW) w = maxW;
     if(w < 1) w = 1;
     var h = w * it.ar;
-    if(it.type === "task"){ var te = itemEl(it.id); if(te && te.offsetHeight > 0) h = te.offsetHeight; } // у карточки задачи высоту задаёт она сама
     var x = it.x * W, y = it.y * W;
     if(x > W - w) x = W - w;
     if(y > H - h) y = H - h;
@@ -1077,8 +1100,18 @@ var MAX_ZOOM = 5;
   function applyRect(el, r){
     el.style.left = r.x + "px";
     el.style.top = r.y + "px";
+    if(el.getAttribute("data-task")){ // задача: ширина всегда базовая, размер — масштабом (как у картинки)
+      var tsz = stageSize(), B = tsz.w > 0 ? listCardW(tsz.w) : r.w, sc = B > 0 ? r.w / B : 1;
+      el.style.width = B + "px";
+      el.style.height = "";
+      var tf = Math.abs(sc - 1) < 0.0005 ? "" : "scale(" + sc + ")";
+      el.style.webkitTransformOrigin = "0 0"; el.style.transformOrigin = "0 0";
+      el.style.webkitTransform = tf; el.style.transform = tf;
+      try{ el.style.setProperty("--desk-inv", String(sc > 0 ? 1 / sc : 1)); }catch(e){} // точка растяжения не уменьшается вместе с карточкой
+      return;
+    }
     el.style.width = r.w + "px";
-    el.style.height = el.getAttribute("data-task") ? "" : r.h + "px";
+    el.style.height = r.h + "px";
     try{ el.style.setProperty("--item-card-w", r.w + "px"); }catch(e){} // от неё в components.css считаются размеры карточки (шрифт, скругление, выступ)
   }
   function itemEl(id){
@@ -2205,9 +2238,10 @@ var MAX_ZOOM = 5;
       var it = findItem(g.id);
       if(!it) return;
       var s = dist(pts[0], pts[1]) / g.d0;
-      var maxW = Math.min(sz.w, sz.h / it.ar), minW = it.type === "task" ? taskMinW(sz.w) : MIN_W * sz.w;
+      var ar1 = it.type === "task" ? g.r0.h / g.r0.w : it.ar; // у задачи — её настоящая пропорция (масштабируется целиком, как картинка)
+      var maxW = Math.min(sz.w, sz.h / ar1), minW = MIN_W * sz.w;
       var w = Math.max(minW, Math.min(maxW, g.r0.w * s));
-      var h = it.type === "task" ? g.r0.h : w * it.ar;
+      var h = w * ar1;
       var cx = g.r0.x + g.r0.w / 2, cy = g.r0.y + g.r0.h / 2;
       var x = Math.max(0, Math.min(sz.w - w, cx - w / 2));
       var y = Math.max(0, Math.min(sz.h - h, cy - h / 2));
@@ -2238,9 +2272,12 @@ var MAX_ZOOM = 5;
       var r3 = { x: x2, y: y2, w: g.r0.w, h: g.r0.h };
       setItemFromRect(it3, r3, sz);
       var el3 = itemEl(g.id); if(el3) applyRect(el3, r3);
-    } else if(it3.type === "task"){ // растяжение карточки задачи: только ширина (высоту задаёт сама карточка), левый верхний угол стоит
-      var nwt = Math.max(taskMinW(sz.w), Math.min(sz.w - g.r0.x, g.r0.w + dx));
-      var r5 = { x: g.r0.x, y: g.r0.y, w: nwt, h: g.r0.h };
+    } else if(it3.type === "task"){ // масштаб карточки задачи целиком, как у картинки (по диагонали), левый верхний угол стоит
+      var wt0 = g.r0.w, ht0 = g.r0.h, art = ht0 / wt0;
+      var sct = 1 + (dx * wt0 + dy * ht0) / (wt0 * wt0 + ht0 * ht0);
+      var maxWt = Math.min(sz.w - g.r0.x, (sz.h - g.r0.y) / art);
+      var nwt = Math.max(MIN_W * sz.w, Math.min(maxWt, wt0 * sct));
+      var r5 = { x: g.r0.x, y: g.r0.y, w: nwt, h: nwt * art };
       it3.fit = false; // ширину задали руками
       setItemFromRect(it3, r5, sz);
       var el5 = itemEl(g.id); if(el5) applyRect(el5, r5);
