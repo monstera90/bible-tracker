@@ -1,5 +1,6 @@
 /* ===========================================================================
    desk.js
+   Версия: 8.0 (02.12) — на стол можно выкладывать любые карточки, по одной: кнопка «карточка+» (`deskAddCardBtn`) открывает окно выбора (`deskPick`: вкладки «Карточки» / «Книги» / «Заметки», поиск по названию); нажатие на строку кладёт на стол ОДНУ карточку (в отличие от виджета, где выбирается набор). Карточка — элемент страницы `{ id, type:"card", src, ref, t, x, y, w, ar }`: `src` — откуда (`item` — карточка вкладки «QR-коды», `book` — книга, `note` — заметка), `ref` — id карточки / `bookWidgetId` книги / id заметки, `t` — название на момент добавления. Лицо рисуется заново при каждом показе страницы теми же стилями `.item-card`, что в сетках (ширина × 1,02, цветной выступ снизу; размер — `--item-card-w` = ширина карточки на столе), поэтому цвет, название и обложка всегда свежие; состояние таймеров и будильников живое (`deps.syncCards` после каждой вставки лица: идущий таймер тикает, у будильника верная строка «Заведён» / «Не заведён»). Двигается, масштабируется, переставляется по слоям и убирается со стола так же, как картинка (сама карточка/книга/заметка остаётся); одна и та же карточка на странице — один раз. Источник удалён — вместо лица серая заглушка с прежним названием. Синхронизация 7.0: карточка едет в записи страницы как есть (ссылка на источник, а источники карточек, книг и заметок и так общие у устройств одного аккаунта); в реестр картинок она НЕ попадает (манифест, `registerImage`/`unregisterImages` её пропускают). Нужны правки my.js 160.4 (`cardSources`, `cardNode`, `fitCardText`, `syncCards`) и itemcards.js 54.0 (`deskCardList`, `deskCardNode`, `deskSyncLive`, `fitCardText`). Откат: desk.js 7.0.
    Версия: 7.0 (02.12) — синхронизация раскладки стола между устройствами одного аккаунта (одного кода синхронизации): страницы с картинками,
    рисунками и карточками задач появляются на других устройствах. Раскладка — записи личного binding'а движка (my.js: ветка облака
    /syncs/<syncId>/desk/, шифрование личным ключом): по записи на страницу (`pg-<id>` = { items, marks }) и запись порядка страниц (`meta`
@@ -70,6 +71,11 @@ window.initDeskModule = function(deps){
 var MIN_ZOOM = 0.5;           // масштаб всего стола: наименьший и наибольший
 var MAX_ZOOM = 5;
   var NEW_W = 0.3;              // ширина новой картинки, доля ширины стола
+  var CARD_AR = 1.06;           // высота элемента-карточки / ширина: тело карточки 1,02 + цветной выступ снизу 0,04
+  var CARD_SRC = { item: 1, book: 1, note: 1 }; // откуда карточка: карточки вкладки «QR-коды», книги, заметки
+  var PICK_TABS = [["item", "Карточки"], ["book", "Книги"], ["note", "Заметки"]];
+  var MISSING_RETRY_MS = 1500;  // заметки на холодном старте ещё не загружены — перерисовываем карточку через столько мс
+  var MISSING_RETRIES = 8;
   var MIN_W = 0.14;             // наименьшая ширина картинки, доля ширины стола
   var SWIPE_MIN = 60;           // px — свайп по пустому месту листает страницу
   var ARM_MS = 2600;            // сколько секунд «взведено» двойное нажатие удаления
@@ -93,6 +99,7 @@ var MAX_ZOOM = 5;
   };
 
   ICON.addTask = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M9 3h6v3H9z"></path><path d="M8 5H6a1 1 0 0 0-1 1v14a1 1 0 0 0 1 1h6"></path><path d="M16 5h2a1 1 0 0 1 1 1v5"></path><path d="M8 11h6M8 15h3"></path><path d="M18 14.5v6M15 17.5h6"></path></svg>';
+  ICON.addCard = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="2.5" y="4" width="13" height="13.5" rx="2.2"></rect><path d="M2.5 15h13" stroke-opacity=".5"></path><path d="M19 15v6M16 18h6"></path></svg>';
   ICON.draw = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="9" r="5"></circle><rect x="11" y="11" width="10" height="10" rx="1.5"></rect></svg>';
   ICON.pen = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20l1-4L16.5 4.5a1.8 1.8 0 0 1 2.5 0l.5.5a1.8 1.8 0 0 1 0 2.5L8 19z"></path><path d="M14.5 6.5l3 3"></path></svg>';
   ICON.line = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 19.5L19.5 4.5"></path></svg>';
@@ -146,6 +153,10 @@ var MAX_ZOOM = 5;
   var sizeTimer = null;
   var lastSize = "";
   var dlgState = null;        // окно ввода текста: { mode:"new"|"edit", x, y, id }
+  var pickOpen = false;       // окно выбора карточки открыто
+  var pickTab = "item";       // вкладка окна выбора: item | book | note
+  var pickData = null;        // { items:[{id,title,label,color}], books:[{id,name}], notes:[{noteId,name,color}]|null } — null до ответа
+  var pickRows = [];          // строки, которые сейчас на экране окна выбора (после поиска)
 
   function dlog(t){ try{ if(window.Debug && window.Debug.log) window.Debug.log("Стол: " + t); }catch(e){} }
 
@@ -178,6 +189,7 @@ var MAX_ZOOM = 5;
     for(var i = 0; i < its.length; i++){
       var it = its[i];
       if(it && it.type === "task" && !it.taskId) continue;
+      if(it && it.type === "card" && !(CARD_SRC[it.src] === 1 && typeof it.ref === "string" && it.ref)) continue; // битая карточка
       if(it && it.id && isFinite(it.x) && isFinite(it.y) && it.w > 0 && it.ar > 0) clean.push(it);
     }
     return clean;
@@ -593,7 +605,7 @@ var MAX_ZOOM = 5;
         for(p = 0; p < data.pages.length; p++){
           for(i = 0; i < data.pages[p].items.length; i++){
             var it = data.pages[p].items[i];
-            if(it.type !== "task") ids[it.id] = true;
+            if(it.type !== "task" && it.type !== "card") ids[it.id] = true;
           }
         }
         for(k in inc) if(inc.hasOwnProperty(k)) ids[k] = true;
@@ -862,7 +874,36 @@ var MAX_ZOOM = 5;
       "#deskTabRoot .desk-empty{position:absolute;left:0;right:0;top:40%;padding:0 20px;text-align:center;font-size:15px;line-height:1.45;opacity:.8;pointer-events:none;}" +
       "#deskTabRoot .desk-toast{position:absolute;left:10px;right:10px;bottom:calc(var(--fab-size,30px) + var(--fab-gap,8px) * 2 + 4px);padding:7px 10px;border-radius:8px;text-align:center;font-size:13px;" +
         "background:rgba(0,0,0,.72);color:#fff;pointer-events:none;opacity:0;-webkit-transition:opacity .2s;transition:opacity .2s;}" +
-      "#deskTabRoot .desk-toast.on{opacity:1;}";
+      "#deskTabRoot .desk-toast.on{opacity:1;}" +
+      // карточка на столе: рамки-картинки нет (лицо — сама карточка .item-card из components.css, размер от --item-card-w)
+      "#deskTabRoot .desk-item.desk-card{background:transparent;box-shadow:none;}" +
+      "#deskTabRoot .desk-item.desk-card .item-card{pointer-events:none;cursor:default;}" +
+      "#deskTabRoot .desk-item.desk-card .item-card-remind-btn{display:none;}" +
+      "#deskTabRoot .desk-card .desk-missing{background:#9e9e9e;--card-shade:#7b7b7b;}" +
+      "#deskTabRoot .desk-card .desk-book{background:#dcd6cc;box-shadow:0 calc(var(--item-card-w,112px) * 0.04) 0 var(--cover-shade,#8d8576);}" +
+      "#deskTabRoot .desk-card .desk-book img{display:block;width:100%;height:100%;object-fit:cover;}" +
+      "#deskTabRoot .desk-book-cap{position:absolute;left:0;right:0;bottom:0;padding:calc(var(--item-card-w,112px) * 0.14) calc(var(--item-card-w,112px) * 0.06) calc(var(--item-card-w,112px) * 0.05);" +
+        "background:-webkit-linear-gradient(bottom,rgba(0,0,0,.7),rgba(0,0,0,0));background:linear-gradient(to top,rgba(0,0,0,.7),rgba(0,0,0,0));color:#fff;text-align:center;" +
+        "font-family:'Palatino Linotype',Georgia,serif;font-size:calc(var(--item-card-w,112px) * 0.1);line-height:1.2;font-weight:700;max-height:55%;overflow:hidden;}" +
+      // окно выбора карточки
+      "#deskTabRoot .desk-pick{position:absolute;left:0;top:0;right:0;bottom:0;z-index:31;display:none;background:rgba(0,0,0,.35);}" +
+      "#deskTabRoot .desk-pick.on{display:block;}" +
+      "#deskTabRoot .desk-pick-box{position:absolute;left:8px;right:8px;top:8px;bottom:8px;display:flex;flex-direction:column;padding:8px;box-sizing:border-box;border-radius:10px;background:#fffef8;color:#222;box-shadow:0 3px 12px rgba(0,0,0,.45);}" +
+      "#deskTabRoot .desk-pick-tabs{display:flex;flex:0 0 auto;}" +
+      "#deskTabRoot .desk-pick-tab{flex:1 1 0;min-width:0;height:36px;margin:0 6px 0 0;padding:0 4px;border-radius:8px;font-size:14px;border:1px solid var(--groove-shadow,rgba(0,0,0,.35));background:#fffef8;color:var(--wood,#5b4a8a);}" +
+      "#deskTabRoot .desk-pick-tab:last-child{margin-right:0;}" +
+      "#deskTabRoot .desk-pick-tab.on{background:#7F00FF;border-color:#7F00FF;color:#fff;}" +
+      "#deskTabRoot .desk-pick-search{flex:0 0 auto;display:block;width:100%;height:36px;margin:8px 0;padding:0 10px;box-sizing:border-box;font-size:16px;border-radius:8px;border:1px solid var(--groove-shadow,rgba(0,0,0,.35));background:#fff;color:#222;-webkit-user-select:text;user-select:text;}" +
+      "#deskTabRoot .desk-pick-list{flex:1 1 auto;min-height:0;overflow-y:auto;-webkit-overflow-scrolling:touch;}" +
+      "#deskTabRoot .desk-pick-row{display:flex;align-items:center;min-height:46px;padding:6px 4px;box-sizing:border-box;border-bottom:1px solid rgba(0,0,0,.08);-webkit-tap-highlight-color:transparent;}" +
+      "#deskTabRoot .desk-pick-row.used{opacity:.45;}" +
+      "#deskTabRoot .desk-pick-dot{flex:0 0 auto;width:22px;height:22px;margin-right:10px;border-radius:6px;border:1px solid rgba(0,0,0,.25);box-sizing:border-box;}" +
+      "#deskTabRoot .desk-pick-name{flex:1 1 auto;min-width:0;font-size:15px;line-height:1.25;overflow:hidden;text-overflow:ellipsis;}" +
+      "#deskTabRoot .desk-pick-sub{flex:0 0 auto;margin-left:8px;font-size:12px;opacity:.65;}" +
+      "#deskTabRoot .desk-pick-info{padding:18px 10px;text-align:center;font-size:15px;line-height:1.4;opacity:.75;}" +
+      "#deskTabRoot .desk-pick-msg{flex:0 0 auto;min-height:20px;padding:4px 2px 0;font-size:13px;text-align:center;color:#c62828;}" +
+      "#deskTabRoot .desk-pick-foot{flex:0 0 auto;display:flex;justify-content:flex-end;margin-top:6px;}" +
+      "#deskTabRoot .desk-pick-foot button{height:36px;padding:0 16px;border-radius:8px;font-size:15px;border:1px solid var(--groove-shadow,rgba(0,0,0,.35));background:#fffef8;color:var(--wood,#5b4a8a);}";
     document.head.appendChild(st);
   }
 
@@ -920,7 +961,7 @@ var MAX_ZOOM = 5;
       '<div id="' + ROOT_ID + '">' +
         '<div class="desk-stage" id="deskStage"><div class="desk-zoom" id="deskZoom"><div class="desk-sheet" id="deskSheet"></div></div>' +
           '<div class="desk-zoom-badge" id="deskZoomBadge">100%</div>' +
-          '<div class="desk-empty" id="deskEmpty">Стол пуст.<br>Нажмите кнопку с картинкой и «+», чтобы выложить фото.</div>' +
+          '<div class="desk-empty" id="deskEmpty">Стол пуст.<br>Кнопка с картинкой и «+» — выложить фото, кнопка с карточкой и «+» — выложить карточку, книгу или заметку.</div>' +
           '<div class="desk-toast" id="deskToast"></div>' +
         '</div>' +
         '<div class="desk-dbar" id="deskDrawBar">' + toolButtonsHtml() +
@@ -932,6 +973,13 @@ var MAX_ZOOM = 5;
           '<textarea id="deskDlgText" rows="3" maxlength="400" placeholder="Текст"></textarea>' +
           '<div class="desk-dlg-btns"><button type="button" id="deskDlgCancel">Отмена</button><button type="button" class="ok" id="deskDlgOk">Готово</button></div>' +
         '</div></div>' +
+        '<div class="desk-pick" id="deskPick"><div class="desk-pick-box">' +
+          '<div class="desk-pick-tabs" id="deskPickTabs">' + pickTabsHtml() + '</div>' +
+          '<input type="text" class="desk-pick-search" id="deskPickSearch" placeholder="Поиск по названию" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false">' +
+          '<div class="desk-pick-list" id="deskPickList"></div>' +
+          '<div class="desk-pick-msg" id="deskPickMsg"></div>' +
+          '<div class="desk-pick-foot"><button type="button" id="deskPickClose">Закрыть</button></div>' +
+        '</div></div>' +
         '<div class="desk-bar">' +
           '<button type="button" class="desk-ib" id="deskPrevBtn" title="Предыдущая страница">' + ICON.prev + '</button>' +
           '<div class="desk-pg" id="deskPageNum"></div>' +
@@ -941,6 +989,7 @@ var MAX_ZOOM = 5;
             '<button type="button" class="desk-ib" id="deskDrawBtn" title="Рисование">' + ICON.draw + '</button>' +
             '<button type="button" class="desk-ib" id="deskAddTaskBtn" title="Добавить скопированную задачу" style="display:none;">' + ICON.addTask + '</button>' +
             '<button type="button" class="desk-ib" id="deskAddImgBtn" title="Добавить картинки">' + ICON.addImg + '</button>' +
+            '<button type="button" class="desk-ib" id="deskAddCardBtn" title="Добавить карточку, книгу или заметку">' + ICON.addCard + '</button>' +
             '<button type="button" class="desk-ib" id="deskAddPageBtn" title="Новая страница">' + ICON.addPage + '</button>' +
             '<button type="button" class="desk-ib" id="deskDelPageBtn" title="Удалить страницу">' + ICON.trash + '</button>' +
           '</div>' +
@@ -1012,6 +1061,7 @@ var MAX_ZOOM = 5;
     el.style.top = r.y + "px";
     el.style.width = r.w + "px";
     el.style.height = el.getAttribute("data-task") ? "" : r.h + "px";
+    try{ el.style.setProperty("--item-card-w", r.w + "px"); }catch(e){} // от неё в components.css считаются размеры карточки (шрифт, скругление, выступ)
   }
   function itemEl(id){
     var sh = sheetEl();
@@ -1057,6 +1107,11 @@ var MAX_ZOOM = 5;
       el.appendChild(row);
       return el;
     }
+    if(it.type === "card"){
+      el.className = "desk-item desk-card";
+      el.setAttribute("data-card", "1");
+      return el; // лицо карточки подставит fillCard
+    }
     var im = document.createElement("img");
     im.alt = "";
     im.draggable = false;
@@ -1072,7 +1127,7 @@ var MAX_ZOOM = 5;
       var el = kids[i];
       if(!el.getAttribute || !el.getAttribute("data-id")) continue; // слой рисунков
       var isSel = el.getAttribute("data-id") === selId;
-      el.className = "desk-item" + (el.getAttribute("data-task") ? " desk-task" : "") + (isSel ? " sel" : "");
+      el.className = "desk-item" + (el.getAttribute("data-task") ? " desk-task" : "") + (el.getAttribute("data-card") ? " desk-card" : "") + (isSel ? " sel" : "");
       var h = null, ch = el.childNodes;
       for(var k = 0; k < ch.length; k++) if(ch[k].className === "desk-handle") h = ch[k];
       if(isSel && !h){
@@ -1088,7 +1143,7 @@ var MAX_ZOOM = 5;
     if(itl) itl.style.display = selId ? "flex" : "none";
     if(mt) mt.style.display = selMark ? "flex" : "none";
     var selIt = selId ? findItem(selId) : null, db = q("deskDelItemBtn");
-    if(db) db.title = (selIt && selIt.type === "task") ? "Убрать со стола" : "Удалить картинку";
+    if(db) db.title = (selIt && (selIt.type === "task" || selIt.type === "card")) ? "Убрать со стола" : "Удалить картинку";
     var sm = selMark ? findMark(selMark) : null;
     var eb = q("deskMarkEditBtn");
     if(eb) eb.style.display = (sm && sm.k === "text") ? "" : "none";
@@ -1127,6 +1182,7 @@ var MAX_ZOOM = 5;
       el.style.zIndex = String(i + 1);
       sh.appendChild(el);
       if(its[i].type === "task"){ mountTask(its[i]); applyRect(el, rectOf(its[i], sz.w, sz.h)); continue; }
+      if(its[i].type === "card"){ fillCard(its[i].id); continue; }
       if(imgCache[its[i].id]) setImgSrc(its[i].id);
       else loadImage(its[i].id);
     }
@@ -1161,6 +1217,7 @@ var MAX_ZOOM = 5;
       var el = itemEl(its[i].id);
       if(el) applyRect(el, rectOf(its[i], sz.w, sz.h));
     }
+    refitCards();
     renderMarks();
     applyZoom();
   }
@@ -1184,7 +1241,7 @@ var MAX_ZOOM = 5;
   function deletePage(){
     var pg = page();
     var ids = [];
-    for(var i = 0; i < pg.items.length; i++) if(pg.items[i].type !== "task") ids.push(pg.items[i].id);
+    for(var i = 0; i < pg.items.length; i++) if(pg.items[i].type !== "task" && pg.items[i].type !== "card") ids.push(pg.items[i].id);
     idbDelete(ids);
     for(var j = 0; j < ids.length; j++) delete imgCache[ids[j]];
     unregisterImages(ids);
@@ -1234,7 +1291,7 @@ var MAX_ZOOM = 5;
       if(idx >= list.length){
         var msg = added ? ("Добавлено: " + added) : "Ничего не добавлено";
         if(failed) msg += ". Не удалось добавить: " + failed + (firstWhy ? " (" + firstWhy + ")" : "");
-        if(full) msg += ". На странице уже " + MAX_ITEMS + " картинок";
+        if(full) msg += ". На странице уже " + MAX_ITEMS + " элементов";
         if(viaLs) msg += ". Сохранено запасным способом: " + viaLs;
         dlog(msg);
         toast(msg + ".", failed ? 9000 : 2400);
@@ -1300,7 +1357,7 @@ var MAX_ZOOM = 5;
   function deleteItem(id){
     var its = page().items, wasTask = false;
     for(var i = 0; i < its.length; i++){
-      if(its[i].id === id){ wasTask = its[i].type === "task"; its.splice(i, 1); break; }
+      if(its[i].id === id){ wasTask = its[i].type === "task" || its[i].type === "card"; its.splice(i, 1); break; }
     }
     idbDelete([id]);
     delete imgCache[id];
@@ -1313,6 +1370,202 @@ var MAX_ZOOM = 5;
     updateBar();
     saveNow();
   }
+
+  // ---------------------------------------------------------------- карточки на столе
+  function cardOf(it){ return !!it && it.type === "card"; }
+  function fitCardEl(el){
+    if(!el || !deps || !deps.fitCardText) return;
+    try{ deps.fitCardText(el); }catch(e){}
+  }
+  function refitCard(id){
+    var it = findItem(id);
+    if(cardOf(it)) fitCardEl(itemEl(id));
+  }
+  var liveTimer = null;
+  function syncCardsLiveSoon(){ // таймеры и будильники на лицах подтягивают состояние; вставок может быть много подряд — зовём один раз
+    if(liveTimer || !deps || !deps.syncCards) return;
+    liveTimer = setTimeout(function(){ liveTimer = null; try{ deps.syncCards(); }catch(e){} }, 0);
+  }
+  function refitCards(){
+    var its = page().items;
+    for(var i = 0; i < its.length; i++) if(cardOf(its[i])) fitCardEl(itemEl(its[i].id));
+  }
+  // Заглушка, когда источника нет (карточку, книгу или заметку удалили) или заметки ещё не загрузились (wait).
+  function missingCardNode(it, wait){
+    var n = document.createElement("div");
+    n.className = "item-card desk-missing";
+    n.innerHTML = '<div class="item-card-front"><div class="item-card-title"></div><div class="item-card-date"></div></div>';
+    var f = n.firstChild;
+    f.firstChild.textContent = it.t || "Карточка";
+    f.lastChild.textContent = wait ? "загружается…" : "не найдена";
+    return n;
+  }
+  // Рисует лицо карточки внутри её элемента на столе. deps.cardNode(src, ref, cb): cb(node) или cb(null, wait) — нет такой / ещё грузится.
+  function fillCard(id, tries){
+    var it = findItem(id), el = itemEl(id), pageId = page().id;
+    if(!cardOf(it) || !el) return;
+    function put(node){
+      var el2 = itemEl(id);
+      if(!el2 || page().id !== pageId || !findItem(id)) return;
+      var kids = el2.childNodes;
+      for(var i = kids.length - 1; i >= 0; i--){
+        var cn = kids[i].className;
+        if(cn && String(cn).indexOf("item-card") === 0) el2.removeChild(kids[i]); // прежнее лицо (заглушка) заменяется новым
+      }
+      el2.insertBefore(node, el2.firstChild);
+      fitCardEl(el2);
+      syncCardsLiveSoon();
+    }
+    if(!deps || !deps.cardNode){ put(missingCardNode(it, false)); return; }
+    var done = false;
+    deps.cardNode(it.src, it.ref, function(node, wait){
+      if(done) return;
+      done = true;
+      if(node){ put(node); return; }
+      put(missingCardNode(it, !!wait));
+      if(wait && (tries || 0) < MISSING_RETRIES){
+        setTimeout(function(){ if(rootEl() && page().id === pageId) fillCard(id, (tries || 0) + 1); }, MISSING_RETRY_MS);
+      }
+    });
+  }
+  function cardOnPage(src, ref){
+    var its = page().items;
+    for(var i = 0; i < its.length; i++) if(cardOf(its[i]) && its[i].src === src && its[i].ref === ref) return true;
+    return false;
+  }
+  // Кладёт на текущую страницу ОДНУ карточку. Результат: "ok" | "dup" (уже лежит на этой странице) | "full".
+  function addCard(src, ref, title){
+    var pg = page();
+    if(cardOnPage(src, ref)) return "dup";
+    if(pg.items.length >= MAX_ITEMS) return "full";
+    var sz = stageSize(), hr = sz.w > 0 ? sz.h / sz.w : 1.3;
+    var w = Math.min(NEW_W, hr / CARD_AR);
+    var pos = findSlot(w, w * CARD_AR, hr);
+    var it = { id: uid(), type: "card", src: src, ref: ref, t: String(title || "").slice(0, 60), x: pos.x, y: pos.y, w: w, ar: CARD_AR };
+    pg.items.push(it);
+    var sh = sheetEl();
+    if(sh){
+      var el = makeItemEl(it);
+      applyRect(el, rectOf(it, sz.w, sz.h));
+      el.style.zIndex = String(pg.items.length);
+      sh.appendChild(el);
+      fillCard(it.id);
+    }
+    saveNow();
+    updateBar();
+    return "ok"; // выбранной новая карточка не становится (как и картинки): панель остаётся с кнопкой «карточка+», можно сразу класть следующую
+  }
+
+  // ---------------------------------------------------------------- окно выбора карточки
+  function pickTabsHtml(){
+    var h = "";
+    for(var i = 0; i < PICK_TABS.length; i++) h += '<button type="button" class="desk-pick-tab" data-tab="' + PICK_TABS[i][0] + '">' + PICK_TABS[i][1] + '</button>';
+    return h;
+  }
+  function pickMsg(t){
+    var m = q("deskPickMsg");
+    if(m) m.textContent = t || "";
+  }
+  // Строки текущей вкладки: массив, null (список ещё грузится) или "wait" (заметки ещё не загружены приложением).
+  function pickSource(){
+    var d = pickData, out = [], a, i;
+    if(!d) return null;
+    if(pickTab === "item"){
+      a = d.items || [];
+      for(i = 0; i < a.length; i++) out.push({ src: "item", ref: a[i].id, title: a[i].title || a[i].label || "Карточка", sub: a[i].label || "", color: a[i].color || "#b9a1ff" });
+    } else if(pickTab === "book"){
+      a = d.books || [];
+      for(i = 0; i < a.length; i++) out.push({ src: "book", ref: a[i].id, title: a[i].name || "Книга", sub: "", color: "#c9bfae" });
+    } else {
+      if(!d.notes) return "wait";
+      a = d.notes;
+      for(i = 0; i < a.length; i++) out.push({ src: "note", ref: a[i].noteId, title: a[i].name || "Заметка", sub: "", color: a[i].color || "#7f00ff" });
+    }
+    return out;
+  }
+  function renderPick(){
+    var list = q("deskPickList");
+    if(!list) return;
+    var tabs = q("deskPickTabs");
+    if(tabs){
+      var tk = tabs.childNodes;
+      for(var t = 0; t < tk.length; t++) if(tk[t].getAttribute) tk[t].className = "desk-pick-tab" + (tk[t].getAttribute("data-tab") === pickTab ? " on" : "");
+    }
+    var src = pickSource();
+    pickRows = [];
+    if(src === null){ list.innerHTML = '<div class="desk-pick-info">Загрузка…</div>'; return; }
+    if(src === "wait"){ list.innerHTML = '<div class="desk-pick-info">Заметки ещё загружаются. Закройте окно и откройте его через несколько секунд.</div>'; return; }
+    var se = q("deskPickSearch"), needle = se ? String(se.value || "").toLowerCase().replace(/^\s+|\s+$/g, "") : "";
+    var html = "";
+    for(var i = 0; i < src.length; i++){
+      var r = src[i];
+      if(needle && (r.title + " " + r.sub).toLowerCase().indexOf(needle) < 0) continue;
+      var used = cardOnPage(r.src, r.ref);
+      html += '<div class="desk-pick-row' + (used ? " used" : "") + '" data-i="' + pickRows.length + '">' +
+        '<span class="desk-pick-dot" style="background:' + esc(r.color) + ';"></span>' +
+        '<span class="desk-pick-name">' + esc(r.title) + '</span>' +
+        (used ? '<span class="desk-pick-sub">на столе</span>' : (r.sub ? '<span class="desk-pick-sub">' + esc(r.sub) + '</span>' : "")) +
+        '</div>';
+      pickRows.push(r);
+    }
+    if(!html) html = '<div class="desk-pick-info">' + (needle ? "Ничего не найдено." : (pickTab === "item" ? "Карточек пока нет." : (pickTab === "book" ? "Книг пока нет." : "Заметок пока нет."))) + '</div>';
+    list.innerHTML = html;
+  }
+  function openPicker(){
+    var box = q("deskPick");
+    if(!box) return;
+    setPalette(false);
+    pickOpen = true;
+    pickData = null;
+    pickMsg("");
+    var se = q("deskPickSearch");
+    if(se) se.value = "";
+    box.className = "desk-pick on";
+    renderPick();
+    if(!deps || !deps.cardSources){ pickData = { items: [], books: [], notes: [] }; renderPick(); return; }
+    deps.cardSources(function(d){
+      if(!pickOpen) return;
+      pickData = d || { items: [], books: [], notes: [] };
+      renderPick();
+    });
+  }
+  function closePicker(){
+    pickOpen = false;
+    var box = q("deskPick"), se = q("deskPickSearch");
+    if(se){ try{ se.blur(); }catch(e){} }
+    if(box) box.className = "desk-pick";
+  }
+  function onPickTap(r){
+    var res = addCard(r.src, r.ref, r.title);
+    if(res === "dup"){ pickMsg("Эта карточка уже лежит на этом столе."); return; }
+    if(res === "full"){ pickMsg("На странице уже " + MAX_ITEMS + " элементов."); return; }
+    closePicker();
+    toast("Карточка добавлена", 1800);
+  }
+  function bindPicker(){
+    q("deskAddCardBtn").addEventListener("click", openPicker);
+    q("deskPickClose").addEventListener("click", closePicker);
+    var tabs = q("deskPickTabs").childNodes;
+    for(var i = 0; i < tabs.length; i++){
+      (function(btn){
+        if(!btn.getAttribute) return;
+        btn.addEventListener("click", function(){
+          pickTab = btn.getAttribute("data-tab");
+          pickMsg("");
+          renderPick();
+        });
+      })(tabs[i]);
+    }
+    q("deskPickSearch").addEventListener("input", function(){ pickMsg(""); renderPick(); });
+    q("deskPickList").addEventListener("click", function(e){
+      var n = e.target;
+      while(n && n !== this && !(n.className && String(n.className).indexOf("desk-pick-row") === 0)) n = n.parentNode;
+      if(!n || n === this || !n.getAttribute) return;
+      var r = pickRows[parseInt(n.getAttribute("data-i"), 10)];
+      if(r) onPickTap(r);
+    });
+  }
+
 
   function select(id){
     if(selId === id && !selMark) return;
@@ -2003,7 +2256,7 @@ var MAX_ZOOM = 5;
       }
       return;
     }
-    if(g.moved) saveNow();
+    if(g.moved){ saveNow(); if(g.id) refitCard(g.id); } // у карточки после смены размера название подгоняется заново
   }
 
   function bindStage(){
@@ -2167,9 +2420,10 @@ var MAX_ZOOM = 5;
       if(!selId) return;
       if(armed === "item"){ disarm(); deleteItem(selId); return; }
       var selDel = findItem(selId);
-      arm("item", "deskDelItemBtn", (selDel && selDel.type === "task") ? "Нажмите ещё раз — карточка уйдёт со стола (в списке задач останется)" : "Нажмите ещё раз — картинка удалится");
+      arm("item", "deskDelItemBtn", (selDel && selDel.type === "card") ? "Нажмите ещё раз — карточка уберётся со стола" : (selDel && selDel.type === "task") ? "Нажмите ещё раз — карточка уйдёт со стола (в списке задач останется)" : "Нажмите ещё раз — картинка удалится");
     });
     bindMarkUi();
+    bindPicker();
     if(!resizeBound){
       resizeBound = true;
       window.addEventListener("resize", function(){ if(rootEl()) relayout(); });
@@ -2178,6 +2432,8 @@ var MAX_ZOOM = 5;
 
   function renderSettingsTabDesk(){
     if(!data) data = loadData();
+    pickOpen = false;
+    pickData = null;
     selId = null;
     selMark = null;
     gesture = null;

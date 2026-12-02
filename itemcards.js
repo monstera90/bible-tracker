@@ -1,5 +1,6 @@
 /* ===========================================================================
    itemcards.js
+   Версия: 54.0 (02.12) — карточки на «Столе» (desk.js 6.0): `deskCardList` (все карточки для окна выбора: id, тип, подпись типа, название, цвет) и `deskCardNode(id)` (лицо одной карточки теми же `cardFrontHtml` + `applyCardLook`, что в сетке, но без кнопок и оборота; размер — от `--item-card-w` родителя); `fitCardText` отдан наружу — стол подгоняет название после смены размера; `deskSyncLive` (= `syncTimersView` + `syncAlarmsView`, оба ищут лица по всему документу) — после вставки лица на стол таймер показывает настоящее состояние и идёт вживую, у будильника верная строка «Заведён» / «Не заведён». Остальной код не менялся. Откат: itemcards.js 53.0.
    Версия: 53.0 (30.11) — структурная правка: «Общий таймер» (пункт «+» после «Скрытого таймера»): обычная карточка-таймер с признаком `shared` (ходит через облако в `cloudShape`), QR — `lt://v1/stimer/<секунды>[/<название>]` (`STIMER_PREFIX`, `qrTextFor`). Запуск и остановка одного участника группы повторяются у остальных: состояние (название, время, момент окончания, «идёт»/«выключен») ходит через группу — `/groups/<id>/sharedTimers/<id таймера>` (шифрование как у общих задач), в my.js это `deps.sharedTimers`. Id таймера считается от времени и названия (`timerCodeId(..., shared)`, «s»-хеш), поэтому у всех участников он один, карточка на другом телефоне не нужна. Новое: `publishShared`/`publishSharedRaw`, `pollShared`/`applySharedList` (опрос раз в 4 с, пока идёт общий таймер, иначе раз в 10 с, только при открытом приложении), очередь `pendingSharedTimers_v1` (скан в окне ярлыка → публикация при открытии приложения), `drainPendingShared`. Остановка в острове, шторке или виджете тоже доходит до остальных (при следующем опросе). Нужны правки cardscan.js 6.1 и my.js 159.2. Откат: itemcards.js 52.0.
    Версия: 52.0 (28.11)
    Версия: 50.0 (21.11) — привычка в приложении как в виджете: одно нажатие (после ожидания 400 мс) открывает карту дней, два подряд отмечают сегодня без слоя (`habitTap`); путь `alarmmark:` использует то же решение по нажатию на будильник. Откат: itemcards.js 49.9.
@@ -3775,6 +3776,33 @@ var PENDING_CLIMB_KEY = "pendingScanClimb_v1"; // очередь «окно яр
     return loadCards().filter(function(c){ return c.type === "habit"; }).map(widgetFace);
   }
 
+  // ---------- карточки на «Столе» (desk.js): лицо как в сетке вкладки, без кнопок и оборота ----------
+  var DESK_TYPE_LABEL = { timer: "Таймер", alarm: "Будильник", weather: "Погода", climb: "+ к высоте", combo: "Комбинированный", item: "Предмет", task: "Задача", habit: "Привычка", remind: "Напоминание" };
+  function deskTypeLabel(c){
+    if(c.type === "datenote") return DATENOTE_TITLE;
+    if(c.type === "reminder") return REMINDER_TITLE;
+    return DESK_TYPE_LABEL[c.type] || "Карточка";
+  }
+  // Все карточки пользователя (в порядке сетки, скрытые тоже) — для окна выбора на столе; в отличие от виджета ничего не исключается
+  function deskCardList(){
+    reloadCards();
+    return loadCards().map(function(c){ return { id: c.id, type: c.type, label: deskTypeLabel(c), title: cardTitle(c), color: effColor(c) }; });
+  }
+  // Лицо одной карточки: тот же `.item-card`, что в сетке (размеры — от --item-card-w, его задаёт родитель на столе); нет такой — null
+  function deskCardNode(id){
+    reloadCards();
+    var c = findCard(id);
+    if(!c) return null;
+    ensureHabitStyles();
+    var card = document.createElement("div");
+    card.className = "item-card item-card-" + c.type;
+    card.innerHTML = '<div class="item-card-front">' + cardFrontHtml(c) + '</div>';
+    var t = card.querySelector(".item-card-title");
+    if(t) t.textContent = cardTitle(c);
+    applyCardLook(card, c);
+    return card;
+  }
+
   // страница scan.html: сразу сканер, результат — на прозрачном фоне поверх рабочего стола
   function startStandaloneScan(){
     reloadCards();
@@ -4579,6 +4607,10 @@ var PENDING_CLIMB_KEY = "pendingScanClimb_v1"; // очередь «окно яр
     rememberColor: rememberColorFor,
     widgetFace: function(id){ reloadCards(); var c = findCard(id); return (c && c.type !== "remind") ? widgetFace(c) : null; },
     getCards: function(){ return loadCards().slice(); },
+    deskCardList: deskCardList,
+    deskCardNode: deskCardNode,
+    deskSyncLive: function(){ syncTimersView(); syncAlarmsView(); },
+    fitCardText: fitCardText,
     qrTextForId: function(id){ return QR_PREFIX + id; }
   };
 };

@@ -1,6 +1,7 @@
 /* ===========================================================================
    my.js
    Основная логика приложения «График чтения Библии»
+   Версия: 160.4 (02.12) — «Стол»: на стол можно выкладывать любые карточки по одной (desk.js 8.0). Деп стола: `cardSources` (`deskCardSources` — карточки вкладки «QR-коды» через `ItemCards.deskCardList`, книги `listBooksEntries` с id `bookWidgetId`, заметки `widgetNotesList`; null вместо заметок, пока они не загружены), `cardNode` (`deskCardNodeFor`: лицо карточки — `ItemCards.deskCardNode`, книги — обложка с выбранным положением и цветным выступом как в «Книгах-карточках», заметки — `.note-card` цвета заметки), `fitCardText` и `syncCards` (`ItemCards.deskSyncLive`: живое состояние таймеров и будильников на лицах). Нужны itemcards.js 54.0, desk.js 8.0. Откат: my.js 160.3.
    Версия: 160.3 (02.12) — раскладка «Стола» (desk.js 7.0) синхронизируется между устройствами одного аккаунта: раздел «СТОЛ: СИНХРОНИЗАЦИЯ МЕЖДУ УСТРОЙСТВАМИ» перед `initDeskModule` (personal binding «desk», ветка облака `desk` внесена в `CLOUD_RESERVED_SUBTREES` вместе с `desk_meta`), адаптер картинок `registerFileRegistryAdapter("desk", Desk.imageAdapter)`, `deskTasksApi.ready`; сверка — в конце успешного `doCloudSync`, в `handleNetworkRestored`, `__ltOnAppResume` и при открытии вкладки. Откат: my.js 160.2 и desk.js 6.0.
    Версия: 160.2 (02.12) — (1) вкладка «Задачи в работе»: задача fix.zip, над которой агент работает сейчас (отправлена в режиме fix.zip, ушла из очереди оболочки, ещё не закоммичена), показывается внутри «Очереди fix.zip» — первой, ждущие за ней; в записи отправленной задачи теперь хранится режим (`m`: fix / plain, `claudeTaskMapSet`), выбор — `splitWorkTasksByQueue` (старые записи без режима остаются среди выполняемых; задача без коммита выходит из очереди через сутки или при сбросе сундучка). (2) «Дополнительные возможности»: под списком стилей плавающих часов — 11-й стиль «Остров» (список приходит из оболочки) и кнопка «Зафиксировать плавающий таймер» / «Освободить плавающий таймер» (мост `floatingClockSetLocked`, `hasFloatingClockLockBridge`). Откат: my.js 160.1.
    Версия: 160.1 (02.12) — «+N+» у задачи: агент N не доработал её (токены кончились, красный крестик в острове). Оболочка сообщает об остановке (`ClaudeTabMod.onTaskStop`, `onClaudeTaskStop`): в начало текста задачи дописывается «+N+ », сундучок с цифрой снимается. Такую задачу (отметку можно дописать и руками) сундучок с режимом fix.zip отправляет тому же агенту N В ТОТ ЖЕ диалог (текст «Доделай работу…» и свежий архив репозитория, `queueTaskResume`); удачный коммит отмечает задачу выполненной (`claudeFinishMarkedTask`), новая остановка по токенам снова возвращает отметку. Долгое нажатие на сундучок и отправка по часам (`claudePickFreeTab`): агентов, за которыми есть недоделанная задача (+N+ у любой невыполненной, `claudeReservedTabIds`), берут в последнюю очередь — только если остальные агенты уже заняты. Откат: my.js 160.0, claudetab.js 3.1.
@@ -7724,9 +7725,80 @@
     registerImage: function(id, size){ return registerFileInRegistry("desk", id, id, size); },
     unregisterImage: function(id){ return registerFileDeletion("desk", id); }
   };
+  // Карточки на столе (desk.js 8.0): список для окна выбора и лицо одной карточки. Карточка на столе хранит только источник
+  // (`item` — вкладка «QR-коды», `book`, `note`) и id, лицо каждый раз строится заново: цвет, название и обложка всегда свежие.
+  var DESK_NOTE_ICON_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3h9l4 4v14a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1z"></path><path d="M15 3v4h4"></path><line x1="7.5" y1="11" x2="14" y2="11"></line><line x1="7.5" y1="15" x2="14" y2="15"></line></svg>';
+  function deskCardSources(cb){
+    var out = { items: [], books: [], notes: null }, ic = null, fin = false;
+    try{ ic = ensureItemCards(); }catch(e){ ic = null; }
+    try{ if(ic && typeof ic.deskCardList === "function") out.items = ic.deskCardList(); }catch(e){}
+    try{ out.notes = widgetNotesList(); }catch(e){ out.notes = null; } // null — заметки ещё не загружены
+    function done(){ if(fin) return; fin = true; cb(out); }
+    var tm = setTimeout(done, 6000); // список книг (папка приложения) не ответил — показываем остальное
+    listBooksEntries().then(function(its){
+      out.books = its.map(function(it){ return { id: bookWidgetId(it), name: it.name }; });
+    }).catch(function(){}).then(function(){ clearTimeout(tm); done(); });
+  }
+  function deskNoteNode(rec){
+    var card = document.createElement("div");
+    card.className = "item-card note-card";
+    card.innerHTML = '<div class="item-card-front"><div class="item-card-icon">' + DESK_NOTE_ICON_SVG + '</div><div class="item-card-title"></div></div>';
+    card.querySelector(".item-card-title").textContent = rec.name;
+    var look = getNoteCardLook(rec.noteId);
+    card.style.background = look ? look.bg : "#7f00ff";
+    card.style.setProperty("--card-shade", look ? look.shade : "#6600cd");
+    return card;
+  }
+  function deskBookNode(ref, cb){
+    listBooksEntries().then(function(its){
+      var hit = null;
+      its.forEach(function(it){ if(!hit && bookWidgetId(it) === ref) hit = it; });
+      if(!hit){ cb(null); return; }
+      var card = document.createElement("div");
+      card.className = "item-card desk-book";
+      card.innerHTML = BOOK_COVER_PLACEHOLDER_HTML + '<div class="desk-book-cap"></div>'; // у заглушки без обложки подпись — название книги
+      card.querySelector(".desk-book-cap").textContent = hit.name;
+      applyCoverShade(card);
+      cb(card);
+      var hash = hit.hash;
+      if(hash && !isBookCoverDisabled(hash)){
+        getBookCoverUrl(hash).then(function(url){
+          if(!url) return;
+          var pos = getBookCoverPos(hash); // показываем ту же часть обложки, что выбрана в «Книгах-карточках»
+          card.dataset.coverPos = String(pos);
+          card.innerHTML = '<img src="' + url + '" alt="" draggable="false">';
+          card.querySelector("img").style.objectPosition = "50% " + pos + "%";
+          applyCoverShade(card);
+        });
+      }
+    }).catch(function(){ cb(null); });
+  }
+  // cb(node) или cb(null, wait): нет такой карточки / заметки ещё не загружены (wait — стол перерисует позже)
+  function deskCardNodeFor(src, ref, cb){
+    try{
+      if(src === "item"){
+        var ic = ensureItemCards();
+        cb(ic && typeof ic.deskCardNode === "function" ? ic.deskCardNode(ref) : null);
+      } else if(src === "note"){
+        var list = widgetNotesList(), hit = null;
+        if(!list){ cb(null, true); return; }
+        list.forEach(function(n){ if(!hit && n.noteId === ref) hit = n; });
+        cb(hit ? deskNoteNode(hit) : null);
+      } else if(src === "book"){
+        deskBookNode(ref, cb);
+      } else {
+        cb(null);
+      }
+    }catch(e){ cb(null); }
+  }
+
   var Desk = window.initDeskModule({
     tasks: deskTasksApi,
     sync: deskSyncApi,
+    cardSources: deskCardSources,
+    cardNode: deskCardNodeFor,
+    fitCardText: function(el){ var ic = ensureItemCards(); if(ic && typeof ic.fitCardText === "function") ic.fitCardText(el); },
+    syncCards: function(){ var ic = ensureItemCards(); if(ic && typeof ic.deskSyncLive === "function") ic.deskSyncLive(); },
     handleFullscreenBtnTap: handleFullscreenBtnTap,
     bindTapOrHold: bindTapOrHold,
     getHideStatusBarEnabled: getHideStatusBarEnabled,
