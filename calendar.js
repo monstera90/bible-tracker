@@ -240,6 +240,7 @@
   }
   function reloadPrefs(){ hiddenIds = null; loadTrackersOn(); loadColors(); applyUserColors(); }
   var POMO_CAL_MIN_MS = 20 * 60 * 1000; // рабочие отрезки помодоро короче 20 минут в календарь не попадают (в «Истории» и трекере экранов они остаются)
+  var POMO_JOIN_GAP_MS = 70 * 60 * 1000; // перерыв между рабочими отрезками одной сессии (самый длинный — 60 мин, плюс запас на ожидание) — дольше считается новой сессией
   var WORKOUT_KIND_LABELS = { run: "Бег", walk: "Ходьба", bike: "Велосипед" };
   var TRACKER_SOURCES = [
     { key: "workout", label: "Тренировка", get: function(){
@@ -253,13 +254,21 @@
         return { start: r.start, end: r.end, dur: r.totalMs, title: WORKOUT_KIND_LABELS[r.type] || WORKOUT_KIND_LABELS.run, sub: sub.join(" · ") };
       });
     } },
-    // помодоро: законченные рабочие отрезки (pomodoro.js, `records()`; едут в облако — видны и на другом устройстве); название блока — название сессии
+    // помодоро: законченные рабочие отрезки (pomodoro.js, `records()`; едут в облако — видны и на другом устройстве); название блока — название сессии.
+    // Отрезки одной сессии (то же название, перерыв между ними не дольше POMO_JOIN_GAP_MS) склеиваются в ОДИН блок: от начала первого рабочего
+    // отрезка до конца последнего; перерыв после последнего отрезка в блок не входит. Порог 20 минут проверяется по склеенному блоку.
     { key: "pomodoro", label: "Помодоро", get: function(){
       var P = window.PomodoroTab;
-      var list = (P && P.records) ? P.records() : [];
-      return list.filter(function(r){ return r.end - r.start >= POMO_CAL_MIN_MS; }).map(function(r){
-        var mins = Math.max(1, Math.round((r.end - r.start) / 60000));
-        return { start: r.start, end: r.end, dur: r.end - r.start, title: r.task, sub: mins >= 60 ? Math.floor(mins / 60) + " ч " + pad2(mins % 60) + " мин" : mins + " мин" };
+      var list = ((P && P.records) ? P.records() : []).slice().sort(function(a, b){ return a.start - b.start; });
+      var blocks = [];
+      list.forEach(function(r){
+        var b = blocks.length ? blocks[blocks.length - 1] : null;
+        if(b && b.task === r.task && r.start - b.end <= POMO_JOIN_GAP_MS){ if(r.end > b.end) b.end = r.end; }
+        else blocks.push({ task: r.task, start: r.start, end: r.end });
+      });
+      return blocks.filter(function(b){ return b.end - b.start >= POMO_CAL_MIN_MS; }).map(function(b){
+        var mins = Math.max(1, Math.round((b.end - b.start) / 60000));
+        return { start: b.start, end: b.end, dur: b.end - b.start, title: b.task, sub: mins >= 60 ? Math.floor(mins / 60) + " ч " + pad2(mins % 60) + " мин" : mins + " мин" };
       });
     } },
     // чтение: периоды считает screentime.js (`readingPeriods`: ридер/ИПКД, правила заходов — в его шапке); только на этом устройстве
