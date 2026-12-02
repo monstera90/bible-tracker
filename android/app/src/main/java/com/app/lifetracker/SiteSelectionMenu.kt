@@ -1,4 +1,5 @@
 package com.app.lifetracker
+// Версия: 1.6 (02.12) — «ножницы», «ластик» и «выделить весь текст в области» делят общее место поровну: каждой кнопке по 48° (раньше ножницы с ластиком — по 36°, а «выделить всё» — целые 72°); копировать, вставить и история не менялись. Откат: SiteSelectionMenu.kt 1.5.
 // Версия: 1.5 (01.12) — «ножницы» и «ластик» делят один сектор пополам (у каждой половины своя кнопка, значки поменьше); на месте ластика — «Выделить весь текст в области» (рамка-выделение со строками текста): растягивает выделение на всё поле ввода / редактируемый блок / абзац-блок страницы (повторное нажатие — блок выше) и круг НЕ закрывает: он остаётся на месте, «Копировать» и остальные кнопки сразу работают с новым выделением. Откат: SiteSelectionMenu.kt 1.4.
 // Версия: 1.4 (30.11) — ластик убирает не только выделенный текст, но и ЭЛЕМЕНТ страницы: удерживаете любой блок/картинку/рекламную «пустышку» на вкладке-сайте — элемент подсвечивается красной рамкой, рядом с пальцем появляется круг, в котором активен ластик (на тексте круг тот же, ластик теперь активен и у обычного, не редактируемого текста — убирает подсвеченный блок). Убранное запоминает UserTabs (`eraseSink`) и применяет при каждой загрузке страницы (ElementEraser.kt). Работает только там, где у WebView задан `eraseSink` (вкладки-сайты, не Claude). Откат: SiteSelectionMenu.kt 1.3.
 // Версия: 1.3 (19.11) — круг: центральная кнопка крупнее (радиус 27, внутренний радиус колец 30; было 22 и 25 — соседние сектора отдали ей место) и теперь «Переслать в задачи»; ластик — на её прежнем месте, четвёртым сектором (как в ctxmenu.js 2.3). Откат: SiteSelectionMenu.kt 1.2.
@@ -855,9 +856,9 @@ return 1;
     // ---------------------------------------------------------------- круг
 
     /**
-     * Круг 156×156 условных единиц (как SVG в ctxmenu.js): кольцо R=74 / r=30 из пяти мест по 72° (первое — вверху по центру), в середине —
-     * кнопка «Переслать в задачи» радиусом 27. Третье место поделено пополам: «вырезать» (первая половина по часовой) и «ластик» (вторая),
-     * у половинок значки уменьшены до 0,72. Рисуется в пикселях (тень — setShadowLayer, поэтому программный слой).
+     * Круг 156×156 условных единиц (как SVG в ctxmenu.js): кольцо R=74 / r=30 (первое место — вверху по центру), в середине —
+     * кнопка «Переслать в задачи» радиусом 27. Копировать, вставить и история — по 72°, а «вырезать», «ластик» и «выделить весь текст»
+     * делят между собой 144° поровну (по 48°, по часовой в этом порядке), у этих трёх значки уменьшены до 0,72. Рисуется в пикселях (тень — setShadowLayer, поэтому программный слой).
      * [enabled] — по номерам ACT_*: недоступные рисуются полупрозрачными и не нажимаются; [updateEnabled] меняет их, не пересоздавая круг.
      */
     private class CircleView(
@@ -876,14 +877,15 @@ return 1;
         private val innerR = 30f
         private val hubR = 27f
 
-        // части кольца: {действие, место 0..4 по часовой от верхнего, половина: -1 — целое место, 0 — первая, 1 — вторая}
+        // части кольца: {действие, начало, конец (градусы по часовой от левого края первого места), зазор слева, зазор справа};
+        // копировать, вставить и история — по 72°, а «вырезать», «ластик» и «выделить всё» делят оставшиеся 144° поровну (по 48°)
         private val layout = arrayOf(
-            intArrayOf(ACT_COPY, 0, -1),
-            intArrayOf(ACT_PASTE, 1, -1),
-            intArrayOf(ACT_CUT, 2, 0),
-            intArrayOf(ACT_ERASE, 2, 1),
-            intArrayOf(ACT_SELALL, 3, -1),
-            intArrayOf(ACT_HIST, 4, -1)
+            floatArrayOf(ACT_COPY.toFloat(), 0f, 72f, 1f, 1f),
+            floatArrayOf(ACT_PASTE.toFloat(), 72f, 144f, 1f, 1f),
+            floatArrayOf(ACT_CUT.toFloat(), 144f, 192f, 1f, 0.5f),
+            floatArrayOf(ACT_ERASE.toFloat(), 192f, 240f, 0.5f, 0.5f),
+            floatArrayOf(ACT_SELALL.toFloat(), 240f, 288f, 0.5f, 1f),
+            floatArrayOf(ACT_HIST.toFloat(), 288f, 360f, 1f, 1f)
         )
         private val sectors = arrayOfNulls<Path>(ACT_COUNT)
         private val icons = arrayOfNulls<Path>(ACT_COUNT)
@@ -933,12 +935,10 @@ return 1;
             val outer = RectF(c - outerR, c - outerR, c + outerR, c + outerR)
             val inner = RectF(c - innerR, c - innerR, c + innerR, c + innerR)
             for (part in layout) {
-                val act = part[0]
-                val slot = part[1]
-                val half = part[2]
-                val s0 = -90f - 36f + 72f * slot + 1f // начало места (зазор 1° с каждой стороны)
-                val sweep = if (half < 0) 70f else 34.5f // половинки разделены зазором в 1°
-                val a0 = if (half < 0) s0 else s0 + half * (sweep + 1f)
+                val act = part[0].toInt()
+                val a0 = -126f + part[1] + part[3]
+                val sweep = part[2] - part[1] - part[3] - part[4]
+                val small = part[2] - part[1] < 60f // узкие части (по 48°) — значки поменьше
                 val p = Path()
                 val o0 = pt(outerR, a0)
                 p.moveTo(o0[0], o0[1])
@@ -949,8 +949,8 @@ return 1;
                 p.close()
                 p.transform(m)
                 sectors[act] = p
-                val sc = if (half < 0) 1f else 0.72f
-                smallIcon[act] = half >= 0
+                val sc = if (small) 0.72f else 1f
+                smallIcon[act] = small
                 val mp = pt((outerR + innerR) / 2f, a0 + sweep / 2f)
                 val ip = iconPath(act)
                 ip.transform(iconMatrix(mp[0] - 12f * sc, mp[1] - 12f * sc, sc))
@@ -1063,13 +1063,12 @@ return 1;
             if (dist < innerR || dist > outerR) return -1
             var a = Math.toDegrees(atan2(gy, gx).toDouble()).toFloat()
             a = ((a + 126f) % 360f + 360f) % 360f
-            val slot = min((a / 72f).toInt(), 4)
-            val frac = a - slot * 72f
-            return when (slot) {
-                0 -> ACT_COPY
-                1 -> ACT_PASTE
-                2 -> if (frac < 36f) ACT_CUT else ACT_ERASE
-                3 -> ACT_SELALL
+            return when {
+                a < 72f -> ACT_COPY
+                a < 144f -> ACT_PASTE
+                a < 192f -> ACT_CUT
+                a < 240f -> ACT_ERASE
+                a < 288f -> ACT_SELALL
                 else -> ACT_HIST
             }
         }
