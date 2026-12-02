@@ -1,7 +1,8 @@
 /* ===========================================================================
    my.js
    Основная логика приложения «График чтения Библии»
-   Версия: 162.0 (02.12)
+   Версия: 162.1 (02.12)
+   Версия: 162.1 (02.12) — метка «в очереди» у сундучка ставится и снимается на месте в обе стороны (`claudeQueueRefreshButtons`): раньше она только снималась, поэтому задача, отправленная с картинками (очередь выяснялась после отрисовки строки), на вкладке без перерисовки списка (Инбокс) показывала бегущую дугу «агент работает» наравне с настоящей работающей; после смены вкладки всё становилось правильно. Откат: my.js 162.0.
    Версия: 161.0 (02.12) — структурная правка: комментарии и их архив — карточки как у задач. Строка комментария (`.comment-card`) превращается в карточку тем же `taskCardize`/`fitTaskCard` (вместо цветной полосы-кнопки — неподвижная полоса цвета темы `.comment-card-strip`); жесты те же, что у задач (`bindTaskRowGestures`): тап — правка, двойной тап — в архив, удержание — появляется крестик «удалить» (постоянного крестика в ряду кнопок больше нет; остальные кнопки прежние: карандаш, в начало, в конец, в архив). Шеврон «показать полностью» убран: карточка свёрнута по высоте, полный текст виден при правке. Архив: записи — такие же карточки (дата — справа внизу), тап по карточке разворачивает/сворачивает её (`comment-card-expanded`, `applyCommentArchiveCard`). Под кнопкой «Архив» — проставка (`.comment-archive-spacer`), чтобы кнопку можно было поднять над нижним рядом кнопок; распорка внутри самого списка комментариев убрана. Нужен modals.css 24.0. Откат: my.js 160.4, modals.css 23.14.
    Версия: 160.4 (02.12) — «Стол»: на стол можно выкладывать любые карточки по одной (desk.js 8.0). Деп стола: `cardSources` (`deskCardSources` — карточки вкладки «QR-коды» через `ItemCards.deskCardList`, книги `listBooksEntries` с id `bookWidgetId`, заметки `widgetNotesList`; null вместо заметок, пока они не загружены), `cardNode` (`deskCardNodeFor`: лицо карточки — `ItemCards.deskCardNode`, книги — обложка с выбранным положением и цветным выступом как в «Книгах-карточках», заметки — `.note-card` цвета заметки), `fitCardText` и `syncCards` (`ItemCards.deskSyncLive`: живое состояние таймеров и будильников на лицах). Нужны itemcards.js 54.0, desk.js 8.0. Откат: my.js 160.3.
    Версия: 160.3 (02.12) — раскладка «Стола» (desk.js 7.0) синхронизируется между устройствами одного аккаунта: раздел «СТОЛ: СИНХРОНИЗАЦИЯ МЕЖДУ УСТРОЙСТВАМИ» перед `initDeskModule` (personal binding «desk», ветка облака `desk` внесена в `CLOUD_RESERVED_SUBTREES` вместе с `desk_meta`), адаптер картинок `registerFileRegistryAdapter("desk", Desk.imageAdapter)`, `deskTasksApi.ready`; сверка — в конце успешного `doCloudSync`, в `handleNetworkRestored`, `__ltOnAppResume` и при открытии вкладки. Откат: my.js 160.2 и desk.js 6.0.
@@ -25414,14 +25415,22 @@
   // кнопки-сундучки на экране (любая вкладка задач): у ушедшей из очереди задачи снять метку «в очереди» на месте, без перерисовки списка
   function claudeQueueRefreshButtons(){
     try{
-      var btns = document.querySelectorAll(".task-worktasks-btn.is-queued[data-id]");
+      // сверка в обе стороны: ушедшей из очереди снимаем метку, а ждущей (в т.ч. отправленной с картинками — очередь выяснилась позже, чем строка нарисована) ставим;
+      // иначе на вкладках, где список не перерисовывается (Инбокс и др.), у ждущих задач крутилась бы дуга «агент работает»
+      var btns = document.querySelectorAll(".task-worktasks-btn.has-claude-num[data-id]");
       for(var i = 0; i < btns.length; i++){
-        var id = btns[i].getAttribute("data-id");
-        if(claudeTaskQueueKind(id)) continue; // всё ещё ждёт
-        btns[i].classList.remove("is-queued");
-        var n = btns[i].classList.contains("has-claude-num") ? (btns[i].textContent || "").trim() : "";
-        btns[i].title = n ? "В работе: отправлено в Claude " + n : "В работе";
-        if(claudeTaskCommitted(id) && n) btns[i].classList.add("committed");
+        var b = btns[i], id = b.getAttribute("data-id");
+        var n = (b.textContent || "").trim();
+        var qk = claudeTaskQueueKind(id);
+        if(qk){
+          b.classList.add("is-queued");
+          b.classList.remove("committed");
+          b.title = "В очереди: Claude " + n + (qk === "fix" ? " (fix.zip)" : "");
+        }else{
+          b.classList.remove("is-queued");
+          b.title = "В работе: отправлено в Claude " + n;
+          if(claudeTaskCommitted(id)) b.classList.add("committed");
+        }
       }
     }catch(e){}
   }
