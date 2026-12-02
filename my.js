@@ -1,6 +1,7 @@
 /* ===========================================================================
    my.js
    Основная логика приложения «График чтения Библии»
+   Версия: 161.0 (02.12) — структурная правка: комментарии и их архив — карточки как у задач. Строка комментария (`.comment-card`) превращается в карточку тем же `taskCardize`/`fitTaskCard` (вместо цветной полосы-кнопки — неподвижная полоса цвета темы `.comment-card-strip`); жесты те же, что у задач (`bindTaskRowGestures`): тап — правка, двойной тап — в архив, удержание — появляется крестик «удалить» (постоянного крестика в ряду кнопок больше нет; остальные кнопки прежние: карандаш, в начало, в конец, в архив). Шеврон «показать полностью» убран: карточка свёрнута по высоте, полный текст виден при правке. Архив: записи — такие же карточки (дата — справа внизу), тап по карточке разворачивает/сворачивает её (`comment-card-expanded`, `applyCommentArchiveCard`). Под кнопкой «Архив» — проставка (`.comment-archive-spacer`), чтобы кнопку можно было поднять над нижним рядом кнопок; распорка внутри самого списка комментариев убрана. Нужен modals.css 24.0. Откат: my.js 160.4, modals.css 23.14.
    Версия: 160.4 (02.12) — «Стол»: на стол можно выкладывать любые карточки по одной (desk.js 8.0). Деп стола: `cardSources` (`deskCardSources` — карточки вкладки «QR-коды» через `ItemCards.deskCardList`, книги `listBooksEntries` с id `bookWidgetId`, заметки `widgetNotesList`; null вместо заметок, пока они не загружены), `cardNode` (`deskCardNodeFor`: лицо карточки — `ItemCards.deskCardNode`, книги — обложка с выбранным положением и цветным выступом как в «Книгах-карточках», заметки — `.note-card` цвета заметки), `fitCardText` и `syncCards` (`ItemCards.deskSyncLive`: живое состояние таймеров и будильников на лицах). Нужны itemcards.js 54.0, desk.js 8.0. Откат: my.js 160.3.
    Версия: 160.3 (02.12) — раскладка «Стола» (desk.js 7.0) синхронизируется между устройствами одного аккаунта: раздел «СТОЛ: СИНХРОНИЗАЦИЯ МЕЖДУ УСТРОЙСТВАМИ» перед `initDeskModule` (personal binding «desk», ветка облака `desk` внесена в `CLOUD_RESERVED_SUBTREES` вместе с `desk_meta`), адаптер картинок `registerFileRegistryAdapter("desk", Desk.imageAdapter)`, `deskTasksApi.ready`; сверка — в конце успешного `doCloudSync`, в `handleNetworkRestored`, `__ltOnAppResume` и при открытии вкладки. Откат: my.js 160.2 и desk.js 6.0.
    Версия: 160.2 (02.12) — (1) вкладка «Задачи в работе»: задача fix.zip, над которой агент работает сейчас (отправлена в режиме fix.zip, ушла из очереди оболочки, ещё не закоммичена), показывается внутри «Очереди fix.zip» — первой, ждущие за ней; в записи отправленной задачи теперь хранится режим (`m`: fix / plain, `claudeTaskMapSet`), выбор — `splitWorkTasksByQueue` (старые записи без режима остаются среди выполняемых; задача без коммита выходит из очереди через сутки или при сбросе сундучка). (2) «Дополнительные возможности»: под списком стилей плавающих часов — 11-й стиль «Остров» (список приходит из оболочки) и кнопка «Зафиксировать плавающий таймер» / «Освободить плавающий таймер» (мост `floatingClockSetLocked`, `hasFloatingClockLockBridge`). Откат: my.js 160.1.
@@ -26158,10 +26159,13 @@
     var rowsHtml = comments.map(function(c){ return buildCommentRowHtml(c); }).join("");
     var archivedCount = getArchivedComments().length;
     container.innerHTML =
-      '<div class="task-list" id="commentListWrap">' + rowsHtml + TASK_LIST_BOTTOM_SPACER_HTML + '</div>' +
+      '<div class="task-list" id="commentListWrap">' + rowsHtml + '</div>' +
       (comments.length === 0 ? '<div class="task-empty">Здесь пока нет комментариев.</div>' : '') +
       '<button type="button" class="comment-archive-link" id="commentArchiveOpenBtn">' + COMMENT_ARCHIVE_ICON_SVG +
-        '<span>Архив' + (archivedCount ? ' (' + archivedCount + ')' : '') + '</span></button>';
+        '<span>Архив' + (archivedCount ? ' (' + archivedCount + ')' : '') + '</span></button>' +
+      // проставка под «Архивом» (ТЗ 02.12): список можно прокрутить так, что кнопка встаёт над нижним рядом кнопок
+      // (вместо прежней распорки внутри списка, которая лежала между последним комментарием и «Архивом»)
+      '<div class="comment-archive-spacer"></div>';
     var archiveOpenBtn = document.getElementById("commentArchiveOpenBtn");
     if(archiveOpenBtn) archiveOpenBtn.addEventListener("click", function(){
       flushPendingCommentEdits();
@@ -26197,7 +26201,7 @@
           if(emptyMsg) emptyMsg.remove();
           var holder = document.createElement("div");
           holder.innerHTML = buildCommentRowHtml(getCommentById(id));
-          wrap.insertBefore(holder.firstChild, wrap.querySelector(".task-list-bottom-spacer"));
+          wrap.appendChild(holder.firstChild);
           var commentScroller = document.getElementById("settingsTabContent");
           if(commentScroller) commentScroller.scrollTop = commentScroller.scrollHeight;
           renderCommentRowEdit(id);
@@ -26215,18 +26219,28 @@
     }
   }
 
-  // Экран «Архив комментариев»: только чтение — тап по записи разворачивает/сворачивает текст, кнопок
-  // удаления и возврата нет (записи хранятся постоянно). Заголовок со стрелкой «назад» ведёт к списку.
+  // Экран «Архив комментариев»: записи — такие же карточки, как в списке (ТЗ 02.12), но только для чтения: тап по карточке
+  // разворачивает/сворачивает её (comment-card-expanded), кнопок удаления и возврата нет (записи хранятся постоянно); справа
+  // внизу — дата переноса в архив. Заголовок со стрелкой «назад» ведёт к списку.
+  function applyCommentArchiveCard(body, id){
+    var exp = !!expandedCommentIds[id];
+    body.classList.toggle("comment-card-expanded", exp);
+    var textEl = body.querySelector(".task-text-view");
+    if(textEl) textEl.classList.toggle("task-text-clamped", !exp);
+    fitTaskActions(body);
+  }
   function renderCommentsArchive(container){
     var archived = getArchivedComments();
     var rowsHtml = archived.map(function(x){
       var isExpanded = !!expandedCommentIds[x.id];
       var d = new Date(x.c.archivedAt);
       var dateStr = ("0" + d.getDate()).slice(-2) + "." + ("0" + (d.getMonth() + 1)).slice(-2) + "." + d.getFullYear();
-      return '<div class="task-row" data-id="' + x.id + '">' +
-        '<div class="task-body comment-archive-body" data-id="' + x.id + '">' +
-          '<span class="task-text-view' + (isExpanded ? '' : ' task-text-clamped') + '">' + linkifyHtml(x.c.text || "") + '</span>' +
-          '<span class="comment-archive-date">' + dateStr + '</span>' +
+      var inner = x.c.text ? taskTextInner(x.c.text, linkifyHtml) : null; // картинки — слева от текста, как у карточек задач
+      return '<div class="task-row task-row-card" data-id="' + x.id + '">' +
+        '<div class="task-body comment-card comment-archive-body' + (isExpanded ? ' comment-card-expanded' : '') + '" data-id="' + x.id + '">' +
+          '<span class="comment-card-strip"></span>' +
+          '<span class="task-text-view' + (inner && inner.hasImg ? ' task-has-img' : '') + (isExpanded ? '' : ' task-text-clamped') + '">' + (inner ? inner.html : "") + '</span>' +
+          '<span class="task-actions"><span class="task-actions-l"></span><span class="task-actions-r"><span class="comment-archive-date">' + dateStr + '</span></span></span>' +
         '</div>' +
       '</div>';
     }).join("");
@@ -26243,18 +26257,22 @@
     });
     Array.prototype.forEach.call(container.querySelectorAll(".comment-archive-body"), function(body){
       body.addEventListener("click", function(e){
-        if(e.target && e.target.closest && e.target.closest("a")) return; // ссылка внутри текста — не сворачиваем
+        if(e.target && e.target.closest && e.target.closest("a, .task-img-wrap")) return; // ссылка/картинка внутри текста — не сворачиваем
+        var sel = window.getSelection ? window.getSelection() : null;
+        if(sel && !sel.isCollapsed && String(sel).length) return; // человек выделяет текст, а не тапает
         var id = body.getAttribute("data-id");
         if(expandedCommentIds[id]) delete expandedCommentIds[id]; else expandedCommentIds[id] = true;
-        var textEl = body.querySelector(".task-text-view");
-        if(textEl) textEl.classList.toggle("task-text-clamped", !expandedCommentIds[id]);
+        applyCommentArchiveCard(body, id);
       });
+      fitTaskActions(body);
     });
   }
 
+  // Строка комментария — карточка (ТЗ 02.12): `.comment-card` на .task-body, дальше её превращает в карточку taskCardize (из
+  // fitTaskActions), как карточки задач; разметка свёрнутой и редактируемой карточки задаётся ниже.
   function buildCommentRowHtml(comment){
-    return '<div class="task-row" data-id="' + comment.id + '">' +
-      '<div class="task-body" data-id="' + comment.id + '"></div>' +
+    return '<div class="task-row task-row-card" data-id="' + comment.id + '">' +
+      '<div class="task-body comment-card" data-id="' + comment.id + '"></div>' +
       '</div>';
   }
 
@@ -26262,25 +26280,33 @@
     var body = document.querySelector('#commentListWrap .task-body[data-id="' + id + '"]');
     var comment = getCommentById(id);
     if(!body || !comment) return;
-    var textHtml = comment.c.text ? linkifyHtml(comment.c.text) : '<span class="task-text-placeholder">Новый комментарий</span>';
-    // Развёрнутые комментарии (expandedCommentIds) рисуются без обрезки — та же логика, что у
-    // renderTaskRowView (см. isExpanded там).
-    var isExpanded = !!expandedCommentIds[id];
+    var inner = comment.c.text ? taskTextInner(comment.c.text, linkifyHtml) : null; // картинки — слева от текста, как у карточек задач
+    var textHtml = inner ? inner.html : '<span class="task-text-placeholder">Новый комментарий</span>';
+    // Свёрнутая карточка всегда обрезана по высоте (как у задач): полный текст — при правке (тап).
+    body.classList.remove("comment-card-expanded");
     body.innerHTML =
-      '<span class="task-text-view' + (isExpanded ? '' : ' task-text-clamped') + '">' + textHtml + '</span>' +
-      '<span class="task-actions">' +
-        '<button type="button" class="task-icon-btn task-expand-btn" title="Показать полностью" style="display:none">' + CHEVRON_DOWN_ICON_SVG + '</button>' +
+      '<span class="comment-card-strip"></span>' +
+      '<span class="task-text-view' + (inner && inner.hasImg ? ' task-has-img' : '') + ' task-text-clamped">' + textHtml + '</span>' +
+      '<span class="task-actions"><span class="task-actions-l">' +
         '<button type="button" class="task-icon-btn comment-edit-btn" title="Редактировать">' + PENCIL_ICON_SVG + '</button>' +
         '<button type="button" class="task-icon-btn comment-top-btn" title="В начало списка">' + ARROW_TOP_ICON_SVG + '</button>' +
         '<button type="button" class="task-icon-btn comment-bottom-btn" title="В конец списка">' + ARROW_BOTTOM_ICON_SVG + '</button>' +
         '<button type="button" class="task-icon-btn comment-archive-btn" title="В архив">' + COMMENT_ARCHIVE_ICON_SVG + '</button>' +
-        '<button type="button" class="task-icon-btn comment-delete-btn" title="Удалить">' + CROSS_SMALL_ICON_SVG + '</button>' +
-      '</span>';
-    body.querySelector(".task-expand-btn").addEventListener("click", function(e){
-      e.stopPropagation();
-      if(expandedCommentIds[id]) delete expandedCommentIds[id];
-      else expandedCommentIds[id] = true;
-      renderCommentRowView(id);
+      '</span></span>';
+    // жесты — те же, что у карточек задач (bindTaskRowGestures): тап — править, двойной тап — в архив,
+    // удержание — появляется крестик «удалить» (постоянного крестика в ряду кнопок нет)
+    bindTaskRowGestures(body, id, {
+      onTap: function(){ renderCommentRowEdit(id); },
+      onDone: function(){
+        flushPendingCommentEdits();
+        archiveComment(id);
+        renderCommentsTab();
+      },
+      onDelete: function(){
+        flushPendingCommentEdits();
+        deleteCommentPermanently(id);
+        renderCommentsTab();
+      }
     });
     body.querySelector(".comment-edit-btn").addEventListener("click", function(){ renderCommentRowEdit(id); });
     body.querySelector(".comment-top-btn").addEventListener("click", function(){
@@ -26295,11 +26321,6 @@
       archiveComment(id);
       renderCommentsTab();
     });
-    body.querySelector(".comment-delete-btn").addEventListener("click", function(){
-      deleteCommentPermanently(id);
-      renderCommentsTab();
-    });
-    updateTaskExpandBtn(body, id, expandedCommentIds);
     fitTaskActions(body);
   }
 
@@ -26307,15 +26328,16 @@
     var body = document.querySelector('#commentListWrap .task-body[data-id="' + id + '"]');
     var comment = getCommentById(id);
     if(!body || !comment) return;
+    var expandAnchor = taskLiftIsOurs() ? taskRowAnchor(body) : null; // верх карточки не должен сдвинуться при разворачивании (как у задач)
     flushPendingCommentEdits();
     body.innerHTML =
+      '<span class="comment-card-strip"></span>' +
       '<div class="task-editable" id="commentEditable_' + id + '" contenteditable="true" data-comment-id="' + id + '"></div>' +
-      '<span class="task-actions">' +
+      '<span class="task-actions"><span class="task-actions-l">' +
         '<button type="button" class="task-icon-btn comment-top-btn" title="В начало списка">' + ARROW_TOP_ICON_SVG + '</button>' +
         '<button type="button" class="task-icon-btn comment-bottom-btn" title="В конец списка">' + ARROW_BOTTOM_ICON_SVG + '</button>' +
         '<button type="button" class="task-icon-btn comment-archive-btn" title="В архив">' + COMMENT_ARCHIVE_ICON_SVG + '</button>' +
-        '<button type="button" class="task-icon-btn comment-delete-btn" title="Удалить">' + CROSS_SMALL_ICON_SVG + '</button>' +
-      '</span>';
+      '</span></span>';
     var editable = document.getElementById("commentEditable_" + id);
     if(!editable) return;
     var textNode = document.createTextNode(comment.c.text ? comment.c.text : EMPTY_ANCHOR_CHAR);
@@ -26328,13 +26350,14 @@
     updatePlaceholder();
     fitTaskActions(body);
 
-    editable.focus();
+    if(expandAnchor) taskFocusNoScroll(editable); else editable.focus();
     var range = document.createRange();
     range.setStart(textNode, textNode.length);
     range.collapse(true);
     var sel = window.getSelection();
     sel.removeAllRanges();
     sel.addRange(range);
+    if(expandAnchor){ expandAnchor.restore(); expandAnchor.stop(); }
 
     editable.addEventListener("input", function(){
       updatePlaceholder();
@@ -26351,13 +26374,22 @@
       // открыт диалог выбора файла для скрепки — не выходим из редактирования, иначе вставлять
       // картинку станет некуда (см. taskAttachDialogOpen выше)
       if(taskAttachDialogOpen) return;
-      var restoreScroll = window.Debug.guardTaskListScroll();
+      // blur от удаления узла (список пересобрали): сохраняем текст, но перерисовывать и «сторожить» прокрутку нечего
+      var detached = !document.body.contains(editable);
+      var restoreScroll = detached ? function(){} : window.Debug.guardTaskListScroll();
+      var collapseAnchor = detached ? null : taskRowAnchor(body); // верх карточки не должен сдвинуться при сворачивании
+      if(!detached && window.AppKeyboard && window.AppKeyboard.holdRelease) window.AppKeyboard.holdRelease(800);
       var newText = getEditableNoteText(editable);
       setCommentText(id, newText.trim());
       editable.contentEditable = "false";
+      if(detached) return;
       setTimeout(function(){
         if(document.body.contains(body)) renderCommentRowView(id);
         restoreScroll();
+        if(collapseAnchor){
+          collapseAnchor.restore(); collapseAnchor.stop();
+          if(restoreScroll.rebase) restoreScroll.rebase(); // сторож не должен откатывать эту поправку
+        }
       }, 500);
     });
 
@@ -26374,10 +26406,6 @@
     body.querySelector(".comment-archive-btn").addEventListener("click", function(){
       flushPendingCommentEdits();
       archiveComment(id);
-      renderCommentsTab();
-    });
-    body.querySelector(".comment-delete-btn").addEventListener("click", function(){
-      deleteCommentPermanently(id);
       renderCommentsTab();
     });
   }
@@ -27113,19 +27141,21 @@
   // (renderTaskRowView/Edit, renderRowView/Edit, search.js) разметку не менялись — их результат переделывает taskCardize
   // (он вызывается из fitTaskActions, который все они зовут после отрисовки). Кнопка приоритета остаётся той же
   // кнопкой — обработчики, повешенные bindTaskRowActions, переезжают вместе с ней. Комментарии и архив (нет кнопки
-  // приоритета) остаются прежними строками.
+  // приоритета) тоже карточки — см. `.comment-card` в taskCardize и раздел «ВКЛАДКА КОММЕНТАРИИ» ниже.
   // ---------------------------------------------------------------------
   var TASK_CARD_RATIO = 2.113; // ширина / высота карточки (4×2 виджета, замер по скриншоту: 1063×503 px); то же число — в modals.css (--tc-ratio)
   var TASK_CARD_ASPECT_OK = !!(window.CSS && CSS.supports && CSS.supports("aspect-ratio", "1 / 1"));
   function taskCardize(body, actions){
     var dot = body.querySelector(".task-flag-dot");
-    if(!dot) return false;
+    // комментарии и их архив (`.comment-card`, ТЗ 02.12) — тоже карточки, только без кнопки приоритета: вместо неё в разметке
+    // стоит неподвижная полоса `.comment-card-strip`, а ряд кнопок собран сразу (`.task-actions-l`)
+    if(!dot && !body.classList.contains("comment-card")) return false;
     if(!body.classList.contains("task-card")){
       body.classList.add("task-card");
       var row = body.parentNode;
       if(row && row.classList && row.classList.contains("task-row")) row.classList.add("task-row-card");
     }
-    if(dot.parentNode !== body) body.insertBefore(dot, body.firstChild); // полоса — прямой потомок карточки
+    if(dot && dot.parentNode !== body) body.insertBefore(dot, body.firstChild); // полоса — прямой потомок карточки
     if(!actions.querySelector(".task-actions-l")){
       var l = document.createElement("span"), r = document.createElement("span");
       l.className = "task-actions-l"; r.className = "task-actions-r";
@@ -27148,7 +27178,8 @@
   // которое реально помещается (от размера шрифта и числа строк высота карточки не зависит). Развёрнутая (редактирование
   // — в строке .task-editable): высота по тексту, но не меньше свёрнутой.
   function fitTaskCard(body, actions, textEl){
-    var open = textEl.classList.contains("task-editable");
+    // «развёрнута» — правка (поле .task-editable) или карточка архива комментариев, раскрытая тапом (comment-card-expanded)
+    var open = textEl.classList.contains("task-editable") || body.classList.contains("comment-card-expanded");
     body.classList.toggle("task-card-open", open);
     // следы прежней подгонки кнопок под последнюю строку (если строка раньше была обычной)
     setStyleIfChanged(body, "paddingBottom", "");
