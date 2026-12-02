@@ -1,4 +1,5 @@
 package com.app.lifetracker
+// Версия: 9.5 (02.12) — скругление правого верхнего угла сайта больше не пропадает при обрезке полей бегунком: контур (`roundTopRight`) раньше считался по границам самого WebView, а при обрезке он шире видимой области на `trimDp` с каждой стороны, поэтому угол уезжал за кадр (целиком или частично). Теперь контур сдвинут на ширину обрезки (`SiteWebView.cropL` / `cropR`) и пересчитывается при её смене (`invalidateOutline` в `setCrop`). Откат: UserTabs.kt 9.4.
 // Версия: 9.4 (02.12) — убранные элементы страниц: правило теперь действует на ВСЕХ страницах сайта вкладки (путь не запоминается; хост сравнивается без «www.», дубли склеиваются), у списка есть метка времени `erasedAt` (мс; у списка из прежней версии — 1), её отдаёт `stateJson` (поле `ea`), а `erasedJson` / `setErased` отдают и принимают список целиком — так он ездит между устройствами аккаунта вместе с записью вкладки (usertabs.js 5.11, мосты `utabErasedGet` / `utabErasedSet`). «Вернуть убранное» тоже двигает метку, чтобы очистка дошла до других устройств. Из облака принимаются только безопасные селекторы (без `{ } @ /*`, переводов строки). Откат: UserTabs.kt 9.3.
 // Версия: 9.3 (02.12) — обрезка полей вкладки-сайта настраивается бегунком: `trimDp` / `setTrimDp` (0–`CROP_MAX_DP` dp с каждой стороны, по умолчанию 0 — выкл.; прежняя булева настройка `trim` игнорируется, так что у всех вкладок обрезка теперь выключена). `trim` / `setTrim` оставлены для старой страницы (галочка = `CROP_DP` или 0). ClaudeTab.kt не менялся (там прежние 11 dp). Откат: UserTabs.kt 9.2.
 // Версия: 9.2 (01.12)
@@ -83,8 +84,10 @@ internal class SiteWebView(context: Context) : SelectionMenuWebView(context) {
 
     // Поля обрезки (px): WebView шире видимой области на эти поля слева и справа, а сама страница по краям не рисуется и касаний не получает
     // (касания уходят тому, что лежит под WebView). Так у claude.ai уменьшаются боковые поля. Работает с Android 10 (API 29), как и «окна».
-    private var cropL = 0
-    private var cropR = 0
+    internal var cropL = 0
+        private set
+    internal var cropR = 0
+        private set
 
     fun setCrop(l: Int, r: Int) {
         val nl = if (Build.VERSION.SDK_INT >= 29) maxOf(0, l) else 0
@@ -92,6 +95,7 @@ internal class SiteWebView(context: Context) : SelectionMenuWebView(context) {
         if (nl == cropL && nr == cropR) return
         cropL = nl
         cropR = nr
+        invalidateOutline() // скругление угла считается по видимой области, а она сдвинулась
         invalidate()
     }
 
@@ -1740,15 +1744,24 @@ return (location.host||'?')+' | медиа='+o.length+(o.length?' ['+o.join('; '
         return v
     }
 
-    /** Скругляет только правый верхний угол сайта (как у окна настроек, 14 px страницы); остальные углы выносятся за границы вида. */
+    /**
+     * Скругляет только правый верхний угол сайта (как у окна настроек, 14 px страницы); остальные углы выносятся за границы вида.
+     * При обрезке полей WebView шире видимой области на [SiteWebView.cropL] / [SiteWebView.cropR], поэтому контур строится по видимой
+     * области, а не по границам вида, — иначе угол оказывается в обрезанном поле и пропадает. Контур пересчитывается в `SiteWebView.setCrop`.
+     */
     private fun roundTopRight(v: WebView) {
         val r = 14f * activity.resources.displayMetrics.density
         v.outlineProvider = object : ViewOutlineProvider() {
             override fun getOutline(view: View, outline: Outline) {
-                outline.setRoundRect((-r).toInt(), 0, view.width, (view.height + r).toInt(), r)
+                val sv = view as? SiteWebView
+                val cl = sv?.cropL ?: 0
+                val cr = sv?.cropR ?: 0
+                val right = maxOf(cl + 1, view.width - cr)
+                outline.setRoundRect(cl - r.toInt(), 0, right, (view.height + r).toInt(), r)
             }
         }
         v.clipToOutline = true
+        v.invalidateOutline()
     }
 
     @SuppressLint("SetJavaScriptEnabled")
