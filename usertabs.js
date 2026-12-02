@@ -1,5 +1,6 @@
 /* ===========================================================================
    usertabs.js
+   Версия: 5.12 (02.12) — в форме адреса галочка «Вход только на этой вкладке» (по вкладке, по умолчанию выключена, только на этом устройстве): вход на сайт не распространяется на другие вкладки и не берётся из общего. Хранит оболочка (мосты `utabOwnLogin` / `utabOwnLoginGet` / `utabOwnLoginOk`, UserTabs.kt 9.5); без них или без поддержки профилей в WebView галочки нет. Переключение пересоздаёт страницу вкладки — войти на сайте нужно заново. Откат: usertabs.js 5.11.
    Версия: 5.11 (02.12) — (1) кнопка «Вернуть убранное» оформлена как остальные кнопки формы (`.ut-btns`), а не серая системная; (2) убранные на сайте элементы теперь действуют на всех страницах сайта вкладки (UserTabs.kt 9.4, ElementEraser.kt 1.1); (3) список убранного ездит между устройствами аккаунта вместе с записью вкладки (`utab`): поля `er` ([{h, s}], до ER_SYNC_MAX символов, самые новые) и `ea` (метка времени списка). Список сверяется отдельно от адреса и значка — новее по `ea` побеждает целиком, а «Вернуть убранное» доходит до других устройств так же, как добавление. Нужны методы моста `utabErasedGet` / `utabErasedSet` (UserTabs.kt 9.4); без них список остаётся только на этом устройстве, а чужой `er` в облаке не затирается. Откат: usertabs.js 5.10.
    Версия: 5.10 (02.12) — убрано «долгое нажатие → крестик → удаление» у вкладок-сайтов (`arm`/`disarm`, `armedId`, `CROSS_SVG`): долгое нажатие на такой кнопке теперь свободно для перестановки вкладок (tabreorder.js). Удалить вкладку можно кнопкой «Удалить вкладку» в форме настроек (повторное нажатие на открытую вкладку); теперь она есть и у ещё не открытой (пустой) вкладки. Долгое нажатие на «Ссылки» (закрыть все ссылки) не менялось. Исправлены комментарии: форма открывается повторным нажатием, а не долгим. Откат: usertabs.js 5.9.
    Версия: 5.9 (02.12) — вместо галочки «Убирать поля на вкладке» бегунок «Обрезка полей» 0–40 dp (мост `utabTrimDp` / `utabTrimDpGet`, UserTabs.kt 9.3); по умолчанию 0 — обрезка выключена. На старой оболочке (мост < 47) остаётся прежняя галочка. Вкладки Claude не менялись. Откат: usertabs.js 5.8.
@@ -69,6 +70,12 @@
     var b = window.LifeTrackerNative;
     if(!b || typeof b.utabAdHide !== "function" || typeof b.utabAdHideGet !== "function") return null;
     try{ return !!b.utabAdHideGet(id); }catch(e){ return null; }
+  }
+  // отдельный вход на вкладке («Вход только на этой вкладке»): true/false, а null — оболочка так не умеет (галочку не показываем)
+  function ownLoginOn(id){
+    var b = window.LifeTrackerNative;
+    if(!b || typeof b.utabOwnLogin !== "function" || typeof b.utabOwnLoginGet !== "function" || typeof b.utabOwnLoginOk !== "function") return null;
+    try{ return b.utabOwnLoginOk() ? !!b.utabOwnLoginGet(id) : null; }catch(e){ return null; }
   }
   // ширина обрезки полей на вкладке, dp с каждой стороны: число (0 — обрезка выключена), а null — оболочка так не умеет (бегунок не показываем)
   var TRIM_MAX = 40;
@@ -543,6 +550,8 @@
         '<div class="ut-err" id="utErr"></div>' +
         '<label class="ut-lock"><input type="checkbox" id="utLockIcon"' + (locked(t.id) ? ' checked' : '') + '>Зафиксировать иконку для этой вкладки</label>' +
         (adHideOn(t.id) === null ? '' : '<label class="ut-lock"><input type="checkbox" id="utAdHide"' + (adHideOn(t.id) ? ' checked' : '') + '>Скрывать пустые рекламные блоки</label>') +
+        (ownLoginOn(t.id) === null ? '' : '<label class="ut-lock"><input type="checkbox" id="utOwnLogin"' + (ownLoginOn(t.id) ? ' checked' : '') + '>Вход только на этой вкладке</label>' +
+          '<div class="modal-note">Вход на сайт не передаётся другим вкладкам. При смене галочки на сайте нужно войти заново.</div>') +
         trimHtml(t.id) +
         (erasedN(t.id) ? '<div class="modal-note" id="utErasedRow">Убрано элементов: ' + erasedN(t.id) + ' (скрыты на всех страницах сайта этой вкладки). Чтобы убрать ещё, удерживайте элемент на странице и нажмите ластик.<div class="ut-btns ut-erased-btns"><button type="button" id="utErasedClear">Вернуть убранное</button></div></div>' : '') +
         '<div class="ut-btns">' +
@@ -589,6 +598,11 @@
     if(adBox) adBox.addEventListener("change", function(){
       var nb = bridge();
       if(nb && typeof nb.utabAdHide === "function"){ try{ nb.utabAdHide(t.id, !!this.checked); }catch(e){} }
+    });
+    var ownBox = el("utOwnLogin");
+    if(ownBox) ownBox.addEventListener("change", function(){
+      var nb = bridge();
+      if(nb && typeof nb.utabOwnLogin === "function"){ try{ nb.utabOwnLogin(t.id, !!this.checked); }catch(e){} }
     });
     var erBtn = el("utErasedClear");
     if(erBtn) erBtn.addEventListener("click", function(){

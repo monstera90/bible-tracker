@@ -20,6 +20,7 @@ package com.app.lifetracker
 // Версия: 30.12 (28.11) — `claudeSendTaskPlain(tabId, reqId, text, imagesJson)`: «Обычная задача» из сундучка — текст и картинки уходят в новый диалог как есть, без архива репозитория и без автокоммита fix.zip в этом чате. Версию моста не меняет — страница проверяет наличие метода. Откат: NativeBridge.kt 30.11.
 // Версия: 30.11 (25.11) — `claudeSendTaskImages(tabId, reqId, text, imagesJson)`: то же, что `claudeSendTask`, но с картинками задачи (JSON [{name, mime, b64}]) — они прикрепляются в чате рядом с архивом. Версию моста не меняет — страница проверяет наличие метода. Откат: NativeBridge.kt 30.10.
 // Версия: 30.10 (24.11) — `autoCommitGet` / `autoCommitSave` / `autoCommitSetToken`: настройки автокоммита fix.zip (AutoCommit); токен в страницу не отдаётся. Версию моста не меняет. Откат: NativeBridge.kt 30.9.
+// Версия: 30.10 (02.12) — `utabOwnLogin(id, on)` / `utabOwnLoginGet(id)` / `utabOwnLoginOk()`: «Вход только на этой вкладке» (UserTabs 9.5, отдельный профиль WebView). Версию моста не меняет: страница проверяет наличие метода.
 // Версия: 30.9 (24.11) — `utabAdHide(id, on)` / `utabAdHideGet(id)`: скрытие пустых рекламных блоков на вкладке-сайте (UserTabs 8.9, AdHider). Версию моста не меняет: страница проверяет наличие метода.
 // Версия: 30.8 (24.11) — `claudeSendTask(tabId, reqId, text)` / `claudeTaskResults()`: сундучок у задачи отправляет её в новый диалог выбранной вкладки Claude вместе с архивом репозитория (ClaudeTabs.sendTask, ClaudeTask.kt). Версию моста не меняет — страница проверяет наличие методов. Откат: NativeBridge.kt 30.7.
 // Версия: 30.7 (22.11) — мост версии 44: `downloadStart` / `downloadStatus` / `downloadCancel` / `downloadRelease` — скачивание по запросу страницы через общий движок с показом в острове (Flibusta → библиотека «Книги»; PageHandoff, ТЗ TZ_downloads.md, этап 2). Откат: NativeBridge.kt 30.6.
@@ -1268,6 +1269,27 @@ class NativeBridge(private val activity: MainActivity) {
     fun utabGetState(id: String?): String {
         if (!activity.pageTrusted || id == null) return "{}"
         return try { activity.userTabs.stateJson(id) } catch (e: Exception) { "{}" }
+    }
+
+    /** Включает/выключает отдельный вход («Вход только на этой вкладке») на вкладке-сайте [id]; страница вкладки пересоздаётся. */
+    @JavascriptInterface
+    fun utabOwnLogin(id: String?, on: Boolean) {
+        if (!activity.pageTrusted || id == null) return
+        activity.runOnUiThread { activity.userTabs.setOwnLogin(id, on) }
+    }
+
+    /** Включён ли отдельный вход на вкладке-сайте [id] (по умолчанию нет). */
+    @JavascriptInterface
+    fun utabOwnLoginGet(id: String?): Boolean {
+        if (!activity.pageTrusted || id == null) return false
+        return try { activity.userTabs.ownLogin(id) } catch (e: Exception) { false }
+    }
+
+    /** Умеет ли WebView отдельные профили (иначе галочку не показываем). */
+    @JavascriptInterface
+    fun utabOwnLoginOk(): Boolean {
+        if (!activity.pageTrusted) return false
+        return try { activity.userTabs.ownLoginSupported() } catch (e: Throwable) { false }
     }
 
     /** Включает/выключает скрытие пустых рекламных блоков на вкладке-сайте [id]; действует на открытую страницу сразу. */

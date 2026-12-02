@@ -4,6 +4,7 @@ package com.app.lifetracker
 // Версия: 9.4 (02.12) — убранные элементы страниц: правило теперь действует на ВСЕХ страницах сайта вкладки (путь не запоминается; хост сравнивается без «www.», дубли склеиваются), у списка есть метка времени `erasedAt` (мс; у списка из прежней версии — 1), её отдаёт `stateJson` (поле `ea`), а `erasedJson` / `setErased` отдают и принимают список целиком — так он ездит между устройствами аккаунта вместе с записью вкладки (usertabs.js 5.11, мосты `utabErasedGet` / `utabErasedSet`). «Вернуть убранное» тоже двигает метку, чтобы очистка дошла до других устройств. Из облака принимаются только безопасные селекторы (без `{ } @ /*`, переводов строки). Откат: UserTabs.kt 9.3.
 // Версия: 9.3 (02.12) — обрезка полей вкладки-сайта настраивается бегунком: `trimDp` / `setTrimDp` (0–`CROP_MAX_DP` dp с каждой стороны, по умолчанию 0 — выкл.; прежняя булева настройка `trim` игнорируется, так что у всех вкладок обрезка теперь выключена). `trim` / `setTrim` оставлены для старой страницы (галочка = `CROP_DP` или 0). ClaudeTab.kt не менялся (там прежние 11 dp). Откат: UserTabs.kt 9.2.
 // Версия: 9.2 (01.12)
+// Версия: 9.5 (02.12) — «Вход только на этой вкладке» (по вкладке, по умолчанию выключено): у вкладки свой профиль WebView `utab_<id>` (как у вкладок Claude), cookie входа в нём не пересекаются с общими и с другими вкладками. Переключение пересоздаёт страницу вкладки (история сохраняется, вход в новом профиле нужно сделать заново); снятие галочки и удаление вкладки удаляют профиль. Нужен WebView с MULTI_PROFILE; не поддерживается — галочки нет. Мост `utabOwnLogin` / `utabOwnLoginGet` / `utabOwnLoginOk`. Откат: UserTabs.kt 9.4.
 // Версия: 9.1 (30.11) — «убрать элемент удержанием»: у WebView вкладки задан `eraseSink` (SelectionMenuWebView 2.2), ластик в круговом меню (SiteSelectionMenu 1.4) убирает элемент страницы, а правило (хост, путь, CSS-селектор) запоминается за вкладкой (`erased`, до 300 штук) и применяется при каждой загрузке страницы (скрипт на начало документа + запасной путь в pageFinished, ElementEraser.kt). `erasedCount` / `clearErased` — число убранного и «вернуть всё» (мост `utabErasedCount` / `utabErasedClear`, кнопка в форме адреса, usertabs.js 5.7). Скрытие пустых блоков (AdHider 2.0) не менялось. Откат: UserTabs.kt 9.0.
 // Версия: 9.0 (29.11) — `open(id, url)`: ссылка из приложения ложится ПОВЕРХ истории вкладки (вкладка «Ссылки» ряда «Интернет», usertabs.js 5.6): «назад» возвращает на прежнюю страницу, сохранённая история и место не стираются (в отличие от `go`). Откат: UserTabs.kt 8.9.
 // Версия: 8.9 (24.11) — скрытие пустых рекламных блоков на странице (AdHider.kt): `setAdHide` / `adHide` (по вкладке, по умолчанию включено), скрипт ставится на начало документа, а если WebView так не умеет — после загрузки страницы. Откат: UserTabs.kt 8.8.
@@ -44,7 +45,9 @@ import android.webkit.WebResourceRequest
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.FrameLayout
+import android.widget.Toast
 import androidx.webkit.JavaScriptReplyProxy
+import androidx.webkit.ProfileStore
 import androidx.webkit.ScriptHandler
 import androidx.webkit.WebMessageCompat
 import androidx.webkit.WebSettingsCompat
@@ -518,6 +521,7 @@ return (location.host||'?')+' | медиа='+o.length+(o.length?' ['+o.join('; '
         var frameSec = 0
         var frameSeen = 0L     // когда кадр сообщил состояние последний раз
         var diagAt = 0L        // когда он записан (пробы раз в секунду пишут не чаще раза в DIAG_EVERY_MS)
+        var profile: String? = null // имя отдельного профиля WebView («Вход только на этой вкладке»); null — общий вход приложения
         var adScript: ScriptHandler? = null // скрипт скрытия пустых рекламных блоков (AdHider), поставленный на начало документа
         var eraseScript: ScriptHandler? = null // скрипт применения убранных элементов (ElementEraser), поставленный на начало документа
     }
@@ -847,10 +851,12 @@ return (location.host||'?')+' | медиа='+o.length+(o.length?' ['+o.join('; '
         }
         stateFile(id).delete()
         iconFile(id).delete()
+        val hadOwn = ownLogin(id)
         val e = prefs.edit()
-        for (name in listOf("home", "url", "sy", "title", "rev", "adhide", "erased", "erasedAt", "trim", "trimdp")) e.remove(k(id, name))
+        for (name in listOf("home", "url", "sy", "title", "rev", "adhide", "erased", "erasedAt", "trim", "trimdp", "ownlogin")) e.remove(k(id, name))
         if (prefs.getString(KEY_LAST, null) == id) e.remove(KEY_LAST)
         e.apply()
+        if (hadOwn) deleteProfile(id)
     }
 
     /** JSON для вкладки: только кэшированные поля (вызывается из потока моста, к WebView не обращается). */
@@ -885,6 +891,10 @@ return (location.host||'?')+' | медиа='+o.length+(o.length?' ['+o.join('; '
     fun pause() {
         for (t in tabs.values) saveTab(t)
         try { CookieManager.getInstance().flush() } catch (e: Exception) { }
+        for (t in tabs.values) { // cookie отдельных профилей («Вход только на этой вкладке») тоже сбрасываются на диск
+            val pn = t.profile ?: continue
+            try { ProfileStore.getInstance().getProfile(pn)?.cookieManager?.flush() } catch (e: Throwable) { }
+        }
         // Служба запускается здесь, пока приложение ещё на экране: из onStop система может запуск не разрешить (окно, если нужно, — в onAppHidden).
         val t = shownTab()
         val v = t?.view
@@ -1472,6 +1482,59 @@ return (location.host||'?')+' | медиа='+o.length+(o.length?' ['+o.join('; '
         }
     }
 
+    // ---------- «Вход только на этой вкладке» (отдельный профиль WebView) ----------
+
+    /** Умеет ли WebView отдельные профили (cookie и хранилище вкладки не общие). */
+    fun ownLoginSupported(): Boolean = ClaudeTab.profilesSupported()
+
+    /** Включён ли отдельный вход на вкладке [id]; по умолчанию нет. */
+    fun ownLogin(id: String): Boolean = ID_RE.matches(id) && prefs.getBoolean(k(id, "ownlogin"), false)
+
+    private fun profileOf(id: String) = "utab_$id"
+
+    /** Cookie вкладки: у вкладки с отдельным входом — её профиля, у остальных — общие. */
+    private fun cookiesOf(t: Tab): CookieManager {
+        val pn = t.profile ?: return CookieManager.getInstance()
+        return try { ProfileStore.getInstance().getOrCreateProfile(pn).cookieManager } catch (e: Throwable) { CookieManager.getInstance() }
+    }
+
+    private fun deleteProfile(id: String) {
+        val pn = profileOf(id)
+        val tryDelete = {
+            try { if (ownLoginSupported() && !ownLogin(id)) ProfileStore.getInstance().deleteProfile(pn) } catch (e: Throwable) { }
+        }
+        tryDelete()
+        handler.postDelayed({ tryDelete() }, 2000) // профиль не удаляется, пока WebView ещё не освобождён: повтор
+    }
+
+    /**
+     * Включает/выключает отдельный вход на вкладке [id]. Страница вкладки пересоздаётся (профиль задаётся только новому WebView):
+     * история и место сохраняются, а вход в новом профиле нужно сделать заново. Главный поток.
+     */
+    fun setOwnLogin(id: String, on: Boolean) {
+        if (!ID_RE.matches(id)) return
+        if (on && !ownLoginSupported()) return
+        if (ownLogin(id) == on) return
+        val t = tabs[id]
+        if (t != null) {
+            if (t.floating) closeFloat(t, true)
+            if (t.bg) endBackground(t, pause = true, sleep = false)
+            saveTab(t) // история и место — в файл, ещё в прежнем профиле
+        }
+        prefs.edit().putBoolean(k(id, "ownlogin"), on).apply()
+        if (t != null) {
+            val v = t.view
+            t.view = null
+            t.ready = false
+            t.profile = null
+            if (v != null) {
+                (v.parent as? ViewGroup)?.removeView(v)
+                v.destroy()
+            }
+        }
+        if (!on) deleteProfile(id)
+    }
+
     // ---------- скрытие пустых рекламных блоков (AdHider) ----------
 
     /** Скрывать ли пустые рекламные блоки на вкладке [id]; по умолчанию да. */
@@ -1735,6 +1798,26 @@ return (location.host||'?')+' | медиа='+o.length+(o.length?' ['+o.join('; '
         t.view?.let { return it }
         evictIfNeeded(t)
         val v = SiteWebView(activity)
+        // Профиль задаётся до любых других действий с WebView.
+        if (ownLogin(t.id)) {
+            val pn = profileOf(t.id)
+            val ok = try {
+                if (!ownLoginSupported()) false else {
+                    ProfileStore.getInstance().getOrCreateProfile(pn)
+                    WebViewCompat.setProfile(v, pn)
+                    true
+                }
+            } catch (e: Throwable) { false }
+            if (ok) t.profile = pn
+            else {
+                // Отдельный вход не вышел: вкладка работает с общим входом, а галочка снимается (чтобы не показывать того, чего нет).
+                prefs.edit().putBoolean(k(t.id, "ownlogin"), false).apply()
+                t.profile = null
+                Toast.makeText(activity, "Отдельный вход недоступен: вкладка использует общий вход", Toast.LENGTH_LONG).show()
+            }
+        } else {
+            t.profile = null
+        }
         v.selectionListener = activity.siteSelectionMenu
         v.eraseSink = { h, p, s -> addErased(t.id, h, p, s) }
         v.hotkeyForwarder = { combo -> activity.forwardHotkey(combo) }
@@ -1804,7 +1887,7 @@ return (location.host||'?')+' | медиа='+o.length+(o.length?' ['+o.join('; '
         } catch (e: Throwable) {
             // не поддерживается этой версией WebView — заголовок остаётся
         }
-        val cookies = CookieManager.getInstance()
+        val cookies = cookiesOf(t)
         cookies.setAcceptCookie(true)
         cookies.setAcceptThirdPartyCookies(v, true)
 
@@ -1815,7 +1898,7 @@ return (location.host||'?')+' | медиа='+o.length+(o.length?' ['+o.join('; '
         // http/https — скачивает само приложение (DownloadLauncher, остров показывает ход); blob: и data: — тоже само (PageDownloads, этап 6)
         v.setDownloadListener { url, ua, cd, mime, _ ->
             try {
-                if (!DownloadLauncher.handlePage(activity, v, url, ua, cd, mime, v.url, "utab_" + t.id)) activity.openExternalLink(Uri.parse(url))
+                if (!DownloadLauncher.handlePage(activity, v, url, ua, cd, mime, v.url, "utab_" + t.id, cookies)) activity.openExternalLink(Uri.parse(url))
             } catch (e: Exception) { }
         }
 
