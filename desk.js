@@ -1,5 +1,6 @@
 /* ===========================================================================
    desk.js
+   Версия: 8.1 (02.12)
    Версия: 8.0 (02.12) — на стол можно выкладывать любые карточки, по одной: кнопка «карточка+» (`deskAddCardBtn`) открывает окно выбора (`deskPick`: вкладки «Карточки» / «Книги» / «Заметки», поиск по названию); нажатие на строку кладёт на стол ОДНУ карточку (в отличие от виджета, где выбирается набор). Карточка — элемент страницы `{ id, type:"card", src, ref, t, x, y, w, ar }`: `src` — откуда (`item` — карточка вкладки «QR-коды», `book` — книга, `note` — заметка), `ref` — id карточки / `bookWidgetId` книги / id заметки, `t` — название на момент добавления. Лицо рисуется заново при каждом показе страницы теми же стилями `.item-card`, что в сетках (ширина × 1,02, цветной выступ снизу; размер — `--item-card-w` = ширина карточки на столе), поэтому цвет, название и обложка всегда свежие; состояние таймеров и будильников живое (`deps.syncCards` после каждой вставки лица: идущий таймер тикает, у будильника верная строка «Заведён» / «Не заведён»). Двигается, масштабируется, переставляется по слоям и убирается со стола так же, как картинка (сама карточка/книга/заметка остаётся); одна и та же карточка на странице — один раз. Источник удалён — вместо лица серая заглушка с прежним названием. Синхронизация 7.0: карточка едет в записи страницы как есть (ссылка на источник, а источники карточек, книг и заметок и так общие у устройств одного аккаунта); в реестр картинок она НЕ попадает (манифест, `registerImage`/`unregisterImages` её пропускают). Нужны правки my.js 160.4 (`cardSources`, `cardNode`, `fitCardText`, `syncCards`) и itemcards.js 54.0 (`deskCardList`, `deskCardNode`, `deskSyncLive`, `fitCardText`). Откат: desk.js 7.0.
    Версия: 7.0 (02.12) — синхронизация раскладки стола между устройствами одного аккаунта (одного кода синхронизации): страницы с картинками,
    рисунками и карточками задач появляются на других устройствах. Раскладка — записи личного binding'а движка (my.js: ветка облака
@@ -65,9 +66,9 @@ window.initDeskModule = function(deps){
   var MAX_PAGES = 50;
   var MAX_ITEMS = 60;           // на одну страницу
   var tasksApi = (deps && deps.tasks) || null; // задачи на столе (my.js): alive(id), copied(), mount(id, onAfter)
-  var TASK_AR = 0.54;           // высота/ширина карточки задачи вместе с верхней полоской — для первичной раскладки (потом берётся настоящая высота)
-  var NEW_TASK_W = 0.92;        // ширина новой карточки задачи, доля ширины стола
+  var TASK_AR = 0.474;          // высота/ширина карточки задачи (1 / --tc-ratio) — для первичной раскладки (потом берётся настоящая высота)
   var TASK_MIN_W = 0.6;         // уже карточка не сжимается: в ряду кнопок не хватит места
+  var DRAG_START_PX = 10;       // на сколько px палец должен сдвинуться по карточке задачи, чтобы это стало перетаскиванием (так же, как у кнопок строки — меньше считается нажатием)
 var MIN_ZOOM = 0.5;           // масштаб всего стола: наименьший и наибольший
 var MAX_ZOOM = 5;
   var NEW_W = 0.3;              // ширина новой картинки, доля ширины стола
@@ -131,6 +132,8 @@ var MAX_ZOOM = 5;
   var gesture = null;
   var Z = { z: 1, tx: 0, ty: 0 }; // масштаб и сдвиг всего стола (только показ, не хранится): экран = z * точка стола + (tx, ty)
   var lastTouchAt = 0;
+  var taskTouch = null;       // палец лёг на карточку задачи: сдвинется дальше DRAG_START_PX — карточка поедет за пальцем; не сдвинется — это нажатие, карточка живёт своими жестами
+  var noClickUntil = 0;       // до этого момента нажатия на карточки гасим: палец только что таскал карточку, а не нажимал в ней
   var saveTimer = null;
   var syncTimer = null;       // отложенная отправка изменённых страниц в облако
   var pendingRecs = null;     // чужие записи, принятые во время жеста/ввода текста — применим, когда он кончится
@@ -189,6 +192,7 @@ var MAX_ZOOM = 5;
     for(var i = 0; i < its.length; i++){
       var it = its[i];
       if(it && it.type === "task" && !it.taskId) continue;
+      if(it && it.type === "task" && it.fit === undefined) it.fit = it.w > 0.9; // прежние карточки с шириной «по умолчанию» подтягиваются к ширине карточки во вкладках задач
       if(it && it.type === "card" && !(CARD_SRC[it.src] === 1 && typeof it.ref === "string" && it.ref)) continue; // битая карточка
       if(it && it.id && isFinite(it.x) && isFinite(it.y) && it.w > 0 && it.ar > 0) clean.push(it);
     }
@@ -408,6 +412,15 @@ var MAX_ZOOM = 5;
     for(var i = 0; i < list.length; i++) if(!on[list[i].id]) out.push(list[i]);
     return out;
   }
+  // Ширина карточки задачи на вкладках задач (modals.css, .task-grid-list): одна колонка; от 788 px ширины окна — две, от 1182 — три,
+  // от 1576 — четыре; зазор колонок 2 px; поля списка по 8 px. Карточка на столе (пока её не растянули вручную, `fit`) берёт ту же ширину,
+  // поэтому вид, размер текста и кнопок у неё такие же, как во вкладках.
+  function listCardW(W){
+    var vw = window.innerWidth || W;
+    var cols = vw >= 1576 ? 4 : vw >= 1182 ? 3 : vw >= 788 ? 2 : 1;
+    return Math.max(1, (W - 16 - (cols - 1) * 2) / cols);
+  }
+  function taskMinW(W){ return Math.min(TASK_MIN_W * W, 0.7 * listCardW(W)); } // уже не сжимается: в ряду кнопок не хватит места
   // выполненные и удалённые задачи со стола уходят; одна задача — одна карточка
   function pruneTasks(){
     if(!tasksApi) return;
@@ -427,11 +440,18 @@ var MAX_ZOOM = 5;
     }
     if(changed) saveNow();
   }
+  // палец лёг в поле правки задачи: там свайп двигает каретку/выделение, карточку не таскаем
+  function inTaskEditor(target, root){
+    for(var n = target; n && n !== root; n = n.parentNode){
+      if(n.className && String(n.className).indexOf("task-editable") !== -1) return true;
+    }
+    return false;
+  }
   function isTaskContent(target){
     var el = hitItem(target);
     if(!el || !el.getAttribute("data-task")) return false;
     for(var n = target; n && n !== el; n = n.parentNode){
-      if(n.className && (String(n.className).indexOf("desk-task-grip") !== -1 || String(n.className).indexOf("desk-handle") !== -1)) return false;
+      if(n.className && String(n.className).indexOf("desk-handle") !== -1) return false;
     }
     return true; // тело карточки: касания — её собственные (правка, двойное касание, кнопки)
   }
@@ -466,8 +486,9 @@ var MAX_ZOOM = 5;
     if(pg.items.length >= MAX_ITEMS){ toast("На странице уже " + MAX_ITEMS + " элементов."); return; }
     var sz = stageSize();
     var hr = sz.w > 0 ? sz.h / sz.w : 1.3;
-    var pos = findSlot(NEW_TASK_W, NEW_TASK_W * TASK_AR, hr);
-    var it = { id: uid(), type: "task", taskId: taskId, x: pos.x, y: pos.y, w: NEW_TASK_W, ar: TASK_AR };
+    var nw = sz.w > 0 ? listCardW(sz.w) / sz.w : 0.92;
+    var pos = findSlot(nw, nw * TASK_AR, hr);
+    var it = { id: uid(), type: "task", taskId: taskId, x: pos.x, y: pos.y, w: nw, ar: TASK_AR, fit: true };
     pg.items.push(it);
     var sh = sheetEl();
     if(sh){
@@ -850,14 +871,11 @@ var MAX_ZOOM = 5;
       "#deskTabRoot .desk-handle{position:absolute;right:0;bottom:0;width:34px;height:34px;}" +
       "#deskTabRoot .desk-handle:after{content:'';position:absolute;right:3px;bottom:3px;width:20px;height:20px;border-radius:50%;" +
         "background:#7F00FF;border:2px solid #fff;box-sizing:border-box;box-shadow:0 1px 3px rgba(0,0,0,.5);}" +
-      "#deskTabRoot .desk-item.desk-task{background:transparent;box-shadow:none;-webkit-user-select:text;user-select:text;-webkit-touch-callout:default;}" +
+      "#deskTabRoot .desk-item.desk-task{background:transparent;box-shadow:none;border-radius:14px;-webkit-user-select:text;user-select:text;-webkit-touch-callout:default;}" +
       "#deskTabRoot .desk-item.desk-task.sel{outline:2px solid #7F00FF;outline-offset:1px;}" +
-      "#deskTabRoot .desk-task-grip{position:relative;height:18px;margin:0 0 2px;border-radius:9px;background:rgba(127,127,127,.38);-webkit-user-select:none;user-select:none;}" +
-      "#deskTabRoot .desk-task-grip i{position:absolute;left:50%;top:50%;width:36px;height:4px;margin:-2px 0 0 -18px;border-radius:2px;background:rgba(0,0,0,.35);}" +
       "#deskTabRoot .desk-task .task-row{display:block;padding:0;border:0;}" +
-      "#deskTabRoot .desk-task .task-body.task-card{box-shadow:0 2px 7px rgba(0,0,0,.38);}" +
-      "#deskTabRoot .desk-task > .desk-handle{top:0;right:0;bottom:auto;width:30px;height:18px;}" +
-      "#deskTabRoot .desk-task > .desk-handle:after{top:1px;right:6px;bottom:auto;width:16px;height:16px;}" +
+      "#deskTabRoot .desk-task > .desk-handle{right:-5px;bottom:-5px;width:26px;height:26px;}" +
+      "#deskTabRoot .desk-task > .desk-handle:after{right:3px;bottom:3px;}" +
       "#deskTabRoot .desk-tp{position:absolute;left:0;top:0;right:0;bottom:0;z-index:25;display:none;background:rgba(0,0,0,.35);}" +
       "#deskTabRoot .desk-tp.on{display:block;}" +
       "#deskTabRoot .desk-tp-box{position:absolute;left:8px;right:8px;bottom:calc(var(--fab-size,30px) + var(--fab-gap,8px) * 2 + 4px);max-height:72%;overflow-y:auto;-webkit-overflow-scrolling:touch;padding:8px;box-sizing:border-box;border-radius:12px;background:#fffef8;box-shadow:0 3px 12px rgba(0,0,0,.45);}" +
@@ -1043,7 +1061,7 @@ var MAX_ZOOM = 5;
 
   // Прямоугольник картинки в пикселях стола, всегда целиком внутри него (только для показа, в данные не пишется).
   function rectOf(it, W, H){
-    var w = it.w * W;
+    var w = (it.type === "task" && it.fit) ? listCardW(W) : it.w * W;
     var maxW = Math.min(W, H / it.ar);
     if(w > maxW) w = maxW;
     if(w < 1) w = 1;
@@ -1093,10 +1111,6 @@ var MAX_ZOOM = 5;
     if(it.type === "task"){
       el.className = "desk-item desk-task";
       el.setAttribute("data-task", "1");
-      var grip = document.createElement("div");
-      grip.className = "desk-task-grip";
-      grip.innerHTML = "<i></i>";
-      el.appendChild(grip);
       var row = document.createElement("div");
       row.className = "task-row";
       row.setAttribute("data-id", it.taskId);
@@ -2191,13 +2205,14 @@ var MAX_ZOOM = 5;
       var it = findItem(g.id);
       if(!it) return;
       var s = dist(pts[0], pts[1]) / g.d0;
-      var maxW = Math.min(sz.w, sz.h / it.ar), minW = (it.type === "task" ? TASK_MIN_W : MIN_W) * sz.w;
+      var maxW = Math.min(sz.w, sz.h / it.ar), minW = it.type === "task" ? taskMinW(sz.w) : MIN_W * sz.w;
       var w = Math.max(minW, Math.min(maxW, g.r0.w * s));
       var h = it.type === "task" ? g.r0.h : w * it.ar;
       var cx = g.r0.x + g.r0.w / 2, cy = g.r0.y + g.r0.h / 2;
       var x = Math.max(0, Math.min(sz.w - w, cx - w / 2));
       var y = Math.max(0, Math.min(sz.h - h, cy - h / 2));
       var rr = { x: x, y: y, w: w, h: h };
+      if(it.type === "task") it.fit = false; // ширину задали руками
       setItemFromRect(it, rr, sz);
       var el = itemEl(g.id); if(el) applyRect(el, rr);
       g.moved = true;
@@ -2224,8 +2239,9 @@ var MAX_ZOOM = 5;
       setItemFromRect(it3, r3, sz);
       var el3 = itemEl(g.id); if(el3) applyRect(el3, r3);
     } else if(it3.type === "task"){ // растяжение карточки задачи: только ширина (высоту задаёт сама карточка), левый верхний угол стоит
-      var nwt = Math.max(TASK_MIN_W * sz.w, Math.min(sz.w - g.r0.x, g.r0.w + dx));
+      var nwt = Math.max(taskMinW(sz.w), Math.min(sz.w - g.r0.x, g.r0.w + dx));
       var r5 = { x: g.r0.x, y: g.r0.y, w: nwt, h: g.r0.h };
+      it3.fit = false; // ширину задали руками
       setItemFromRect(it3, r5, sz);
       var el5 = itemEl(g.id); if(el5) applyRect(el5, r5);
     } else { // resize: масштаб по проекции смещения на диагональ картинки, левый верхний угол стоит
@@ -2270,7 +2286,22 @@ var MAX_ZOOM = 5;
       lastTouchAt = Date.now();
       if(e.touches.length > 2) return;
       if(paletteOpen) setPalette(false);
-      if(e.touches.length === 1 && isTaskContent(e.target)){ gesture = null; return; } // карточка задачи: касания не перехватываем, иначе не придут клики
+      if(e.touches.length === 1 && isTaskContent(e.target)){ // карточка задачи: касания не перехватываем, иначе не придут клики
+        gesture = null;
+        taskTouch = null;
+        var tel = hitItem(e.target), tid = tel ? tel.getAttribute("data-id") : null;
+        if(tid && findItem(tid)){
+          var tpt = localPoint(e.touches[0]);
+          if(selId !== tid || selMark){
+            var tits = page().items;
+            if(tits[tits.length - 1].id !== tid) bringTo(tid, true);
+            select(tid); // выбранной карточке показывается фиолетовая точка в правом нижнем углу (растянуть/сузить)
+          }
+          if(!inTaskEditor(e.target, tel)) taskTouch = { id: tid, rx: tpt.rx, ry: tpt.ry, sx: tpt.x, sy: tpt.y };
+        }
+        return;
+      }
+      taskTouch = null;
       if(e.cancelable) e.preventDefault();
       if(e.target && e.target.id === "deskZoomBadge"){ gesture = null; resetZoom(); return; }
       var pts = pointsOf(e);
@@ -2285,12 +2316,28 @@ var MAX_ZOOM = 5;
     }, { passive: false });
     st.addEventListener("touchmove", function(e){
       lastTouchAt = Date.now();
+      if(!gesture && taskTouch){
+        if(e.touches.length !== 1){ taskTouch = null; return; }
+        var tm = localPoint(e.touches[0]);
+        if(Math.abs(tm.rx - taskTouch.rx) <= DRAG_START_PX && Math.abs(tm.ry - taskTouch.ry) <= DRAG_START_PX) return; // ещё нажатие
+        var tit = findItem(taskTouch.id), tsz = stageSize();
+        if(tit && tsz.w > 0){
+          // палец сдвинулся: карточка едет за ним (как картинка); нажатия внутри карточки после этого не засчитываются
+          gesture = { type: "move", id: tit.id, sx: taskTouch.sx, sy: taskTouch.sy, r0: rectOf(tit, tsz.w, tsz.h), moved: false };
+          noClickUntil = Date.now() + 700;
+        }
+        taskTouch = null;
+      }
       if(!gesture) return;
       if(e.cancelable) e.preventDefault();
       moveGesture(pointsOf(e));
     }, { passive: false });
     function touchDone(e){
       lastTouchAt = Date.now();
+      if(!e.touches || e.touches.length === 0){
+        if(gesture && gesture.type === "move" && gesture.moved && findItem(gesture.id) && findItem(gesture.id).type === "task") noClickUntil = Date.now() + 400; // «клик» после отпускания пальца — не нажатие в карточке
+        taskTouch = null;
+      }
       if(e.touches && e.touches.length === 1 && gesture && gesture.type === "mpinch"){
         var mpId = gesture.id, mp0 = findMark(mpId);
         saveNow();
@@ -2323,12 +2370,18 @@ var MAX_ZOOM = 5;
     st.addEventListener("touchend", touchDone, { passive: true });
     st.addEventListener("touchcancel", function(){
       lastTouchAt = Date.now();
+      taskTouch = null;
       var gc = gesture;
       gesture = null;
       if(!gc) return;
       if(gc.type === "draw" || gc.type === "text" || gc.type === "mmove" || gc.type === "mhandle" || gc.type === "mpinch") endMarkGesture(gc);
       else if(gc.type !== "swipe" && gc.type !== "zoom" && gc.type !== "pan") saveNow();
     }, { passive: true });
+
+    // после перетаскивания карточки задачи нажатие в ней не засчитывается (правка, двойное касание, кнопки)
+    st.addEventListener("click", function(e){
+      if(Date.now() < noClickUntil){ e.stopPropagation(); e.preventDefault(); }
+    }, true);
 
     // колесо мыши (браузер на компьютере) — масштаб стола вокруг указателя
     st.addEventListener("wheel", function(e){
