@@ -1,7 +1,8 @@
 /* ===========================================================================
    my.js
    Основная логика приложения «График чтения Библии»
-   Версия: 162.4 (02.12)
+   Версия: 162.5 (02.12)
+   Версия: 162.5 (02.12) — содержание «Перевода Нового мира» в ридере: долгое нажатие на квадратик главы ставит («прочитано сегодня», обычный зелёный цвет) или снимает отметку чтения — ту же `state[«Книга|глава»]`, что в графике чтения Библии (`toggleBibleChapterRead`, `bookReaderBibleRef`); квадратик отмеченной главы выделен (`.is-read`). Откат: my.js 162.4.
    Версия: 162.4 (02.12) — скрепка «Вставить картинку» перенесена из нижнего ряда в карточку задачи (кнопка `.task-attach-btn` в правке задачи и комментария, `renderTaskRowEdit`/`renderRowEdit`/`renderCommentRowEdit`); нижняя кнопка `#taskAttachBtn` осталась невидимой — пустое место (modals.css 24.4). Откат: my.js 162.3.
    Версия: 162.3 (02.12) — нижние вкладки и окно настроек больше не зависят от экранной клавиатуры: раскладка (`layoutSettingsModal`, заплатки углов) берёт устойчивую высоту `settingsViewportH` вместо `window.innerHeight` — уменьшение высоты из-за клавиатуры игнорируется, рост/поворот/полноэкранный режим принимаются; пересчёт по `resize` больше не пропускается при фокусе в редакторе (из-за этого после закрытия клавиатуры нижний ряд зависал посреди экрана). Откат: my.js 162.2.
    Версия: 162.2 (02.12) — угол окна настроек: нижний ряд вкладок встал вплотную к правому краю рамки (modals.css 24.3, `inset-inline-end:0`), поэтому кнопка-язычок (`.settings-fab`) в `layoutSettingsModal` ставится вплотную к ряду, без зазора 1px (иначе она сдвинулась бы на 1px относительно боковой колонки; для левши — зеркально). Откат: my.js 162.1.
@@ -18156,6 +18157,83 @@
     }
   }
 
+  // ---- Отметка чтения главы Библии из содержания ридера «Перевода Нового мира» (долгое нажатие на квадратик) ----
+  // Квадратик ↔ глава графика чтения: ch.bk = {b: название книги в epub, n: номер}. Название ищем среди книг графика
+  // (sections) без учёта регистра, ё/е и неразрывных пробелов, плюс несколько вариантов написаний; если по названиям не
+  // сошлось, но в epub ровно 66 книг подряд — сопоставляем по порядку (канон Бытие … Откровение).
+  var BIBLE_BOOK_ALIASES = {
+    "судьи": "Судей", "екклесиаст": "Экклезиаст", "екклезиаст": "Экклезиаст", "экклесиаст": "Экклезиаст",
+    "песнь песней": "Песня Соломона", "песня песней": "Песня Соломона", "песнь соломона": "Песня Соломона",
+    "1 паралипоменон": "1 Летопись", "2 паралипоменон": "2 Летопись", "1 летописей": "1 Летопись", "2 летописей": "2 Летопись",
+    "иисус навин": "Иисус Навин", "иисуса навина": "Иисус Навин"
+  };
+  function bibleBookNorm(s){
+    return String(s || "").replace(/\u00A0/g, " ").toLowerCase().replace(/\u0451/g, "\u0435").replace(/[.\s]+/g, " ").trim();
+  }
+  function bookReaderBibleBookMap(){
+    if(!bookReaderState || !bookReaderState.chapters) return {};
+    if(bookReaderState.bibleBookMap && bookReaderState.bibleBookMapFor === bookReaderState.chapters) return bookReaderState.bibleBookMap;
+    var byNorm = {}, names = [];
+    sections.forEach(function(sec){ sec.books.forEach(function(b){ byNorm[bibleBookNorm(b[0])] = b[0]; names.push(b[0]); }); });
+    var epubBooks = [];
+    bookReaderState.chapters.forEach(function(ch){
+      if(ch && ch.bk && epubBooks.indexOf(ch.bk.b) < 0) epubBooks.push(ch.bk.b);
+    });
+    var map = {};
+    epubBooks.forEach(function(eb, i){
+      var norm = bibleBookNorm(eb);
+      var hit = byNorm[norm] || (BIBLE_BOOK_ALIASES[norm] && byNorm[bibleBookNorm(BIBLE_BOOK_ALIASES[norm])]) || null;
+      if(!hit && epubBooks.length === names.length) hit = names[i];
+      if(hit) map[eb] = hit;
+    });
+    bookReaderState.bibleBookMap = map;
+    bookReaderState.bibleBookMapFor = bookReaderState.chapters;
+    return map;
+  }
+  // -> {book, num} — книга и глава графика чтения для главы epub, либо null (не библейская глава / нет такой главы в графике)
+  function bookReaderBibleRef(ch){
+    if(!ch || !ch.bk) return null;
+    var book = bookReaderBibleBookMap()[ch.bk.b];
+    if(!book) return null;
+    var cnt = 0;
+    sections.forEach(function(sec){ sec.books.forEach(function(b){ if(b[0] === book) cnt = b[2]; }); });
+    if(!(ch.bk.n >= 1 && ch.bk.n <= cnt)) return null;
+    return { book: book, num: ch.bk.n };
+  }
+  // Ставит отметку «прочитано сегодня» обычным (зелёным) цветом или снимает её — так же, как галочка главы в графике
+  // (обработчик "change" в initPage), и сразу обновляет график. Возвращает true, если глава теперь отмечена.
+  function toggleBibleChapterRead(bookName, chapterNum){
+    var key = chapterKey(bookName, chapterNum);
+    var prevRec = state[key];
+    var wasChecked = !!(prevRec && prevRec.c);
+    var now = Date.now();
+    var colorOn = getColorMarkEnabled();
+    if(!wasChecked){
+      if(!state["__firstRead"] || state["__firstRead"].c == null) setFirstReadState(now);
+      state[key] = colorOn ? {c: true, t: now, clr: "green"} : {c: true, t: now};
+      checkedPerBook[bookName] = (checkedPerBook[bookName] || 0) + 1;
+      totalChecked++;
+    } else {
+      if(prevRec.c === true && startOfDay(prevRec.t) === startOfDay(now)) addTodayExcludedKey(key);
+      state[key] = {c: false, t: now};
+      checkedPerBook[bookName] = Math.max(0, (checkedPerBook[bookName] || 0) - 1);
+      totalChecked = Math.max(0, totalChecked - 1);
+    }
+    var input = chapterInputs[key];
+    if(input){
+      input.checked = !wasChecked;
+      applyChapterColorClass(input.parentElement, (!wasChecked && colorOn) ? "green" : null);
+    }
+    saveLocalStateNow();
+    updateBookProgress(bookName);
+    updateHideProgressBadge();
+    updateOverallProgress();
+    updateMissedBanner();
+    scheduleCloudPush();
+    try{ refreshYearGridIfOpen(); }catch(eY){}
+    return !wasChecked;
+  }
+
   function renderBookReaderChapters(container){
     var html = '<div class="mdeditor-tab book-reader-tab"><h3 class="common-tab-title">' + escapeHtml(bookReaderState.name) + ' — главы</h3>';
     html += '<div class="mdeditor-list" id="bookChaptersList">';
@@ -18172,7 +18250,9 @@
           html += '<div class="book-chapters-bookname">' + escapeHtml(String(ch.bk.b).replace(/\u00A0/g, " ")) + '</div><div class="book-chapters-grid">';
           openBook = ch.bk.b;
         }
-        html += '<button type="button" class="book-chapters-cell" data-idx="' + idx + '">' + ch.bk.n + '</button>';
+        var cellRef = bookReaderBibleRef(ch);
+        var cellRead = cellRef && isChecked(chapterKey(cellRef.book, cellRef.num));
+        html += '<button type="button" class="book-chapters-cell' + (cellRead ? ' is-read' : '') + '" data-idx="' + idx + '">' + ch.bk.n + '</button>';
         return;
       }
       closeGrid();
@@ -18186,7 +18266,21 @@
     var listEl = document.getElementById("bookChaptersList");
     if(listEl){
       listEl.querySelectorAll(".mdeditor-row, .book-chapters-cell").forEach(function(row){
+        // Квадратик главы Библии: долгое нажатие ставит/снимает отметку чтения за сегодня — ту же, что в графике
+        // чтения (одно значение state[«Книга|глава»]); обычный тап по-прежнему открывает главу.
+        var press = null;
+        if(row.classList.contains("book-chapters-cell")){
+          press = LTPress.bind(row, { ms: 450, onLong: function(){
+            var chIdx = parseInt(row.getAttribute("data-idx"), 10);
+            var ref = bookReaderBibleRef(bookReaderState && bookReaderState.chapters && bookReaderState.chapters[chIdx]);
+            if(!ref) return;
+            var nowRead = toggleBibleChapterRead(ref.book, ref.num);
+            row.classList.toggle("is-read", nowRead);
+            try{ if(navigator.vibrate) navigator.vibrate(25); }catch(eV){}
+          } });
+        }
         row.addEventListener("click", function(){
+          if(press && press.consume()) return; // долгое нажатие уже отметило главу — тап не открывает её
           if(bookTraceOn()) bookTrace("КЛИК по строке содержания, data-idx=" + row.getAttribute("data-idx"));
           jumpToChapterFromChaptersList(parseInt(row.getAttribute("data-idx"), 10));
         });
