@@ -1,5 +1,6 @@
 /* ===========================================================================
    mdeditor.js
+   Версия: 27.2 (02.12) — скрепка «Вставить картинку» (`#mdEditorImageBtn`) перенесена из нижнего ряда в шапку карточки заметки (слева от названия, класс `.mdeditor-attach-btn`); в нижнем ряду на её месте пустое место (`#mdEditorFabSlotEmpty`, невидимая кнопка). Откат: mdeditor.js 27.1.
    Версия: 27.1 (01.12) — `ctxSelectAll`: выделить весь текст открытой заметки (круговое меню, ctxmenu.js 2.4). Откат: mdeditor.js 27.0.
    Версия: 27.0 (30.11)
    Версия: 26.0 (29.11) — структурная правка: вкладки заметок («Мои заметки», «Закладки», «Забытые») открываются и работают БЕЗ настроенной синхронизации — локально, только на этом устройстве (раньше без `syncId` показывался экран «настройте синхронизацию»). `initNotesModule` и старт модуля всегда грузят IndexedDB-кэш (`preloadNotesCache`); облачные push/pull без `syncId` и раньше молча пропускались. Метка `mdNotesOwner_v1` (localStorage, `ensureNotesOwner`): «local» — заметки созданы без синхронизации, «acc» — принадлежат аккаунту (в т.ч. у отключённого устройства). Новое `MdEditor.onSyncEnabled()` (my.js, handleCreateCode): после создания кода все локальные заметки заново ставятся в очередь и уходят в облако (dirty-флаги движка живут только в памяти). `resetLocalNotesForAccountSwitch` при метке «local» ничего не стирает: заметки отправляются в подключаемый аккаунт и сливаются с его заметками; при «acc» — обнуляет, как раньше (чужие заметки в новый аккаунт не утекают). `renderSetupScreen` теперь только «Загрузка…». Откат: mdeditor.js 25.14, my.js 156.2.
@@ -4990,7 +4991,7 @@ window.initMdEditorModule = function(deps){
       "Ссылка на другую заметку: " + code("[[название]]") + ". Нажатие открывает заметку с таким названием, а если её ещё нет — создаёт новую. " +
       "Все заметки, на которые ссылается эта, показываются в шапке под названием — нажатие по названию тоже открывает её.");
     html += row(btnIcon(PAPERCLIP_ICON_SVG),
-      "Картинка: " + code("![[имя.png]]") + ". Кнопка со скрепкой вставляет картинку в то место, где стоит курсор.");
+      "Картинка: " + code("![[имя.png]]") + ". Кнопка со скрепкой (в шапке заметки, слева от названия) вставляет картинку в то место, где стоит курсор.");
     html += row(btnIcon(PLUS_ICON_SVG),
       "Таймер: кнопка «+» → «Таймер» создаёт новый таймер прямо в заметке (название и время). Он виден карточкой, текст заметки её обтекает. " +
       "Нажатие по карточке запускает и останавливает таймер, долгое нажатие — изменить или удалить. В тексте это " + code("{{timer:…}}") + ".");
@@ -5042,6 +5043,8 @@ window.initMdEditorModule = function(deps){
     container.innerHTML =
       '<div class="mdeditor-tab mdeditor-editor-tab">' +
         '<div class="mdeditor-title-row" id="mdEditorTitleRow">' +
+          // скрепка «Вставить картинку» — в самой карточке заметки, слева от названия (раньше стояла в нижнем ряду)
+          '<button type="button" class="mdeditor-attach-btn" id="mdEditorImageBtn" title="Вставить картинку">' + PAPERCLIP_ICON_SVG + '</button>' +
           '<span class="mdeditor-title" id="mdEditorTitle" title="Нажмите, чтобы переименовать"></span>' +
           '<button type="button" class="mdeditor-delete-btn visible" id="mdEditorDeleteBtn" title="Удалить заметку">' + DELETE_ICON_SVG + '</button>' +
           '<button type="button" class="mdeditor-bookmark-btn visible" id="mdEditorBookmarkBtn" title="Закладка">' + BOOKMARK_ICON_SVG + '</button>' +
@@ -5069,7 +5072,8 @@ window.initMdEditorModule = function(deps){
           '<span class="item-filter-wrap"><div class="item-type-menu item-filter-menu" id="mdEditorPlusMenu" style="display:none;">' +
             '<button type="button" class="workbooks-run-btn" data-act="timer">Таймер</button>' +
           '</div><button type="button" class="mdeditor-fab-btn" id="mdEditorPlusBtn" title="Добавить в заметку">' + PLUS_ICON_SVG + '</button></span>' +
-          '<button type="button" class="mdeditor-fab-btn" id="mdEditorImageBtn" title="Вставить картинку">' + PAPERCLIP_ICON_SVG + '</button>' +
+          // пустое место на месте бывшей скрепки (невидимая, неактивная кнопка той же ширины — соседние кнопки не сдвигаются)
+          '<button type="button" class="mdeditor-fab-btn" id="mdEditorFabSlotEmpty" tabindex="-1" aria-hidden="true" disabled style="visibility:hidden;"></button>' +
           '<button type="button" class="mdeditor-fab-btn" id="mdEditorQrBtn" title="QR-код заметки">' + QR_ICON_SVG + '</button>' +
           '<button type="button" class="mdeditor-fab-btn" id="mdEditorModeBtn" title="Переключить режим кода">' + (codeMode ? EYE_ICON_SVG : CODE_ICON_SVG) + '</button>' +
           // полноэкранный режим — сразу слева от «домика»

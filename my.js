@@ -1,7 +1,8 @@
 /* ===========================================================================
    my.js
    Основная логика приложения «График чтения Библии»
-   Версия: 162.2 (02.12)
+   Версия: 162.3 (02.12)
+   Версия: 162.3 (02.12) — нижние вкладки и окно настроек больше не зависят от экранной клавиатуры: раскладка (`layoutSettingsModal`, заплатки углов) берёт устойчивую высоту `settingsViewportH` вместо `window.innerHeight` — уменьшение высоты из-за клавиатуры игнорируется, рост/поворот/полноэкранный режим принимаются; пересчёт по `resize` больше не пропускается при фокусе в редакторе (из-за этого после закрытия клавиатуры нижний ряд зависал посреди экрана). Откат: my.js 162.2.
    Версия: 162.2 (02.12) — угол окна настроек: нижний ряд вкладок встал вплотную к правому краю рамки (modals.css 24.3, `inset-inline-end:0`), поэтому кнопка-язычок (`.settings-fab`) в `layoutSettingsModal` ставится вплотную к ряду, без зазора 1px (иначе она сдвинулась бы на 1px относительно боковой колонки; для левши — зеркально). Откат: my.js 162.1.
    Версия: 162.1 (02.12) — метка «в очереди» у сундучка ставится и снимается на месте в обе стороны (`claudeQueueRefreshButtons`): раньше она только снималась, поэтому задача, отправленная с картинками (очередь выяснялась после отрисовки строки), на вкладке без перерисовки списка (Инбокс) показывала бегущую дугу «агент работает» наравне с настоящей работающей; после смены вкладки всё становилось правильно. Откат: my.js 162.0.
    Версия: 161.0 (02.12) — структурная правка: комментарии и их архив — карточки как у задач. Строка комментария (`.comment-card`) превращается в карточку тем же `taskCardize`/`fitTaskCard` (вместо цветной полосы-кнопки — неподвижная полоса цвета темы `.comment-card-strip`); жесты те же, что у задач (`bindTaskRowGestures`): тап — правка, двойной тап — в архив, удержание — появляется крестик «удалить» (постоянного крестика в ряду кнопок больше нет; остальные кнопки прежние: карандаш, в начало, в конец, в архив). Шеврон «показать полностью» убран: карточка свёрнута по высоте, полный текст виден при правке. Архив: записи — такие же карточки (дата — справа внизу), тап по карточке разворачивает/сворачивает её (`comment-card-expanded`, `applyCommentArchiveCard`). Под кнопкой «Архив» — проставка (`.comment-archive-spacer`), чтобы кнопку можно было поднять над нижним рядом кнопок; распорка внутри самого списка комментариев убрана. Нужен modals.css 24.0. Откат: my.js 160.4, modals.css 23.14.
@@ -10700,6 +10701,47 @@
   // вкладок (ряд прибит к правому краю, его левый край зависит от числа видимых вкладок). Ширина — до левого
   // края самой левой видимой вкладки + 14px под её скруглённый угол; высота и положение — по ряду. В раскладке
   // левши ряд слева, а заплатка справа (inset-inline-start) — ширина считается от правого края экрана.
+  // ---- Высота окна настроек не зависит от экранной клавиатуры (02.12) ----
+  // Окно и нижний ряд вкладок считаются от высоты окна браузера (window.innerHeight). Клавиатура её уменьшает (на части
+  // WebView/браузеров) и возвращает обратно — и если пересчёт при этом пропускался (в фокусе редактор заметки: см. resize ниже) или
+  // ловил промежуточную высоту, нижние вкладки «подпрыгивали» и после закрытия клавиатуры оставались посреди экрана. Нижние вкладки
+  // не должны менять положение никогда, поэтому раскладка берёт «устойчивую» высоту: уменьшение высоты, вызванное клавиатурой
+  // (в фокусе поле ввода, видна клавиатура или высота упала разом на >12%), игнорируется; рост и смена ширины (поворот) принимаются
+  // сразу; полноэкранный режим сбрасывает запомненное (settingsViewportReset).
+  var settingsVP; // {h, w}; без инициализатора — ранний вызов layoutSettingsModal не должен затираться этой строкой
+  var settingsLayoutKey = "";
+  function settingsEditableFocused(){
+    var a = document.activeElement;
+    if(!a || a === document.body) return false;
+    if(a.isContentEditable) return true;
+    var t = a.tagName;
+    return t === "INPUT" || t === "TEXTAREA" || t === "SELECT";
+  }
+  function settingsKeyboardUp(){
+    try{ if(window.AppKeyboard && window.AppKeyboard.getTop && window.AppKeyboard.getTop() != null) return true; }catch(e){}
+    return settingsEditableFocused();
+  }
+  function settingsViewportH(){
+    var h = window.innerHeight, w = window.innerWidth;
+    if(!settingsVP) settingsVP = {h: h, w: w};
+    if(w !== settingsVP.w){ settingsVP.w = w; settingsVP.h = h; return h; }   // поворот экрана / смена размера окна
+    if(h >= settingsVP.h){ settingsVP.h = h; return h; }                      // клавиатура ушла / окно выросло
+    if(typeof fsSettleUntil === "number" && Date.now() < fsSettleUntil){ settingsVP.h = h; return h; } // вход/выход из полноэкранного режима
+    if(settingsKeyboardUp() || (settingsVP.h - h) > settingsVP.h * 0.12) return settingsVP.h; // клавиатура: раскладка стоит на месте
+    settingsVP.h = h;
+    return h;
+  }
+  function settingsViewportReset(){ settingsVP = {h: window.innerHeight, w: window.innerWidth}; }
+  // уменьшение высоты, которое не оказалось клавиатурой (фокуса в поле нет, клавиатуры нет) — принимаем и пересчитываем
+  var settingsVPReconcileTimer = null;
+  function scheduleSettingsViewportReconcile(){
+    clearTimeout(settingsVPReconcileTimer);
+    settingsVPReconcileTimer = setTimeout(function(){
+      if(!settingsVP || window.innerHeight >= settingsVP.h || settingsKeyboardUp()) return;
+      settingsVP.h = window.innerHeight;
+      layoutSettingsModal();
+    }, 700);
+  }
   var settingsCornerPatchBL = document.querySelector(".settings-corner-patch-bl");
   var settingsCornerPatchBR = document.querySelector(".settings-corner-patch-br");
   function updateSettingsCornerPatchBottomHeight(){
@@ -10718,7 +10760,7 @@
     }
     var rtl = document.documentElement.classList.contains("lefty");
     var vw = document.documentElement.clientWidth || window.innerWidth;
-    var vh = document.documentElement.clientHeight || window.innerHeight;
+    var vh = settingsViewportH(); // не зависит от клавиатуры (см. выше)
     var w = rtl ? (vw - rr.right) : rr.left;
     w = Math.max(0, w) + SETTINGS_TAB_CORNER_RADIUS;
     settingsCornerPatchBL.style.width = Math.round(w) + "px";
@@ -10830,7 +10872,9 @@
     // запас под ряд — ровно его высота (35px, .settings-tab-gear). Большой экран: прежние 37px.
     var PHONE_LAYOUT = !!(window.matchMedia && window.matchMedia("(max-width:600px)").matches);
     var ANDROID_NAV_BAR_H = PHONE_LAYOUT ? 35 : 37; // px, замерено по скриншоту пользователя + 20px, чтобы поднять кнопку-язычок (.settings-fab) выше; уменьшено на 15px, затем поднято на 2px, затем опущено ещё на 8px (вместе с рядами вкладок и кнопкой — см. .settings-tabs/.settings-tabs-gear в modals.css), чтобы у окна не было "дыры" между его нижним краем и рядами
-    var fabTop = window.innerHeight - (readingFull ? 0 : ANDROID_NAV_BAR_H);
+    var layoutVH = settingsViewportH(); // устойчивая высота: клавиатура её не меняет, нижние вкладки не прыгают
+    settingsLayoutKey = layoutVH + "x" + window.innerWidth;
+    var fabTop = layoutVH - (readingFull ? 0 : ANDROID_NAV_BAR_H);
     var minTop = naturalTop; // не даём окну вылезти выше верхнего края оверлея
     // Высота окна больше не фиксируется числом.
     var desiredTop = minTop;
@@ -10888,7 +10932,7 @@
       }
       var hasGearRow = !!(gearRowRect && gearRowRect.width > 0);
       var gearRowRight = hasGearRow ? gearRowRect.right : frameRect.left;
-      var fabTopPx = readingFull ? (window.innerHeight - ANDROID_NAV_BAR_H) : frameRect.bottom;
+      var fabTopPx = readingFull ? (layoutVH - ANDROID_NAV_BAR_H) : frameRect.bottom;
       if(readingFull) settingsModalOverlay.classList.add("reading-mode-active");
       // Раскладка для левши: ряд вкладок уже стоит слева (см. html.lefty в modals.css, замеры выше
       // — по реальным координатам), язычок ставится зеркально — вплотную СЛЕВА от ряда (тот же
@@ -21837,6 +21881,7 @@
   var fsSettleRaf = 0;
   var fsSettleLast = "";
   function relayoutNowAfterFullscreenChange(){
+    settingsViewportReset(); // полноэкранный режим меняет высоту по-настоящему — запомненная устойчивая высота больше не верна
     if(document.activeElement && document.activeElement.isContentEditable) return;
     layoutSettingsModal();
     if(typeof refitAllVisibleTaskBodies === "function") refitAllVisibleTaskBodies();
@@ -21883,9 +21928,14 @@
       // поле визуально "прыгает" или клавиатура закрывается, не дав дописать (см. ТЗ пользователя
       // от 02.09 — создание/редактирование задачи). Как только фокус уйдёт (blur), при следующем
       // реальном ресайзе геометрия досчитается как обычно.
-      if(document.activeElement && document.activeElement.isContentEditable) return;
+      // 02.12: пересчёт НЕ пропускаем насовсем — раньше при фокусе в редакторе после закрытия клавиатуры (фокус остаётся) высота
+      // окна навсегда оставалась «клавиатурной», и нижние вкладки зависали посреди экрана. Теперь высота устойчива
+      // (settingsViewportH): если клавиатура ничего не меняет, раскладка не трогается; если высота изменилась по-настоящему — пересчёт.
+      var vhNow = settingsViewportH();
+      if(settingsEditableFocused() && (vhNow + "x" + window.innerWidth) === settingsLayoutKey) return;
       layoutSettingsModal();
     }, 120);
+    scheduleSettingsViewportReconcile();
   });
 
   // ===================== ДОПОЛНИТЕЛЬНЫЙ СЧЁТЧИК ЧАСОВ =====================

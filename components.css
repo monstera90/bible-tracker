@@ -1,5 +1,6 @@
 /* ===========================================================================
    components.css
+   Версия: 27.6 (02.12) — скрепка в шапке карточки заметки: `.mdeditor-attach-btn` (слева от названия). Откат: components.css 27.5.
    Версия: 27.5 (02.12) — кнопка «Зафиксировать плавающий таймер» под списком стилей плавающих часов: `.fclock-lock-btn` (+ `.on`), `.fclock-lock-note`. Откат: components.css 27.4.
    Версия: 27.4 (01.12) — список стилей плавающих часов под галочкой в «Дополнительных возможностях»: `.fclock-styles`, `.fclock-style-opt` (+ `.selected`), `.fclock-style-dot`, `.fclock-style-name`, `.fclock-style-img`. Откат: components.css 27.3.
    Версия: 27.3 (30.11) — ссылки epub (`.book-reader-link`): убрано пунктирное подчёркивание, остался только акцентный цвет. Откат: components.css 27.2.
@@ -2340,6 +2341,30 @@
      (вынут из потока, вертикально по центру строки), тот же отступ 28px,
      что и в .mdeditor-list-grid ниже по файлу (26px ширина кнопки + 2px) —
      ТЗ пользователя от 13.09. */
+  /* скрепка «Вставить картинку» — в шапке карточки заметки, слева от названия (левое поле .mdeditor-title 60px уже
+     зарезервировано симметрично правому), тем же приёмом, что закладка/крестик справа: вынута из потока, по центру строки */
+  .mdeditor-attach-btn{
+    position:absolute;
+    left:0;
+    top:50%;
+    transform:translateY(-50%);
+    display:inline-flex;
+    align-items:center;
+    justify-content:center;
+    width:26px;height:26px;
+    flex-shrink:0;
+    padding:0;
+    border:none;
+    border-radius:6px;
+    background:transparent;
+    color:var(--wood);
+    cursor:pointer;
+    -webkit-tap-highlight-color:transparent;
+  }
+  .mdeditor-attach-btn svg{ width:18px; height:18px; }
+  @media (hover:hover) and (pointer:fine){
+    .mdeditor-attach-btn:hover{ background:var(--parchment-dark); }
+  }
   .mdeditor-title-row .mdeditor-delete-btn{
     position:absolute;
     right:28px;
