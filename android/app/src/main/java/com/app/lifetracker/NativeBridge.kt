@@ -1,4 +1,5 @@
 package com.app.lifetracker
+// Версия: 31.3 (02.12) — `utabErasedGet(id)` / `utabErasedSet(id, at, rulesJson)`: список убранных на вкладке-сайте элементов целиком (с меткой времени) — страница отправляет его в облако вместе с записью вкладки и принимает с других устройств (UserTabs 9.4, usertabs.js 5.11). Версию моста не меняет: страница проверяет наличие методов. Откат: NativeBridge.kt 31.2.
 // Версия: 31.2 (02.12) — `scrollCaptureLog()`: журнал длинного скриншота (InnerScrollCapture 3.0) для кнопки отладки. Версию моста не меняет: страница проверяет наличие метода. Откат: NativeBridge.kt 31.1.
 // Версия: 31.1 (01.12)
 // Версия: 31.0 (01.12) — `commitFixZip()` / `commitFixZipState()` (AutoCommit.commitFromDownloads): кнопка «Закоммитить fix.zip» на экране «Агенты» — архив из папки «Загрузки» коммитится в репозиторий. Версию моста не меняет — страница проверяет наличие методов. Откат: NativeBridge.kt 30.21.
@@ -1323,6 +1324,20 @@ class NativeBridge(private val activity: MainActivity) {
     fun utabErasedClear(id: String?) {
         if (!activity.pageTrusted || id == null) return
         activity.runOnUiThread { activity.userTabs.clearErased(id) }
+    }
+
+    /** Список убранного на вкладке-сайте [id] целиком: `{"at":метка,"r":[{"h","s"}]}` (для синхронизации между устройствами). */
+    @JavascriptInterface
+    fun utabErasedGet(id: String?): String {
+        if (!activity.pageTrusted || id == null) return "{}"
+        return try { activity.userTabs.erasedJson(id) } catch (e: Exception) { "{}" }
+    }
+
+    /** Принимает список убранного с другого устройства ([at] — его метка, [rulesJson] — массив правил); берётся, только если новее своего. */
+    @JavascriptInterface
+    fun utabErasedSet(id: String?, at: Double, rulesJson: String?) {
+        if (!activity.pageTrusted || id == null || rulesJson == null) return
+        activity.runOnUiThread { activity.userTabs.setErased(id, at.toLong(), rulesJson) }
     }
 
     /** Значок сайта как data:image/png;base64 (пусто, пока сайт его не отдал). */

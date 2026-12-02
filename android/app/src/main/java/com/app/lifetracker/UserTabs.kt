@@ -1,4 +1,5 @@
 package com.app.lifetracker
+// Версия: 9.4 (02.12) — убранные элементы страниц: правило теперь действует на ВСЕХ страницах сайта вкладки (путь не запоминается; хост сравнивается без «www.», дубли склеиваются), у списка есть метка времени `erasedAt` (мс; у списка из прежней версии — 1), её отдаёт `stateJson` (поле `ea`), а `erasedJson` / `setErased` отдают и принимают список целиком — так он ездит между устройствами аккаунта вместе с записью вкладки (usertabs.js 5.11, мосты `utabErasedGet` / `utabErasedSet`). «Вернуть убранное» тоже двигает метку, чтобы очистка дошла до других устройств. Из облака принимаются только безопасные селекторы (без `{ } @ /*`, переводов строки). Откат: UserTabs.kt 9.3.
 // Версия: 9.3 (02.12) — обрезка полей вкладки-сайта настраивается бегунком: `trimDp` / `setTrimDp` (0–`CROP_MAX_DP` dp с каждой стороны, по умолчанию 0 — выкл.; прежняя булева настройка `trim` игнорируется, так что у всех вкладок обрезка теперь выключена). `trim` / `setTrim` оставлены для старой страницы (галочка = `CROP_DP` или 0). ClaudeTab.kt не менялся (там прежние 11 dp). Откат: UserTabs.kt 9.2.
 // Версия: 9.2 (01.12)
 // Версия: 9.1 (30.11) — «убрать элемент удержанием»: у WebView вкладки задан `eraseSink` (SelectionMenuWebView 2.2), ластик в круговом меню (SiteSelectionMenu 1.4) убирает элемент страницы, а правило (хост, путь, CSS-селектор) запоминается за вкладкой (`erased`, до 300 штук) и применяется при каждой загрузке страницы (скрипт на начало документа + запасной путь в pageFinished, ElementEraser.kt). `erasedCount` / `clearErased` — число убранного и «вернуть всё» (мост `utabErasedCount` / `utabErasedClear`, кнопка в форме адреса, usertabs.js 5.7). Скрытие пустых блоков (AdHider 2.0) не менялось. Откат: UserTabs.kt 9.0.
@@ -823,7 +824,7 @@ return (location.host||'?')+' | медиа='+o.length+(o.length?' ['+o.join('; '
         stateFile(id).delete()
         iconFile(id).delete()
         val e = prefs.edit()
-        for (name in listOf("home", "url", "sy", "title", "rev", "adhide", "erased", "trim", "trimdp")) e.remove(k(id, name))
+        for (name in listOf("home", "url", "sy", "title", "rev", "adhide", "erased", "erasedAt", "trim", "trimdp")) e.remove(k(id, name))
         if (prefs.getString(KEY_LAST, null) == id) e.remove(KEY_LAST)
         e.apply()
     }
@@ -840,6 +841,7 @@ return (location.host||'?')+' | медиа='+o.length+(o.length?' ['+o.join('; '
             .put("title", (t?.curTitle?.ifEmpty { null }) ?: prefs.getString(k(id, "title"), "") ?: "")
             .put("canGoBack", t?.canBack == true)
             .put("rev", prefs.getInt(k(id, "rev"), 0))
+            .put("ea", erasedAt(id))
             .toString()
     }
 
@@ -1491,27 +1493,73 @@ return (location.host||'?')+' | медиа='+o.length+(o.length?' ['+o.join('; '
     /** Сколько элементов убрано на вкладке [id] (на всех её сайтах). */
     fun erasedCount(id: String): Int = if (ID_RE.matches(id)) eraseRules(id).length() else 0
 
-    /** Запоминает убранный элемент: [host] и [path] (пусто — на всём сайте) — где действует, [selector] — что скрывать. Главный поток. */
-    fun addErased(id: String, host: String, path: String, selector: String) {
-        if (!ID_RE.matches(id) || selector.isEmpty()) return
+    /** Метка времени последнего изменения списка убранного на вкладке [id], мс; 0 — убранного нет и не было. У списка из прежней версии метки нет — тогда 1. */
+    fun erasedAt(id: String): Long {
+        if (!ID_RE.matches(id)) return 0L
+        val at = prefs.getLong(k(id, "erasedAt"), 0L)
+        if (at > 0L) return at
+        return if (eraseRules(id).length() > 0) 1L else 0L
+    }
+
+    /** Список убранного для синхронизации: `{"at":метка,"r":[{"h":хост,"s":селектор}]}`. */
+    fun erasedJson(id: String): String {
+        if (!ID_RE.matches(id)) return "{}"
+        val src = eraseRules(id)
+        val out = JSONArray()
+        for (i in 0 until src.length()) {
+            val o = src.optJSONObject(i) ?: continue
+            out.put(JSONObject().put("h", o.optString("h")).put("s", o.optString("s")))
+        }
+        return JSONObject().put("at", erasedAt(id)).put("r", out).toString()
+    }
+
+    private fun siteOf(host: String): String = host.lowercase().removePrefix("www.")
+
+    /** Правило годится, если в селекторе нет того, что вырвалось бы из `селектор{display:none}` (приходит и из облака). */
+    private fun ruleOk(host: String, selector: String): Boolean {
+        if (host.isEmpty() || host.length > 253 || selector.isEmpty() || selector.length > 600) return false
+        if (selector.contains("/*")) return false
+        return selector.none { it == '{' || it == '}' || it == '@' || it == '\n' || it == '\r' || it == '\u0000' }
+    }
+
+    private fun saveErased(id: String, rules: JSONArray, at: Long) {
+        val out = JSONArray()
+        for (i in maxOf(0, rules.length() - ERASE_MAX) until rules.length()) out.put(rules.get(i))
+        prefs.edit().putString(k(id, "erased"), out.toString()).putLong(k(id, "erasedAt"), at).apply()
+        refreshEraser(id)
+    }
+
+    /** Запоминает убранный элемент: [host] — где действует (на всех страницах этого сайта), [selector] — что скрывать. [path] не используется (оставлен для вызывающих). Главный поток. */
+    fun addErased(id: String, host: String, @Suppress("UNUSED_PARAMETER") path: String, selector: String) {
+        if (!ID_RE.matches(id) || !ruleOk(host, selector)) return
         val arr = eraseRules(id)
         var dup = false
         for (i in 0 until arr.length()) {
             val o = arr.optJSONObject(i) ?: continue
-            if (o.optString("h") == host && o.optString("p") == path && o.optString("s") == selector) dup = true
+            if (siteOf(o.optString("h")) == siteOf(host) && o.optString("s") == selector) dup = true
         }
-        if (!dup) arr.put(JSONObject().put("h", host).put("p", path).put("s", selector))
-        val out = JSONArray()
-        for (i in maxOf(0, arr.length() - ERASE_MAX) until arr.length()) out.put(arr.get(i))
-        prefs.edit().putString(k(id, "erased"), out.toString()).apply()
-        refreshEraser(id)
+        if (!dup) arr.put(JSONObject().put("h", siteOf(host)).put("p", "").put("s", selector))
+        saveErased(id, arr, maxOf(System.currentTimeMillis(), erasedAt(id) + 1))
     }
 
     /** Возвращает всё убранное на вкладке [id]; открытая страница меняется сразу. Главный поток. */
     fun clearErased(id: String) {
         if (!ID_RE.matches(id)) return
-        prefs.edit().remove(k(id, "erased")).apply()
-        refreshEraser(id)
+        saveErased(id, JSONArray(), maxOf(System.currentTimeMillis(), erasedAt(id) + 1))
+    }
+
+    /** Список убранного пришёл с другого устройства ([rulesJson] — массив `[{"h","s"}]`, [at] — его метка): берётся, только если новее своего. Главный поток. */
+    fun setErased(id: String, at: Long, rulesJson: String) {
+        if (!ID_RE.matches(id) || at <= 0L || at <= erasedAt(id)) return
+        val src = try { JSONArray(rulesJson) } catch (e: Exception) { return }
+        val out = JSONArray()
+        for (i in 0 until src.length()) {
+            val o = src.optJSONObject(i) ?: continue
+            val h = o.optString("h")
+            val sel = o.optString("s")
+            if (ruleOk(h, sel)) out.put(JSONObject().put("h", siteOf(h)).put("p", "").put("s", sel))
+        }
+        saveErased(id, out, at)
     }
 
     /** Правила изменились: скрипт на начало документа ставится заново, а открытая страница получает новые правила сразу. */

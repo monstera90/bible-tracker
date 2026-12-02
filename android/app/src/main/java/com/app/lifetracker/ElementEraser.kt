@@ -1,4 +1,5 @@
 package com.app.lifetracker
+// Версия: 1.1 (02.12) — правила действуют на ВСЕХ страницах сайта вкладки: путь страницы больше не проверяется и не запоминается, хост сравнивается без «www.»; выбор селектора сначала пробует запись по классам без `:nth-of-type` (она переживает переход на другую страницу сайта), позиция в списке однотипных соседей — только если иначе не получить единственный элемент. Откат: ElementEraser.kt 1.0.
 // Версия: 1.0 (30.11) — «ластик для элемента страницы» на вкладках-сайтах: удерживаете любой элемент (блок, картинку, рекламную «пустышку», целый абзац) — он подсвечивается, а ластик в круговом меню (SiteSelectionMenu) убирает его. Убранное запоминается за вкладкой и применяется при каждой загрузке страницы (стилем display:none, поэтому работает и для блоков, которые сайт дорисовывает позже). Откат: удалить файл и вызовы ElementEraser из SiteSelectionMenu.kt, SelectionMenuWebView.kt, UserTabs.kt, NativeBridge.kt.
 
 /**
@@ -6,9 +7,8 @@ package com.app.lifetracker
  *
  *  - [PICK_JS] — по точке касания (px вида) находит элемент, подсвечивает его и запоминает в `window.__ltPickEl`. Поля ввода, contenteditable,
  *    `html` и `body` не берутся. Мелкие строчные теги (span, b, i…) заменяются родителем (не выше трёх уровней). Чужой iframe берётся целиком.
- *  - [COMMIT_JS] — «убрать»: строит CSS-селектор запомненного элемента и возвращает `{h: хост, p: путь или "", s: селектор}`. Селектор без `:nth-of-type`
- *    и с рекламным словом (или один `#id`) действует на всём сайте (p = ""), остальные — только на этой странице (p = путь). Если селектор построить
- *    не удалось, элемент просто скрывается до перезагрузки (s = "").
+ *  - [COMMIT_JS] — «убрать»: строит CSS-селектор запомненного элемента и возвращает `{h: хост, p: "", s: селектор}` (путь всегда пустой: правило
+ *    действует на всех страницах сайта вкладки). Если селектор построить не удалось, элемент просто скрывается до перезагрузки (s = "").
  *  - [CLEAR_JS] — снять подсветку.
  *  - [applyScript] — применение сохранённых правил: ставится на начало документа и вызывается после каждого убирания; правила — стиль
  *    `селектор{display:none!important}`, поэтому сами подхватывают и поздно появившиеся узлы. Смена пути в одностраничных сайтах отслеживается раз в 1,2 с.
@@ -21,12 +21,12 @@ if(W.top!==W)return;
 var DATA=__RULES__;
 if(typeof W.__ltEraseSet==='function'){W.__ltEraseSet(DATA);return;}
 var ID='__lterase',lp=W.location.pathname;
+function nh(x){return String(x||'').toLowerCase().replace(/^www\./,'');}
 function build(){
- var o='',h=W.location.hostname,p=W.location.pathname,i,r;
+ var o='',h=W.location.hostname,i,r;
  for(i=0;i<DATA.length;i++){
   r=DATA[i];
-  if(!r||!r.s||r.h!==h)continue;
-  if(r.p&&r.p!==p)continue;
+  if(!r||!r.s||nh(r.h)!==nh(h))continue;
   o+=r.s+'{display:none!important}\n';
  }
  return o;
@@ -99,7 +99,7 @@ function selFor(node){
   cl=clsOf(n);
   part=tag+(cl.length?'.'+cl.join('.'):'');
   plain=[part].concat(parts).join('>');
-  if(cl.length&&AD.test(plain)&&uniq(plain))return plain;
+  if(cl.length&&uniq(plain))return plain;
   p=n.parentElement;k=0;m=0;
   if(p){for(c=p.firstElementChild;c;c=c.nextElementSibling){if(c.tagName===n.tagName){m++;if(c===n)k=m;}}}
   if(m>1)part+=':nth-of-type('+k+')';
@@ -112,13 +112,12 @@ function selFor(node){
 }
 el.removeAttribute('data-ltpick');
 var sel=selFor(el);
-var wide=!!sel&&sel.indexOf(':nth-of-type')<0&&(AD.test(sel)||/^#[^>\s]+/.test(sel)&&sel.indexOf('>')<0);
 try{var gs=W.getSelection();if(gs)gs.removeAllRanges();}catch(e2){}
 if(!sel)el.style.setProperty('display','none','important');
 var ps=D.getElementById('__ltpickcss');
 if(ps&&ps.parentNode)ps.parentNode.removeChild(ps);
 W.__ltPickEl=null;
-return JSON.stringify({h:W.location.hostname,p:wide?'':W.location.pathname,s:sel||''});
+return JSON.stringify({h:W.location.hostname,p:'',s:sel||''});
 }catch(e){return '';}})()"""
 
     private const val CLEAR_JS_TEXT = """(function(){try{

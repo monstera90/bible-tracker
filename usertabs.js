@@ -1,5 +1,6 @@
 /* ===========================================================================
    usertabs.js
+   Версия: 5.11 (02.12) — (1) кнопка «Вернуть убранное» оформлена как остальные кнопки формы (`.ut-btns`), а не серая системная; (2) убранные на сайте элементы теперь действуют на всех страницах сайта вкладки (UserTabs.kt 9.4, ElementEraser.kt 1.1); (3) список убранного ездит между устройствами аккаунта вместе с записью вкладки (`utab`): поля `er` ([{h, s}], до ER_SYNC_MAX символов, самые новые) и `ea` (метка времени списка). Список сверяется отдельно от адреса и значка — новее по `ea` побеждает целиком, а «Вернуть убранное» доходит до других устройств так же, как добавление. Нужны методы моста `utabErasedGet` / `utabErasedSet` (UserTabs.kt 9.4); без них список остаётся только на этом устройстве, а чужой `er` в облаке не затирается. Откат: usertabs.js 5.10.
    Версия: 5.10 (02.12) — убрано «долгое нажатие → крестик → удаление» у вкладок-сайтов (`arm`/`disarm`, `armedId`, `CROSS_SVG`): долгое нажатие на такой кнопке теперь свободно для перестановки вкладок (tabreorder.js). Удалить вкладку можно кнопкой «Удалить вкладку» в форме настроек (повторное нажатие на открытую вкладку); теперь она есть и у ещё не открытой (пустой) вкладки. Долгое нажатие на «Ссылки» (закрыть все ссылки) не менялось. Исправлены комментарии: форма открывается повторным нажатием, а не долгим. Откат: usertabs.js 5.9.
    Версия: 5.9 (02.12) — вместо галочки «Убирать поля на вкладке» бегунок «Обрезка полей» 0–40 dp (мост `utabTrimDp` / `utabTrimDpGet`, UserTabs.kt 9.3); по умолчанию 0 — обрезка выключена. На старой оболочке (мост < 47) остаётся прежняя галочка. Вкладки Claude не менялись. Откат: usertabs.js 5.8.
    Версия: 5.8 (01.12)
@@ -113,6 +114,34 @@
     var b = window.LifeTrackerNative;
     if(!b || typeof b.utabErasedCount !== "function" || typeof b.utabErasedClear !== "function") return null;
     try{ return Number(b.utabErasedCount(id)) || 0; }catch(e){ return null; }
+  }
+  // список убранного целиком для синхронизации: {at, r:[{h,s}]}, а null — оболочка так не умеет (в облако не пишем и из облака не берём)
+  var ER_SYNC_MAX = 40000;  // символов правил, которые едут в облако; при избытке остаются самые новые
+  var erSeen = {};          // id -> метка списка убранного, которую уже видели (опрос состояния)
+  function erasedLocal(id){
+    var b = window.LifeTrackerNative;
+    if(!b || typeof b.utabErasedGet !== "function" || typeof b.utabErasedSet !== "function") return null;
+    try{
+      var o = JSON.parse(b.utabErasedGet(id) || "{}");
+      return { at: Number(o.at) || 0, r: Array.isArray(o.r) ? o.r : [] };
+    }catch(e){ return null; }
+  }
+  // правила из облака/оболочки: только {h, s} со строками разумной длины; в селекторе нет того, что вырвалось бы из «селектор{display:none}»
+  function cleanRules(arr){
+    var ok = [];
+    (Array.isArray(arr) ? arr : []).forEach(function(x){
+      if(!x || typeof x.h !== "string" || typeof x.s !== "string") return;
+      if(!x.h || x.h.length > 253 || !x.s || x.s.length > 600) return;
+      if(/[{}@\r\n\0]|\/\*/.test(x.s)) return;
+      ok.push({ h: x.h, s: x.s });
+    });
+    var total = 0, keep = [];
+    for(var i = ok.length - 1; i >= 0; i--){
+      total += ok[i].h.length + ok[i].s.length + 16;
+      if(total > ER_SYNC_MAX) break;
+      keep.unshift(ok[i]);
+    }
+    return keep;
   }
   function esc(s){
     return String(s == null ? "" : s).replace(/[&<>"']/g, function(c){
@@ -256,6 +285,7 @@
       ".ut-btns button{font:inherit;font-size:14px;margin:0 8px 8px 0;padding:7px 12px;border-radius:8px;" +
       "border:1px solid var(--wood,#5b4a8a);background:var(--parchment,#f4f0f8);color:var(--wood,#5b4a8a);}" +
       ".ut-btns button.primary{background:var(--wood,#5b4a8a);color:var(--parchment,#f4f0f8);}" +
+      ".ut-erased-btns{margin-top:10px;}" +
       "#userTabView{width:100%;position:relative;}" +
       "#userTabView.ut-wait{background:#fff;border-radius:0 14px 0 0;}" +
       ".ut-loading{position:absolute;left:0;right:0;top:0;bottom:0;display:-webkit-flex;display:flex;-webkit-flex-direction:column;flex-direction:column;" +
@@ -514,7 +544,7 @@
         '<label class="ut-lock"><input type="checkbox" id="utLockIcon"' + (locked(t.id) ? ' checked' : '') + '>Зафиксировать иконку для этой вкладки</label>' +
         (adHideOn(t.id) === null ? '' : '<label class="ut-lock"><input type="checkbox" id="utAdHide"' + (adHideOn(t.id) ? ' checked' : '') + '>Скрывать пустые рекламные блоки</label>') +
         trimHtml(t.id) +
-        (erasedN(t.id) ? '<div class="modal-note" id="utErasedRow">Убрано элементов: ' + erasedN(t.id) + '. Чтобы убрать ещё, удерживайте элемент на странице и нажмите ластик. <button type="button" id="utErasedClear">Вернуть убранное</button></div>' : '') +
+        (erasedN(t.id) ? '<div class="modal-note" id="utErasedRow">Убрано элементов: ' + erasedN(t.id) + ' (скрыты на всех страницах сайта этой вкладки). Чтобы убрать ещё, удерживайте элемент на странице и нажмите ластик.<div class="ut-btns ut-erased-btns"><button type="button" id="utErasedClear">Вернуть убранное</button></div></div>' : '') +
         '<div class="ut-btns">' +
           '<button type="button" class="primary" id="utOpen">Открыть</button>' +
           (hasHome ? '<button type="button" id="utBack">К странице</button><button type="button" id="utReload">Обновить</button>' : '') +
@@ -566,6 +596,7 @@
       if(nb && typeof nb.utabErasedClear === "function"){ try{ nb.utabErasedClear(t.id); }catch(e){} }
       var row = el("utErasedRow");
       if(row && row.parentNode) row.parentNode.removeChild(row);
+      syncSoon(false); // очистка должна дойти и до других устройств
     });
     el("utOpen").addEventListener("click", openIt);
     input.addEventListener("keydown", function(e){ if(e.key === "Enter" || e.keyCode === 13){ e.preventDefault(); openIt(); } });
@@ -655,6 +686,10 @@
     var st = readState(activeId);
     if(!st.shown) lastRect = ""; // оболочка выгрузила WebView (сбой процесса рендера) — показать заново
     syncIcon(activeId, st);
+    // человек убрал (или вернул) элемент на странице: метка списка у оболочки изменилась — отправить список в облако
+    var ea = Number(st.ea) || 0;
+    if(erSeen[activeId] === undefined) erSeen[activeId] = ea;
+    else if(erSeen[activeId] !== ea){ erSeen[activeId] = ea; syncSoon(false); }
   }
 
   // заглушка «Открываю…» снимается, как только оболочка сообщила, что страница готова
@@ -736,8 +771,13 @@
     try{ localStorage.setItem(SYNC_KEY, JSON.stringify(o)); }catch(e){}
   }
   // запись вкладки в том виде, как она ходит между устройствами
-  function cloudOf(t){
+  // [r] — запись этой вкладки в облаке (если есть); [adopt] — список убранного только что взят из неё (оболочка применяет его асинхронно, поэтому пишем её значения)
+  function cloudOf(t, r, adopt){
     var o = { id: t.id, type: SYNC_TYPE, home: t.home, createdAt: t.createdAt || 0, updatedAt: t.updatedAt || 0 };
+    var le = adopt ? null : erasedLocal(t.id);
+    if(adopt && r && r.ea){ o.ea = r.ea; o.er = r.er; }
+    else if(le){ if(le.at > 0){ o.ea = le.at; o.er = cleanRules(le.r); } }
+    else if(r && r.ea){ o.ea = r.ea; o.er = r.er; } // оболочка списка не знает — чужой список в облаке не затираем
     if(locked(t.id)){
       o.lock = 1;
       var ic = locks[t.id] || "";
@@ -767,12 +807,19 @@
     saveLocks();
     return true;
   }
+  // список убранного из облака → оболочке (она берёт его, только если он новее её собственного); true — отдан
+  function applyCloudErased(id, r){
+    var b = window.LifeTrackerNative;
+    if(!r || !(r.ea > 0) || !b || typeof b.utabErasedSet !== "function") return false;
+    try{ b.utabErasedSet(id, r.ea, JSON.stringify(r.er || [])); return true; }catch(e){ return false; }
+  }
   // пришедшую из облака запись проверяем: своего типа, id как у вкладки, адрес — нормальный https
   function cloudTab(r){
     if(!r || r.type !== SYNC_TYPE || typeof r.id !== "string" || !ID_RE.test(r.id)) return null;
     var home = normalizeUrl(r.home);
     if(!home) return null;
-    return { id: r.id, home: home, createdAt: Number(r.createdAt) || 0, updatedAt: Number(r.updatedAt) || 0, lk: cloudLock(r) };
+    return { id: r.id, home: home, createdAt: Number(r.createdAt) || 0, updatedAt: Number(r.updatedAt) || 0, lk: cloudLock(r),
+      ea: Number(r.ea) > 0 ? Number(r.ea) : 0, er: cleanRules(r.er) };
   }
   // true — локальный список изменился
   function reconcile(){
@@ -812,6 +859,9 @@
       }
       delete remote[t.id];
       info.synced[t.id] = 1;
+      // список убранного сверяется сам по себе (метка `ea`), независимо от адреса и значка
+      var le = erasedLocal(t.id), adopt = false;
+      if(le && r.ea > le.at) adopt = applyCloudErased(t.id, r);
       if(!t.home || r.updatedAt > (t.updatedAt || 0)){
         // пришла более новая версия (или здесь вкладка ещё пустая): берём адрес и фиксацию значка из облака
         applyCloudLock(t.id, r.lk);
@@ -823,9 +873,11 @@
         // фиксация поставлена до этой версии, а в облачной записи про неё ничего нет: один раз отправляем (updatedAt вперёд — иначе другие устройства её не возьмут)
         t.updatedAt = Date.now();
         changed = true;
-        m.cardMetaSave(cloudOf(t));
+        m.cardMetaSave(cloudOf(t, r, adopt));
       }else if(t.home && (r.home !== t.home || (r.updatedAt || 0) < (t.updatedAt || 0))){
-        m.cardMetaSave(cloudOf(t)); // здесь новее
+        m.cardMetaSave(cloudOf(t, r, adopt)); // здесь новее
+      }else if(t.home && !adopt && le && le.at > (r.ea || 0)){
+        m.cardMetaSave(cloudOf(t, r)); // убранное здесь новее (или в облаке его ещё нет)
       }
       out.push(t);
     });
@@ -834,6 +886,7 @@
     Object.keys(remote).forEach(function(id){
       var r = remote[id];
       applyCloudLock(id, r.lk);
+      applyCloudErased(id, r);
       out.push({ id: id, home: r.home, createdAt: r.createdAt || Date.now(), updatedAt: r.updatedAt || 0 });
       info.synced[id] = 1;
       changed = true;
