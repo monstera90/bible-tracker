@@ -1,4 +1,5 @@
 package com.app.lifetracker
+// Версия: 17.5 (02.12) — таймеры, запущенные в заметках (id «NT…»), — отдельная карточка «Таймеры из заметок» в стопке виджетов с галочкой «Показывать таймеры» ([QrPriority.NTIMER_SLOT_KEY]): [snapshot] берёт их из [CardTimers.activeWithPrefix] ([noteTimersOf]); нажатие на показанный таймер останавливает его ([stopTimer], [holdTimerRow]); число минут в кольце меняется ровно в срок ([nextTimerFlip]). Откат: QrWidgets.kt 17.4.
 // Версия: 17.4 (01.12)
 // Версия: 17.3 (30.11) — карточки «Прогресс» и «Книги» запоминают страницу, на которой их оставили (кольцо / книга): нажатие у края теперь пишет её в постоянное хранилище ([K_LASTOPEN], SharedPreferences) без срока в 60 с, и после перезапуска приложения, перезагрузки телефона и любых обновлений виджета карточка встаёт на ту же страницу ([lastOpenedIdx], [groupNav]). Нет такой страницы (кольцо/книга убраны) — первая. «Заметки» и круг равных не менялись. Откат: QrWidgets.kt 17.2.
 // Версия: 17.2 (30.11) — карточка «Прогресс» ([QrPriority.PROGRESS_SLOT_KEY], поля `prg`/`prgs` в настройках виджета, widgets.js 7.15): одна карточка-группа вместо трёх карточек по четыре кольца; на странице одно кольцо, края листают кольца ([groupNav], точки внизу, [withEventDots]) так же, как события и книги; колец может быть сколько угодно (до [QrPriority.PROGRESS_NAV_MAX]); нажатие по центру открывает вкладку «Прогресс». Ряд точек сжимается, если их много. Откат: QrWidgets.kt 17.1.
@@ -1302,6 +1303,12 @@ private const val K_LASTOPEN = "lastopen"   // id виджета констру�
     fun stopTimer(ctx: Context, cardKey: String): Boolean {
         if (!KEY_RE.matches(cardKey)) return false
         val app = ctx.applicationContext
+        if (cardKey.startsWith(QrPriority.NTIMER_ID_PREFIX)) { // таймер из заметки: ключ элемента карточки «Таймеры из заметок» и есть id таймера в оболочке
+            if (CardTimers.faceOf(app, cardKey) == null) return false
+            holdTimerRow(app, cardKey)
+            CardTimers.cancel(app, cardKey)
+            return true
+        }
         val card = configs(app).asSequence().flatMap { (it.cards.asSequence() + it.timerCards.asSequence()) }
             .firstOrNull { it.key == cardKey } ?: return false
         holdTimerRow(app, cardKey)
@@ -1372,6 +1379,11 @@ private const val K_LASTOPEN = "lastopen"   // id виджета констру�
     private fun holdTimerRow(app: Context, cardKey: String) {
         for (cfg in configs(app)) {
             if (!cfg.timers) continue
+            if (cardKey.startsWith(QrPriority.NTIMER_ID_PREFIX)) { // таймер из заметки: остаёмся на карточке «Таймеры из заметок»
+                saveGroupPick(app, cfg.id, QrPriority.NTIMER_SLOT_KEY, cardKey)
+                pinSlot(cfg.id, QrPriority.NTIMER_SLOT_KEY)
+                continue
+            }
             val list = QrPriority.timerList(cfg)
             if (list.any { it.key == cardKey }) {
                 saveGroupPick(app, cfg.id, QrPriority.TIMER_SLOT_KEY, cardKey)
@@ -1467,6 +1479,8 @@ private const val K_LASTOPEN = "lastopen"   // id виджета констру�
         val timers = HashSet<String>()
         if (rel) for (c in cfg.cards) for (l in c.live) if (l.k == "timer" && l.id.isNotEmpty() && CardTimers.hasId(ctx, l.id)) timers.add(l.id)
         if (cfg.timers) for (c in QrPriority.timerList(cfg)) for (l in c.live) if (l.k == "timer" && l.id.isNotEmpty() && CardTimers.faceOf(ctx, l.id) != null) timers.add(l.id) // карточке «Таймеры» идущие таймеры нужны и без «релевантности»
+        // Таймеры из заметок (id «NT…»): отдельная карточка «Таймеры из заметок» у виджета с галочкой «Показывать таймеры»; в cfg их нет — они появляются и исчезают вместе с запуском и концом отсчёта
+        val noteTimers: List<QrPriority.NoteTimer> = if (cfg.timers) noteTimersOf(ctx) else emptyList()
         val moved = HashMap<String, Long>()
         val mv = firedOf(ctx, cfg.id).optJSONObject("moved")
         if (mv != null) {
@@ -1497,9 +1511,16 @@ private const val K_LASTOPEN = "lastopen"   // id виджета констру�
             chargeLevel = if (cfg.chargeDone) QrCharge.chargingLevel(ctx) else -1, // «Заряд телефона достиг 80 %»: при любом режиме, без «релевантности» тоже
             eventIndex = if (cfg.events) eventIndexOf(ctx, cfg.id, now) else 0,
             taskIndex = if (cfg.tasks) rowIndexOf(ctx, K_TKIDX, cfg.id, now) else 0,
-            alarmRowRinging = cfg.cards.any { it.dyn == "alarm" && it.alarmId in ringing }
+            alarmRowRinging = cfg.cards.any { it.dyn == "alarm" && it.alarmId in ringing },
+            noteTimers = noteTimers
         )
     }
+
+    /** Идущие и приостановленные таймеры, запущенные в заметках (id с префиксом [QrPriority.NTIMER_ID_PREFIX]): id, название, заданное время. */
+    private fun noteTimersOf(ctx: Context): List<QrPriority.NoteTimer> =
+        CardTimers.activeWithPrefix(ctx, QrPriority.NTIMER_ID_PREFIX).map {
+            QrPriority.NoteTimer(it.id, it.title, (it.durationMs / 1000L).toInt().coerceAtLeast(1))
+        }
 
     /** Порядок стопки по [QrPriority]; в отладочной сборке результат ещё проверяется ([QrPriority.check]), нарушение пишется в лог и показ не ломает. */
     private fun plan(ctx: Context, cfg: Cfg): QrPriority.Result {
@@ -1976,7 +1997,8 @@ private const val K_LASTOPEN = "lastopen"   // id виджета констру�
      */
     private fun nextTimerFlip(app: Context, cfg: Cfg): Long {
         var at = Long.MAX_VALUE
-        for (c in QrPriority.timerList(cfg) + cfg.cards.filter { isTimerCard(it) }) for (l in c.live) {
+        val noteTimerCards = if (cfg.timers) QrPriority.noteTimerList(QrPriority.Snapshot(now = System.currentTimeMillis(), cal = Calendar.getInstance(), noteTimers = noteTimersOf(app))) else emptyList() // кольцо таймеров из заметок тоже меняется ровно в круглую минуту
+        for (c in QrPriority.timerList(cfg) + cfg.cards.filter { isTimerCard(it) } + noteTimerCards) for (l in c.live) {
             if (l.k != "timer" || l.id.isEmpty()) continue
             val f = CardTimers.faceOf(app, l.id) ?: continue
             if (!f.running || f.leftMs <= 0L) continue

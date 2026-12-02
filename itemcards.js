@@ -1,5 +1,6 @@
 /* ===========================================================================
    itemcards.js
+   Версия: 54.1 (02.12) — таймеры в заметках (`{{timer:…}}`) снова запускаются: id таймера в оболочке был «nt_…», а `CardTimers.start` принимает только буквы и цифры и молча отказывал; теперь «NT» + id из записи (`NOTE_TIMER_ID_PREFIX`) — по префиксу такие таймеры узнаёт и виджет (отдельная карточка «Таймеры из заметок», QrPriority 6.2). Откат: itemcards.js 54.0.
    Версия: 54.0 (02.12) — карточки на «Столе» (desk.js 6.0): `deskCardList` (все карточки для окна выбора: id, тип, подпись типа, название, цвет) и `deskCardNode(id)` (лицо одной карточки теми же `cardFrontHtml` + `applyCardLook`, что в сетке, но без кнопок и оборота; размер — от `--item-card-w` родителя); `fitCardText` отдан наружу — стол подгоняет название после смены размера; `deskSyncLive` (= `syncTimersView` + `syncAlarmsView`, оба ищут лица по всему документу) — после вставки лица на стол таймер показывает настоящее состояние и идёт вживую, у будильника верная строка «Заведён» / «Не заведён». Остальной код не менялся. Откат: itemcards.js 53.0.
    Версия: 53.0 (30.11) — структурная правка: «Общий таймер» (пункт «+» после «Скрытого таймера»): обычная карточка-таймер с признаком `shared` (ходит через облако в `cloudShape`), QR — `lt://v1/stimer/<секунды>[/<название>]` (`STIMER_PREFIX`, `qrTextFor`). Запуск и остановка одного участника группы повторяются у остальных: состояние (название, время, момент окончания, «идёт»/«выключен») ходит через группу — `/groups/<id>/sharedTimers/<id таймера>` (шифрование как у общих задач), в my.js это `deps.sharedTimers`. Id таймера считается от времени и названия (`timerCodeId(..., shared)`, «s»-хеш), поэтому у всех участников он один, карточка на другом телефоне не нужна. Новое: `publishShared`/`publishSharedRaw`, `pollShared`/`applySharedList` (опрос раз в 4 с, пока идёт общий таймер, иначе раз в 10 с, только при открытом приложении), очередь `pendingSharedTimers_v1` (скан в окне ярлыка → публикация при открытии приложения), `drainPendingShared`. Остановка в острове, шторке или виджете тоже доходит до остальных (при следующем опросе). Нужны правки cardscan.js 6.1 и my.js 159.2. Откат: itemcards.js 52.0.
    Версия: 52.0 (28.11)
@@ -4547,9 +4548,12 @@ var PENDING_CLIMB_KEY = "pendingScanClimb_v1"; // очередь «окно яр
 
   // ---------- таймеры внутри заметок (mdeditor.js, запись `{{timer:id|секунды|название}}` в тексте заметки) ----------
   // Таймер хранится только в заметке: карточки в сетке у него нет. Отсчёт тот же, что у карточек (оболочка, остров, вибрация), поэтому на лету
-  // заводится «виртуальная» карточка (virtualCards: в сетку и в облако не попадает); id в оболочке — «nt_» + id из заметки.
+  // заводится «виртуальная» карточка (virtualCards: в сетку и в облако не попадает); id в оболочке — «NT» + id из заметки.
+  // id таймера из заметки в оболочке: «NT» + id из записи. Подчёркивания в id быть не может: оболочка (CardTimers.ID_RE = `[A-Za-z0-9]{4,32}`) отвергала прежний «nt_…» и таймер не запускался;
+  // заглавные «NT» не встречаются в id карточек (строчные буквы и цифры), поэтому виджет (QrPriority.NTIMER_ID_PREFIX) узнаёт такие таймеры по префиксу.
+  var NOTE_TIMER_ID_PREFIX = "NT";
   function noteTimerCard(spec){
-    var id = "nt_" + String(spec.id), sec = Math.max(1, spec.seconds | 0), title = String(spec.title || "");
+    var id = NOTE_TIMER_ID_PREFIX + String(spec.id), sec = Math.max(1, spec.seconds | 0), title = String(spec.title || "");
     var c = virtualCards[id];
     if(!c || c.seconds !== sec || c.title !== title){
       c = { id: id, type: "timer", title: title, icon: "", date: "", seconds: sec, virtual: true };
@@ -4569,7 +4573,7 @@ var PENDING_CLIMB_KEY = "pendingScanClimb_v1"; // очередь «окно яр
   function noteTimerToggle(spec){ toggleTimerForCard(noteTimerCard(spec)); }
   // таймер удалён или изменён в заметке: идущий отсчёт снимается
   function noteTimerCancel(id){
-    var rid = "nt_" + String(id);
+    var rid = NOTE_TIMER_ID_PREFIX + String(id);
     refreshTimers();
     if(!timerInfo(rid)) return;
     try{ var api = getTimerApi(); if(api && typeof api.cancel === "function") api.cancel(rid); }catch(e){}

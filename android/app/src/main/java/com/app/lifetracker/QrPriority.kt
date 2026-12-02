@@ -1,4 +1,5 @@
 package com.app.lifetracker
+// Версия: 6.2 (02.12) — карточка «Таймеры из заметок» ([NTIMER_SLOT_KEY] «ntm_0», [Snapshot.noteTimers], [noteTimerGroup]): таймеры, запущенные в заметках (id «NT…», [NTIMER_ID_PREFIX]), — отдельная карточка-группа с тем же приоритетом [SCORE_TIMER_ACTIVE], что у «Таймеров»; идут оба вида — обе наверху одна за другой (сначала «Таймеры»), листаются краями; [build] держит несколько «ведущих» таймерных карточек, [check] проверяет их все. Откат: QrPriority.kt 6.1.
 // Версия: 6.1 (19.11) — служебная карточка «Заряд телефона достиг 80 %» ([QrCharge.KEY], `Cfg.chargeDone`, [Snapshot.chargeLevel]): пока телефон на зарядке и заряд не ниже [CHARGE_DONE_PERCENT], стоит наверху стопки при любом режиме — ниже идущего таймера и карточек низкого заряда, выше «Как тренировка?» и «Как настроение?». Откат: QrPriority.kt 6.0.
 // Версия: 6.0 (19.11)
 // Версия: 5.7 (18.11) — карточка «Заметки» (`Cfg.notes`, `Cfg.noteCards`): пятая карточка-группа «nt_0» ([NOTE_SLOT_KEY]), отдельная от «Книг»; элемент — одна заметка виджета. Заметка, у которой сейчас её время суток (утро/обед/вечер/все время, [Card.times] — выбирается на экране «Заметки-карточки»), имеет балл [SCORE_CYCLE]: встаёт в круг равных наравне с календарём и привычками; заметка без времени суток — балл 0, листается краями. Откат: QrPriority.kt 5.6.
@@ -22,6 +23,7 @@ package com.app.lifetracker
 
 import com.app.lifetracker.QrWidgets.Card
 import com.app.lifetracker.QrWidgets.Cfg
+import com.app.lifetracker.QrWidgets.Live
 import java.util.Calendar
 
 /**
@@ -146,8 +148,13 @@ object QrPriority {
         /** Звонит какой-нибудь из будильников карточки «Будильники» (карточка при этом не отдаёт верх устойчивостью, как звонящий будильник обычной карточки). */
         val alarmRowRinging: Boolean = false,
         /** Заряд телефона, 0..100, пока он подключён к питанию; -1 — не на зарядке, не удалось узнать или у виджета нет галочки «Показывать карточку о том, что заряд телефона достиг 80%» (читает [QrCharge.chargingLevel]). */
-        val chargeLevel: Int = -1
+        val chargeLevel: Int = -1,
+        /** Идущие и приостановленные таймеры из заметок (id «NT…», [NTIMER_ID_PREFIX]); оболочка заполняет их только при галочке «Показывать таймеры» ([Cfg.timers]). Карточка «Таймеры из заметок» ([NTIMER_SLOT_KEY]). */
+        val noteTimers: List<NoteTimer> = emptyList()
     )
+
+    /** Таймер из заметки: id в оболочке ([id], «NT…»), название и заданное время в секундах. */
+    class NoteTimer(val id: String, val title: String, val sec: Int)
 
     class Scored(val card: Card, val score: Int, val reason: String)
 
@@ -230,44 +237,45 @@ object QrPriority {
         val batKey = bat.firstOrNull()?.card?.key ?: ""
         // Телефон на зарядке и заряд достиг порога: «Заряд телефона достиг 80 %» — под карточками низкого заряда, над «Как тренировка?» и «Как настроение?», при любом режиме
         val chargeKey = if (chargeReady(cfg, s)) QrCharge.KEY else ""
-        // Идущий таймер: карточка «Таймеры» всегда первая (над служебными тоже), при любом режиме; между идущими таймерами лицо меняется раз в минуту
-        val tg = gs.firstOrNull { it.dyn == "timer" }
-        var lead: Scored? = null
-        if (tg != null && tg.best >= SCORE_TIMER_ACTIVE) {
-            val at = main.indexOfFirst { it.card.key == TIMER_SLOT_KEY }
-            if (at >= 0) {
-                val m = main.removeAt(at)
-                var hi = tg.best
-                for (x in main) if (x.score > hi) hi = x.score
-                lead = Scored(m.card, hi, tg.reasons[tg.topIdx[0]])
-                top = TIMER_SLOT_KEY
-                val tops = tg.topIdx
-                faces[TIMER_SLOT_KEY] = tops[Math.floorMod(s.now / CYCLE_MS, tops.size.toLong()).toInt()]
-            }
+        // Идущий таймер: карточка «Таймеры» всегда первая (над служебными тоже), при любом режиме; между идущими таймерами лицо меняется раз в минуту.
+        // Таймеры из заметок — отдельная карточка «Таймеры из заметок» ([NTIMER_SLOT_KEY]) с тем же приоритетом: если идут и обычный таймер, и таймер из заметки, обе стоят наверху одна за другой
+        // (сначала «Таймеры», затем «Таймеры из заметок»); уходит из стопки та, у которой закончился последний таймер (её группа становится пустой).
+        val leads = ArrayList<Scored>()
+        for (tg in gs) {
+            if (!isTimerGroup(tg) || tg.best < SCORE_TIMER_ACTIVE) continue
+            val at = main.indexOfFirst { it.card.key == tg.key }
+            if (at < 0) continue
+            val m = main.removeAt(at)
+            var hi = tg.best
+            for (x in main) if (x.score > hi) hi = x.score
+            leads.add(Scored(m.card, hi, tg.reasons[tg.topIdx[0]]))
+            val tops = tg.topIdx
+            faces[tg.key] = tops[Math.floorMod(s.now / CYCLE_MS, tops.size.toLong()).toInt()]
         }
+        if (leads.isNotEmpty()) top = leads[0].card.key
         val out = ArrayList<Scored>()
-        if (lead != null) out.add(lead)
+        out.addAll(leads)
         out.addAll(bat)
         if (chargeKey.isNotEmpty()) out.add(Scored(chargeCard(cfg), 0, "Заряд телефона " + s.chargeLevel + " %, можно отключать от зарядки"))
         if (s.rpePending) out.add(Scored(rpeCard(cfg), 0, "Ждёт оценки тренировки"))
         if (s.moodPending) out.add(Scored(moodCard(cfg), 0, "Сегодня настроение ещё не отмечено"))
         out.addAll(main)
         val serviceKey = serviceKeyOf(s)
-        val topKey = if (lead != null) TIMER_SLOT_KEY else if (batKey.isNotEmpty()) batKey else if (chargeKey.isNotEmpty()) chargeKey else if (serviceKey.isNotEmpty()) serviceKey else top
+        val topKey = if (leads.isNotEmpty()) leads[0].card.key else if (batKey.isNotEmpty()) batKey else if (chargeKey.isNotEmpty()) chargeKey else if (serviceKey.isNotEmpty()) serviceKey else top
         val next = if (cfg.relevance) nextChange(cfg, base, s, rowTaskAt) else Long.MAX_VALUE
-        val topScored: Scored? = if (lead != null || batKey.isNotEmpty() || chargeKey.isNotEmpty() || serviceKey.isNotEmpty()) out.firstOrNull() else if (top.isNotEmpty()) main.firstOrNull() else null
+        val topScored: Scored? = if (leads.isNotEmpty() || batKey.isNotEmpty() || chargeKey.isNotEmpty() || serviceKey.isNotEmpty()) out.firstOrNull() else if (top.isNotEmpty()) main.firstOrNull() else null
         val cycleAt = if (cfg.relevance && cyc) nextCycleAt(s.now) else Long.MAX_VALUE
         // у группы наверху называем тот элемент, который она на самом деле показывает (а не заголовок слота)
         var topTitle = topScored?.card?.title ?: ""
         var topReason = topScored?.reason ?: ""
         val topGroup = if (topScored != null) gs.firstOrNull { it.key == topScored.card.key } else null
-        if (topGroup != null && top.isNotEmpty() && (serviceKey.isEmpty() || lead != null)) {
+        if (topGroup != null && top.isNotEmpty() && (serviceKey.isEmpty() || leads.isNotEmpty())) {
             val i = (faces[topGroup.key] ?: topGroup.defaultIdx).coerceIn(0, topGroup.items.size - 1)
             topTitle = topGroup.items[i].title
             if (topGroup.reasons[i].isNotEmpty()) topReason = topGroup.reasons[i]
         }
-        val minuteAt = if (lead != null) nextCycleAt(s.now) else Long.MAX_VALUE
-        return Result(out, topKey, anchorOf(cfg, s, main, top, lead != null, batKey, chargeKey), next, top, topTitle, topReason, cycleAt, faces, minuteAt)
+        val minuteAt = if (leads.isNotEmpty()) nextCycleAt(s.now) else Long.MAX_VALUE
+        return Result(out, topKey, anchorOf(cfg, s, main, top, if (leads.isNotEmpty()) leads[0].card.key else "", batKey, chargeKey), next, top, topTitle, topReason, cycleAt, faces, minuteAt)
     }
 
     /**
@@ -457,8 +465,8 @@ object QrPriority {
      * Ключ карточки, на которую стопка возвращается и от смены которой встаёт наверх: поднятая карточка заряда ([batteryKey], низкий заряд); карточка «Заряд телефона достиг 80 %» ([chargeKey]); «Как тренировка?», а если её нет — «Как настроение?» (у любого виджета с этими галочками);
      * иначе (только «по релевантности») рекомендованная карточка, а если такой нет — верхняя карточка события или задачи календаря. Пусто — своего места нет.
      */
-    private fun anchorOf(cfg: Cfg, s: Snapshot, main: List<Scored>, top: String, timerLead: Boolean = false, batteryKey: String = "", chargeKey: String = ""): String {
-        if (timerLead) return TIMER_SLOT_KEY // идущий таймер выше всего, в том числе служебных карточек и без «релевантности»
+    private fun anchorOf(cfg: Cfg, s: Snapshot, main: List<Scored>, top: String, timerLeadKey: String = "", batteryKey: String = "", chargeKey: String = ""): String {
+        if (timerLeadKey.isNotEmpty()) return timerLeadKey // идущий таймер выше всего, в том числе служебных карточек и без «релевантности»
         if (batteryKey.isNotEmpty()) return batteryKey // низкий заряд: выше «Как тренировка?» и «Как настроение?», при любом режиме
         if (chargeKey.isNotEmpty()) return chargeKey // заряд телефона достиг порога: под низким зарядом, выше «Как тренировка?», при любом режиме
         val service = serviceKeyOf(s)
@@ -553,6 +561,16 @@ object QrPriority {
     const val TIMER_SLOT_PREFIX = "tmr_"
     const val TIMER_SLOT_KEY = TIMER_SLOT_PREFIX + "0"
 
+    /** Ключ карточки «Таймеры из заметок» в стопке (одна на все таймеры, запущенные в заметках; есть, только пока хоть один идёт или на паузе). */
+    const val NTIMER_SLOT_PREFIX = "ntm_"
+    const val NTIMER_SLOT_KEY = NTIMER_SLOT_PREFIX + "0"
+
+    /** Префикс id таймера из заметки в оболочке (itemcards.js `NOTE_TIMER_ID_PREFIX`): буквы и цифры, как требует [CardTimers]; в id карточек QR-кодов заглавных «NT» нет. */
+    const val NTIMER_ID_PREFIX = "NT"
+
+    /** Сколько таймеров из заметок листается на карточке «Таймеры из заметок». */
+    const val NTIMER_NAV_MAX = 24
+
     /** Ключ карточки «Книги» в стопке (одна на все книги, добавленные в виджет на экране «Книги-карточки»). */
     const val BOOK_SLOT_PREFIX = "bk_"
     const val BOOK_SLOT_KEY = BOOK_SLOT_PREFIX + "0"
@@ -566,12 +584,12 @@ object QrPriority {
     const val PROGRESS_SLOT_KEY = PROGRESS_SLOT_PREFIX + "0"
 
     /** Ключ карточки-группы? Один список на все виды: оболочка и [check] различают по нему слот и обычную карточку. */
-    fun isGroupKey(key: String): Boolean = key == HABIT_SLOT_KEY || key == ALARM_SLOT_KEY || key == TIMER_SLOT_KEY || key == BOOK_SLOT_KEY || key == NOTE_SLOT_KEY || key == PROGRESS_SLOT_KEY
+    fun isGroupKey(key: String): Boolean = key == HABIT_SLOT_KEY || key == ALARM_SLOT_KEY || key == TIMER_SLOT_KEY || key == NTIMER_SLOT_KEY || key == BOOK_SLOT_KEY || key == NOTE_SLOT_KEY || key == PROGRESS_SLOT_KEY
 
     private fun isGroup(c: Card): Boolean = isGroupKey(c.key)
 
     /** Все карточки-группы виджета с их элементами и баллами (пустые группы — нет карточки). Единственное место, где перечислены виды групп. */
-    fun groups(cfg: Cfg, s: Snapshot): List<Group> = listOfNotNull(timerGroup(cfg, s), alarmGroup(cfg, s), habitGroup(cfg, s), bookGroup(cfg), noteGroup(cfg, s), progressGroup(cfg))
+    fun groups(cfg: Cfg, s: Snapshot): List<Group> = listOfNotNull(timerGroup(cfg, s), noteTimerGroup(cfg, s), alarmGroup(cfg, s), habitGroup(cfg, s), bookGroup(cfg), noteGroup(cfg, s), progressGroup(cfg))
 
     /** Карточка группы в стопке: лицо элемента по умолчанию, [Card.cycleN] — очередей круга, [Card.gscore] / [Card.greason] — балл и причина. */
     private fun slotOf(g: Group): Card {
@@ -676,6 +694,25 @@ object QrPriority {
         }
         val def = scores.indices.firstOrNull { scores[it] == SCORE_TIMER_ACTIVE } ?: scores.indices.firstOrNull { scores[it] == SCORE_TIMER_DUE } ?: 0
         return Group(TIMER_SLOT_KEY, "timer", list, scores, reasons, def)
+    }
+
+    /** Карточка-группа таймеров: «Таймеры» ([TIMER_SLOT_KEY]) или «Таймеры из заметок» ([NTIMER_SLOT_KEY]) — оба рисуются, листаются и останавливаются нажатием одинаково (`dyn` = "timer"). */
+    private fun isTimerGroup(g: Group): Boolean = g.dyn == "timer"
+
+    /** Таймеры из заметок для карточки «Таймеры из заметок»: по одной карточке-таймеру на запущенный в заметке таймер, в порядке запуска, не больше [NTIMER_NAV_MAX]. */
+    fun noteTimerList(s: Snapshot): List<Card> = s.noteTimers.take(NTIMER_NAV_MAX).map { t ->
+        Card(t.id, "", t.title, listOf(Live("timer", t.id)), emptySet(), emptySet(), "none", QrTimerFace.COLOR, "timer", 0L, sec = t.sec)
+    }
+
+    /**
+     * Таймеры из заметок: элемент — один идущий (или приостановленный) таймер из заметки; все — [SCORE_TIMER_ACTIVE], как у обычных таймеров. Таймеров нет (или у виджета нет галочки
+     * «Показывать таймеры») — карточки нет. Несколько таймеров сменяют друг друга по минутам, как у «Таймеров», и листаются краями карточки без зацикливания.
+     */
+    private fun noteTimerGroup(cfg: Cfg, s: Snapshot): Group? {
+        if (!cfg.timers) return null
+        val list = noteTimerList(s)
+        if (list.isEmpty()) return null
+        return Group(NTIMER_SLOT_KEY, "timer", list, list.map { SCORE_TIMER_ACTIVE }, list.map { "Идёт таймер из заметки" }, 0)
     }
 
     /** Привычки: элемент — одна не отмеченная сегодня привычка ([habitList]); «в своё время» — [SCORE_CYCLE], остальные 0 (в круг не входят, доступны краем). */
@@ -867,9 +904,10 @@ object QrPriority {
         val keys = cards.map { it.key }
 
         // 0. Идущий таймер карточки «Таймеры» ([SCORE_TIMER_ACTIVE]) — самая первая карточка, над служебными; нет идущего — её нет наверху «по праву таймера»
-        val timerLifted = groups(cfg, s).any { it.dyn == "timer" && it.best >= SCORE_TIMER_ACTIVE }
-        val lead = if (timerLifted) 1 else 0
-        if (timerLifted && keys.firstOrNull() != TIMER_SLOT_KEY) bad.add("0: идёт таймер, но карточка «Таймеры» не первая")
+        val liftedKeys = groups(cfg, s).filter { isTimerGroup(it) && it.best >= SCORE_TIMER_ACTIVE }.map { it.key } // «Таймеры» и (если идёт таймер из заметки) «Таймеры из заметок»
+        val timerLifted = liftedKeys.isNotEmpty()
+        val lead = liftedKeys.size
+        if (timerLifted && keys.take(lead) != liftedKeys) bad.add("0: идёт таймер, но карточки таймеров не первые")
 
         // 0б. Низкий заряд: все карточки заряда подряд сразу после идущего таймера (над «Как тренировка?» и «Как настроение?»); заряд не низкий — они в основной части
         val alert = batteryAlert(s)
@@ -932,7 +970,7 @@ object QrPriority {
             val rest = main.filter { it.key in order && !(it.after == "end" && s.movedAt.containsKey(it.key)) } // слоты привычек не из cfg.cards — их место определяет сама стопка
             val pos = rest.map { order.indexOf(it.key) }
             for (i in 1 until pos.size) if (pos[i] < pos[i - 1]) bad.add("5: нарушен порядок пользователя")
-            if (result.topKey.isNotEmpty() && !isService(result.topKey) && !(timerLifted && result.topKey == TIMER_SLOT_KEY) && !(alert && isBattery(result.topKey))) bad.add("5: topKey не пуст без релевантности")
+            if (result.topKey.isNotEmpty() && !isService(result.topKey) && !(timerLifted && result.topKey in liftedKeys) && !(alert && isBattery(result.topKey))) bad.add("5: topKey не пуст без релевантности")
         }
 
         // 7. topKey — первая карточка основной части (или служебная карточка наверху, или поднятая карточка заряда)
@@ -942,7 +980,7 @@ object QrPriority {
         if (result.topKey == QrCharge.KEY && chargeAt != lead1) bad.add("7: topKey — заряд телефона, но её нет на своём месте")
         if (result.topKey == QrRpe.KEY && rpeAt != lead2) bad.add("7: topKey — rpe, но её нет наверху")
         if (result.topKey == QrMood.KEY && moodAt != lead2) bad.add("7: topKey — настроение, но его нет наверху")
-        if (timerLifted && result.topKey != TIMER_SLOT_KEY) bad.add("7: идёт таймер, но topKey — не карточка «Таймеры»")
+        if (timerLifted && result.topKey != liftedKeys[0]) bad.add("7: идёт таймер, но topKey — не карточка таймеров")
 
         // 8. При «релевантности» основная часть (без перенесённых) идёт по убыванию баллов; удержанная верхняя карточка — вне счёта
         if (cfg.relevance) {

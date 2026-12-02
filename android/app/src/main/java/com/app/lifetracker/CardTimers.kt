@@ -1,4 +1,5 @@
 package com.app.lifetracker
+// Версия: 9.2 (02.12) — [activeWithPrefix]: идущие и приостановленные таймеры по префиксу id (таймеры из заметок для отдельной карточки виджета). Откат: CardTimers.kt 9.1.
 // Версия: 9.1 (15.11) — [faceOf] / [Face]: остаток и заданное время таймера для лица карточки-таймера в виджете (QrTimerFace), без доступа к хранилищу извне. Откат: CardTimers.kt 9.0.
 // Версия: 9.0 (15.11)
 // Версия: 5.7 (24.10) — скрытый таймер (`Timer.hidden`, `start(..., hidden)`): идёт и срабатывает как обычный, но без уведомления «идёт», острова, плашки в приложении, службы тика и этапов цвета; в конце — обычные вибрация и «Таймер закончился»; `listJson` отдаёт `hidden`. Откат: CardTimers.kt 5.6.
@@ -175,6 +176,15 @@ object CardTimers {
 
     /** Есть ли таймер с таким id (идёт или на паузе; сработавший и отменённый убираются). Для виджета «по релевантности». */
     fun hasId(ctx: Context, id: String): Boolean = synchronized(LOCK) { load(ctx).containsKey(id) }
+
+    /**
+     * Идущие и приостановленные таймеры, чей id начинается с [prefix] (таймеры из заметок — «NT…», [QrPriority.NTIMER_ID_PREFIX]), в порядке запуска (порядок записи в хранилище).
+     * Дошедший до конца, но ещё не сработавший по будильнику, не входит — как в [faceOf]. Скрытые не бывают: заметка запускает обычный таймер.
+     */
+    fun activeWithPrefix(ctx: Context, prefix: String): List<Timer> = synchronized(LOCK) {
+        val now = System.currentTimeMillis()
+        load(ctx).values.filter { it.id.startsWith(prefix) && (!it.running || it.endAt > now) }
+    }
 
     /** Сколько таймер уже насчитал (без времени на паузе); у дошедшего до конца — всё заданное время. */
     private fun elapsedMs(t: Timer, now: Long): Long {

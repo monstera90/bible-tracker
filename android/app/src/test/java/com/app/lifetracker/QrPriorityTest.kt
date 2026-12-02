@@ -1294,6 +1294,65 @@ class QrPriorityTest {
         assertEquals(QrPriority.SCORE_TIMER_ACTIVE, run(cf, snap(c, timers = setOf("id_t2"))).cards.first { it.card.key == "tmr_0" }.score)
     }
 
+    // ---------- карточка «Таймеры из заметок» ----------
+
+    private fun nt(id: String, title: String = id, sec: Int = 300) = QrPriority.NoteTimer(id, title, sec)
+
+    @Test fun noteTimers_none_noCard() {
+        val c = cal(12, 0)
+        val cf = cfgTimers(listOf(tmr("t1")), listOf(card("a")), relevance = false)
+        val r = run(cf, snap(c))
+        assertFalse(keys(r).contains("ntm_0"))
+    }
+
+    @Test fun noteTimers_withoutTimersCheckbox_noCard() {
+        val c = cal(12, 0)
+        val cf = cfg(listOf(card("a")), false)
+        val r = run(cf, snap(c).copy(noteTimers = listOf(nt("NTabc12"))))
+        assertEquals(listOf("a"), keys(r)) // у виджета нет галочки «Показывать таймеры»: таймер из заметки в нём не показывается
+    }
+
+    @Test fun noteTimers_running_isFirst_separateFromTimers() {
+        val c = cal(12, 0)
+        val cf = cfgTimers(listOf(tmr("t1")), listOf(card("a")), relevance = false)
+        val r = run(cf, snap(c).copy(noteTimers = listOf(nt("NTabc12"))))
+        assertEquals(listOf("ntm_0", "a", "tmr_0"), keys(r)) // обычные «Таймеры» не идут и остаются на своём месте
+        assertEquals("ntm_0", r.topKey)
+        assertEquals("ntm_0", r.anchorKey)
+        assertEquals(QrPriority.nextCycleAt(c.timeInMillis), r.minuteAt)
+    }
+
+    @Test fun noteTimers_twoRunning_oneCardWithTwoItems() {
+        val c = cal(12, 0)
+        val cf = cfgTimers(listOf(tmr("t1")), relevance = true)
+        val s = snap(c).copy(noteTimers = listOf(nt("NTone11"), nt("NTtwo22")))
+        val g = QrPriority.groups(cf, s).first { it.key == "ntm_0" }
+        assertEquals(listOf("NTone11", "NTtwo22"), g.items.map { it.key }) // листаются краями, как «Таймеры»
+        val r = run(cf, s)
+        assertEquals(1, keys(r).count { it == "ntm_0" })
+        assertTrue(r.faces["ntm_0"] == 0 || r.faces["ntm_0"] == 1)
+    }
+
+    @Test fun noteTimers_andRegularTimer_bothOnTop_oneAfterAnother() {
+        val c = cal(12, 0)
+        val ev = card("e", dyn = "event", at = c.timeInMillis + hour / 2)
+        val cf = cfgTimers(listOf(tmr("t1")), listOf(ev), relevance = true, rpeAsk = true)
+        val s = snap(c, rpe = true, timers = setOf("id_t1")).copy(noteTimers = listOf(nt("NTabc12")))
+        val r = run(cf, s)
+        assertEquals(listOf("tmr_0", "ntm_0", QrRpe.KEY, "e"), keys(r)) // обе таймерные карточки выше «Как тренировка?» и календаря
+        assertEquals("tmr_0", r.topKey)
+        // таймер из заметки закончился — его карточка ушла, остались «Таймеры»
+        val after = run(cf, snap(c, rpe = true, timers = setOf("id_t1")))
+        assertEquals(listOf("tmr_0", QrRpe.KEY, "e"), keys(after))
+        // обычный таймер закончился первым — осталась карточка из заметок
+        val only = run(cf, snap(c, rpe = true).copy(noteTimers = listOf(nt("NTabc12"))))
+        assertEquals(listOf("ntm_0", QrRpe.KEY, "e", "tmr_0"), keys(only))
+    }
+
+    @Test fun noteTimers_slotIsGroupKey() {
+        assertTrue(QrPriority.isGroupKey(QrPriority.NTIMER_SLOT_KEY))
+    }
+
     private val SCORE = QrPriority.SCORE_CYCLE
 }
 
