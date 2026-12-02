@@ -1031,7 +1031,7 @@ return 1;
 
         override fun onDraw(canvas: Canvas) {
             for (part in layout) {
-                val i = part[0]
+                val i = part[0].toInt()
                 val on = enabled[i]
                 val save = if (on) canvas.save() else canvas.saveLayerAlpha(0f, 0f, width.toFloat(), height.toFloat(), 97)
                 fill.color = if (on && pressed == i) pressedColor else cardColor
