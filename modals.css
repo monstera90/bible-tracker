@@ -1,5 +1,6 @@
 /* ===========================================================================
    modals.css
+   Версия: 24.1 (02.12)
    Версия: 24.0 (02.12) — структурная правка: карточки комментариев и их архива (my.js 161.0): `.comment-card-strip` (неподвижная полоса цвета темы вместо кнопки приоритета), `.comment-card-expanded` (раскрытая тапом карточка архива: растёт по тексту), `.comment-archive-spacer` (проставка под кнопкой «Архив»), дата архива внутри карточки. Остальное берётся из правил `.task-card`. Откат: modals.css 23.14.
    Версия: 23.14 (02.12) — значок с номером агента у задачи, над которой агент работает сейчас (`.task-worktasks-btn.active.has-claude-num`, не в очереди и не закоммичена): по краю закрашенного круга плавно бежит белая дуга с затухающим хвостом (`::after`, `taskAgentSpin`), как кольцо шага в плавающем острове, только плавнее — вращение непрерывное, а не шагами по 45°. Скорость та же, что в острове: оборот за 4 с (`--agent-spin`). Когда fix.zip закоммичен или задача ждёт в очереди, анимации нет. Откат: modals.css 23.13.
    Версия: 23.13 (30.11) — видео в задаче (my.js 159.3): кнопка «воспроизвести» `.task-video-btn` на карточке (закрашена, когда место запомнено, `.has-pos`) и окно «Видео в задаче» `.vid-pick-*` (поле места, «С начала», «Продолжить»). Откат: modals.css 23.12.
@@ -3383,7 +3384,8 @@ html.lefty .task-joint-menu-popup > *{ direction:ltr; }
 }
 .task-body.task-card.task-card-open > .comment-card-strip{ border-radius:12px 0 0 12px; }
 /* карточка архива, раскрытая тапом: текст без обрезки, высота по тексту (но не ниже свёрнутой — minHeight ставит fitTaskCard) */
-.task-body.task-card.comment-card-expanded > .task-text-view{
+.task-body.task-card.comment-card-expanded > .task-text-view,
+.task-body.task-card.task-archive-expanded > .task-text-view{
   flex:1 0 auto;
   min-height:1.5em;
   overflow:visible;
@@ -3395,3 +3397,22 @@ html.lefty .task-joint-menu-popup > *{ direction:ltr; }
   font-size:12px;
   line-height:var(--tc-btn);
 }
+
+/* ---------- архив задач: надпись до и после списка (my.js 162.0) ---------- */
+.task-archive-note{
+  text-align:center;
+  padding:10px 12px 8px;
+}
+.task-archive-note-title{
+  font-size:13px;
+  font-weight:700;
+  letter-spacing:.08em;
+  color:var(--wood);
+}
+.task-archive-note-text{
+  margin-top:2px;
+  font-size:12px;
+  color:var(--ink-soft);
+}
+/* нижняя надпись не прячется под нижним рядом кнопок */
+.task-archive-note.task-archive-foot{ padding-bottom:56px; }

@@ -1,6 +1,7 @@
 /* ===========================================================================
    my.js
    Основная логика приложения «График чтения Библии»
+   Версия: 162.0 (02.12)
    Версия: 161.0 (02.12) — структурная правка: комментарии и их архив — карточки как у задач. Строка комментария (`.comment-card`) превращается в карточку тем же `taskCardize`/`fitTaskCard` (вместо цветной полосы-кнопки — неподвижная полоса цвета темы `.comment-card-strip`); жесты те же, что у задач (`bindTaskRowGestures`): тап — правка, двойной тап — в архив, удержание — появляется крестик «удалить» (постоянного крестика в ряду кнопок больше нет; остальные кнопки прежние: карандаш, в начало, в конец, в архив). Шеврон «показать полностью» убран: карточка свёрнута по высоте, полный текст виден при правке. Архив: записи — такие же карточки (дата — справа внизу), тап по карточке разворачивает/сворачивает её (`comment-card-expanded`, `applyCommentArchiveCard`). Под кнопкой «Архив» — проставка (`.comment-archive-spacer`), чтобы кнопку можно было поднять над нижним рядом кнопок; распорка внутри самого списка комментариев убрана. Нужен modals.css 24.0. Откат: my.js 160.4, modals.css 23.14.
    Версия: 160.4 (02.12) — «Стол»: на стол можно выкладывать любые карточки по одной (desk.js 8.0). Деп стола: `cardSources` (`deskCardSources` — карточки вкладки «QR-коды» через `ItemCards.deskCardList`, книги `listBooksEntries` с id `bookWidgetId`, заметки `widgetNotesList`; null вместо заметок, пока они не загружены), `cardNode` (`deskCardNodeFor`: лицо карточки — `ItemCards.deskCardNode`, книги — обложка с выбранным положением и цветным выступом как в «Книгах-карточках», заметки — `.note-card` цвета заметки), `fitCardText` и `syncCards` (`ItemCards.deskSyncLive`: живое состояние таймеров и будильников на лицах). Нужны itemcards.js 54.0, desk.js 8.0. Откат: my.js 160.3.
    Версия: 160.3 (02.12) — раскладка «Стола» (desk.js 7.0) синхронизируется между устройствами одного аккаунта: раздел «СТОЛ: СИНХРОНИЗАЦИЯ МЕЖДУ УСТРОЙСТВАМИ» перед `initDeskModule` (personal binding «desk», ветка облака `desk` внесена в `CLOUD_RESERVED_SUBTREES` вместе с `desk_meta`), адаптер картинок `registerFileRegistryAdapter("desk", Desk.imageAdapter)`, `deskTasksApi.ready`; сверка — в конце успешного `doCloudSync`, в `handleNetworkRestored`, `__ltOnAppResume` и при открытии вкладки. Откат: my.js 160.2 и desk.js 6.0.
@@ -7113,8 +7114,8 @@
     content.checked = false;
     content.checkedAt = null;
     content.completedBy = null;
-    // та же стабильная позиция в списке, что даёт saveGroupTaskDataP
-    if(content.createdAt == null) content.createdAt = Date.now();
+    // как новая задача: в самый низ списка общих задач
+    content.createdAt = Date.now();
     // Шаг 4.2: ОДИН вызов движка — запись в /tasks + тумбстоун в /archive.
     getGroupArchiveBinding().moveTo(getGroupTasksBinding(), id, content)
       .catch(function(err){ logGroupMoveError("извлечь из архива: /archive → /tasks", id, err); });
@@ -25838,6 +25839,10 @@
     task.c.checked = false;
     task.c.checkedAt = null;
     task.c.completionKey = null;
+    // как новая задача: во «Входящие», в самый низ списка (порядок в списках — по createdAt, см. saveTaskData)
+    task.c.tab = "inbox";
+    task.c.nextForProjectId = null;
+    task.c.createdAt = Date.now();
     saveTaskData(id, task.c);
   }
   // полное удаление задачи из архива — без диалога подтверждения (как и просили). Тушим саму запись
@@ -27182,7 +27187,7 @@
   // — в строке .task-editable): высота по тексту, но не меньше свёрнутой.
   function fitTaskCard(body, actions, textEl){
     // «развёрнута» — правка (поле .task-editable) или карточка архива комментариев, раскрытая тапом (comment-card-expanded)
-    var open = textEl.classList.contains("task-editable") || body.classList.contains("comment-card-expanded");
+    var open = textEl.classList.contains("task-editable") || body.classList.contains("comment-card-expanded") || body.classList.contains("task-archive-expanded");
     body.classList.toggle("task-card-open", open);
     // следы прежней подгонки кнопок под последнюю строку (если строка раньше была обычной)
     setStyleIfChanged(body, "paddingBottom", "");
@@ -28810,10 +28815,10 @@
     var preservedScrollTop = container.scrollTop;
     var all = isGroup ? getGroupArchivedTasksAll() : getArchivedTasksAll();
     var shown = all.slice(0, TASK_ARCHIVE_MAX_SHOWN);
-    // Обрезка по строкам + шеврон "показать полностью" — тот же приём и та же карта
-    // expandedTaskIds, что у невыполненных задач (см. раздел "ВКЛАДКИ ЗАДАЧ: ОТРИСОВКА" выше):
-    // архивная запись — та же самая задача, тот же id, так что развёрнутость логично не
-    // сбрасывается при архивации/извлечении.
+    // Архивные задачи — такие же карточки, как на обычных вкладках (ТЗ 02.12): разметку превращает в карточку taskCardize
+    // (из fitTaskActions). Полоса слева — цвет приоритета задачи, но не кнопка (нажать нельзя). Из кнопок — только «Извлечь из
+    // архива» (справа внизу, как раньше стояла справа в строке). Править нельзя: тап раскрывает/сворачивает карточку, чтобы
+    // прочитать полный текст. Развёрнутость — та же карта expandedTaskIds, что у невыполненных задач.
     var rowsHtml = shown.map(function(t){
       var labelInner = t.c.text ? taskTextInner(t.c.text, escapeHtml) : null; // картинки — слева от текста (ТЗ 05.10)
       var label = labelInner ? labelInner.html : "Без названия";
@@ -28822,36 +28827,44 @@
       // архива createdBy нет вовсе, buildTaskJointSignatureHtml сама вернёт "" — отдельно проверять
       // isGroup здесь не нужно.
       var archiveJointSignatureHtml = buildTaskJointSignatureHtml(t.c, t.id);
-      return '<div class="task-row" data-id="' + t.id + '">' +
-        '<div class="task-body task-archive-body" data-id="' + t.id + '">' +
+      return '<div class="task-row task-row-card" data-id="' + t.id + '">' +
+        '<div class="task-body task-card task-archive-body' + (isExpanded ? ' task-archive-expanded' : '') + '" data-id="' + t.id + '">' +
+          '<span class="task-flag-dot' + taskFlagClass(t.c.flag) + '" style="pointer-events:none;"><span class="task-flag-dot-inner"></span></span>' +
           archiveJointSignatureHtml +
           '<span class="task-text-view task-archive-text' + (labelInner && labelInner.hasImg ? ' task-has-img' : '') + (isExpanded ? '' : ' task-text-clamped') + '">' + label + '</span>' +
-          '<span class="task-actions">' +
+          '<span class="task-actions"><span class="task-actions-l"></span><span class="task-actions-r">' +
             '<button type="button" class="task-icon-btn task-restore-btn" data-id="' + t.id + '" title="Извлечь из архива">' + RESTORE_ICON_SVG + '</button>' +
-          '</span>' +
+          '</span></span>' +
         '</div>' +
       '</div>';
     }).join("");
-    // Заголовок — только у группового экрана: у личного архива своя постоянная кнопка-язычок уже
-    // говорит, что это архив (см. пояснение у renderTaskArchiveTab выше), а у "jointArchive" такого
-    // язычка нет — тот же приём заголовка, что у renderSettingsTabUpdates.
-    var titleHtml = isGroup ? '<div class="year-grid-tab-title" style="margin-bottom:12px;">Архив общих задач</div>' : '';
+    // Надпись «АРХИВНЫЕ ЗАДАЧИ» и пояснение — и перед списком, и после него (вне .task-list, чтобы не сбивать счёт карточек
+    // в сетке). Архив показывает только последние TASK_ARCHIVE_MAX_SHOWN выполненных задач (старые из показа выпадают).
+    var headTitle = isGroup ? 'АРХИВНЫЕ ОБЩИЕ ЗАДАЧИ' : 'АРХИВНЫЕ ЗАДАЧИ';
+    function archiveNoteHtml(cls){
+      return '<div class="task-archive-note ' + cls + '">' +
+        '<div class="task-archive-note-title">' + headTitle + '</div>' +
+        '<div class="task-archive-note-text">Показаны последние ' + TASK_ARCHIVE_MAX_SHOWN + ' задач</div>' +
+      '</div>';
+    }
     container.innerHTML =
-      titleHtml +
+      archiveNoteHtml('task-archive-head') +
       '<div class="task-list task-grid-list">' + rowsHtml + '</div>' +
-      (shown.length === 0 ? '<div class="task-empty">' + (isGroup ? 'Архив общих задач пуст.' : 'Архив пуст.') + '</div>' : '');
+      (shown.length === 0
+        ? '<div class="task-empty">' + (isGroup ? 'Архив общих задач пуст.' : 'Архив пуст.') + '</div>'
+        : archiveNoteHtml('task-archive-foot'));
     container.scrollTop = preservedScrollTop;
     Array.prototype.forEach.call(container.querySelectorAll(".task-archive-body"), function(body){
       var id = body.getAttribute("data-id");
       // тап по архивной записи разворачивает/сворачивает её (редактировать и «выполнять» тут нечего),
-      // долгое нажатие — плашка с крестиком: удаляет запись насовсем (как раньше крестик, только теперь
-      // с подтверждением)
+      // долгое нажатие — крестик: удаляет запись насовсем
       bindTaskRowGestures(body, id, {
         onTap: function(){
           if(expandedTaskIds[id]) delete expandedTaskIds[id];
           else expandedTaskIds[id] = true;
           var textEl = body.querySelector(".task-archive-text");
           if(textEl) textEl.classList.toggle("task-text-clamped", !expandedTaskIds[id]);
+          body.classList.toggle("task-archive-expanded", !!expandedTaskIds[id]);
           fitTaskActions(body);
         },
         onDelete: function(){
