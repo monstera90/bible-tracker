@@ -1,5 +1,6 @@
 /* ===========================================================================
    claudetab.js
+   Версия: 3.3 (02.12) — подложка под вкладками агентов 1–99 (`#claudeSubBackdrop`): верхний внешний угол скруглён на 14 px (`border-radius`, как у страницы вкладок-сайтов в usertabs.js), на странице Claude и на экранах «i» / «Агенты». Откат: claudetab.js 3.2.
    Версия: 3.2 (02.12) — «доделать в том же диалоге» (+N+ у задачи): `canResume` / `queueTaskResume` (мост claudeQueueTaskResume — задача fix.zip уходит в прежний чат агента с текстом «Доделай работу…» и свежим архивом) и опрос остановок «токены кончились» (мост claudeTaskStops, раз в 3 с и при возврате на страницу): `ClaudeTabMod.onTaskStop(taskId, tabId)` — my.js ставит у задачи +N+ и снимает сундучок. Откат: claudetab.js 3.1.
    Версия: 3.1 (01.12) — исправлена ошибка «commitPoll is not a function» (красная плашка JS ERROR): функция опроса коммитов fix.zip называлась так же, как переменная-таймер `commitPoll` (`var commitSince = 0, commitPoll = null`), и при запуске переменная затирала функцию. Функция переименована в `pollCommits`. Откат: claudetab.js 3.0.
    Версия: 3.0 (01.12) — экран «Агенты»: под кнопкой «Отправить всем «Привет»» — кнопка «Закоммитить fix.zip». По нажатию оболочка берёт fix.zip из папки «Загрузки» и коммитит его в репозиторий (мост `commitFixZip` / `commitFixZipState`, `AutoCommit.commitFromDownloads`); на кнопке «Коммичу…», под ней итог. Нет доступа ко всем файлам — оболочка откроет запрос, после выдачи нажмите кнопку ещё раз. Откат: claudetab.js 2.23.
@@ -468,6 +469,7 @@
     bd.style.width = Math.ceil(width) + "px";
     bd.style.top = Math.round(r.top - fr.top) + "px";
     bd.style.height = Math.round(height) + "px";
+    bd.style.borderRadius = onRight ? "0 14px 0 0" : "14px 0 0 0"; // верхний внешний угол скруглён, как у вкладок-сайтов
   }
 
 
@@ -536,6 +538,7 @@
       bd.style.width = Math.ceil(width) + "px";
       bd.style.top = Math.round(cr.top - fr.top) + "px";
       bd.style.height = Math.round(cr.height) + "px";
+      bd.style.borderRadius = onRight ? "0 14px 0 0" : "14px 0 0 0";
     }
   }
   function styleScreen(){
