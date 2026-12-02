@@ -1,4 +1,5 @@
 package com.app.lifetracker
+// Версия: 2.1 (02.12) — плашка в приложении больше не пропадает, пока открыта вкладка «Помодоро»: `islandInfo` отдаёт состояние всегда (флаг `uiOpen` по-прежнему приходит со страницы, но плашку не прячет). Откат: PomodoroTimer.kt 2.0.
 // Версия: 2.0 (09.11)
 
 import android.app.PendingIntent
@@ -79,7 +80,7 @@ object PomodoroTimer {
     private var flashUntil = 0L
     private var workSince = 0L // с какого момента идёт непрерывный рабочий отрезок без паузы (0 — не идёт); копится в ScreenTimeStats.POMODORO
 
-    /** Вкладка «Помодоро» сейчас на экране (страница сообщает раз в секунду): плашка в приложении тогда не нужна. */
+    /** Вкладка «Помодоро» сейчас на экране (страница сообщает раз в секунду). Плашку в приложении это больше не прячет — флаг оставлен для моста. */
     @Volatile
     var uiOpen = false
 
@@ -426,8 +427,8 @@ object PomodoroTimer {
         return Snapshot(phase, running, left, totalMs, over, cycle, cycles, task, flash, undo, endAt)
     }
 
-    /** Данные для плашки внутри приложения; null — сессии нет или вкладка «Помодоро» на экране. */
-    fun islandInfo(ctx: Context): Snapshot? = if (uiOpen) null else snapshot(ctx)
+    /** Данные для плашки внутри приложения; null — сессии нет. Плашка видна и на вкладке «Помодоро». */
+    fun islandInfo(ctx: Context): Snapshot? = snapshot(ctx)
 
     /**
      * Очередь за остров Xiaomi: он один на помодоро и таймеры карточек, и тот, чьё уведомление перепоставили последним, выходит

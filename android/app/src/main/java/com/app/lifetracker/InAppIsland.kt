@@ -1,4 +1,5 @@
 package com.app.lifetracker
+// Версия: 28.0 (02.12) — умная очередь острова ([IslandQueue]): порядок по приоритету (сигналы «Открыть»/звенящий таймер → ждущий человека агент → помодоро → таймеры → тренировка → секундомер → играющие музыка и видео → агент → загрузки → пауза); при ключевых событиях (агент стартовал / закоммитил, файл скачан, фаза помодоро) занятие выходит в капсулу на 3–4 с и возвращается; ручной выбор (смахивание, кружок, карточка) возврата не вызывает. Убраны `frontKey` и `orderItems`, сортировка в `collectItems`. Откат: InAppIsland.kt 27.0.
 // Версия: 27.0 (01.12) — остров не нажимался при открытом приложении, хотя рисовался и обновлялся: его окно «поверх всех» переставало получать касания, и они доставались окну приложения под ним (свёрнутое приложение — работало, окна под островом нет). Логика острова (`trackTap`, `healCollapsed`) тут ни при чём, поэтому прежние правки не помогали. Теперь: (1) `onActivityTouch` — касание по плашке, дошедшее до окна приложения, обрабатывает сам остров (то же нажатие и смахивание, что в `trackTap`); (2) после него окно острова пересоздаётся (`recreateWindow`) и встаёт выше остальных; (3) окно острова принимает разделённые касания (FLAG_SPLIT_TOUCH): второй палец не глушит остров; (4) в журнал «bg» — строка «касание дошло до окна приложения». Откат: InAppIsland.kt 26.6.
 // Версия: 26.6 (01.12) — остров не нажимался после запуска нового агента, пока приложение не свернёшь и не развернёшь: (1) при появлении нового агента окно острова поднимается выше всех окон «поверх всех» (`raiseSoon`, отложенно — не внутри собственного тапа, чтобы не рвать жест); (2) самолечение свёрнутой плашки (`healCollapsed`): не раскрыта и не движется, а прогресс/карточка/прозрачность плашки/размер окна не в исходном состоянии — приводятся в исходное, как при сворачивании приложения; (3) журнал нажатий: в строке DOWN причина (`why=`), состояние карточки и прозрачность плашки. Откат: InAppIsland.kt 26.5.
 // Версия: 26.5 (01.12) — агент Claude ждёт человека (задал вопрос / кончились токены — крестик / остановился на «Далее» / ошибка): остров занимает капсулу первым, при появлении такого занятия поднимается выше окна видео (`raiseToTop`) и остаётся на экране, даже когда играет полноэкранное видео сайта или экран повёрнут в альбомный (вместо «прятаться» — капсула по центру сверху, размер как в портрете). Откат: InAppIsland.kt 26.4.
@@ -55,7 +56,7 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Paint
 
-// Виды занятий на плашке; порядок на плашке задаёт IslandOrder.rank (первое — в капсуле, остальные — в раскрытой карточке).
+// Виды занятий на плашке; порядок на плашке задаёт IslandQueue (первое — в капсуле, остальные — в раскрытой карточке).
 private const val K_POMO = IslandOrder.KIND_POMO
 private const val K_TIMER = IslandOrder.KIND_TIMER
 private const val K_SW = IslandOrder.KIND_SW
@@ -88,9 +89,12 @@ private class Item(val key: String, val kind: Int) {
     var tabKey: String? = null // вкладка, откуда запущено занятие (скачивание): нажатие на карточку открывает её
     var ringKey = "" // кольцо шага агента (справа от камеры и в карточке вместо значка); меняется, когда его надо перерисовать
     var ringFn: ((Int) -> Bitmap)? = null // null — у занятия обычное время справа
-    var urgent = false // занятие ждёт человека (агент Claude задал вопрос): встаёт в капсуле первым, чтобы кружок был справа от камеры
     var onRing: (() -> Unit)? = null // нажатие на кружок занятия (агент Claude: «Далее» или открыть вкладку с вопросом); null — кружок ничего не делает, нажатие раскрывает карточку как обычно
     var attn = "" // занятие требует человека (агент: вопрос, токены кончились, «Далее», ошибка): непусто — остров над видео и не прячется; значение меняется со сменой состояния
+    var rank = IslandQueue.RANK_MEDIA // приоритет в очереди ([IslandQueue.baseRank]): меньше — выше
+    var event = "" // ключевое событие занятия (агент стартовал / закоммитил, файл скачан, фаза помодоро): новое непустое значение выводит занятие в капсулу на `eventMs` мс
+    var eventMs = 0L
+    var newerFirst = false // при равном ранге выше то, что появилось позже (музыка и видео)
     var onDone: (() -> Unit)? = null // сработавший таймер: капсула висит прежнего размера, одинарное нажатие гасит вибрацию и убирает её; карточки нет
 
     /** Есть карточка, которая листается смахиванием: у всех занятий. Нажатием на капсулу раскрываются все ([activate]). */
@@ -213,7 +217,6 @@ class InAppIsland private constructor(private val appCtx: Context) {
     private val dotMode = IntArray(1) // 0 — не показан, 1 — ребёнок layer (запасной режим), 2 — своё окно
     private val dotShown = arrayOfNulls<String>(1) // что нарисовано в кружке — перерисовка только при изменении
     private val dotKeys = arrayOfNulls<String>(1) // чьё занятие в кружке
-    private var frontKey: String? = null // занятие, выбранное нажатием на кружок для капсулы; null — по приоритету
     private val card = FrameLayout(appCtx)
     private val cardContent = FrameLayout(appCtx)
     private val cardIcon = ImageView(appCtx)
@@ -269,7 +272,8 @@ class InAppIsland private constructor(private val appCtx: Context) {
     private var pillCapW = 0 // предельная ширина капсулы (= pillMaxW)
     private var gapPx = 0 // зазор между значком и временем/названием
 
-    private var curItems: List<Item> = emptyList() // занятия последнего обновления, по приоритету
+    private var curItems: List<Item> = emptyList() // занятия последнего обновления, в порядке показа ([IslandQueue.arrange])
+    private val queue = IslandQueue() // порядок занятий: приоритет, выходы по событиям, ручной выбор
     private var selKey: String? = null // чьё занятие показано в раскрытой карточке
     private val shownIc = arrayOfNulls<String>(1) // что сейчас нарисовано в значке капсулы — перерисовка только при изменении
     private val shownTxt = arrayOfNulls<String>(2) // тексты капсулы (название/время)
@@ -490,7 +494,6 @@ class InAppIsland private constructor(private val appCtx: Context) {
 
     private var idleTicks = 0
     private var needsAttn = false // сейчас есть занятие, ждущее человека (Item.attn)
-    private var lastAttn = "" // его подпись на прошлом обновлении
     private var lastRaiseKey = "" // при какой подписи/полноэкранности остров уже поднимали
     private var lastAgentKeys = emptySet<String>() // агенты, что были в острове на прошлом обновлении: новый — повод поднять окно
     private var raisePending = false // отложенный подъём окна уже запланирован
@@ -660,27 +663,15 @@ class InAppIsland private constructor(private val appCtx: Context) {
 
     /**
      * Нажатие на кружок: при раскрытой карточке — переключает её на это занятие; при свёрнутой капсуле — занятие из кружка
-     * становится капсулой, а занятия идут по кругу (последнее — в кружок): [orderItems].
+     * становится капсулой и запоминается как ручной выбор ([IslandQueue.pick]).
      */
     private fun onCircleTap(m: Item) {
         if (expanded && !animating && m.expandable) {
             selectCard(m.key)
             return
         }
-        frontKey = m.key
+        queue.pick(m.key)
         refresh()
-    }
-
-    /** Занятия по приоритету, прокрученные так, чтобы выбранное нажатием на кружок ([frontKey]) было первым (в капсуле). */
-    private fun orderItems(raw: List<Item>): List<Item> {
-        val k = frontKey ?: return raw
-        val i = raw.indexOfFirst { it.key == k }
-        if (i < 0) {
-            frontKey = null // выбранное занятие кончилось — снова по приоритету
-            return raw
-        }
-        if (i == 0) return raw
-        return raw.subList(i, raw.size) + raw.subList(0, i)
     }
 
     /** Нажатие снаружи окна, попавшее в кружок: это нажатие на кружок, а не «мимо карточки». */
@@ -1146,7 +1137,7 @@ class InAppIsland private constructor(private val appCtx: Context) {
     private fun stepPill(dir: Int) {
         val n = curItems.size
         if (n < 2) return
-        frontKey = curItems[if (dir > 0) 1 else n - 1].key
+        queue.pick(curItems[if (dir > 0) 1 else n - 1].key)
         refresh()
     }
 
@@ -1176,7 +1167,7 @@ class InAppIsland private constructor(private val appCtx: Context) {
         expanded = false
         // свёрнутой остаётся то занятие, что было в карточке (в том числе после смахивания): оно становится главным в капсуле
         val shown = selKey
-        if (shown != null && curItems.any { it.key == shown }) frontKey = shown
+        if (shown != null && curItems.any { it.key == shown }) queue.pick(shown)
         animateTo(0f, 280L, AccelerateDecelerateInterpolator())
     }
 
@@ -1245,8 +1236,8 @@ class InAppIsland private constructor(private val appCtx: Context) {
     }
 
     /**
-     * Все занятия, которые сейчас можно показать, по приоритету ([IslandOrder]): сработавший таймер, помодоро, музыка, видео вкладки-сайта,
-     * загрузки файлов, идущие таймеры карточек (по близости конца), секундомер, тренировка. Первое — в капсуле, остальные — в карточке (см. [bindCompact]). Музыка и видео вне приложения — только при выключенном системном острове.
+     * Все занятия, которые сейчас можно показать, в порядке сборки; у каждого — приоритет `rank`, а при ключевом событии ещё `event`/`eventMs`
+     * (порядок показа и выходы в капсулу решает [IslandQueue.arrange], см. [refresh]). Первое — в капсуле, остальные — в карточке (см. [bindCompact]). Музыка и видео вне приложения — только при выключенном системном острове.
      */
     private fun collectItems(): List<Item> {
         val out = ArrayList<Item>(6)
@@ -1265,6 +1256,7 @@ class InAppIsland private constructor(private val appCtx: Context) {
             val id = inf.id
             m.onDone = { CardTimers.silence(ctx, id) }
             m.onStop = m.onDone
+            m.rank = IslandQueue.baseRank(K_TIMER, timerDone = true)
             out.add(m)
         }
         val pomo = PomodoroTimer.islandInfo(ctx)
@@ -1290,6 +1282,10 @@ class InAppIsland private constructor(private val appCtx: Context) {
             m.onToggle = { if (pomoWait) PomodoroTimer.skip(ctx) else PomodoroTimer.togglePause(ctx) }
             m.onStop = { PomodoroTimer.stop(ctx) }
             if (!pomoWait) m.onExtra = { PomodoroTimer.plus5(ctx) } // в ожидании после перерыва продлевать нечего
+            m.rank = IslandQueue.RANK_POMO
+            // конец фазы («Готово») и ожидание после перерыва: короткий выход в капсулу, если помодоро сейчас не первое
+            if (pomo.flash) { m.event = "flash:" + pomo.phase + ":" + pomo.cycle; m.eventMs = IslandQueue.MS_POMO_NOTICE }
+            else if (pomoWait) { m.event = "wait:" + pomo.cycle; m.eventMs = IslandQueue.MS_POMO_NOTICE }
             out.add(m)
         }
         for (inf in timerInfos) {
@@ -1311,6 +1307,7 @@ class InAppIsland private constructor(private val appCtx: Context) {
             val id = inf.id
             m.onToggle = { if (paused) CardTimers.resume(ctx, id) else CardTimers.pause(ctx, id) }
             m.onStop = { CardTimers.cancel(ctx, id) }
+            m.rank = IslandQueue.baseRank(K_TIMER, paused = paused)
             out.add(m)
         }
         val sw = StopwatchTimer.snapshot(ctx)
@@ -1333,6 +1330,7 @@ class InAppIsland private constructor(private val appCtx: Context) {
                 StopwatchTimer.stop(ctx)
                 StopwatchService.stop(ctx)
             }
+            m.rank = IslandQueue.baseRank(K_SW, paused = !swRun)
             out.add(m)
         }
         val outside = activity != null || !IslandSettings.systemEnabled(ctx)
@@ -1359,6 +1357,8 @@ class InAppIsland private constructor(private val appCtx: Context) {
             m.endFn = { XiaomiIsland.musicButtonBitmap(if (playing) 2 else 1) }
             m.onEnd = { MusicPlayer.toggle() }
             m.onStop = { MusicPlayer.close() }
+            m.rank = IslandQueue.baseRank(K_MUSIC, playing = playing)
+            m.newerFirst = true // играют и музыка, и видео — выше то, что включили позже
             out.add(m)
         }
         if (SiteMedia.active && outside) {
@@ -1378,6 +1378,8 @@ class InAppIsland private constructor(private val appCtx: Context) {
             m.modeKey = "fl$floatOn"
             m.modeFn = { XiaomiIsland.videoModeBitmap(floatOn) }
             m.onMode = { SiteMedia.listener?.onToggleFloat() }
+            m.rank = IslandQueue.baseRank(K_VIDEO, playing = playing)
+            m.newerFirst = true
             out.add(m)
         }
         if (outside) {
@@ -1413,6 +1415,7 @@ class InAppIsland private constructor(private val appCtx: Context) {
                     WorkoutTracker.stop(ctx)
                     WorkoutService.refresh(ctx)
                 }
+                m.rank = IslandQueue.baseRank(K_WORKOUT, paused = paused)
                 out.add(m)
             }
         }
@@ -1420,7 +1423,7 @@ class InAppIsland private constructor(private val appCtx: Context) {
             for (r in AgentRuns.visible(now)) out.add(agentItem(r, now))
             for (t in FileDownloads.islandTasks(now)) out.add(downloadItem(t, now))
         }
-        return IslandOrder.sort(out) { if (it.urgent) 0 else IslandOrder.rank(it.kind, it.onDone != null) }
+        return out
     }
 
     /**
@@ -1431,6 +1434,7 @@ class InAppIsland private constructor(private val appCtx: Context) {
     private fun agentItem(r: AgentRuns.Run, now: Long): Item {
         val id = r.id
         val m = Item("ag:$id", K_AGENT)
+        m.rank = IslandQueue.RANK_AGENT
         val num = ClaudeTabs.numberOf(appCtx, r.tabId)
         val state = r.state
         val step = r.step
@@ -1446,8 +1450,14 @@ class InAppIsland private constructor(private val appCtx: Context) {
         m.onStop = { AgentRuns.dismiss(id) }
         if (state == AgentRuns.ST_NEXT) m.onRing = { ClaudeTabs.continueAgent(r.tabId) } // круг с треугольником: «Далее» в чат этого агента
         if (state == AgentRuns.ST_ASK || state == AgentRuns.ST_NEXT || state == AgentRuns.ST_NO_TOKENS || state == AgentRuns.ST_ERROR) {
-            m.urgent = true // вопрос / «Далее» / токены кончились / ошибка: капсула первой, остров над видео
             m.attn = "$id:$state"
+            m.rank = IslandQueue.RANK_ATTN // вопрос / «Далее» / токены кончились / ошибка: капсула первой и остаётся сверху, пока человек не решит; остров над видео; выходы по событиям его не перебивают
+        } else if (state == AgentRuns.ST_RUN && now - r.startedAt < IslandQueue.EVENT_WINDOW_MS) {
+            m.event = "start" // агент стартовал: на 4 с выходит вперёд
+            m.eventMs = IslandQueue.MS_AGENT_START
+        } else if ((state == AgentRuns.ST_DONE || state == AgentRuns.ST_NOTHING) && now - r.finishedAt < IslandQueue.EVENT_WINDOW_MS) {
+            m.event = "done" // шаг 4: закоммитил (или коммитить было нечего) — на 3 с вперёд
+            m.eventMs = IslandQueue.MS_AGENT_DONE
         }
         if (state == AgentRuns.ST_ASK) { // круг с «?»: открыть вкладку Claude этого агента — там чат, в котором Claude ждёт ответа
             val tab = m.tabKey
@@ -1481,6 +1491,7 @@ class InAppIsland private constructor(private val appCtx: Context) {
         val ctx = appCtx
         val id = t.id
         val m = Item("dl:" + t.id, K_DOWNLOAD)
+        m.rank = IslandQueue.RANK_DOWNLOAD
         m.tabKey = t.originTab
         m.name = t.title.ifEmpty { t.fileName } // обновления — «Обновление приложения» / «Обновление веб-части»
         val total = t.totalBytes
@@ -1501,9 +1512,19 @@ class InAppIsland private constructor(private val appCtx: Context) {
             val open: () -> Unit = { openDownloaded(t); dismiss() }
             m.onDone = if (canOpen) open else dismiss
             m.onStop = dismiss
+            if (canOpen) {
+                m.rank = IslandQueue.RANK_OPEN // на «Открыть» есть 10 с: важнее агента и всего остального, а когда время выйдет — остров вернётся к прежнему
+            } else {
+                m.event = "done" // «Готово» без кнопки: короткий выход
+                m.eventMs = IslandQueue.MS_DL_DONE
+            }
             return m
         }
         val failed = t.state == DlState.FAILED
+        if (failed) {
+            m.event = "fail" // ошибка скачивания: один короткий выход
+            m.eventMs = IslandQueue.MS_DL_FAIL
+        }
         m.iconKey = "dl" + (if (pct >= 0) pct / 2 else -1) + (if (failed) "e" else "")
         m.iconFn = { s -> XiaomiIsland.downloadIconBitmap(if (pct >= 0) frac else 0f, s, if (failed) 2 else 0) }
         m.time = if (failed) "Ошибка" else if (pct >= 0) "$pct %" else DownloadLogic.formatSize(done)
@@ -1562,9 +1583,12 @@ class InAppIsland private constructor(private val appCtx: Context) {
             hide()
             return
         }
-        if (attn != lastAttn && needsAttn) frontKey = null // новое такое занятие встаёт в капсулу первым, даже если листали вручную
-        lastAttn = attn
-        val items = if (r == null) emptyList() else orderItems(raw)
+        // порядок: приоритет, выходы по событиям, ручной выбор; новое ждущее человека занятие снимает ручной выбор само (IslandQueue)
+        val items = if (r == null) emptyList() else {
+            val byKey = raw.associateBy { it.key }
+            val entries = raw.mapIndexed { i, m -> IslandQueue.Entry(m.key, m.rank, i, m.event, m.eventMs, m.attn, m.newerFirst) }
+            queue.arrange(entries, System.currentTimeMillis(), expanded || animating).mapNotNull { byKey[it.key] }
+        }
         if (r == null || items.isEmpty()) {
             hide()
             return

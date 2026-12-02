@@ -1,4 +1,5 @@
 package com.app.lifetracker
+// Версия: 1.1 (02.12) — порядок острова по новым приоритетам (помодоро → таймеры → тренировка → секундомер → музыка/видео → загрузки). Откат: DownloadLogicTest.kt 1.0.
 // Версия: 1.0 (21.11) — тесты чистой логики скачивания (ТЗ TZ_downloads.md, этап 1). Запуск: ./gradlew testDebugUnitTest
 
 import org.junit.Assert.assertEquals
@@ -126,14 +127,14 @@ class DownloadLogicTest {
         val sorted = IslandOrder.sort(kinds) { IslandOrder.rank(it.first, it.second) }
         assertEquals(
             listOf(
-                IslandOrder.KIND_TIMER to true, IslandOrder.KIND_POMO to false, IslandOrder.KIND_MUSIC to false, IslandOrder.KIND_VIDEO to false,
-                IslandOrder.KIND_DOWNLOAD to false, IslandOrder.KIND_TIMER to false, IslandOrder.KIND_SW to false, IslandOrder.KIND_WORKOUT to false
+                IslandOrder.KIND_TIMER to true, IslandOrder.KIND_POMO to false, IslandOrder.KIND_TIMER to false, IslandOrder.KIND_WORKOUT to false,
+                IslandOrder.KIND_SW to false, IslandOrder.KIND_VIDEO to false, IslandOrder.KIND_MUSIC to false, IslandOrder.KIND_DOWNLOAD to false
             ), sorted
         )
     }
 
     @Test fun islandOrderIsStableWithinKind() {
         val items = listOf("t1" to IslandOrder.KIND_TIMER, "d2" to IslandOrder.KIND_DOWNLOAD, "t0" to IslandOrder.KIND_TIMER, "d1" to IslandOrder.KIND_DOWNLOAD)
-        assertEquals(listOf("d2", "d1", "t1", "t0"), IslandOrder.sort(items) { IslandOrder.rank(it.second) }.map { it.first })
+        assertEquals(listOf("t1", "t0", "d2", "d1"), IslandOrder.sort(items) { IslandOrder.rank(it.second) }.map { it.first })
     }
 }

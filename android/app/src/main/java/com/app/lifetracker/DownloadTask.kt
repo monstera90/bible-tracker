@@ -1,4 +1,5 @@
 package com.app.lifetracker
+// Версия: 1.6 (02.12) — `IslandOrder.rank` теперь отдаёт приоритет из `IslandQueue.baseRank`: помодоро → таймеры → тренировка → секундомер → играющие музыка/видео → агент → загрузки (прежде музыка и видео стояли выше таймеров и секундомера). Откат: DownloadTask.kt 1.5.
 // Версия: 1.5 (25.11) — `KIND_AGENT`: занятие «агент Claude» (прогресс по шагам, AgentRuns) в порядке острова наравне с загрузками. Откат: DownloadTask.kt 1.4.
 // Версия: 1.4 (22.11) — `openUri`: куда лёг скачанный файл (для кнопки «Открыть» в острове). Откат: DownloadTask.kt 1.3.
 // Версия: 1.3 (22.11) — этап 2 (Flibusta, 6.2): `handoffId` — результат отдаётся странице (библиотека «Книги»), а не кладётся в «Загрузки». Откат: DownloadTask.kt 1.2.
@@ -66,7 +67,8 @@ class DownloadTask(val id: Long, val url: String, val headers: Map<String, Strin
 }
 
 /**
- * Порядок занятий плавающего острова (ТЗ 4.2): сработавший таймер → помодоро → музыка → видео → загрузки → идущие таймеры → секундомер → тренировка.
+ * Виды занятий плавающего острова и их базовый порядок (ТЗ 4.2; умная очередь с выходами по событиям — [IslandQueue]):
+ * сработавший таймер → помодоро → идущие таймеры → тренировка → секундомер → играющие музыка/видео → агент → загрузки.
  * Чистая функция, проверяется тестом без Android.
  */
 object IslandOrder {
@@ -79,18 +81,8 @@ object IslandOrder {
     const val KIND_DOWNLOAD = 6
     const val KIND_AGENT = 7
 
-    /** Меньше — выше. [timerDone] — сработавший таймер (звонит): это сигнал, он всегда первый. */
-    fun rank(kind: Int, timerDone: Boolean = false): Int = when (kind) {
-        KIND_TIMER -> if (timerDone) 0 else 5
-        KIND_POMO -> 1
-        KIND_MUSIC -> 2
-        KIND_VIDEO -> 3
-        KIND_DOWNLOAD -> 4
-        KIND_AGENT -> 4 // наравне с загрузками: оба занятия — то, что человек сам запустил и ждёт
-        KIND_SW -> 6
-        KIND_WORKOUT -> 7
-        else -> 8
-    }
+    /** Меньше — выше. [timerDone] — сработавший таймер (звонит): это сигнал, он всегда первый. Остальное (пауза, ожидание человека) — [IslandQueue.baseRank]. */
+    fun rank(kind: Int, timerDone: Boolean = false): Int = IslandQueue.baseRank(kind, timerDone)
 
     /** Устойчивая сортировка: занятия одного вида остаются в том порядке, в каком пришли (таймеры — по близости конца, загрузки — по времени старта). */
     fun <T> sort(items: List<T>, rankOf: (T) -> Int): List<T> = items.sortedBy(rankOf)
