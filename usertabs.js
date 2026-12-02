@@ -1,5 +1,6 @@
 /* ===========================================================================
    usertabs.js
+   Версия: 5.10 (02.12) — убрано «долгое нажатие → крестик → удаление» у вкладок-сайтов (`arm`/`disarm`, `armedId`, `CROSS_SVG`): долгое нажатие на такой кнопке теперь свободно для перестановки вкладок (tabreorder.js). Удалить вкладку можно кнопкой «Удалить вкладку» в форме настроек (повторное нажатие на открытую вкладку); теперь она есть и у ещё не открытой (пустой) вкладки. Долгое нажатие на «Ссылки» (закрыть все ссылки) не менялось. Исправлены комментарии: форма открывается повторным нажатием, а не долгим. Откат: usertabs.js 5.9.
    Версия: 5.9 (02.12) — вместо галочки «Убирать поля на вкладке» бегунок «Обрезка полей» 0–40 dp (мост `utabTrimDp` / `utabTrimDpGet`, UserTabs.kt 9.3); по умолчанию 0 — обрезка выключена. На старой оболочке (мост < 47) остаётся прежняя галочка. Вкладки Claude не менялись. Откат: usertabs.js 5.8.
    Версия: 5.8 (01.12)
    Версия: 5.7 (30.11) — в форме адреса строка «Убрано элементов: N» и кнопка «Вернуть убранное» (мост `utabErasedCount` / `utabErasedClear`, UserTabs.kt 9.1): элементы, которые убрали на сайте удержанием и ластиком в круговом меню, запоминаются за вкладкой; кнопка возвращает их все. Без нового метода моста строки нет. Откат: usertabs.js 5.6.
@@ -8,7 +9,7 @@
    Версия: 5.4 (24.11) — в форме адреса галочка «Скрывать пустые рекламные блоки» (по вкладке, по умолчанию включена; хранит оболочка, `utabAdHide` / `utabAdHideGet`, UserTabs.kt 8.9). Без нового метода моста галочки нет. Откат: usertabs.js 5.3.
    Версия: 5.3 (20.11) — `syncEdge`: «Claude» (#claudeTabView) тоже получает `.lt-site` — под рядом кнопок нет светлой подложки окна, как у вкладок-сайтов.
    Версия: 5.2 (16.11) — «Поделиться» отдаёт ссылку читаемой: процентные последовательности кириллицы и других не-ASCII символов (%D0%B...) декодируются в буквы (`readableUrl`), служебные %XX (пробел, /, ?, &, #, %) остаются, чтобы ссылка не ломалась; флаг SHARE_STRIP_SCHEME убирает «https://» (по умолчанию выключен). Откат: usertabs.js 5.1.
-   Версия: 5.1 (15.11) — в форме адреса (долгое нажатие на кнопку вкладки) галочка «Зафиксировать иконку для этой вкладки» (`locks`, localStorage `userTabIconLock_v1`, только на этом устройстве): значок на кнопке остаётся тем, что был на момент включения, сайт его больше не меняет (`syncIcon`); снять галочку — значок снова обновляется. Kotlin не менялся. Откат: usertabs.js 5.0.
+   Версия: 5.1 (15.11) — в форме адреса (повторное нажатие на уже открытую кнопку вкладки) галочка «Зафиксировать иконку для этой вкладки» (`locks`, localStorage `userTabIconLock_v1`, только на этом устройстве): значок на кнопке остаётся тем, что был на момент включения, сайт его больше не меняет (`syncIcon`); снять галочку — значок снова обновляется. Kotlin не менялся. Откат: usertabs.js 5.0.
    Версия: 5.0 (13.11)
    Вкладки-сайты бокового ряда «Интернет» (кнопка «+» над вкладкой «Claude», set2s_10). Каждая вкладка — свой адрес, который открывается
    по умолчанию; дальше вкладка помнит, где человек остановился на сайте (в том числе после закрытия приложения).
@@ -36,7 +37,6 @@
   var LINK_BTN_ID = "settingsTabLinkBtn";   // её кнопка — разметка index.html, над «Claude»
   var ID_RE = /^[A-Za-z0-9_]{1,40}$/;
   var LONG_PRESS_MS = 1000;
-  var ARM_MS = 4000;       // сколько крестик ждёт второго нажатия
   var SYNC_KEY = "userTabsSync_v1"; // {synced:{id:1}, pending:[id]} — «уже была в облаке» и «удалена здесь, убрать из облака»
   var SYNC_TYPE = "utab";           // тип записи в канале карточек (itemcards.js такие записи игнорирует)
   var LOCK_KEY = "userTabIconLock_v1"; // {id: data:image/png или ""} — вкладки с зафиксированным значком (копия состояния идёт в записи вкладки `utab`: `lock`/`icon`)
@@ -51,8 +51,6 @@
   var iconRev = {};         // id -> ревизия значка, которую мы уже забрали
   var active = false;       // нативный WebView вкладки activeId должен быть на экране
   var activeId = null;
-  var armedId = null;       // вкладка, у которой после долгого нажатия показан крестик (следующее нажатие удаляет)
-  var armTimer = null;
   var formFor = null;       // id вкладки, у которой открыта форма адреса
   var timer = null;
   var lastRect = "";
@@ -269,39 +267,17 @@
   }
 
   // ---- кнопки вкладок ----
-  var CROSS_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 6l12 12M18 6L6 18"></path></svg>';
-  function disarm(){
-    if(armTimer){ clearTimeout(armTimer); armTimer = null; }
-    document.removeEventListener("click", onDocClick, true);
-    var id = armedId;
-    armedId = null;
-    var t = id ? find(id) : null;
-    if(t) updateButton(t);
-  }
-  function onDocClick(e){
-    var b = armedId ? el(BTN_PREFIX + armedId) : null;
-    if(!b || !b.contains(e.target)) disarm();
-  }
-  // долгое нажатие (1 с): значок вкладки превращается в крестик; нажатие на него удаляет вкладку, любое другое действие или 4 с — отмена
-  function arm(id){
-    disarm();
-    armedId = id;
-    var b = el(BTN_PREFIX + id);
-    if(b){ b.innerHTML = CROSS_SVG; b.title = "Удалить вкладку"; }
-    armTimer = setTimeout(disarm, ARM_MS);
-    setTimeout(function(){ if(armedId === id) document.addEventListener("click", onDocClick, true); }, 0);
-  }
   function updateButton(t){
     var b = el(BTN_PREFIX + t.id);
     if(!b) return;
     var h = hostOf(t.home);
-    b.innerHTML = armedId === t.id ? CROSS_SVG : iconHtml(t);
+    b.innerHTML = iconHtml(t);
     b.title = h || "Новая вкладка";
     b.setAttribute("aria-label", h || "Новая вкладка");
   }
-  // долгое нажатие на кнопку вкладки — форма адреса (изменить адрес, обновить, удалить); сработавшее нажатие гасит последующий click
+  // долгое нажатие на кнопку вкладки «Ссылки» (у вкладок-сайтов долгое нажатие не занято: им двигают вкладки, tabreorder.js); сработавшее нажатие гасит последующий click
   function bindLongPress(btn, cb){
-    // долгое нажатие и правый клик — одинаково (press.js); правый клик открывает форму сразу
+    // долгое нажатие и правый клик — одинаково (press.js); правый клик срабатывает сразу
     var press = LTPress.bind(btn, { ms: LONG_PRESS_MS, blockAll: true, onLong: function(){
       if(window.TabReorder && window.TabReorder.busy()) return;
       cb();
@@ -319,9 +295,7 @@
     b.id = BTN_PREFIX + t.id;
     b.setAttribute("data-lt-usertab", "1");
     b.style.display = "none";
-    bindLongPress(b, function(){ arm(t.id); });
     b.addEventListener("click", function(){
-      if(armedId === t.id){ disarm(); removeTab(t.id); return; } // второе нажатие на крестик
       var key = keyOf(t.id);
       // нажатие на уже открытую вкладку — форма адреса (изменить адрес, обновить, удалить)
       if(deps.getCurrentTab && deps.getCurrentTab() === key) openForm(t.id);
@@ -405,7 +379,6 @@
     openForm(t.id);
   }
   function removeTab(id, fromSync){
-    if(armedId === id) disarm();
     var b = bridge();
     if(activeId === id) hide();
     if(b){ try{ b.utabRemove(id); }catch(e){} }
@@ -544,7 +517,8 @@
         (erasedN(t.id) ? '<div class="modal-note" id="utErasedRow">Убрано элементов: ' + erasedN(t.id) + '. Чтобы убрать ещё, удерживайте элемент на странице и нажмите ластик. <button type="button" id="utErasedClear">Вернуть убранное</button></div>' : '') +
         '<div class="ut-btns">' +
           '<button type="button" class="primary" id="utOpen">Открыть</button>' +
-          (hasHome ? '<button type="button" id="utBack">К странице</button><button type="button" id="utReload">Обновить</button><button type="button" id="utDel">Удалить вкладку</button>' : '') +
+          (hasHome ? '<button type="button" id="utBack">К странице</button><button type="button" id="utReload">Обновить</button>' : '') +
+          '<button type="button" id="utDel">Удалить вкладку</button>' +
         '</div>' +
       '</div>';
     var input = el("utUrl"), err = el("utErr");
@@ -603,14 +577,14 @@
         formFor = null;
         render(keyOf(t.id));
       });
-      var del = el("utDel");
-      del.addEventListener("click", function(){
-        if(deps.confirm) deps.confirm("Удалить вкладку?", function(){ removeTab(t.id); }, { anchorEl: del, yesTitle: "Удалить" });
-        else removeTab(t.id);
-      });
     }else{
       setTimeout(function(){ try{ input.focus(); }catch(e){} }, 60);
     }
+    var del = el("utDel");
+    del.addEventListener("click", function(){
+      if(deps.confirm) deps.confirm("Удалить вкладку?", function(){ removeTab(t.id); }, { anchorEl: del, yesTitle: "Удалить" });
+      else removeTab(t.id);
+    });
   }
 
   function renderPage(c, t){
@@ -719,7 +693,6 @@
   }
   // смена вкладки: уходим со вкладки-сайта (или переходим на другую) — WebView убирается; повторный рендер той же вкладки его не трогает
   function onSwitch(tab){
-    if(armedId) disarm();
     if(formFor && keyOf(formFor) !== tab) formFor = null;
     if(!(typeof tab === "string" && tab.indexOf(KEY_PREFIX) === 0 && idOf(tab) === activeId)) hide();
   }
@@ -872,7 +845,6 @@
     tabs = sortTabs(out);
     save();
     removed.forEach(function(id){
-      if(armedId === id) disarm();
       if(activeId === id) hide();
       if(formFor === id) formFor = null;
       var b = bridge();
@@ -896,7 +868,6 @@
   }
   // кнопки вкладок перестраиваются по порядку списка (в DOM — старые первыми, новая прямо перед «+»)
   function rebuildButtons(){
-    if(armedId) disarm();
     var old = document.querySelectorAll('[id^="' + BTN_PREFIX + '"]');
     for(var i = 0; i < old.length; i++) if(old[i].parentNode) old[i].parentNode.removeChild(old[i]);
     tabs.forEach(buildButton);
