@@ -1,4 +1,5 @@
 package com.app.lifetracker
+// Версия: 1.2 (02.12) — стиль «Остров» (11-й): высота плашки и отступ от верха экрана — как у плавающего острова (FloatingClockView.islandMetrics), по вертикали не двигается, по горизонтали перетаскивается (своё сохранённое положение `xi_*`, чтобы координаты других стилей его не сдвигали); «Зафиксировать плавающий таймер» (FloatingClock.locked): окно не двигается и не реагирует на нажатия, стоит в левом верхнем углу над системными часами (положение по умолчанию, сохранённое при этом не трогается и возвращается при снятии фиксации). Окно по-прежнему без FLAG_NOT_TOUCHABLE — иначе с Android 12 система сделала бы его полупрозрачным (до 80 %): нажатия в зафиксированном состоянии просто гасятся. Откат: FloatingClockService.kt 1.1.
 // Версия: 1.1 (01.12) — 10 стилей плавающих часов (FloatingClockView): окно рисует выбранный стиль, смена стиля на лету через ACTION_REFRESH. Откат: FloatingClockService.kt 1.0.
 // Версия: 1.0 (30.11) — плавающие часы: непрозрачная пилюля «ЧЧ:ММ:СС» поверх всех приложений и строки состояния (ТЗ: свой аналог плавающих часов).
 
@@ -44,7 +45,7 @@ import kotlin.math.roundToInt
  * и размер цифр подстраиваются под высоту строки состояния (она другая в портрете и ландшафте), ширина зафиксирована по самому
  * широкому времени («88:88:88»), чтобы плашка не «дышала» при смене цифр. Формат — 24 или 12 часов, как в системе.
  *
- * Вид плашки — один из десяти стилей ([FloatingClockView], выбор — [FloatingClock.style]); размер окна зависит от стиля.
+ * Вид плашки — один из одиннадцати стилей ([FloatingClockView], выбор — [FloatingClock.style]); размер окна зависит от стиля.
  *
  * Секунды обновляются ровно на границе секунды; при погашенном экране обновление останавливается.
  */
@@ -300,7 +301,12 @@ class FloatingClockService : Service() {
     private fun savePos() {
         val l = lp ?: return
         val k = portraitKey()
-        prefs().edit().putInt("x_$k", l.x).putInt("y_$k", l.y).apply()
+        // «Остров» стоит на высоте острова всегда: сохраняется только X, и отдельно от координат других стилей
+        if (FloatingClock.style(applicationContext) == FloatingClockView.STYLE_ISLAND) {
+            prefs().edit().putInt("xi_$k", l.x).apply()
+        } else {
+            prefs().edit().putInt("x_$k", l.x).putInt("y_$k", l.y).apply()
+        }
     }
 
     /** Создаёт и ставит окно, если его ещё нет. false — окно не встало (разрешение отозвано). */
@@ -362,6 +368,8 @@ class FloatingClockService : Service() {
     }
 
     private fun pillHeight(): Int {
+        // «Остров»: высота такая же, как у капсулы плавающего острова
+        if (FloatingClock.style(applicationContext) == FloatingClockView.STYLE_ISLAND) return FloatingClockView.islandMetrics(this).x
         val d = resources.displayMetrics.density
         val bar = statusBarHeightPx().toFloat()
         return min(max(bar - 4f * d, 22f * d), 30f * d).roundToInt()
@@ -379,11 +387,22 @@ class FloatingClockService : Service() {
         l.height = h
         val k = portraitKey()
         val sp = prefs()
-        var x = sp.getInt("x_$k", Int.MIN_VALUE)
-        var y = sp.getInt("y_$k", Int.MIN_VALUE)
-        if (x == Int.MIN_VALUE || y == Int.MIN_VALUE) {
-            x = (10f * d).roundToInt() // слева, где в строке состояния системные часы
-            y = max(0, (statusBarHeightPx() - h) / 2)
+        val island = FloatingClock.style(applicationContext) == FloatingClockView.STYLE_ISLAND
+        // положение по умолчанию: слева, где в строке состояния системные часы; по высоте — по центру строки состояния,
+        // а у «Острова» — на отступе сверху, как у капсулы острова (тот же верх экрана, что у окна острова)
+        val defX = (10f * d).roundToInt()
+        val defY = if (island) FloatingClockView.islandMetrics(this).y else max(0, (statusBarHeightPx() - h) / 2)
+        var x = defX
+        var y = defY
+        if (!FloatingClock.locked(applicationContext)) { // зафиксирован — всегда в углу над часами, сохранённое положение ждёт снятия фиксации
+            if (island) {
+                val sx = sp.getInt("xi_$k", Int.MIN_VALUE)
+                if (sx != Int.MIN_VALUE) x = sx
+            } else {
+                val sx = sp.getInt("x_$k", Int.MIN_VALUE)
+                val sy = sp.getInt("y_$k", Int.MIN_VALUE)
+                if (sx != Int.MIN_VALUE && sy != Int.MIN_VALUE) { x = sx; y = sy }
+            }
         }
         val s = screenSize()
         l.x = x.coerceIn(0, max(0, s.x - w))
@@ -398,6 +417,7 @@ class FloatingClockService : Service() {
     }
 
     private fun onDrag(e: MotionEvent): Boolean {
+        if (FloatingClock.locked(applicationContext)) return true // зафиксирован: нажатия гасятся, окно не двигается
         val l = lp ?: return false
         val v = view ?: return false
         when (e.actionMasked) {
@@ -415,7 +435,10 @@ class FloatingClockService : Service() {
                 if (moved) {
                     val s = screenSize()
                     l.x = (startX + dx).roundToInt().coerceIn(0, max(0, s.x - l.width))
-                    l.y = (startY + dy).roundToInt().coerceIn(0, max(0, s.y - l.height))
+                    // «Остров» по вертикали не двигается: его высота должна совпадать с высотой плавающего острова
+                    if (FloatingClock.style(applicationContext) != FloatingClockView.STYLE_ISLAND) {
+                        l.y = (startY + dy).roundToInt().coerceIn(0, max(0, s.y - l.height))
+                    }
                     try {
                         wm().updateViewLayout(v, l)
                     } catch (ex: Exception) {

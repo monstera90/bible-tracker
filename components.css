@@ -1,5 +1,6 @@
 /* ===========================================================================
    components.css
+   Версия: 27.5 (02.12) — кнопка «Зафиксировать плавающий таймер» под списком стилей плавающих часов: `.fclock-lock-btn` (+ `.on`), `.fclock-lock-note`. Откат: components.css 27.4.
    Версия: 27.4 (01.12) — список стилей плавающих часов под галочкой в «Дополнительных возможностях»: `.fclock-styles`, `.fclock-style-opt` (+ `.selected`), `.fclock-style-dot`, `.fclock-style-name`, `.fclock-style-img`. Откат: components.css 27.3.
    Версия: 27.3 (30.11) — ссылки epub (`.book-reader-link`): убрано пунктирное подчёркивание, остался только акцентный цвет. Откат: components.css 27.2.
    Версия: 27.2 (30.11) — «Карта настроений» (mood.js 1.5): `.mood-tab-header`, `.mood-map-switch`, `.mood-map-cell`/`.mood-map-emo` (клетка в цвете настроения со смайлами), панель галочек и цветов `.mood-map-panel`. Откат: components.css 27.1.
@@ -5547,6 +5548,27 @@ html[data-theme="14"] .pdf-hl{
   flex:1 1 auto;
   min-width:0;
   font-size:var(--mdeditor-font-size, 15.5px);
+}
+.fclock-lock-btn{
+  width:100%;
+  margin-top:6px;
+  padding:10px 12px;
+  border:1px solid var(--wood);
+  border-radius:10px;
+  background:transparent;
+  color:var(--ink);
+  font-size:var(--mdeditor-font-size, 15.5px);
+  cursor:pointer;
+  -webkit-tap-highlight-color:transparent;
+}
+.fclock-lock-btn.on{
+  background:var(--wood);
+  color:#fff;
+}
+.fclock-lock-note{
+  font-size:12.5px;
+  color:var(--ink-soft);
+  padding:2px 4px 0;
 }
 .fclock-style-img{
   flex:0 0 auto;

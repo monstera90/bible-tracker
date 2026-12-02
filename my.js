@@ -1,6 +1,7 @@
 /* ===========================================================================
    my.js
    Основная логика приложения «График чтения Библии»
+   Версия: 160.2 (02.12) — (1) вкладка «Задачи в работе»: задача fix.zip, над которой агент работает сейчас (отправлена в режиме fix.zip, ушла из очереди оболочки, ещё не закоммичена), показывается внутри «Очереди fix.zip» — первой, ждущие за ней; в записи отправленной задачи теперь хранится режим (`m`: fix / plain, `claudeTaskMapSet`), выбор — `splitWorkTasksByQueue` (старые записи без режима остаются среди выполняемых; задача без коммита выходит из очереди через сутки или при сбросе сундучка). (2) «Дополнительные возможности»: под списком стилей плавающих часов — 11-й стиль «Остров» (список приходит из оболочки) и кнопка «Зафиксировать плавающий таймер» / «Освободить плавающий таймер» (мост `floatingClockSetLocked`, `hasFloatingClockLockBridge`). Откат: my.js 160.1.
    Версия: 160.1 (02.12) — «+N+» у задачи: агент N не доработал её (токены кончились, красный крестик в острове). Оболочка сообщает об остановке (`ClaudeTabMod.onTaskStop`, `onClaudeTaskStop`): в начало текста задачи дописывается «+N+ », сундучок с цифрой снимается. Такую задачу (отметку можно дописать и руками) сундучок с режимом fix.zip отправляет тому же агенту N В ТОТ ЖЕ диалог (текст «Доделай работу…» и свежий архив репозитория, `queueTaskResume`); удачный коммит отмечает задачу выполненной (`claudeFinishMarkedTask`), новая остановка по токенам снова возвращает отметку. Долгое нажатие на сундучок и отправка по часам (`claudePickFreeTab`): агентов, за которыми есть недоделанная задача (+N+ у любой невыполненной, `claudeReservedTabIds`), берут в последнюю очередь — только если остальные агенты уже заняты. Откат: my.js 160.0, claudetab.js 3.1.
    Версия: 160.0 (01.12) — вкладка «Комментарии»: архив. В строке комментария новая кнопка «В архив» (`archiveComment`, поле `c.archivedAt`), внизу списка — «Архив (N)» (`commentsArchiveOpen`, `renderCommentsArchive`): экран только для чтения, записи хранятся постоянно (удалить и вернуть нельзя). Архивные комментарии не показываются в списке вкладки и не попадают в «Напоминалку» (itemcards.js, `reminderPool`), но входят в экспорт (`archived: true`) и учитываются при проверке картинок (`getAllCommentsWithArchived`). Откат: my.js 159.9, itemcards.js без фильтра `archivedAt`.
    Версия: 159.9 (01.12) — круговое меню выделения (ctxmenu.js 2.4): в хук `cm` добавлен `selectAll` (mdeditor.js `ctxSelectAll`) для кнопки «Выделить весь текст в области». Откат: my.js 159.8.
@@ -12165,6 +12166,10 @@
     }catch(e){ return []; }
   }
   // Список стилей под галочкой: строка = кружок выбора + название + превью плашки (та же отрисовка, что в окне поверх приложений).
+  // фиксация плавающего таймера: метод есть не в каждой сборке APK (старая сборка просто не покажет кнопку)
+  function hasFloatingClockLockBridge(){
+    return !!(window.LifeTrackerNative && typeof window.LifeTrackerNative.floatingClockSetLocked === "function");
+  }
   function fillFloatingClockStyles(box){
     if(!box) return;
     var st = floatingClockState();
@@ -12216,6 +12221,30 @@
       box.appendChild(row);
     });
     mark();
+    // «Зафиксировать плавающий таймер»: таймер перестаёт принимать нажатия и постоянно стоит в левом верхнем углу над системными часами
+    if(hasFloatingClockLockBridge()){
+      var locked = !!st.locked;
+      var lockBtn = document.createElement("button");
+      lockBtn.type = "button";
+      lockBtn.className = "fclock-lock-btn";
+      var paintLock = function(){
+        lockBtn.textContent = locked ? "Освободить плавающий таймер" : "Зафиксировать плавающий таймер";
+        lockBtn.classList.toggle("on", locked);
+        lockBtn.setAttribute("aria-pressed", locked ? "true" : "false");
+      };
+      paintLock();
+      lockBtn.addEventListener("click", function(){
+        var res = {};
+        try{ res = JSON.parse(String(window.LifeTrackerNative.floatingClockSetLocked(!locked)) || "{}") || {}; }catch(e){ res = {}; }
+        if(typeof res.locked === "boolean") locked = res.locked;
+        paintLock();
+      });
+      var lockNote = document.createElement("div");
+      lockNote.className = "fclock-lock-note";
+      lockNote.textContent = "Зафиксированный таймер не двигается и не реагирует на нажатия, стоит в левом верхнем углу над часами.";
+      box.appendChild(lockBtn);
+      box.appendChild(lockNote);
+    }
   }
   function renderSettingsTabItemCards(){
     ensureItemCards().renderSettingsTabItemCards();
@@ -24743,9 +24772,10 @@
     try{ localStorage.setItem(CLAUDE_TASK_MAP_KEY, JSON.stringify(m)); }catch(e){}
   }
   // q — «fix» | «plain», если задача ждёт в очереди оболочки (ещё не отправлена); у отправленной поля нет
-  function claudeTaskMapSet(id, tabId, prev, q, resume){
+  function claudeTaskMapSet(id, tabId, prev, q, resume, mode){
     var m = claudeTaskMapLoad();
     m[id] = {tab: tabId, prev: prev === undefined ? false : prev, t: Date.now()}; // новая отправка — отметка «закоммичено» (done) сбрасывается
+    if(mode === "fix" || mode === "plain") m[id].m = mode; // режим отправки: по нему выполняемая fix.zip показывается в «Очереди fix.zip»
     if(q === "fix" || q === "plain") m[id].q = q;
     if(resume) m[id].resume = true; // отправлена доделываться в прежний диалог (+N+)
     claudeTaskMapSave(m);
@@ -25133,7 +25163,7 @@
     }
     var old = claudeTaskMapLoad()[id];
     var prev = old && old.prev !== undefined ? old.prev : (task.c.inWork || false); // при повторной отправке помним состояние ДО первой
-    claudeTaskMapSet(id, tabId, prev, st === "queued" ? qKind : "", resume);
+    claudeTaskMapSet(id, tabId, prev, st === "queued" ? qKind : "", resume, qKind);
     task.c.inWork = "work";
     saveTaskData(id, task.c);
     var n = mod.tabIds().indexOf(tabId) + 1;
@@ -25271,16 +25301,23 @@
       '<div class="task-list task-grid-list task-queue-list" data-queue="' + kind + '">' + list.map(function(t){ return buildTaskRowHtml(t); }).join("") + (withSpacer ? TASK_LIST_BOTTOM_SPACER_HTML : "") + '</div>';
   }
   // задачи вкладки «Задачи в работе» по очередям: active — выполняются сейчас, plain / fix — ждут (по порядку постановки)
+  // Задача fix.zip, над которой агент работает прямо сейчас (отправлена в режиме fix.zip, ушла из очереди оболочки, ещё не закоммичена), —
+  // тоже в «Очереди fix.zip»: стоит в ней первой, ждущие — за ней. Выходит из очереди, когда fix.zip закоммичен (rec.done) или задачу сбросили / закрыли.
+  var CLAUDE_FIX_RUN_MAX_MS = 24 * 3600 * 1000; // забытая без коммита задача не висит в очереди вечно
   function splitWorkTasksByQueue(tasks){
-    var m = claudeTaskMapLoad(), out = {active: [], plain: [], fix: []};
+    var m = claudeTaskMapLoad(), out = {active: [], plain: [], fix: []}, running = [], now = Date.now();
     tasks.forEach(function(t){
-      var rec = m[t.id];
-      var q = (rec && (rec.q === "plain" || rec.q === "fix") && getTaskWorkState(t) !== "off") ? rec.q : "";
-      (q ? out[q] : out.active).push(t);
+      var rec = m[t.id], off = getTaskWorkState(t) === "off";
+      var q = (rec && (rec.q === "plain" || rec.q === "fix") && !off) ? rec.q : "";
+      if(q){ out[q].push(t); return; }
+      if(rec && rec.m === "fix" && !off && !rec.done && t.c.checked !== true && now - (rec.t || 0) < CLAUDE_FIX_RUN_MAX_MS){ running.push(t); return; }
+      out.active.push(t);
     });
     var byTime = function(a, b){ return ((m[a.id] && m[a.id].t) || 0) - ((m[b.id] && m[b.id].t) || 0); };
     out.plain.sort(byTime);
     out.fix.sort(byTime);
+    running.sort(byTime);
+    out.fix = running.concat(out.fix);
     return out;
   }
   // итог фоновой отправки (claudetab.js опрашивает оболочку): успех — короткое сообщение; сбой — возвращаем сундучок в прежнее состояние

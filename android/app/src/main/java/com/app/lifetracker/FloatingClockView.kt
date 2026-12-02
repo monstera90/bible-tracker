@@ -1,4 +1,5 @@
 package com.app.lifetracker
+// Версия: 1.1 (02.12) — 11-й стиль «Остров»: чёрная пилюля с белыми цифрами, высота и отступ сверху — как у плавающего острова ([InAppIsland]); размеры острова считает [islandMetrics]. Откат: FloatingClockView.kt 1.0.
 // Версия: 1.0 (01.12) — 10 стилей плавающих часов: Классика, Неон, LCD, Терминал, Стикер, Флип-табло, Кольцо секунд, Пиксель, Тонкая линия, Циферблат. Одна и та же отрисовка — и в окне поверх приложений, и в превью на странице настроек.
 
 import android.content.Context
@@ -30,11 +31,26 @@ import kotlin.math.sin
 class FloatingClockView(ctx: Context) : View(ctx) {
 
     companion object {
-        const val COUNT = 10
+        const val COUNT = 11
+        /** Номер стиля «Остров»: его высота и положение сверху берутся у плавающего острова, а не от строки состояния. */
+        const val STYLE_ISLAND = 10
         val NAMES = arrayOf(
             "Классика", "Неон", "Жидкие кристаллы", "Терминал", "Стикер",
-            "Флип-табло", "Кольцо секунд", "Пиксели 8-bit", "Тонкая линия", "Циферблат"
+            "Флип-табло", "Кольцо секунд", "Пиксели 8-bit", "Тонкая линия", "Циферблат", "Остров"
         )
+
+        /**
+         * Размеры свёрнутой капсулы плавающего острова ([InAppIsland.layoutFor]): высота = 0,0878 · меньшая сторона экрана,
+         * отступ сверху = max(2 dp, 0,0077 · меньшая сторона). Возвращает (высота, отступ сверху) в пикселях. Окно часов
+         * ставится на этот отступ сверху экрана (то же начало координат, что у окна острова), поэтому высоты и места совпадают.
+         */
+        fun islandMetrics(ctx: Context): Point {
+            val dm = ctx.resources.displayMetrics
+            val base = minOf(dm.widthPixels, dm.heightPixels)
+            val h = (base * 0.0878f).roundToInt().coerceAtLeast(1)
+            val top = max((2f * dm.density).roundToInt(), (base * 0.0077f).roundToInt())
+            return Point(h, top)
+        }
 
         fun clampStyle(s: Int): Int = if (s in 0 until COUNT) s else 0
 
@@ -137,10 +153,11 @@ class FloatingClockView(ctx: Context) : View(ctx) {
                 setupText(Typeface.create("sans-serif-light", Typeface.NORMAL), hf * 0.4f, true)
                 (big + txt.measureText(":") + digitW(txt) * 2f + hf * 0.8f).roundToInt()
             }
-            else -> {
+            9 -> {
                 setupText(Typeface.DEFAULT_BOLD, hf * 0.48f, true)
                 (hf * 0.28f + hf * 0.78f + hf * 0.22f + cellsWidth(txt) + hf * 0.4f).roundToInt()
             }
+            else -> { setupText(Typeface.DEFAULT_BOLD, hf * 0.5f, true); (cellsWidth(txt) + hf * 0.9f).roundToInt() } // «Остров»
         }
     }
 
@@ -169,7 +186,8 @@ class FloatingClockView(ctx: Context) : View(ctx) {
             6 -> drawRing(canvas, w, h)
             7 -> drawPixel(canvas, w, h)
             8 -> drawThin(canvas, w, h)
-            else -> drawDial(canvas, w, h)
+            9 -> drawDial(canvas, w, h)
+            else -> drawIsland(canvas, w, h)
         }
     }
 
@@ -503,6 +521,16 @@ class FloatingClockView(ctx: Context) : View(ctx) {
         fill.color = accent
         val frac = (second + 1) / 60f
         roundRect(c, bl, by, bl + (br - bl) * frac, by + barH, barH / 2f, fill)
+    }
+
+    // 10. Остров: чёрная капсула без обводки и белые цифры, как свёрнутый плавающий остров (высоту и место задаёт служба по [islandMetrics])
+    private fun drawIsland(c: Canvas, w: Float, h: Float) {
+        fill.reset(); fill.isAntiAlias = true; fill.style = Paint.Style.FILL; fill.color = Color.BLACK
+        roundRect(c, 0f, 0f, w, h, h / 2f, fill)
+        setupText(Typeface.DEFAULT_BOLD, h * 0.5f, true)
+        txt.color = Color.WHITE
+        val pad = h * 0.45f
+        drawCells(c, timeText(), txt, pad, h / 2f, digitW(txt), txt.measureText(":"), w - 2f * pad)
     }
 
     // 9. Циферблат: маленькие аналоговые часы со стрелками и цифры рядом, цвета по теме

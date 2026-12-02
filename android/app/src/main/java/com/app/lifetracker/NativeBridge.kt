@@ -2,6 +2,7 @@ package com.app.lifetracker
 // Версия: 31.2 (02.12) — `scrollCaptureLog()`: журнал длинного скриншота (InnerScrollCapture 3.0) для кнопки отладки. Версию моста не меняет: страница проверяет наличие метода. Откат: NativeBridge.kt 31.1.
 // Версия: 31.1 (01.12)
 // Версия: 31.0 (01.12) — `commitFixZip()` / `commitFixZipState()` (AutoCommit.commitFromDownloads): кнопка «Закоммитить fix.zip» на экране «Агенты» — архив из папки «Загрузки» коммитится в репозиторий. Версию моста не меняет — страница проверяет наличие методов. Откат: NativeBridge.kt 30.21.
+// Версия: 30.22 (02.12) — `floatingClockSetLocked(on)`: кнопка «Зафиксировать плавающий таймер» (FloatingClock.setLockedState); стили плавающих часов — 0..10 (11-й «Остров»). Версию моста не меняет — страница проверяет наличие метода. Откат: NativeBridge.kt 30.21.
 // Версия: 30.21 (01.12) — `utabErasedCount(id)` / `utabErasedClear(id)`: число элементов, убранных на вкладке-сайте удержанием и ластиком, и «вернуть всё» (UserTabs 9.1, ElementEraser). Версию моста не меняет: страница проверяет наличие метода.
 // Версия: 30.21 (01.12) — `floatingClockSetStyle(style)` / `floatingClockPreviews()`: выбор из 10 стилей плавающих часов под галочкой и превью плашек. Версию моста не меняет — страница проверяет наличие методов. Откат: NativeBridge.kt 30.20.
 // Версия: 30.20 (30.11) — `floatingClockGet()` / `floatingClockSet(on)`: галочка «Отображать плавающие часы» во вкладке «Дополнительные возможности» (FloatingClock, FloatingClockService). Версию моста не меняет — страница проверяет наличие метода. Откат: NativeBridge.kt 30.19.
@@ -1521,14 +1522,21 @@ class NativeBridge(private val activity: MainActivity) {
         return FloatingClock.set(activity.applicationContext, on)
     }
 
-    /** Выбрать стиль плавающих часов (0..9); возвращает состояние, как [floatingClockGet]. */
+    /** Зафиксировать / освободить плавающий таймер (не принимает нажатия, стоит в левом верхнем углу над часами); возвращает состояние, как [floatingClockGet]. */
+    @JavascriptInterface
+    fun floatingClockSetLocked(on: Boolean): String {
+        if (!activity.pageTrusted) return "{}"
+        return FloatingClock.setLockedState(activity.applicationContext, on)
+    }
+
+    /** Выбрать стиль плавающих часов (0..10); возвращает состояние, как [floatingClockGet]. */
     @JavascriptInterface
     fun floatingClockSetStyle(style: Int): String {
         if (!activity.pageTrusted) return "{}"
         return FloatingClock.setStyleState(activity.applicationContext, style)
     }
 
-    /** JSON-массив из 10 картинок `data:image/png;base64,…` — превью стилей плавающих часов (рисуются на главном потоке). */
+    /** JSON-массив из 11 картинок `data:image/png;base64,…` — превью стилей плавающих часов (рисуются на главном потоке). */
     @JavascriptInterface
     fun floatingClockPreviews(): String {
         if (!activity.pageTrusted) return "[]"

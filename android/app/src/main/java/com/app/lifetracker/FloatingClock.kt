@@ -1,4 +1,5 @@
 package com.app.lifetracker
+// Версия: 1.2 (02.12) — «Зафиксировать плавающий таймер» (`locked` / `setLocked`, поле `locked` в `stateJson`): окно не принимает нажатия и не двигается, стоит в левом верхнем углу над системными часами; 11-й стиль «Остров» (диапазон стилей 0..10). Откат: FloatingClock.kt 1.1.
 // Версия: 1.1 (01.12) — выбор из 10 стилей (`style` / `setStyle`, поле `style` и список `names` в `stateJson`), превью плашек картинками (`previewsJson`). Откат: FloatingClock.kt 1.0.
 // Версия: 1.0 (30.11) — плавающие часы: настройка «Отображать плавающие часы» (вкладка «Дополнительные возможности», мост `floatingClockGet` / `floatingClockSet`), запуск и остановка службы [FloatingClockService].
 
@@ -24,6 +25,7 @@ object FloatingClock {
     private const val PREFS = "floating_clock"
     private const val KEY_ON = "on"
     private const val KEY_STYLE = "style"
+    private const val KEY_LOCKED = "locked"
 
     fun enabled(ctx: Context): Boolean =
         ctx.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean(KEY_ON, false)
@@ -32,7 +34,7 @@ object FloatingClock {
         ctx.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putBoolean(KEY_ON, on).apply()
     }
 
-    /** Номер выбранного стиля плашки, 0..9 (0 — «Классика»). */
+    /** Номер выбранного стиля плашки, 0..10 (0 — «Классика», 10 — «Остров»). */
     fun style(ctx: Context): Int =
         FloatingClockView.clampStyle(ctx.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getInt(KEY_STYLE, 0))
 
@@ -43,33 +45,51 @@ object FloatingClock {
         if (FloatingClockService.running) FloatingClockService.refresh(app)
     }
 
+    /** Плавающий таймер зафиксирован: не принимает нажатия и стоит в левом верхнем углу над системными часами. */
+    fun locked(ctx: Context): Boolean =
+        ctx.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean(KEY_LOCKED, false)
+
+    /** Запоминает фиксацию; если окно уже на экране — оно тут же переезжает в угол (или освобождается). */
+    fun setLocked(ctx: Context, on: Boolean) {
+        val app = ctx.applicationContext
+        app.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putBoolean(KEY_LOCKED, on).apply()
+        if (FloatingClockService.running) FloatingClockService.refresh(app)
+    }
+
     fun canOverlay(ctx: Context): Boolean = try {
         Build.VERSION.SDK_INT < Build.VERSION_CODES.M || Settings.canDrawOverlays(ctx.applicationContext)
     } catch (e: Exception) {
         false
     }
 
-    /** JSON: {"on":…,"overlay":…,"running":…,"style":0..9,"names":["Классика",…]}; running — окно с часами сейчас на экране. */
+    /** JSON: {"on":…,"overlay":…,"running":…,"style":0..10,"locked":…,"names":["Классика",…]}; running — окно с часами сейчас на экране. */
     fun stateJson(ctx: Context): String = try {
         JSONObject()
             .put("on", enabled(ctx))
             .put("overlay", canOverlay(ctx))
             .put("running", FloatingClockService.running)
             .put("style", style(ctx))
+            .put("locked", locked(ctx))
             .put("names", JSONArray(FloatingClockView.NAMES.toList()))
             .toString()
     } catch (e: Exception) {
         "{}"
     }
 
-    /** Из страницы: выбрать стиль плашки (0..9); возвращает состояние, как [stateJson]. */
+    /** Из страницы: зафиксировать / освободить плавающий таймер; возвращает состояние, как [stateJson]. */
+    fun setLockedState(ctx: Context, on: Boolean): String {
+        setLocked(ctx, on)
+        return stateJson(ctx)
+    }
+
+    /** Из страницы: выбрать стиль плашки (0..10); возвращает состояние, как [stateJson]. */
     fun setStyleState(ctx: Context, style: Int): String {
         setStyle(ctx, style)
         return stateJson(ctx)
     }
 
     /**
-     * Превью всех стилей для страницы настроек: JSON-массив из 10 строк `data:image/png;base64,…` — те же плашки, что рисует окно
+     * Превью всех стилей для страницы настроек: JSON-массив из 11 строк `data:image/png;base64,…` — те же плашки, что рисует окно
      * (тема системы учитывается), на текущий момент. Размер картинки — в физических пикселях (страница делит на devicePixelRatio).
      */
     fun previewsJson(ctx: Context): String = try {
