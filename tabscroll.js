@@ -1,5 +1,6 @@
 /* ===========================================================================
    tabscroll.js
+   Версия: 1.2 (02.12) — запас прокрутки «вниз до середины»: когда ряд листается, его можно прокрутить дальше последней вкладки (у «Интернет» — кнопки «+»), пока она не опустится до середины видимой части; над ней остаются пустые невидимые места (заглушки) на всю длину запаса — там можно оставлять пустые места между вкладками при перестановке (`canGrow()`, tabreorder.js 2.2). Заплатка угла следует за верхней вкладкой (`viewTop()` учитывает запас, `deps.onView`). Откат: tabscroll.js 1.1.
    Версия: 1.1 (01.12) — (1) в ряд помещается на одну вкладку больше: раньше сверху резервировалось место под закругление угла окна (14px), из-за чего вкладка,
    которой хватало места, пряталась, а над рядом оставалась пустота; теперь верхняя вкладка может стоять вплотную к верхней кромке окна, а угол, как и до листания,
    закрывает заплатка. (2) Листание включено для всех боковых рядов набора 1: «Интернет», «Инструменты», «Задачи и активности», «Настройки и статистика»
@@ -26,7 +27,7 @@
      update() — пересчитать (my.js зовёт из updateSettingsCornerPatchHeight, то есть при любом изменении числа вкладок/размеров окна);
      reveal() — если активная вкладка сменилась и не видна, докрутить до неё (my.js зовёт из applySideActive);
      viewTop() — y верхней кромки самой верхней полной вкладки (для заплатки угла), null — прокрутка выключена;
-     capacity() — сколько мест помещается в ряд (tabreorder.js не создаёт пустое место-подсказку сверх этого числа), null — ряд не подключён;
+     canGrow() — прокрутка включена и есть запас вниз до середины; capacity() — сколько мест помещается в ряд (tabreorder.js не создаёт пустое место-подсказку сверх этого числа), null — ряд не подключён;
      bounds() — границы видимой части в координатах контейнера {lo, hi} (tabreorder.js не даёт утащить вкладку за них), null — прокрутка выключена.
    Жесты — touch + мышь + колесо, без pointer events и без options-объекта в addEventListener (старый WebView, Android 5.0).
    Откат: убрать tabscroll.js из index.html/sw.js/tools/www-files.txt и вызовы TabScroll в my.js/tabreorder.js.
@@ -50,6 +51,9 @@
   var pos = {};             // ряд -> положение прокрутки (в местах), переживает смену ряда
   var s = 0;                // положение сейчас
   var smax = 0;
+var nTotal = 0;           // сколько мест в ряду сейчас (для запаса прокрутки)
+var head = 0;             // запас прокрутки: на сколько мест можно прокрутить дальше последней вкладки (до середины видимой части)
+var inView = false;       // защита от повторного входа deps.onView
   var cap = 0;              // ёмкость ряда (0 — не измерена)
   var pitch = 0;            // длина вкладки + зазор
   var viewTopY = null;
@@ -120,6 +124,7 @@
     pitch = len + gap;
     cap = Math.max(1, Math.floor((avail + gap) / pitch + 1e-6));
     viewTopY = fr.bottom - (cap * pitch - gap);
+    head = Math.ceil((cap - 1) / 2); // последнее место может опуститься до середины видимой части
     return true;
   }
 
@@ -216,8 +221,10 @@
     }
     on = false;
     smax = 0;
+    nTotal = 0;
     s = 0;
     viewTopY = null;
+    lastOver = 0;
   }
   function turnOff(){
     stopAnim();
@@ -225,10 +232,23 @@
     if(on || (host && host.classList.contains("lt-ts-on"))) release();
   }
 
+  // на сколько мест верхняя вкладка ниже самого верха видимой части (запас прокрутки)
+  function overshoot(){ return (on && nTotal > cap) ? Math.max(0, s - (nTotal - cap)) : 0; }
+  var lastOver = 0;
+  function notifyView(force){
+    var o = overshoot();
+    if(!force && o === 0 && lastOver === 0) return;
+    lastOver = o;
+    if(inView || !deps || !deps.onView) return;
+    inView = true;
+    try{ deps.onView(); }catch(e){}
+    inView = false;
+  }
   function setS(v, list){
     s = clamp(v, 0, smax);
     if(rowName) pos[rowName] = s;
     render(list || slotsOf());
+    notifyView(false);
   }
   function stopAnim(){ if(anim){ caf(anim.id); anim = null; } }
   function animateTo(target, ms){
@@ -279,7 +299,8 @@
     ensureStyle();
     on = true;
     host.classList.add("lt-ts-on");
-    smax = list.length - cap;
+    nTotal = list.length;
+    smax = list.length - cap + head;
     var cur = anim || gesture ? s : Math.round(clamp(pos[name] != null ? pos[name] : s, 0, smax));
     var active = null, ai = -1;
     for(var i = 0; i < list.length; i++){ if(list[i].classList.contains("active")){ active = list[i]; ai = i; break; } }
@@ -424,14 +445,21 @@
     update: update,
     reveal: reveal,
     isOn: function(){ return on; },
-    viewTop: function(){ return on ? viewTopY : null; },
+    viewTop: function(){ return on && viewTopY !== null ? viewTopY + overshoot() * pitch : null; },
     capacity: function(){ return rowName && cap > 0 ? cap : null; },
+    canGrow: function(){ return !!(on && head > 0); }, // ряд листается и есть запас прокрутки: у открытого края можно оставлять новые пустые места
     bounds: function(){
       if(!on || !host) return null;
       var list = slotsOf();
       var a = Math.round(s), b = a + cap - 1;
-      if(!list[a] || !list[b]) return null;
-      return { lo: list[b].offsetTop, hi: list[a].offsetTop + list[a].offsetHeight };
+      if(!list.length || !list[a]) return null;
+      var lo;
+      if(list[b]) lo = list[b].offsetTop;
+      else { // за последним местом — пустой запас прокрутки: продолжаем сетку вкладок вверх
+        var lastEl = list[list.length - 1];
+        lo = lastEl.offsetTop - (b - (list.length - 1)) * pitch;
+      }
+      return { lo: lo, hi: list[a].offsetTop + list[a].offsetHeight };
     }
   };
 })();

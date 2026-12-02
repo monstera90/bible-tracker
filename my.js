@@ -8,6 +8,7 @@
    Версия: 160.1 (02.12) — «+N+» у задачи: агент N не доработал её (токены кончились, красный крестик в острове). Оболочка сообщает об остановке (`ClaudeTabMod.onTaskStop`, `onClaudeTaskStop`): в начало текста задачи дописывается «+N+ », сундучок с цифрой снимается. Такую задачу (отметку можно дописать и руками) сундучок с режимом fix.zip отправляет тому же агенту N В ТОТ ЖЕ диалог (текст «Доделай работу…» и свежий архив репозитория, `queueTaskResume`); удачный коммит отмечает задачу выполненной (`claudeFinishMarkedTask`), новая остановка по токенам снова возвращает отметку. Долгое нажатие на сундучок и отправка по часам (`claudePickFreeTab`): агентов, за которыми есть недоделанная задача (+N+ у любой невыполненной, `claudeReservedTabIds`), берут в последнюю очередь — только если остальные агенты уже заняты. Откат: my.js 160.0, claudetab.js 3.1.
    Версия: 160.0 (01.12) — вкладка «Комментарии»: архив. В строке комментария новая кнопка «В архив» (`archiveComment`, поле `c.archivedAt`), внизу списка — «Архив (N)» (`commentsArchiveOpen`, `renderCommentsArchive`): экран только для чтения, записи хранятся постоянно (удалить и вернуть нельзя). Архивные комментарии не показываются в списке вкладки и не попадают в «Напоминалку» (itemcards.js, `reminderPool`), но входят в экспорт (`archived: true`) и учитываются при проверке картинок (`getAllCommentsWithArchived`). Откат: my.js 159.9, itemcards.js без фильтра `archivedAt`.
    Версия: 159.9 (01.12) — круговое меню выделения (ctxmenu.js 2.4): в хук `cm` добавлен `selectAll` (mdeditor.js `ctxSelectAll`) для кнопки «Выделить весь текст в области». Откат: my.js 159.8.
+   Версия: 159.9 (02.12) — запас прокрутки боковых вкладок до середины (tabscroll.js 1.2, tabreorder.js 2.2): ряд можно прокрутить дальше последней вкладки («+» в «Интернет» опускается до середины), над ней — пустые места; `TabScroll.init` получил `onView` (заплатка угла следует за верхней вкладкой), `TabReorder.init` — `canGrow`. Откат: my.js 159.8.
    Версия: 159.8 (01.12) — листание боковых вкладок включено для всех рядов набора 1 («Интернет», «Инструменты», «Задачи и активности», «Настройки и статистика»): `TabScroll.init` → `row()` возвращает имя ряда по включённому режиму (claudeStackMode / toolsStackMode / tasksStackMode / bottomAltMode); в ряд помещается на одну вкладку больше (tabscroll.js 1.1). Откат: my.js 159.7.
    Версия: 159.7 (01.12) — листание вкладок ряда «Интернет» (tabscroll.js 1.0): если вкладок больше, чем помещается между низом окна и закруглением его верхнего угла, ряд листается пальцем и докручивается до ближайшей вкладки; `updateSettingsCornerPatchHeight` сначала зовёт `TabScroll.update()`, не считает скрытые прокруткой вкладки и берёт верх ряда у `TabScroll.viewTop()`; `applySideActive` зовёт `TabScroll.reveal()`; `TabScroll.init` и deps `capacity`/`bounds` у `TabReorder.init` (tabreorder.js 2.1). Откат: my.js 159.6.
    Версия: 159.6 (01.12) — вкладка «Редактор фото» (`set2s_18`, кнопка `settingsTabSet2Btn18`, модуль `photoedit.js`, `renderSettingsTabPhotoEdit`): боковой ряд «Инструменты», под «Изменением размера изображения» (`TOOLS_STACK_TABS`/`TOOLS_STACK_BTN_IDS`, `SET2_TAB_IDS`, ветка в `switchSettingsTab`). Откат: my.js 159.5.
@@ -21501,6 +21502,7 @@
       hasOrder: tabOrderHas,
       capacity: function(){ return window.TabScroll ? window.TabScroll.capacity() : null; }, // сколько мест помещается в листаемый ряд (null — ряд не листается)
       bounds: function(){ return window.TabScroll ? window.TabScroll.bounds() : null; },     // видимая часть листаемого ряда: дальше язычок не утащить
+      canGrow: function(){ return window.TabScroll ? window.TabScroll.canGrow() : false; },  // ряд листается и есть запас прокрутки до середины: пустые места можно создавать и сверх ёмкости
       onChange: function(){ updateTasksGapVisibility(); updateSettingsCornerPatchHeight(); } // самый верхний язычок мог смениться — пересчёт заплаток углов; прежний промежуток между наборами — по наличию раскладки зоны
     });
   }catch(e){}
@@ -21509,6 +21511,7 @@
   // `row` возвращает имя включённого ряда (по нему запоминается положение прокрутки), режимы рядов взаимоисключающие
   try{
     if(window.TabScroll) window.TabScroll.init({
+      onView: function(){ updateSettingsCornerPatchHeight(); }, // верхняя вкладка опустилась (запас прокрутки до середины) — заплатка угла следует за ней
       row: function(){
         if(claudeStackMode) return "internet";
         if(toolsStackMode) return "tools";
