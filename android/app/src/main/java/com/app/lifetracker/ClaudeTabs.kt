@@ -1,4 +1,5 @@
 package com.app.lifetracker
+// Версия: 3.1 (02.12) — «доделать в том же диалоге» (+N+ у задачи): [sendTask] получил признак `resume` — задача fix.zip уходит не в новый чат, а в прежний чат этого агента ([ClaudeTaskChats]) с текстом «Доделай работу…» и свежим архивом; остановленные запуски задачи закрываются ([AgentRuns.supersede]). Остановка «токены кончились» запоминается для страницы ([AgentRuns.onTokenStop] → [ClaudeTaskChats.noteStop]). Откат: ClaudeTabs.kt 3.0.
 // Версия: 3.0 (01.12) — вкладки принадлежат процессу, а не окну (ТЗ «Привет без открытого приложения», 3.1–3.2): конструктор берёт контекст приложения вместо MainActivity и FrameLayout окна, создаёт и держит [ClaudeRuntime]; поток интерфейса — [ClaudeRuntime.ui]; окно подключается через [onWindowAdopted] / [onWindowReleased] (вкладки не уничтожаются вместе с окном); в [sendTask] исключение из экономии батареи спрашивается только при открытом окне, остров — через контекст приложения. Откат: ClaudeTabs.kt 2.9.
 // Версия: 2.9 (01.12) — «Привет» по расписанию ([AgentHelloSchedule]): [helloAgentIds] и [sendScheduledHello] (проход по всем агентам: занятым и без токенов «Привет» откладывается, остальным уходит принудительно), расписание подключается в init и отключается в destroy. Откат: ClaudeTabs.kt 2.8.
 // Версия: 2.8 (01.12) — [onAppHidden] / [onAppVisible]: свёрнутое приложение — страницы агентов с работой переезжают в окно-насест (ClaudeTab 3.9). Откат: ClaudeTabs.kt 2.7.
@@ -64,6 +65,7 @@ class ClaudeTabs(private val appCtx: Context) {
             override fun load(): String = sp.getString("tabs", "") ?: ""
             override fun save(data: String) { sp.edit().putString("tabs", data).apply() }
         })
+        AgentRuns.onTokenStop = { r -> ClaudeTaskChats.noteStop(appCtx, r.reqId, r.tabId) } // красный крестик у задачи → страница ставит +N+ и снимает сундучок
         ClaudeQueue.attach(this, appCtx)
         AgentKeepAlive.attach(appCtx)
         AgentHelloSchedule.attach(this, appCtx) // «Привет» по расписанию: будильник, догон пропущенного, опрос
@@ -126,10 +128,10 @@ class ClaudeTabs(private val appCtx: Context) {
      * Сундучок у задачи: в фоне скачать свежий архив репозитория и отправить его вместе с текстом [text] в новый диалог вкладки [id]
      * (текущая вкладка не меняется). true — задача принята; итог (успех/причина сбоя) страница забирает через [ClaudeTaskResults] по [reqId].
      */
-    fun sendTask(id: String?, reqId: String?, text: String?, imagesJson: String? = null, plain: Boolean = false): Boolean {
+    fun sendTask(id: String?, reqId: String?, text: String?, imagesJson: String? = null, plain: Boolean = false, resume: Boolean = false): Boolean {
         val rid = reqId ?: return false
         if (!REQ_RE.matches(rid)) return false
-        val body = (text ?: "").trim().take(MAX_TASK_CHARS)
+        var body = (text ?: "").trim().take(MAX_TASK_CHARS)
         if (body.isEmpty()) return false
         val want = (id ?: ClaudeTab.MAIN_ID).ifEmpty { ClaudeTab.MAIN_ID }
         val tab: ClaudeTab = synchronized(this) {
@@ -137,6 +139,18 @@ class ClaudeTabs(private val appCtx: Context) {
             obtain(want) ?: return false
         }
         if (!ClaudeTaskResults.begin(rid)) return true // эта задача уже отправляется: вторую отправку не ставим
+        // доделать в том же диалоге: чат этой задачи у этого же агента известен — идём в него с коротким текстом (задача там уже есть); иначе — как новая задача
+        var resumePath: String? = null
+        var imgJson = imagesJson
+        if (resume && !plain) {
+            val ch = try { ClaudeTaskChats.get(appCtx, rid) } catch (e: Exception) { null }
+            if (ch != null && ch.tabId == want) {
+                resumePath = ch.path
+                body = ClaudeTaskChats.RESUME_TEXT
+                imgJson = null // картинки задачи в том чате уже есть
+            }
+            AgentRuns.supersede(rid) // остановленный запуск этой задачи (красный крестик) больше не держит агента и очередь
+        }
         AgentRuns.start(want, rid, plain = plain) // плашка агента в острове: шаг 1; у обычной задачи один шаг — «Claude думает», потом галочка
         InAppIsland.ensureBackground(appCtx)
         // один раз: без исключения из экономии батареи Doze замораживает агентов при долгом простое экрана; системное окно — только при открытом окне приложения
@@ -145,7 +159,7 @@ class ClaudeTabs(private val appCtx: Context) {
         Thread {
             try {
                 val images = try {
-                    ClaudeTaskImages.save(appCtx.cacheDir, rid, imagesJson)
+                    ClaudeTaskImages.save(appCtx.cacheDir, rid, imgJson)
                 } catch (e: Exception) {
                     ClaudeTaskResults.add(rid, false, "не удалось принять картинки задачи: " + (e.message ?: "ошибка"))
                     return@Thread
@@ -157,7 +171,7 @@ class ClaudeTabs(private val appCtx: Context) {
                     ClaudeTaskResults.add(rid, false, "не удалось скачать репозиторий: " + (e.message ?: "нет сети"))
                     return@Thread
                 }
-                ClaudeRuntime.ui { tab.enqueueTask(rid, body, zip, images, plain) }
+                ClaudeRuntime.ui { tab.enqueueTask(rid, body, zip, images, plain, resumePath) }
             } catch (e: Exception) {
                 ClaudeTaskResults.add(rid, false, "не удалось отправить: " + (e.message ?: "ошибка"))
             }

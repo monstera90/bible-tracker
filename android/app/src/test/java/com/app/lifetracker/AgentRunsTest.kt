@@ -1,4 +1,5 @@
 package com.app.lifetracker
+// Версия: 2.0 (02.12) — тесты «доделать в том же диалоге»: остановка по токенам сообщает onTokenStop (только у задачи fix.zip), supersede снимает остановленный запуск задачи (агент и очередь свободны, автопродление выключено), идущие запуски и «Обычная задача» не трогаются. Откат: AgentRunsTest.kt 1.9.
 // Версия: 1.9 (01.12) — тесты пустого «Далее» (fruitless): если после «Далее» ответ не пошёл, а страница снова просит «Далее», само больше не нажимаем; если ответ шёл — снова можно. Откат: AgentRunsTest.kt 1.8.
 // Версия: 1.8 (01.12) — тест awaitingFix: подсказка странице «агент ждёт fix.zip» только на шаге «Claude думает» и не для «Обычной задачи». Откат: AgentRunsTest.kt 1.7.
 // Версия: 1.7 (29.11) — тесты «Claude задал вопрос» (ST_ASK): запуск встаёт на вопрос, держит агента и очередь, ответ человека и fix.zip возвращают его в работу, токены важнее вопроса, «Обычная задача» с вопросом не получает галочку. Откат: AgentRunsTest.kt 1.6.
@@ -580,5 +581,52 @@ class AgentRunsTest {
         AgentRuns.beginFix("main", 20L)
         assertFalse(AgentRuns.awaitingFix("main")) // fix.zip уже пришёл
         assertEquals(AgentRuns.STEP_DOWNLOAD, r.step)
+    }
+
+    @Test fun tokenStopReportsFixTaskOnly() {
+        val got = ArrayList<String>()
+        AgentRuns.onTokenStop = { got.add(it.reqId) }
+        try {
+            val a = AgentRuns.start("main", "taskA", 0L)
+            AgentRuns.taskResult("taskA", true, "", 10L)
+            AgentRuns.pageState("main", "tokens", false, 20L)
+            assertEquals(AgentRuns.ST_NO_TOKENS, a.state)
+            assertEquals(listOf("taskA"), got)
+            // «Обычная задача» красного крестика с отметкой +N+ не получает
+            val p = AgentRuns.start("t2", "taskP", 30L, plain = true)
+            AgentRuns.taskResult("taskP", true, "", 40L)
+            AgentRuns.pageState("t2", "tokens", false, 50L)
+            assertEquals(listOf("taskA"), got)
+            assertTrue(p.plain)
+        } finally {
+            AgentRuns.onTokenStop = null
+        }
+    }
+
+    @Test fun supersedeFreesAgentAndQueue() {
+        val a = AgentRuns.start("main", "taskA", 0L)
+        AgentRuns.taskResult("taskA", true, "", 10L)
+        AgentRuns.pageState("main", "tokens", false, 20L)
+        assertEquals(AgentRuns.ST_NO_TOKENS, a.state)
+        assertTrue(AgentRuns.tabBusy("main", 30L))
+        assertTrue(AgentRuns.fixBusy(30L))
+        AgentRuns.supersede("taskA")
+        assertFalse(AgentRuns.tabBusy("main", 40L))
+        assertFalse(AgentRuns.fixBusy(40L))
+        assertFalse(a.autoRenew)
+        assertFalse(AgentRuns.visible(40L).contains(a))
+    }
+
+    @Test fun supersedeLeavesRunningAndOtherTasks() {
+        val run = AgentRuns.start("main", "taskA", 0L)
+        AgentRuns.taskResult("taskA", true, "", 10L)
+        val other = AgentRuns.start("t2", "taskB", 5L)
+        AgentRuns.taskResult("taskB", true, "", 15L)
+        AgentRuns.pageState("t2", "tokens", false, 20L)
+        AgentRuns.supersede("taskA") // идёт, а не остановлен — остаётся
+        assertEquals(AgentRuns.ST_RUN, run.state)
+        assertTrue(AgentRuns.tabBusy("main", 30L))
+        assertEquals(AgentRuns.ST_NO_TOKENS, other.state) // чужая задача
+        assertTrue(AgentRuns.tabBusy("t2", 30L))
     }
 }

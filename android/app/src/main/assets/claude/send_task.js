@@ -1,4 +1,5 @@
 /* send_task.js
+   Версия: 1.5 (02.12) — «доделать в том же диалоге» (`cfg.resume`, +N+ у задачи): отправка идёт в УЖЕ существующий чат агента. Архив ищется в поле ввода по ПРИРОСТУ упоминаний его имени на странице (в истории чата прежние архивы уже есть), отправка считается состоявшейся, когда поле ввода опустело (адрес /chat/… там с самого начала и ничего не доказывает). Адрес чата отдаётся и у задачи fix.zip. Откат: send_task.js 1.4.
    Версия: 1.4 (28.11) — «Обычная задача» (`cfg.plain`): архива нет (файл №0 не нужен), прикрепляются только картинки (если есть), без картинок вложений нет совсем; после отправки скрипт ждёт адрес чата и отдаёт его в статусе (`path`) — оболочка запоминает чат, чтобы fix.zip в нём не забирался автоматически. Откат: send_task.js 1.3.
    Версия: 1.3 (27.11) — защита от дублей сообщения: (а) одна отправка на попытку (`cfg.attempt`): повторные `__ltTaskStart`/`__ltTaskInit`/`__ltTaskPut`, пока отправка идёт, игнорируются; (б) метка «отправлено» в localStorage claude.ai: если страницу перезагрузили после нажатия «Отправить», та же попытка заново не уходит; (в) архив прикрепляется ОДНИМ способом — запасные (drop, paste) только если за 20 с вложения нет совсем; перед отправкой лишние копии вложения (по кнопке «Убрать» у каждой карточки) убираются; (г) текст: после вставки ждём, пока поле его примет, не печатаем второй раз, если длинный текст ушёл в карточку «вставленное», и проверяем, что текст не задвоен. Откат: send_task.js 1.2.
    Версия: 1.2 (25.11) — вместе с архивом в сообщение прикрепляются картинки задачи (cfg.images: [{name, type}], их байты приходят как файлы №1, №2 … — __ltTaskInit(size, idx) / __ltTaskPut(b64, idx); архив — файл №0). Все файлы кладутся в поле выбора файла одной пачкой; если картинку на странице не нашли, отправка идёт дальше, а в итоге (state "sent", msg) стоит предупреждение. Откат: send_task.js 1.1.
@@ -74,9 +75,21 @@
     var c = composer(); if(!c) return document.body;
     return c.closest("fieldset") || c.closest("form") || (c.parentElement && c.parentElement.parentElement) || document.body;
   }
+  // сколько раз имя файла встречается в тексте страницы
+  function countOf(base){
+    try{
+      var t = String(document.body.innerText || "").toLowerCase(), b = String(base).toLowerCase(), n = 0, i = 0;
+      if(!b) return 0;
+      while((i = t.indexOf(b, i)) >= 0){ n++; i += b.length; }
+      return n;
+    }catch(e){ return 0; }
+  }
+  // baselineCount >= 0 — отправка в прежний чат: имя файла уже есть в истории, вложением считается только ПРИРОСТ упоминаний
+  var baselineCount = -1;
   function hasAttachment(base){
     if(!base) return false;
-    try{ return String(document.body.innerText || "").toLowerCase().indexOf(String(base).toLowerCase()) >= 0; }catch(e){ return false; }
+    var n = countOf(base);
+    return baselineCount >= 0 ? n > baselineCount : n > 0;
   }
   // картинка видна в поле ввода: имя в тексте страницы или в подписях (alt / aria-label / title) миниатюры
   function hasImageNamed(name){
@@ -275,6 +288,8 @@
       if(!c) throw new Error("не нашёл поле ввода на странице claude.ai");
       // base — по чему узнаём вложение в странице; у обычной задачи это первая картинка (без картинок вложений нет, base пустой)
       var base = plain ? (imgs.length ? String(imgs[0].name) : "") : String(cfg.name || "archive.zip").replace(/\.zip$/i, "");
+      var resume = !!cfg.resume; // доделать в прежнем чате
+      baselineCount = resume ? countOf(base) : -1;
       var files = [];
       if(!plain) files.push(new File([bufs[0]], cfg.name || "archive.zip", { type: "application/zip", lastModified: Date.now() }));
       imgs.forEach(function(im, k){
@@ -314,17 +329,17 @@
         });
       }
       var sent = await waitFor(function(){
+        if(resume) return !composerText(); // адрес чата тут с самого начала, а имя файла уже в истории — о том, что сообщение ушло, говорит только опустевшее поле ввода
         return (location.pathname || "").indexOf("/chat/") === 0 || (!composerText() && !hasAttachment(base));
       }, 30000, 500);
       if(!sent){
         if(persist) clearSentMark(key);
         throw new Error("сообщение не отправилось");
       }
-      // обычная задача: ждём, пока страница перейдёт в чат, и отдаём его адрес — по нему оболочка отключает в этом чате автоскачивание fix.zip
-      if(plain){
-        await waitFor(function(){ return (location.pathname || "").indexOf("/chat/") === 0; }, 15000, 300);
-        st.path = location.pathname || "";
-      }
+      // ждём, пока страница перейдёт в чат, и отдаём его адрес: у обычной задачи по нему оболочка отключает в этом чате автоскачивание fix.zip,
+      // у fix.zip — запоминает чат агента, чтобы недоделанную задачу (+N+) можно было отправить в тот же диалог
+      await waitFor(function(){ return (location.pathname || "").indexOf("/chat/") === 0; }, 15000, 300);
+      st.path = location.pathname || "";
       st.state = "sent"; st.msg = warn;
     }catch(e){
       st.state = "error"; st.msg = String(e && e.message || e) + " [" + diag() + "]";

@@ -1,6 +1,7 @@
 /* ===========================================================================
    my.js
    Основная логика приложения «График чтения Библии»
+   Версия: 160.1 (02.12) — «+N+» у задачи: агент N не доработал её (токены кончились, красный крестик в острове). Оболочка сообщает об остановке (`ClaudeTabMod.onTaskStop`, `onClaudeTaskStop`): в начало текста задачи дописывается «+N+ », сундучок с цифрой снимается. Такую задачу (отметку можно дописать и руками) сундучок с режимом fix.zip отправляет тому же агенту N В ТОТ ЖЕ диалог (текст «Доделай работу…» и свежий архив репозитория, `queueTaskResume`); удачный коммит отмечает задачу выполненной (`claudeFinishMarkedTask`), новая остановка по токенам снова возвращает отметку. Долгое нажатие на сундучок и отправка по часам (`claudePickFreeTab`): агентов, за которыми есть недоделанная задача (+N+ у любой невыполненной, `claudeReservedTabIds`), берут в последнюю очередь — только если остальные агенты уже заняты. Откат: my.js 160.0, claudetab.js 3.1.
    Версия: 160.0 (01.12) — вкладка «Комментарии»: архив. В строке комментария новая кнопка «В архив» (`archiveComment`, поле `c.archivedAt`), внизу списка — «Архив (N)» (`commentsArchiveOpen`, `renderCommentsArchive`): экран только для чтения, записи хранятся постоянно (удалить и вернуть нельзя). Архивные комментарии не показываются в списке вкладки и не попадают в «Напоминалку» (itemcards.js, `reminderPool`), но входят в экспорт (`archived: true`) и учитываются при проверке картинок (`getAllCommentsWithArchived`). Откат: my.js 159.9, itemcards.js без фильтра `archivedAt`.
    Версия: 159.9 (01.12) — круговое меню выделения (ctxmenu.js 2.4): в хук `cm` добавлен `selectAll` (mdeditor.js `ctxSelectAll`) для кнопки «Выделить весь текст в области». Откат: my.js 159.8.
    Версия: 159.8 (01.12) — листание боковых вкладок включено для всех рядов набора 1 («Интернет», «Инструменты», «Задачи и активности», «Настройки и статистика»): `TabScroll.init` → `row()` возвращает имя ряда по включённому режиму (claudeStackMode / toolsStackMode / tasksStackMode / bottomAltMode); в ряд помещается на одну вкладку больше (tabscroll.js 1.1). Откат: my.js 159.7.
@@ -24742,10 +24743,11 @@
     try{ localStorage.setItem(CLAUDE_TASK_MAP_KEY, JSON.stringify(m)); }catch(e){}
   }
   // q — «fix» | «plain», если задача ждёт в очереди оболочки (ещё не отправлена); у отправленной поля нет
-  function claudeTaskMapSet(id, tabId, prev, q){
+  function claudeTaskMapSet(id, tabId, prev, q, resume){
     var m = claudeTaskMapLoad();
     m[id] = {tab: tabId, prev: prev === undefined ? false : prev, t: Date.now()}; // новая отправка — отметка «закоммичено» (done) сбрасывается
     if(q === "fix" || q === "plain") m[id].q = q;
+    if(resume) m[id].resume = true; // отправлена доделываться в прежний диалог (+N+)
     claudeTaskMapSave(m);
   }
   function claudeTaskMapDel(id){
@@ -24777,6 +24779,7 @@
   // оболочка сообщила об успешном коммите fix.zip: taskId — задача (пусто, если запуск не от задачи), tabId — вкладка Claude.
   // Пустой taskId: берём самую свежую задачу, отправленную в эту вкладку за последние сутки и ещё не закоммиченную
   function onClaudeTaskCommit(taskId, tabId){
+    if(taskId && claudeFinishMarkedTask(taskId)) return; // недоделанная (+N+) задача доделана и закоммичена — выполнена
     var m = claudeTaskMapLoad(), id = null;
     if(taskId && m[taskId]) id = taskId;
     else if(!taskId && tabId){
@@ -24798,6 +24801,98 @@
       }
     }catch(e){}
     claudeQueueRerender();
+  }
+  // ---- «+N+» в начале задачи: агент N не доработал её (кончились токены) ----
+  // Отметку ставит сама оболочка-страница, когда в острове загорается красный крестик (onClaudeTaskStop), либо человек дописывает её руками.
+  // Сам текст задачи и есть «список»: любая невыполненная задача с отметкой закрепляет агента N (claudeReservedTabIds), а сундучок такой задачи
+  // в режиме fix.zip отправляет её этому же агенту в тот же диалог (sendTaskToClaude → queueTaskResume).
+  var CLAUDE_MARK_RE = /^\s*\+(\d{1,3})\+[ \t]*/;
+  function claudeMarkOf(text){
+    var m = CLAUDE_MARK_RE.exec(String(text || ""));
+    var n = m ? parseInt(m[1], 10) : 0;
+    return n > 0 ? n : 0;
+  }
+  function claudeMarkStrip(text){ return String(text || "").replace(CLAUDE_MARK_RE, ""); }
+  function claudeMarkSet(text, n){ return "+" + n + "+ " + claudeMarkStrip(text); }
+  // {n, tabId}: агент, которому принадлежит недоделанная задача (+N+), если такая вкладка Claude есть; иначе null
+  function claudeTaskMarkTarget(task){
+    var n = claudeMarkOf(task && task.c && task.c.text);
+    var mod = window.ClaudeTabMod;
+    if(!n || !mod || typeof mod.tabIds !== "function") return null;
+    var ids = mod.tabIds();
+    return n <= ids.length ? {n: n, tabId: ids[n - 1]} : null;
+  }
+  // id вкладок агентов, за которыми есть недоделанная задача: ищем по ВСЕМ невыполненным задачам, а не только «в работе»
+  function claudeReservedTabIds(){
+    var mod = window.ClaudeTabMod, out = [];
+    if(!mod || typeof mod.tabIds !== "function") return out;
+    var ids = mod.tabIds();
+    try{
+      getAllTasks().forEach(function(t){
+        if(!t.c || t.c.checked === true) return;
+        var n = claudeMarkOf(t.c.text);
+        if(n >= 1 && n <= ids.length && out.indexOf(ids[n - 1]) < 0) out.push(ids[n - 1]);
+      });
+    }catch(e){}
+    return out;
+  }
+  // свободный агент для задачи без закрепления: сначала те, за кем недоделанных задач нет; закреплённых — только когда остальные уже заняты
+  function claudePickFreeTab(skip){
+    var mod = window.ClaudeTabMod;
+    if(!mod || typeof mod.pickFreeTab !== "function") return null;
+    var base = (skip && skip.length) ? skip.slice() : [];
+    var withReserved = base.slice();
+    claudeReservedTabIds().forEach(function(tid){ if(withReserved.indexOf(tid) < 0) withReserved.push(tid); });
+    return mod.pickFreeTab(withReserved) || mod.pickFreeTab(base.length ? base : undefined);
+  }
+  // перерисовать список задач на экране, если в нём не идёт правка
+  function claudeTasksRerender(){
+    try{
+      if(!currentSettingsTab || !TASK_TAB_IDS[currentSettingsTab]) return;
+      if(!settingsModalOverlay || !settingsModalOverlay.classList.contains("open")) return;
+      var ae = document.activeElement;
+      if(ae && ae.classList && ae.classList.contains("task-editable")) return;
+      renderTaskTabList(currentSettingsTab);
+    }catch(e){}
+  }
+  // у агента tabId кончились токены на задаче taskId (красный крестик): пометить задачу +N+ и снять сундучок
+  function onClaudeTaskStop(taskId, tabId){
+    try{
+      if(!taskId) return;
+      if(isGroupTaskId(taskId) && isGroupTasksReadOnly()) return;
+      try{ flushPendingTaskEdits(); }catch(e){}
+      var task = getTaskById(taskId);
+      if(!task || task.c.checked === true) return;
+      var mod = window.ClaudeTabMod;
+      var n = (mod && typeof mod.tabIds === "function") ? mod.tabIds().indexOf(tabId) + 1 : 0;
+      if(n <= 0) return;
+      var rec = claudeTaskMapLoad()[taskId];
+      if(rec && rec.tab && rec.tab !== tabId) return; // задачу тем временем отправили другому агенту — это старая остановка
+      if(claudeMarkOf(task.c.text) !== n) task.c.text = claudeMarkSet(task.c.text, n);
+      claudeTaskMapDel(taskId);   // цифра сундучка (только на этом устройстве) снимается
+      task.c.inWork = false;
+      saveTaskData(taskId, task.c);
+      showShortToast("У агента " + n + " кончились токены: задача помечена +" + n + "+ и снята с работы", 6000);
+      claudeTasksRerender();
+    }catch(e){}
+  }
+  // fix.zip задачи закоммичен, а у неё стоит +N+ — агент всё-таки доделал: убираем отметку и отмечаем задачу выполненной. true — так и было
+  function claudeFinishMarkedTask(id){
+    try{
+      if(isGroupTaskId(id) && isGroupTasksReadOnly()) return false;
+      var task = getTaskById(id);
+      if(!task || task.c.checked === true) return false;
+      var n = claudeMarkOf(task.c.text);
+      if(!n) return false;
+      task.c.text = claudeMarkStrip(task.c.text);
+      task.c.inWork = false;
+      claudeTaskMapDel(id);
+      saveTaskData(id, task.c);
+      checkTaskDone(id);
+      showShortToast("Агент " + n + " доделал задачу, fix.zip закоммичен — задача выполнена", 5000);
+      claudeTasksRerender();
+      return true;
+    }catch(e){ return false; }
   }
   // кнопка-сундучок строки задачи (одна на все места, где она рисуется); с цифрой — вместо пиктограммы
   function taskWorktasksBtnHtml(task, id){
@@ -24822,12 +24917,15 @@
       var hhmm = d ? ("0" + d.getHours()).slice(-2) + ":" + ("0" + d.getMinutes()).slice(-2) : "";
       showShortToast("Свободных агентов нет: каждому давали задачу за последние 5 ч 1 мин" + (hhmm ? ". Ближайший освободится в " + hhmm : ""), 6000);
     }
-    if(!mod.pickFreeTab()){ noFree(); return; }
+    // у недоделанной задачи (+N+) агент уже определён — свободный ей не нужен (sendTaskToClaude отправит её агенту N в тот же диалог)
+    var mk = claudeTaskMarkTarget(getTaskById(id));
+    if(!mk && !claudePickFreeTab()){ noFree(); return; }
     openClaudeTaskModePicker(function(mode){
-      var tabId = mod.pickFreeTab(); // выбор мог занять время — берём свободного на момент отправки
+      var tabId = claudePickFreeTab(); // выбор мог занять время — берём свободного на момент отправки (агентов с недоделанными задачами — в последнюю очередь)
+      if(mk && mode === "fix") tabId = mk.tabId;
       if(!tabId){ noFree(); return; }
       if(sendTaskToClaude(id, tabId, mode) && typeof after === "function") after();
-    });
+    }, mk ? {title: "Агент " + mk.n + " не доделал задачу", fixLabel: "Доделать (fix.zip, тот же диалог)"} : undefined);
   }
   // кнопка-молния слева от сундучка (вкладка «Задачи в работе»): выбрать агента и режим и отправить задачу ему сразу, не вставая в очередь.
   // after() — перерисовка строки после успешной отправки
@@ -24854,6 +24952,12 @@
     closeClaudeTaskPicker();
     var mod = window.ClaudeTabMod;
     var canSend = !!(mod && typeof mod.canSendTask === "function" && mod.canSendTask());
+    // у недоделанной задачи (+N+) агент один — тот же, у которого она осталась: вкладку выбирать не нужно, спрашиваем только режим
+    var mk = canSend ? claudeTaskMarkTarget(getTaskById(id)) : null;
+    if(mk){
+      openClaudeTaskModePicker(function(mode){ onPick(mk.tabId, mode); }, {title: "Агент " + mk.n + " не доделал задачу", fixLabel: "Доделать (fix.zip, тот же диалог)"});
+      return;
+    }
     try{ if(mod && typeof mod.ensureStyle === "function") mod.ensureStyle(); }catch(e){}
     var openedAt = Date.now();
     var ov = document.createElement("div");
@@ -24897,7 +25001,7 @@
   }
   // вторая плашка (в том же стиле): режим отправки. «fix.zip» — всё как раньше (архив репозитория, ответ-архив, коммит);
   // «Обычная задача» — текст и картинки как есть, без репозитория и автокоммита. onPick(mode) после выбора
-  function openClaudeTaskModePicker(onPick){
+  function openClaudeTaskModePicker(onPick, opts){
     closeClaudeTaskPicker();
     var openedAt = Date.now();
     var ov = document.createElement("div");
@@ -24905,9 +25009,10 @@
     ov.className = "claude-pick-overlay";
     var box = document.createElement("div");
     box.className = "claude-pick";
-    box.innerHTML = '<div class="claude-pick-title">Как отправить задачу</div><div class="claude-pick-modes"></div>';
+    var pickTitle = (opts && opts.title) ? String(opts.title).replace(/[<>&]/g, "") : "Как отправить задачу";
+    box.innerHTML = '<div class="claude-pick-title">' + pickTitle + '</div><div class="claude-pick-modes"></div>';
     var list = box.querySelector(".claude-pick-modes");
-    [["fix", "fix.zip"], ["plain", "Обычная задача"]].forEach(function(m){
+    [["fix", (opts && opts.fixLabel) || "fix.zip"], ["plain", "Обычная задача"]].forEach(function(m){
       var bt = document.createElement("button");
       bt.type = "button";
       bt.className = "claude-pick-mode";
@@ -24980,13 +25085,21 @@
     var plain = mode === "plain"; // «Обычная задача»: без архива репозитория и без автокоммита
     var task = getTaskById(id), mod = window.ClaudeTabMod;
     if(!task) return false;
-    var rawText = String(task.c.text || "").trim();
+    // +N+ в начале текста — отметка «агент N не доработал»: агенту она не нужна, а fix.zip уходит именно ему и в тот же диалог
+    var mk = plain ? null : claudeTaskMarkTarget(task);
+    var rawText = claudeMarkStrip(String(task.c.text || "")).trim();
+    var resume = false;
+    if(mk){
+      tabId = mk.tabId;
+      resume = !!(mod && typeof mod.canResume === "function" && mod.canResume());
+      if(!resume) showShortToast("Обновите приложение: задача уйдёт агенту " + mk.n + " в новый диалог", 5000);
+    }
     var imgNames = claudeTaskImageNames(rawText);
     var textOnly = rawText.replace(/!\[\[([^\[\]\n]+)\]\]/g, "").trim();
     if(!textOnly && !imgNames.length){ showShortToast("У задачи нет текста — отправлять нечего", 2600); return false; }
     // очередь оболочки: свободному агенту (а у fix.zip — ещё и свободной очереди fix.zip) задача уходит сразу, иначе ждёт и уходит сама;
     // на старой оболочке без очереди — как раньше, сразу
-    var useQueue = !immediate && !!(mod && typeof mod.canQueue === "function" && mod.canQueue());
+    var useQueue = (!immediate || resume) && !!(mod && typeof mod.canQueue === "function" && mod.canQueue());
     var qKind = plain ? "plain" : "fix";
     if(immediate){
       if(!mod || typeof mod.canSendTask !== "function" || !mod.canSendTask()){
@@ -25007,7 +25120,7 @@
     var withImages = imgNames.length > 0 && !!mod && (useQueue || plain || (typeof mod.canSendImages === "function" && mod.canSendImages()));
     // "sent" — ушла сразу, "queued" — ждёт, "" — не принята
     var dispatch = function(text, images){
-      if(useQueue) return mod.queueTask(tabId, id, text, images, plain);
+      if(useQueue) return resume ? mod.queueTaskResume(tabId, id, text, images) : mod.queueTask(tabId, id, text, images, plain);
       return (typeof mod.sendTask === "function" && mod.sendTask(tabId, id, text, images, plain)) ? "sent" : "";
     };
     var st = "";
@@ -25020,7 +25133,7 @@
     }
     var old = claudeTaskMapLoad()[id];
     var prev = old && old.prev !== undefined ? old.prev : (task.c.inWork || false); // при повторной отправке помним состояние ДО первой
-    claudeTaskMapSet(id, tabId, prev, st === "queued" ? qKind : "");
+    claudeTaskMapSet(id, tabId, prev, st === "queued" ? qKind : "", resume);
     task.c.inWork = "work";
     saveTaskData(id, task.c);
     var n = mod.tabIds().indexOf(tabId) + 1;
@@ -25028,7 +25141,7 @@
       showShortToast(claudeQueuedToast(qKind, n), 3600);
       claudeQueueSyncStart();
     }else{
-      showShortToast("Отправляю в Claude" + (n ? " " + n : "") + "…", 2200);
+      showShortToast(resume ? "Отправляю в прежний диалог агента" + (n ? " " + n : "") + "…" : "Отправляю в Claude" + (n ? " " + n : "") + "…", 2200);
     }
     if(withImages){
       // картинки читаются из images/ в фоне; сбой на любом шаге возвращает сундучок через onClaudeTaskResult
@@ -25188,7 +25301,7 @@
       if(document.querySelector('.task-worktasks-btn[data-id="' + taskId + '"]') && currentSettingsTab) renderTaskTabList(currentSettingsTab, taskId);
     }catch(e){}
   }
-  try{ if(window.ClaudeTabMod){ window.ClaudeTabMod.onTaskResult = onClaudeTaskResult; window.ClaudeTabMod.onTaskCommit = onClaudeTaskCommit; } }catch(e){}
+  try{ if(window.ClaudeTabMod){ window.ClaudeTabMod.onTaskResult = onClaudeTaskResult; window.ClaudeTabMod.onTaskCommit = onClaudeTaskCommit; window.ClaudeTabMod.onTaskStop = onClaudeTaskStop; } }catch(e){}
   // ---- отправка задачи агенту по часам ----
   // Часы у задачи — больше не напоминание, а «поставить задачу в работу в это время». Срок хранится в прежнем поле c.remindAt (плашка даты и
   // времени, вид кнопки, вкладка с чемоданчиком, облако — как раньше); когда срок наступает, notifications.js (runSends) зовёт
@@ -25237,7 +25350,9 @@
       if(now - autoSendHold[tid] >= AUTO_SEND_HOLD_MS){ delete autoSendHold[tid]; return false; }
       return true;
     });
-    var tabId = mod.pickFreeTab(skip);
+    // недоделанная (+N+) задача по часам уходит своему агенту в тот же диалог, а не любому свободному
+    var mkDue = claudeLastMode() === "fix" ? claudeTaskMarkTarget(cur) : null;
+    var tabId = mkDue ? mkDue.tabId : claudePickFreeTab(skip);
     if(!tabId){
       var nf = typeof mod.nextFreeAt === "function" ? mod.nextFreeAt() : 0;
       var wkey = id + ":" + at;

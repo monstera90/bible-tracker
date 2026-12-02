@@ -1,0 +1,80 @@
+package com.app.lifetracker
+// Версия: 1.0 (02.12) — «Доделать задачу в том же диалоге» (+N+ у задачи, сундучок): (а) запоминаем, в каком чате (/chat/…) какого агента ушла каждая задача fix.zip ([put] / [get]);
+// (б) копим остановки «токены кончились» (красный крестик в острове) по задачам ([noteStop] / [takeStops], мост claudeTaskStops) — страница ставит у такой задачи отметку +N+
+// и снимает сундучок. Хранится в SharedPreferences — переживает перезапуск приложения.
+
+import android.content.Context
+import org.json.JSONArray
+import org.json.JSONObject
+
+object ClaudeTaskChats {
+    /** Текст, который уходит агенту в прежний диалог вместе со свежим архивом репозитория. */
+    const val RESUME_TEXT = "Доделай работу и примени диффы к обновленному репозиторию (прилагается). Отдай для скачивания fix.zip"
+
+    class Chat(val tabId: String, val path: String)
+
+    private const val PREFS = "claude_task_chats"
+    private const val K_CHATS = "chats"
+    private const val K_STOPS = "stops"
+    private const val MAX_CHATS = 200
+    private const val MAX_STOPS = 50
+    private val lock = Any()
+
+    private fun sp(ctx: Context) = ctx.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+
+    private fun clean(s: String): String = s.replace("\t", "").replace("\n", "").replace("\r", "").trim()
+
+    /** Задача [reqId] ушла агенту [tabId] в чат [path] ("/chat/…"). Прежняя запись этой задачи заменяется. */
+    fun put(ctx: Context, reqId: String, tabId: String, path: String) {
+        val rid = clean(reqId)
+        val tab = clean(tabId)
+        val p = clean(path)
+        if (rid.isEmpty() || tab.isEmpty() || !p.startsWith("/chat/")) return
+        synchronized(lock) {
+            val prefs = sp(ctx)
+            val lines = (prefs.getString(K_CHATS, "") ?: "").split("\n").filter { it.isNotBlank() && !it.startsWith(rid + "\t") }.toMutableList()
+            lines.add(rid + "\t" + tab + "\t" + p)
+            while (lines.size > MAX_CHATS) lines.removeAt(0)
+            prefs.edit().putString(K_CHATS, lines.joinToString("\n")).apply()
+        }
+    }
+
+    /** Чат, в который ушла задача [reqId] в последний раз, или null. */
+    fun get(ctx: Context, reqId: String): Chat? {
+        val rid = clean(reqId)
+        if (rid.isEmpty()) return null
+        synchronized(lock) {
+            val raw = sp(ctx).getString(K_CHATS, "") ?: ""
+            for (line in raw.split("\n").asReversed()) {
+                val p = line.split("\t")
+                if (p.size >= 3 && p[0] == rid && p[2].startsWith("/chat/")) return Chat(p[1], p[2])
+            }
+        }
+        return null
+    }
+
+    /** У агента [tabId] кончились токены на задаче [reqId] (красный крестик): запоминаем, пока страница не заберёт. */
+    fun noteStop(ctx: Context, reqId: String, tabId: String) {
+        val rid = clean(reqId)
+        if (rid.isEmpty()) return
+        synchronized(lock) {
+            val prefs = sp(ctx)
+            val arr = try { JSONArray(prefs.getString(K_STOPS, "[]") ?: "[]") } catch (e: Exception) { JSONArray() }
+            arr.put(JSONObject().put("id", rid).put("tab", clean(tabId)).put("t", System.currentTimeMillis()))
+            val out = JSONArray()
+            for (i in maxOf(0, arr.length() - MAX_STOPS) until arr.length()) out.put(arr.get(i))
+            prefs.edit().putString(K_STOPS, out.toString()).apply()
+        }
+    }
+
+    /** Накопленные остановки одним JSON-массивом [{id, tab, t}]; очередь очищается. */
+    fun takeStops(ctx: Context): String {
+        synchronized(lock) {
+            val prefs = sp(ctx)
+            val s = prefs.getString(K_STOPS, "[]") ?: "[]"
+            if (s == "[]" || s.isEmpty()) return "[]"
+            prefs.edit().putString(K_STOPS, "[]").commit()
+            return s
+        }
+    }
+}

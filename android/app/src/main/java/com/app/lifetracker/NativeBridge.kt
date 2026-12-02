@@ -1031,6 +1031,23 @@ class NativeBridge(private val activity: MainActivity) {
         return try { ClaudeQueue.submit(activity.claudeTab, tabId, reqId, text, imagesJson, plain) } catch (e: Exception) { "" }
     }
 
+    /**
+     * «Доделать в том же диалоге» (у задачи стоит +N+): как [claudeQueueTask] для fix.zip, но задача уходит в прежний чат этого агента (если оболочка его помнит)
+     * с текстом «Доделай работу…» и свежим архивом репозитория; нет прежнего чата — как новая задача с текстом [text]. Итог — через [claudeTaskResults].
+     */
+    @JavascriptInterface
+    fun claudeQueueTaskResume(tabId: String?, reqId: String?, text: String?, imagesJson: String?): String {
+        if (!activity.pageTrusted) return ""
+        return try { ClaudeQueue.submit(activity.claudeTab, tabId, reqId, text, imagesJson, false, true) } catch (e: Exception) { "" }
+    }
+
+    /** Остановки «токены кончились» у задач (красный крестик в острове), которых страница ещё не видела: JSON-массив [{id, tab, t}], очередь очищается. */
+    @JavascriptInterface
+    fun claudeTaskStops(): String {
+        if (!activity.pageTrusted) return "[]"
+        return try { ClaudeTaskChats.takeStops(activity.applicationContext) } catch (e: Exception) { "[]" }
+    }
+
     /** Ждущие задачи по порядку: JSON-массив [{id, tab, mode ("fix" | "plain"), sending}]. */
     @JavascriptInterface
     fun claudeQueueState(): String {

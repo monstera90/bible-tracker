@@ -1,4 +1,5 @@
 package com.app.lifetracker
+// Версия: 3.4 (02.12) — «доделать в том же диалоге» (+N+ у задачи): [onTokenStop] сообщает, что у запуска задачи кончились токены (красный крестик), а [supersede] снимает остановленные запуски задачи, когда её отправили доделывать в прежний чат (они больше не держат ни агента, ни очередь, автопродление у них выключено). Откат: AgentRuns.kt 3.3.
 // Версия: 3.3 (01.12) — [awaitingFix]: подсказка странице автоскачивания (auto_fix.js 1.7), что агент вкладки ждёт fix.zip на шаге «Claude думает». Откат: AgentRuns.kt 3.2.
 // Версия: 3.3 (01.12) — «Привет» по расписанию ([AgentHelloSchedule]): [keepState] учитывает расписание — пока в нём есть время, служба переднего плана держит процесс (будильник за [AgentHelloSchedule.HOT_LEAD_MS] до срабатывания, процессор — с этого момента и первые минуты запуска); [Keep] получил поля `helloAt` (ближайшее срабатывание) и `helloRun` (запуск «Привета» идёт). Откат: AgentRuns.kt 3.2.
 // Версия: 3.2 (30.11) — график «Агенты не должны работать» ([AgentSchedule]): [keepState] учитывает ждущие в очереди fix.zip — пока идёт перерыв, служба переднего плана держит процесс (будильник на конец перерыва, процессор — за [KEEP_LEAD_MS] до него), а после конца ещё [QUEUE_HOT_AFTER_REST_MS], чтобы очередь успела отправить задачу при погашенном экране. Откат: AgentRuns.kt 3.1.
@@ -84,6 +85,9 @@ object AgentRuns {
 
     /** Зовётся при любом заметном изменении запусков (новый запуск, смена шага, остановка, продолжение); из любого потока. Ставит [AgentKeepAlive]. */
     @Volatile var onChange: (() -> Unit)? = null
+
+    /** Зовётся, когда у запуска задачи кончились токены (красный крестик); запуск без задачи и «Обычная задача» не в счёт. Из любого потока. */
+    @Volatile var onTokenStop: ((Run) -> Unit)? = null
 
     private fun changed() {
         try { persist() } catch (e: Exception) { }
@@ -272,6 +276,27 @@ object AgentRuns {
         r.finishedAt = now
         r.changedAt = now
         mark(r, if (kind == "tokens") M_TOKENS else M_NEXT, now)
+        if (kind == "tokens" && !r.plain && r.reqId.isNotEmpty()) try { onTokenStop?.invoke(r) } catch (e: Exception) { }
+    }
+
+    /**
+     * Задачу [reqId] отправили доделывать в прежний диалог: её остановленные запуски (токены / «Далее» / вопрос / ошибка) закрываются —
+     * не держат агента и очередь fix.zip, из острова уходят, сами ничего не продолжают. Идущие и закоммиченные не трогаются.
+     */
+    fun supersede(reqId: String) {
+        if (reqId.isEmpty()) return
+        var n = 0
+        for (r in list) {
+            if (r.reqId != reqId || r.plain) continue
+            if (r.state != ST_NO_TOKENS && r.state != ST_NEXT && r.state != ST_ASK && r.state != ST_ERROR) continue
+            r.autoRenew = false
+            r.hidden = true
+            r.released = true
+            r.state = ST_DONE
+            r.finishedAt = 0L
+            n++
+        }
+        if (n > 0) changed()
     }
 
     // токены кончились у вкладки (агента) — по странице её чата, без привязки к запускам: tabId -> до какого времени (мс)

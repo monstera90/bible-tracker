@@ -1,4 +1,5 @@
 package com.app.lifetracker
+// Версия: 1.2 (02.12) — запись очереди может быть «доделкой в том же диалоге» (`resume`, +N+ у задачи): при постановке остановленные запуски этой задачи закрываются ([AgentRuns.supersede]), иначе красный крестик держал бы агента, а в [ClaudeTabs.sendTask] уходит признак `resume`. Хранится и переживает перезапуск. Откат: ClaudeQueue.kt 1.1.
 // Версия: 1.1 (30.11) — график «Агенты не должны работать» ([AgentSchedule]): в перерыв задачи fix.zip не уходят и своего агента не занимают (обычные задачи идут как всегда), ждут в очереди и с концом перерыва уходят по одной (общее правило очереди fix.zip). Пока fix.zip ждёт конца перерыва, служба переднего плана держит процесс и ставит будильник на конец перерыва ([fixWaiting], AgentRuns.keepState). Откат: ClaudeQueue.kt 1.0.
 // Версия: 1.0 (28.11) — очередь задач вкладки «Задачи в работе» (ТЗ пользователя от 28.11): две отдельные очереди — обычных задач и fix.zip. Обычные не ждут друг друга, а только своего агента (две задачи одному агенту — вторая идёт, когда первая закончена). fix.zip: в работе одна задача на все агенты, следующая — когда прошла все циклы (в том числе «Далее») и закоммитилась; если у Claude кончились токены, очередь стоит. Очередь живёт в оболочке и идёт сама, пока страница спит. Откат: удалить файл и вызовы ClaudeQueue из ClaudeTabs.kt / NativeBridge.kt.
 
@@ -64,7 +65,7 @@ object ClaudeQueue {
     private const val TICK_MS = 1_500L
     private const val MAX_ITEMS = 40
 
-    private class Item(val reqId: String, val tabId: String, val plain: Boolean, val text: String, val hasImages: Boolean, val at: Long) {
+    private class Item(val reqId: String, val tabId: String, val plain: Boolean, val text: String, val hasImages: Boolean, val at: Long, val resume: Boolean = false) {
         val entry = ClaudeQueueLogic.Entry(reqId, tabId, plain)
     }
 
@@ -120,7 +121,7 @@ object ClaudeQueue {
      * Принять задачу: [ST_SENT] — ушла сразу (или уже уходит), [ST_QUEUED] — ждёт своей очереди, пустая строка — не принята.
      * Та же задача, отправленная ещё раз, вторым экземпляром не встаёт: прежняя запись заменяется (место — в конце очереди).
      */
-    fun submit(t: ClaudeTabs, tabId: String?, reqId: String?, text: String?, imagesJson: String?, plain: Boolean): String {
+    fun submit(t: ClaudeTabs, tabId: String?, reqId: String?, text: String?, imagesJson: String?, plain: Boolean, resume: Boolean = false): String {
         val rid = reqId ?: return ""
         val tid = (tabId ?: ClaudeTab.MAIN_ID).ifEmpty { ClaudeTab.MAIN_ID }
         if (!t.canAccept(tid, rid, text)) return ""
@@ -135,9 +136,10 @@ object ClaudeQueue {
             }
             if (items.size >= MAX_ITEMS) return ""
             if (hasImages && !writeImages(rid, imagesJson!!)) return ""
-            items.add(Item(rid, tid, plain, body, hasImages, System.currentTimeMillis()))
+            items.add(Item(rid, tid, plain, body, hasImages, System.currentTimeMillis(), resume && !plain))
             persist()
         }
+        if (resume && !plain) AgentRuns.supersede(rid) // красный крестик этой задачи агента больше не держит
         tick() // свободный агент и свободная очередь — задача уйдёт прямо сейчас
         kick()
         wakeService()
@@ -225,7 +227,7 @@ object ClaudeQueue {
             var ok = false
             try {
                 val images = if (i.hasImages) readImages(i.reqId) else null
-                ok = t.sendTask(i.tabId, i.reqId, i.text, images, i.plain)
+                ok = t.sendTask(i.tabId, i.reqId, i.text, images, i.plain, i.resume)
             } catch (e: Exception) {
                 ok = false
             }
@@ -260,7 +262,7 @@ object ClaudeQueue {
     private fun persist() {
         val c = ctx ?: return
         val arr = JSONArray()
-        for (i in items) arr.put(JSONObject().put("id", i.reqId).put("tab", i.tabId).put("plain", i.plain).put("text", i.text).put("img", i.hasImages).put("at", i.at))
+        for (i in items) arr.put(JSONObject().put("id", i.reqId).put("tab", i.tabId).put("plain", i.plain).put("text", i.text).put("img", i.hasImages).put("at", i.at).put("resume", i.resume))
         try { c.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString(KEY_ITEMS, arr.toString()).apply() } catch (e: Exception) { }
     }
 
@@ -276,7 +278,7 @@ object ClaudeQueue {
                 val id = o.optString("id", "")
                 val text = o.optString("text", "")
                 if (id.isEmpty() || text.isEmpty() || items.any { it.reqId == id }) continue
-                items.add(Item(id, o.optString("tab", ClaudeTab.MAIN_ID).ifEmpty { ClaudeTab.MAIN_ID }, o.optBoolean("plain", false), text, o.optBoolean("img", false), o.optLong("at", 0L)))
+                items.add(Item(id, o.optString("tab", ClaudeTab.MAIN_ID).ifEmpty { ClaudeTab.MAIN_ID }, o.optBoolean("plain", false), text, o.optBoolean("img", false), o.optLong("at", 0L), o.optBoolean("resume", false)))
             }
         } catch (e: Exception) { }
     }

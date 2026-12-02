@@ -1,5 +1,6 @@
 /* ===========================================================================
    claudetab.js
+   Версия: 3.2 (02.12) — «доделать в том же диалоге» (+N+ у задачи): `canResume` / `queueTaskResume` (мост claudeQueueTaskResume — задача fix.zip уходит в прежний чат агента с текстом «Доделай работу…» и свежим архивом) и опрос остановок «токены кончились» (мост claudeTaskStops, раз в 3 с и при возврате на страницу): `ClaudeTabMod.onTaskStop(taskId, tabId)` — my.js ставит у задачи +N+ и снимает сундучок. Откат: claudetab.js 3.1.
    Версия: 3.1 (01.12) — исправлена ошибка «commitPoll is not a function» (красная плашка JS ERROR): функция опроса коммитов fix.zip называлась так же, как переменная-таймер `commitPoll` (`var commitSince = 0, commitPoll = null`), и при запуске переменная затирала функцию. Функция переименована в `pollCommits`. Откат: claudetab.js 3.0.
    Версия: 3.0 (01.12) — экран «Агенты»: под кнопкой «Отправить всем «Привет»» — кнопка «Закоммитить fix.zip». По нажатию оболочка берёт fix.zip из папки «Загрузки» и коммитит его в репозиторий (мост `commitFixZip` / `commitFixZipState`, `AutoCommit.commitFromDownloads`); на кнопке «Коммичу…», под ней итог. Нет доступа ко всем файлам — оболочка откроет запрос, после выдачи нажмите кнопку ещё раз. Откат: claudetab.js 2.23.
    Версия: 2.23 (01.12) — «Привет» по расписанию теперь уходит и при закрытом приложении (оболочка держит страницы агентов в фоне, ClaudeTab 4.0): строка под графиком и экран «i» сообщают, что нужно разрешение «Поверх других приложений» (поле `overlay` из claudeHelloSchedGet), что для надёжности после перезагрузки стоит добавить на рабочий стол виджет «Стопка QR-карточек» (поле `widget`), и что делать, если приложение остановлено принудительно. Откат: claudetab.js 2.22.
@@ -1280,12 +1281,21 @@
   }
   // то же, что sendTask, но через очередь оболочки: "sent" — ушла сразу, "queued" — ждёт агента / очереди fix.zip, "" — не принята.
   // Итог отправки (и сбой уже из очереди) приходит так же — через onTaskResult.
-  function queueTask(tabId, taskId, text, images, plain){
+  // доделать в том же диалоге (у задачи стоит +N+): оболочка новая, умеет отправлять в прежний чат агента
+  function canResume(){
+    var b = window.LifeTrackerNative;
+    return !!(canQueue() && b && typeof b.claudeQueueTaskResume === "function");
+  }
+  function queueTaskResume(tabId, taskId, text, images){ return queueTask(tabId, taskId, text, images, false, true); }
+  function queueTask(tabId, taskId, text, images, plain, resume){
     var b = window.LifeTrackerNative;
     if(!canQueue() || typeof taskId !== "string" || !/^[A-Za-z0-9]{1,64}$/.test(taskId)) return "";
+    if(resume && !canResume()) return "";
     var st = "";
     try{
-      st = String(b.claudeQueueTask(String(tabId || MAIN), taskId, String(text || ""), JSON.stringify(images || []), !!plain) || "");
+      st = resume
+        ? String(b.claudeQueueTaskResume(String(tabId || MAIN), taskId, String(text || ""), JSON.stringify(images || [])) || "")
+        : String(b.claudeQueueTask(String(tabId || MAIN), taskId, String(text || ""), JSON.stringify(images || []), !!plain) || "");
     }catch(e){ st = ""; }
     if(st !== "sent" && st !== "queued") return "";
     // агент получил задачу (или она за ним закреплена в очереди): «последний раз» — как у sendTask; сбой отправки вернёт прежнее (taskPoll)
@@ -1314,6 +1324,21 @@
   setInterval(pollCommits, 3000);
   setTimeout(pollCommits, 1500);
   try{ document.addEventListener("visibilitychange", function(){ if(!document.hidden) pollCommits(); }); }catch(e){}
+  // остановки «токены кончились» (красный крестик в острове) у задач из сундучка: оболочка копит их, пока страница не заберёт
+  function pollStops(){
+    var b = window.LifeTrackerNative;
+    if(!b || typeof b.claudeTaskStops !== "function" || typeof api.onTaskStop !== "function") return; // обработчика ещё нет — не забираем, пусть ждут в оболочке
+    var arr = [];
+    try{ arr = JSON.parse(b.claudeTaskStops() || "[]"); }catch(e){ arr = []; }
+    if(!Array.isArray(arr)) return;
+    arr.forEach(function(r){
+      if(!r) return;
+      try{ if(typeof api.onTaskStop === "function") api.onTaskStop(String(r.id || ""), String(r.tab || ""), Number(r.t) || 0); }catch(e){}
+    });
+  }
+  setInterval(pollStops, 3000);
+  setTimeout(pollStops, 1700);
+  try{ document.addEventListener("visibilitychange", function(){ if(!document.hidden) pollStops(); }); }catch(e){}
   // итоги прежних отправок (страницу могли перезагрузить, пока шла отправка)
   setTimeout(function(){ if(canSendTask()){ taskPendingCount = 1; taskPoll(); } }, 3000);
 
@@ -1329,6 +1354,6 @@
   }
 
   var api = { focusTab: focusTab, render: render, toggleAgents: toggleAgents, onSwitch: onSwitch, hide: hide,
-    tabIds: tabIds, pickFreeTab: pickFreeTab, nextFreeAt: nextFreeAt, tokenWaitEnd: tokenWaitEnd, canSendTask: canSendTask, canSendImages: canSendImages, canSendPlain: canSendPlain, sendTask: sendTask, canQueue: canQueue, queueTask: queueTask, queueState: queueState, queueCancel: queueCancel, queueRelease: queueRelease, restState: restState, pollResults: pollResults, ensureStyle: ensureStyle, tabIconHtml: tabIconHtml, onTaskResult: null, onTaskCommit: null };
+    tabIds: tabIds, pickFreeTab: pickFreeTab, nextFreeAt: nextFreeAt, tokenWaitEnd: tokenWaitEnd, canSendTask: canSendTask, canSendImages: canSendImages, canSendPlain: canSendPlain, sendTask: sendTask, canQueue: canQueue, canResume: canResume, queueTask: queueTask, queueTaskResume: queueTaskResume, queueState: queueState, queueCancel: queueCancel, queueRelease: queueRelease, restState: restState, pollResults: pollResults, ensureStyle: ensureStyle, tabIconHtml: tabIconHtml, onTaskResult: null, onTaskCommit: null, onTaskStop: null };
   window.ClaudeTabMod = api;
 })();

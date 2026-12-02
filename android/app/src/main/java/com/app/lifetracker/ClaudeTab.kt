@@ -1,4 +1,5 @@
 package com.app.lifetracker
+// Версия: 4.1 (02.12) — «доделать в том же диалоге»: задача может уйти не в новый чат, а в прежний (TaskJob.resumePath, /chat/…): страница агента открывается по адресу чата, архив и текст отправляются в него; готовность определяется по скрипту (send_task.js 1.5, `resume`), а не по адресу страницы. Адрес чата каждой отправленной задачи fix.zip запоминается ([ClaudeTaskChats.put]). Откат: ClaudeTab.kt 4.0.
 // Версия: 4.0 (01.12) — страницы Claude живут независимо от окна приложения (ТЗ «Привет по расписанию без открытого приложения», TASK_HEADLESS_AGENTS.md, 3.1–3.4). (1) Вместо ссылки на MainActivity вкладка берёт у процесса [ClaudeRuntime] (контекст приложения, поток интерфейса, assets, окно-насест), а возможности окна (показ, клавиатура, меню выделения, хоткеи, выбор файла, ссылки, скачивание) — у необязательного [ClaudeWindow]; без окна они пустые заглушки, ничего не падает. (2) WebView создаётся с контекстом приложения в теме приложения ([ClaudeRuntime.viewContext]); профили, cookies и скрипты assets работают без Activity. (3) [onWindowAdopted] / [onWindowReleased]: окно закрыли — WebView не уничтожается, а переезжает в окно-насест (если у агента есть работа) или остаётся отцепленным; окно открыли — те же WebView возвращаются на место, идущая отправка не теряется. (4) Окно-насест каждый раз в РАЗНОМ месте экрана ([PerchSpot]: случайная точка не ближе четверти меньшей стороны экрана к прежней, не повторяет недавние) и перемещается раз в 2–3 минуты ([perchMove], updateViewLayout, без перезагрузки страницы) — чтобы на AMOLED не «мучился» один пиксель; размер 1×1 px и alpha 0,01 прежние. (5) Страховка для погашенного экрана ([screenAssist]): если безоконная отправка стоит без движения 20 с при выключенном экране, экран на время отправки (не дольше 90 с) включается приглушённо; не застряла — экран не включается. Не проверено на телефоне. Откат: ClaudeTab.kt 3.9.
 // Версия: 3.9 (01.12) — НАСТОЯЩАЯ причина, что в фоне шаг 2 висит, а fix.zip не скачивается и не коммитится, пока человек не зайдёт на вкладку: когда приложение свёрнуто, окно Activity останавливается и перестаёт рисоваться, а WebView в нём получает кадры (BeginFrame) только от рисования окна. Без кадров у страницы не работают requestAnimationFrame, CSS-анимации и всё, что на них держится в интерфейсе claude.ai: панель просмотра fix.zip открывается, но кнопка «Скачать» не собирается — скрипт её не находит. Видимость окна (keepAwake, 3.8) кадров не даёт; поэтому видео в фоне играет (звуку кадры не нужны, а у видео WebView вдобавок переезжает в плавающее окно поверх приложений, FloatingVideo), а страница Claude замирала. Теперь, пока приложение свёрнуто ([onAppHidden], MainActivity.onStop) и у агента есть работа, WebView вкладки переезжает в крошечное (1×1 px, почти прозрачное, без касаний) окно поверх приложений — [perchOn]: оно остаётся на экране и рисуется, страница получает кадры; размер WebView прежний, страница не перестраивается. При возврате ([onAppVisible]) или когда работа кончилась — WebView возвращается на место ([perchOff]). Нужно разрешение «Поверх других приложений» (то же, что для плавающего видео); без него — запись в «Последний результат». Откат: ClaudeTab.kt 3.8.
 // Версия: 3.8 (01.12) — (причина названа не верно, см. 3.9) зависание шага 2 в фоне: свёрнутое приложение получает видимость окна GONE, и Chromium считал страницу Claude скрытой (кадры не рисуются, таймеры замедлены, панель просмотра fix.zip не собирается — автоскачивание не находило кнопку «Скачать», пока человек сам не заходил на вкладку). Теперь, пока у агента есть работа ([needsRender]), включается SiteWebView.keepAwake ([setKeepAwake]): страница остаётся «видимой» и в свёрнутом приложении, как у вкладок-сайтов с фоновым видео. Также: подталкивание скриптов (kick) работает и когда вкладка не на экране (как обещала запись 3.7), а скрытая вкладка в простое всегда паркуется за краем экрана (раньше после ухода с вкладки окно Claude оставалось поверх интерфейса). Откат: ClaudeTab.kt 3.7.
@@ -290,7 +291,7 @@ class ClaudeTab(private val appCtx: Context, val tabId: String = MAIN_ID) {
     }
 
     // ---------- отправка задачи в новый диалог ----------
-    private class TaskJob(val reqId: String, val text: String, val zip: File?, val images: List<ClaudeTaskImage> = emptyList(), val plain: Boolean = false) {
+    private class TaskJob(val reqId: String, val text: String, val zip: File?, val images: List<ClaudeTaskImage> = emptyList(), val plain: Boolean = false, val resumePath: String? = null) {
         /** Адрес чата (/chat/…), который страница назвала после отправки (нужен у обычной задачи). */
         @Volatile var chatPath = ""
         @Volatile var gen = 0
@@ -315,8 +316,8 @@ class ClaudeTab(private val appCtx: Context, val tabId: String = MAIN_ID) {
     private var job: TaskJob? = null
 
     /** Поток интерфейса. Задачи одной вкладки идут по очереди: каждая — в свой новый чат. */
-    fun enqueueTask(reqId: String, text: String, zip: File?, images: List<ClaudeTaskImage> = emptyList(), plain: Boolean = false) {
-        taskQueue.addLast(TaskJob(reqId, text, zip, images, plain))
+    fun enqueueTask(reqId: String, text: String, zip: File?, images: List<ClaudeTaskImage> = emptyList(), plain: Boolean = false, resumePath: String? = null) {
+        taskQueue.addLast(TaskJob(reqId, text, zip, images, plain, resumePath))
         if (job == null) nextTask()
     }
 
@@ -327,10 +328,13 @@ class ClaudeTab(private val appCtx: Context, val tabId: String = MAIN_ID) {
         j.lastChangeAt = System.currentTimeMillis()
         renderBehind(v)
         if (hiddenNow()) syncRender(v) // приложение свёрнуто или окна нет: страницу сразу в окно-насест, чтобы она получала кадры
-        v.loadUrl(NEW_URL)
+        v.loadUrl(taskUrl(j))
         handler.postDelayed(jobTimeout, TASK_TIMEOUT_MS)
         handler.postDelayed(taskPoll, TASK_POLL_MS)
     }
+
+    /** Куда идёт отправка: новый чат или (доделать в том же диалоге) адрес прежнего чата. */
+    private fun taskUrl(j: TaskJob): String = if (j.resumePath != null) "https://claude.ai" + j.resumePath else NEW_URL
 
     private val jobTimeout = Runnable { job?.let { finishJob(it, false, "время ожидания вышло" + stageNote(it)) } }
 
@@ -686,12 +690,12 @@ class ClaudeTab(private val appCtx: Context, val tabId: String = MAIN_ID) {
         if (j.done || j.restarts >= TASK_MAX_RESTARTS) return
         // Сообщение могло уйти: заново страницу не грузим, иначе задача отправится ещё раз.
         if (j.sentSeen) return
-        if (j.gen > 0 && onChatPage(v)) { j.sentSeen = true; finishJob(j, true, ""); return }
+        if (j.resumePath == null && j.gen > 0 && onChatPage(v)) { j.sentSeen = true; finishJob(j, true, ""); return }
         j.restarts++
         j.lastChangeAt = System.currentTimeMillis()
         j.lastSig = ""
         j.stage = ""
-        v.loadUrl(NEW_URL)
+        v.loadUrl(taskUrl(j))
     }
 
     private val taskPoll = object : Runnable {
@@ -708,7 +712,8 @@ class ClaudeTab(private val appCtx: Context, val tabId: String = MAIN_ID) {
                 }
                 if (o == null || o.optString("reqId") != j.reqId) {
                     // страница ушла в чат — сообщение отправлено, скрипт остался в прежней странице; заново не отправляем
-                    if (j.gen > 0 && onChatPage(v)) { j.sentSeen = true; finishJob(j, true, ""); return@evaluateJavascript }
+                    // (при отправке в прежний чат страница и так в чате — там готовность говорит только скрипт)
+                    if (j.resumePath == null && j.gen > 0 && onChatPage(v)) { j.sentSeen = true; finishJob(j, true, ""); return@evaluateJavascript }
                     // скрипт отправки ещё не стартовал (или страница потеряла его): ждём, а если долго — грузим заново
                     assistScreenIfStuck(j, now)
                     if (now - j.lastChangeAt > TASK_STALL_MS) restartJob(j, v)
@@ -750,6 +755,11 @@ class ClaudeTab(private val appCtx: Context, val tabId: String = MAIN_ID) {
             val cp = if (j.chatPath.startsWith("/chat/")) j.chatPath else chatPathOf(try { view?.url } catch (e: Exception) { null })
             if (cp != null) markPlainChat(cp)
         }
+        // задача fix.zip ушла: запоминаем чат агента — туда же её можно отправить доделывать, если токены кончатся (+N+ у задачи)
+        if (ok && !j.plain) {
+            val cp = j.resumePath ?: (if (j.chatPath.startsWith("/chat/")) j.chatPath else chatPathOf(try { view?.url } catch (e: Exception) { null }))
+            if (cp != null) try { ClaudeTaskChats.put(appCtx, j.reqId, tabId, cp) } catch (e: Exception) { }
+        }
         ClaudeTaskResults.add(j.reqId, ok, msg)
         j.deleteFiles()
         if (job === j) job = null
@@ -779,6 +789,13 @@ class ClaudeTab(private val appCtx: Context, val tabId: String = MAIN_ID) {
         val path = u.path ?: "/"
         if (path.startsWith("/login") || path.startsWith("/logout")) {
             finishJob(j, false, "во вкладке нет входа в Claude — войдите и повторите")
+            return
+        }
+        // Отправка в прежний чат: страница должна открыться именно на нём, а не на новом диалоге (чат удалён — claude.ai уводит на /new)
+        val resume = j.resumePath
+        if (resume != null) {
+            if (path.trimEnd('/') == resume) { if (!j.sentSeen) startUpload(v, j) }
+            else if (path == "/new" || path == "/" || path.isEmpty()) finishJob(j, false, "прежний диалог агента не найден (возможно, удалён)")
             return
         }
         // Страница ушла в чат: сообщение отправлено (скрипт остался в прежней странице). Заново не отправляем.
@@ -836,7 +853,7 @@ class ClaudeTab(private val appCtx: Context, val tabId: String = MAIN_ID) {
                 if (j.done || j.gen != myGen) return@Thread
                 val imgs = JSONArray()
                 j.images.forEach { imgs.put(JSONObject().put("name", it.name).put("type", it.mime)) }
-                val cfg = JSONObject().put("reqId", j.reqId).put("text", j.text).put("name", if (zip != null) ClaudeTaskZip.FILE_NAME else "").put("plain", j.plain).put("images", imgs).put("attempt", j.attempt).toString()
+                val cfg = JSONObject().put("reqId", j.reqId).put("text", j.text).put("name", if (zip != null) ClaudeTaskZip.FILE_NAME else "").put("plain", j.plain).put("resume", j.resumePath != null).put("images", imgs).put("attempt", j.attempt).toString()
                 ClaudeRuntime.ui {
                     if (!j.done && j.gen == myGen) view?.evaluateJavascript("window.__ltTaskStart(" + cfg + ")", null)
                 }
