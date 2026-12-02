@@ -1,12 +1,13 @@
 /* magicbutton.js
-   Версия: 1.0 (01.12) — невидимая «magic-button» в правом нижнем углу экрана: пока палец удерживается в углу, над каждым язычком нижнего ряда показывается чёрная надпись с названием язычка (с туманной светлой окантовкой, чтобы читалась на любом фоне); отпустили — надписи исчезают. Надписи повёрнуты на 90° (читаются сверху вниз), конец надписи упирается в свой язычок. Откат: убрать magicbutton.js из index.html/sw.js/tools/www-files.txt.
+   Версия: 2.0 (02.12) — невидимая «magic-button» в правом нижнем углу экрана: пока палец удерживается в углу, над каждой кнопкой нижнего ряда (кнопки с названиями — title/aria-label) показывается чёрная надпись с её названием и белой окантовкой; отпустили — надписи исчезают. Надписи повёрнуты на 90° (читаются сверху вниз), конец надписи упирается в свою кнопку. Откат: magicbutton.js 1.0.
 
    Как это устроено
-   - Кнопка — прозрачный квадрат 36×36 в самом углу экрана (position:fixed; right:0; bottom:0), создаётся этим файлом; в index.html только строка <script>. Стоит поверх плавающего язычка-«шестерёнки» (#settingsGearBtn), который живёт в том же углу.
+   - Кнопка — прозрачный квадрат ZONE_SIZE×ZONE_SIZE в самом углу экрана (position:fixed; right:0; bottom:0), создаётся этим файлом; в index.html только строка <script>. Стоит поверх плавающего язычка-«шестерёнки» (#settingsGearBtn), который живёт в том же углу.
    - Короткое нажатие (короче HOLD_MS) кнопка передаёт язычку-«шестерёнке» (fab.click()) — всё, что делало нажатие в углу раньше, работает как работало.
-   - Удержание дольше HOLD_MS — показываются надписи. Нажатие, закончившее удержание, язычку не передаётся. Если окно настроек закрыто или скрыт нижний ряд (режим чтения/полный экран), показывать нечего — удержание считается обычным нажатием.
-   - Какие язычки подписываются: все видимые язычки нижнего ряда (#settingsTabsGear или #settingsTabsGearSet2, виден один), кроме промежутков и спрятанных пользователем. Текст — title язычка (запасной вариант — aria-label). Положение берётся с экрана в момент удержания, поэтому перестановка язычков (tabreorder.js) и скрытые язычки подхватываются сами.
-   - Внешний вид — константы и CSS в начале файла (HOLD_MS, ZONE_SIZE, GAP, FONT_PX, правило .lt-magic-label > span).
+   - Удержание дольше HOLD_MS — показываются надписи. Нажатие, закончившее удержание, язычку не передаётся. Если окно настроек закрыто или на экране нет ни одной кнопки нижнего ряда, показывать нечего — удержание считается обычным нажатием.
+   - Какие кнопки подписываются: кнопки нижнего ряда окна — дети .mdeditor-fab-row и обёртки кнопок вкладок задач (те же, что двигает ползунок ряда, initFabRowSlider в my.js), которые сейчас на экране. Язычки (#settingsTabs, #settingsTabsGear) не подписываются. Текст — title кнопки (запасной вариант — aria-label); у обёртки — title/aria-label первой кнопки внутри. Положение берётся с экрана в момент удержания, поэтому смена вкладки и сдвиг ряда подхватываются сами. Кнопки, ушедшие за край экрана, не подписываются.
+   - В режиме чтения/полного экрана шестерёнка спрятана, а нижний ряд кнопок стоит у самого угла: невидимая кнопка в этом режиме не перехватывает нажатия (pointer-events:none), иначе она закрывала бы кнопку в углу.
+   - Внешний вид — константы и CSS в начале файла (HOLD_MS, ZONE_SIZE, GAP, FONT_PX, OUTLINE_PX, правило .lt-magic-label > span). Окантовка — жёсткая белая тень по кругу (text-shadow без размытия), работает и в старом WebView.
    - Только touch и мышь, без pointer events и без options-объекта в addEventListener (старый WebView, Android 5.0).
    Публично: window.MagicButton.{show, hide} (показать/спрятать надписи программно).
 */
@@ -14,11 +15,16 @@
   "use strict";
 
   var HOLD_MS = 250;        // сколько держать палец, чтобы появились надписи (короче — обычное нажатие)
-  var ZONE_SIZE = 36;       // px, сторона невидимой кнопки в углу
+  var ZONE_SIZE = 60;       // px, сторона невидимой кнопки в углу
   var GAP = 6;              // px, зазор между концом надписи и верхом язычка
-  var FONT_PX = 15;         // размер шрифта надписи
+  var FONT_PX = 20;         // размер шрифта надписи
+  var OUTLINE_PX = 2;       // px, толщина белой окантовки текста
   var MOVE_SLOP = 20;       // px, на сколько можно сдвинуть палец до появления надписей, чтобы это ещё было «нажатие»
-  var BOTTOM_ROWS = ["settingsTabsGear", "settingsTabsGearSet2"]; // нижние ряды наборов 1 и 2 (виден один)
+  var BOX_ID = "settingsModalBox";           // окно настроек: в нём лежит нижний ряд кнопок
+  // кнопки-обёртки вкладок задач (те же, что TASK_TARGETS_SEL у ползунка ряда в my.js)
+  var TASK_TARGETS_SEL = ".task-add-fab, .task-fontsize-wrap, .task-iconsize-wrap, .task-format-wrap, " +
+    ".task-fullscreen-wrap, .task-worktabset-wrap, .task-hide-linked-wrap, .task-joint-menu-wrap, .task-red-sort-wrap, " +
+    ".task-info-wrap, .task-attach-wrap, .task-tag-wrap, .task-project-fab-link, .task-project-fab-home";
   var FAB_ID = "settingsGearBtn";            // язычок-«шестерёнка» в том же углу
   var OVERLAY_ID = "settingsModalOverlay";   // оверлей окна настроек (классы open, reading-mode-active)
   var ZONE_ID = "ltMagicBtn";
@@ -29,6 +35,13 @@
   var layer = null;
 
   // ---------- стили ----------
+  // белая окантовка: жёсткие тени (без размытия) по кругу — вокруг каждой буквы получается сплошной контур
+  function outlineShadow(){
+    var d = OUTLINE_PX, e = Math.round(d * 0.7 * 10) / 10, out = [];
+    var dirs = [[-d,0],[d,0],[0,-d],[0,d],[-e,-e],[e,-e],[-e,e],[e,e]];
+    for(var i = 0; i < dirs.length; i++) out.push(dirs[i][0] + "px " + dirs[i][1] + "px 0 #fff");
+    return out.join(",");
+  }
   function addStyle(){
     if(document.getElementById(STYLE_ID)) return;
     var st = document.createElement("style");
@@ -39,38 +52,53 @@
         "touch-action:none;-webkit-touch-callout:none;-webkit-user-select:none;user-select:none;-webkit-tap-highlight-color:transparent;}" +
       "#" + LAYER_ID + "{position:fixed;left:0;top:0;width:0;height:0;z-index:1300;pointer-events:none;direction:ltr;}" +
       ".lt-magic-label{position:absolute;width:0;height:0;}" +
-      // Надпись: правый край блока — в точке над язычком, блок уходит влево от неё, потом поворачивается на 90° вокруг этой точки —
-      // текст идёт сверху вниз, его конец (правый край до поворота) остаётся у язычка. Чёрный текст + светлая «туманная» окантовка.
-      ".lt-magic-label > span{position:absolute;right:0;top:-13px;height:26px;white-space:nowrap;" +
-        "font:700 " + FONT_PX + "px/26px 'Segoe UI',Tahoma,Roboto,Arial,sans-serif;color:#000;" +
-        "text-shadow:0 0 2px #fff,0 0 4px #fff,0 0 8px #fff,0 0 12px rgba(255,255,255,.9),0 0 18px rgba(255,255,255,.7);" +
+      // Надпись: правый край блока — в точке над кнопкой, блок уходит влево от неё, потом поворачивается на 90° вокруг этой точки —
+      // текст идёт сверху вниз, его конец (правый край до поворота) остаётся у кнопки. Чёрный текст + белая окантовка.
+      ".lt-magic-label > span{position:absolute;right:0;top:-14px;height:28px;white-space:nowrap;" +
+        "font:700 " + FONT_PX + "px/28px 'Segoe UI',Tahoma,Roboto,Arial,sans-serif;color:#000;" +
+        "text-shadow:" + outlineShadow() + ";" +
         "-webkit-transform-origin:100% 50%;transform-origin:100% 50%;" +
         "-webkit-transform:rotate(90deg);transform:rotate(90deg);}";
     (document.head || document.documentElement).appendChild(st);
   }
 
-  // ---------- язычки нижнего ряда ----------
+  // ---------- кнопки нижнего ряда ----------
   function shown(el){ return !!el && el.getClientRects().length > 0; }
-  function visibleRow(){
-    for(var i = 0; i < BOTTOM_ROWS.length; i++){
-      var el = document.getElementById(BOTTOM_ROWS[i]);
-      if(el && shown(el)) return el;
+  function cleanLabel(t){ return String(t || "").replace(/\s+/g, " ").trim(); }
+  // сама кнопка элемента ряда: у обёртки задач — первая кнопка внутри
+  function buttonOf(el){
+    if(el.tagName === "BUTTON") return el;
+    return el.querySelector(".mdeditor-fab-btn") || el.querySelector("button") || el;
+  }
+  function labelOf(el, btn){
+    return cleanLabel(el.getAttribute("title") || el.getAttribute("aria-label") ||
+      btn.getAttribute("title") || btn.getAttribute("aria-label"));
+  }
+  // кнопки нижнего ряда, которые сейчас на экране: [{ btn, label }]
+  function rowButtons(){
+    var box = document.getElementById(BOX_ID);
+    if(!box) return [];
+    var items = [], i, k, list = box.querySelectorAll(TASK_TARGETS_SEL);
+    for(i = 0; i < list.length; i++){
+      if(!list[i].closest(".mdeditor-fab-row")) items.push(list[i]);
     }
-    return null;
-  }
-  function labelOf(b){
-    var t = b.getAttribute("title") || b.getAttribute("aria-label") || "";
-    return String(t).replace(/\s+/g, " ").trim();
-  }
-  function usableTabs(row){
-    if(!row) return [];
-    return Array.prototype.filter.call(row.querySelectorAll(".settings-tab"), function(b){
-      if(b.disabled) return false;
-      if(b.getAttribute("aria-hidden") === "true") return false;
-      var c = b.classList;
-      if(c.contains("settings-tab-decor") || c.contains("settings-tab-gap") || c.contains("settings-tab-user-hidden")) return false;
-      return shown(b) && !!labelOf(b);
-    });
+    var rows = box.querySelectorAll(".mdeditor-fab-row");
+    for(i = 0; i < rows.length; i++){
+      if(!shown(rows[i])) continue;
+      for(k = 0; k < rows[i].children.length; k++) items.push(rows[i].children[k]);
+    }
+    var res = [], vw = window.innerWidth || document.documentElement.clientWidth;
+    for(i = 0; i < items.length; i++){
+      var el = items[i];
+      if(!shown(el) || el.disabled) continue;
+      var btn = buttonOf(el);
+      var r = btn.getBoundingClientRect();
+      if(r.width < 1 || r.height < 1 || r.right <= 0 || r.left >= vw) continue;
+      var t = labelOf(el, btn);
+      if(!t) continue;
+      res.push({ btn: btn, label: t });
+    }
+    return res;
   }
 
   // ---------- надписи ----------
@@ -92,22 +120,21 @@
   // true — показали хотя бы одну надпись
   function showLabels(){
     var ov = document.getElementById(OVERLAY_ID);
-    if(!ov || !ov.classList.contains("open") || ov.classList.contains("reading-mode-active")) return false;
-    var tabs = usableTabs(visibleRow());
-    if(!tabs.length) return false;
+    if(!ov || !ov.classList.contains("open")) return false;
+    var btns = rowButtons();
+    if(!btns.length) return false;
     var l = ensureLayer();
     l.innerHTML = "";
     var made = 0;
-    for(var i = 0; i < tabs.length; i++){
-      var r = tabs[i].getBoundingClientRect();
-      if(r.width < 1 || r.height < 1) continue;
+    for(var i = 0; i < btns.length; i++){
+      var r = btns[i].btn.getBoundingClientRect();
       var box = document.createElement("div");
       box.className = "lt-magic-label";
       box.style.left = Math.round(r.left + r.width / 2) + "px";
       var topY = Math.round(r.top - GAP);
       box.style.top = topY + "px";
       var sp = document.createElement("span");
-      sp.textContent = labelOf(tabs[i]);
+      sp.textContent = btns[i].label;
       box.appendChild(sp);
       l.appendChild(box);
       // длинное название не должно уходить за верх экрана: ужимаем шрифт под свободное место
@@ -158,6 +185,15 @@
     return null;
   }
 
+  // в режиме чтения/полного экрана шестерёнка спрятана, а нижний ряд кнопок стоит у самого угла — кнопка не должна его закрывать
+  function syncZone(){
+    if(!zone) return;
+    var ov = document.getElementById(OVERLAY_ID);
+    var off = !!(ov && ov.classList.contains("open") && ov.classList.contains("reading-mode-active"));
+    zone.style.pointerEvents = off ? "none" : "";
+    if(off) finish(true);
+  }
+
   function init(){
     if(zone || !document.body) return;
     addStyle();
@@ -165,6 +201,11 @@
     zone.id = ZONE_ID;
     zone.setAttribute("aria-hidden", "true");
     document.body.appendChild(zone);
+    var ovEl = document.getElementById(OVERLAY_ID);
+    if(ovEl && typeof MutationObserver === "function"){
+      try{ new MutationObserver(syncZone).observe(ovEl, { attributes: true, attributeFilter: ["class"] }); }catch(e){}
+    }
+    syncZone();
 
     zone.addEventListener("touchstart", function(ev){
       ev.preventDefault(); ev.stopPropagation(); // и браузерное долгое нажатие/выделение, и «эхо» мыши
