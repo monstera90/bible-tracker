@@ -1,4 +1,5 @@
 // debug.js — общее место для отладочного кода "Графика чтения Библии".
+// Версия: 3.4 (02.12) — кнопка «▶ Длинный скриншот: журнал» (в конце файла): журнал стадий InnerScrollCapture 3.0 из оболочки (`LifeTrackerNative.scrollCaptureLog()`); пусто — система не обращалась к приложению за прокруткой. Откат: debug.js 3.3.
 // Версия: 3.3 (22.11) — guardTaskListScroll: у возвращаемой функции появился rebase() (принять текущую прокрутку за исходную; нужен my.js 153.5 после поправки положения строки). Откат: debug.js 3.2.
 // Версия: 3.2 (28.10)
 // Версия: 3.0 (12.10) — структурная правка: (1) копирование в буфер переписано (`copyViaExecCommand`,
@@ -1191,3 +1192,17 @@
     startFreezeWatch();
   }
 })();
+
+// Диагностика длинного скриншота (только чтение): сделать скриншот на телефоне, затем нажать кнопку — по журналу видно, доходит ли система до приложения.
+try {
+  if (window.Debug && typeof window.Debug.registerAction === "function") {
+    window.Debug.registerAction("Длинный скриншот: журнал", function () {
+      var b = window.LifeTrackerNative, log = "";
+      try {
+        log = (b && typeof b.scrollCaptureLog === "function") ? String(b.scrollCaptureLog() || "") : "(в этой сборке оболочки нет scrollCaptureLog — нужна пересборка APK)";
+      } catch (e) { log = "(ошибка чтения журнала: " + e + ")"; }
+      var text = log || "(пусто: после установки APK ещё ни разу не делали скриншот, либо система не запрашивала прокрутку у приложения)";
+      return Promise.resolve({ text: text, headline: "Длинный скриншот: " + (log ? log.split("\n").length + " строк" : "журнал пуст") });
+    });
+  }
+} catch (e) {}

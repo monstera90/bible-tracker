@@ -1,4 +1,5 @@
 package com.app.lifetracker
+// Версия: 31.2 (02.12) — `scrollCaptureLog()`: журнал длинного скриншота (InnerScrollCapture 3.0) для кнопки отладки. Версию моста не меняет: страница проверяет наличие метода. Откат: NativeBridge.kt 31.1.
 // Версия: 31.1 (01.12)
 // Версия: 31.0 (01.12) — `commitFixZip()` / `commitFixZipState()` (AutoCommit.commitFromDownloads): кнопка «Закоммитить fix.zip» на экране «Агенты» — архив из папки «Загрузки» коммитится в репозиторий. Версию моста не меняет — страница проверяет наличие методов. Откат: NativeBridge.kt 30.21.
 // Версия: 30.21 (01.12) — `utabErasedCount(id)` / `utabErasedClear(id)`: число элементов, убранных на вкладке-сайте удержанием и ластиком, и «вернуть всё» (UserTabs 9.1, ElementEraser). Версию моста не меняет: страница проверяет наличие метода.
@@ -1899,6 +1900,13 @@ class NativeBridge(private val activity: MainActivity) {
     fun widgetDiagLog(): String {
         if (!activity.pageTrusted) return ""
         return try { QrWidgets.diagText(activity.applicationContext) } catch (e: Exception) { "" }
+    }
+
+    /** Журнал длинного скриншота (InnerScrollCapture.log): текст для кнопки отладки; пусто — система ни разу не обращалась к приложению за прокруткой. */
+    @JavascriptInterface
+    fun scrollCaptureLog(): String {
+        if (!activity.pageTrusted) return ""
+        return try { InnerScrollCapture.logText() } catch (e: Exception) { "" }
     }
 
     /** Просит рабочий стол поставить виджет: "requested" | "unsupported" | "missing" | "failed". */
