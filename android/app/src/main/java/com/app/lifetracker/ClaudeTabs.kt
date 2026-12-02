@@ -1,4 +1,5 @@
 package com.app.lifetracker
+// Версия: 3.2 (02.12) — остановка по токенам передаёт странице номер агента ([ClaudeTaskChats.noteStop]). Откат: ClaudeTabs.kt 3.1.
 // Версия: 3.1 (02.12) — «доделать в том же диалоге» (+N+ у задачи): [sendTask] получил признак `resume` — задача fix.zip уходит не в новый чат, а в прежний чат этого агента ([ClaudeTaskChats]) с текстом «Доделай работу…» и свежим архивом; остановленные запуски задачи закрываются ([AgentRuns.supersede]). Остановка «токены кончились» запоминается для страницы ([AgentRuns.onTokenStop] → [ClaudeTaskChats.noteStop]). Откат: ClaudeTabs.kt 3.0.
 // Версия: 3.0 (01.12) — вкладки принадлежат процессу, а не окну (ТЗ «Привет без открытого приложения», 3.1–3.2): конструктор берёт контекст приложения вместо MainActivity и FrameLayout окна, создаёт и держит [ClaudeRuntime]; поток интерфейса — [ClaudeRuntime.ui]; окно подключается через [onWindowAdopted] / [onWindowReleased] (вкладки не уничтожаются вместе с окном); в [sendTask] исключение из экономии батареи спрашивается только при открытом окне, остров — через контекст приложения. Откат: ClaudeTabs.kt 2.9.
 // Версия: 2.9 (01.12) — «Привет» по расписанию ([AgentHelloSchedule]): [helloAgentIds] и [sendScheduledHello] (проход по всем агентам: занятым и без токенов «Привет» откладывается, остальным уходит принудительно), расписание подключается в init и отключается в destroy. Откат: ClaudeTabs.kt 2.8.
@@ -65,7 +66,7 @@ class ClaudeTabs(private val appCtx: Context) {
             override fun load(): String = sp.getString("tabs", "") ?: ""
             override fun save(data: String) { sp.edit().putString("tabs", data).apply() }
         })
-        AgentRuns.onTokenStop = { r -> ClaudeTaskChats.noteStop(appCtx, r.reqId, r.tabId) } // красный крестик у задачи → страница ставит +N+ и снимает сундучок
+        AgentRuns.onTokenStop = { r -> ClaudeTaskChats.noteStop(appCtx, r.reqId, r.tabId, numberOf(appCtx, r.tabId)) } // красный крестик у задачи → страница ставит +N+ и снимает сундучок
         ClaudeQueue.attach(this, appCtx)
         AgentKeepAlive.attach(appCtx)
         AgentHelloSchedule.attach(this, appCtx) // «Привет» по расписанию: будильник, догон пропущенного, опрос

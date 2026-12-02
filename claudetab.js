@@ -1,5 +1,6 @@
 /* ===========================================================================
    claudetab.js
+   Версия: 3.4 (02.12) — остановка «токены кончились» передаёт в onTaskStop ещё и номер агента от оболочки (4-й аргумент). Откат: claudetab.js 3.3.
    Версия: 3.3 (02.12) — подложка под вкладками агентов 1–99 (`#claudeSubBackdrop`): верхний внешний угол скруглён на 14 px (`border-radius`, как у страницы вкладок-сайтов в usertabs.js), на странице Claude и на экранах «i» / «Агенты». Откат: claudetab.js 3.2.
    Версия: 3.2 (02.12) — «доделать в том же диалоге» (+N+ у задачи): `canResume` / `queueTaskResume` (мост claudeQueueTaskResume — задача fix.zip уходит в прежний чат агента с текстом «Доделай работу…» и свежим архивом) и опрос остановок «токены кончились» (мост claudeTaskStops, раз в 3 с и при возврате на страницу): `ClaudeTabMod.onTaskStop(taskId, tabId)` — my.js ставит у задачи +N+ и снимает сундучок. Откат: claudetab.js 3.1.
    Версия: 3.1 (01.12) — исправлена ошибка «commitPoll is not a function» (красная плашка JS ERROR): функция опроса коммитов fix.zip называлась так же, как переменная-таймер `commitPoll` (`var commitSince = 0, commitPoll = null`), и при запуске переменная затирала функцию. Функция переименована в `pollCommits`. Откат: claudetab.js 3.0.
@@ -1336,7 +1337,7 @@
     if(!Array.isArray(arr)) return;
     arr.forEach(function(r){
       if(!r) return;
-      try{ if(typeof api.onTaskStop === "function") api.onTaskStop(String(r.id || ""), String(r.tab || ""), Number(r.t) || 0); }catch(e){}
+      try{ if(typeof api.onTaskStop === "function") api.onTaskStop(String(r.id || ""), String(r.tab || ""), Number(r.t) || 0, Number(r.n) || 0); }catch(e){}
     });
   }
   setInterval(pollStops, 3000);

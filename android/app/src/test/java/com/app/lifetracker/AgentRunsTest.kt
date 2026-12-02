@@ -629,4 +629,21 @@ class AgentRunsTest {
         assertEquals(AgentRuns.ST_NO_TOKENS, other.state) // чужая задача
         assertTrue(AgentRuns.tabBusy("t2", 30L))
     }
+
+    @Test fun tokenStopGoesToLatestTaskOfTab() {
+        val got = ArrayList<String>()
+        AgentRuns.onTokenStop = { got.add(it.reqId) }
+        try {
+            val stale = AgentRuns.start("main", "", 0L) // давний запуск без задачи, застрявший на «Claude думает»
+            stale.step = AgentRuns.STEP_THINK
+            val a = AgentRuns.start("main", "taskA", 5L)
+            AgentRuns.taskResult("taskA", true, "", 10L)
+            AgentRuns.pageState("main", "tokens", false, 20L)
+            assertEquals(AgentRuns.ST_NO_TOKENS, a.state)
+            assertEquals(AgentRuns.ST_RUN, stale.state)
+            assertEquals(listOf("taskA"), got)
+        } finally {
+            AgentRuns.onTokenStop = null
+        }
+    }
 }

@@ -1,4 +1,5 @@
 package com.app.lifetracker
+// Версия: 3.5 (02.12) — «+N+» не ставилось при красном крестике: остановка «токены кончились» цеплялась к САМОМУ ДАВНЕМУ запуску вкладки, который стоял на «Claude думает» (старый, завис, без задачи), а не к последней отправленной задаче; теперь берётся последний запуск fix.zip с задачей. Плюс страховка: остановка, о которой не удалось сообщить (обработчика ещё не было), отдаётся при следующем опросе страницы ([Run.stopSent]). Откат: AgentRuns.kt 3.4.
 // Версия: 3.4 (02.12) — «доделать в том же диалоге» (+N+ у задачи): [onTokenStop] сообщает, что у запуска задачи кончились токены (красный крестик), а [supersede] снимает остановленные запуски задачи, когда её отправили доделывать в прежний чат (они больше не держат ни агента, ни очередь, автопродление у них выключено). Откат: AgentRuns.kt 3.3.
 // Версия: 3.3 (01.12) — [awaitingFix]: подсказка странице автоскачивания (auto_fix.js 1.7), что агент вкладки ждёт fix.zip на шаге «Claude думает». Откат: AgentRuns.kt 3.2.
 // Версия: 3.3 (01.12) — «Привет» по расписанию ([AgentHelloSchedule]): [keepState] учитывает расписание — пока в нём есть время, служба переднего плана держит процесс (будильник за [AgentHelloSchedule.HOT_LEAD_MS] до срабатывания, процессор — с этого момента и первые минуты запуска); [Keep] получил поля `helloAt` (ближайшее срабатывание) и `helloRun` (запуск «Привета» идёт). Откат: AgentRuns.kt 3.2.
@@ -170,6 +171,7 @@ object AgentRuns {
         @Volatile var genSinceResume = true // после последнего возобновления видели, как Claude пишет ответ
         @Volatile var fruitless = false // «Далее» нажали, а ответ не пошёл и страница опять просит «Далее»: само больше не нажимаем
         @Volatile var autoNextAt = 0L // когда была последняя такая попытка
+        @Volatile var stopSent = false // об остановке «токены кончились» уже сообщено странице ([onTokenStop]): она ставит у задачи +N+
         @Volatile var autoRenew = true // автопродление (кнопка-петля на карточке): по умолчанию включено у любого невыполненного запуска
         @Volatile var resumeAt = 0L // токены кончились: когда можно запускать снова (мс, с датой); 0 — не ждём
         @Volatile var renewTries = 0 // попыток автопродления на текущую остановку
@@ -264,7 +266,10 @@ object AgentRuns {
             return
         }
         // «токены» важнее «Далее» и вопроса: запуск, который встал на «Далее» (или «вопрос»), а страница показывает лимит, переходит на «не выполнена»
-        val r = list.firstOrNull { it.tabId == tabId && ((it.state == ST_RUN && it.step == STEP_THINK) || (kind == "tokens" && (it.state == ST_NEXT || it.state == ST_ASK))) } ?: return
+        if (kind == "tokens") reportMissedStops(tabId)
+        val cands = list.filter { it.tabId == tabId && ((it.state == ST_RUN && it.step == STEP_THINK) || (kind == "tokens" && (it.state == ST_NEXT || it.state == ST_ASK))) }
+        // лимит упёрся в тот диалог, куда агент работает СЕЙЧАС, — это последняя отправленная задача fix.zip, а не давний запуск, застрявший на «Claude думает»
+        val r = (if (kind == "tokens") cands.lastOrNull { !it.plain && it.reqId.isNotEmpty() } else null) ?: cands.firstOrNull() ?: return
         if (r.state == ST_RUN && r.resumedAt != 0L && now - r.resumedAt < RESUME_GRACE_MS) return
         if (kind != "tokens" && r.resumedAt != 0L && !r.genSinceResume) r.fruitless = true // «Далее» не дало ответа
         r.state = if (kind == "tokens") ST_NO_TOKENS else ST_NEXT
@@ -276,7 +281,20 @@ object AgentRuns {
         r.finishedAt = now
         r.changedAt = now
         mark(r, if (kind == "tokens") M_TOKENS else M_NEXT, now)
-        if (kind == "tokens" && !r.plain && r.reqId.isNotEmpty()) try { onTokenStop?.invoke(r) } catch (e: Exception) { }
+        if (kind == "tokens") { r.stopSent = false; reportStop(r) }
+    }
+
+    /** Сообщает странице, что у запуска задачи кончились токены (страница ставит у задачи +N+). Не больше раза на остановку; обычная задача и запуск без задачи не в счёт. */
+    private fun reportStop(r: Run) {
+        if (r.stopSent || r.plain || r.reqId.isEmpty()) return
+        val cb = onTokenStop ?: return // обработчика ещё нет — не отмечаем, отдадим при следующем опросе
+        r.stopSent = true
+        try { cb(r) } catch (e: Exception) { }
+    }
+
+    /** Остановки по токенам вкладки [tabId], о которых странице ещё не сообщили. */
+    private fun reportMissedStops(tabId: String) {
+        for (x in list) if (x.tabId == tabId && x.state == ST_NO_TOKENS) reportStop(x)
     }
 
     /**

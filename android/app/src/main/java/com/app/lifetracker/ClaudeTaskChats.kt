@@ -1,4 +1,5 @@
 package com.app.lifetracker
+// Версия: 1.1 (02.12) — остановка несёт номер агента (`n`, как в острове): страница ставит +N+ по нему, если сама не нашла вкладку в своём списке. Откат: ClaudeTaskChats.kt 1.0.
 // Версия: 1.0 (02.12) — «Доделать задачу в том же диалоге» (+N+ у задачи, сундучок): (а) запоминаем, в каком чате (/chat/…) какого агента ушла каждая задача fix.zip ([put] / [get]);
 // (б) копим остановки «токены кончились» (красный крестик в острове) по задачам ([noteStop] / [takeStops], мост claudeTaskStops) — страница ставит у такой задачи отметку +N+
 // и снимает сундучок. Хранится в SharedPreferences — переживает перезапуск приложения.
@@ -54,20 +55,20 @@ object ClaudeTaskChats {
     }
 
     /** У агента [tabId] кончились токены на задаче [reqId] (красный крестик): запоминаем, пока страница не заберёт. */
-    fun noteStop(ctx: Context, reqId: String, tabId: String) {
+    fun noteStop(ctx: Context, reqId: String, tabId: String, num: Int = 0) {
         val rid = clean(reqId)
         if (rid.isEmpty()) return
         synchronized(lock) {
             val prefs = sp(ctx)
             val arr = try { JSONArray(prefs.getString(K_STOPS, "[]") ?: "[]") } catch (e: Exception) { JSONArray() }
-            arr.put(JSONObject().put("id", rid).put("tab", clean(tabId)).put("t", System.currentTimeMillis()))
+            arr.put(JSONObject().put("id", rid).put("tab", clean(tabId)).put("n", num).put("t", System.currentTimeMillis()))
             val out = JSONArray()
             for (i in maxOf(0, arr.length() - MAX_STOPS) until arr.length()) out.put(arr.get(i))
             prefs.edit().putString(K_STOPS, out.toString()).apply()
         }
     }
 
-    /** Накопленные остановки одним JSON-массивом [{id, tab, t}]; очередь очищается. */
+    /** Накопленные остановки одним JSON-массивом [{id, tab, n, t}]; очередь очищается. */
     fun takeStops(ctx: Context): String {
         synchronized(lock) {
             val prefs = sp(ctx)
