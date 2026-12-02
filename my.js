@@ -1,6 +1,7 @@
 /* ===========================================================================
    my.js
    Основная логика приложения «График чтения Библии»
+   Версия: 160.3 (02.12) — раскладка «Стола» (desk.js 7.0) синхронизируется между устройствами одного аккаунта: раздел «СТОЛ: СИНХРОНИЗАЦИЯ МЕЖДУ УСТРОЙСТВАМИ» перед `initDeskModule` (personal binding «desk», ветка облака `desk` внесена в `CLOUD_RESERVED_SUBTREES` вместе с `desk_meta`), адаптер картинок `registerFileRegistryAdapter("desk", Desk.imageAdapter)`, `deskTasksApi.ready`; сверка — в конце успешного `doCloudSync`, в `handleNetworkRestored`, `__ltOnAppResume` и при открытии вкладки. Откат: my.js 160.2 и desk.js 6.0.
    Версия: 160.2 (02.12) — (1) вкладка «Задачи в работе»: задача fix.zip, над которой агент работает сейчас (отправлена в режиме fix.zip, ушла из очереди оболочки, ещё не закоммичена), показывается внутри «Очереди fix.zip» — первой, ждущие за ней; в записи отправленной задачи теперь хранится режим (`m`: fix / plain, `claudeTaskMapSet`), выбор — `splitWorkTasksByQueue` (старые записи без режима остаются среди выполняемых; задача без коммита выходит из очереди через сутки или при сбросе сундучка). (2) «Дополнительные возможности»: под списком стилей плавающих часов — 11-й стиль «Остров» (список приходит из оболочки) и кнопка «Зафиксировать плавающий таймер» / «Освободить плавающий таймер» (мост `floatingClockSetLocked`, `hasFloatingClockLockBridge`). Откат: my.js 160.1.
    Версия: 160.1 (02.12) — «+N+» у задачи: агент N не доработал её (токены кончились, красный крестик в острове). Оболочка сообщает об остановке (`ClaudeTabMod.onTaskStop`, `onClaudeTaskStop`): в начало текста задачи дописывается «+N+ », сундучок с цифрой снимается. Такую задачу (отметку можно дописать и руками) сундучок с режимом fix.zip отправляет тому же агенту N В ТОТ ЖЕ диалог (текст «Доделай работу…» и свежий архив репозитория, `queueTaskResume`); удачный коммит отмечает задачу выполненной (`claudeFinishMarkedTask`), новая остановка по токенам снова возвращает отметку. Долгое нажатие на сундучок и отправка по часам (`claudePickFreeTab`): агентов, за которыми есть недоделанная задача (+N+ у любой невыполненной, `claudeReservedTabIds`), берут в последнюю очередь — только если остальные агенты уже заняты. Откат: my.js 160.0, claudetab.js 3.1.
    Версия: 160.0 (01.12) — вкладка «Комментарии»: архив. В строке комментария новая кнопка «В архив» (`archiveComment`, поле `c.archivedAt`), внизу списка — «Архив (N)» (`commentsArchiveOpen`, `renderCommentsArchive`): экран только для чтения, записи хранятся постоянно (удалить и вернуть нельзя). Архивные комментарии не показываются в списке вкладки и не попадают в «Напоминалку» (itemcards.js, `reminderPool`), но входят в экспорт (`archived: true`) и учитываются при проверке картинок (`getAllCommentsWithArchived`). Откат: my.js 159.9, itemcards.js без фильтра `archivedAt`.
@@ -4376,6 +4377,10 @@
                                              // /groups/<id>/) это НЕ касается — там нет кода,
                                              // читающего узел группы целиком и подмешивающего все
                                              // его ключи в какую-то общую структуру.
+    "desk": true,                           // 02.12: раскладка «Стола» (desk.js 7.0, раздел «СТОЛ: СИНХРОНИЗАЦИЯ…» ниже),
+                                             // /syncs/<syncId>/desk/<id> = {c,t} — по записи на страницу и запись порядка; свой цикл
+                                             // движка, в общий state НЕ подмешивается (как personalTasks/settings/goals)
+    "desk_meta": true,                      // маячок того же store (<name>_meta, см. «personalTasks_meta» выше)
     "state_meta": true                      // 27.09 (см. CLOUD_STATE_MARKER_KEY выше) — маячок самого
                                              // doCloudSync/fetchCloudBlob пути (task:*/book:*/goal:*/…),
                                              // тот же приём и по той же причине, что и три ветки-маячка
@@ -4758,6 +4763,8 @@
       retryUnresolvedYoutubeLinks();
       touchDeviceRegistry(); // отмечаемся живым устройством для реестра файлов
       syncFileRegistry("books"); // фоновая сверка реестра книг с другими устройствами (см. выше)
+      deskCloudSyncSoon(3500); // раскладка «Стола» (desk.js 7.0): pull → сверка → push, чужие страницы — на стол
+      syncFileRegistry("desk"); // картинки «Стола» — тот же реестр файлов, вид "desk"
       syncFileRegistry("images"); // то же для картинок заметок — адаптер "images" зарегистрирован в mdeditor.js (registerFileRegistryAdapter в deps) и использует тот же RTDB-транспорт, что и книги
       syncGroupImageRegistry(); // групповой канал картинок общих задач — гейтится внутри на sharedGroup, вызов здесь не завязан на открытую вкладку "Общие задачи" (см. также вызов в refreshJointTasksData)
       // Успешно синхронизировались — если за время этого цикла набежало ещё одно изменение (см.
@@ -4813,6 +4820,7 @@
     clearTimeout(syncRetryTimer);
     doCloudSync();
     personalShadowCloudSyncSoon(3000); // шаг 6: догнать теневой store личных задач (накопленные офлайн правки)
+    deskCloudSyncSoon(3500); // раскладка «Стола»: правки, сделанные без сети
     if(MdEditor && MdEditor.retryNotesPushOnReconnect) MdEditor.retryNotesPushOnReconnect();
     // Общие задачи — свой независимый от syncId цикл (см. refreshJointTasksData/syncGroupTasksNow
     // выше), поэтому подхватываем reconnect отдельным вызовом, а не через doCloudSync.
@@ -4920,6 +4928,7 @@
     try{ drainWidgetNotes(); }catch(e){} // заметки, снятые с виджета двойным нажатием
     try{ drainWidgetMood(); }catch(e){} // настроения, отмеченные кнопками карточки «Как настроение?» в виджете
     widgetsFeedTouch(); // карточки «задачи» и «события календаря» в виджетах: время ушло вперёд
+    try{ deskCloudSyncSoon(1500); }catch(e){} // раскладка «Стола» с других устройств
   };
   // APK: кнопка «развернуть» плавающего видео (FloatingVideo.kt) — открыть вкладку-сайт `utab_<id>`; сама вкладка, показавшись, забирает видео обратно.
   // APK: нажатие на раскрытую карточку острова (InAppIsland) — открыть вкладку занятия: «Помодоро», «Музыка», «Тренировки» или вкладку-сайт с видео.
@@ -7626,10 +7635,98 @@
       }
       return out;
     },
-    mount: function(id, onAfter){ renderTaskRowView(id, "desk", onAfter); }
+    mount: function(id, onAfter){ renderTaskRowView(id, "desk", onAfter); },
+    // пока задачи не сверены с облаком, «задачи нет» может значить «она ещё не пришла» — карточки со стола не убираем
+    ready: function(){ return initialTaskSyncSettled; }
+  };
+
+  // ===================== СТОЛ: СИНХРОНИЗАЦИЯ МЕЖДУ УСТРОЙСТВАМИ =====================
+  // desk.js 7.0. Раскладка стола — личные записи движка (тот же createPersonalBinding, что у личных задач/настроек/целей), НО в отличие
+  // от «теневых» копий выше здесь store — единственный источник истины для облака, а приём чужих записей применяется к раскладке сразу:
+  //   /syncs/<syncId>/desk/pg-<id> = {c:{items,marks}, t}   — страница стола (id страницы — из desk.js);
+  //   /syncs/<syncId>/desk/meta    = {c:{order:[id…]}, t}   — порядок страниц.
+  // Шифрование личным ключом SHA-256(syncId) (syncengine_personalcrypto.js). Ветка внесена в CLOUD_RESERVED_SUBTREES.
+  // Картинки стола — файлы реестра синхронизации (вид "desk", id файла = id картинки): адаптер регистрируется ниже, после
+  // FILE_REGISTRY_ADAPTERS. Сверка: после каждого doCloudSync, при возврате сети, при возврате в приложение и при открытии вкладки «Стол».
+  // Смена области (подключились по коду / сменили код): localStorage deskSyncScope_v1 — тогда раскладка отправляется заново (Desk.resyncAll).
+  var DESK_CLOUD_BRANCH = "desk";
+  var DESK_SCOPE_KEY = "deskSyncScope_v1";
+  var deskBinding = null;
+  function deskErrText(err){ return err && err.message ? err.message : String(err); }
+  function getDeskBinding(){
+    if(deskBinding) return deskBinding;
+    if(!window.SyncEnginePersonalBinding || !window.SyncEnginePersonalCrypto){
+      throw new Error("syncengine_personalbinding.js / syncengine_personalcrypto.js не загружены (index.html)");
+    }
+    var rt = getSyncEngineRuntime();
+    deskBinding = window.SyncEnginePersonalBinding.createPersonalBinding({
+      engine: rt.engine,
+      transport: rt.transport,
+      makeHooks: window.SyncEnginePersonalCrypto.makePersonalHooks,
+      getSyncId: function(){ return syncId; },
+      name: "desk",
+      keyPrefix: "desk:", // формально обязателен контрактом binding'а; записи пишутся напрямую по id (pg-…/meta), state не участвует
+      syncsPath: FIREBASE_SYNCS_PATH,
+      cloudBranch: DESK_CLOUD_BRANCH,
+      isCloudEnabled: function(){ return true; },
+      canSync: isNetworkAvailable, // режим оффлайн: ни push, ни сверок с облаком
+      onRemoteChange: function(){ deskReadStore(); },
+      onCloudSynced: function(){ deskReadStore(); },
+      log: syncEngineLog
+    });
+    return deskBinding;
+  }
+  // store → раскладка: все записи (и тумбстоуны) отдаются desk.js, он сам решает, что новее
+  function deskReadStore(){
+    try{
+      return getDeskBinding().snapshot().then(function(r){
+        if(r && r.ok && r.value && r.value.records && r.value.records.length && typeof Desk !== "undefined" && Desk) Desk.applyRemote(r.value.records);
+      });
+    }catch(err){
+      syncEngineLog("Стол: чтение store — " + deskErrText(err));
+      return Promise.resolve();
+    }
+  }
+  function deskCheckScope(){
+    var cur = syncId || "local", prev = null;
+    try{ prev = localStorage.getItem(DESK_SCOPE_KEY); }catch(e){}
+    if(prev === cur) return;
+    try{ localStorage.setItem(DESK_SCOPE_KEY, cur); }catch(e){}
+    if(prev === null && cur === "local") return; // первый запуск без синхронизации: пересылать нечего
+    try{ if(typeof Desk !== "undefined" && Desk) Desk.resyncAll(); }catch(e2){ syncEngineLog("Стол: повторная отправка — " + deskErrText(e2)); }
+  }
+  function deskCloudSyncSoon(delayMs){
+    if(!syncId || isOfflineMode()) return;
+    try{
+      deskCheckScope();
+      getDeskBinding().scheduleCloudSync(delayMs);
+    }catch(err){
+      syncEngineLog("Стол: сверка с облаком — " + deskErrText(err));
+    }
+  }
+  function deskCloudSyncNow(){
+    if(!syncId || isOfflineMode()) return Promise.resolve();
+    try{
+      deskCheckScope();
+      return getDeskBinding().syncNow().then(function(){ return deskReadStore(); });
+    }catch(err){
+      syncEngineLog("Стол: сверка с облаком — " + deskErrText(err));
+      return Promise.resolve();
+    }
+  }
+  var deskSyncApi = {
+    savePage: function(id, c, t){ return getDeskBinding().save(id, c, t); },
+    removePage: function(id, t){ return getDeskBinding().remove(id, t); },
+    saveMeta: function(c, t){ return getDeskBinding().save("meta", c, t); },
+    cloudSoon: function(){ deskCloudSyncSoon(2500); },
+    pull: function(){ return deskCloudSyncNow(); },
+    syncImages: function(force){ return syncFileRegistry("desk", undefined, force ? {force: true} : undefined); },
+    registerImage: function(id, size){ return registerFileInRegistry("desk", id, id, size); },
+    unregisterImage: function(id){ return registerFileDeletion("desk", id); }
   };
   var Desk = window.initDeskModule({
     tasks: deskTasksApi,
+    sync: deskSyncApi,
     handleFullscreenBtnTap: handleFullscreenBtnTap,
     bindTapOrHold: bindTapOrHold,
     getHideStatusBarEnabled: getHideStatusBarEnabled,
@@ -7671,6 +7768,7 @@
   function registerFileRegistryAdapter(kind, adapters){
     FILE_REGISTRY_ADAPTERS[kind] = adapters;
   }
+  registerFileRegistryAdapter("desk", Desk.imageAdapter); // картинки «Стола» (desk.js 7.0) — тот же реестр/реле байт, что у картинок заметок
 
   // ===================== МОЙ ПОЧТОВЫЙ БЛОКНОТ (md-редактор) =====================
   // Логика вкладки "Мои заметки" (первая боковая вкладка второго набора, settingsTabSet2Btn1 /

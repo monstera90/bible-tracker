@@ -1,5 +1,15 @@
 /* ===========================================================================
    desk.js
+   Версия: 7.0 (02.12) — синхронизация раскладки стола между устройствами одного аккаунта (одного кода синхронизации): страницы с картинками,
+   рисунками и карточками задач появляются на других устройствах. Раскладка — записи личного binding'а движка (my.js: ветка облака
+   /syncs/<syncId>/desk/, шифрование личным ключом): по записи на страницу (`pg-<id>` = { items, marks }) и запись порядка страниц (`meta`
+   = { order }); у страницы есть метка последней правки `t` и подпись содержимого `s` (последнее отправленное/принятое) — по ним видно,
+   что изменилось, и чужая правка не затирает ещё не отправленную свою. Спор двух правок одной страницы решает метка (кто позже). Сами
+   картинки едут через реестр файлов (my.js: syncFileRegistry, вид "desk"; идентификатор файла = id картинки), поэтому им нужна включённая
+   галочка синхронизации файлов — как у картинок заметок. Масштаб, текущая страница, выбранный цвет остаются своими на каждом устройстве.
+   Пустая нетронутая страница («заглушка» нового устройства) на другие устройства не отправляется и уступает место пришедшим страницам.
+   Выполненные задачи со стола убираются только после первой сверки задач (иначе на новом устройстве карточки пропали бы раньше задач).
+   Откат: desk.js 6.0 (и my.js той же правки).
    Версия: 6.0 (02.12) — задачи на столе: кнопка «добавить скопированную задачу» (в нижнем ряду, видна, пока в расширенном буфере — истории
    копирований ctxmenu.js, LTClip.tasks — лежит скопированная задача, которой ещё нет на столе) открывает окно с карточками таких задач;
    выбранная встаёт на стол обычной карточкой задачи (my.js: deps.tasks.mount → renderTaskRowView с tabKey "desk": все кнопки, правка,
@@ -28,7 +38,7 @@
    Геометрия — точки `p` в долях ширины стола (как x/y/w у картинок); у текста `p[0]` — левый верхний угол, `fs` — кегль в долях ширины.
    Кнопка «во весь экран» — самая правая в нижнем ряду (та же, что на других вкладках: handleFullscreenBtnTap из deps).
 
-   Хранение — только на этом устройстве (в облако и в экспорт не входит):
+   Хранение на устройстве (в экспорт не входит; в облако — раскладка и картинки, см. версию 7.0):
    - раскладка (страницы, положение и размер картинок) — localStorage `deskLayout_v1`;
    - сами картинки — IndexedDB `lt_desk_v1` (хранилище `img`, ключ = id картинки, значение = data:URL; перед записью
      картинка уменьшается до MAX_SIDE по длинной стороне).
@@ -68,6 +78,9 @@ var MAX_ZOOM = 5;
   var IDB_MS = 8000;            // сколько ждём IndexedDB, мс; не ответил — картинка идёт в запасное хранилище
   var PICK_KEY = "deskPickAt_v1"; // метка «выбор файла открыт»; осталась после перезагрузки страницы — приложение перезапустилось во время выбора
   var LS_PREFIX = "deskImg_";   // запасное хранение картинки в localStorage, если IndexedDB не отвечает
+  var SYNC_DELAY_MS = 1500;     // пауза между правкой и отправкой изменённых страниц в облако
+  var INCOMING_KEY = "deskImgIncoming_v1"; // картинки, пришедшие с других устройств раньше, чем пришла страница с ними (чтобы не качать повторно)
+  var syncApi = (deps && deps.sync) || null; // облако раскладки (my.js): savePage/removePage/saveMeta/cloudSoon/pull/syncImages/registerImage/unregisterImage
 
   var ICON = {
     prev: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 5l-7 7 7 7"></path></svg>',
@@ -112,6 +125,9 @@ var MAX_ZOOM = 5;
   var Z = { z: 1, tx: 0, ty: 0 }; // масштаб и сдвиг всего стола (только показ, не хранится): экран = z * точка стола + (tx, ty)
   var lastTouchAt = 0;
   var saveTimer = null;
+  var syncTimer = null;       // отложенная отправка изменённых страниц в облако
+  var pendingRecs = null;     // чужие записи, принятые во время жеста/ввода текста — применим, когда он кончится
+  var applyTimer = null;
   var toastTimer = null;
   var armTimer = null;
   var armed = "";             // "item" | "page" — какая кнопка удаления сейчас «взведена»
@@ -156,6 +172,17 @@ var MAX_ZOOM = 5;
     return out;
   }
 
+  function cleanItems(its){
+    var clean = [];
+    if(!its || !its.length) return clean;
+    for(var i = 0; i < its.length; i++){
+      var it = its[i];
+      if(it && it.type === "task" && !it.taskId) continue;
+      if(it && it.id && isFinite(it.x) && isFinite(it.y) && it.w > 0 && it.ar > 0) clean.push(it);
+    }
+    return clean;
+  }
+
   function loadData(){
     var d = null;
     try{ d = JSON.parse(localStorage.getItem(LAYOUT_KEY) || "null"); }catch(e){ d = null; }
@@ -163,23 +190,21 @@ var MAX_ZOOM = 5;
       d = { v: 1, cur: 0, pages: [{ id: uid(), items: [], marks: [] }] };
     }
     if(typeof d.cur !== "number" || d.cur < 0 || d.cur >= d.pages.length) d.cur = 0;
+    if(!d.gone || typeof d.gone !== "object") d.gone = {}; // удалённые здесь страницы, о которых облако ещё не знает: id → метка удаления
     for(var p = 0; p < d.pages.length; p++){
       d.pages[p].marks = cleanMarks(d.pages[p].marks);
-      var its = d.pages[p].items;
-      if(!its || !its.length){ d.pages[p].items = []; continue; }
-      var clean = [];
-      for(var i = 0; i < its.length; i++){
-        var it = its[i];
-        if(it && it.type === "task" && !it.taskId) continue;
-        if(it && it.id && isFinite(it.x) && isFinite(it.y) && it.w > 0 && it.ar > 0) clean.push(it);
-      }
-      d.pages[p].items = clean;
+      d.pages[p].items = cleanItems(d.pages[p].items);
     }
     return d;
   }
+  // сохранить на устройстве, ничего не отправляя (метки и подписи синхронизации тоже лежат в раскладке)
+  function persist(){
+    try{ localStorage.setItem(LAYOUT_KEY, JSON.stringify(data)); }catch(e){}
+  }
   function saveNow(){
     if(saveTimer){ clearTimeout(saveTimer); saveTimer = null; }
-    try{ localStorage.setItem(LAYOUT_KEY, JSON.stringify(data)); }catch(e){}
+    persist();
+    pushSoon();
   }
   function saveSoon(){
     if(saveTimer) clearTimeout(saveTimer);
@@ -190,6 +215,167 @@ var MAX_ZOOM = 5;
     var its = page().items;
     for(var i = 0; i < its.length; i++) if(its[i].id === id) return its[i];
     return null;
+  }
+
+  // ---------------------------------------------------------------- синхронизация раскладки между устройствами
+  // Что уходит в облако: страница целиком (items + marks) и порядок страниц. Что остаётся своим: data.cur, масштаб, выбор, цвет.
+  function hashStr(str){
+    var h = 2166136261;
+    for(var i = 0; i < str.length; i++){
+      h ^= str.charCodeAt(i);
+      h = (h + (h << 1) + (h << 4) + (h << 7) + (h << 8) + (h << 24)) >>> 0;
+    }
+    return str.length + ":" + h.toString(36);
+  }
+  function pageContent(pg){ return { items: pg.items, marks: pg.marks }; }
+  function pageSig(pg){ return hashStr(JSON.stringify(pageContent(pg))); }
+  // нетронутая страница: ни разу не правили и в ней пусто (стартовая «заглушка» устройства) — в облако не уходит
+  function isPristine(pg){ return !pg.t && !pg.items.length && !pg.marks.length; }
+  function orderIds(){
+    var o = [];
+    for(var i = 0; i < data.pages.length; i++) if(!isPristine(data.pages[i])) o.push(data.pages[i].id);
+    return o;
+  }
+  function localPage(id){
+    for(var i = 0; i < data.pages.length; i++) if(data.pages[i].id === id) return data.pages[i];
+    return null;
+  }
+  function pushSoon(){
+    if(!syncApi) return;
+    if(syncTimer) clearTimeout(syncTimer);
+    syncTimer = setTimeout(pushNow, SYNC_DELAY_MS);
+  }
+  // отдать движку всё, что изменилось с прошлой отправки: страницы (по подписи), удалённые страницы, порядок
+  function pushNow(){
+    syncTimer = null;
+    if(!syncApi || !data) return;
+    var now = Date.now(), dirty = false, i;
+    for(i = 0; i < data.pages.length; i++){
+      var pg = data.pages[i];
+      if(isPristine(pg)) continue;
+      var sig = pageSig(pg);
+      if(pg.s === sig) continue;
+      // s есть и не совпала — страницу правили: новая метка; s нет, а метка есть — повторная отправка (новая область синхронизации): метка прежняя
+      if(!pg.t || pg.s) pg.t = Math.max(now, (pg.t || 0) + 1);
+      pg.s = sig;
+      dirty = true;
+      try{ syncApi.savePage("pg-" + pg.id, pageContent(pg), pg.t); }catch(e){ dlog("не отдал страницу движку: " + (e && e.message ? e.message : e)); }
+    }
+    for(var gid in data.gone){
+      if(!data.gone.hasOwnProperty(gid)) continue;
+      try{ syncApi.removePage("pg-" + gid, data.gone[gid]); }catch(e2){ dlog("не отдал удаление страницы движку: " + (e2 && e2.message ? e2.message : e2)); }
+      delete data.gone[gid];
+      dirty = true;
+    }
+    var ord = orderIds(), osig = ord.join(",");
+    if(osig !== (data.ms || "") && (ord.length || data.ms)){
+      data.mt = Math.max(now, (data.mt || 0) + 1);
+      data.ms = osig;
+      try{ syncApi.saveMeta({ order: ord }, data.mt); }catch(e3){ dlog("не отдал порядок страниц движку: " + (e3 && e3.message ? e3.message : e3)); }
+      dirty = true;
+    }
+    if(dirty){
+      persist();
+      try{ syncApi.cloudSoon(); }catch(e4){}
+    }
+  }
+  // новая область синхронизации (подключились по коду, сменили код): старые подписи «уже отправлено» больше не верны — отправляем всё заново
+  function resyncAll(){
+    if(!data) data = loadData();
+    for(var i = 0; i < data.pages.length; i++) data.pages[i].s = null;
+    data.ms = "";
+    persist();
+    pushNow();
+  }
+
+  // Чужие записи из облака (my.js отдаёт снимок store: [{ id, c, t, dead }]). Страница заменяется целиком, если чужая метка новее
+  // и своих неотправленных правок в ней нет; удалённая там страница удаляется здесь, если её не правили позже.
+  function applyRemote(recs){
+    if(!recs || !recs.length) return;
+    if(!data) data = loadData();
+    if(gesture || dlgState){ // человек сейчас двигает/рисует/вводит текст — не перерисовываем из-под пальца
+      pendingRecs = recs;
+      if(!applyTimer) applyTimer = setTimeout(function(){
+        applyTimer = null;
+        var r = pendingRecs; pendingRecs = null;
+        if(r) applyRemote(r);
+      }, 1200);
+      return;
+    }
+    var curId = data.pages[data.cur] ? data.pages[data.cur].id : null;
+    var changed = false, metaRec = null, i, k, rec;
+    for(i = 0; i < recs.length; i++){
+      rec = recs[i];
+      if(!rec || typeof rec.id !== "string") continue;
+      if(rec.id === "meta"){
+        if(!rec.dead && rec.c && rec.c.order && rec.c.order.length !== undefined) metaRec = rec;
+        continue;
+      }
+      if(rec.id.indexOf("pg-") !== 0) continue;
+      var pid = rec.id.slice(3), loc = localPage(pid);
+      if(rec.dead){
+        if(loc && !data.gone[pid] && (loc.t || 0) <= rec.t){
+          data.pages.splice(data.pages.indexOf(loc), 1);
+          changed = true;
+        }
+        continue;
+      }
+      if(!rec.c) continue;
+      if(loc){
+        if(rec.t <= (loc.t || 0)) continue;           // у нас то же или новее
+        if(loc.s !== pageSig(loc)) continue;          // свои правки ещё не ушли — они новее чужих
+        loc.items = cleanItems(rec.c.items);
+        loc.marks = cleanMarks(rec.c.marks);
+        loc.t = rec.t;
+        loc.s = pageSig(loc);
+        changed = true;
+      } else {
+        if(data.gone[pid]) continue;                  // эту страницу только что удалили здесь
+        var np = { id: pid, items: cleanItems(rec.c.items), marks: cleanMarks(rec.c.marks), t: rec.t };
+        np.s = pageSig(np);
+        data.pages.push(np);
+        changed = true;
+      }
+    }
+    // пришли настоящие страницы — стартовая пустая «заглушка» этого устройства не нужна
+    var real = 0;
+    for(i = 0; i < data.pages.length; i++) if(!isPristine(data.pages[i])) real++;
+    if(real){
+      for(i = data.pages.length - 1; i >= 0; i--){
+        if(isPristine(data.pages[i])){ data.pages.splice(i, 1); changed = true; }
+      }
+    }
+    if(!data.pages.length){ data.pages.push({ id: uid(), items: [], marks: [] }); changed = true; }
+    // порядок страниц: берём чужой, если он не старше нашего; страницы, которых в нём нет, остаются в конце в своём порядке
+    if(metaRec && metaRec.t >= (data.mt || 0)){
+      var ord = metaRec.c.order, pos = {};
+      for(k = 0; k < ord.length; k++) pos[String(ord[k])] = k;
+      var withIdx = [];
+      for(k = 0; k < data.pages.length; k++){
+        var pgk = data.pages[k];
+        withIdx.push({ p: pgk, o: pos.hasOwnProperty(pgk.id) ? pos[pgk.id] : 1000000 + k });
+      }
+      withIdx.sort(function(a, b){ return a.o - b.o; });
+      for(k = 0; k < withIdx.length; k++){
+        if(data.pages[k] !== withIdx[k].p){ changed = true; }
+        data.pages[k] = withIdx[k].p;
+      }
+      data.mt = metaRec.t;
+      data.ms = ord.join(",");
+    }
+    var ci = -1;
+    for(i = 0; i < data.pages.length; i++) if(data.pages[i].id === curId) ci = i;
+    if(ci < 0) ci = Math.min(data.cur, data.pages.length - 1);
+    if(ci !== data.cur){ data.cur = ci; changed = true; }
+    if(!changed) return;
+    dlog("с других устройств принята раскладка, страниц: " + data.pages.length);
+    persist();
+    pushSoon(); // порядок мог стать «чужие + наши»: отправим объединённый
+    if(rootEl()){
+      pruneTasks();
+      renderPage(0); // выбор сам снимется, если выбранного элемента на странице больше нет
+    }
+    try{ if(syncApi && syncApi.syncImages) syncApi.syncImages(true); }catch(e5){} // докачать картинки новых элементов (без ожидания обычной паузы между сверками)
   }
 
   // ---------------------------------------------------------------- IndexedDB (картинки)
@@ -213,6 +399,7 @@ var MAX_ZOOM = 5;
   // выполненные и удалённые задачи со стола уходят; одна задача — одна карточка
   function pruneTasks(){
     if(!tasksApi) return;
+    if(tasksApi.ready && !tasksApi.ready()) return; // задачи ещё не сверены с облаком: «нет задачи» может значить «ещё не пришла»
     var changed = false, seen = {};
     for(var p = 0; p < data.pages.length; p++){
       var its = data.pages[p].items, keep = [];
@@ -358,6 +545,115 @@ var MAX_ZOOM = 5;
         for(var i = 0; i < ids.length; i++) os["delete"](ids[i]);
       }catch(e){}
     });
+  }
+
+  // ---------------------------------------------------------------- картинки стола в реестре файлов (my.js: registerFileRegistryAdapter("desk", …))
+  // Идентификатор файла в реестре («hash») и его имя — id картинки: содержимое картинки на столе после добавления не меняется,
+  // а одинаковые по содержимому картинки на разных местах остаются отдельными файлами (удаление одной не трогает другую).
+  function idbHas(id, cb){
+    var fin = false;
+    var t = setTimeout(function(){ if(!fin){ fin = true; cb(false); } }, IDB_MS);
+    function end(v){ if(fin) return; fin = true; clearTimeout(t); cb(v); }
+    openDb(function(db){
+      if(!db){ end(false); return; }
+      try{
+        var r = db.transaction(STORE, "readonly").objectStore(STORE).count(id);
+        r.onsuccess = function(){ end(r.result > 0); };
+        r.onerror = function(){ end(false); };
+      }catch(e){ end(false); }
+    });
+  }
+  function hasImage(id, cb){
+    idbHas(id, function(ok){ cb(ok || !!lsGet(id)); });
+  }
+  function incomingGet(){
+    try{ var o = JSON.parse(localStorage.getItem(INCOMING_KEY) || "{}"); return o && typeof o === "object" ? o : {}; }catch(e){ return {}; }
+  }
+  function incomingPut(o){ try{ localStorage.setItem(INCOMING_KEY, JSON.stringify(o)); }catch(e){} }
+  function dataUrlToBuf(url){
+    var i = String(url).indexOf(",");
+    if(i < 0) return null;
+    try{
+      var bin = atob(url.slice(i + 1)), u8 = new Uint8Array(bin.length);
+      for(var k = 0; k < bin.length; k++) u8[k] = bin.charCodeAt(k);
+      return u8.buffer;
+    }catch(e){ return null; }
+  }
+  function bytesToDataUrl(u8){
+    var bin = "";
+    for(var i = 0; i < u8.length; i += 0x8000) bin += String.fromCharCode.apply(null, u8.subarray(i, Math.min(i + 0x8000, u8.length)));
+    return "data:" + (sniffMime(u8) || "image/jpeg") + ";base64," + btoa(bin);
+  }
+  var imageAdapter = {
+    // что реально лежит на этом устройстве: картинки раскладки и те, что уже скачаны, но страница с ними ещё не пришла
+    getLocalManifest: function(){
+      return new Promise(function(resolve){
+        if(!data) data = loadData();
+        var ids = {}, list = [], inc = incomingGet(), p, i, k;
+        for(p = 0; p < data.pages.length; p++){
+          for(i = 0; i < data.pages[p].items.length; i++){
+            var it = data.pages[p].items[i];
+            if(it.type !== "task") ids[it.id] = true;
+          }
+        }
+        for(k in inc) if(inc.hasOwnProperty(k)) ids[k] = true;
+        for(k in ids) if(ids.hasOwnProperty(k)) list.push(k);
+        var m = {}, left = list.length;
+        if(!left){ resolve(m); return; }
+        for(i = 0; i < list.length; i++){
+          (function(id){
+            hasImage(id, function(ok){
+              if(ok) m[id] = id;
+              left--;
+              if(left === 0) resolve(m);
+            });
+          })(list[i]);
+        }
+      });
+    },
+    readLocalBytes: function(hash, name){
+      name = name || hash; // только что добавленной картинки в манифесте может ещё не быть (её имя = её id)
+      return new Promise(function(resolve, reject){
+        idbGet(name, function(url){
+          if(!url) url = lsGet(name);
+          if(!url){ reject(new Error("desk_image_missing")); return; }
+          var b = dataUrlToBuf(url);
+          if(b) resolve(b); else reject(new Error("desk_image_bad"));
+        });
+      });
+    },
+    saveIncoming: function(hash, name, bytes){
+      name = name || hash;
+      return new Promise(function(resolve, reject){
+        var url;
+        try{ url = bytesToDataUrl(bytes); }catch(e){ reject(e); return; }
+        idbPut(name, url, function(ok){
+          if(!ok && !lsPut(name, url)){ reject(new Error("desk_image_save_failed")); return; }
+          var inc = incomingGet();
+          inc[name] = Date.now();
+          incomingPut(inc);
+          // страница с этой картинкой может быть на экране — показать сразу
+          if(rootEl() && itemEl(name)){ imgCache[name] = url; setImgSrc(name); }
+          resolve();
+        });
+      });
+    },
+    removeLocal: function(hash, name){
+      name = name || hash;
+      idbDelete([name]);
+      delete imgCache[name];
+      var inc = incomingGet();
+      if(inc.hasOwnProperty(name)){ delete inc[name]; incomingPut(inc); }
+      return Promise.resolve();
+    }
+  };
+  function registerImage(id, url){
+    if(!syncApi || !syncApi.registerImage) return;
+    try{ syncApi.registerImage(id, Math.floor(String(url).length * 0.75)); }catch(e){}
+  }
+  function unregisterImages(ids){
+    if(!syncApi || !syncApi.unregisterImage) return;
+    for(var i = 0; i < ids.length; i++){ try{ syncApi.unregisterImage(ids[i]); }catch(e){} }
   }
 
   // ---------------------------------------------------------------- чтение и уменьшение картинки
@@ -879,7 +1175,7 @@ var MAX_ZOOM = 5;
   }
   function addPage(){
     if(data.pages.length >= MAX_PAGES){ toast("Больше " + MAX_PAGES + " страниц не поместится."); return; }
-    data.pages.splice(data.cur + 1, 0, { id: uid(), items: [], marks: [] });
+    data.pages.splice(data.cur + 1, 0, { id: uid(), items: [], marks: [], t: Date.now() }); // метка — чтобы пустую новую страницу не приняли за заглушку
     data.cur++;
     selId = null; selMark = null;
     saveNow();
@@ -888,13 +1184,15 @@ var MAX_ZOOM = 5;
   function deletePage(){
     var pg = page();
     var ids = [];
-    for(var i = 0; i < pg.items.length; i++) ids.push(pg.items[i].id);
+    for(var i = 0; i < pg.items.length; i++) if(pg.items[i].type !== "task") ids.push(pg.items[i].id);
     idbDelete(ids);
     for(var j = 0; j < ids.length; j++) delete imgCache[ids[j]];
+    unregisterImages(ids);
     if(data.pages.length === 1){
       pg.items = [];
       pg.marks = [];
     } else {
+      if(!isPristine(pg)) data.gone[pg.id] = Math.max(Date.now(), (pg.t || 0) + 1); // облако узнает об удалении
       data.pages.splice(data.cur, 1);
       if(data.cur >= data.pages.length) data.cur = data.pages.length - 1;
     }
@@ -961,6 +1259,7 @@ var MAX_ZOOM = 5;
             else { failed++; if(!firstWhy) firstWhy = "не удалось сохранить на устройстве"; next(); return; }
           }
           imgCache[id] = res.url;
+          registerImage(id, res.url); // в реестр синхронизации файлов — другие устройства подтянут картинку
           var sz = stageSize();
           var hr = sz.w > 0 ? sz.h / sz.w : 1.3;
           var ar = res.h / res.w;
@@ -999,12 +1298,13 @@ var MAX_ZOOM = 5;
     saveSoon();
   }
   function deleteItem(id){
-    var its = page().items;
+    var its = page().items, wasTask = false;
     for(var i = 0; i < its.length; i++){
-      if(its[i].id === id){ its.splice(i, 1); break; }
+      if(its[i].id === id){ wasTask = its[i].type === "task"; its.splice(i, 1); break; }
     }
     idbDelete([id]);
     delete imgCache[id];
+    if(!wasTask) unregisterImages([id]); // другие устройства уберут свою копию картинки
     var el = itemEl(id);
     if(el && el.parentNode) el.parentNode.removeChild(el);
     selId = null;
@@ -1890,6 +2190,10 @@ var MAX_ZOOM = 5;
     pruneTasks();
     if(!renderShell()) return;
     renderPage(0);
+    if(syncApi){
+      try{ if(syncApi.pull) syncApi.pull(); }catch(e){}            // свежая раскладка с других устройств
+      try{ if(syncApi.syncImages) syncApi.syncImages(); }catch(e){} // и картинки (реестр файлов)
+    }
     syncDrawUi();
     startSizeWatch();
     try{
@@ -1907,6 +2211,9 @@ var MAX_ZOOM = 5;
   }
 
   return {
-    renderSettingsTabDesk: renderSettingsTabDesk
+    renderSettingsTabDesk: renderSettingsTabDesk,
+    applyRemote: applyRemote,   // my.js: записи раскладки, пришедшие с других устройств
+    resyncAll: resyncAll,       // my.js: сменилась область синхронизации — отправить раскладку заново
+    imageAdapter: imageAdapter  // my.js: registerFileRegistryAdapter("desk", …)
   };
 };
