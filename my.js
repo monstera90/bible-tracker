@@ -1,7 +1,8 @@
 /* ===========================================================================
    my.js
    Основная логика приложения «График чтения Библии»
-   Версия: 162.3 (02.12)
+   Версия: 162.4 (02.12)
+   Версия: 162.4 (02.12) — скрепка «Вставить картинку» перенесена из нижнего ряда в карточку задачи (кнопка `.task-attach-btn` в правке задачи и комментария, `renderTaskRowEdit`/`renderRowEdit`/`renderCommentRowEdit`); нижняя кнопка `#taskAttachBtn` осталась невидимой — пустое место (modals.css 24.4). Откат: my.js 162.3.
    Версия: 162.3 (02.12) — нижние вкладки и окно настроек больше не зависят от экранной клавиатуры: раскладка (`layoutSettingsModal`, заплатки углов) берёт устойчивую высоту `settingsViewportH` вместо `window.innerHeight` — уменьшение высоты из-за клавиатуры игнорируется, рост/поворот/полноэкранный режим принимаются; пересчёт по `resize` больше не пропускается при фокусе в редакторе (из-за этого после закрытия клавиатуры нижний ряд зависал посреди экрана). Откат: my.js 162.2.
    Версия: 162.2 (02.12) — угол окна настроек: нижний ряд вкладок встал вплотную к правому краю рамки (modals.css 24.3, `inset-inline-end:0`), поэтому кнопка-язычок (`.settings-fab`) в `layoutSettingsModal` ставится вплотную к ряду, без зазора 1px (иначе она сдвинулась бы на 1px относительно боковой колонки; для левши — зеркально). Откат: my.js 162.1.
    Версия: 162.1 (02.12) — метка «в очереди» у сундучка ставится и снимается на месте в обе стороны (`claudeQueueRefreshButtons`): раньше она только снималась, поэтому задача, отправленная с картинками (очередь выяснялась после отрисовки строки), на вкладке без перерисовки списка (Инбокс) показывала бегущую дугу «агент работает» наравне с настоящей работающей; после смены вкладки всё становилось правильно. Откат: my.js 162.0.
@@ -8697,6 +8698,20 @@
         if(attachInput) attachInput.click();
       });
     }
+    // 02.12: скрепка живёт в карточке задачи (кнопка `.task-attach-btn` в правке задачи/комментария), а не в нижнем ряду; нижняя кнопка
+    // остаётся невидимой (пустое место), и карточка запускает тот же путь через неё. mousedown не отнимает фокус у поля, а click
+    // перехватывается раньше обработчиков строки, чтобы строка не сохранялась и не перерисовывалась до выбора файла.
+    document.addEventListener("mousedown", function(e){
+      var b = e.target && e.target.closest ? e.target.closest(".task-attach-btn") : null;
+      if(b) e.preventDefault();
+    }, true);
+    document.addEventListener("click", function(e){
+      var b = e.target && e.target.closest ? e.target.closest(".task-attach-btn") : null;
+      if(!b) return;
+      e.preventDefault();
+      e.stopPropagation();
+      if(attachBtn) attachBtn.click();
+    }, true);
     if(attachInput){
       // пользователь закрыл диалог, ничего не выбрав — снимаем флаг сразу, иначе редактирование
       // осталось бы "на паузе" навсегда
@@ -26407,6 +26422,7 @@
         '<button type="button" class="task-icon-btn comment-top-btn" title="В начало списка">' + ARROW_TOP_ICON_SVG + '</button>' +
         '<button type="button" class="task-icon-btn comment-bottom-btn" title="В конец списка">' + ARROW_BOTTOM_ICON_SVG + '</button>' +
         '<button type="button" class="task-icon-btn comment-archive-btn" title="В архив">' + COMMENT_ARCHIVE_ICON_SVG + '</button>' +
+        '<button type="button" class="task-icon-btn task-attach-btn" title="Вставить картинку">' + PAPERCLIP_ICON_SVG + '</button>' +
       '</span></span>';
     var editable = document.getElementById("commentEditable_" + id);
     if(!editable) return;
@@ -28127,6 +28143,7 @@
         '<button type="button" class="task-icon-btn task-bottom-btn" title="В конец списка">' + ARROW_BOTTOM_ICON_SVG + '</button>' +
         (isProjectsTab ? '<button type="button" class="task-icon-btn task-next-btn" title="Все задачи проекта">' + LINK_NEXT_ICON_SVG + '</button>' : '') +
         '<button type="button" class="task-icon-btn task-copy-btn" title="Копировать">' + COPY_ICON_SVG + '</button>' +
+        '<button type="button" class="task-icon-btn task-attach-btn" title="Вставить картинку">' + PAPERCLIP_ICON_SVG + '</button>' +
         taskVideoBtnHtml(task) +
         '<button type="button" class="task-flag-dot' + flagClass + '" data-id="' + id + '" title="Приоритет"><span class="task-flag-dot-inner"></span></button>' +
         taskWorktasksBtnHtml(task, id) +
@@ -28755,6 +28772,7 @@
           '<button type="button" class="task-icon-btn task-top-btn" title="В начало списка">' + ARROW_TOP_ICON_SVG + '</button>' +
           '<button type="button" class="task-icon-btn task-bottom-btn" title="В конец списка">' + ARROW_BOTTOM_ICON_SVG + '</button>' +
           '<button type="button" class="task-icon-btn task-copy-btn" title="Копировать">' + COPY_ICON_SVG + '</button>' +
+          '<button type="button" class="task-icon-btn task-attach-btn" title="Вставить картинку">' + PAPERCLIP_ICON_SVG + '</button>' +
           '<button type="button" class="task-flag-dot' + flagClass + '" data-id="' + id + '" title="Приоритет"><span class="task-flag-dot-inner"></span></button>' +
           taskWorktasksBtnHtml(task, id) +
           taskReminderBtnHtml(task) +
