@@ -1,5 +1,6 @@
 /* ===========================================================================
    usertabs.js
+   Версия: 5.9 (02.12) — вместо галочки «Убирать поля на вкладке» бегунок «Обрезка полей» 0–40 dp (мост `utabTrimDp` / `utabTrimDpGet`, UserTabs.kt 9.3); по умолчанию 0 — обрезка выключена. На старой оболочке (мост < 47) остаётся прежняя галочка. Вкладки Claude не менялись. Откат: usertabs.js 5.8.
    Версия: 5.8 (01.12)
    Версия: 5.7 (30.11) — в форме адреса строка «Убрано элементов: N» и кнопка «Вернуть убранное» (мост `utabErasedCount` / `utabErasedClear`, UserTabs.kt 9.1): элементы, которые убрали на сайте удержанием и ластиком в круговом меню, запоминаются за вкладкой; кнопка возвращает их все. Без нового метода моста строки нет. Откат: usertabs.js 5.6.
    Версия: 5.6 (29.11) — встроенная вкладка «Ссылки» (`links`, ключ `utab_links`, кнопка `settingsTabLinkBtn` стоит в #settingsTabs сразу над «Claude»): сюда открываются ВСЕ внешние ссылки приложения (из заметок, задач, переписки с Claude и т. д.; оболочка зовёт `window.__ltOpenLink` → `UserTabsMod.openLink`). Каждая новая ссылка ложится поверх истории вкладки (мост `utabOpen`, UserTabs.kt 9.0): кнопка/жест «назад» возвращает на прежнюю страницу; делиться ссылкой во внешнее приложение — кнопкой «Поделиться» внизу страницы. Долгое нажатие на кнопку вкладки — закрыть все открытые ссылки. Вкладка не входит в список `userTabs_v1` и не синхронизируется между устройствами; без `utabOpen` в оболочке кнопки нет, ссылки открываются во внешнем приложении, как раньше. Откат: usertabs.js 5.5.
@@ -70,19 +71,42 @@
     if(!b || typeof b.utabAdHide !== "function" || typeof b.utabAdHideGet !== "function") return null;
     try{ return !!b.utabAdHideGet(id); }catch(e){ return null; }
   }
-  // убираются ли на вкладке поля: true/false, а null — оболочка так не умеет (галочку не показываем)
+  // ширина обрезки полей на вкладке, dp с каждой стороны: число (0 — обрезка выключена), а null — оболочка так не умеет (бегунок не показываем)
+  var TRIM_MAX = 40;
+  function trimDpOf(id){
+    var b = window.LifeTrackerNative;
+    if(!b || typeof b.utabTrimDp !== "function" || typeof b.utabTrimDpGet !== "function") return null;
+    try{ return Math.max(0, Math.min(TRIM_MAX, Number(b.utabTrimDpGet(id)) || 0)); }catch(e){ return null; }
+  }
+  // старая оболочка (мост < 47) умеет только галочку «убирать поля»: true/false, а null — не умеет и её
   function trimOn(id){
     var b = window.LifeTrackerNative;
     if(!b || typeof b.utabTrim !== "function" || typeof b.utabTrimGet !== "function") return null;
     try{ return !!b.utabTrimGet(id); }catch(e){ return null; }
   }
   function trimHtml(id){
+    var dp = trimDpOf(id);
+    if(dp !== null){
+      return '<div class="ut-range"><label for="utTrimDp">Обрезка полей: <span id="utTrimVal">' + (dp ? dp + ' dp' : 'выкл.') + '</span></label>' +
+        '<input type="range" id="utTrimDp" min="0" max="' + TRIM_MAX + '" step="1" value="' + dp + '"></div>';
+    }
     return trimOn(id) === null ? '' : '<label class="ut-lock"><input type="checkbox" id="utTrim"' + (trimOn(id) ? ' checked' : '') + '>Убирать поля на вкладке</label>';
   }
   function bindTrim(id){
+    var nb = window.LifeTrackerNative;
+    var rng = el("utTrimDp");
+    if(rng){
+      var val = el("utTrimVal");
+      var show = function(){ if(val) val.textContent = Number(rng.value) ? rng.value + " dp" : "выкл."; };
+      var apply = function(){
+        show();
+        if(nb && typeof nb.utabTrimDp === "function"){ try{ nb.utabTrimDp(id, Number(rng.value) || 0); }catch(e){} }
+      };
+      rng.addEventListener("input", apply); // страница под формой скрыта, но значение уже применено — при возврате видна сразу
+      rng.addEventListener("change", apply);
+    }
     var box = el("utTrim");
     if(box) box.addEventListener("change", function(){
-      var nb = window.LifeTrackerNative;
       if(nb && typeof nb.utabTrim === "function"){ try{ nb.utabTrim(id, !!this.checked); }catch(e){} }
     });
   }
@@ -228,6 +252,8 @@
       "border:1px solid var(--wood,#5b4a8a);background:var(--parchment,#f4f0f8);color:var(--wood,#5b4a8a);}" +
       ".ut-lock{display:-webkit-flex;display:flex;-webkit-align-items:center;align-items:center;gap:10px;margin:6px 0 12px;font-size:15px;color:var(--wood,#5b4a8a);}" +
       ".ut-form .ut-lock input{display:inline-block;width:20px;height:20px;margin:0;padding:0;flex:0 0 auto;}" +
+      ".ut-range{display:-webkit-flex;display:flex;-webkit-flex-direction:column;flex-direction:column;gap:6px;margin:6px 0 12px;font-size:15px;color:var(--wood,#5b4a8a);}" +
+      ".ut-form .ut-range input[type=range]{width:100%;margin:0;padding:0;}" +
       ".ut-err{min-height:18px;font-size:13px;color:#b00020;margin:0 0 6px;}" +
       ".ut-btns button{font:inherit;font-size:14px;margin:0 8px 8px 0;padding:7px 12px;border-radius:8px;" +
       "border:1px solid var(--wood,#5b4a8a);background:var(--parchment,#f4f0f8);color:var(--wood,#5b4a8a);}" +

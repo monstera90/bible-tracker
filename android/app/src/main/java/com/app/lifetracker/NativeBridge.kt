@@ -101,11 +101,12 @@ class NativeBridge(private val activity: MainActivity) {
          * 17: вкладка «Тренировки» (workoutStart / workoutPause / workoutStop / workoutState / workoutTakeFinished / workoutAckFinished / openLocationSettings).
          * 16: `getScreenTimeTotals()` — накопленные устройством миллисекунды музыки и таймеров для вкладки «Трекер экранов».
          * 15: `musicHeadphones()` — подключены ли наушники; `volumePct` в `musicPlayTrack`/`musicPlayFolder` теперь громкость самого телефона.
+         * 47: `utabTrimDp(id, dp)` / `utabTrimDpGet(id)` — бегунок «Обрезка полей» вкладки-сайта, 0–40 dp, по умолчанию 0 (usertabs.js 5.9, UserTabs.kt 9.3).
          * 46: `utabOpen(id, url)` — ссылка из приложения кладётся поверх истории вкладки «Ссылки» ряда «Интернет» (usertabs.js 5.6).
          * 14: `musicPlayTrack(trackId, loop, volumePct)` / `musicPlayFolder(folderId, loop, volumePct)` — трек или папка по id из QR «Комбинированный».
          * 13: вкладка «Музыка» (musicGetFolder / musicPickFolder / musicList / musicPlay / musicToggle / musicNext / musicPrev / musicClose / musicState).
          */
-        const val BRIDGE_VERSION = 46
+        const val BRIDGE_VERSION = 47
     }
 
     /** JSON: {"shell":"kotlin","versionName":"...","versionCode":N,"sdk":N}. Пустой объект, если страница не доверенная. */
@@ -1275,6 +1276,20 @@ class NativeBridge(private val activity: MainActivity) {
     fun utabTrimGet(id: String?): Boolean {
         if (!activity.pageTrusted || id == null) return true
         return try { activity.userTabs.trim(id) } catch (e: Exception) { true }
+    }
+
+    /** Ширина обрезки полей на вкладке-сайте [id], dp с каждой стороны (0 — выкл.); действует на открытую страницу сразу. */
+    @JavascriptInterface
+    fun utabTrimDp(id: String?, dp: Int) {
+        if (!activity.pageTrusted || id == null) return
+        activity.runOnUiThread { activity.userTabs.setTrimDp(id, dp) }
+    }
+
+    /** Ширина обрезки полей на вкладке-сайте [id], dp (по умолчанию 0). */
+    @JavascriptInterface
+    fun utabTrimDpGet(id: String?): Int {
+        if (!activity.pageTrusted || id == null) return 0
+        return try { activity.userTabs.trimDp(id) } catch (e: Exception) { 0 }
     }
 
     /** Сколько элементов страниц убрано на вкладке-сайте [id] удержанием и ластиком (UserTabs 9.1, ElementEraser). */

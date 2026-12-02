@@ -1,4 +1,5 @@
 package com.app.lifetracker
+// Версия: 9.3 (02.12) — обрезка полей вкладки-сайта настраивается бегунком: `trimDp` / `setTrimDp` (0–`CROP_MAX_DP` dp с каждой стороны, по умолчанию 0 — выкл.; прежняя булева настройка `trim` игнорируется, так что у всех вкладок обрезка теперь выключена). `trim` / `setTrim` оставлены для старой страницы (галочка = `CROP_DP` или 0). ClaudeTab.kt не менялся (там прежние 11 dp). Откат: UserTabs.kt 9.2.
 // Версия: 9.2 (01.12)
 // Версия: 9.1 (30.11) — «убрать элемент удержанием»: у WebView вкладки задан `eraseSink` (SelectionMenuWebView 2.2), ластик в круговом меню (SiteSelectionMenu 1.4) убирает элемент страницы, а правило (хост, путь, CSS-селектор) запоминается за вкладкой (`erased`, до 300 штук) и применяется при каждой загрузке страницы (скрипт на начало документа + запасной путь в pageFinished, ElementEraser.kt). `erasedCount` / `clearErased` — число убранного и «вернуть всё» (мост `utabErasedCount` / `utabErasedClear`, кнопка в форме адреса, usertabs.js 5.7). Скрытие пустых блоков (AdHider 2.0) не менялось. Откат: UserTabs.kt 9.0.
 // Версия: 9.0 (29.11) — `open(id, url)`: ссылка из приложения ложится ПОВЕРХ истории вкладки (вкладка «Ссылки» ряда «Интернет», usertabs.js 5.6): «назад» возвращает на прежнюю страницу, сохранённая история и место не стираются (в отличие от `go`). Откат: UserTabs.kt 8.9.
@@ -246,6 +247,8 @@ class UserTabs(private val activity: MainActivity, private val host: FrameLayout
         private const val OFFSCREEN_X = 20000f
         /** На сколько dp страница шире видимой области с каждой стороны (как у вкладок Claude, ClaudeTab.CROP_DP). */
         private const val CROP_DP = 11f
+        /** Верхняя граница бегунка «Обрезка полей», dp с каждой стороны. */
+        private const val CROP_MAX_DP = 40
         private const val SAVE_EVERY_MS = 4000L
         private const val SAVE_DEBOUNCE_MS = 1500L
         private const val REVEAL_TIMEOUT_MS = 4000L
@@ -608,24 +611,30 @@ return (location.host||'?')+' | медиа='+o.length+(o.length?' ['+o.join('; '
      */
     private fun applyTrim(id: String, v: WebView) {
         val d = activity.resources.displayMetrics.density
-        val crop = if (Build.VERSION.SDK_INT >= 29 && trim(id)) (CROP_DP * d).roundToInt() else 0
+        val crop = if (Build.VERSION.SDK_INT >= 29) (trimDp(id) * d).roundToInt() else 0
         rL = baseL - crop
         rW = baseW + 2 * crop
         (v as? SiteWebView)?.setCrop(crop, crop)
         layoutShown(v)
     }
 
-    /** Убирать ли поля на вкладке [id]; по умолчанию да. */
-    fun trim(id: String): Boolean = prefs.getBoolean(k(id, "trim"), true)
+    /** Ширина обрезки полей на вкладке [id], dp с каждой стороны: 0 — выкл. (по умолчанию), до [CROP_MAX_DP]. */
+    fun trimDp(id: String): Int = prefs.getInt(k(id, "trimdp"), 0).coerceIn(0, CROP_MAX_DP)
 
-    /** Включает или выключает уменьшение полей для вкладки [id]: открытая страница меняется сразу. Главный поток. */
-    fun setTrim(id: String, on: Boolean) {
+    /** Задаёт ширину обрезки полей для вкладки [id]: открытая страница меняется сразу. Главный поток. */
+    fun setTrimDp(id: String, dp: Int) {
         if (!ID_RE.matches(id)) return
-        prefs.edit().putBoolean(k(id, "trim"), on).apply()
+        prefs.edit().putInt(k(id, "trimdp"), dp.coerceIn(0, CROP_MAX_DP)).apply()
         val t = tabs[id] ?: return
         val v = t.view ?: return
         if (t.shown && !t.floating) applyTrim(id, v)
     }
+
+    /** Старая галочка страницы: включена, если обрезка больше нуля. */
+    fun trim(id: String): Boolean = trimDp(id) > 0
+
+    /** Старая галочка страницы: включить — [CROP_DP], выключить — 0. */
+    fun setTrim(id: String, on: Boolean) = setTrimDp(id, if (on) CROP_DP.roundToInt() else 0)
 
     /** Экранная клавиатура окно не сжимает (вкладки на местах): WebView укорачивается до её верха. */
     private fun layoutShown(v: WebView) {
@@ -814,7 +823,7 @@ return (location.host||'?')+' | медиа='+o.length+(o.length?' ['+o.join('; '
         stateFile(id).delete()
         iconFile(id).delete()
         val e = prefs.edit()
-        for (name in listOf("home", "url", "sy", "title", "rev", "adhide", "erased", "trim")) e.remove(k(id, name))
+        for (name in listOf("home", "url", "sy", "title", "rev", "adhide", "erased", "trim", "trimdp")) e.remove(k(id, name))
         if (prefs.getString(KEY_LAST, null) == id) e.remove(KEY_LAST)
         e.apply()
     }
