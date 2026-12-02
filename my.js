@@ -7603,7 +7603,31 @@
   // ===================== СТОЛ =====================
   // Вкладка «Стол» (set2s_14, кнопка settingsTabSet2Btn14, в стеке над «Изменением размера изображения»): картинки рядом
   // друг с другом, как на столе, и страницы. Вынесена в desk.js (см. index.html, sw.js); данные только на устройстве.
+  // Задачи на столе (desk.js 6.0): карточка — обычная строка задачи (renderTaskRowView с tabKey "desk"), данные остаются в задаче.
+  // copied() — задачи, скопированные кнопкой «Копировать» и ещё лежащие в истории копирований (LTClip.tasks, ctxmenu.js 2.5),
+  // без выполненных/удалённых; сколько из них уже на столе, решает desk.js. onAfter зовётся после действия, меняющего состав
+  // карточки (выполнено, удаление, перенос, приоритет…).
+  function deskTaskAlive(id){
+    var t = getTaskById(id);
+    return !!(t && t.c && t.c.checked !== true);
+  }
+  var deskTasksApi = {
+    alive: deskTaskAlive,
+    copied: function(){
+      var out = [], list = [];
+      try{ list = (window.LTClip && window.LTClip.tasks) ? window.LTClip.tasks() : []; }catch(e){ list = []; }
+      for(var i = 0; i < list.length; i++){
+        if(!deskTaskAlive(list[i].id)) continue;
+        var t = getTaskById(list[i].id);
+        var txt = String(t.c.text || list[i].text || "").replace(/!\[\[[^\]]*\]\]/g, " ").replace(/!\[[^\]]*\]\([^)]*\)/g, " ").replace(/[*_`#>]/g, "").replace(/\s+/g, " ").trim();
+        out.push({ id: list[i].id, text: txt || "Без названия", flagClass: taskFlagClass(t.c.flag) });
+      }
+      return out;
+    },
+    mount: function(id, onAfter){ renderTaskRowView(id, "desk", onAfter); }
+  };
   var Desk = window.initDeskModule({
+    tasks: deskTasksApi,
     handleFullscreenBtnTap: handleFullscreenBtnTap,
     bindTapOrHold: bindTapOrHold,
     getHideStatusBarEnabled: getHideStatusBarEnabled,
@@ -8586,7 +8610,8 @@
   // системное меню выделения скрыто — SelectionMenuWebView.kt). Порядок: нативный мост copyText (APK, мост ≥ 5) →
   // navigator.clipboard → execCommand("copy") через временное поле. Возвращает Promise<boolean>; при успехе в APK
   // показывает короткое сообщение «Скопировано».
-  window.LTCopyText = function(text){
+  // opts.taskId — копируется карточка задачи: история запомнит, что это задача (LTClip.tasks, кнопка «добавить скопированную задачу» на «Столе»).
+  window.LTCopyText = function(text, opts){
     text = String(text == null ? "" : text);
     if(!text) return Promise.resolve(false);
     function done(ok){
@@ -8595,7 +8620,7 @@
         if(ok && N && typeof N.showToast !== "undefined") N.showToast("Скопировано");
       } catch(e){}
       // история «последние 10 скопированных в приложении» кругового меню (ctxmenu.js)
-      try { if(ok && window.LTClip) window.LTClip.push(text); } catch(e){}
+      try { if(ok && window.LTClip) window.LTClip.push(text, opts && opts.taskId); } catch(e){}
       return ok;
     }
     try {
@@ -26435,7 +26460,7 @@
         copyBtn.addEventListener("click", function(){
           var current = getAnyTaskById(id);
           var txt = editing ? getEditableNoteText(textEl) : (current && current.c.text ? current.c.text : "");
-          copyTaskTextToClipboard(txt);
+          copyTaskCardText(id, txt);
           copyBtn.innerHTML = CHECK_ICON_SVG;
           setTimeout(function(){
             if(document.body.contains(copyBtn)) copyBtn.innerHTML = COPY_ICON_SVG;
@@ -26951,6 +26976,12 @@
   // тот же приём, что и у копирования субтитров (см. copyBtn в renderSettingsTabSubtitleExtract):
   // основной путь — navigator.clipboard.writeText, фолбэк — скрытая textarea + execCommand для
   // браузеров/контекстов без Clipboard API.
+  // «Копировать» у карточки задачи: через LTCopyText (мост APK → clipboard → запасной путь), чтобы текст попал в историю
+  // последних 10 копирований, а история запомнила id задачи (см. «Стол»). Сама запись истории — обычный текст.
+  function copyTaskCardText(id, text){
+    if(!text) return;
+    try{ window.LTCopyText(text, { taskId: id }); }catch(e){ copyTaskTextToClipboard(text); }
+  }
   function copyTaskTextToClipboard(text){
     if(!text) return;
     if(navigator.clipboard && navigator.clipboard.writeText){
@@ -27288,7 +27319,7 @@
       copyBtn.addEventListener("click", function(){
         flushPendingTaskEdits();
         var current = getTaskById(id);
-        copyTaskTextToClipboard(current && current.c.text ? current.c.text : "");
+        copyTaskCardText(id, current && current.c.text ? current.c.text : "");
         copyBtn.innerHTML = CHECK_ICON_SVG;
         setTimeout(function(){
           if(document.body.contains(copyBtn)) copyBtn.innerHTML = COPY_ICON_SVG;
@@ -27400,6 +27431,13 @@
           if(clearTaskReminder(id)) afterReminderChange();
           else openTaskReminderDialog(id, afterReminderChange);
         });
+      });
+    }
+    // на столе «в начало»/«в конец списка» не имеют смысла — стрелки блёклые и не нажимаются
+    if(tabKey === "desk"){
+      Array.prototype.forEach.call(body.querySelectorAll(".task-top-btn, .task-bottom-btn"), function(b){
+        b.disabled = true;
+        b.classList.add("task-btn-off");
       });
     }
   }
@@ -28228,7 +28266,7 @@
         copyBtn.addEventListener("click", function(){
           flushPendingTaskEdits();
           var current = getTaskById(id);
-          copyTaskTextToClipboard(current && current.c.text ? current.c.text : "");
+          copyTaskCardText(id, current && current.c.text ? current.c.text : "");
           copyBtn.innerHTML = CHECK_ICON_SVG;
           setTimeout(function(){
             if(document.body.contains(copyBtn)) copyBtn.innerHTML = COPY_ICON_SVG;

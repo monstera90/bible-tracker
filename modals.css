@@ -1820,6 +1820,8 @@
     user-select:none;
   }
   .task-icon-btn svg{ width:var(--task-ico); height:var(--task-ico); }
+  /* кнопка, которая в этом месте не работает (стрелки «в начало/в конец» у карточки на столе): блёклая, нажатие не проходит */
+  .task-icon-btn.task-btn-off{ opacity:.3; pointer-events:none; }
   /* пиктограмма-чемоданчик "В работе" (.task-worktasks-btn,
      cycleTaskWorkState в my.js) — обычное (не залитое, "off") состояние
      ничем не отличается от остальных кнопок строки (.task-icon-btn,

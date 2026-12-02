@@ -1,5 +1,11 @@
 /* ===========================================================================
    desk.js
+   Версия: 6.0 (02.12) — задачи на столе: кнопка «добавить скопированную задачу» (в нижнем ряду, видна, пока в расширенном буфере — истории
+   копирований ctxmenu.js, LTClip.tasks — лежит скопированная задача, которой ещё нет на столе) открывает окно с карточками таких задач;
+   выбранная встаёт на стол обычной карточкой задачи (my.js: deps.tasks.mount → renderTaskRowView с tabKey "desk": все кнопки, правка,
+   двойное касание, перенос, «в работу»; стрелки «в начало/в конец» блёклые). Двигается и растягивается за верхнюю полоску карточки
+   (остальная карточка живёт своими жестами); выполненная/удалённая задача со стола исчезает. В раскладке: { id, type:"task", taskId, x, y, w, ar }.
+   Откат: desk.js 5.0 (и my.js, ctxmenu.js, modals.css той же правки).
    Версия: 5.0 (13.11)
    Вкладка «Стол» (set2s_14, кнопка settingsTabSet2Btn14; в стеке второго набора стоит над «Изменением размера
    изображения»): несколько картинок рядом друг с другом, как на столе, и несколько страниц-«столов», которые
@@ -47,6 +53,10 @@ window.initDeskModule = function(deps){
   var KEEP_ORIGINAL_BYTES = 900 * 1024; // маленький исходник jpg/png в пределах MAX_SIDE оставляем как есть
   var MAX_PAGES = 50;
   var MAX_ITEMS = 60;           // на одну страницу
+  var tasksApi = (deps && deps.tasks) || null; // задачи на столе (my.js): alive(id), copied(), mount(id, onAfter)
+  var TASK_AR = 0.54;           // высота/ширина карточки задачи вместе с верхней полоской — для первичной раскладки (потом берётся настоящая высота)
+  var NEW_TASK_W = 0.92;        // ширина новой карточки задачи, доля ширины стола
+  var TASK_MIN_W = 0.6;         // уже карточка не сжимается: в ряду кнопок не хватит места
 var MIN_ZOOM = 0.5;           // масштаб всего стола: наименьший и наибольший
 var MAX_ZOOM = 5;
   var NEW_W = 0.3;              // ширина новой картинки, доля ширины стола
@@ -69,6 +79,7 @@ var MAX_ZOOM = 5;
     back: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="12" height="12" rx="1.3"></rect><rect x="3" y="3" width="12" height="12" rx="1.3" fill="currentColor" fill-opacity=".35"></rect></svg>'
   };
 
+  ICON.addTask = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M9 3h6v3H9z"></path><path d="M8 5H6a1 1 0 0 0-1 1v14a1 1 0 0 0 1 1h6"></path><path d="M16 5h2a1 1 0 0 1 1 1v5"></path><path d="M8 11h6M8 15h3"></path><path d="M18 14.5v6M15 17.5h6"></path></svg>';
   ICON.draw = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="9" r="5"></circle><rect x="11" y="11" width="10" height="10" rx="1.5"></rect></svg>';
   ICON.pen = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20l1-4L16.5 4.5a1.8 1.8 0 0 1 2.5 0l.5.5a1.8 1.8 0 0 1 0 2.5L8 19z"></path><path d="M14.5 6.5l3 3"></path></svg>';
   ICON.line = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 19.5L19.5 4.5"></path></svg>';
@@ -159,6 +170,7 @@ var MAX_ZOOM = 5;
       var clean = [];
       for(var i = 0; i < its.length; i++){
         var it = its[i];
+        if(it && it.type === "task" && !it.taskId) continue;
         if(it && it.id && isFinite(it.x) && isFinite(it.y) && it.w > 0 && it.ar > 0) clean.push(it);
       }
       d.pages[p].items = clean;
@@ -181,6 +193,113 @@ var MAX_ZOOM = 5;
   }
 
   // ---------------------------------------------------------------- IndexedDB (картинки)
+  // ---------------------------------------------------------------- задачи на столе
+  function onDeskTaskIds(){
+    var m = {};
+    for(var p = 0; p < data.pages.length; p++){
+      var its = data.pages[p].items;
+      for(var i = 0; i < its.length; i++) if(its[i].type === "task") m[its[i].taskId] = true;
+    }
+    return m;
+  }
+  // скопированные задачи, которых ещё нет на столе (ни на одной странице)
+  function availableTasks(){
+    if(!tasksApi || !data) return [];
+    var on = onDeskTaskIds(), list = [], out = [];
+    try{ list = tasksApi.copied(); }catch(e){ list = []; }
+    for(var i = 0; i < list.length; i++) if(!on[list[i].id]) out.push(list[i]);
+    return out;
+  }
+  // выполненные и удалённые задачи со стола уходят; одна задача — одна карточка
+  function pruneTasks(){
+    if(!tasksApi) return;
+    var changed = false, seen = {};
+    for(var p = 0; p < data.pages.length; p++){
+      var its = data.pages[p].items, keep = [];
+      for(var i = 0; i < its.length; i++){
+        var it = its[i];
+        if(it.type === "task"){
+          if(seen[it.taskId] || !tasksApi.alive(it.taskId)){ changed = true; continue; }
+          seen[it.taskId] = true;
+        }
+        keep.push(it);
+      }
+      data.pages[p].items = keep;
+    }
+    if(changed) saveNow();
+  }
+  function isTaskContent(target){
+    var el = hitItem(target);
+    if(!el || !el.getAttribute("data-task")) return false;
+    for(var n = target; n && n !== el; n = n.parentNode){
+      if(n.className && (String(n.className).indexOf("desk-task-grip") !== -1 || String(n.className).indexOf("desk-handle") !== -1)) return false;
+    }
+    return true; // тело карточки: касания — её собственные (правка, двойное касание, кнопки)
+  }
+  // после действия в карточке (выполнено, удаление, перенос, приоритет…): ушла со стола — убираем, иначе перерисовываем строку
+  function afterTask(itemId){
+    var it = null, pg = null;
+    for(var p = 0; p < data.pages.length && !it; p++){
+      for(var i = 0; i < data.pages[p].items.length; i++) if(data.pages[p].items[i].id === itemId){ it = data.pages[p].items[i]; pg = data.pages[p]; break; }
+    }
+    if(!it || !tasksApi) return;
+    var el = itemEl(itemId);
+    if(!tasksApi.alive(it.taskId)){
+      pg.items.splice(pg.items.indexOf(it), 1);
+      if(el && el.parentNode) el.parentNode.removeChild(el);
+      if(selId === itemId) selId = null;
+      restack();
+      saveNow();
+      syncSelectionView();
+      updateBar();
+      return;
+    }
+    if(el) mountTask(it);
+  }
+  function mountTask(it){
+    if(!tasksApi) return;
+    tasksApi.mount(it.taskId, function(){ afterTask(it.id); });
+  }
+  function addTaskItem(taskId){
+    var pg = page();
+    if(!tasksApi || !tasksApi.alive(taskId)){ toast("Эта задача уже недоступна."); return; }
+    if(onDeskTaskIds()[taskId]) return;
+    if(pg.items.length >= MAX_ITEMS){ toast("На странице уже " + MAX_ITEMS + " элементов."); return; }
+    var sz = stageSize();
+    var hr = sz.w > 0 ? sz.h / sz.w : 1.3;
+    var pos = findSlot(NEW_TASK_W, NEW_TASK_W * TASK_AR, hr);
+    var it = { id: uid(), type: "task", taskId: taskId, x: pos.x, y: pos.y, w: NEW_TASK_W, ar: TASK_AR };
+    pg.items.push(it);
+    var sh = sheetEl();
+    if(sh){
+      var el = makeItemEl(it);
+      applyRect(el, rectOf(it, sz.w, sz.h));
+      el.style.zIndex = String(pg.items.length);
+      sh.appendChild(el);
+      mountTask(it);
+      applyRect(el, rectOf(it, sz.w, sz.h));
+    }
+    saveNow();
+    updateBar();
+  }
+  function closeTaskPick(){
+    var o = q("deskTaskPick");
+    if(o) o.className = "desk-tp";
+  }
+  function openTaskPick(){
+    var list = availableTasks();
+    var o = q("deskTaskPick"), box = q("deskTaskPickBox");
+    if(!o || !box) return;
+    if(!list.length){ toast("Нет скопированных задач."); updateBar(); return; }
+    var h = '<div class="desk-tp-cap">Добавить скопированную задачу</div>';
+    for(var i = 0; i < list.length; i++){
+      h += '<button type="button" class="desk-tp-card" data-task="' + esc(list[i].id) + '"><i class="' + esc((list[i].flagClass || "").replace(/^\s+/, "")) + '"></i>' +
+        '<span class="desk-tp-text">' + esc(list[i].text) + '</span></button>';
+    }
+    box.innerHTML = h;
+    o.className = "desk-tp on";
+  }
+
   function openDb(cb){
     if(dbRef){ cb(dbRef); return; }
     if(dbFailed || !window.indexedDB){ dbFailed = true; cb(null); return; }
@@ -423,6 +542,27 @@ var MAX_ZOOM = 5;
       "#deskTabRoot .desk-handle{position:absolute;right:0;bottom:0;width:34px;height:34px;}" +
       "#deskTabRoot .desk-handle:after{content:'';position:absolute;right:3px;bottom:3px;width:20px;height:20px;border-radius:50%;" +
         "background:#7F00FF;border:2px solid #fff;box-sizing:border-box;box-shadow:0 1px 3px rgba(0,0,0,.5);}" +
+      "#deskTabRoot .desk-item.desk-task{background:transparent;box-shadow:none;-webkit-user-select:text;user-select:text;-webkit-touch-callout:default;}" +
+      "#deskTabRoot .desk-item.desk-task.sel{outline:2px solid #7F00FF;outline-offset:1px;}" +
+      "#deskTabRoot .desk-task-grip{position:relative;height:18px;margin:0 0 2px;border-radius:9px;background:rgba(127,127,127,.38);-webkit-user-select:none;user-select:none;}" +
+      "#deskTabRoot .desk-task-grip i{position:absolute;left:50%;top:50%;width:36px;height:4px;margin:-2px 0 0 -18px;border-radius:2px;background:rgba(0,0,0,.35);}" +
+      "#deskTabRoot .desk-task .task-row{display:block;padding:0;border:0;}" +
+      "#deskTabRoot .desk-task .task-body.task-card{box-shadow:0 2px 7px rgba(0,0,0,.38);}" +
+      "#deskTabRoot .desk-task > .desk-handle{top:0;right:0;bottom:auto;width:30px;height:18px;}" +
+      "#deskTabRoot .desk-task > .desk-handle:after{top:1px;right:6px;bottom:auto;width:16px;height:16px;}" +
+      "#deskTabRoot .desk-tp{position:absolute;left:0;top:0;right:0;bottom:0;z-index:25;display:none;background:rgba(0,0,0,.35);}" +
+      "#deskTabRoot .desk-tp.on{display:block;}" +
+      "#deskTabRoot .desk-tp-box{position:absolute;left:8px;right:8px;bottom:calc(var(--fab-size,30px) + var(--fab-gap,8px) * 2 + 4px);max-height:72%;overflow-y:auto;-webkit-overflow-scrolling:touch;padding:8px;box-sizing:border-box;border-radius:12px;background:#fffef8;box-shadow:0 3px 12px rgba(0,0,0,.45);}" +
+      "#deskTabRoot .desk-tp-cap{padding:0 4px 6px;font-size:13px;font-weight:700;opacity:.7;}" +
+      "#deskTabRoot .desk-tp-card{position:relative;display:block;width:100%;box-sizing:border-box;margin:0 0 6px;padding:9px 12px 9px 24px;text-align:left;border:2px solid var(--tc-line,#e9e0f1);border-radius:14px;background:var(--parchment,#fffef8);color:var(--ink,#222);font:inherit;font-size:15px;line-height:1.35;overflow:hidden;-webkit-tap-highlight-color:transparent;}" +
+      "#deskTabRoot .desk-tp-card:last-child{margin-bottom:0;}" +
+      "#deskTabRoot .desk-tp-card:active{background:var(--gold-light,#f3ead0);}" +
+      "#deskTabRoot .desk-tp-card i{position:absolute;left:0;top:0;bottom:0;width:10px;background:var(--wood,#5b4a8a);}" +
+      "#deskTabRoot .desk-tp-card i.flag-red{background:var(--tc-flag-red,#ff4d52);}#deskTabRoot .desk-tp-card i.flag-yellow{background:var(--tc-flag-orange,#ff8a3d);}" +
+      "#deskTabRoot .desk-tp-card i.flag-gold{background:var(--tc-flag-gold,#ffc933);}#deskTabRoot .desk-tp-card i.flag-green{background:var(--tc-flag-green,#3fcf6b);}" +
+      "#deskTabRoot .desk-tp-card i.flag-cyan{background:var(--tc-flag-cyan,#2ec4f1);}#deskTabRoot .desk-tp-card i.flag-blue{background:var(--tc-flag-blue,#3d6bff);}" +
+      "#deskTabRoot .desk-tp-card i.flag-purple{background:var(--tc-flag-purple,#8000ff);}" +
+      "#deskTabRoot .desk-tp-text{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;overflow:hidden;word-wrap:break-word;word-break:break-word;}" +
       "#deskTabRoot .desk-empty{position:absolute;left:0;right:0;top:40%;padding:0 20px;text-align:center;font-size:15px;line-height:1.45;opacity:.8;pointer-events:none;}" +
       "#deskTabRoot .desk-toast{position:absolute;left:10px;right:10px;bottom:calc(var(--fab-size,30px) + var(--fab-gap,8px) * 2 + 4px);padding:7px 10px;border-radius:8px;text-align:center;font-size:13px;" +
         "background:rgba(0,0,0,.72);color:#fff;pointer-events:none;opacity:0;-webkit-transition:opacity .2s;transition:opacity .2s;}" +
@@ -491,6 +631,7 @@ var MAX_ZOOM = 5;
           '<button type="button" class="desk-ib" id="deskColorBtn" title="Цвет"></button>' +
         '</div>' +
         '<div class="desk-pal" id="deskPalette">' + paletteHtml() + '</div>' +
+        '<div class="desk-tp" id="deskTaskPick"><div class="desk-tp-box" id="deskTaskPickBox"></div></div>' +
         '<div class="desk-dlg" id="deskDlg"><div class="desk-dlg-box">' +
           '<textarea id="deskDlgText" rows="3" maxlength="400" placeholder="Текст"></textarea>' +
           '<div class="desk-dlg-btns"><button type="button" id="deskDlgCancel">Отмена</button><button type="button" class="ok" id="deskDlgOk">Готово</button></div>' +
@@ -502,6 +643,7 @@ var MAX_ZOOM = 5;
           '<div class="desk-sp"></div>' +
           '<div class="desk-tools" id="deskPageTools">' +
             '<button type="button" class="desk-ib" id="deskDrawBtn" title="Рисование">' + ICON.draw + '</button>' +
+            '<button type="button" class="desk-ib" id="deskAddTaskBtn" title="Добавить скопированную задачу" style="display:none;">' + ICON.addTask + '</button>' +
             '<button type="button" class="desk-ib" id="deskAddImgBtn" title="Добавить картинки">' + ICON.addImg + '</button>' +
             '<button type="button" class="desk-ib" id="deskAddPageBtn" title="Новая страница">' + ICON.addPage + '</button>' +
             '<button type="button" class="desk-ib" id="deskDelPageBtn" title="Удалить страницу">' + ICON.trash + '</button>' +
@@ -561,6 +703,7 @@ var MAX_ZOOM = 5;
     if(w > maxW) w = maxW;
     if(w < 1) w = 1;
     var h = w * it.ar;
+    if(it.type === "task"){ var te = itemEl(it.id); if(te && te.offsetHeight > 0) h = te.offsetHeight; } // у карточки задачи высоту задаёт она сама
     var x = it.x * W, y = it.y * W;
     if(x > W - w) x = W - w;
     if(y > H - h) y = H - h;
@@ -572,7 +715,7 @@ var MAX_ZOOM = 5;
     el.style.left = r.x + "px";
     el.style.top = r.y + "px";
     el.style.width = r.w + "px";
-    el.style.height = r.h + "px";
+    el.style.height = el.getAttribute("data-task") ? "" : r.h + "px";
   }
   function itemEl(id){
     var sh = sheetEl();
@@ -601,6 +744,23 @@ var MAX_ZOOM = 5;
     var el = document.createElement("div");
     el.className = "desk-item";
     el.setAttribute("data-id", it.id);
+    if(it.type === "task"){
+      el.className = "desk-item desk-task";
+      el.setAttribute("data-task", "1");
+      var grip = document.createElement("div");
+      grip.className = "desk-task-grip";
+      grip.innerHTML = "<i></i>";
+      el.appendChild(grip);
+      var row = document.createElement("div");
+      row.className = "task-row";
+      row.setAttribute("data-id", it.taskId);
+      var bd = document.createElement("div");
+      bd.className = "task-body";
+      bd.setAttribute("data-id", it.taskId);
+      row.appendChild(bd);
+      el.appendChild(row);
+      return el;
+    }
     var im = document.createElement("img");
     im.alt = "";
     im.draggable = false;
@@ -616,7 +776,7 @@ var MAX_ZOOM = 5;
       var el = kids[i];
       if(!el.getAttribute || !el.getAttribute("data-id")) continue; // слой рисунков
       var isSel = el.getAttribute("data-id") === selId;
-      el.className = isSel ? "desk-item sel" : "desk-item";
+      el.className = "desk-item" + (el.getAttribute("data-task") ? " desk-task" : "") + (isSel ? " sel" : "");
       var h = null, ch = el.childNodes;
       for(var k = 0; k < ch.length; k++) if(ch[k].className === "desk-handle") h = ch[k];
       if(isSel && !h){
@@ -631,6 +791,8 @@ var MAX_ZOOM = 5;
     if(pt) pt.style.display = (selId || selMark) ? "none" : "flex";
     if(itl) itl.style.display = selId ? "flex" : "none";
     if(mt) mt.style.display = selMark ? "flex" : "none";
+    var selIt = selId ? findItem(selId) : null, db = q("deskDelItemBtn");
+    if(db) db.title = (selIt && selIt.type === "task") ? "Убрать со стола" : "Удалить картинку";
     var sm = selMark ? findMark(selMark) : null;
     var eb = q("deskMarkEditBtn");
     if(eb) eb.style.display = (sm && sm.k === "text") ? "" : "none";
@@ -647,6 +809,8 @@ var MAX_ZOOM = 5;
     if(nx) nx.disabled = data.cur >= data.pages.length - 1;
     var em = q("deskEmpty");
     if(em) em.style.display = (page().items.length || page().marks.length) ? "none" : "";
+    var tb = q("deskAddTaskBtn");
+    if(tb) tb.style.display = availableTasks().length ? "" : "none";
   }
 
   // Полная перерисовка текущей страницы. dir: -1/1 — направление листания для короткой анимации, 0 — без неё.
@@ -666,6 +830,7 @@ var MAX_ZOOM = 5;
       applyRect(el, rectOf(its[i], sz.w, sz.h));
       el.style.zIndex = String(i + 1);
       sh.appendChild(el);
+      if(its[i].type === "task"){ mountTask(its[i]); applyRect(el, rectOf(its[i], sz.w, sz.h)); continue; }
       if(imgCache[its[i].id]) setImgSrc(its[i].id);
       else loadImage(its[i].id);
     }
@@ -1473,9 +1638,9 @@ var MAX_ZOOM = 5;
       var it = findItem(g.id);
       if(!it) return;
       var s = dist(pts[0], pts[1]) / g.d0;
-      var maxW = Math.min(sz.w, sz.h / it.ar), minW = MIN_W * sz.w;
+      var maxW = Math.min(sz.w, sz.h / it.ar), minW = (it.type === "task" ? TASK_MIN_W : MIN_W) * sz.w;
       var w = Math.max(minW, Math.min(maxW, g.r0.w * s));
-      var h = w * it.ar;
+      var h = it.type === "task" ? g.r0.h : w * it.ar;
       var cx = g.r0.x + g.r0.w / 2, cy = g.r0.y + g.r0.h / 2;
       var x = Math.max(0, Math.min(sz.w - w, cx - w / 2));
       var y = Math.max(0, Math.min(sz.h - h, cy - h / 2));
@@ -1505,6 +1670,11 @@ var MAX_ZOOM = 5;
       var r3 = { x: x2, y: y2, w: g.r0.w, h: g.r0.h };
       setItemFromRect(it3, r3, sz);
       var el3 = itemEl(g.id); if(el3) applyRect(el3, r3);
+    } else if(it3.type === "task"){ // растяжение карточки задачи: только ширина (высоту задаёт сама карточка), левый верхний угол стоит
+      var nwt = Math.max(TASK_MIN_W * sz.w, Math.min(sz.w - g.r0.x, g.r0.w + dx));
+      var r5 = { x: g.r0.x, y: g.r0.y, w: nwt, h: g.r0.h };
+      setItemFromRect(it3, r5, sz);
+      var el5 = itemEl(g.id); if(el5) applyRect(el5, r5);
     } else { // resize: масштаб по проекции смещения на диагональ картинки, левый верхний угол стоит
       var w0 = g.r0.w, h0 = g.r0.h;
       var sc = 1 + (dx * w0 + dy * h0) / (w0 * w0 + h0 * h0);
@@ -1547,6 +1717,7 @@ var MAX_ZOOM = 5;
       lastTouchAt = Date.now();
       if(e.touches.length > 2) return;
       if(paletteOpen) setPalette(false);
+      if(e.touches.length === 1 && isTaskContent(e.target)){ gesture = null; return; } // карточка задачи: касания не перехватываем, иначе не придут клики
       if(e.cancelable) e.preventDefault();
       if(e.target && e.target.id === "deskZoomBadge"){ gesture = null; resetZoom(); return; }
       var pts = pointsOf(e);
@@ -1561,6 +1732,7 @@ var MAX_ZOOM = 5;
     }, { passive: false });
     st.addEventListener("touchmove", function(e){
       lastTouchAt = Date.now();
+      if(!gesture) return;
       if(e.cancelable) e.preventDefault();
       moveGesture(pointsOf(e));
     }, { passive: false });
@@ -1616,6 +1788,7 @@ var MAX_ZOOM = 5;
     // мышь (браузер на компьютере); после касания эмулированные события мыши игнорируем
     st.addEventListener("mousedown", function(e){
       if(Date.now() - lastTouchAt < 700 || e.button !== 0) return;
+      if(isTaskContent(e.target)) return;
       e.preventDefault();
       if(e.target && e.target.id === "deskZoomBadge"){ resetZoom(); return; }
       beginGesture([localPoint(e)], e.target);
@@ -1637,6 +1810,15 @@ var MAX_ZOOM = 5;
     q("deskPrevBtn").addEventListener("click", function(){ gotoPage(data.cur - 1, -1); });
     q("deskNextBtn").addEventListener("click", function(){ gotoPage(data.cur + 1, 1); });
     q("deskAddPageBtn").addEventListener("click", addPage);
+    q("deskAddTaskBtn").addEventListener("click", openTaskPick);
+    q("deskTaskPick").addEventListener("click", function(e){
+      var n = e.target;
+      if(n && n.id === "deskTaskPick"){ closeTaskPick(); return; }
+      while(n && n.id !== "deskTaskPickBox"){
+        if(n.getAttribute && n.getAttribute("data-task")){ var tid = n.getAttribute("data-task"); closeTaskPick(); addTaskItem(tid); return; }
+        n = n.parentNode;
+      }
+    });
     q("deskAddImgBtn").addEventListener("click", function(){
       if(adding){ toast("Идёт добавление, подождите…", 2500); return; }
       toast("Открываю выбор файла…", 3000);
@@ -1684,7 +1866,8 @@ var MAX_ZOOM = 5;
     q("deskDelItemBtn").addEventListener("click", function(){
       if(!selId) return;
       if(armed === "item"){ disarm(); deleteItem(selId); return; }
-      arm("item", "deskDelItemBtn", "Нажмите ещё раз — картинка удалится");
+      var selDel = findItem(selId);
+      arm("item", "deskDelItemBtn", (selDel && selDel.type === "task") ? "Нажмите ещё раз — карточка уйдёт со стола (в списке задач останется)" : "Нажмите ещё раз — картинка удалится");
     });
     bindMarkUi();
     if(!resizeBound){
@@ -1704,6 +1887,7 @@ var MAX_ZOOM = 5;
     paletteOpen = false;
     dlgState = null;
     try{ var sc = localStorage.getItem(COLOR_KEY); if(sc && /^#[0-9a-f]{6}$/i.test(sc)) curColor = sc; }catch(e){}
+    pruneTasks();
     if(!renderShell()) return;
     renderPage(0);
     syncDrawUi();

@@ -1,5 +1,6 @@
 /* ===========================================================================
    ctxmenu.js
+   Версия: 2.5 (02.12) — история помнит, какая задача скопирована (кнопка «Копировать» у карточки): `LTClip.push(text, taskId)`, `LTClip.tasks()` — задачи, чей текст ещё лежит в истории (для кнопки «добавить скопированную задачу» на вкладке «Стол», desk.js). В самой истории задача — обычный текст. Откат: ctxmenu.js 2.4.
    Версия: 2.4 (01.12) — «ножницы» и «ластик» делят один сектор пополам (каждая половина — своя кнопка, значки уменьшены); на месте ластика — новая кнопка «Выделить весь текст в области» (пиктограмма: рамка-выделение с строками текста). Она круг НЕ прячет: выделение растягивается на весь текст поля ввода / заметки (CodeMirror) / абзаца-блока страницы (повторное нажатие шагает на блок выше), круг остаётся на месте, «Копировать» (и остальные кнопки) сразу работают с новым выделением. У подчёркнутого фрагмента книги (круг по тапу) новая кнопка неактивна. Хук `cm.selectAll` (mdeditor.js 27.1). Откат: ctxmenu.js 2.3.
    Версия: 2.3 (19.11) — центральная кнопка круга стала больше (радиус 27 вместо 22: внутренний радиус колец 30 вместо 25, соседние сектора отдали ей место) и теперь «Переслать в задачи» (стрелка); ластик перешёл на её прежнее место — четвёртый сектор. Действия `fwd`/`erase` те же. Откат: ctxmenu.js 2.2.
    Версия: 2.2 (17.11) — `toast(msg, ms)`: необязательная длительность (по умолчанию 1,9 с). Откат: ctxmenu.js 2.1.
@@ -38,18 +39,51 @@
       a.pop();
     }
   }
-  function histPush(text){
+  // Какая запись истории — карточка задачи: [{t: текст при копировании, id: id задачи}]. Живёт, пока текст есть в истории
+  // (из истории выпал — задача «забыта»); сам текст в истории обычный.
+  var TASKS_KEY = "ltClipTasks_v1";
+  function tasksLoad(){
+    try{
+      var a = JSON.parse(localStorage.getItem(TASKS_KEY) || "[]");
+      if(!(a instanceof Array)) return [];
+      return a.filter(function(x){ return x && typeof x.t === "string" && x.t && x.id; });
+    }catch(e){ return []; }
+  }
+  function tasksSave(a){ try{ localStorage.setItem(TASKS_KEY, JSON.stringify(a)); }catch(e){} }
+  function tasksPrune(a, hist){
+    return a.filter(function(x){ return hist.indexOf(x.t) !== -1; });
+  }
+  function histPush(text, taskId){
     text = String(text == null ? "" : text);
     if(!text.replace(/\s+/g, "") || text.length > HIST_ITEM_MAX) return;
     var a = histLoad().filter(function(x){ return x !== text; });
     a.unshift(text);
     if(a.length > HIST_MAX) a.length = HIST_MAX;
     histSave(a);
+    var ts = tasksLoad();
+    if(taskId){
+      ts = ts.filter(function(x){ return x.t !== text && String(x.id) !== String(taskId); });
+      ts.unshift({ t: text, id: String(taskId) });
+    }
+    ts = tasksPrune(ts, histLoad());
+    tasksSave(ts);
+  }
+  // Задачи, скопированные кнопкой «Копировать» и ещё не вытесненные из истории; новые первыми.
+  function histTasks(){
+    var hist = histLoad(), out = [], seen = {};
+    for(var i = 0; i < hist.length; i++){
+      var ts = tasksLoad();
+      for(var j = 0; j < ts.length; j++){
+        if(ts[j].t === hist[i] && !seen[ts[j].id]){ seen[ts[j].id] = true; out.push({ id: ts[j].id, text: ts[j].t }); }
+      }
+    }
+    return out;
   }
   window.LTClip = {
     push: histPush,
     list: histLoad,
-    clear: function(){ try{ localStorage.removeItem(HIST_KEY); }catch(e){} }
+    tasks: histTasks,
+    clear: function(){ try{ localStorage.removeItem(HIST_KEY); localStorage.removeItem(TASKS_KEY); }catch(e){} }
   };
 
   // ===================== СОСТОЯНИЕ =====================
