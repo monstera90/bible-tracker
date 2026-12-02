@@ -1216,8 +1216,8 @@ class QrPriorityTest {
     private fun tmr(key: String, sec: Int = 600, times: Set<String> = emptySet()) =
         Card(key = key, code = "", title = key, live = listOf(Live("timer", "id_" + key)), times = times, days = emptySet(), dyn = "timer", sec = sec)
 
-    private fun cfgTimers(timers: List<Card>, cards: List<Card> = emptyList(), relevance: Boolean = true, rpeAsk: Boolean = false) =
-        Cfg(id = "w", name = "w", rotate = false, rotateMin = 5, relevance = relevance, cards = cards, rpeAsk = rpeAsk, timers = true, timerCards = timers)
+    private fun cfgTimers(timers: List<Card>, cards: List<Card> = emptyList(), relevance: Boolean = true, rpeAsk: Boolean = false, noteTimers: Boolean = true) =
+        Cfg(id = "w", name = "w", rotate = false, rotateMin = 5, relevance = relevance, cards = cards, rpeAsk = rpeAsk, timers = true, timerCards = timers, noteTimers = noteTimers)
 
     @Test fun timers_active_isFirst_aboveRpeAndCalendar() {
         val c = cal(12, 0)
@@ -1309,7 +1309,21 @@ class QrPriorityTest {
         val c = cal(12, 0)
         val cf = cfg(listOf(card("a")), false)
         val r = run(cf, snap(c).copy(noteTimers = listOf(nt("NTabc12"))))
-        assertEquals(listOf("a"), keys(r)) // у виджета нет галочки «Показывать таймеры»: таймер из заметки в нём не показывается
+        assertEquals(listOf("a"), keys(r)) // у виджета нет галочки «Отображать таймеры, которые были запущены в заметках»: таймер из заметки в нём не показывается
+    }
+
+    @Test fun noteTimers_timersCheckboxOnly_noNoteCard() {
+        val c = cal(12, 0)
+        val cf = cfgTimers(listOf(tmr("t1")), listOf(card("a")), relevance = false, noteTimers = false)
+        val r = run(cf, snap(c).copy(noteTimers = listOf(nt("NTabc12"))))
+        assertFalse(keys(r).contains("ntm_0")) // одной галочки «Отображать таймеры» мало: таймеры из заметок включаются своей галочкой
+    }
+
+    @Test fun noteTimers_ownCheckboxWithoutTimersCheckbox_card() {
+        val c = cal(12, 0)
+        val cf = Cfg(id = "w", name = "w", rotate = false, rotateMin = 5, relevance = false, cards = listOf(card("a")), noteTimers = true)
+        val r = run(cf, snap(c).copy(noteTimers = listOf(nt("NTabc12"))))
+        assertEquals(listOf("ntm_0", "a"), keys(r)) // «Отображать таймеры» не нужна: таймеры из заметок работают сами по себе
     }
 
     @Test fun noteTimers_running_isFirst_separateFromTimers() {

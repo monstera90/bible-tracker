@@ -1,4 +1,5 @@
 package com.app.lifetracker
+// Версия: 17.6 (02.12) — таймеры из заметок («Таймеры из заметок», [QrPriority.NTIMER_SLOT_KEY]) теперь включаются своей галочкой «Отображать таймеры, которые были запущены в заметках» (`noteTimers` в JSON страницы → [Cfg.noteTimers]), а не галочкой «Отображать таймеры» ([Cfg.timers]); обе работают независимо ([Cfg.anyTimers] — «есть хоть одна из двух»: расписание перерисовок, группы). Откат: QrWidgets.kt 17.5.
 // Версия: 17.5 (02.12) — таймеры, запущенные в заметках (id «NT…»), — отдельная карточка «Таймеры из заметок» в стопке виджетов с галочкой «Показывать таймеры» ([QrPriority.NTIMER_SLOT_KEY]): [snapshot] берёт их из [CardTimers.activeWithPrefix] ([noteTimersOf]); нажатие на показанный таймер останавливает его ([stopTimer], [holdTimerRow]); число минут в кольце меняется ровно в срок ([nextTimerFlip]). Откат: QrWidgets.kt 17.4.
 // Версия: 17.4 (01.12)
 // Версия: 17.3 (30.11) — карточки «Прогресс» и «Книги» запоминают страницу, на которой их оставили (кольцо / книга): нажатие у края теперь пишет её в постоянное хранилище ([K_LASTOPEN], SharedPreferences) без срока в 60 с, и после перезапуска приложения, перезагрузки телефона и любых обновлений виджета карточка встаёт на ту же страницу ([lastOpenedIdx], [groupNav]). Нет такой страницы (кольцо/книга убраны) — первая. «Заметки» и круг равных не менялись. Откат: QrWidgets.kt 17.2.
@@ -280,7 +281,9 @@ private const val K_LASTOPEN = "lastopen"   // id виджета констру�
     class AlarmSpec(val hour: Int, val minute: Int, val every: Int, val times: Int, val title: String)
     /** [dyn] — "task" / "event" у карточек задач и событий календаря ([at] — их время, мс), иначе пусто. */
     class Card(val key: String, val code: String, val title: String, val live: List<Live>, val times: Set<String>, val days: Set<Int>, val after: String = "none", val color: Int = QrBattery.DEFAULT_FACE, val dyn: String = "", val at: Long = 0L, val habit: Boolean = false, val tid: String = "", val eid: String = "", val alarmId: String = "", val alarmSpec: AlarmSpec? = null, val prio: String = "normal", val doneDay: Int = 0, val cycleN: Int = 1, val gscore: Int = 0, val greason: String = "", val sec: Int = 0, val hid: Boolean = false)
-    class Cfg(val id: String, val name: String, val rotate: Boolean, val rotateMin: Int, val relevance: Boolean, val cards: List<Card>, val battery: Boolean = false, val batteryMulti: Boolean = false, val tasks: Boolean = false, val events: Boolean = false, val rpeAsk: Boolean = false, val alarms: Boolean = false, val moodAsk: Boolean = false, val rpeColor: Int = QrRpe.DEFAULT_COLOR, val moodColor: Int = QrMood.DEFAULT_COLOR, val habits: Boolean = false, val habitCards: List<Card> = emptyList(), val eventsSoon: Boolean = false, val timers: Boolean = false, val timerCards: List<Card> = emptyList(), val eventsDays: Int = 2, val books: Boolean = false, val bookCards: List<Card> = emptyList(), val notes: Boolean = false, val noteCards: List<Card> = emptyList(), val chargeDone: Boolean = false, val chargeColor: Int = QrCharge.DEFAULT_COLOR, val progress: Boolean = false, val progressCards: List<Card> = emptyList()) {
+    class Cfg(val id: String, val name: String, val rotate: Boolean, val rotateMin: Int, val relevance: Boolean, val cards: List<Card>, val battery: Boolean = false, val batteryMulti: Boolean = false, val tasks: Boolean = false, val events: Boolean = false, val rpeAsk: Boolean = false, val alarms: Boolean = false, val moodAsk: Boolean = false, val rpeColor: Int = QrRpe.DEFAULT_COLOR, val moodColor: Int = QrMood.DEFAULT_COLOR, val habits: Boolean = false, val habitCards: List<Card> = emptyList(), val eventsSoon: Boolean = false, val timers: Boolean = false, val timerCards: List<Card> = emptyList(), val eventsDays: Int = 2, val books: Boolean = false, val bookCards: List<Card> = emptyList(), val notes: Boolean = false, val noteCards: List<Card> = emptyList(), val chargeDone: Boolean = false, val chargeColor: Int = QrCharge.DEFAULT_COLOR, val progress: Boolean = false, val progressCards: List<Card> = emptyList(), val noteTimers: Boolean = false) {
+        /** Включена ли хоть одна из двух галочек про таймеры: «Отображать таймеры» или «Отображать таймеры, которые были запущены в заметках». */
+        val anyTimers: Boolean get() = timers || noteTimers
         /** Включена ли хоть одна карточка заряда (обычная или «несколько устройств»). */
         val anyBattery: Boolean get() = battery || batteryMulti
     }
@@ -489,7 +492,7 @@ private const val K_LASTOPEN = "lastopen"   // id виджета констру�
                 out.add(
                     Cfg(
                         id, o.optString("name", "Виджет"), o.optBoolean("rotate", false),
-                        o.optInt("rotateMin", 5).coerceIn(1, 720), o.optBoolean("relevance", false), cards, battery, batteryMulti, tasksOn, eventsOn, rpeAskOn, alarmsOn, moodAskOn, rpeColor, moodColor, habits = habitsOn, habitCards = habitList, eventsSoon = o.optBoolean("eventsSoon", false) && eventsOn, timers = timersOn, timerCards = timerList, books = booksOn, bookCards = bookList, notes = notesOn, noteCards = noteList, chargeDone = chargeDoneOn, chargeColor = chargeColor, progress = progressOn, progressCards = progressList,
+                        o.optInt("rotateMin", 5).coerceIn(1, 720), o.optBoolean("relevance", false), cards, battery, batteryMulti, tasksOn, eventsOn, rpeAskOn, alarmsOn, moodAskOn, rpeColor, moodColor, habits = habitsOn, habitCards = habitList, eventsSoon = o.optBoolean("eventsSoon", false) && eventsOn, timers = timersOn, timerCards = timerList, books = booksOn, bookCards = bookList, notes = notesOn, noteCards = noteList, chargeDone = chargeDoneOn, chargeColor = chargeColor, progress = progressOn, progressCards = progressList, noteTimers = o.optBoolean("noteTimers", false),
                         eventsDays = o.optInt("eventsDays", 2).coerceIn(1, QrPriority.EVENTS_DAYS_MAX) // нет числа (страница старой версии) — как было: сегодня и завтра
                     )
                 )
@@ -860,7 +863,7 @@ private const val K_LASTOPEN = "lastopen"   // id виджета констру�
         if (cfg.moodAsk) at = Math.min(at, QrMood.nextChangeAt(now)) // 20:30 — «Как настроение?» появится, полночь — уйдёт
         if (cfg.events) eventResetAt(ctx, cfg.id, now)?.let { at = Math.min(at, it) } // пролистанный ряд событий вернётся к первому
         if (cfg.tasks) rowResetAt(ctx, K_TKIDX, cfg.id, now)?.let { at = Math.min(at, it) } // то же для ряда задач
-        if (cfg.habits || cfg.alarms || cfg.timers || cfg.books || cfg.notes || cfg.progress) groupResetAt(ctx, cfg.id, now)?.let { at = Math.min(at, it) } // и для выбранных нажатием элементов карточек-групп (привычки, будильники, таймеры)
+        if (cfg.habits || cfg.alarms || cfg.anyTimers || cfg.books || cfg.notes || cfg.progress) groupResetAt(ctx, cfg.id, now)?.let { at = Math.min(at, it) } // и для выбранных нажатием элементов карточек-групп (привычки, будильники, таймеры)
         return at
     }
 
@@ -984,7 +987,7 @@ private const val K_LASTOPEN = "lastopen"   // id виджета констру�
 
     /** Ключ карточки-группы → элемент, который она показывает (пусто, если групп нет: нет галочек или нет элементов). */
     fun groupViews(ctx: Context, cfg: Cfg): Map<String, GroupView> {
-        if (!cfg.habits && !cfg.alarms && !cfg.timers && !cfg.books && !cfg.notes && !cfg.progress) return emptyMap()
+        if (!cfg.habits && !cfg.alarms && !cfg.anyTimers && !cfg.books && !cfg.notes && !cfg.progress) return emptyMap()
         val app = ctx.applicationContext
         return groupViewsOf(app, cfg, snapshot(app, cfg))
     }
@@ -1378,8 +1381,9 @@ private const val K_LASTOPEN = "lastopen"   // id виджета констру�
     /** Как [holdAlarmRow], для карточки «Таймеры»: остановленный таймер остаётся на лице, а не уступает место соседу. */
     private fun holdTimerRow(app: Context, cardKey: String) {
         for (cfg in configs(app)) {
-            if (!cfg.timers) continue
-            if (cardKey.startsWith(QrPriority.NTIMER_ID_PREFIX)) { // таймер из заметки: остаёмся на карточке «Таймеры из заметок»
+            val isNote = cardKey.startsWith(QrPriority.NTIMER_ID_PREFIX)
+            if (if (isNote) !cfg.noteTimers else !cfg.timers) continue
+            if (isNote) { // таймер из заметки: остаёмся на карточке «Таймеры из заметок»
                 saveGroupPick(app, cfg.id, QrPriority.NTIMER_SLOT_KEY, cardKey)
                 pinSlot(cfg.id, QrPriority.NTIMER_SLOT_KEY)
                 continue
@@ -1479,8 +1483,8 @@ private const val K_LASTOPEN = "lastopen"   // id виджета констру�
         val timers = HashSet<String>()
         if (rel) for (c in cfg.cards) for (l in c.live) if (l.k == "timer" && l.id.isNotEmpty() && CardTimers.hasId(ctx, l.id)) timers.add(l.id)
         if (cfg.timers) for (c in QrPriority.timerList(cfg)) for (l in c.live) if (l.k == "timer" && l.id.isNotEmpty() && CardTimers.faceOf(ctx, l.id) != null) timers.add(l.id) // карточке «Таймеры» идущие таймеры нужны и без «релевантности»
-        // Таймеры из заметок (id «NT…»): отдельная карточка «Таймеры из заметок» у виджета с галочкой «Показывать таймеры»; в cfg их нет — они появляются и исчезают вместе с запуском и концом отсчёта
-        val noteTimers: List<QrPriority.NoteTimer> = if (cfg.timers) noteTimersOf(ctx) else emptyList()
+        // Таймеры из заметок (id «NT…»): отдельная карточка «Таймеры из заметок» у виджета с галочкой «Отображать таймеры, которые были запущены в заметках» ([Cfg.noteTimers]); в cfg их нет — они появляются и исчезают вместе с запуском и концом отсчёта
+        val noteTimers: List<QrPriority.NoteTimer> = if (cfg.noteTimers) noteTimersOf(ctx) else emptyList()
         val moved = HashMap<String, Long>()
         val mv = firedOf(ctx, cfg.id).optJSONObject("moved")
         if (mv != null) {
@@ -1585,7 +1589,7 @@ private const val K_LASTOPEN = "lastopen"   // id виджета констру�
     fun visibleCount(ctx: Context, cfg: Cfg): Int = QrPriority.visibleCount(cfg, snapshot(ctx, cfg))
 
     /** Все карточки виджета скрыты («На сегодня больше ничего»). */
-    fun isAllDone(ctx: Context, cfg: Cfg): Boolean = (cfg.cards.isNotEmpty() || cfg.tasks || cfg.events || cfg.alarms || cfg.habits || cfg.timers || cfg.rpeAsk || cfg.moodAsk || cfg.chargeDone) && visibleCount(ctx, cfg) == 0
+    fun isAllDone(ctx: Context, cfg: Cfg): Boolean = (cfg.cards.isNotEmpty() || cfg.tasks || cfg.events || cfg.alarms || cfg.habits || cfg.anyTimers || cfg.rpeAsk || cfg.moodAsk || cfg.chargeDone) && visibleCount(ctx, cfg) == 0
 
     /**
      * Действие карточки [cardKey] сработало (нажатие в виджете, в приложении или скан): у карточек с «после срабатывания» = «скрывать» она
@@ -1653,7 +1657,7 @@ private const val K_LASTOPEN = "lastopen"   // id виджета констру�
     // ---------- обновление ----------
 
     /** У виджета есть «верхняя карточка», к которой стопка возвращается: «по релевантности», служебные «Как тренировка?» / «Как настроение?», карточка «Заряд телефона достиг 80 %» или идущий таймер карточки «Таймеры». */
-    private fun tracksTop(cfg: Cfg): Boolean = cfg.relevance || cfg.rpeAsk || cfg.moodAsk || cfg.timers || cfg.anyBattery || cfg.chargeDone
+    private fun tracksTop(cfg: Cfg): Boolean = cfg.relevance || cfg.rpeAsk || cfg.moodAsk || cfg.anyTimers || cfg.anyBattery || cfg.chargeDone
 
     fun update(ctx: Context, mgr: AppWidgetManager, id: Int, resetTop: Boolean = false, rebuild: Boolean = false, intent: QrPriority.Motion.Kind? = null) {
         val app = ctx.applicationContext
@@ -1869,7 +1873,7 @@ private const val K_LASTOPEN = "lastopen"   // id виджета констру�
         main.removeCallbacksAndMessages(refreshToken)
         main.postAtTime({
             try {
-                if (configs(app).any { it.relevance || it.timers || hasTimerCards(it) }) refreshAll(app)
+                if (configs(app).any { it.relevance || it.anyTimers || hasTimerCards(it) }) refreshAll(app)
             } catch (e: Exception) {
                 // обновление виджета не должно ронять приложение
             }
@@ -1968,7 +1972,7 @@ private const val K_LASTOPEN = "lastopen"   // id виджета констру�
             val cfg = cfgFor(app, id)
             if (cfg != null && cfg.anyBattery) anyBattery = true
             if (cfg != null && cfg.chargeDone) anyCharge = true
-            if (cfg != null && (cfg.tasks || cfg.events || cfg.relevance || cfg.moodAsk || cfg.habits || cfg.alarms || cfg.timers || cfg.books || cfg.notes || cfg.progress)) dynAt = Math.min(dynAt, nextDynChange(app, cfg))
+            if (cfg != null && (cfg.tasks || cfg.events || cfg.relevance || cfg.moodAsk || cfg.habits || cfg.alarms || cfg.anyTimers || cfg.books || cfg.notes || cfg.progress)) dynAt = Math.min(dynAt, nextDynChange(app, cfg))
             if (cfg != null && cfg.rotate && visibleCount(app, cfg) > 1) {
                 if (force || rotatePi(app, id, false) == null) {
                     cancelRotate(app, id)
@@ -1997,7 +2001,7 @@ private const val K_LASTOPEN = "lastopen"   // id виджета констру�
      */
     private fun nextTimerFlip(app: Context, cfg: Cfg): Long {
         var at = Long.MAX_VALUE
-        val noteTimerCards = if (cfg.timers) QrPriority.noteTimerList(QrPriority.Snapshot(now = System.currentTimeMillis(), cal = Calendar.getInstance(), noteTimers = noteTimersOf(app))) else emptyList() // кольцо таймеров из заметок тоже меняется ровно в круглую минуту
+        val noteTimerCards = if (cfg.noteTimers) QrPriority.noteTimerList(QrPriority.Snapshot(now = System.currentTimeMillis(), cal = Calendar.getInstance(), noteTimers = noteTimersOf(app))) else emptyList() // кольцо таймеров из заметок тоже меняется ровно в круглую минуту
         for (c in QrPriority.timerList(cfg) + cfg.cards.filter { isTimerCard(it) } + noteTimerCards) for (l in c.live) {
             if (l.k != "timer" || l.id.isEmpty()) continue
             val f = CardTimers.faceOf(app, l.id) ?: continue
@@ -2019,11 +2023,11 @@ private const val K_LASTOPEN = "lastopen"   // id виджета констру�
         var at = Long.MAX_VALUE
         for (id in ids) {
             val cfg = cfgFor(app, id) ?: continue
-            if (!cfg.relevance && !cfg.timers && !hasTimerCards(cfg)) continue
+            if (!cfg.relevance && !cfg.anyTimers && !hasTimerCards(cfg)) continue
             val res = plan(app, cfg)
             if (cfg.relevance) at = Math.min(at, res.cycleAt)
             at = Math.min(at, res.minuteAt) // пока идёт таймер, раз в минуту перерисовываем кольцо (при любом режиме)
-            if (cfg.timers || hasTimerCards(cfg)) at = Math.min(at, nextTimerFlip(app, cfg)) // и точно в момент, когда у идущего таймера меняется число минут
+            if (cfg.anyTimers || hasTimerCards(cfg)) at = Math.min(at, nextTimerFlip(app, cfg)) // и точно в момент, когда у идущего таймера меняется число минут
         }
         main.removeCallbacksAndMessages(cycleToken)
         if (at == Long.MAX_VALUE) return
@@ -2311,7 +2315,7 @@ private const val K_LASTOPEN = "lastopen"   // id виджета констру�
         for (id in ids) {
             if (id in skip) continue
             try {
-                if (cfgFor(app, id)?.let { it.timers || hasTimerCards(it) } == true) update(app, mgr, id)
+                if (cfgFor(app, id)?.let { it.anyTimers || hasTimerCards(it) } == true) update(app, mgr, id)
             } catch (e: Exception) {
                 Log.e("QrMotion", "refreshTimerFaces: " + e)
             }
