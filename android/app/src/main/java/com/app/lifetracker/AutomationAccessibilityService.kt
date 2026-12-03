@@ -1,4 +1,5 @@
 package com.app.lifetracker
+// Версия: 4.7 (03.12) — при соединении служба отмечает «разрешение было выдано» ([AutomationSchedule.markGranted]) и убирает уведомление «служба отключена»; при отсоединении ([onUnbind]) — [AutomationSchedule.onServiceUnbound]: если службу выключили, а карточки включены, приложение напомнит включить её снова. Откат: AutomationAccessibilityService.kt 4.6.
 // Версия: 4.6 (03.12) — (1) цвета «включён» / «выключен» общие на всю вкладку ([AutomationSchedule.stateColor]): «Запомнить цвет» ([AutomationRunner.requestColorLearn]) открывает шторку, пользователь касается значка в нужном состоянии, служба снимает его цвет и закрывает шторку (раньше цвет привязывался к значку карточки). (2) Шторка после «Добавить значок» и «Запомнить цвет» закрывается надёжнее ([closeShade]): после каждого свайпа несколько проверок подряд (шторка успевает доехать вверх), три разных свайпа, и только если все не помогли — «назад» (лишь пока шторка действительно открыта). Откат: AutomationAccessibilityService.kt 4.5.
 // Версия: 4.5 (03.12) — действие значка «Включить» / «Выключить» (раньше только «нажать»): состояние значка определяется по цвету на снимке экрана ([readTileState], Android 11+, `canTakeScreenshot`). Цвета «включён» и «выключен» пользователь один раз запоминает ([AutomationRunner.requestLearn] → [learnStep]); при выполнении значок в нужном состоянии пропускается, а если состояние определить не удалось — не нажимается вовсе (чтобы не сделать наоборот). Снимок нигде не сохраняется: из него берётся только средний цвет по кольцу вокруг значка. Откат: AutomationAccessibilityService.kt 4.4 (и убрать canTakeScreenshot из automation_accessibility.xml).
 // Версия: 4.4 (03.12) — «домой» после закрытия шторки тоже убрано: ни «назад», ни «домой» служба не нажимает, всё решается свайпами. Откат: AutomationAccessibilityService.kt 4.3.
@@ -238,6 +239,8 @@ class AutomationAccessibilityService : AccessibilityService() {
     override fun onServiceConnected() {
         super.onServiceConnected()
         instance = this
+        AutomationSchedule.markGranted(applicationContext)
+        AutomationSchedule.clearAccessLost(applicationContext)
         AutomationRunner.drain(this)
     }
 
@@ -253,6 +256,7 @@ class AutomationAccessibilityService : AccessibilityService() {
         removeBlocker()
         handler.removeCallbacksAndMessages(null)
         releaseWake()
+        try { AutomationSchedule.onServiceUnbound(applicationContext) } catch (e: Exception) { }
         return super.onUnbind(intent)
     }
 

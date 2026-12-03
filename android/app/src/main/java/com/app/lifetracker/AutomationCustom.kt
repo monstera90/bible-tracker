@@ -1,4 +1,5 @@
 package com.app.lifetracker
+// Версия: 2.0 (03.12) — [hasEnabled]: есть ли хотя бы одна включённая карточка (нужна ли вообще служба доступности; по этому условию [AutomationSchedule] повторно просит включить отозванную службу). Откат: AutomationCustom.kt 1.1.
 // Версия: 1.1 (03.12) — значок хранит действие и два цвета ([AutomationTiles.Tile]); [setTileAction], [setTileColor]; в состояние для страницы добавлены `action`, `hasOn`, `hasOff`. Откат: AutomationCustom.kt 1.0.
 // Версия: 1.0 (03.12) — собственные карточки вкладки «Автоматизация» (кнопка «+»): заглавие, событие («по расписанию» / «начало тренировки» / «окончание тренировки») и список значков шторки быстрых настроек, на которые нужно нажать по очереди (через доли секунды, [AutomationAccessibilityService]). Карточка не привязана к режиму полёта или точке доступа: что нажимать, пользователь показывает сам («Добавить значок» → касание иконки в открытой шторке). Расписание карточки — те же правила, что у режима полёта ([AutomationPlan]), но только «нажать в ЧЧ:ММ». Триггеры тренировки зовутся из [WorkoutTracker]/[NativeBridge]/[MainActivity] через [onTrigger]. Хранится на этом телефоне в SharedPreferences. Откат: удалить файл и вызовы из AutomationSchedule.kt / AutomationAccessibilityService.kt / NativeBridge.kt / WorkoutTracker.kt / MainActivity.kt.
 
@@ -105,6 +106,12 @@ object AutomationCustom {
     fun title(c: Context, key: String): String {
         val t = get(c, key)?.title?.trim() ?: ""
         return if (t.isEmpty()) "Без названия" else t
+    }
+
+    /** Есть ли хотя бы одна включённая карточка: только тогда отключённая служба доступности — проблема, о которой стоит напоминать. */
+    fun hasEnabled(c: Context): Boolean {
+        ensureLoaded(c)
+        synchronized(lock) { return cards.any { it.feature.enabled } }
     }
 
     /** Расписания карточек с событием «по расписанию» (ключ «c:id»), для общего будильника [AutomationSchedule]. */
