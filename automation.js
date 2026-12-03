@@ -1,6 +1,7 @@
 /* ===========================================================================
    automation.js
-   Версия: 2.9 (03.12)
+   Версия: 3.0 (03.12)
+   3.0 (03.12): верхние блоки вкладки — «Служба доступности», «Цвета значков шторки», «Отключение режима в кармане» и галочка «Блокировать действия пользователя» — стали сворачиваемыми карточками, как карточки автоматизаций: у свёрнутой видны название и краткий итог (✓ / ✗), открыта не больше одной на всю вкладку (общий openCardId), касание мимо сворачивает, при заходе на вкладку все свёрнуты. У галочки блокировки переключатель «Вкл» остаётся в заглавии свёрнутой карточки. Откат: automation.js 2.9.
    2.9 (03.12): если служба доступности раньше работала, а теперь выключена (разрешение отозвано; поле `service.revoked` в automationGet), блок «Служба доступности» пишет «Отключена» и прямо просит включить её снова (кнопки «Открыть настройки доступности» и, на Android 13+, «Данные о приложении»); у старых сборок APK поля нет — остаётся прежнее «Не включена». Оболочка сама спрашивает про отозванную службу окном при возврате в приложение и уведомлением (AutomationSchedule.promptIfRevoked). Откат: automation.js 2.8.
    2.8 (03.12): (1) убран текст-подсказка «Сейчас откроется шторка…» после «Запомнить» у цветов значков (итог по-прежнему приходит из журнала); (2) кнопка блока «Отключение режима в кармане» на Xiaomi / Redmi / Poco (HyperOS, MIUI) — «Открыть настройки блокировки экрана» (там лежит «Режим в кармане»), у остальных телефонов — прежняя «Открыть настройки экрана»; (3) в ряду кнопок внизу справа на главном экране вкладки на месте «+» стоит «домик»-заглушка (никуда не ведёт, как на экране «i» он на этом же месте), а «i» и «+» сдвинуты левее. Откат: automation.js 2.7.
    2.7 (03.12): (1) цвета значков «включён» / «выключен» теперь общие: один блок «Цвета значков шторки» вверху вкладки (мост automationColorLearn: шторка открывается, вы касаетесь значка в нужном состоянии), у значков карточки остаётся только выбор действия; (2) после «Добавить значок», «Запомнить» и «Проверить» вкладка сама обновляется, как только задание закончилось (раньше — только после сворачивания и разворачивания карточки), в строке состояния — итог из журнала; (3) касание мимо развёрнутой карточки сворачивает её. Откат: automation.js 2.6.
@@ -154,6 +155,8 @@
       ".aut-headtxt{flex:1;min-width:0;cursor:pointer;}" +
       ".aut-sum{font-size:12px;color:var(--ink-soft,#6a6080);margin:2px 0 0;line-height:1.3;word-break:break-word;}" +
       ".aut-card.closed{margin-bottom:8px;}" +
+      ".aut-sum.ok{color:var(--status-ok,#2fa15f);}" +
+      ".aut-sum.bad{color:var(--status-err,#b0432e);}" +
       ".aut-pad{height:48px;}" +
       ".aut-info{margin:0;}" +
       ".aut-info p{font-size:13px;line-height:1.4;color:var(--ink,#3b3350);margin:0 0 8px;}" +
@@ -187,11 +190,29 @@
     return h;
   }
 
+  // сворачиваемая карточка верхних блоков вкладки: тот же принцип, что у карточек автоматизаций (открыта только одна, общий openCardId)
+  function sysCard(id, title, sum, sumCls, body, swHtml){
+    var cid = "sys:" + id;
+    var open = openCardId === cid;
+    var chev = '<button type="button" class="aut-chev' + (open ? " open" : "") + '" data-act="ctoggle" aria-label="' + (open ? "Свернуть" : "Развернуть") + '">' + CHEV_SVG + '</button>';
+    var sw = swHtml || "";
+    if(!open){
+      return '<div class="aut-card closed" data-c="' + cid + '"><div class="aut-top">' + chev +
+        '<div class="aut-headtxt" data-act="ctoggle"><div class="aut-name">' + esc(title) + '</div><div class="aut-sum' + (sumCls ? " " + sumCls : "") + '">' + esc(sum) + '</div></div>' + sw + '</div></div>';
+    }
+    return '<div class="aut-card" data-c="' + cid + '"><div class="aut-top">' + chev +
+      '<div class="aut-headtxt" data-act="ctoggle"><div class="aut-name">' + esc(title) + '</div></div>' + sw + '</div>' + body + '</div>';
+  }
+
   // ---------- блоки ----------
 
   function serviceBlock(st){
     var sv = st.service || {};
-    var h = '<div class="aut-card"><div class="aut-name">Служба доступности</div>';
+    var h = '';
+    var sum, sumCls = "bad";
+    if(sv.enabled && sv.connected){ sum = "✓ Работает"; sumCls = "ok"; }
+    else if(sv.enabled){ sum = "✗ Включена, но не запущена"; }
+    else { sum = sv.revoked ? "✗ Отключена — включите снова" : "✗ Не включена"; }
     if(sv.enabled && sv.connected){
       h += '<div class="aut-svc ok">✓ Работает</div>';
     } else if(sv.enabled){
@@ -204,8 +225,7 @@
           (st.sdk >= 33 ? '<button type="button" class="aut-btn" data-act="open-info">Данные о приложении</button>' : '') +
           '<button type="button" class="aut-btn main" data-act="open-acc">Открыть настройки доступности</button></div>';
     }
-    h += '</div>';
-    return h;
+    return sysCard("svc", "Служба доступности", sum, sumCls, h);
   }
 
   // общие цвета значков шторки: «включён» и «выключен» запоминаются один раз для всех значков всех карточек
@@ -213,28 +233,36 @@
   function colorsBlock(st, b){
     if(typeof b.automationColorLearn !== "function") return "";
     var c = st.colors || {};
-    return '<div class="aut-card"><div class="aut-name">Цвета значков шторки</div>' +
-      '<div class="aut-trow"><span>Цвет «включён»: ' + (c.hasOn ? "✓ запомнен" : "✗ не запомнен") + '</span>' +
+    var body = '<div class="aut-trow"><span>Цвет «включён»: ' + (c.hasOn ? "✓ запомнен" : "✗ не запомнен") + '</span>' +
         '<button type="button" class="aut-btn" data-act="color-learn" data-on="1">Запомнить</button></div>' +
       '<div class="aut-trow"><span>Цвет «выключен»: ' + (c.hasOff ? "✓ запомнен" : "✗ не запомнен") + '</span>' +
         '<button type="button" class="aut-btn" data-act="color-learn" data-on="0">Запомнить</button></div>' +
-      '<div class="aut-hint" style="margin:0;">Нужны для действий «Включить» / «Выключить» у значков. Переведите любой значок шторки в нужное состояние, нажмите «Запомнить» и коснитесь этого значка в открывшейся шторке.</div>' +
-    '</div>';
+      '<div class="aut-hint" style="margin:0;">Нужны для действий «Включить» / «Выключить» у значков. Переведите любой значок шторки в нужное состояние, нажмите «Запомнить» и коснитесь этого значка в открывшейся шторке.</div>';
+    var sum = "включён: " + (c.hasOn ? "✓" : "✗") + " · выключен: " + (c.hasOff ? "✓" : "✗");
+    return sysCard("colors", "Цвета значков шторки", sum, (c.hasOn && c.hasOff) ? "ok" : "bad", body);
   }
 
   // одна галочка на всю вкладку: блокировать касания пользователя, пока идёт выполнение
   function blockBlock(st, b){
     if(typeof b.automationSetBlockTouch !== "function") return "";
-    return '<div class="aut-card"><label class="aut-line" style="margin:0;">' +
-      '<input type="checkbox" data-act="block-touch"' + (st.blockTouch ? " checked" : "") + '>' +
-      '<span>Блокировать действия пользователя на время выполнения действий</span></label></div>';
+    var sw = '<label class="aut-switch"><span>Вкл</span><input type="checkbox" data-act="block-touch"' + (st.blockTouch ? " checked" : "") + '></label>';
+    var body = '<div class="aut-hint" style="margin:0;">Пока приложение выполняет действия (будит экран, открывает шторку, нажимает на значки), касания экрана не доходят до приложений, чтобы случайное нажатие не сбило действия.</div>';
+    // название и сводка — в одной строке заглавия, чтобы текст не переносился
+    var cid = "sys:block", open = openCardId === cid;
+    var chev = '<button type="button" class="aut-chev' + (open ? " open" : "") + '" data-act="ctoggle" aria-label="' + (open ? "Свернуть" : "Развернуть") + '">' + CHEV_SVG + '</button>';
+    var head = '<div class="aut-headtxt" data-act="ctoggle"><div class="aut-name">Блокировать действия пользователя</div>' +
+      '<div class="aut-sum">на время выполнения действий</div></div>';
+    return '<div class="aut-card' + (open ? "" : " closed") + '" data-c="' + cid + '"><div class="aut-top">' + chev + head + sw + '</div>' + (open ? body : "") + '</div>';
   }
 
   // «Отключение режима в кармане»: при включённом режиме нажатия службы не проходят
   function pocketBlock(st, b){
     var p = st.pocket;
     if(!p) return "";
-    var h = '<div class="aut-card"><div class="aut-name">Отключение режима в кармане</div>';
+    var h = '';
+    var sum = "? Не удалось определить", sumCls = "";
+    if(p.state === "off"){ sum = "✓ Выключен"; sumCls = "ok"; }
+    else if(p.state === "on"){ sum = "✗ Включён — выключите"; sumCls = "bad"; }
     if(p.state === "off"){
       h += '<div class="aut-svc ok">✓ Режим в кармане выключен</div>';
     } else if(p.state === "on"){
@@ -251,7 +279,7 @@
       h += '<div class="aut-btns"><button type="button" class="aut-btn main" data-act="open-display">' + (lockT ? "Открыть настройки блокировки экрана" : "Открыть настройки экрана") + '</button></div>';
       if(lockT) h += '<div class="aut-hint" style="margin:4px 0 0;">Если откроется общий список настроек: «Блокировка экрана» → «Режим в кармане».</div>';
     }
-    return h + '</div>';
+    return sysCard("pocket", "Отключение режима в кармане", sum, sumCls, h);
   }
 
   function daysHtml(mask){
