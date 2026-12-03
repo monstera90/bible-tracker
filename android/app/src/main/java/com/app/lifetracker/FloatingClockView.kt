@@ -1,4 +1,5 @@
 package com.app.lifetracker
+// Версия: 1.2 (03.12) — стиль «Остров»: сторона слияния с капсулой острова (`setMerge`, плавно за 160 мс): обращённый к острову край капсулы становится прямым ([IslandMerge]). Откат: FloatingClockView.kt 1.1.
 // Версия: 1.1 (02.12) — 11-й стиль «Остров»: чёрная пилюля с белыми цифрами, высота и отступ сверху — как у плавающего острова ([InAppIsland]); размеры острова считает [islandMetrics]. Откат: FloatingClockView.kt 1.0.
 // Версия: 1.0 (01.12) — 10 стилей плавающих часов: Классика, Неон, LCD, Терминал, Стикер, Флип-табло, Кольцо секунд, Пиксель, Тонкая линия, Циферблат. Одна и та же отрисовка — и в окне поверх приложений, и в превью на странице настроек.
 
@@ -82,6 +83,37 @@ class FloatingClockView(ctx: Context) : View(ctx) {
     private val line = Paint(Paint.ANTI_ALIAS_FLAG)
     private val txt = Paint(Paint.ANTI_ALIAS_FLAG)
     private val rect = RectF()
+
+    // слияние с островом: сторона (-1 левый край прямой, +1 правый, 0 нет) и доля выпрямления 0..1 (плавно)
+    private var mergeSide = 0
+    private var mergeFrom = 0f
+    private var mergeF = 0f
+    private var mergeAnim: android.animation.ValueAnimator? = null
+
+    /** Слияние с капсулой острова: [side] — какой край стал прямым (см. [IslandMerge]). Меняется плавно. */
+    fun setMerge(side: Int) {
+        val target = if (side == 0) 0f else 1f
+        if (side != 0) mergeSide = side // при расхождении сторона помнится, пока край выпрямляется обратно
+        mergeAnim?.cancel()
+        mergeFrom = mergeF
+        if (mergeFrom == target) { if (target == 0f) mergeSide = 0; invalidate(); return }
+        val a = android.animation.ValueAnimator.ofFloat(mergeFrom, target)
+        a.duration = 160L
+        a.addUpdateListener {
+            mergeF = it.animatedValue as Float
+            invalidate()
+        }
+        a.addListener(object : android.animation.AnimatorListenerAdapter() {
+            override fun onAnimationEnd(an: android.animation.Animator) { if (mergeF == 0f) mergeSide = 0 }
+        })
+        mergeAnim = a
+        a.start()
+    }
+
+    override fun onDetachedFromWindow() {
+        mergeAnim?.cancel()
+        super.onDetachedFromWindow()
+    }
 
     fun setStyle(s: Int, isNight: Boolean) {
         style = clampStyle(s)
@@ -526,7 +558,18 @@ class FloatingClockView(ctx: Context) : View(ctx) {
     // 10. Остров: чёрная капсула без обводки и белые цифры, как свёрнутый плавающий остров (высоту и место задаёт служба по [islandMetrics])
     private fun drawIsland(c: Canvas, w: Float, h: Float) {
         fill.reset(); fill.isAntiAlias = true; fill.style = Paint.Style.FILL; fill.color = Color.BLACK
-        roundRect(c, 0f, 0f, w, h, h / 2f, fill)
+        if (mergeF > 0f && mergeSide != 0) { // край, обращённый к острову, выпрямляется: капсулы стыкуются без шва
+            val r = h / 2f
+            val sq = r * (1f - mergeF) // радиус обращённых углов: от полукруга до прямого угла
+            val lr = if (mergeSide < 0) sq else r
+            val rr = if (mergeSide > 0) sq else r
+            val path = Path()
+            rect.set(0f, 0f, w, h)
+            path.addRoundRect(rect, floatArrayOf(lr, lr, rr, rr, rr, rr, lr, lr), Path.Direction.CW)
+            c.drawPath(path, fill)
+        } else {
+            roundRect(c, 0f, 0f, w, h, h / 2f, fill)
+        }
         setupText(Typeface.DEFAULT_BOLD, h * 0.5f, true)
         txt.color = Color.WHITE
         val pad = h * 0.45f

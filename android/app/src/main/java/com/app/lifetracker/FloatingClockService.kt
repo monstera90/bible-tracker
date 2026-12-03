@@ -1,4 +1,5 @@
 package com.app.lifetracker
+// Версия: 1.3 (03.12) — слияние с островом: стиль «Остров» сообщает свой прямоугольник в [IslandMerge] (при показе, смене стиля, перетаскивании), и когда капсула острова касается плашки, обращённые края становятся прямыми. Откат: FloatingClockService.kt 1.2.
 // Версия: 1.2 (02.12) — стиль «Остров» (11-й): высота плашки и отступ от верха экрана — как у плавающего острова (FloatingClockView.islandMetrics), по вертикали не двигается, по горизонтали перетаскивается (своё сохранённое положение `xi_*`, чтобы координаты других стилей его не сдвигали); «Зафиксировать плавающий таймер» (FloatingClock.locked): окно не двигается и не реагирует на нажатия, стоит в левом верхнем углу над системными часами (положение по умолчанию, сохранённое при этом не трогается и возвращается при снятии фиксации). Окно по-прежнему без FLAG_NOT_TOUCHABLE — иначе с Android 12 система сделала бы его полупрозрачным (до 80 %): нажатия в зафиксированном состоянии просто гасятся. Откат: FloatingClockService.kt 1.1.
 // Версия: 1.1 (01.12) — 10 стилей плавающих часов (FloatingClockView): окно рисует выбранный стиль, смена стиля на лету через ACTION_REFRESH. Откат: FloatingClockService.kt 1.0.
 // Версия: 1.0 (30.11) — плавающие часы: непрозрачная пилюля «ЧЧ:ММ:СС» поверх всех приложений и строки состояния (ТЗ: свой аналог плавающих часов).
@@ -309,6 +310,17 @@ class FloatingClockService : Service() {
         }
     }
 
+    /** Сообщает координатору слияния, где стоит плашка (только стиль «Остров»; остальные стили с островом не сливаются). */
+    private fun publishMerge() {
+        val l = lp
+        val v = view
+        if (l == null || v == null || !attached || FloatingClock.style(applicationContext) != FloatingClockView.STYLE_ISLAND) {
+            IslandMerge.setClock(null)
+            return
+        }
+        IslandMerge.setClock(android.graphics.Rect(l.x, l.y, l.x + l.width, l.y + l.height))
+    }
+
     /** Создаёт и ставит окно, если его ещё нет. false — окно не встало (разрешение отозвано). */
     private fun ensureWindow(): Boolean {
         if (attached) return true
@@ -335,6 +347,9 @@ class FloatingClockService : Service() {
         return try {
             wm().addView(tv, l)
             attached = true
+            IslandMerge.onClock = { side -> view?.setMerge(side) }
+            publishMerge()
+            tv.setMerge(IslandMerge.clockSide())
             true
         } catch (e: Exception) {
             view = null
@@ -348,6 +363,8 @@ class FloatingClockService : Service() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY else WindowManager.LayoutParams.TYPE_PHONE
 
     private fun removeWindow() {
+        IslandMerge.onClock = null
+        IslandMerge.setClock(null)
         val v = view
         if (v != null && attached) {
             try {
@@ -414,6 +431,7 @@ class FloatingClockService : Service() {
                 // окно уходит
             }
         }
+        if (attached) publishMerge()
     }
 
     private fun onDrag(e: MotionEvent): Boolean {
@@ -444,6 +462,7 @@ class FloatingClockService : Service() {
                     } catch (ex: Exception) {
                         // окно уходит
                     }
+                    publishMerge() // касание острова меняется прямо во время перетаскивания
                 }
             }
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {

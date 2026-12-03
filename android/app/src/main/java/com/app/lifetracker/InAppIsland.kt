@@ -1,4 +1,5 @@
 package com.app.lifetracker
+// Версия: +слияние (03.12) — свёрнутая капсула сообщает своё место в [IslandMerge]; когда к ней вплотную стоят плавающие часы (стиль «Остров»), обращённый к ним край капсулы плавно становится прямым (`setMerge`, `applyPillCorners`). Откат: убрать вызовы IslandMerge/publishMerge и вернуть `pill.background = GradientDrawable().apply { setColor(Color.BLACK); cornerRadius = h / 2f }`.
 // Версия: 28.0 (02.12) — умная очередь острова ([IslandQueue]): порядок по приоритету (сигналы «Открыть»/звенящий таймер → ждущий человека агент → помодоро → таймеры → тренировка → секундомер → играющие музыка и видео → агент → загрузки → пауза); при ключевых событиях (агент стартовал / закоммитил, файл скачан, фаза помодоро) занятие выходит в капсулу на 3–4 с и возвращается; ручной выбор (смахивание, кружок, карточка) возврата не вызывает. Убраны `frontKey` и `orderItems`, сортировка в `collectItems`. Откат: InAppIsland.kt 27.0.
 // Версия: 27.0 (01.12) — остров не нажимался при открытом приложении, хотя рисовался и обновлялся: его окно «поверх всех» переставало получать касания, и они доставались окну приложения под ним (свёрнутое приложение — работало, окна под островом нет). Логика острова (`trackTap`, `healCollapsed`) тут ни при чём, поэтому прежние правки не помогали. Теперь: (1) `onActivityTouch` — касание по плашке, дошедшее до окна приложения, обрабатывает сам остров (то же нажатие и смахивание, что в `trackTap`); (2) после него окно острова пересоздаётся (`recreateWindow`) и встаёт выше остальных; (3) окно острова принимает разделённые касания (FLAG_SPLIT_TOUCH): второй палец не глушит остров; (4) в журнал «bg» — строка «касание дошло до окна приложения». Откат: InAppIsland.kt 26.6.
 // Версия: 26.6 (01.12) — остров не нажимался после запуска нового агента, пока приложение не свернёшь и не развернёшь: (1) при появлении нового агента окно острова поднимается выше всех окон «поверх всех» (`raiseSoon`, отложенно — не внутри собственного тапа, чтобы не рвать жест); (2) самолечение свёрнутой плашки (`healCollapsed`): не раскрыта и не движется, а прогресс/карточка/прозрачность плашки/размер окна не в исходном состоянии — приводятся в исходное, как при сворачивании приложения; (3) журнал нажатий: в строке DOWN причина (`why=`), состояние карточки и прозрачность плашки. Откат: InAppIsland.kt 26.5.
@@ -635,6 +636,7 @@ class InAppIsland private constructor(private val appCtx: Context) {
         }
         attached = false
         mode = 0
+        IslandMerge.setIsland(null)
     }
 
     private fun detachDots() {
@@ -939,6 +941,67 @@ class InAppIsland private constructor(private val appCtx: Context) {
     }
 
 
+    // ---------- слияние с плавающими часами ([IslandMerge]) ----------
+
+    private var pillBg: GradientDrawable? = null
+    private var mergeSide = 0 // какой край капсулы прямой: -1 левый, +1 правый, 0 никакой
+    private var mergeF = 0f // доля выпрямления 0..1 (плавно)
+    private var mergeAnim: android.animation.ValueAnimator? = null
+
+    init {
+        IslandMerge.onIsland = { side -> setMerge(side) }
+    }
+
+    /** Часы встали вплотную ([side] ≠ 0) или отошли (0): обращённый к ним край капсулы выпрямляется / возвращается в полукруг. */
+    private fun setMerge(side: Int) {
+        val target = if (side == 0) 0f else 1f
+        if (side != 0) mergeSide = side
+        mergeAnim?.cancel()
+        if (mergeF == target) {
+            if (target == 0f) mergeSide = 0
+            applyPillCorners()
+            return
+        }
+        val a = android.animation.ValueAnimator.ofFloat(mergeF, target)
+        a.duration = 160L
+        a.addUpdateListener {
+            mergeF = it.animatedValue as Float
+            applyPillCorners()
+        }
+        a.addListener(object : android.animation.AnimatorListenerAdapter() {
+            override fun onAnimationEnd(an: android.animation.Animator) { if (mergeF == 0f) mergeSide = 0 }
+        })
+        mergeAnim = a
+        a.start()
+    }
+
+    private fun applyPillCorners() {
+        val bg = pillBg ?: return
+        val r = pillH / 2f
+        val sq = r * (1f - mergeF)
+        val lr = if (mergeSide < 0) sq else r
+        val rr = if (mergeSide > 0) sq else r
+        bg.cornerRadii = floatArrayOf(lr, lr, rr, rr, rr, rr, lr, lr)
+        pill.invalidate()
+    }
+
+    /** Сообщает координатору, где сейчас стоит свёрнутая капсула на экране; раскрыта, скрыта или движется — null (сливаться не с чем). */
+    private fun publishMerge() {
+        var r: Rect? = null
+        try {
+            if (attached && !expanded && !animating && progress <= 0.001f && curItems.isNotEmpty() &&
+                layer.visibility == View.VISIBLE && pill.visibility == View.VISIBLE && pill.alpha >= 1f && pill.width > 0 && pill.height > 0
+            ) {
+                val loc = IntArray(2)
+                pill.getLocationOnScreen(loc)
+                r = Rect(loc[0], loc[1], loc[0] + pill.width, loc[1] + pill.height)
+            }
+        } catch (e: Exception) {
+            r = null
+        }
+        IslandMerge.setIsland(r)
+    }
+
     private fun hide() {
         stopAnim()
         layer.visibility = View.GONE
@@ -951,6 +1014,7 @@ class InAppIsland private constructor(private val appCtx: Context) {
         curItems = emptyList()
         detachDots()
         if (mode == 2) detach() // окно поверх всех не должно оставаться и перехватывать касания
+        IslandMerge.setIsland(null)
     }
 
     /**
@@ -1183,6 +1247,7 @@ class InAppIsland private constructor(private val appCtx: Context) {
                 applyProgress(animTo)
                 if (animTo == 0f) card.visibility = View.GONE
                 if (animTo == 0f) setWindowBig(false) // свёрнуто: окно ровно по плашке
+                if (animTo == 0f) pill.post { publishMerge() }
             }
         }
     }
@@ -1233,6 +1298,7 @@ class InAppIsland private constructor(private val appCtx: Context) {
         val pillAlpha = (1f - p / 0.25f).coerceIn(0f, 1f)
         pill.alpha = pillAlpha
         pill.visibility = if (pillAlpha <= 0f) View.INVISIBLE else View.VISIBLE
+        if (p > 0.001f) publishMerge() // капсула раскрывается: сливаться больше не с чем
     }
 
     /**
@@ -1619,6 +1685,7 @@ class InAppIsland private constructor(private val appCtx: Context) {
         bindCard(items)
         updateDots(items)
         layer.visibility = View.VISIBLE
+        pill.post { publishMerge() }
     }
 
     private fun setIcon(slot: Int, view: ImageView, m: Item) {
@@ -1824,6 +1891,7 @@ class InAppIsland private constructor(private val appCtx: Context) {
             pill.layoutParams = it
         }
         fixPillMargin()
+        pill.post { publishMerge() } // ширина поменялась: край капсулы сдвинулся
         applyProgress(progress)
         setWindowBig(false)
     }
@@ -1845,7 +1913,8 @@ class InAppIsland private constructor(private val appCtx: Context) {
         // дети переезжают в новые контейнеры: сначала отцепляем от старых (иначе addView бросает исключение)
         for (v in listOf<View>(pillIcon, pillName, pillTime, pillRing)) (v.parent as? ViewGroup)?.removeView(v)
         pill.removeAllViews()
-        pill.background = GradientDrawable().apply { setColor(Color.BLACK); cornerRadius = h / 2f }
+        pillBg = GradientDrawable().apply { setColor(Color.BLACK); cornerRadius = h / 2f }
+        pill.background = pillBg
         val side = (screenW * 0.024f).roundToInt()
         pill.setPadding(0, 0, 0, 0)
         pillTime.strokePx = screenW * 0.0021f
@@ -1885,6 +1954,7 @@ class InAppIsland private constructor(private val appCtx: Context) {
         val dotPad = (h * 0.16f).roundToInt()
         for (d in dots) d.setPadding(dotPad, dotPad, dotPad, dotPad)
         pillH = h
+        applyPillCorners() // слияние с часами переживает пересборку капсулы
         centerX = r.centerX()
 
         // раскрытая карточка — размеры по записи экрана острова Xiaomi (ширина экрана 1220 px: 1130 × 260, отступ сверху 18)
