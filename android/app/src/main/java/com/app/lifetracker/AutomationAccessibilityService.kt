@@ -1,7 +1,7 @@
 package com.app.lifetracker
+// Версия: 4.8 (03.12) — «Включить»/«Выключить» не срабатывали по расписанию (вручную работали): цвет значка зависит от фона и темы шторки (на экране блокировки она тёмная: журнал 36,62,117 и 45,44,44 против запомненных светлых 212,201,224 и 132,129,136), плюс шторка анимируется после пробуждения. Теперь: (1) запасное определение по насыщенности и оттенку ([classifyChroma]) и для тёмной шторки ([classifyDark]: тёмный значок с насыщенностью ≥0,30 — включён, ≤0,12 — выключен); (2) при неудаче чтение повторяется до [STATE_RETRIES] раз без добавленных пауз; (3) в журнал пишется причина (код ошибки снимка или найденный и запомненные цвета); (4) шторка закрывается быстрее: если экран будили, он гасится сразу (шторка уберётся сама), иначе свайп 220→120 мс, частые проверки закрытия, без пауз после закрытия и после последнего значка. Откат: AutomationAccessibilityService.kt 4.7.
 // Версия: 4.7 (03.12) — при соединении служба отмечает «разрешение было выдано» ([AutomationSchedule.markGranted]) и убирает уведомление «служба отключена»; при отсоединении ([onUnbind]) — [AutomationSchedule.onServiceUnbound]: если службу выключили, а карточки включены, приложение напомнит включить её снова. Откат: AutomationAccessibilityService.kt 4.6.
 // Версия: 4.6 (03.12) — (1) цвета «включён» / «выключен» общие на всю вкладку ([AutomationSchedule.stateColor]): «Запомнить цвет» ([AutomationRunner.requestColorLearn]) открывает шторку, пользователь касается значка в нужном состоянии, служба снимает его цвет и закрывает шторку (раньше цвет привязывался к значку карточки). (2) Шторка после «Добавить значок» и «Запомнить цвет» закрывается надёжнее ([closeShade]): после каждого свайпа несколько проверок подряд (шторка успевает доехать вверх), три разных свайпа, и только если все не помогли — «назад» (лишь пока шторка действительно открыта). Откат: AutomationAccessibilityService.kt 4.5.
-// Версия: 4.6 (03.12) — «Включить»/«Выключить» не срабатывали по расписанию (вручную работали): значок полупрозрачный, и его цвет зависит от того, что за шторкой (по расписанию — экран блокировки/рабочий стол/другое приложение, при проверке — само приложение), плюс шторка ещё анимируется после пробуждения экрана. Теперь: (1) если цвет не совпал с запомненными, состояние определяется по насыщенности и оттенку ([classifyChroma]: включённый значок цветной, выключенный серый — это не зависит от яркости фона); (2) при неудаче чтение повторяется до [STATE_RETRIES] раз; (3) никаких добавленных пауз: повтор чтения идёт сразу (его удерживает только системный зазор между снимками), и только при неудаче; (4) в журнал пишется причина: код ошибки снимка или найденный и запомненные цвета. Откат: AutomationAccessibilityService.kt 4.5.
 // Версия: 4.5 (03.12) — действие значка «Включить» / «Выключить» (раньше только «нажать»): состояние значка определяется по цвету на снимке экрана ([readTileState], Android 11+, `canTakeScreenshot`). Цвета «включён» и «выключен» пользователь один раз запоминает ([AutomationRunner.requestLearn] → [learnStep]); при выполнении значок в нужном состоянии пропускается, а если состояние определить не удалось — не нажимается вовсе (чтобы не сделать наоборот). Снимок нигде не сохраняется: из него берётся только средний цвет по кольцу вокруг значка. Откат: AutomationAccessibilityService.kt 4.4 (и убрать canTakeScreenshot из automation_accessibility.xml).
 // Версия: 4.4 (03.12) — «домой» после закрытия шторки тоже убрано: ни «назад», ни «домой» служба не нажимает, всё решается свайпами. Откат: AutomationAccessibilityService.kt 4.3.
 // Версия: 4.3 (03.12) — «назад» после свайпа вверх больше не нажимается никогда (мешало работе в приложении, которое открыто у пользователя): шторку закрывают только свайпы ([closeShade]: два захода). Откат: AutomationAccessibilityService.kt 4.2.
@@ -165,7 +165,7 @@ class AutomationAccessibilityService : AccessibilityService() {
         private const val POLL_MS = 150L
         private const val POLL_MAX = 33
         private const val SWIPE_DOWN_MS = 200L
-        private const val SWIPE_UP_MS = 220L
+        private const val SWIPE_UP_MS = 120L
 
         /** Снимки экрана система разрешает не чаще чем раз в ~333 мс: свой зазор с запасом. */
         private const val SHOT_GAP_MS = 380L
@@ -203,8 +203,8 @@ class AutomationAccessibilityService : AccessibilityService() {
         private const val SWIPE_UP3_TO_Y = 0.03f
         /** Попыток закрыть шторку (последняя — «назад»), проверок после каждой и шаг между ними. */
         private const val CLOSE_ATTEMPTS = 4
-        private const val CLOSE_CHECKS = 2
-        private const val CLOSE_CHECK_MS = 220L
+        private const val CLOSE_CHECKS = 4
+        private const val CLOSE_CHECK_MS = 80L
 
 
         /** Включена ли служба в настройках доступности телефона (не обязательно уже соединена: см. [instance]). */
@@ -314,7 +314,7 @@ class AutomationAccessibilityService : AccessibilityService() {
         current = null
         val note = if (!ok && !t.teach && !t.learnColor && PocketMode.isOn(applicationContext)) " · включён режим в кармане — он мешает нажатиям, выключите его" else ""
         try { AutomationSchedule.report(applicationContext, t.feature, t.turnOn, ok, text + note, t.source) } catch (e: Exception) { }
-        handler.postDelayed({ startNext() }, 150L)
+        handler.postDelayed({ startNext() }, 20L)
     }
 
     private fun title(feature: String): String =
@@ -350,6 +350,18 @@ class AutomationAccessibilityService : AccessibilityService() {
     private fun endSession() {
         if (!sessionOn) return
         val wasOff = screenWasOff
+        if (wasOff && Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            // экран будили — гасим сразу: при выключении экрана система сама убирает шторку, закрывать её свайпом незачем
+            shadeOpen = false
+            performGlobalAction(GLOBAL_ACTION_LOCK_SCREEN)
+            handler.postDelayed({
+                if (busy) return@postDelayed
+                releaseWake()
+                removeBlocker()
+                sessionOn = false
+            }, 300L)
+            return
+        }
         if (shadeOpen || shadeLooksOpen()) closeShade(0) { afterClose(wasOff) } else afterClose(wasOff)
     }
 
@@ -371,7 +383,7 @@ class AutomationAccessibilityService : AccessibilityService() {
             2 -> swipeUp(SWIPE_UP3_X, SWIPE_UP3_FROM_Y, SWIPE_UP3_TO_Y)
             else -> performGlobalAction(GLOBAL_ACTION_BACK)
         }
-        handler.postDelayed({ verifyClosed(attempt, 0, done) }, if (ok) SWIPE_UP_MS + 150L else 80L)
+        handler.postDelayed({ verifyClosed(attempt, 0, done) }, if (ok) SWIPE_UP_MS + 60L else 40L)
     }
 
     private fun verifyClosed(attempt: Int, check: Int, done: () -> Unit) {
@@ -392,17 +404,11 @@ class AutomationAccessibilityService : AccessibilityService() {
     private fun afterClose(wasOff: Boolean) {
         handler.postDelayed({
             if (busy) return@postDelayed // пришло новое задание — сессия продолжается
-            handler.postDelayed({
-                if (busy) return@postDelayed
-                if (wasOff && Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) performGlobalAction(GLOBAL_ACTION_LOCK_SCREEN)
-                handler.postDelayed({
-                    if (busy) return@postDelayed
-                    releaseWake()
-                    removeBlocker()
-                    sessionOn = false
-                }, 500L)
-            }, 250L)
-        }, 150L)
+            if (wasOff && Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) performGlobalAction(GLOBAL_ACTION_LOCK_SCREEN)
+            releaseWake()
+            removeBlocker()
+            sessionOn = false
+        }, 40L)
     }
 
     // ---------- шторка: свайп справа от камеры ----------
@@ -686,7 +692,8 @@ class AutomationAccessibilityService : AccessibilityService() {
             return
         }
         t.pressed++
-        handler.postDelayed({ customStep(t, idx + 1) }, CUSTOM_GAP_MS)
+        // после последнего значка пауза не нужна — сразу закрываем шторку
+        handler.postDelayed({ customStep(t, idx + 1) }, if (idx + 1 >= t.steps.size) 30L else CUSTOM_GAP_MS)
     }
 
     // ---------- состояние значка по цвету ----------
@@ -833,6 +840,21 @@ class AutomationAccessibilityService : AccessibilityService() {
         return if (isOn) 1 else 0
     }
 
+    /**
+     * Тёмная шторка (экран блокировки, тёмная тема): запомненные светлые цвета не подходят. Значок с заметной насыщенностью (акцентный, например синий) — включён,
+     * тёмно-серый — выключен. Светлый цвет сюда не попадает (там работают запомненные цвета). -1 — не уверены.
+     */
+    private fun classifyDark(color: Int): Int {
+        val lum = 0.299f * Color.red(color) + 0.587f * Color.green(color) + 0.114f * Color.blue(color)
+        if (lum >= 100f) return -1
+        val s = saturation(color)
+        return when {
+            s >= 0.30f -> 1
+            s <= 0.12f -> 0
+            else -> -1
+        }
+    }
+
     private fun rgbText(c: Int): String = Color.red(c).toString() + "," + Color.green(c) + "," + Color.blue(c)
 
     /** Состояние значка сейчас: 1 — включён, 0 — выключен, -1 — определить не удалось (причина — в [lastStateNote]). Неудачное чтение повторяется [STATE_RETRIES] раз. */
@@ -855,6 +877,7 @@ class AutomationAccessibilityService : AccessibilityService() {
                 } else {
                     state = classify(color, onColor, offColor)
                     if (state < 0) state = classifyChroma(color, onColor, offColor)
+                    if (state < 0) state = classifyDark(color)
                     if (state < 0) lastStateNote = "цвет значка " + rgbText(color) + ", запомнено: включён " + rgbText(onColor) + ", выключен " + rgbText(offColor) + (if (keyguardLocked()) ", экран заблокирован" else "")
                 }
             }
