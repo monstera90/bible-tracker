@@ -1,4 +1,5 @@
 package com.app.lifetracker
+// Версия: 1.1 (03.12) — в состояние для страницы добавлено поле `tiles` (какие плитки уже показаны службе: AutomationTiles). Откат: AutomationSchedule.kt 1.0.
 // Версия: 1.0 (02.12) — вкладка «Автоматизация» настроек: режим полёта и точка доступа по расписанию. Расписание (по правилам «включить в … / выключить в … в такие-то дни», см. [AutomationPlan]) хранится в SharedPreferences и переживает перезапуск процесса и перезагрузку; на ближайшее время стоит один точный будильник ([AutomationAlarmReceiver]); сам «нажим» на плитки шторки делает служба доступности [AutomationAccessibilityService] через [AutomationRunner]. Телефон был выключен или приложение убито в нужное время — при следующем запуске ([restore] из BootRestore) применяется последнее пропущенное действие, если с него прошло не больше 2 часов ([GRACE_MS]). Журнал последних действий (30 записей) показывается на вкладке; сбой «по расписанию» ещё и уведомлением. Откат: удалить файл и вызовы из NativeBridge.kt / BootRestore.kt, приёмник и службу из AndroidManifest.xml.
 
 import android.app.AlarmManager
@@ -111,6 +112,9 @@ object AutomationSchedule {
         o.put("service", JSONObject()
             .put("enabled", AutomationAccessibilityService.isEnabledInSettings(c))
             .put("connected", AutomationAccessibilityService.instance != null))
+        val tiles = JSONObject()
+        for (name in AutomationPlan.FEATURES) tiles.put(name, AutomationTiles.get(c, name) != null)
+        o.put("tiles", tiles)
         o.put("sdk", Build.VERSION.SDK_INT)
         try { o.put("airplaneNow", Settings.Global.getInt(c.contentResolver, Settings.Global.AIRPLANE_MODE_ON, 0) != 0) } catch (e: Exception) { }
         return o.toString()

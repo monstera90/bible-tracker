@@ -1,4 +1,5 @@
 package com.app.lifetracker
+// Версия: 31.5 (03.12) — `automationTeach(feature)` / `automationTileClear(feature)`: показать службе, где в шторке плитка режима полёта / точки доступа (у плиток нет надписей). Версию моста не меняет — страница проверяет наличие методов. Откат: NativeBridge.kt 31.4.
 // Версия: 31.4 (02.12) — вкладка «Автоматизация»: `automationGet()` / `automationSave(json)` / `automationRunNow(feature, on)` / `automationDiag()` / `automationClearLog()` / `automationOpenAccessibility()` / `automationOpenAppInfo()` (AutomationSchedule, AutomationRunner): режим полёта и точка доступа по расписанию через службу доступности. Версию моста не меняет — страница проверяет наличие методов. Откат: NativeBridge.kt 31.3.
 // Версия: 31.3 (02.12) — `utabErasedGet(id)` / `utabErasedSet(id, at, rulesJson)`: список убранных на вкладке-сайте элементов целиком (с меткой времени) — страница отправляет его в облако вместе с записью вкладки и принимает с других устройств (UserTabs 9.4, usertabs.js 5.11). Версию моста не меняет: страница проверяет наличие методов. Откат: NativeBridge.kt 31.2.
 // Версия: 31.2 (02.12) — `scrollCaptureLog()`: журнал длинного скриншота (InnerScrollCapture 3.0) для кнопки отладки. Версию моста не меняет: страница проверяет наличие метода. Откат: NativeBridge.kt 31.1.
@@ -1140,6 +1141,20 @@ class NativeBridge(private val activity: MainActivity) {
     fun automationDiag(): Boolean {
         if (!activity.pageTrusted) return false
         return try { AutomationRunner.request(activity.applicationContext, AutomationRunner.DIAG, true, AutomationSchedule.SOURCE_MANUAL) } catch (e: Exception) { false }
+    }
+
+    /** «Показать плитку»: открывается шторка, пользователь касается нужной иконки — служба запоминает её место (AutomationTiles). true — задание принято. */
+    @JavascriptInterface
+    fun automationTeach(feature: String?): Boolean {
+        if (!activity.pageTrusted || feature.isNullOrEmpty()) return false
+        return try { AutomationRunner.requestTeach(activity.applicationContext, feature) } catch (e: Exception) { false }
+    }
+
+    /** Забыть запомненную плитку. */
+    @JavascriptInterface
+    fun automationTileClear(feature: String?): Boolean {
+        if (!activity.pageTrusted || feature.isNullOrEmpty()) return false
+        return try { AutomationTiles.clear(activity.applicationContext, feature); true } catch (e: Exception) { false }
     }
 
     @JavascriptInterface

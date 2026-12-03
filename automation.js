@@ -1,6 +1,8 @@
 /* ===========================================================================
    automation.js
-   Версия: 1.0 (02.12)
+   Версия: 1.1 (03.12)
+   1.1 (03.12): у плиток режима полёта и точки доступа в шторке нет надписей, а расположение у каждого своё — под каждой функцией блок «Плитка в шторке»: кнопка «Показать плитку» (мост automationTeach: открывается шторка, пользователь касается нужной иконки, оболочка запоминает место) и «Забыть» (automationTileClear). Шторка открывается свайпом из правой части строки состояния (правее камеры). В «Что видит служба» теперь ещё и нажимаемые узлы шторки.
+   1.0 (02.12)
    1.0 (02.12): вкладка «Автоматизация» (set2s_19, кнопка settingsTabSet2Btn19; в режиме колеса рядом с «Системой» и «Сохранением загрузок»).
    Режим полёта и точка доступа по расписанию. Телефон без root не даёт приложению переключать их напрямую, поэтому оболочка Android
    (мост LifeTrackerNative: automationGet / automationSave / automationRunNow / automationDiag / automationClearLog /
@@ -28,7 +30,7 @@
 
   function bridge(){
     var b = window.LifeTrackerNative;
-    return (b && typeof b.automationGet === "function" && typeof b.automationSave === "function") ? b : null;
+    return (b && typeof b.automationGet === "function" && typeof b.automationSave === "function" && typeof b.automationTeach === "function") ? b : null;
   }
   function esc(s){
     return String(s == null ? "" : s).replace(/[&<>"']/g, function(c){
@@ -92,6 +94,7 @@
       "background:var(--parchment,#f4f0f8);color:var(--wood-dark,#6a5a91);cursor:pointer;}" +
       ".aut-btn.main{background:var(--wood,#8f7fb8);color:var(--parchment,#f4f0f8);}" +
       ".aut-btn.danger{color:var(--status-err,#b0432e);border-color:var(--status-err,#b0432e);}" +
+      ".aut-tile{border-top:1px dashed var(--wood,#8f7fb8);margin:8px 0 0;padding:8px 0 0;}" +
       ".aut-svc{font-size:14px;line-height:1.4;margin:0 0 6px;}" +
       ".aut-svc.ok{color:var(--status-ok,#2fa15f);}" +
       ".aut-svc.bad{color:var(--status-err,#b0432e);}" +
@@ -159,6 +162,10 @@
       '<div class="aut-hint">' + esc(meta.hint) + '</div>';
     for(var i = 0; i < rules.length; i++) h += ruleHtml(meta.key, rules[i], i);
     if(!rules.length) h += '<div class="aut-hint">Правил нет. Добавьте правило: например, включать режим полёта в 23:00 и выключать в 07:00.</div>';
+    var taught = !!(st.tiles && st.tiles[meta.key]);
+    h += '<div class="aut-tile"><div class="aut-svc ' + (taught ? 'ok' : 'bad') + '">Плитка в шторке: ' + (taught ? '✓ запомнена' : '✗ не показана — без этого переключать нечего') + '</div>' +
+      '<div class="aut-btns"><button type="button" class="aut-btn main" data-act="teach">' + (taught ? 'Показать заново' : 'Показать плитку') + '</button>' +
+      (taught ? '<button type="button" class="aut-btn danger" data-act="tile-clear">Забыть</button>' : '') + '</div></div>';
     h += '<div class="aut-btns">' +
       (rules.length < MAX_RULES ? '<button type="button" class="aut-btn main" data-act="add">+ Правило</button>' : '') +
       '<button type="button" class="aut-btn" data-act="now-on">Включить сейчас</button>' +
@@ -207,13 +214,13 @@
       '<div id="' + ROOT_ID + '">' +
         '<h3 class="common-tab-title">Автоматизация</h3>' +
         '<div class="aut-intro">Режим полёта и точка доступа включаются и выключаются сами в заданное время.</div>' +
-        '<div class="aut-hint">Как это работает: в нужный момент приложение будит экран, открывает шторку быстрых настроек, нажимает на плитку «Режим полёта» или «Точка доступа», ' +
-          'проверяет результат и гасит экран обратно — как сделал бы человек. Если телефон был выключен в нужное время, последнее пропущенное действие (не старше 2 часов) выполнится при включении.</div>' +
+        '<div class="aut-hint">Как это работает: в нужный момент приложение будит экран, свайпом открывает шторку быстрых настроек (из правой части строки состояния, правее камеры), нажимает на плитку «Режим полёта» или «Точка доступа», ' +
+          'проверяет результат и гасит экран обратно — как сделал бы человек. У плиток нет названий, а расположение у каждого своё, поэтому один раз покажите приложению, где они: кнопка «Показать плитку» откроет шторку, а вы коснётесь нужного значка (плитка при этом не сработает). Переставили плитки — покажите заново. Если телефон был выключен в нужное время, последнее пропущенное действие (не старше 2 часов) выполнится при включении.</div>' +
         serviceBlock(st) +
         nextHtml(st) +
         feats +
         '<div class="aut-hint">Если на телефоне стоит блокировка экрана (PIN, отпечаток), шторка на заблокированном экране может не дать нажать плитку — особенно «Точку доступа»: ' +
-          'тогда в журнале будет причина. Плитки ищутся по надписи («Режим полёта», «Точка доступа»); если на вашей прошивке они называются иначе, нажмите «Что видит служба» и пришлите журнал.</div>' +
+          'тогда в журнале будет причина. Если плитку не удаётся найти или нажать, нажмите «Что видит служба» (шторка откроется, а в журнал попадёт список узлов) и пришлите журнал.</div>' +
         '<div class="aut-h">Журнал</div>' +
         '<div id="autLog">' + logHtml(st) + '</div>' +
         '<div class="aut-btns"><button type="button" class="aut-btn" data-act="diag">Что видит служба</button>' +
@@ -274,6 +281,19 @@
     var card = t; while(card && !(card.getAttribute && card.getAttribute("data-f"))) card = card.parentNode;
     if(!card) return;
     var f = card.getAttribute("data-f");
+    if(act === "teach"){
+      var okt = false;
+      try{ okt = !!b.automationTeach(f); }catch(e){}
+      setStatus(okt ? "Сейчас откроется шторка. Коснитесь значка «" + titleOf(f) + "» — приложение запомнит его место." : "Не получилось: включите службу доступности (см. выше).", okt ? "ok" : "err");
+      scheduleLogRefresh();
+      return;
+    }
+    if(act === "tile-clear"){
+      try{ b.automationTileClear(f); }catch(e){}
+      setStatus("Плитка забыта.", "");
+      render();
+      return;
+    }
     if(act === "now-on" || act === "now-off"){
       var okn = false;
       try{ okn = !!b.automationRunNow(f, act === "now-on"); }catch(e){}
