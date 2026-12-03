@@ -453,6 +453,14 @@ var MAX_ZOOM = 5;
     }
     return false;
   }
+  // касание стола мимо задачи: правка закрывается (поле теряет фокус — штатный blur сохраняет текст).
+  // Сам стол перехватывает касания (preventDefault), поэтому браузер фокус не снимает — снимаем вручную.
+  function blurTaskEditorOutside(){
+    var ae = document.activeElement, st = stageEl();
+    if(!ae || !st || !ae.className || String(ae.className).indexOf("task-editable") === -1) return;
+    if(!st.contains(ae)) return;
+    try{ ae.blur(); }catch(e){}
+  }
   function isTaskContent(target){
     var el = hitItem(target);
     if(!el || !el.getAttribute("data-task")) return false;
@@ -2398,6 +2406,7 @@ var MAX_ZOOM = 5;
         return;
       }
       taskTouch = null;
+      blurTaskEditorOutside();
       if(e.cancelable) e.preventDefault();
       if(e.target && e.target.id === "deskZoomBadge"){ gesture = null; resetZoom(); return; }
       var pts = pointsOf(e);
@@ -2491,6 +2500,7 @@ var MAX_ZOOM = 5;
     st.addEventListener("mousedown", function(e){
       if(Date.now() - lastTouchAt < 700 || e.button !== 0) return;
       if(isTaskContent(e.target)) return;
+      blurTaskEditorOutside();
       e.preventDefault();
       if(e.target && e.target.id === "deskZoomBadge"){ resetZoom(); return; }
       beginGesture([localPoint(e)], e.target);
