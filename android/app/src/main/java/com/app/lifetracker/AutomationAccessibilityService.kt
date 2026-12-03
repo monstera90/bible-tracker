@@ -1,4 +1,5 @@
 package com.app.lifetracker
+// Версия: 4.9 (03.12) — (1) «уже в нужном состоянии», хотя значок был в другом: тёмная шторка читалась по цвету одного снимка (во время анимации шторки цвет «плывёт»). Теперь сначала берётся состояние из самого значка ([nodeState]: stateDescription / checked), цвет — только если значок его не отдаёт; результат «по тёмной шторке» подтверждается вторым снимком; в журнал пишется, чем определено состояние и какой был цвет; (2) быстрее: шторка закрывается системным действием «убрать шторку» (Android 12+) вместо свайпа, пробуждение экрана 900→400 мс, открытие шторки и её выезд — короче. Откат: AutomationAccessibilityService.kt 4.8.
 // Версия: 4.8 (03.12) — «Включить»/«Выключить» не срабатывали по расписанию (вручную работали): цвет значка зависит от фона и темы шторки (на экране блокировки она тёмная: журнал 36,62,117 и 45,44,44 против запомненных светлых 212,201,224 и 132,129,136), плюс шторка анимируется после пробуждения. Теперь: (1) запасное определение по насыщенности и оттенку ([classifyChroma]) и для тёмной шторки ([classifyDark]: тёмный значок с насыщенностью ≥0,30 — включён, ≤0,12 — выключен); (2) при неудаче чтение повторяется до [STATE_RETRIES] раз без добавленных пауз; (3) в журнал пишется причина (код ошибки снимка или найденный и запомненные цвета); (4) шторка закрывается быстрее: если экран будили, он гасится сразу (шторка уберётся сама), иначе свайп 220→120 мс, частые проверки закрытия, без пауз после закрытия и после последнего значка. Откат: AutomationAccessibilityService.kt 4.7.
 // Версия: 4.7 (03.12) — при соединении служба отмечает «разрешение было выдано» ([AutomationSchedule.markGranted]) и убирает уведомление «служба отключена»; при отсоединении ([onUnbind]) — [AutomationSchedule.onServiceUnbound]: если службу выключили, а карточки включены, приложение напомнит включить её снова. Откат: AutomationAccessibilityService.kt 4.6.
 // Версия: 4.6 (03.12) — (1) цвета «включён» / «выключен» общие на всю вкладку ([AutomationSchedule.stateColor]): «Запомнить цвет» ([AutomationRunner.requestColorLearn]) открывает шторку, пользователь касается значка в нужном состоянии, служба снимает его цвет и закрывает шторку (раньше цвет привязывался к значку карточки). (2) Шторка после «Добавить значок» и «Запомнить цвет» закрывается надёжнее ([closeShade]): после каждого свайпа несколько проверок подряд (шторка успевает доехать вверх), три разных свайпа, и только если все не помогли — «назад» (лишь пока шторка действительно открыта). Откат: AutomationAccessibilityService.kt 4.5.
@@ -62,6 +63,8 @@ class AutomationTask(val feature: String, val turnOn: Boolean, val source: Strin
     /** Итоги нажатий собственной карточки: нажато и пропущено (значок уже был в нужном состоянии). */
     var pressed = 0
     var skipped = 0
+    /** Чем определено состояние каждого значка (для журнала). */
+    var detail = ""
     val createdAt: Long = System.currentTimeMillis()
 }
 
@@ -153,18 +156,18 @@ class AutomationAccessibilityService : AccessibilityService() {
     companion object {
         @Volatile var instance: AutomationAccessibilityService? = null
 
-        private const val WAKE_MS = 900L
+        private const val WAKE_MS = 400L
         /** Первая проверка шторки после свайпа (сам свайп идёт [SWIPE_DOWN_MS]) и дальше опрос с этим шагом. */
-        private const val SHADE_FIRST_MS = 220L
+        private const val SHADE_FIRST_MS = 130L
         private const val SHADE_POLL_MS = 100L
         /** Сколько ждать шторку после свайпа, прежде чем просить систему ([GLOBAL_ACTION_QUICK_SETTINGS]), и после этой просьбы. */
         private const val SHADE_SWIPE_WAIT_MS = 1300L
         private const val SHADE_GLOBAL_WAIT_MS = 1200L
         /** Шторка найдена: дать ей закончить выезд, прежде чем искать значки. */
-        private const val SHADE_SETTLE_MS = 80L
+        private const val SHADE_SETTLE_MS = 50L
         private const val POLL_MS = 150L
         private const val POLL_MAX = 33
-        private const val SWIPE_DOWN_MS = 200L
+        private const val SWIPE_DOWN_MS = 130L
         private const val SWIPE_UP_MS = 120L
 
         /** Снимки экрана система разрешает не чаще чем раз в ~333 мс: свой зазор с запасом. */
@@ -236,6 +239,7 @@ class AutomationAccessibilityService : AccessibilityService() {
     /** Код ошибки последнего снимка (-1 — ошибки не было) и причина последней неудачи определения состояния значка — для журнала. */
     private var lastShotError = -1
     private var lastStateNote = ""
+    private var lastStateHow = ""
     private var screenWasOff = false
     private var wake: PowerManager.WakeLock? = null
     private var pollCount = 0
@@ -362,7 +366,7 @@ class AutomationAccessibilityService : AccessibilityService() {
             }, 300L)
             return
         }
-        if (shadeOpen || shadeLooksOpen()) closeShade(0) { afterClose(wasOff) } else afterClose(wasOff)
+        if (shadeOpen || shadeLooksOpen()) closeShade(if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) -1 else 0) { afterClose(wasOff) } else afterClose(wasOff)
     }
 
     /**
@@ -378,12 +382,14 @@ class AutomationAccessibilityService : AccessibilityService() {
             return
         }
         val ok = when (attempt) {
+            -1 -> performGlobalAction(GLOBAL_ACTION_DISMISS_NOTIFICATION_SHADE) // Android 12+: система сама убирает шторку, без жеста
             0 -> swipeUp(SWIPE_UP_X, SWIPE_UP_FROM_Y, SWIPE_UP_TO_Y)
             1 -> swipeUp(SWIPE_UP2_X, SWIPE_UP2_FROM_Y, SWIPE_UP2_TO_Y)
             2 -> swipeUp(SWIPE_UP3_X, SWIPE_UP3_FROM_Y, SWIPE_UP3_TO_Y)
             else -> performGlobalAction(GLOBAL_ACTION_BACK)
         }
-        handler.postDelayed({ verifyClosed(attempt, 0, done) }, if (ok) SWIPE_UP_MS + 60L else 40L)
+        if (!ok && attempt < 0) { closeShade(attempt + 1, done); return } // не вышло — сразу свайп
+        handler.postDelayed({ verifyClosed(attempt, 0, done) }, if (attempt < 0) 60L else if (ok) SWIPE_UP_MS + 60L else 40L)
     }
 
     private fun verifyClosed(attempt: Int, check: Int, done: () -> Unit) {
@@ -638,7 +644,7 @@ class AutomationAccessibilityService : AccessibilityService() {
         val tiles = t.steps
         if (idx >= tiles.size) {
             val skip = if (t.skipped > 0) ", уже в нужном состоянии: " + t.skipped else ""
-            finish(t, true, "нажато значков: " + t.pressed + skip)
+            finish(t, true, "нажато значков: " + t.pressed + skip + t.detail)
             return
         }
         val tile = tiles[idx]
@@ -668,8 +674,9 @@ class AutomationAccessibilityService : AccessibilityService() {
             finish(t, false, "значок №" + (idx + 1) + ": определение состояния по цвету работает на Android 11 и новее — поставьте действие «Переключить»")
             return
         }
-        readTileState(tile, loc) { state ->
+        val handle: (Int) -> Unit = { state ->
             if (current === t) {
+                if (state >= 0) t.detail += " · №" + (idx + 1) + ": " + lastStateHow
                 when {
                     state < 0 -> finish(t, false, "значок №" + (idx + 1) + ": не удалось определить, включён ли он (" + lastStateNote + ") — не нажат, чтобы не сделать наоборот (нажато " + idx + " из " + tiles.size + ")")
                     (state == 1) == want -> {
@@ -684,6 +691,33 @@ class AutomationAccessibilityService : AccessibilityService() {
                 }
             }
         }
+        val ns = nodeState(loc.node)
+        if (ns >= 0) handle(ns) else readTileState(tile, loc, handle)
+    }
+
+    /** Состояние значка, которое он сам сообщает системе доступности (stateDescription «Включено/Выключено», checked): точнее цвета. -1 — значок этого не сообщает. */
+    private fun nodeState(node: AccessibilityNodeInfo?): Int {
+        if (node == null) return -1
+        try {
+            val list = ArrayList<AccessibilityNodeInfo>()
+            clickableOf(node)?.let { list.add(it) }
+            list.add(node)
+            for (n in list) {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                    val sd = n.stateDescription?.toString()?.trim()?.lowercase() ?: ""
+                    if (sd.isNotEmpty()) {
+                        val r = when {
+                            sd.contains("выкл") || sd.contains("откл") || Regex("\\boff\\b").containsMatchIn(sd) || sd.contains("inactive") || sd.contains("не активн") -> 0
+                            sd.contains("вкл") || sd.contains("включ") || Regex("\\bon\\b").containsMatchIn(sd) || sd.contains("active") || sd.contains("активн") -> 1
+                            else -> -1
+                        }
+                        if (r >= 0) { lastStateHow = "по описанию значка «" + sd.take(30) + "»"; return r }
+                    }
+                }
+                if (n.isCheckable) { lastStateHow = "по отметке значка"; return if (n.isChecked) 1 else 0 }
+            }
+        } catch (e: Exception) { }
+        return -1
     }
 
     private fun pressTile(t: AutomationTask, idx: Int, loc: Located) {
@@ -859,14 +893,16 @@ class AutomationAccessibilityService : AccessibilityService() {
 
     /** Состояние значка сейчас: 1 — включён, 0 — выключен, -1 — определить не удалось (причина — в [lastStateNote]). Неудачное чтение повторяется [STATE_RETRIES] раз. */
     private fun readTileState(tile: AutomationTiles.Tile, loc: Located, cb: (Int) -> Unit) {
-        readStateTry(tile, loc, 0, cb)
+        readStateTry(tile, loc, 0, -2, cb)
     }
 
-    private fun readStateTry(tile: AutomationTiles.Tile, loc: Located, attempt: Int, cb: (Int) -> Unit) {
+    /** [prevDark] — что показал предыдущий снимок по «тёмной шторке» (-2 — такого не было): этот способ доверия не заслуживает без второго совпавшего снимка. */
+    private fun readStateTry(tile: AutomationTiles.Tile, loc: Located, attempt: Int, prevDark: Int, cb: (Int) -> Unit) {
         val onColor = AutomationSchedule.stateColor(applicationContext, true)
         val offColor = AutomationSchedule.stateColor(applicationContext, false)
         screenshot { bmp ->
             var state = -1
+            var dark = false
             if (bmp == null) {
                 lastStateNote = "снимок экрана не получен" + (if (lastShotError >= 0) ", код " + lastShotError else "") + (if (keyguardLocked()) ", экран заблокирован" else "")
             } else {
@@ -875,23 +911,34 @@ class AutomationAccessibilityService : AccessibilityService() {
                 if (color == 0) {
                     lastStateNote = "не удалось взять цвет значка"
                 } else {
+                    var how = "запомненные цвета"
                     state = classify(color, onColor, offColor)
-                    if (state < 0) state = classifyChroma(color, onColor, offColor)
-                    if (state < 0) state = classifyDark(color)
+                    if (state < 0) { state = classifyChroma(color, onColor, offColor); how = "насыщенность" }
+                    if (state < 0) { state = classifyDark(color); how = "тёмная шторка"; dark = state >= 0 }
                     if (state < 0) lastStateNote = "цвет значка " + rgbText(color) + ", запомнено: включён " + rgbText(onColor) + ", выключен " + rgbText(offColor) + (if (keyguardLocked()) ", экран заблокирован" else "")
+                    else lastStateHow = "цвет " + rgbText(color) + " → " + (if (state == 1) "включён" else "выключен") + " (" + how + ")"
                 }
             }
-            if (state < 0 && attempt < STATE_RETRIES) {
-                handler.postDelayed({
-                    // шторка могла доехать и сдвинуть значок — ищем его заново
-                    val again = try { locateTileBy(tile, emptyList()) } catch (e: Exception) { null } ?: loc
-                    readStateTry(tile, again, attempt + 1, cb)
-                }, STATE_RETRY_MS)
+            if (dark && state != prevDark) {
+                // тёмную шторку читаем по цвету, который во время анимации «плывёт»: доверяем, только если второй снимок показал то же
+                if (attempt < STATE_RETRIES) {
+                    val st = state
+                    handler.postDelayed({ readStateTry(tile, relocate(tile, loc), attempt + 1, st, cb) }, STATE_RETRY_MS)
+                } else {
+                    lastStateNote = "цвет тёмной шторки не устоялся (" + lastStateHow + ")"
+                    cb(-1)
+                }
+            } else if (state < 0 && attempt < STATE_RETRIES) {
+                handler.postDelayed({ readStateTry(tile, relocate(tile, loc), attempt + 1, -2, cb) }, STATE_RETRY_MS)
             } else {
                 cb(state)
             }
         }
     }
+
+    /** Шторка могла доехать и сдвинуть значок — ищем его заново. */
+    private fun relocate(tile: AutomationTiles.Tile, loc: Located): Located =
+        try { locateTileBy(tile, emptyList()) } catch (e: Exception) { null } ?: loc
 
     /**
      * «Запомнить цвет»: пользователь коснулся значка ([loc]), который сейчас в состоянии [AutomationTask.turnOn]; подсказка уже снята с экрана
