@@ -1,4 +1,5 @@
 package com.app.lifetracker
+// Версия: 2.4 (03.12) — общие цвета значков «включён» / «выключен» ([stateColor] / [setStateColor]): запоминаются один раз для всей вкладки (раньше — отдельно у каждого значка), в состояние для страницы добавлено поле `colors` {hasOn, hasOff}. Откат: AutomationSchedule.kt 2.3.
 // Версия: 2.3 (03.12) — в состояние для страницы добавлено поле `pocket` (включён ли «режим в кармане»: [PocketMode]). Откат: AutomationSchedule.kt 2.2.
 // Версия: 2.2 (03.12) — настройка вкладки «Блокировать действия пользователя на время выполнения действий» ([blockTouch] / [setBlockTouch], одна на всю вкладку, по умолчанию выключена); в состояние для страницы добавлено поле `blockTouch`. Откат: AutomationSchedule.kt 2.1.
 // Версия: 2.1 (03.12) — встроенные «Режим полёта» и «Точка доступа» убраны: расписание только у собственных карточек ([AutomationCustom]); старые правила и плитки при первом запуске стираются; удалены `save`, `tiles`, `airplaneNow`. Откат: AutomationSchedule.kt 2.0.
@@ -32,6 +33,8 @@ object AutomationSchedule {
     private const val KEY_LAST = "last_check"
     private const val KEY_LOG = "log"
     private const val KEY_BLOCK_TOUCH = "block_touch"
+    private const val KEY_COLOR_ON = "color_on"
+    private const val KEY_COLOR_OFF = "color_off"
     private const val REQUEST_ALARM = 7431
     private const val NOTIFICATION_ID = 16
     private const val CHANNEL = "automation_fail"
@@ -109,9 +112,20 @@ object AutomationSchedule {
             .put("connected", AutomationAccessibilityService.instance != null))
         o.put("custom", AutomationCustom.stateJson(c)) // собственные карточки («+»)
         o.put("blockTouch", blockTouch(c))
+        o.put("colors", JSONObject().put("hasOn", stateColor(c, true) != AutomationTiles.NO_COLOR).put("hasOff", stateColor(c, false) != AutomationTiles.NO_COLOR))
         o.put("pocket", PocketMode.stateJson(c))
         o.put("sdk", Build.VERSION.SDK_INT)
         return o.toString()
+    }
+
+    // ---------- общие цвета значков шторки ----------
+
+    /** Запомненный цвет значка шторки: [on] — во включённом состоянии, иначе в выключенном. [AutomationTiles.NO_COLOR] — не запомнен. Один на всю вкладку: значки в шторке одного цвета. */
+    fun stateColor(c: Context, on: Boolean): Int =
+        try { c.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getInt(if (on) KEY_COLOR_ON else KEY_COLOR_OFF, AutomationTiles.NO_COLOR) } catch (e: Exception) { AutomationTiles.NO_COLOR }
+
+    fun setStateColor(c: Context, on: Boolean, color: Int) {
+        try { c.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putInt(if (on) KEY_COLOR_ON else KEY_COLOR_OFF, color).apply() } catch (e: Exception) { }
     }
 
     // ---------- блокировка касаний на время выполнения ----------

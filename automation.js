@@ -1,6 +1,7 @@
 /* ===========================================================================
    automation.js
-   Версия: 2.6 (03.12)
+   Версия: 2.7 (03.12)
+   2.7 (03.12): (1) цвета значков «включён» / «выключен» теперь общие: один блок «Цвета значков шторки» вверху вкладки (мост automationColorLearn: шторка открывается, вы касаетесь значка в нужном состоянии), у значков карточки остаётся только выбор действия; (2) после «Добавить значок», «Запомнить» и «Проверить» вкладка сама обновляется, как только задание закончилось (раньше — только после сворачивания и разворачивания карточки), в строке состояния — итог из журнала; (3) касание мимо развёрнутой карточки сворачивает её. Откат: automation.js 2.6.
    2.6 (03.12): у каждого значка карточки выбор действия «Переключить» / «Включить» / «Выключить» (мост automationTileSetAction) и две кнопки «Запомнить» для цветов «включён» и «выключен» (мост automationTileLearn): по цвету значка на снимке экрана служба понимает, нажат ли значок сейчас. Откат: automation.js 2.5.
    2.5 (03.12): журнал, «Что видит служба», «Очистить журнал» и кнопки «Проверить» убраны с главного экрана в экран «i» (там же описание); у карточки на главном экране остаётся «Удалить карточку». Откат: automation.js 2.4.
    2.4 (03.12): (1) карточки автоматизаций свёрнуты: открыта не больше одной (по стрелке или по названию), у свёрнутой видны название, переключатель «Вкл» и краткая сводка (событие, время, число значков); новая карточка открывается сразу; при заходе на вкладку все свёрнуты. (2) Вверху блок «Отключение режима в кармане»: состояние (поле `pocket` в automationGet: включён / выключен / не определён) и кнопка «Открыть настройки экрана» (мост automationOpenDisplaySettings). Откат: automation.js 2.3.
@@ -44,6 +45,7 @@
   var CHEV_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"></path></svg>';
   var delArmId = "";
   var delArmAt = 0;
+  var watchTimer = 0; // опрос итога задания (шторка открывается не мгновенно, итог приходит позже)
 
   function bridge(){
     var b = window.LifeTrackerNative;
@@ -89,6 +91,7 @@
       }
       return "Удалённая карточка";
     }
+    if(key === "colors") return "Цвета значков";
     return key === "diag" ? "Что видит служба" : String(key || "");
   }
   function up(t, attr){
@@ -172,7 +175,7 @@
       'откройте настройки доступности, найдите «LifeTracker: автоматизация» (может лежать в «Установленные службы» или «Скачанные приложения») и включите её. Если служба включена, но не запущена, выключите и снова включите её.</p>';
     h += '<p><b>Кнопка «+» — новая карточка.</b> Она не привязана ни к какому действию. Заглавие — как назвать карточку. Событие: «По расписанию» (время и дни недели, «нажать в ЧЧ:ММ»), «Начало тренировки» (сразу после нажатия на кнопку записи тренировки) или «Окончание тренировки» (после остановки записи). Другие события появятся позже. Если телефон был выключен в нужное время, последнее пропущенное нажатие (не старше 2 часов) выполнится при включении. Карточки хранятся на этом устройстве, в облако и экспорт не входят.</p>';
     h += '<p><b>Значки карточки.</b> «Добавить значок» открывает шторку — коснитесь нужной иконки, приложение запомнит её место. Можно добавить несколько значков: они нажимаются по очереди, с паузой в доли секунды, чтобы экран успевал принять нажатие. Порядок — как добавляли; ненужный значок убирается крестиком.</p>';
-    h += '<p><b>«Включить» / «Выключить».</b> У каждого значка есть действие: «Переключить» просто нажимает на значок (как раньше), «Включить» и «Выключить» сначала смотрят, в каком состоянии значок сейчас, и нажимают, только если нужно: уже в нужном состоянии — пропускают. Состояние определяется по цвету значка на снимке экрана (Android 11 и новее; снимок нигде не сохраняется, берётся только цвет вокруг значка). Один раз запомните оба цвета: переведите значок в одно состояние на телефоне, нажмите «Запомнить» напротив него, потом то же для другого состояния. Если цвета почти не отличаются, приложение откажется их запоминать. Если при выполнении цвет не похож ни на один из запомненных (например, сменили тему оформления), значок не нажимается, а в журнале будет причина — запомните цвета заново.</p>';
+    h += '<p><b>«Включить» / «Выключить».</b> У каждого значка есть действие: «Переключить» просто нажимает на значок, «Включить» и «Выключить» сначала смотрят, в каком состоянии значок сейчас, и нажимают, только если нужно: уже в нужном состоянии — пропускают. Состояние определяется по цвету значка на снимке экрана (Android 11 и новее; снимок нигде не сохраняется, берётся только цвет вокруг значка). Значки в шторке одного цвета, поэтому цвета запоминаются один раз для всех, в блоке «Цвета значков шторки» вверху вкладки: переведите любой значок в состояние «включён», нажмите «Запомнить» напротив и коснитесь этого значка в открывшейся шторке; потом то же для состояния «выключен». Приложение само закроет шторку. Если цвета почти не отличаются, оно откажется их запоминать. Если при выполнении цвет не похож ни на один из запомненных (например, сменили тему оформления), значок не нажимается, а в журнале будет причина — запомните цвета заново.</p>';
     h += '<p><b>«Проверить»</b> (внизу этого экрана) сразу нажимает на все значки карточки по очереди, как при срабатывании. Итог — в журнале (тоже внизу этого экрана). Карточка работает, только пока включён переключатель «Вкл».</p>';
     h += '<p><b>Блокировать действия пользователя.</b> Одна галочка на всю вкладку. Пока приложение выполняет действия (будит экран, открывает шторку, нажимает на значки, закрывает шторку), поверх экрана стоит невидимое окно, которое не пропускает ваши касания, чтобы случайное нажатие не сбило нажатия приложения. Окно снимается само, когда действия закончены (и в любом случае не позже чем через 2 минуты). Во время «Добавить значок» касания не блокируются — вам нужно коснуться иконки. Шторка после действий закрывается свайпом вверх по правой части экрана.</p>';
     h += '<p><b>Карточки.</b> Развёрнута не больше одной карточки: остальные свёрнуты до названия, переключателя «Вкл» и краткой сводки. Чтобы поработать с карточкой, нажмите на стрелку или на название; при заходе на вкладку все карточки свёрнуты.</p>';
@@ -200,6 +203,20 @@
     }
     h += '</div>';
     return h;
+  }
+
+  // общие цвета значков шторки: «включён» и «выключен» запоминаются один раз для всех значков всех карточек
+  function colorsReady(st){ var c = st.colors || {}; return !!(c.hasOn && c.hasOff); }
+  function colorsBlock(st, b){
+    if(typeof b.automationColorLearn !== "function") return "";
+    var c = st.colors || {};
+    return '<div class="aut-card"><div class="aut-name">Цвета значков шторки</div>' +
+      '<div class="aut-trow"><span>Цвет «включён»: ' + (c.hasOn ? "✓ запомнен" : "✗ не запомнен") + '</span>' +
+        '<button type="button" class="aut-btn" data-act="color-learn" data-on="1">Запомнить</button></div>' +
+      '<div class="aut-trow"><span>Цвет «выключен»: ' + (c.hasOff ? "✓ запомнен" : "✗ не запомнен") + '</span>' +
+        '<button type="button" class="aut-btn" data-act="color-learn" data-on="0">Запомнить</button></div>' +
+      '<div class="aut-hint" style="margin:0;">Нужны для действий «Включить» / «Выключить» у значков. Переведите любой значок шторки в нужное состояние, нажмите «Запомнить» и коснитесь этого значка в открывшейся шторке.</div>' +
+    '</div>';
   }
 
   // одна галочка на всю вкладку: блокировать касания пользователя, пока идёт выполнение
@@ -263,7 +280,7 @@
     return parts.join(" · ");
   }
 
-  function customBlock(cd){
+  function customBlock(cd, st){
     var sched = cd.trigger === "schedule";
     var rules = cd.rules || [];
     var tiles = cd.tiles || [];
@@ -288,7 +305,8 @@
       if(rules.length < MAX_RULES) h += '<div class="aut-btns"><button type="button" class="aut-btn main" data-act="crule-add">+ Время</button></div>';
     }
     h += '<div class="aut-tile"><div class="aut-svc' + (tiles.length ? " ok" : " bad") + '">Значки: ' + (tiles.length ? tiles.length : "нет") + '</div>';
-    var stateBridge = typeof window.LifeTrackerNative.automationTileSetAction === "function" && typeof window.LifeTrackerNative.automationTileLearn === "function";
+    var stateBridge = typeof window.LifeTrackerNative.automationTileSetAction === "function" && typeof window.LifeTrackerNative.automationColorLearn === "function";
+    var colorsOk = colorsReady(st || {});
     for(var t = 0; t < tiles.length; t++){
       var tl = tiles[t];
       var act = tl.action || "toggle";
@@ -299,12 +317,8 @@
           '<option value="toggle"' + (act === "toggle" ? " selected" : "") + '>Переключить</option>' +
           '<option value="on"' + (act === "on" ? " selected" : "") + '>Включить</option>' +
           '<option value="off"' + (act === "off" ? " selected" : "") + '>Выключить</option></select></label>';
-        if(act !== "toggle"){
-          h += '<div class="aut-trow"><span>Цвет «включён»: ' + (tl.hasOn ? "✓ запомнен" : "✗ не запомнен") + '</span>' +
-            '<button type="button" class="aut-btn" data-act="ctile-learn" data-t="' + t + '" data-on="1">Запомнить</button></div>' +
-            '<div class="aut-trow"><span>Цвет «выключен»: ' + (tl.hasOff ? "✓ запомнен" : "✗ не запомнен") + '</span>' +
-            '<button type="button" class="aut-btn" data-act="ctile-learn" data-t="' + t + '" data-on="0">Запомнить</button></div>' +
-            ((tl.hasOn && tl.hasOff) ? "" : '<div class="aut-hint" style="margin:0 0 6px;">Переведите значок в нужное состояние на телефоне и нажмите «Запомнить» напротив него; то же для второго состояния.</div>');
+        if(act !== "toggle" && !colorsOk){
+          h += '<div class="aut-hint" style="margin:0 0 6px;">Сначала запомните цвета «включён» и «выключен» в блоке «Цвета значков шторки» вверху вкладки.</div>';
         }
       }
     }
@@ -320,7 +334,7 @@
     var h = '<ul class="aut-log">';
     for(var i = 0; i < log.length; i++){
       var e = log[i];
-      var act = (e.f === "diag" || isCustomKey(e.f)) ? "" : (e.on ? "включить" : "выключить");
+      var act = (e.f === "diag" || e.f === "colors" || isCustomKey(e.f)) ? "" : (e.on ? "включить" : "выключить");
       h += '<li class="' + (e.ok ? "" : "bad") + '">' + esc(fmtTime(e.t)) + ' · <b>' + esc(titleOf(e.f, st)) + '</b>' + (act ? ' → ' + act : '') +
         ' · ' + esc(e.src || "") + ' · ' + (e.ok ? "✓ " : "✗ ") + esc(e.text || "") + '</li>';
     }
@@ -383,11 +397,12 @@
     }
     var canCustom = customBridge(b);
     var cards = "";
-    if(canCustom) for(var k = 0; k < st.custom.length; k++) cards += customBlock(st.custom[k]);
+    if(canCustom) for(var k = 0; k < st.custom.length; k++) cards += customBlock(st.custom[k], st);
     c.innerHTML =
       '<div id="' + ROOT_ID + '">' +
         '<h3 class="common-tab-title">Автоматизация</h3>' +
         serviceBlock(st) +
+        colorsBlock(st, b) +
         pocketBlock(st, b) +
         blockBlock(st, b) +
         nextHtml(st) +
@@ -412,6 +427,39 @@
   function scheduleLogRefresh(){
     refreshTimers.forEach(function(t){ clearTimeout(t); });
     refreshTimers = [3000, 7000, 12000, 20000].map(function(ms){ return setTimeout(refreshLog, ms); });
+  }
+
+  // Итог задания (значок добавлен, цвет запомнен, проверка прошла) приходит не сразу: шторка открывается, пользователь касается значка.
+  // Пока задание идёт, раз в полсекунды смотрим журнал; как только в нём появилась новая запись — показываем итог и перерисовываем вкладку.
+  function logHead(st){
+    var l = st && st.log;
+    return (l && l.length) ? (l[0].t + "|" + l[0].f + "|" + l[0].text) : "";
+  }
+  function stopWatch(){
+    if(watchTimer){ clearInterval(watchTimer); watchTimer = 0; }
+  }
+  function watchTask(){
+    stopWatch();
+    var s0 = readState();
+    var base = logHead(s0);
+    var started = Date.now();
+    watchTimer = setInterval(function(){
+      var root = document.getElementById(ROOT_ID);
+      if(!root){ stopWatch(); return; } // ушли с вкладки
+      var st = readState();
+      if(!st) return;
+      var timeout = Date.now() - started > 90000;
+      if(logHead(st) === base && !timeout) return;
+      // не вырывать из рук поле ввода: перерисуем, как только фокус уйдёт
+      var ae = document.activeElement;
+      if(!timeout && ae && root.contains(ae) && (ae.tagName === "INPUT" && ae.type !== "checkbox") ) return;
+      stopWatch();
+      if(logHead(st) !== base && st.log && st.log.length){
+        var e = st.log[0];
+        setStatus(e.text || "", e.ok ? "ok" : "err");
+      }
+      if(infoScreen) refreshLog(); else render();
+    }, 500);
   }
 
   // ---------- правка собственных карточек ----------
@@ -445,16 +493,7 @@
       var okt = false;
       try{ okt = !!b.automationTeach("c:" + id); }catch(e){}
       setStatus(okt ? "Сейчас откроется шторка. Коснитесь значка, на который нужно нажимать, — приложение запомнит его место." : "Не получилось: включите службу доступности.", okt ? "ok" : "err");
-      scheduleLogRefresh();
-      return;
-    }
-    if(act === "ctile-learn"){
-      var ni = parseInt(t.getAttribute("data-t"), 10);
-      var onv = t.getAttribute("data-on") === "1";
-      var okl = false;
-      try{ okl = !!b.automationTileLearn(id, ni, onv); }catch(e){}
-      setStatus(okl ? "Сейчас откроется шторка: приложение запомнит цвет значка в состоянии «" + (onv ? "включён" : "выключен") + "». Итог — в журнале («i»)." : "Не получилось: включите службу доступности.", okl ? "ok" : "err");
-      scheduleLogRefresh();
+      if(okt) watchTask();
       return;
     }
     if(act === "ctile-del"){
@@ -469,6 +508,7 @@
       var okr = false;
       try{ okr = !!b.automationCustomRun(id); }catch(e){}
       setStatus(okr ? "Задание отправлено: шторка откроется на несколько секунд, итог появится в журнале." : "Не получилось: включите службу доступности (см. выше).", okr ? "ok" : "err");
+      if(okr) watchTask();
       scheduleLogRefresh();
       refreshLog();
       return;
@@ -530,7 +570,7 @@
     if(t.classList.contains("aut-tact")){
       var okA = false;
       try{ okA = !!window.LifeTrackerNative.automationTileSetAction(id, parseInt(t.getAttribute("data-t"), 10), t.value); }catch(e){}
-      setStatus(okA ? (t.value === "toggle" ? "Значок будет просто нажиматься." : "Перед нажатием приложение проверит состояние значка по цвету. Запомните цвета обоих состояний.") : "Не удалось сохранить действие.", okA ? "ok" : "err");
+      setStatus(okA ? (t.value === "toggle" ? "Значок будет просто нажиматься." : "Перед нажатием приложение проверит состояние значка по цвету. Цвета «включён» и «выключен» запоминаются один раз вверху вкладки.") : "Не удалось сохранить действие.", okA ? "ok" : "err");
       render();
       return;
     }
@@ -559,6 +599,14 @@
     var act = t.getAttribute("data-act");
     if(act === "open-acc"){ try{ b.automationOpenAccessibility(); }catch(e){} return; }
     if(act === "open-display"){ try{ b.automationOpenDisplaySettings(); }catch(e){} return; }
+    if(act === "color-learn"){
+      var onv = t.getAttribute("data-on") === "1";
+      var okc = false;
+      try{ okc = !!b.automationColorLearn(onv); }catch(e){}
+      setStatus(okc ? "Сейчас откроется шторка: коснитесь значка, который сейчас " + (onv ? "включён" : "выключен") + " — приложение запомнит его цвет." : "Не получилось: включите службу доступности.", okc ? "ok" : "err");
+      if(okc) watchTask();
+      return;
+    }
     if(act === "ctoggle"){
       var ce = up(t, "data-c"); if(!ce) return;
       var cid = ce.getAttribute("data-c");
@@ -618,6 +666,21 @@
     root.addEventListener("click", onClick);
     root.addEventListener("change", onChange);
   }
+
+  // Касание мимо развёрнутой карточки (на другой карточке, на пустом месте вокруг) сворачивает её.
+  // Если касание само перерисовало вкладку (кнопка «+», шапка другой карточки), нажатый элемент уже убран из страницы — тогда не трогаем.
+  document.addEventListener("click", function(ev){
+    if(!openCardId || infoScreen) return;
+    var root = document.getElementById(ROOT_ID);
+    if(!root) return;
+    var t = ev.target;
+    if(!t || !document.body.contains(t)) return;
+    var open = null, cards = root.querySelectorAll(".aut-card[data-c]");
+    for(var i = 0; i < cards.length; i++) if(cards[i].getAttribute("data-c") === openCardId){ open = cards[i]; break; }
+    if(open && open.contains(t)) return;
+    openCardId = "";
+    render();
+  });
 
   // Вернулись в приложение (например, из настроек доступности или после «Добавить значок»): перечитать состояние службы, значки и журнал.
   document.addEventListener("visibilitychange", function(){

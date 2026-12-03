@@ -1,4 +1,5 @@
 package com.app.lifetracker
+// Версия: 31.11 (03.12) — `automationColorLearn(on)` вместо `automationTileLearn(id, index, on)`: цвета значков «включён» / «выключен» запоминаются один раз для всей вкладки (шторка откроется, пользователь коснётся значка в нужном состоянии). Версию моста не меняет — страница проверяет наличие метода. Откат: NativeBridge.kt 31.10.
 // Версия: 31.10 (03.12) — `automationTileSetAction(id, index, action)` («toggle» / «on» / «off») и `automationTileLearn(id, index, on)` («запомнить цвет значка» в состоянии включён / выключен) — действия значков «Включить» / «Выключить» вкладки «Автоматизация». Версию моста не меняет — страница проверяет наличие методов. Откат: NativeBridge.kt 31.9.
 // Версия: 31.9 (03.12) — `automationOpenDisplaySettings()`: кнопка блока «Отключение режима в кармане» вкладки «Автоматизация» открывает системные настройки экрана. Версию моста не меняет — страница проверяет наличие метода. Откат: NativeBridge.kt 31.8.
 // Версия: 31.8 (03.12) — `automationSetBlockTouch(on)`: галочка вкладки «Автоматизация» «Блокировать действия пользователя на время выполнения действий» (состояние приходит в `automationGet().blockTouch`). Версию моста не меняет — страница проверяет наличие метода. Откат: NativeBridge.kt 31.7.
@@ -1173,11 +1174,11 @@ class NativeBridge(private val activity: MainActivity) {
         return try { AutomationCustom.setTileAction(activity.applicationContext, AutomationCustom.keyOf(id), index, action) } catch (e: Exception) { false }
     }
 
-    /** «Запомнить цвет»: открыть шторку и запомнить цвет значка номер [index] карточки [id]; [on] — значок сейчас включён (true) или выключен (false). true — задание принято. */
+    /** «Запомнить цвет»: открыть шторку; пользователь касается любого значка, который сейчас включён ([on] = true) или выключен (false), — служба запоминает его цвет (общий для всех значков). true — задание принято. */
     @JavascriptInterface
-    fun automationTileLearn(id: String?, index: Int, on: Boolean): Boolean {
-        if (!activity.pageTrusted || id.isNullOrEmpty()) return false
-        return try { AutomationRunner.requestLearn(activity.applicationContext, id, index, on) } catch (e: Exception) { false }
+    fun automationColorLearn(on: Boolean): Boolean {
+        if (!activity.pageTrusted) return false
+        return try { AutomationRunner.requestColorLearn(activity.applicationContext, on) } catch (e: Exception) { false }
     }
 
     /** Галочка «Блокировать действия пользователя на время выполнения действий» (одна на всю вкладку). */
