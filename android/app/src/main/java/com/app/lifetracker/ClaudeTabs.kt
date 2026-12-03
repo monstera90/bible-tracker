@@ -1,5 +1,5 @@
 package com.app.lifetracker
-// Версия: 3.2 (02.12) — остановка по токенам передаёт странице номер агента ([ClaudeTaskChats.noteStop]). Откат: ClaudeTabs.kt 3.1.
+// Версия: 2.10 (03.12)
 // Версия: 3.1 (02.12) — «доделать в том же диалоге» (+N+ у задачи): [sendTask] получил признак `resume` — задача fix.zip уходит не в новый чат, а в прежний чат этого агента ([ClaudeTaskChats]) с текстом «Доделай работу…» и свежим архивом; остановленные запуски задачи закрываются ([AgentRuns.supersede]). Остановка «токены кончились» запоминается для страницы ([AgentRuns.onTokenStop] → [ClaudeTaskChats.noteStop]). Откат: ClaudeTabs.kt 3.0.
 // Версия: 3.0 (01.12) — вкладки принадлежат процессу, а не окну (ТЗ «Привет без открытого приложения», 3.1–3.2): конструктор берёт контекст приложения вместо MainActivity и FrameLayout окна, создаёт и держит [ClaudeRuntime]; поток интерфейса — [ClaudeRuntime.ui]; окно подключается через [onWindowAdopted] / [onWindowReleased] (вкладки не уничтожаются вместе с окном); в [sendTask] исключение из экономии батареи спрашивается только при открытом окне, остров — через контекст приложения. Откат: ClaudeTabs.kt 2.9.
 // Версия: 2.9 (01.12) — «Привет» по расписанию ([AgentHelloSchedule]): [helloAgentIds] и [sendScheduledHello] (проход по всем агентам: занятым и без токенов «Привет» откладывается, остальным уходит принудительно), расписание подключается в init и отключается в destroy. Откат: ClaudeTabs.kt 2.8.
@@ -30,6 +30,8 @@ class ClaudeTabs(private val appCtx: Context) {
         private const val PREFS = "claude_tabs"
         private const val KEY_IDS = "ids"
         private val ID_RE = Regex("^[a-z0-9]{1,24}$")
+        /** Сколько «Приветов» по расписанию отправляется одновременно. */
+        private const val HELLO_PARALLEL = 2
         private val REQ_RE = Regex("^[A-Za-z0-9]{1,64}$")
         private const val MAX_TASK_CHARS = 100_000
         @Volatile private var inst: ClaudeTabs? = null
@@ -232,6 +234,8 @@ class ClaudeTabs(private val appCtx: Context) {
         val now = System.currentTimeMillis()
         val started = ArrayList<String>()
         val wait = LinkedHashMap<String, String>()
+        // «Привет» уходит не всем сразу: десять страниц claude.ai, загружаемых разом при погашенном экране, не успевают собраться — часть отправок срывалась по времени
+        var inFlight = agentIds().count { AgentHello.isPending(it, now) }
         for (id in agentIds()) {
             if (id in skip) continue
             if (AgentHello.isPending(id, now)) {
@@ -240,6 +244,8 @@ class ClaudeTabs(private val appCtx: Context) {
                 wait[id] = "нет токенов"
             } else if (AgentRuns.tabBusy(id, now)) {
                 wait[id] = "работает над задачей"
+            } else if (inFlight >= HELLO_PARALLEL) {
+                wait[id] = "в очереди"
             } else {
                 val tab = synchronized(this) { obtain(id) }
                 val rid = AgentHello.newReqId(id, now)
@@ -248,6 +254,7 @@ class ClaudeTabs(private val appCtx: Context) {
                 } else if (AgentHello.begin(id, rid, now, true)) {
                     ClaudeRuntime.ui { tab.enqueueTask(rid, AgentHello.TEXT, null, emptyList(), true) }
                     started.add(id)
+                    inFlight++
                 } else {
                     wait[id] = "отправляется"
                 }

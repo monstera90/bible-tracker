@@ -148,6 +148,19 @@ class AgentHelloPlanTest {
         assertEquals(H + 4000L, AgentHello.okAt("main"))
     }
 
+    @Test fun lastErrorSurvivesRetryAndClearsOnSuccess() {
+        assertEquals("", AgentHello.lastError("main"))
+        val rid = AgentHello.newReqId("main", H)
+        assertTrue(AgentHello.begin("main", rid, H, true))
+        AgentHello.onResult(rid, false, "время ожидания вышло", H + 1000L)
+        assertEquals("время ожидания вышло", AgentHello.lastError("main"))
+        val retry = AgentHello.newReqId("main", H + 3000L)
+        assertTrue(AgentHello.begin("main", retry, H + 3000L, true))
+        assertEquals("время ожидания вышло", AgentHello.lastError("main")) // новая попытка причину не стирает
+        AgentHello.onResult(retry, true, "", H + 4000L)
+        assertEquals("", AgentHello.lastError("main"))
+    }
+
     @Test fun keepIsOffWhenScheduleIsEmpty() {
         val k = AgentHelloSchedule.keep(H)
         assertFalse(k.alive)

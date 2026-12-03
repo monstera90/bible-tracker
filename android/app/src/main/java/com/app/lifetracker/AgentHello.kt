@@ -1,5 +1,5 @@
 package com.app.lifetracker
-// Версия: 1.2 (01.12) — «Привет» по расписанию ([AgentHelloSchedule]): [begin] с `force` отправляет, даже если окно токенов уже идёт (расписание — явная воля пользователя; начало идущего окна при этом НЕ сдвигается), [okAt] — когда агенту последний раз успешно ушёл «Привет» (в памяти; по нему расписание видит, кому уже отправлено). Откат: AgentHello.kt 1.1.
+// Версия: 2.0 (03.12)
 // Версия: 1.1 (30.11) — [stateJson]: поле `tok` — до какого времени у агента нет токенов (AgentRuns.tokensOutUntil; 0 — есть). Откат: AgentHello.kt 1.0.
 // Версия: 1.0 (29.11) — «Привет» всем агентам (второй экран вкладки Claude, кнопка «Отправить всем «Привет»»): сообщение уходит в новый чат агента как «Обычная задача», но агента НЕ занимает (запуска в острове нет, [AgentRuns.tabBusy] остаётся ложным). Зато у агента сразу заводится окно токенов 5 ч 1 мин ([WINDOW_MS]): мы знаем, что через это время токены обновятся. Если агенту потом дадут задачу и токены кончатся, [AgentRuns] ждёт снятия лимита от «Привета», а не от задачи; страница ([claudetab.js] 2.6) тоже считает окно агента от «Привета». Откат: удалить файл и вызовы AgentHello из AgentRuns.kt / ClaudeTabs.kt / ClaudeTask.kt / NativeBridge.kt.
 
@@ -27,6 +27,7 @@ object AgentHello {
     private val pending = HashMap<String, Pending>()
     private val errors = HashMap<String, String>()
     private val okAtMap = HashMap<String, Long>()
+    private val lastErrMap = HashMap<String, String>()
     private var store: Store? = null
     private var loaded = false
 
@@ -95,14 +96,19 @@ object AgentHello {
                 }
                 okAtMap[tab] = now
                 errors.remove(tab)
+                lastErrMap.remove(tab)
             } else {
                 errors[tab] = msg.ifEmpty { "не удалось отправить" }
+                lastErrMap[tab] = errors[tab] ?: ""
             }
         }
     }
 
     /** Когда «Привет» вкладке [tabId] последний раз успешно ушёл (мс, только в этом запуске приложения); 0 — не уходил. */
     fun okAt(tabId: String): Long = synchronized(lock) { okAtMap[tabId] ?: 0L }
+
+    /** Причина последней неудачной отправки «Привета» вкладке [tabId] (не стирается новой попыткой, пока «Привет» не ушёл); пусто — неудач не было. */
+    fun lastError(tabId: String): String = synchronized(lock) { lastErrMap[tabId] ?: "" }
 
     /** Вкладку закрыли насовсем: её окно и отметки забываются. */
     fun forget(tabId: String) {
@@ -111,6 +117,7 @@ object AgentHello {
             pending.remove(tabId)
             errors.remove(tabId)
             okAtMap.remove(tabId)
+            lastErrMap.remove(tabId)
             persist()
         }
     }
@@ -167,6 +174,7 @@ object AgentHello {
             pending.clear()
             errors.clear()
             okAtMap.clear()
+            lastErrMap.clear()
             store = null
             loaded = false
         }
