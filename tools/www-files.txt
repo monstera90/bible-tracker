@@ -60,6 +60,7 @@ hotkeys.js
 magicbutton.js
 system.js
 downloadfolders.js
+automation.js
 music.js
 pomodoro.js
 calendar.js

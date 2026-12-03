@@ -1,6 +1,7 @@
 /* ===========================================================================
    my.js
    Основная логика приложения «График чтения Библии»
+   Версия: 162.6 (02.12) — вкладка «Автоматизация» (`set2s_19`, кнопка `settingsTabSet2Btn19`, модуль `automation.js`, `renderSettingsTabAutomation`): режим полёта и точка доступа по расписанию (через службу доступности оболочки); язычок режима колеса рядом с «Системой» и «Сохранением загрузок» (регистрация везде, где есть `DLFOLDERS_TAB_KEY`; `AUTOMATION_TAB_KEY`/`AUTOMATION_TAB_BTN_ID`). Откат: my.js 162.5.
    Версия: 162.5 (02.12)
    Версия: 162.5 (02.12) — содержание «Перевода Нового мира» в ридере: долгое нажатие на квадратик главы ставит («прочитано сегодня», обычный зелёный цвет) или снимает отметку чтения — ту же `state[«Книга|глава»]`, что в графике чтения Библии (`toggleBibleChapterRead`, `bookReaderBibleRef`); квадратик отмеченной главы выделен (`.is-read`). Откат: my.js 162.4.
    Версия: 162.4 (02.12) — скрепка «Вставить картинку» перенесена из нижнего ряда в карточку задачи (кнопка `.task-attach-btn` в правке задачи и комментария, `renderTaskRowEdit`/`renderRowEdit`/`renderCommentRowEdit`); нижняя кнопка `#taskAttachBtn` осталась невидимой — пустое место (modals.css 24.4). Откат: my.js 162.3.
@@ -2340,7 +2341,8 @@
     set2s_10: "settingsTabSet2Btn10",
     set2s_16: "settingsTabSet2Btn16",
     set2s_17: "settingsTabSet2Btn17",
-    set2s_18: "settingsTabSet2Btn18"
+    set2s_18: "settingsTabSet2Btn18",
+    set2s_19: "settingsTabSet2Btn19"
   };
   var SET2_EXTRA_TAB_IDS = {
     set2b_1: "settingsTabSet2GearBtn1", set2b_2: "settingsTabSet2GearBtn2", set2b_3: "settingsTabSet2GearBtn3",
@@ -7841,6 +7843,11 @@
   function renderSettingsTabDlFolders(){
     if(window.DownloadFoldersTabMod) window.DownloadFoldersTabMod.render();
   }
+  // Вкладка «Автоматизация» (set2s_19, кнопка settingsTabSet2Btn19, язычок режима колеса рядом с «Системой»): режим полёта и точка доступа по
+  // расписанию. Вынесена в automation.js; всё решает оболочка (мост automationGet / automationSave …, служба доступности).
+  function renderSettingsTabAutomation(){
+    if(window.AutomationTabMod) window.AutomationTabMod.render();
+  }
 
   // Реестр адаптеров синхронизации файлов (books/images) по kind. Должен существовать ДО
   // инициализации MdEditor ниже — тот регистрирует свой адаптер ("images") синхронно во время
@@ -12123,7 +12130,7 @@
     // нижнего, набор 1 или 2) — служебные экраны вроде "import"/"resetConfirm"
     // (открываются кнопками ВНУТРИ вкладки настроек) не считаются отдельной позицией и не сбивают
     // запомненное место — см. cycleSettingsTabSet ниже.
-    if(tab !== WHEEL_SYSTEM_TAB_KEY && tab !== DLFOLDERS_TAB_KEY && (SETTINGS_SIDE_ORDER_1.indexOf(tab) !== -1 || SETTINGS_BOTTOM_ORDER_1.indexOf(tab) !== -1 || tab === WORKOUTS_TAB_KEY || isInfoStackTab(tab) ||
+    if(tab !== WHEEL_SYSTEM_TAB_KEY && tab !== DLFOLDERS_TAB_KEY && tab !== AUTOMATION_TAB_KEY && (SETTINGS_SIDE_ORDER_1.indexOf(tab) !== -1 || SETTINGS_BOTTOM_ORDER_1.indexOf(tab) !== -1 || tab === WORKOUTS_TAB_KEY || isInfoStackTab(tab) ||
        SETTINGS_SIDE_ORDER_2.indexOf(tab) !== -1 || SETTINGS_BOTTOM_ORDER_2.indexOf(tab) !== -1)){
       settingsLastStackTab = tab;
       // тоже в localStorage — settingsLastStackTab сам живёт только в памяти вкладки и не
@@ -12252,6 +12259,8 @@
     else if(window.UserTabsMod && window.UserTabsMod.isKey(tab)) window.UserTabsMod.render(tab);
     // «Сохранение загрузок» (set2s_17, язычок режима колеса рядом с «Системой») — downloadfolders.js: папки по типам скачанных файлов
     else if(tab === DLFOLDERS_TAB_KEY) renderSettingsTabDlFolders();
+    // «Автоматизация» (set2s_19, язычок режима колеса): режим полёта и точка доступа по расписанию — automation.js
+    else if(tab === AUTOMATION_TAB_KEY) renderSettingsTabAutomation();
     // «Система» (set2s_15, язычок режима колеса, самый нижний в стеке набора 1) — system.js: усиление громкости и др.
     else if(tab === "set2s_15") renderSettingsTabSystem();
     else if(SET2_TAB_IDS.hasOwnProperty(tab) || SET2_EXTRA_TAB_IDS.hasOwnProperty(tab)) renderSettingsTabSet2Stub();
@@ -20571,7 +20580,7 @@
     if(savedTab && isOwnStackTab(savedTab)) savedSet = 1; // вкладки рядов «Статистика», «Инструменты» и «Активности» живут в наборе 1
     if(savedSet === 2 && !isSet2Unlocked()){ savedSet = 1; savedTab = null; }
     if(savedSet === 2 && savedTab === "gear") savedTab = null; // колесико набора 2 не открывается как вкладка
-    if(savedTab === WHEEL_SYSTEM_TAB_KEY || savedTab === DLFOLDERS_TAB_KEY || savedTab === EVENTS_TAB_KEY || savedTab === WIDGETS_TAB_KEY) savedTab = null; // «Система» и «События» — язычки режима колеса, как и alt-вкладки, при запуске не восстанавливаются
+    if(savedTab === WHEEL_SYSTEM_TAB_KEY || savedTab === DLFOLDERS_TAB_KEY || savedTab === AUTOMATION_TAB_KEY || savedTab === EVENTS_TAB_KEY || savedTab === WIDGETS_TAB_KEY) savedTab = null; // «Система» и «События» — язычки режима колеса, как и alt-вкладки, при запуске не восстанавливаются
     if(savedTab && (TASK_TAB_IDS.hasOwnProperty(savedTab) || savedTab === "extra2") && !getShowAllTasksEnabled()){
       savedTab = null;
     }
@@ -21115,7 +21124,7 @@
       else renderSettingsTabYear(yearGridScrollKeep);
       return;
     }
-    if(bottomAltMode && !BOTTOM_ALT_TAB_IDS.hasOwnProperty(tab) && tab !== WHEEL_SYSTEM_TAB_KEY && tab !== DLFOLDERS_TAB_KEY && tab !== EVENTS_TAB_KEY && !isInfoStackTab(tab) && BOTTOM_ROW_TABS.indexOf(tab) === -1) return; // нижний ряд в режиме колеса остаётся рабочим (его вкладка выключает режим колеса)
+    if(bottomAltMode && !BOTTOM_ALT_TAB_IDS.hasOwnProperty(tab) && tab !== WHEEL_SYSTEM_TAB_KEY && tab !== DLFOLDERS_TAB_KEY && tab !== AUTOMATION_TAB_KEY && tab !== EVENTS_TAB_KEY && !isInfoStackTab(tab) && BOTTOM_ROW_TABS.indexOf(tab) === -1) return; // нижний ряд в режиме колеса остаётся рабочим (его вкладка выключает режим колеса)
     if(tab === "set2s_10" && tab === currentSettingsTab){ // повторное нажатие на «Claude»: второй экран с кнопкой «Привет» всем агентам
       try{ if(window.ClaudeTabMod && typeof window.ClaudeTabMod.toggleAgents === "function") window.ClaudeTabMod.toggleAgents(); }catch(e){}
       return;
@@ -21176,6 +21185,8 @@
   var WHEEL_SYSTEM_TAB_BTN_ID = "settingsTabSet2Btn15";
   var DLFOLDERS_TAB_KEY = "set2s_17";               // «Сохранение загрузок» (downloadfolders.js): язычок режима колеса рядом с «Системой»
   var DLFOLDERS_TAB_BTN_ID = "settingsTabSet2Btn17";
+  var AUTOMATION_TAB_KEY = "set2s_19";              // «Автоматизация» (automation.js): язычок режима колеса рядом с «Системой» — режим полёта и точка доступа по расписанию
+  var AUTOMATION_TAB_BTN_ID = "settingsTabSet2Btn19";
   var BOTTOM_ALT_TAB_TITLES = {
     alt1: "Внешний вид", alt2: "Синхронизация",
     alt3: "Восстановление и сброс", alt4: "Дополнительные возможности",
@@ -21300,6 +21311,8 @@
     if(sysBtn) sysBtn.style.display = bottomAltMode ? "flex" : "none"; // «Система» — только в режиме колеса
     var dlfBtn = document.getElementById(DLFOLDERS_TAB_BTN_ID);
     if(dlfBtn) dlfBtn.style.display = bottomAltMode ? "flex" : "none"; // «Сохранение загрузок» — тоже только в режиме колеса
+    var autBtn = document.getElementById(AUTOMATION_TAB_BTN_ID);
+    if(autBtn) autBtn.style.display = bottomAltMode ? "flex" : "none"; // «Автоматизация» — тоже только в режиме колеса
     // нижний ряд от режима колеса не меняется — меняется только вертикальный стек
     refreshSettingsTabsVisibility();   // вертикальный стек набора 1 (декор вокруг вкладок колеса)
     updateBottomGearButtons();         // колесо подсвечено, пока показан набор вкладок колеса
@@ -21363,7 +21376,7 @@
   function syncBottomAltModeForTab(tab){
     // «своя» вкладка набора 1 открыта, а на экране ряд набора 2 (пустой) — возвращаем набор 1
     if(isOwnStackTab(tab) && settingsActiveTabSet !== 1){ settingsActiveTabSet = 1; applySettingsTabSetVisibility(); }
-    if(BOTTOM_ALT_TAB_IDS.hasOwnProperty(tab) || tab === WHEEL_SYSTEM_TAB_KEY || tab === DLFOLDERS_TAB_KEY || tab === EVENTS_TAB_KEY || isInfoStackTab(tab)) setBottomAltMode(true);
+    if(BOTTOM_ALT_TAB_IDS.hasOwnProperty(tab) || tab === WHEEL_SYSTEM_TAB_KEY || tab === DLFOLDERS_TAB_KEY || tab === AUTOMATION_TAB_KEY || tab === EVENTS_TAB_KEY || isInfoStackTab(tab)) setBottomAltMode(true);
     else if(isToolsStackTab(tab)) setToolsStackMode(true);
     else if(isActivitiesStackTab(tab)) setTasksStackMode(true); // набор активностей живёт в ряду «Задачи и активности»
     else if(isClaudeStackTab(tab)) setClaudeStackMode(true);
@@ -21516,7 +21529,7 @@
     for(var o = 0; o < orders.length; o++){
       for(var i = 0; i < orders[o].length; i++){
         var key = orders[o][i];
-        if(key === "gear" || key === WHEEL_SYSTEM_TAB_KEY || key === DLFOLDERS_TAB_KEY) continue;
+        if(key === "gear" || key === WHEEL_SYSTEM_TAB_KEY || key === DLFOLDERS_TAB_KEY || key === AUTOMATION_TAB_KEY) continue;
         if(set === 2 && isOwnStackTab(key)) continue; // «Статистика», «Инструменты» и «Активности» живут в наборе 1
         if(set === 1 && (TASK_TAB_IDS.hasOwnProperty(key) || key === "extra2") && !getShowAllTasksEnabled()) continue;
         if(key === EVENTS_TAB_KEY) continue; // «События» — вкладка режима колеса, как «Система» и alt-вкладки
@@ -21629,7 +21642,7 @@
     function vals(o){ return Object.keys(o).map(function(k){ return o[k]; }); }
     var ut = window.UserTabsMod;
     var stats = vals(INFO_STACK_BTN_IDS);
-    var settings = vals(BOTTOM_ALT_TAB_IDS).concat([WHEEL_SYSTEM_TAB_BTN_ID, DLFOLDERS_TAB_BTN_ID, EVENTS_TAB_BTN_ID]);
+    var settings = vals(BOTTOM_ALT_TAB_IDS).concat([WHEEL_SYSTEM_TAB_BTN_ID, DLFOLDERS_TAB_BTN_ID, AUTOMATION_TAB_BTN_ID, EVENTS_TAB_BTN_ID]);
     var activities = vals(ACTIVITIES_STACK_BTN_IDS);
     var tasks = vals(TASK_TAB_IDS).concat([EXTRA_TAB_IDS.extra2]);
     return {
@@ -21741,7 +21754,7 @@
   // ---- боковые ряды: какой вкладкой открывать ряд ----
   var STACK_LAST_TAB_KEY = "bibleStackLastTab_v1";
   function stackGroupTabs(g){
-    if(g === "wheel") return Object.keys(BOTTOM_ALT_TAB_IDS).concat([WHEEL_SYSTEM_TAB_KEY, DLFOLDERS_TAB_KEY, EVENTS_TAB_KEY], INFO_STACK_TABS); // «Настройки и статистика»: два набора вкладок в одном ряду
+    if(g === "wheel") return Object.keys(BOTTOM_ALT_TAB_IDS).concat([WHEEL_SYSTEM_TAB_KEY, DLFOLDERS_TAB_KEY, AUTOMATION_TAB_KEY, EVENTS_TAB_KEY], INFO_STACK_TABS); // «Настройки и статистика»: два набора вкладок в одном ряду
     if(g === "tasks") return Object.keys(TASK_TAB_IDS).concat(["extra2"], ACTIVITIES_STACK_TABS); // «Задачи и активности»: два набора вкладок в одном ряду
     if(g === "tools") return TOOLS_STACK_TABS;
     if(g === "claude") return CLAUDE_STACK_TABS.concat(window.UserTabsMod ? window.UserTabsMod.keys() : []);

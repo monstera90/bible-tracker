@@ -5,6 +5,9 @@
     <string name="shortcut_new_task">Создать новую задачу</string>
     <string name="shortcut_scan_qr">Сканировать QR-код</string>
     <string name="shortcut_stopwatch">Секундомер</string>
+    <!-- Служба доступности вкладки «Автоматизация»: название в списке настроек доступности и пояснение под ним. -->
+    <string name="automation_service_label">LifeTracker: автоматизация</string>
+    <string name="automation_service_desc">Нажимает на плитки «Режим полёта» и «Точка доступа» в шторке быстрых настроек по расписанию из вкладки «Автоматизация». Ищет в шторке только надписи этих двух плиток, ничего не сохраняет и никуда не отправляет.</string>
 
     <!-- Фон окна и полос системных панелей до того, как страница сообщит свои цвета (background_color из manifest.json). -->
     <color name="window_bg">#F4F0F8</color>

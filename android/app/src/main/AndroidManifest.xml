@@ -1,4 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!-- Версия: 3.13 (02.12) — вкладка «Автоматизация»: служба доступности AutomationAccessibilityService (нажимает плитки «Режим полёта» / «Точка доступа» в шторке) и приёмник AutomationAlarmReceiver (точный будильник расписания, AutomationSchedule). Откат: AndroidManifest.xml 3.12. -->
 <!-- Версия: 3.12 (01.12) — приёмник AgentHelloAlarmReceiver: точный будильник «Привета» агентам по расписанию (AgentHelloSchedule). Откат: AndroidManifest.xml 3.11. -->
 <!-- Версия: 3.11 (30.11) — служба FloatingClockService (specialUse): плавающие часы поверх всех приложений. Откат: AndroidManifest.xml 3.10. -->
 <!-- Версия: 3.10 (30.11) — разрешение QUERY_ALL_PACKAGES: список установленных приложений для выбора «в каком приложении открывать ссылки на видео» (VideoLinks; на Android 11+ без него система скрывает приложения, которые открывают только свои сайты). Обычное разрешение, окно запроса не показывается. Откат: AndroidManifest.xml 3.9. -->
@@ -321,6 +322,27 @@
         <receiver
             android:name=".AgentHelloAlarmReceiver"
             android:exported="false" />
+
+        <!-- Вкладка «Автоматизация» (AutomationSchedule): точный будильник расписания режима полёта и точки доступа; пока есть правила, стоит один на ближайшее действие. -->
+        <receiver
+            android:name=".AutomationAlarmReceiver"
+            android:exported="false" />
+
+        <!-- Служба доступности вкладки «Автоматизация» (AutomationAccessibilityService): открывает шторку быстрых настроек и нажимает плитки «Режим полёта» /
+             «Точка доступа». Включается пользователем вручную: Настройки → Специальные возможности → LifeTracker: автоматизация (на Android 13+ сначала
+             «Данные о приложении → ⋮ → Разрешить ограниченные настройки»). Система сама соединяет её после перезагрузки. -->
+        <service
+            android:name=".AutomationAccessibilityService"
+            android:exported="false"
+            android:label="@string/automation_service_label"
+            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+            <intent-filter>
+                <action android:name="android.accessibilityservice.AccessibilityService" />
+            </intent-filter>
+            <meta-data
+                android:name="android.accessibilityservice"
+                android:resource="@xml/automation_accessibility" />
+        </service>
 
         <!-- Скачивание файлов самим приложением (DownloadService): служба переднего плана, ход виден в плавающем острове. Тип specialUse — dataSync на Android 15+ ограничен по времени. -->
         <service

@@ -1,4 +1,5 @@
 package com.app.lifetracker
+// Версия: 31.4 (02.12) — вкладка «Автоматизация»: `automationGet()` / `automationSave(json)` / `automationRunNow(feature, on)` / `automationDiag()` / `automationClearLog()` / `automationOpenAccessibility()` / `automationOpenAppInfo()` (AutomationSchedule, AutomationRunner): режим полёта и точка доступа по расписанию через службу доступности. Версию моста не меняет — страница проверяет наличие методов. Откат: NativeBridge.kt 31.3.
 // Версия: 31.3 (02.12) — `utabErasedGet(id)` / `utabErasedSet(id, at, rulesJson)`: список убранных на вкладке-сайте элементов целиком (с меткой времени) — страница отправляет его в облако вместе с записью вкладки и принимает с других устройств (UserTabs 9.4, usertabs.js 5.11). Версию моста не меняет: страница проверяет наличие методов. Откат: NativeBridge.kt 31.2.
 // Версия: 31.2 (02.12) — `scrollCaptureLog()`: журнал длинного скриншота (InnerScrollCapture 3.0) для кнопки отладки. Версию моста не меняет: страница проверяет наличие метода. Откат: NativeBridge.kt 31.1.
 // Версия: 31.1 (01.12)
@@ -1108,6 +1109,69 @@ class NativeBridge(private val activity: MainActivity) {
             val ok = AgentHelloSchedule.save(activity.applicationContext, json)
             if (ok) activity.runOnUiThread { try { AgentKeepAlive.askBatteryExemptionOnce(activity) } catch (e: Exception) { } }
             ok
+        } catch (e: Exception) { false }
+    }
+
+    // ---------- вкладка «Автоматизация»: режим полёта и точка доступа по расписанию (служба доступности) ----------
+
+    /** JSON состояния вкладки «Автоматизация»: правила, ближайшее действие, журнал, состояние службы доступности (см. AutomationSchedule.stateJson). */
+    @JavascriptInterface
+    fun automationGet(): String {
+        if (!activity.pageTrusted) return "{}"
+        return try { AutomationSchedule.stateJson(activity.applicationContext) } catch (e: Exception) { "{}" }
+    }
+
+    /** Сохранить расписание: JSON {airplane:{enabled, rules:[{on, off, days}]}, hotspot:{…}}; минуты от полуночи (-1 — действие не нужно), days — маска ПН=1…ВС=64. true — сохранено, будильник пересчитан. */
+    @JavascriptInterface
+    fun automationSave(json: String?): Boolean {
+        if (!activity.pageTrusted) return false
+        return try { AutomationSchedule.save(activity.applicationContext, json) } catch (e: Exception) { false }
+    }
+
+    /** Переключить сейчас (проверка): feature — "airplane" | "hotspot", on — какое состояние нужно. true — задание принято службой, итог появится в журнале. */
+    @JavascriptInterface
+    fun automationRunNow(feature: String?, on: Boolean): Boolean {
+        if (!activity.pageTrusted || feature.isNullOrEmpty()) return false
+        return try { AutomationRunner.request(activity.applicationContext, feature, on, AutomationSchedule.SOURCE_MANUAL) } catch (e: Exception) { false }
+    }
+
+    /** «Что видит служба»: открыть шторку и записать в журнал надписи, которые в ней видны (для подбора названий плиток на этой прошивке). */
+    @JavascriptInterface
+    fun automationDiag(): Boolean {
+        if (!activity.pageTrusted) return false
+        return try { AutomationRunner.request(activity.applicationContext, AutomationRunner.DIAG, true, AutomationSchedule.SOURCE_MANUAL) } catch (e: Exception) { false }
+    }
+
+    @JavascriptInterface
+    fun automationClearLog(): Boolean {
+        if (!activity.pageTrusted) return false
+        return try { AutomationSchedule.clearLog(activity.applicationContext); true } catch (e: Exception) { false }
+    }
+
+    /** Открыть системные настройки доступности (там включается «LifeTracker: автоматизация»). */
+    @JavascriptInterface
+    fun automationOpenAccessibility(): Boolean {
+        if (!activity.pageTrusted) return false
+        return try {
+            activity.runOnUiThread {
+                try { activity.startActivity(android.content.Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)) } catch (e: Exception) { }
+            }
+            true
+        } catch (e: Exception) { false }
+    }
+
+    /** Открыть «Данные о приложении» (Android 13+: там в меню ⋮ нужно один раз выбрать «Разрешить ограниченные настройки», иначе службу доступности не включить). */
+    @JavascriptInterface
+    fun automationOpenAppInfo(): Boolean {
+        if (!activity.pageTrusted) return false
+        return try {
+            activity.runOnUiThread {
+                try {
+                    val i = android.content.Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS, android.net.Uri.parse("package:" + activity.packageName))
+                    activity.startActivity(i.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
+                } catch (e: Exception) { }
+            }
+            true
         } catch (e: Exception) { false }
     }
 
