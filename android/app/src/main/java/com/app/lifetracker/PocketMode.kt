@@ -1,8 +1,12 @@
 package com.app.lifetracker
+// Версия: 1.1 (03.12) — `target` в stateJson («lock» на Xiaomi / Redmi / Poco — «Режим в кармане» там в «Блокировка экрана»; иначе «display») и `openSettings(c)`: открывает настройки блокировки экрана (несколько известных окон MIUI / HyperOS по очереди, затем общие настройки), у остальных — настройки экрана. Откат: PocketMode.kt 1.0.
 // Версия: 1.0 (03.12) — узнаёт, включён ли на телефоне «режим в кармане» (защита от случайных нажатий / не будить экран в кармане): при включённом режиме нажатия службы доступности вкладки «Автоматизация» не проходят. У Android такой настройки нет — её заводит прошивка (у Xiaomi, Samsung и др. — со своим именем), поэтому читаются все записи системных настроек (System, Secure, Global), в имени которых есть «pocket»; значения 1 / true — включено, 0 / false — выключено. Нет ни одной такой записи (прошивка хранит настройку у себя) — состояние «не определено». Откат: удалить файл и его вызовы (AutomationSchedule.stateJson, AutomationAccessibilityService, NativeBridge.automationOpenDisplaySettings).
 
+import android.content.ComponentName
 import android.content.Context
+import android.content.Intent
 import android.net.Uri
+import android.os.Build
 import android.provider.Settings
 import org.json.JSONArray
 import org.json.JSONObject
@@ -61,7 +65,36 @@ object PocketMode {
         val list = try { scan(c) } catch (e: Exception) { emptyList() }
         val keys = JSONArray()
         for (e in list.take(12)) keys.put(e.table + ":" + e.name + "=" + e.value)
-        return JSONObject().put("state", stateOf(list)).put("keys", keys)
+        return JSONObject().put("state", stateOf(list)).put("keys", keys).put("target", if (isXiaomi()) "lock" else "display")
+    }
+
+    /** Xiaomi / Redmi / Poco (MIUI, HyperOS): «Режим в кармане» лежит в «Блокировка экрана», а не в «Экран». */
+    fun isXiaomi(): Boolean {
+        val s = (Build.MANUFACTURER + " " + Build.BRAND).lowercase()
+        return s.contains("xiaomi") || s.contains("redmi") || s.contains("poco")
+    }
+
+    /** Открыть окно, где искать «Режим в кармане»: на Xiaomi — блокировка экрана, у остальных — экран. */
+    fun openSettings(c: Context): Boolean {
+        val list = ArrayList<Intent>()
+        if (isXiaomi()) {
+            // имена окон MIUI / HyperOS на разных сборках отличаются — пробуем по очереди, в конце — общие настройки
+            for (cls in arrayOf(
+                "com.android.settings.Settings\$LockScreenSettingsActivity",
+                "com.android.settings.Settings\$LockSettingsActivity",
+                "com.android.settings.LockScreenSettings"
+            )) list.add(Intent().setComponent(ComponentName("com.android.settings", cls)))
+            list.add(Intent(Settings.ACTION_SETTINGS))
+        } else {
+            list.add(Intent(Settings.ACTION_DISPLAY_SETTINGS))
+        }
+        for (i in list) {
+            try {
+                c.startActivity(i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                return true
+            } catch (e: Exception) { }
+        }
+        return false
     }
 
     /** Для «Что видит служба». */

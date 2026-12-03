@@ -1,4 +1,5 @@
 package com.app.lifetracker
+// Версия: 31.12 (03.12) — `automationOpenDisplaySettings()` на Xiaomi / Redmi / Poco открывает настройки блокировки экрана (где «Режим в кармане»), у остальных — настройки экрана (логика в PocketMode.openSettings). Версию моста не меняет. Откат: NativeBridge.kt 31.11.
 // Версия: 31.11 (03.12) — `automationColorLearn(on)` вместо `automationTileLearn(id, index, on)`: цвета значков «включён» / «выключен» запоминаются один раз для всей вкладки (шторка откроется, пользователь коснётся значка в нужном состоянии). Версию моста не меняет — страница проверяет наличие метода. Откат: NativeBridge.kt 31.10.
 // Версия: 31.10 (03.12) — `automationTileSetAction(id, index, action)` («toggle» / «on» / «off») и `automationTileLearn(id, index, on)` («запомнить цвет значка» в состоянии включён / выключен) — действия значков «Включить» / «Выключить» вкладки «Автоматизация». Версию моста не меняет — страница проверяет наличие методов. Откат: NativeBridge.kt 31.9.
 // Версия: 31.9 (03.12) — `automationOpenDisplaySettings()`: кнопка блока «Отключение режима в кармане» вкладки «Автоматизация» открывает системные настройки экрана. Версию моста не меняет — страница проверяет наличие метода. Откат: NativeBridge.kt 31.8.
@@ -1206,13 +1207,13 @@ class NativeBridge(private val activity: MainActivity) {
         } catch (e: Exception) { false }
     }
 
-    /** Открыть системные настройки экрана (там у большинства прошивок лежит «режим в кармане» / защита от случайных нажатий). */
+    /** Открыть настройки, где лежит «режим в кармане»: у Xiaomi / Redmi / Poco — блокировка экрана, у остальных — экран. */
     @JavascriptInterface
     fun automationOpenDisplaySettings(): Boolean {
         if (!activity.pageTrusted) return false
         return try {
             activity.runOnUiThread {
-                try { activity.startActivity(android.content.Intent(android.provider.Settings.ACTION_DISPLAY_SETTINGS).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)) } catch (e: Exception) { }
+                try { PocketMode.openSettings(activity) } catch (e: Exception) { }
             }
             true
         } catch (e: Exception) { false }
