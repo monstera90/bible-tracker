@@ -4679,6 +4679,7 @@
   function settleInitialTaskSync(){
     if(initialTaskSyncSettled) return;
     initialTaskSyncSettled = true;
+    deskTasksChanged(); // до сверки стол задачи не трогал — теперь можно убрать выполненные
     personalShadowAfterFirstSync(); // шаг 6: первый цикл личной синхронизации закончен — можно сверять теневой store с облаком
     if(MdEditor && MdEditor.retryImageCleanup) MdEditor.retryImageCleanup();
   }
@@ -4773,6 +4774,7 @@
       clearTimeout(syncRetryTimer);
       setSyncState("synced");
       settleInitialTaskSync();
+      deskTasksChanged(); // слияние с облаком могло принести задачи, отмеченные выполненными на другом устройстве
       retryUnresolvedYoutubeLinks();
       touchDeviceRegistry(); // отмечаемся живым устройством для реестра файлов
       syncFileRegistry("books"); // фоновая сверка реестра книг с другими устройствами (см. выше)
@@ -6777,6 +6779,7 @@
   // Транспорт применил чужие записи с облака.
   function personalViewOnRemoteChange(e){
     personalViewRefresh("облако: принято " + (e && e.applied ? e.applied : "?"));
+    deskTasksChanged();
     try{ if(typeof Notifications !== "undefined" && Notifications) Notifications.schedule(); }catch(err){}
   }
   // Возврат в приложение — повод подтянуть чужие правки нового пути (не чаще раза в минуту).
@@ -7631,6 +7634,9 @@
   // copied() — задачи, скопированные кнопкой «Копировать» и ещё лежащие в истории копирований (LTClip.tasks, ctxmenu.js 2.5),
   // без выполненных/удалённых; сколько из них уже на столе, решает desk.js. onAfter зовётся после действия, меняющего состав
   // карточки (выполнено, удаление, перенос, приоритет…).
+  function deskTasksChanged(){
+    try{ if(typeof Desk !== "undefined" && Desk && Desk.tasksChanged) Desk.tasksChanged(); }catch(e){}
+  }
   function deskTaskAlive(id){
     var t = getTaskById(id);
     return !!(t && t.c && t.c.checked !== true);
@@ -24041,6 +24047,7 @@
     if(window.Debug) window.Debug.log("saveTaskData(" + id + "): t=" + savedAt + ", длина текста=" + (data.text ? data.text.length : 0) + ", есть картинка=" + (data.text && data.text.indexOf("![[") !== -1));
     saveLocalStateNow();
     scheduleCloudPush();
+    deskTasksChanged(); // выполненная задача уходит и со стола
   }
   // Только что созданные кнопкой «+» задачи, в которые ещё ничего не вписано: запись уже есть (строка открывается в правке), но если
   // правку закончили пустой (setTaskText с пустым текстом), задача не сохраняется — удаляется. Живёт в памяти: после первого

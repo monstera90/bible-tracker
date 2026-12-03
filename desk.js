@@ -431,13 +431,13 @@ var MAX_ZOOM = 5;
   function pruneTasks(){
     if(!tasksApi) return;
     if(tasksApi.ready && !tasksApi.ready()) return; // задачи ещё не сверены с облаком: «нет задачи» может значить «ещё не пришла»
-    var changed = false, seen = {};
+    var changed = false, seen = {}, removed = [];
     for(var p = 0; p < data.pages.length; p++){
       var its = data.pages[p].items, keep = [];
       for(var i = 0; i < its.length; i++){
         var it = its[i];
         if(it.type === "task"){
-          if(seen[it.taskId] || !tasksApi.alive(it.taskId)){ changed = true; continue; }
+          if(seen[it.taskId] || !tasksApi.alive(it.taskId)){ changed = true; removed.push(it.id); continue; }
           seen[it.taskId] = true;
         }
         keep.push(it);
@@ -445,6 +445,27 @@ var MAX_ZOOM = 5;
       data.pages[p].items = keep;
     }
     if(changed) saveNow();
+    return removed;
+  }
+  // my.js: состав задач изменился (отмечена выполненной где угодно — во вкладках задач, в архиве, с другого устройства).
+  // Карточки таких задач сразу уходят со стола, без перезахода во вкладку.
+  var tasksChangedTimer = null;
+  function tasksChanged(){
+    if(tasksChangedTimer) return;
+    tasksChangedTimer = setTimeout(function(){
+      tasksChangedTimer = null;
+      if(!data || !tasksApi) return;
+      var removed = pruneTasks() || [];
+      if(!removed.length || !rootEl()) return;
+      for(var i = 0; i < removed.length; i++){
+        var el = itemEl(removed[i]);
+        if(el && el.parentNode) el.parentNode.removeChild(el);
+        if(selId === removed[i]) selId = null;
+      }
+      restack();
+      syncSelectionView();
+      updateBar();
+    }, 120);
   }
   // палец лёг в поле правки задачи: там свайп двигает каретку/выделение, карточку не таскаем
   function inTaskEditor(target, root){
@@ -2628,6 +2649,7 @@ var MAX_ZOOM = 5;
 
   return {
     renderSettingsTabDesk: renderSettingsTabDesk,
+    tasksChanged: tasksChanged, // my.js: задачи изменились (выполнены/удалены) — убрать их карточки со стола
     applyRemote: applyRemote,   // my.js: записи раскладки, пришедшие с других устройств
     resyncAll: resyncAll,       // my.js: сменилась область синхронизации — отправить раскладку заново
     imageAdapter: imageAdapter  // my.js: registerFileRegistryAdapter("desk", …)
