@@ -1,4 +1,5 @@
 package com.app.lifetracker
+// Версия: 4.1 (03.12) — (1) шторка после действий закрывается СВАЙПОМ ВВЕРХ по правой части экрана ([swipeUp], x ≈ 84% ширины), а не системным «назад»; «назад» остаётся только запасным путём, если жест не удалось выполнить. (2) Галочка вкладки «Блокировать действия пользователя на время выполнения действий» ([AutomationSchedule.blockTouch]): на время сессии поверх экрана стоит невидимое окно службы ([showBlocker]), которое съедает касания пользователя; на время собственных жестов службы (свайпы, касания пальцем) оно на миг становится «прозрачным для касаний» ([dispatchPassing]), иначе жест упёрся бы в него же. Страховка: окно само снимается через [BLOCK_WATCHDOG_MS] после последнего задания; при обучении («Добавить значок») блокировки нет. Откат: AutomationAccessibilityService.kt 4.0.
 // Версия: 4.0 (03.12) — встроенные «Режим полёта» и «Точка доступа» убраны: остались только собственные карточки ([AutomationCustom]) и «Что видит служба». Удалены проверка состояния плитки, повторные нажатия и поиск по названию. Откат: AutomationAccessibilityService.kt 3.0.
 // Версия: 3.0 (03.12) — собственные карточки вкладки «Автоматизация» ([AutomationCustom]): задание `c:<id>` — открыть шторку и по очереди (пауза [CUSTOM_GAP_MS]) нажать на все значки карточки; «Добавить значок» запоминает значок в карточке; для событий тренировки перед началом пауза [AutomationTask.startDelayMs]. Откат: AutomationAccessibilityService.kt 2.0.
 // Версия: 2.0 (03.12) — плитки без надписей и свайп справа от камеры. (1) У плиток «Режим полёта» и «Точка доступа» в «Центре управления» нет названий, а расположение у каждого своё: плитку один раз показывают («Показать плитку» → касание иконки в открытой шторке, [AutomationRunner.requestTeach]); запоминается место (доли экрана) и признаки узла ([AutomationTiles]). При переключении плитка ищется так: по признакам узла → по названию (если у прошивки оно есть) → по запомненному месту (касание пальцем через dispatchGesture). (2) Шторка открывается СВАЙПОМ вниз из правой части строки состояния — правее выреза камеры, в области значков связи и батареи (x ≈ 84% ширины), чтобы не попасть на плавающий остров, часы и плашки приложения; не вышло — запасной путь GLOBAL_ACTION_QUICK_SETTINGS. Открыта ли шторка, определяется по появлению большого окна не-приложения (экран блокировки, уже стоявший на экране, не считается). (3) Результат проверяется по системе (режим полёта — Settings.Global; точка доступа — WifiManager, интерфейс ap0/swlan0), по узлу плитки и по подписи, которую «Центр управления» показывает сверху после нажатия («Точка доступа откл.»); если состояние до нажатия неизвестно, нажатие делается и по результату при необходимости исправляется повторным. Откат: AutomationAccessibilityService.kt 1.0 (вместе с AutomationTiles.kt и методами automationTeach / automationTileClear).
@@ -132,12 +133,20 @@ class AutomationAccessibilityService : AccessibilityService() {
         private const val POLL_MAX = 10
         private const val TEACH_TIMEOUT_MS = 60_000L
 
+        /** Страховка: невидимое окно, съедающее касания, снимается само, даже если сессия зависла. */
+        private const val BLOCK_WATCHDOG_MS = 120_000L
+
         /** Пауза между нажатиями на значки собственной карточки: экран успевает принять нажатие. */
         private const val CUSTOM_GAP_MS = 350L
 
         /** Свайп вниз открывает шторку из правой части строки состояния: правее выреза камеры, на значках связи и батареи. */
         private const val SWIPE_X = 0.84f
         private const val SWIPE_END_Y = 0.62f
+
+        /** Свайп вверх закрывает шторку: правая часть экрана (как и при открытии), от середины почти до верха. */
+        private const val SWIPE_UP_X = 0.84f
+        private const val SWIPE_UP_FROM_Y = 0.55f
+        private const val SWIPE_UP_TO_Y = 0.05f
 
 
         /** Включена ли служба в настройках доступности телефона (не обязательно уже соединена: см. [instance]). */
@@ -170,6 +179,9 @@ class AutomationAccessibilityService : AccessibilityService() {
     private val baseHeights = HashMap<Int, Int>()
     private var overlay: View? = null
     private var teachTimeout: Runnable? = null
+    private var blocker: View? = null
+    private var blockerParams: WindowManager.LayoutParams? = null
+    private var blockerWatchdog: Runnable? = null
 
     override fun onServiceConnected() {
         super.onServiceConnected()
@@ -186,6 +198,7 @@ class AutomationAccessibilityService : AccessibilityService() {
     override fun onUnbind(intent: Intent?): Boolean {
         if (instance === this) instance = null
         removeOverlay()
+        removeBlocker()
         handler.removeCallbacksAndMessages(null)
         releaseWake()
         return super.onUnbind(intent)
@@ -194,6 +207,7 @@ class AutomationAccessibilityService : AccessibilityService() {
     override fun onDestroy() {
         if (instance === this) instance = null
         removeOverlay()
+        removeBlocker()
         handler.removeCallbacksAndMessages(null)
         releaseWake()
         super.onDestroy()
@@ -218,6 +232,7 @@ class AutomationAccessibilityService : AccessibilityService() {
         }
         busy = true
         current = t
+        if (!t.teach && AutomationSchedule.blockTouch(applicationContext)) showBlocker() else removeBlocker()
         val woke = ensureAwake()
         if (!sessionOn) {
             sessionOn = true
@@ -269,7 +284,8 @@ class AutomationAccessibilityService : AccessibilityService() {
         if (!sessionOn) return
         val wasOff = screenWasOff
         if (shadeOpen) {
-            performGlobalAction(GLOBAL_ACTION_BACK)
+            // шторка закрывается свайпом вверх по правой части экрана; «назад» — только если жест не удался
+            if (!swipeUp()) performGlobalAction(GLOBAL_ACTION_BACK)
             shadeOpen = false
         }
         handler.postDelayed({
@@ -281,10 +297,11 @@ class AutomationAccessibilityService : AccessibilityService() {
                 handler.postDelayed({
                     if (busy) return@postDelayed
                     releaseWake()
+                    removeBlocker()
                     sessionOn = false
                 }, 800L)
             }, 500L)
-        }, 600L)
+        }, 900L)
     }
 
     // ---------- шторка: свайп справа от камеры ----------
@@ -308,7 +325,85 @@ class AutomationAccessibilityService : AccessibilityService() {
         p.moveTo(x, y0)
         p.lineTo(x, y1)
         val g = GestureDescription.Builder().addStroke(GestureDescription.StrokeDescription(p, 0L, 320L)).build()
-        return try { dispatchGesture(g, null, null) } catch (e: Exception) { false }
+        return dispatchPassing(g)
+    }
+
+    /** Свайп вверх по правой части экрана — закрывает шторку. */
+    private fun swipeUp(): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N) return false
+        val x = screenW() * SWIPE_UP_X
+        val p = Path()
+        p.moveTo(x, screenH() * SWIPE_UP_FROM_Y)
+        p.lineTo(x, screenH() * SWIPE_UP_TO_Y)
+        val g = GestureDescription.Builder().addStroke(GestureDescription.StrokeDescription(p, 0L, 300L)).build()
+        return dispatchPassing(g)
+    }
+
+    /**
+     * Выполнить собственный жест службы. Окно-блокировщик касаний ([showBlocker]) на время жеста делается «прозрачным для касаний»,
+     * иначе жест упёрся бы в него самого; когда жест закончен или отменён — блокировка возвращается.
+     */
+    private fun dispatchPassing(g: GestureDescription): Boolean {
+        setBlockerTouchable(false)
+        val cb = object : AccessibilityService.GestureResultCallback() {
+            override fun onCompleted(gestureDescription: GestureDescription?) { setBlockerTouchable(true) }
+            override fun onCancelled(gestureDescription: GestureDescription?) { setBlockerTouchable(true) }
+        }
+        val ok = try { dispatchGesture(g, cb, handler) } catch (e: Exception) { false }
+        if (!ok) setBlockerTouchable(true)
+        return ok
+    }
+
+    // ---------- блокировка касаний пользователя на время работы ----------
+
+    /** Невидимое окно на весь экран поверх всего (в том числе поверх шторки): съедает касания пользователя, пока идёт сессия. */
+    private fun showBlocker() {
+        armBlockerWatchdog()
+        if (blocker != null) { setBlockerTouchable(true); return }
+        try {
+            val wm = getSystemService(Context.WINDOW_SERVICE) as WindowManager
+            val v = FrameLayout(this)
+            v.isClickable = true
+            v.setOnTouchListener { _, _ -> true }
+            val lp = WindowManager.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT,
+                WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+                PixelFormat.TRANSLUCENT
+            )
+            wm.addView(v, lp)
+            blocker = v
+            blockerParams = lp
+        } catch (e: Exception) {
+            blocker = null
+            blockerParams = null
+        }
+    }
+
+    /** true — окно ловит касания (блокировка включена); false — касания проходят насквозь (идёт жест самой службы). */
+    private fun setBlockerTouchable(touchable: Boolean) {
+        val v = blocker ?: return
+        val lp = blockerParams ?: return
+        val f = if (touchable) lp.flags and WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE.inv() else lp.flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
+        if (f == lp.flags) return
+        lp.flags = f
+        try { (getSystemService(Context.WINDOW_SERVICE) as WindowManager).updateViewLayout(v, lp) } catch (e: Exception) { }
+    }
+
+    private fun armBlockerWatchdog() {
+        blockerWatchdog?.let { handler.removeCallbacks(it) }
+        val r = Runnable { removeBlocker() }
+        blockerWatchdog = r
+        handler.postDelayed(r, BLOCK_WATCHDOG_MS)
+    }
+
+    private fun removeBlocker() {
+        blockerWatchdog?.let { handler.removeCallbacks(it) }
+        blockerWatchdog = null
+        val v = blocker ?: return
+        blocker = null
+        blockerParams = null
+        try { (getSystemService(Context.WINDOW_SERVICE) as WindowManager).removeView(v) } catch (e: Exception) { }
     }
 
     /** Запоминает размеры окон до свайпа: экран блокировки и прочее, что уже было большим, шторкой не считается. */
@@ -698,7 +793,7 @@ class AutomationAccessibilityService : AccessibilityService() {
             val p = Path()
             p.moveTo(loc.x, loc.y)
             val g = GestureDescription.Builder().addStroke(GestureDescription.StrokeDescription(p, 0L, 60L)).build()
-            return try { dispatchGesture(g, null, null) } catch (e: Exception) { false }
+            return dispatchPassing(g)
         }
         return false
     }

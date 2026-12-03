@@ -1,4 +1,5 @@
 package com.app.lifetracker
+// Версия: 2.2 (03.12) — настройка вкладки «Блокировать действия пользователя на время выполнения действий» ([blockTouch] / [setBlockTouch], одна на всю вкладку, по умолчанию выключена); в состояние для страницы добавлено поле `blockTouch`. Откат: AutomationSchedule.kt 2.1.
 // Версия: 2.1 (03.12) — встроенные «Режим полёта» и «Точка доступа» убраны: расписание только у собственных карточек ([AutomationCustom]); старые правила и плитки при первом запуске стираются; удалены `save`, `tiles`, `airplaneNow`. Откат: AutomationSchedule.kt 2.0.
 // Версия: 2.0 (03.12) — в расписание (будильник, догон пропущенного, «ближайшее действие») входят и собственные карточки с событием «по расписанию» ([AutomationCustom]); в состояние для страницы добавлен массив `custom`; [afterCustomChange]. Откат: AutomationSchedule.kt 1.1.
 // Версия: 1.1 (03.12) — в состояние для страницы добавлено поле `tiles` (какие плитки уже показаны службе: AutomationTiles). Откат: AutomationSchedule.kt 1.0.
@@ -29,6 +30,7 @@ object AutomationSchedule {
     private const val PREFS = "automation_schedule"
     private const val KEY_LAST = "last_check"
     private const val KEY_LOG = "log"
+    private const val KEY_BLOCK_TOUCH = "block_touch"
     private const val REQUEST_ALARM = 7431
     private const val NOTIFICATION_ID = 16
     private const val CHANNEL = "automation_fail"
@@ -105,8 +107,19 @@ object AutomationSchedule {
             .put("enabled", AutomationAccessibilityService.isEnabledInSettings(c))
             .put("connected", AutomationAccessibilityService.instance != null))
         o.put("custom", AutomationCustom.stateJson(c)) // собственные карточки («+»)
+        o.put("blockTouch", blockTouch(c))
         o.put("sdk", Build.VERSION.SDK_INT)
         return o.toString()
+    }
+
+    // ---------- блокировка касаний на время выполнения ----------
+
+    /** Блокировать ли касания пользователя, пока служба выполняет действия (одна галочка на всю вкладку). */
+    fun blockTouch(c: Context): Boolean =
+        try { c.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean(KEY_BLOCK_TOUCH, false) } catch (e: Exception) { false }
+
+    fun setBlockTouch(c: Context, on: Boolean) {
+        try { c.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putBoolean(KEY_BLOCK_TOUCH, on).apply() } catch (e: Exception) { }
     }
 
     // ---------- ход работы ----------
