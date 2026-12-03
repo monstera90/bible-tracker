@@ -536,6 +536,7 @@ var MAX_ZOOM = 5;
     }
     saveNow();
     updateBar();
+    return it.id;
   }
   function closeTaskPick(){
     var o = q("deskTaskPick");
@@ -2055,14 +2056,27 @@ var MAX_ZOOM = 5;
     if(dlg) dlg.className = "desk-dlg";
     dlgState = null;
   }
-  // новая задача со стола: проект страницы (создаётся при первой задаче) + задача в Inbox, привязанная к проекту
+  // новая задача со стола: пустая карточка сразу в правке, без отдельного окна. Не написали текст — задача удаляется.
+  // Если у страницы есть проект (page.projectId) — задача привязывается к нему, иначе просто падает в Inbox.
   function openNewTask(){
-    if(!tasksApi || !tasksApi.createProject || !tasksApi.createInboxTask){ toast("Новые задачи со стола недоступны."); return; }
+    if(!tasksApi || !tasksApi.createFreshInboxTask || !tasksApi.edit){ toast("Новые задачи со стола недоступны."); return; }
     var pg = page();
     if(pg.items.length >= MAX_ITEMS){ toast("На странице уже " + MAX_ITEMS + " элементов."); return; }
     var pid = null;
     try{ if(pg.projectId && tasksApi.projectAlive(pg.projectId)) pid = pg.projectId; }catch(e){}
-    openTextDlg({ mode: "task", projectId: pid });
+    var tid = null;
+    try{
+      tid = tasksApi.createFreshInboxTask(pid);
+      var itemId = addTaskItem(tid);
+      if(!itemId){ // карточка не встала на стол — пустую задачу не оставляем
+        try{ if(tasksApi.discard) tasksApi.discard(tid); }catch(e2){}
+        return;
+      }
+      tasksApi.edit(tid, function(){ afterTask(itemId); }); // вызывается из нажатия: фокус и клавиатура откроются сразу
+    }catch(e3){
+      dlog("новая задача: " + (e3 && e3.message ? e3.message : e3));
+      toast("Не удалось создать задачу.");
+    }
   }
   function okNewTask(st){
     var ta = q("deskDlgText"), pr = q("deskDlgProj");

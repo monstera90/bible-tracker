@@ -7670,6 +7670,17 @@
       saveTaskData(id, {text: name, tab: "projects", checked: false, checkedAt: null, completionKey: null, nextForProjectId: null, flag: null, inWork: false});
       return id;
     },
+    // Новая пустая задача прямо со стола: как кнопка «+» во вкладках — запись создаётся пустой и помечается «новой»
+    // (freshTaskIds), поэтому если правку закончили без текста, setTaskText её удаляет. Правка открывается через edit().
+    createFreshInboxTask: function(projectId){
+      var id = genTaskId();
+      saveTaskData(id, {text: "", tab: "inbox", checked: false, checkedAt: null, completionKey: null, nextForProjectId: projectId || null, flag: null, inWork: false});
+      freshTaskIds[id] = true;
+      return id;
+    },
+    // открыть поле правки в уже смонтированной карточке задачи (mount должен быть вызван раньше)
+    edit: function(id, onAfter){ renderTaskRowEdit(id, "desk", onAfter); },
+    discard: function(id){ removeFreshEmptyTask(id); }, // карточка не встала на стол — пустую задачу не оставляем
     createInboxTask: function(text, projectId){
       var id = genTaskId();
       saveTaskData(id, {text: text, tab: "inbox", checked: false, checkedAt: null, completionKey: null, nextForProjectId: projectId || null, flag: null, inWork: false});
@@ -26076,6 +26087,7 @@
     personalViewSet(id, null, deletedAt); // шаг 8: и в вид (флаг cutover)
     saveLocalStateNow();
     scheduleCloudPush();
+    deskTasksChanged(); // удалённая задача уходит и со стола
     // см. пояснение у setTaskText выше — удаление задачи тоже может освободить картинку,
     // вставленную только в неё
     if(MdEditor && MdEditor.markMediaReferencesDirty) MdEditor.markMediaReferencesDirty();
