@@ -1,6 +1,7 @@
 /* ===========================================================================
    automation.js
-   Версия: 2.1 (03.12)
+   Версия: 2.2 (03.12)
+   2.2 (03.12): кнопки «i» и «+» — как на других вкладках (вкладка «Виджеты»): ряд `.mdeditor-fab-row` из кнопок `.mdeditor-fab-btn` 30×30 в правом нижнем углу окна; «i» открывает отдельный экран описания, «домик» возвращает на вкладку. Откат: automation.js 2.1.
    2.1 (03.12): встроенные «Режим полёта» и «Точка доступа» убраны — человек сам решает, что автоматизировать: остались только собственные карточки («+»). Откат: automation.js 2.0.
    2.0 (03.12): (1) все описания убраны с экрана в кнопку «i» внизу — на экране только названия функций, состояния и кнопки; (2) кнопка «+» внизу добавляет собственную карточку (не привязана к режиму полёта или точке доступа): заглавие, событие («По расписанию» / «Начало тренировки» / «Окончание тренировки») и список значков шторки («Добавить значок» → касание иконки в открытой шторке); значки нажимаются по очереди с паузой в доли секунды; вместо «Включить» / «Выключить» одна кнопка «Проверить». «По расписанию» у карточки — правила «нажать в ЧЧ:ММ» в выбранные дни (механизм расписания тот же, что у режима полёта). Мост: automationCustomSave / automationCustomRun / automationCustomTileDel, значок добавляется через automationTeach("c:" + id); состояние карточек — массив `custom` в automationGet. Откат: automation.js 1.1.
    1.1 (03.12): у плиток режима полёта и точки доступа в шторке нет надписей, а расположение у каждого своё — под каждой функцией блок «Плитка в шторке»: кнопка «Показать плитку» (мост automationTeach: открывается шторка, пользователь касается нужной иконки, оболочка запоминает место) и «Забыть» (automationTileClear). Шторка открывается свайпом из правой части строки состояния (правее камеры). В «Что видит служба» теперь ещё и нажимаемые узлы шторки.
@@ -31,7 +32,10 @@
   var statusText = "";
   var statusCls = "";
   var refreshTimers = [];
-  var infoOpen = false;
+  var infoScreen = false; // открыт экран описания («i»)
+  var PLUS_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14"></path><path d="M5 12h14"></path></svg>';
+  var INFO_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"></circle><path d="M12 11v5.5"></path><circle cx="12" cy="7.6" r="0.6" fill="currentColor"></circle></svg>';
+  var HOME_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 11.5L12 4l8 7.5"></path><path d="M6 10v9a1 1 0 0 0 1 1h10a1 1 0 0 0 1-1v-9"></path><path d="M10 20v-5h4v5"></path></svg>';
   var delArmId = "";
   var delArmAt = 0;
 
@@ -133,14 +137,8 @@
       ".aut-status{font-size:13px;line-height:1.35;min-height:18px;margin:6px 0 0;color:var(--ink-soft,#6a6080);}" +
       ".aut-status.ok{color:var(--status-ok,#2fa15f);}" +
       ".aut-status.err{color:var(--status-err,#b0432e);}" +
-      ".aut-bar{position:sticky;bottom:0;z-index:5;margin:14px 0 0;padding:8px 0 calc(8px + env(safe-area-inset-bottom,0px));background:var(--parchment,#f4f0f8);border-top:1px solid var(--wood,#8f7fb8);}" +
-      ".aut-barbtns{display:flex;align-items:center;gap:10px;}" +
-      ".aut-plus,.aut-i{font:inherit;width:44px;height:44px;border-radius:50%;border:1px solid var(--wood,#8f7fb8);background:var(--parchment,#f4f0f8);color:var(--wood-dark,#6a5a91);cursor:pointer;padding:0;line-height:1;}" +
-      ".aut-plus{font-size:28px;background:var(--wood,#8f7fb8);color:var(--parchment,#f4f0f8);}" +
-      ".aut-i{font-size:20px;font-weight:700;font-family:Georgia,serif;font-style:italic;margin-left:auto;}" +
-      ".aut-i.on{background:var(--wood,#8f7fb8);color:var(--parchment,#f4f0f8);}" +
-      ".aut-info{max-height:55vh;overflow-y:auto;margin:0 0 8px;padding:8px 10px;border:1px solid var(--wood,#8f7fb8);border-radius:12px;background:var(--parchment,#f4f0f8);}" +
-      ".aut-info[hidden]{display:none;}" +
+      ".aut-pad{height:48px;}" +
+      ".aut-info{margin:0;}" +
       ".aut-info p{font-size:13px;line-height:1.4;color:var(--ink,#3b3350);margin:0 0 8px;}" +
       ".aut-info b{color:var(--wood-dark,#6a5a91);}";
     document.head.appendChild(st);
@@ -270,6 +268,17 @@
       c.innerHTML = '<h3 class="common-tab-title">Автоматизация</h3><div class="mood-diagram-empty">Не удалось получить настройки.</div>';
       return;
     }
+    if(infoScreen){
+      c.innerHTML =
+        '<div id="' + ROOT_ID + '">' +
+          '<h3 class="common-tab-title">Автоматизация — описание</h3>' +
+          '<div class="aut-info">' + infoHtml(st) + '</div>' +
+          '<div class="aut-pad"></div>' +
+          '<div class="mdeditor-fab-row"><button type="button" class="mdeditor-fab-btn" data-act="home" title="Назад к автоматизации">' + HOME_SVG + '</button></div>' +
+        '</div>';
+      bind();
+      return;
+    }
     var canCustom = customBridge(b);
     var cards = "";
     if(canCustom) for(var k = 0; k < st.custom.length; k++) cards += customBlock(st.custom[k]);
@@ -284,12 +293,10 @@
         '<div class="aut-btns"><button type="button" class="aut-btn" data-act="diag">Что видит служба</button>' +
           '<button type="button" class="aut-btn danger" data-act="clear-log">Очистить журнал</button></div>' +
         '<div class="aut-status ' + statusCls + '" id="autStatus">' + esc(statusText) + '</div>' +
-        '<div class="aut-bar">' +
-          '<div class="aut-info" id="autInfo"' + (infoOpen ? "" : " hidden") + '>' + infoHtml(st) + '</div>' +
-          '<div class="aut-barbtns">' +
-            (canCustom ? '<button type="button" class="aut-plus" data-act="cadd" aria-label="Новая карточка">+</button>' : '') +
-            '<button type="button" class="aut-i' + (infoOpen ? " on" : "") + '" id="autInfoBtn" data-act="info" aria-label="Описание">i</button>' +
-          '</div>' +
+        '<div class="aut-pad"></div>' +
+        '<div class="mdeditor-fab-row">' +
+          '<button type="button" class="mdeditor-fab-btn" data-act="info" title="Описание" aria-label="Описание">' + INFO_SVG + '</button>' +
+          (canCustom ? '<button type="button" class="mdeditor-fab-btn" data-act="cadd" title="Новая карточка" aria-label="Новая карточка">' + PLUS_SVG + '</button>' : '') +
         '</div>' +
       '</div>';
     bind();
@@ -437,13 +444,8 @@
     if(act === "open-acc"){ try{ b.automationOpenAccessibility(); }catch(e){} return; }
     if(act === "open-info"){ try{ b.automationOpenAppInfo(); }catch(e){} return; }
     if(act === "clear-log"){ try{ b.automationClearLog(); }catch(e){} setStatus("Журнал очищен.", ""); render(); return; }
-    if(act === "info"){
-      infoOpen = !infoOpen;
-      var box = document.getElementById("autInfo");
-      if(box) box.hidden = !infoOpen;
-      t.classList.toggle("on", infoOpen);
-      return;
-    }
+    if(act === "info"){ infoScreen = true; render(); return; }
+    if(act === "home"){ infoScreen = false; render(); return; }
     if(act === "cadd"){
       var s0 = readState(); if(!s0) return;
       var list0 = collectCustom(s0);
