@@ -1,4 +1,5 @@
 package com.app.lifetracker
+// Версия: 4.0 (03.12) — встроенные «Режим полёта» и «Точка доступа» убраны: остались только собственные карточки ([AutomationCustom]) и «Что видит служба». Удалены проверка состояния плитки, повторные нажатия и поиск по названию. Откат: AutomationAccessibilityService.kt 3.0.
 // Версия: 3.0 (03.12) — собственные карточки вкладки «Автоматизация» ([AutomationCustom]): задание `c:<id>` — открыть шторку и по очереди (пауза [CUSTOM_GAP_MS]) нажать на все значки карточки; «Добавить значок» запоминает значок в карточке; для событий тренировки перед началом пауза [AutomationTask.startDelayMs]. Откат: AutomationAccessibilityService.kt 2.0.
 // Версия: 2.0 (03.12) — плитки без надписей и свайп справа от камеры. (1) У плиток «Режим полёта» и «Точка доступа» в «Центре управления» нет названий, а расположение у каждого своё: плитку один раз показывают («Показать плитку» → касание иконки в открытой шторке, [AutomationRunner.requestTeach]); запоминается место (доли экрана) и признаки узла ([AutomationTiles]). При переключении плитка ищется так: по признакам узла → по названию (если у прошивки оно есть) → по запомненному месту (касание пальцем через dispatchGesture). (2) Шторка открывается СВАЙПОМ вниз из правой части строки состояния — правее выреза камеры, в области значков связи и батареи (x ≈ 84% ширины), чтобы не попасть на плавающий остров, часы и плашки приложения; не вышло — запасной путь GLOBAL_ACTION_QUICK_SETTINGS. Открыта ли шторка, определяется по появлению большого окна не-приложения (экран блокировки, уже стоявший на экране, не считается). (3) Результат проверяется по системе (режим полёта — Settings.Global; точка доступа — WifiManager, интерфейс ap0/swlan0), по узлу плитки и по подписи, которую «Центр управления» показывает сверху после нажатия («Точка доступа откл.»); если состояние до нажатия неизвестно, нажатие делается и по результату при необходимости исправляется повторным. Откат: AutomationAccessibilityService.kt 1.0 (вместе с AutomationTiles.kt и методами automationTeach / automationTileClear).
 // Версия: 1.0 (02.12) — служба доступности вкладки «Автоматизация»: по заданию будит экран, открывает шторку, находит плитку по надписи и нажимает, проверяет результат и закрывает шторку.
@@ -39,7 +40,6 @@ import java.util.ArrayDeque
  * [teach] — не переключать, а запомнить место плитки.
  */
 class AutomationTask(val feature: String, val turnOn: Boolean, val source: String, val teach: Boolean = false) {
-    var attempt = 0
     /** Пауза перед началом (для событий тренировки). */
     var startDelayMs = 0L
     /** Значки собственной карточки, которые нажимаются по очереди ([AutomationCustom]). */
@@ -57,7 +57,7 @@ object AutomationRunner {
 
     /** true — задание принято (служба работает или вот-вот запустится); false — отказ, причина записана в журнал. */
     fun request(c: Context, feature: String, turnOn: Boolean, source: String): Boolean {
-        if (feature != AutomationPlan.AIRPLANE && feature != AutomationPlan.HOTSPOT && feature != DIAG && AutomationCustom.get(c, feature) == null) return false
+        if (feature != DIAG && AutomationCustom.get(c, feature) == null) return false
         return submit(c, AutomationTask(feature, turnOn, source))
     }
 
@@ -72,7 +72,7 @@ object AutomationRunner {
 
     /** «Показать плитку»: шторка откроется, пользователь коснётся нужной иконки, служба запомнит её место. */
     fun requestTeach(c: Context, feature: String): Boolean {
-        if (feature != AutomationPlan.AIRPLANE && feature != AutomationPlan.HOTSPOT && AutomationCustom.get(c, feature) == null) return false
+        if (AutomationCustom.get(c, feature) == null) return false
         return submit(c, AutomationTask(feature, true, AutomationSchedule.SOURCE_MANUAL, true))
     }
 
@@ -130,10 +130,6 @@ class AutomationAccessibilityService : AccessibilityService() {
         private const val OPEN_MS = 1000L
         private const val POLL_MS = 500L
         private const val POLL_MAX = 10
-        private const val VERIFY_FIRST_MS = 1500L
-        private const val VERIFY_MS = 1000L
-        private const val VERIFY_MAX = 7
-        private const val MAX_ATTEMPTS = 3
         private const val TEACH_TIMEOUT_MS = 60_000L
 
         /** Пауза между нажатиями на значки собственной карточки: экран успевает принять нажатие. */
@@ -143,8 +139,6 @@ class AutomationAccessibilityService : AccessibilityService() {
         private const val SWIPE_X = 0.84f
         private const val SWIPE_END_Y = 0.62f
 
-        val AIRPLANE_LABELS = listOf("режим полёта", "режим полета", "авиарежим", "в самолёте", "в самолете", "airplane", "aeroplane", "flight mode")
-        val HOTSPOT_LABELS = listOf("точка доступа", "режим модема", "мобильная точка", "hotspot", "tethering")
 
         /** Включена ли служба в настройках доступности телефона (не обязательно уже соединена: см. [instance]). */
         fun isEnabledInSettings(c: Context): Boolean {
@@ -173,7 +167,6 @@ class AutomationAccessibilityService : AccessibilityService() {
     private var screenWasOff = false
     private var wake: PowerManager.WakeLock? = null
     private var pollCount = 0
-    private var verifyCount = 0
     private val baseHeights = HashMap<Int, Int>()
     private var overlay: View? = null
     private var teachTimeout: Runnable? = null
@@ -243,7 +236,7 @@ class AutomationAccessibilityService : AccessibilityService() {
     }
 
     private fun title(feature: String): String =
-        if (AutomationCustom.isCustom(feature)) AutomationCustom.title(applicationContext, feature) else if (feature == AutomationPlan.AIRPLANE) "Режим полёта" else "Точка доступа"
+        if (AutomationCustom.isCustom(feature)) AutomationCustom.title(applicationContext, feature) else "Что видит служба"
 
     // ---------- экран ----------
 
@@ -391,7 +384,6 @@ class AutomationAccessibilityService : AccessibilityService() {
     private fun begin(t: AutomationTask) {
         if (current !== t) return
         pollCount = 0
-        verifyCount = 0
         if (t.teach) {
             openThen(t) { showTeachOverlay(t) }
             return
@@ -404,12 +396,7 @@ class AutomationAccessibilityService : AccessibilityService() {
             runCustom(t)
             return
         }
-        val now = readActual(t.feature)
-        if (now != null && now == t.turnOn) {
-            finish(t, true, if (t.turnOn) "уже включён — нажимать не пришлось" else "уже выключен — нажимать не пришлось")
-            return
-        }
-        openThen(t) { findAndClick(t) }
+        finish(t, false, "неизвестное задание")
     }
 
     /** Собственная карточка: открыть шторку и по очереди нажать на все её значки (между нажатиями [CUSTOM_GAP_MS]). */
@@ -454,74 +441,6 @@ class AutomationAccessibilityService : AccessibilityService() {
         }
         pollCount = 0
         handler.postDelayed({ customStep(t, idx + 1) }, CUSTOM_GAP_MS)
-    }
-
-    private fun findAndClick(t: AutomationTask) {
-        if (current !== t) return
-        val loc = locateTile(t.feature)
-        if (loc == null) {
-            pollCount++
-            if (pollCount < POLL_MAX) {
-                handler.postDelayed({ findAndClick(t) }, POLL_MS)
-            } else {
-                finish(t, false, "плитка «" + title(t.feature) + "» не найдена: покажите её приложению кнопкой «Показать плитку» на вкладке «Автоматизация»")
-            }
-            return
-        }
-        if (loc.node == null && !shadeLooksOpen()) {
-            // место известно, но убедиться, что шторка открыта, нельзя — на экране может быть что-то другое, вслепую не касаемся
-            pollCount++
-            if (pollCount < POLL_MAX) {
-                handler.postDelayed({ findAndClick(t) }, POLL_MS)
-            } else {
-                finish(t, false, "шторка быстрых настроек не открылась (возможно, поверх строки состояния окно, не пропускающее свайп) — плитку не нажимал")
-            }
-            return
-        }
-        val actual = readActual(t.feature)
-        val known = actual ?: loc.node?.let { tileState(it) }
-        if (known != null && known == t.turnOn) {
-            finish(t, true, if (t.turnOn) "уже включён" else "уже выключен")
-            return
-        }
-        // known == null: состояние до нажатия неизвестно — нажимаем, а результат проверит [verify] (при ошибке нажмёт ещё раз)
-        if (!tap(loc, t.attempt >= 1)) {
-            finish(t, false, "не удалось нажать на плитку «" + title(t.feature) + "»")
-            return
-        }
-        verifyCount = 0
-        handler.postDelayed({ verify(t) }, VERIFY_FIRST_MS)
-    }
-
-    private fun verify(t: AutomationTask) {
-        if (current !== t) return
-        var state = readActual(t.feature)
-        if (state == null) {
-            val l = locateTile(t.feature)
-            val n = l?.node
-            state = if (n != null) tileState(n) else null
-        }
-        if (state == null) state = bannerState(t.feature) // подпись сверху шторки после нажатия, например «Точка доступа откл.»
-        if (state == null) {
-            finish(t, true, "нажато, но результат проверить не удалось (состояние не читается)")
-            return
-        }
-        if (state == t.turnOn) {
-            finish(t, true, if (t.turnOn) "включён" else "выключен")
-            return
-        }
-        verifyCount++
-        if (verifyCount < VERIFY_MAX) {
-            handler.postDelayed({ verify(t) }, VERIFY_MS)
-            return
-        }
-        t.attempt++
-        if (t.attempt < MAX_ATTEMPTS) {
-            pollCount = 0
-            handler.postDelayed({ findAndClick(t) }, POLL_MS)
-            return
-        }
-        finish(t, false, "нажал на плитку «" + title(t.feature) + "» " + t.attempt + " раз(а), но состояние не изменилось")
     }
 
     // ---------- обучение: «покажите, где плитка» ----------
@@ -598,17 +517,12 @@ class AutomationAccessibilityService : AccessibilityService() {
         val cls = target?.className?.toString() ?: ""
         val tile = AutomationTiles.Tile(x / w, y / h, id, desc, text, cls)
         val how = if (id.isNotEmpty() || desc.isNotEmpty() || text.isNotEmpty()) "место и признаки значка" else "место на экране"
-        if (AutomationCustom.isCustom(t.feature)) {
-            val n = AutomationCustom.addTile(applicationContext, t.feature, tile)
-            if (n > 0) {
-                finish(t, true, "запомнил значок №" + n + " карточки «" + title(t.feature) + "» (" + how + ", " + (x / w * 100).toInt() + "% × " + (y / h * 100).toInt() + "%)")
-            } else {
-                finish(t, false, "значок не сохранён: карточка удалена или в ней уже " + AutomationCustom.MAX_TILES + " значков")
-            }
-            return
+        val n = AutomationCustom.addTile(applicationContext, t.feature, tile)
+        if (n > 0) {
+            finish(t, true, "запомнил значок №" + n + " карточки «" + title(t.feature) + "» (" + how + ", " + (x / w * 100).toInt() + "% × " + (y / h * 100).toInt() + "%)")
+        } else {
+            finish(t, false, "значок не сохранён: карточка удалена или в ней уже " + AutomationCustom.MAX_TILES + " значков")
         }
-        AutomationTiles.set(applicationContext, t.feature, tile)
-        finish(t, true, "запомнил плитку «" + title(t.feature) + "» (" + how + ", " + (x / w * 100).toInt() + "% × " + (y / h * 100).toInt() + "%)")
     }
 
     /** Самый маленький видимый узел чужих окон под точкой ([x], [y]), у которого есть признаки или который нажимается. */
@@ -646,103 +560,8 @@ class AutomationAccessibilityService : AccessibilityService() {
 
     // ---------- состояние ----------
 
-    /** Фактическое состояние; null — прочитать нечем. */
-    private fun readActual(feature: String): Boolean? {
-        if (feature == AutomationPlan.AIRPLANE) {
-            return try { Settings.Global.getInt(contentResolver, Settings.Global.AIRPLANE_MODE_ON, 0) != 0 } catch (e: Exception) { null }
-        }
-        return hotspotState()
-    }
-
-    /** Точка доступа: ответ WifiManager, если система его отдаёт; иначе «включена», если виден поднятый интерфейс ap0/swlan0; иначе null (не определено, а не «выключена»). */
-    private fun hotspotState(): Boolean? {
-        try {
-            val wm = applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager
-            val r = wm.javaClass.getMethod("isWifiApEnabled").invoke(wm)
-            if (r is Boolean) return r
-        } catch (e: Throwable) { }
-        try {
-            val re = Regex("^(ap|swlan|softap)[0-9]*$")
-            val en = NetworkInterface.getNetworkInterfaces()
-            while (en != null && en.hasMoreElements()) {
-                val ni = en.nextElement()
-                val name = ni.name ?: continue
-                if (!re.matches(name) || !ni.isUp) continue
-                val addrs = ni.inetAddresses
-                while (addrs.hasMoreElements()) {
-                    val a = addrs.nextElement()
-                    if (a is Inet4Address && !a.isLoopbackAddress) return true
-                }
-            }
-        } catch (e: Throwable) { }
-        return null
-    }
-
-    private fun parseOnOff(s: String?): Boolean? {
-        if (s.isNullOrBlank()) return null
-        val t = s.lowercase()
-        if (t.contains("выкл") || t.contains("откл") || t.contains("disabled") || Regex("\\boff\\b").containsMatchIn(t)) return false
-        if (t.contains("вкл") || t.contains("enabled") || t.contains("active") || Regex("\\bon\\b").containsMatchIn(t)) return true
-        return null
-    }
-
-    /** Состояние плитки: галочка, описание состояния, описание или надпись («Вкл» / «Выкл»); null — плитка его не показывает. */
-    private fun tileState(node: AccessibilityNodeInfo): Boolean? {
-        val holder = clickableOf(node) ?: node
-        val list = ArrayList<AccessibilityNodeInfo>()
-        var n: AccessibilityNodeInfo? = node
-        var k = 0
-        while (n != null && k < 4) {
-            list.add(n)
-            n = n.parent
-            k++
-        }
-        collect(holder, list, 40)
-        for (x in list) if (x.isCheckable) return x.isChecked
-        for (x in list) {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                val r = parseOnOff(x.stateDescription?.toString())
-                if (r != null) return r
-            }
-            val r2 = parseOnOff(x.contentDescription?.toString())
-            if (r2 != null) return r2
-        }
-        for (x in list) {
-            val r3 = parseOnOff(x.text?.toString())
-            if (r3 != null) return r3
-        }
-        return null
-    }
-
-    /** Подпись сверху шторки после нажатия («Точка доступа откл.», «Режим полёта вкл.»): читается среди текстов чужих окон. */
-    private fun bannerState(feature: String): Boolean? {
-        val labels = labelsFor(feature)
-        for (pass in 0..1) {
-            for (root in roots(pass == 0)) {
-                val q = ArrayDeque<AccessibilityNodeInfo>()
-                q.add(root)
-                var n = 0
-                while (!q.isEmpty() && n < 900) {
-                    val x = q.poll() ?: break
-                    n++
-                    val t = nodeText(x)
-                    if (t.isNotEmpty() && t.length < 60 && labels.any { t.contains(it) }) {
-                        val r = parseOnOff(t)
-                        if (r != null) return r
-                    }
-                    for (i in 0 until x.childCount) {
-                        val ch = x.getChild(i) ?: continue
-                        q.add(ch)
-                    }
-                }
-            }
-        }
-        return null
-    }
-
     // ---------- поиск и нажатие ----------
 
-    private fun labelsFor(feature: String): List<String> = if (feature == AutomationPlan.AIRPLANE) AIRPLANE_LABELS else HOTSPOT_LABELS
 
     /** Корни окон для поиска: сначала окна не-приложений (шторка, центр управления), потом остальные; собственные окна приложения не берём никогда. */
     private fun roots(systemOnly: Boolean): List<AccessibilityNodeInfo> {
@@ -781,21 +600,6 @@ class AutomationAccessibilityService : AccessibilityService() {
             k++
         }
         return null
-    }
-
-    /** Складывает в [out] до [limit] узлов поддерева [root] (в ширину). */
-    private fun collect(root: AccessibilityNodeInfo, out: MutableList<AccessibilityNodeInfo>, limit: Int) {
-        val q = ArrayDeque<AccessibilityNodeInfo>()
-        q.add(root)
-        var added = 0
-        while (!q.isEmpty() && added < limit) {
-            val x = q.poll() ?: break
-            if (x !== root) { out.add(x); added++ }
-            for (i in 0 until x.childCount) {
-                val ch = x.getChild(i) ?: continue
-                q.add(ch)
-            }
-        }
     }
 
     /** Все видимые узлы чужих окон (до [limit]) — для поиска по признакам. */
@@ -868,8 +672,6 @@ class AutomationAccessibilityService : AccessibilityService() {
     }
 
     /** Плитка: по запомненным признакам → по названию → по запомненному месту. null — плитка не показана службе и по названию не находится. */
-    private fun locateTile(feature: String): Located? =
-        locateTileBy(AutomationTiles.get(applicationContext, feature), labelsFor(feature))
 
     /** То же для заданной плитки [tile] (может быть null) и названий [labels] (у собственных значков их нет). */
     private fun locateTileBy(tile: AutomationTiles.Tile?, labels: List<String>): Located? {

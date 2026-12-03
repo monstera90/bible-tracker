@@ -1,4 +1,5 @@
 package com.app.lifetracker
+// Версия: 31.7 (03.12) — убраны `automationSave` / `automationRunNow` / `automationTileClear` (встроенные «Режим полёта» и «Точка доступа» больше нет). Откат: NativeBridge.kt 31.6.
 // Версия: 31.6 (03.12) — вкладка «Автоматизация», собственные карточки: `automationCustomSave(json)` / `automationCustomRun(id)` / `automationCustomTileDel(id, index)` (значок добавляется через `automationTeach("c:" + id)`); начало тренировки запускает карточки с событием «начало тренировки» ([AutomationCustom.onTrigger]). Версию моста не меняет — страница проверяет наличие методов. Откат: NativeBridge.kt 31.5.
 // Версия: 31.5 (03.12) — `automationTeach(feature)` / `automationTileClear(feature)`: показать службе, где в шторке плитка режима полёта / точки доступа (у плиток нет надписей). Версию моста не меняет — страница проверяет наличие методов. Откат: NativeBridge.kt 31.4.
 // Версия: 31.4 (02.12) — вкладка «Автоматизация»: `automationGet()` / `automationSave(json)` / `automationRunNow(feature, on)` / `automationDiag()` / `automationClearLog()` / `automationOpenAccessibility()` / `automationOpenAppInfo()` (AutomationSchedule, AutomationRunner): режим полёта и точка доступа по расписанию через службу доступности. Версию моста не меняет — страница проверяет наличие методов. Откат: NativeBridge.kt 31.3.
@@ -1124,20 +1125,6 @@ class NativeBridge(private val activity: MainActivity) {
         return try { AutomationSchedule.stateJson(activity.applicationContext) } catch (e: Exception) { "{}" }
     }
 
-    /** Сохранить расписание: JSON {airplane:{enabled, rules:[{on, off, days}]}, hotspot:{…}}; минуты от полуночи (-1 — действие не нужно), days — маска ПН=1…ВС=64. true — сохранено, будильник пересчитан. */
-    @JavascriptInterface
-    fun automationSave(json: String?): Boolean {
-        if (!activity.pageTrusted) return false
-        return try { AutomationSchedule.save(activity.applicationContext, json) } catch (e: Exception) { false }
-    }
-
-    /** Переключить сейчас (проверка): feature — "airplane" | "hotspot", on — какое состояние нужно. true — задание принято службой, итог появится в журнале. */
-    @JavascriptInterface
-    fun automationRunNow(feature: String?, on: Boolean): Boolean {
-        if (!activity.pageTrusted || feature.isNullOrEmpty()) return false
-        return try { AutomationRunner.request(activity.applicationContext, feature, on, AutomationSchedule.SOURCE_MANUAL) } catch (e: Exception) { false }
-    }
-
     /** «Что видит служба»: открыть шторку и записать в журнал надписи, которые в ней видны (для подбора названий плиток на этой прошивке). */
     @JavascriptInterface
     fun automationDiag(): Boolean {
@@ -1174,13 +1161,6 @@ class NativeBridge(private val activity: MainActivity) {
     fun automationCustomTileDel(id: String?, index: Int): Boolean {
         if (!activity.pageTrusted || id.isNullOrEmpty()) return false
         return try { AutomationCustom.removeTile(activity.applicationContext, AutomationCustom.keyOf(id), index) } catch (e: Exception) { false }
-    }
-
-    /** Забыть запомненную плитку. */
-    @JavascriptInterface
-    fun automationTileClear(feature: String?): Boolean {
-        if (!activity.pageTrusted || feature.isNullOrEmpty()) return false
-        return try { AutomationTiles.clear(activity.applicationContext, feature); true } catch (e: Exception) { false }
     }
 
     @JavascriptInterface

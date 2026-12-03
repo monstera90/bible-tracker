@@ -1,4 +1,5 @@
 package com.app.lifetracker
+// Версия: 2.1 (03.12) — встроенные «Режим полёта» и «Точка доступа» убраны: расписание только у собственных карточек ([AutomationCustom]); старые правила и плитки при первом запуске стираются; удалены `save`, `tiles`, `airplaneNow`. Откат: AutomationSchedule.kt 2.0.
 // Версия: 2.0 (03.12) — в расписание (будильник, догон пропущенного, «ближайшее действие») входят и собственные карточки с событием «по расписанию» ([AutomationCustom]); в состояние для страницы добавлен массив `custom`; [afterCustomChange]. Откат: AutomationSchedule.kt 1.1.
 // Версия: 1.1 (03.12) — в состояние для страницы добавлено поле `tiles` (какие плитки уже показаны службе: AutomationTiles). Откат: AutomationSchedule.kt 1.0.
 // Версия: 1.0 (02.12) — вкладка «Автоматизация» настроек: режим полёта и точка доступа по расписанию. Расписание (по правилам «включить в … / выключить в … в такие-то дни», см. [AutomationPlan]) хранится в SharedPreferences и переживает перезапуск процесса и перезагрузку; на ближайшее время стоит один точный будильник ([AutomationAlarmReceiver]); сам «нажим» на плитки шторки делает служба доступности [AutomationAccessibilityService] через [AutomationRunner]. Телефон был выключен или приложение убито в нужное время — при следующем запуске ([restore] из BootRestore) применяется последнее пропущенное действие, если с него прошло не больше 2 часов ([GRACE_MS]). Журнал последних действий (30 записей) показывается на вкладке; сбой «по расписанию» ещё и уведомлением. Откат: удалить файл и вызовы из NativeBridge.kt / BootRestore.kt, приёмник и службу из AndroidManifest.xml.
@@ -50,7 +51,11 @@ object AutomationSchedule {
             loaded = true
             try {
                 val p = app.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-                for (name in AutomationPlan.FEATURES) features[name] = AutomationPlan.decode(p.getString(name, ""))
+                // встроенные «Режим полёта» и «Точка доступа» убраны (с 2.1): их старые правила и запомненные плитки стираются, чтобы ничего не срабатывало втихую
+                if (p.contains(AutomationPlan.AIRPLANE) || p.contains(AutomationPlan.HOTSPOT)) {
+                    p.edit().remove(AutomationPlan.AIRPLANE).remove(AutomationPlan.HOTSPOT).apply()
+                }
+                for (name in AutomationPlan.FEATURES) AutomationTiles.clear(app, name)
                 lastCheck = p.getLong(KEY_LAST, 0L)
                 val raw = p.getString(KEY_LOG, "") ?: ""
                 if (raw.isNotEmpty()) {
@@ -62,15 +67,6 @@ object AutomationSchedule {
                 }
             } catch (e: Exception) { }
         }
-    }
-
-    private fun persistFeatures() {
-        val c = ctx ?: return
-        try {
-            val ed = c.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
-            for (name in AutomationPlan.FEATURES) ed.putString(name, AutomationPlan.encode(features[name] ?: AutomationPlan.emptyFeature()))
-            ed.apply()
-        } catch (e: Exception) { }
     }
 
     private fun persistCheck() {
@@ -99,12 +95,6 @@ object AutomationSchedule {
         val o = JSONObject()
         val custom = AutomationCustom.scheduleFeatures(c)
         synchronized(lock) {
-            for (name in AutomationPlan.FEATURES) {
-                val f = features[name] ?: AutomationPlan.emptyFeature()
-                val rules = JSONArray()
-                for (r in f.rules) rules.put(JSONObject().put("on", r.onMin).put("off", r.offMin).put("days", r.days))
-                o.put(name, JSONObject().put("enabled", f.enabled).put("rules", rules))
-            }
             val next = AutomationPlan.nextDue(features + custom, System.currentTimeMillis())
             if (next != null) o.put("next", JSONObject().put("at", next.at).put("feature", next.feature).put("on", next.turnOn))
             val arr = JSONArray()
@@ -114,57 +104,9 @@ object AutomationSchedule {
         o.put("service", JSONObject()
             .put("enabled", AutomationAccessibilityService.isEnabledInSettings(c))
             .put("connected", AutomationAccessibilityService.instance != null))
-        val tiles = JSONObject()
-        for (name in AutomationPlan.FEATURES) tiles.put(name, AutomationTiles.get(c, name) != null)
-        o.put("tiles", tiles)
         o.put("custom", AutomationCustom.stateJson(c)) // собственные карточки («+»)
         o.put("sdk", Build.VERSION.SDK_INT)
-        try { o.put("airplaneNow", Settings.Global.getInt(c.contentResolver, Settings.Global.AIRPLANE_MODE_ON, 0) != 0) } catch (e: Exception) { }
         return o.toString()
-    }
-
-    /**
-     * Сохранить расписание от страницы: JSON `{airplane:{enabled, rules:[{on, off, days}]}, hotspot:{…}}` (функция, которой в JSON нет, не меняется).
-     * false — формат не годится, ничего не менялось.
-     */
-    fun save(c: Context, json: String?): Boolean {
-        if (json.isNullOrBlank()) return false
-        val parsed = HashMap<String, Pair<Boolean, List<IntArray>>>()
-        try {
-            val root = JSONObject(json)
-            for (name in AutomationPlan.FEATURES) {
-                val fo = root.optJSONObject(name) ?: continue
-                val enabled = fo.optBoolean("enabled", false)
-                val arr = fo.optJSONArray("rules") ?: JSONArray()
-                if (arr.length() > AutomationPlan.MAX_RULES) return false
-                val list = ArrayList<IntArray>()
-                for (i in 0 until arr.length()) {
-                    val ro = arr.optJSONObject(i) ?: return false
-                    val on = ro.optInt("on", -1)
-                    val off = ro.optInt("off", -1)
-                    val days = ro.optInt("days", 0) and AutomationPlan.ALL_DAYS
-                    if (on < -1 || on > 1439 || off < -1 || off > 1439) return false
-                    if (on < 0 && off < 0) return false
-                    if (days == 0) return false
-                    list.add(intArrayOf(on, off, days))
-                }
-                parsed[name] = Pair(enabled, list)
-            }
-        } catch (e: Exception) {
-            return false
-        }
-        ensureLoaded(c)
-        val now = System.currentTimeMillis()
-        synchronized(lock) {
-            for ((name, v) in parsed) {
-                val old = features[name] ?: AutomationPlan.emptyFeature()
-                features[name] = AutomationPlan.merge(old, v.first, v.second, now)
-            }
-            if (lastCheck == 0L || lastCheck > now) { lastCheck = now; persistCheck() }
-            persistFeatures()
-        }
-        rearm(c)
-        return true
     }
 
     // ---------- ход работы ----------
@@ -257,7 +199,7 @@ object AutomationSchedule {
     }
 
     private fun title(c: Context, feature: String): String =
-        if (AutomationCustom.isCustom(feature)) AutomationCustom.title(c, feature) else if (feature == AutomationPlan.AIRPLANE) "Режим полёта" else "Точка доступа"
+        if (AutomationCustom.isCustom(feature)) AutomationCustom.title(c, feature) else feature
 
     private fun notifyFailure(c: Context, feature: String, turnOn: Boolean, text: String) {
         try {

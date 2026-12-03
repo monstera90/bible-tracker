@@ -1,6 +1,7 @@
 /* ===========================================================================
    automation.js
-   Версия: 2.0 (03.12)
+   Версия: 2.1 (03.12)
+   2.1 (03.12): встроенные «Режим полёта» и «Точка доступа» убраны — человек сам решает, что автоматизировать: остались только собственные карточки («+»). Откат: automation.js 2.0.
    2.0 (03.12): (1) все описания убраны с экрана в кнопку «i» внизу — на экране только названия функций, состояния и кнопки; (2) кнопка «+» внизу добавляет собственную карточку (не привязана к режиму полёта или точке доступа): заглавие, событие («По расписанию» / «Начало тренировки» / «Окончание тренировки») и список значков шторки («Добавить значок» → касание иконки в открытой шторке); значки нажимаются по очереди с паузой в доли секунды; вместо «Включить» / «Выключить» одна кнопка «Проверить». «По расписанию» у карточки — правила «нажать в ЧЧ:ММ» в выбранные дни (механизм расписания тот же, что у режима полёта). Мост: automationCustomSave / automationCustomRun / automationCustomTileDel, значок добавляется через automationTeach("c:" + id); состояние карточек — массив `custom` в automationGet. Откат: automation.js 1.1.
    1.1 (03.12): у плиток режима полёта и точки доступа в шторке нет надписей, а расположение у каждого своё — под каждой функцией блок «Плитка в шторке»: кнопка «Показать плитку» (мост automationTeach: открывается шторка, пользователь касается нужной иконки, оболочка запоминает место) и «Забыть» (automationTileClear). Шторка открывается свайпом из правой части строки состояния (правее камеры). В «Что видит служба» теперь ещё и нажимаемые узлы шторки.
    1.0 (02.12)
@@ -18,10 +19,6 @@
   "use strict";
 
   var ROOT_ID = "autRoot";
-  var FEATURES = [
-    { key: "airplane", title: "Режим полёта" },
-    { key: "hotspot", title: "Точка доступа" }
-  ];
   var TRIGGERS = [
     { key: "schedule", title: "По расписанию" },
     { key: "workout_start", title: "Начало тренировки" },
@@ -30,7 +27,6 @@
   var DAY_NAMES = ["ПН", "ВТ", "СР", "ЧТ", "ПТ", "СБ", "ВС"];
   var MAX_RULES = 8;
   var MAX_CUSTOM = 20;
-  var DEFAULT_RULE = { on: 23 * 60, off: 7 * 60, days: 127 };
   var DEFAULT_CUSTOM_RULE = { on: 8 * 60, off: -1, days: 127 };
   var statusText = "";
   var statusCls = "";
@@ -41,7 +37,7 @@
 
   function bridge(){
     var b = window.LifeTrackerNative;
-    return (b && typeof b.automationGet === "function" && typeof b.automationSave === "function" && typeof b.automationTeach === "function") ? b : null;
+    return (b && typeof b.automationGet === "function" && typeof b.automationTeach === "function") ? b : null;
   }
   function customBridge(b){
     return !!(b && typeof b.automationCustomSave === "function" && typeof b.automationCustomRun === "function" && typeof b.automationCustomTileDel === "function");
@@ -76,7 +72,6 @@
   }
   function isCustomKey(key){ return typeof key === "string" && key.indexOf("c:") === 0 && key.length > 2; }
   function titleOf(key, st){
-    for(var i = 0; i < FEATURES.length; i++) if(FEATURES[i].key === key) return FEATURES[i].title;
     if(isCustomKey(key)){
       var list = (st && st.custom) || [];
       for(var k = 0; k < list.length; k++){
@@ -162,17 +157,13 @@
 
   function infoHtml(st){
     var h = "";
-    h += '<p><b>Что это.</b> Режим полёта, точка доступа и ваши карточки срабатывают сами: по расписанию или по событию. Телефон без root не даёт приложению переключать их напрямую, поэтому в нужный момент приложение будит экран, свайпом открывает шторку быстрых настроек (из правой части строки состояния, правее камеры), нажимает на значок, проверяет результат и гасит экран обратно — как сделал бы человек.</p>';
+    h += '<p><b>Что это.</b> Ваши карточки нажимают на значки шторки быстрых настроек сами: по расписанию или по событию. Телефон без root не даёт приложению переключать Wi-Fi, точку доступа, режим полёта и т. п. напрямую, поэтому в нужный момент приложение будит экран, свайпом открывает шторку (из правой части строки состояния, правее камеры), нажимает на значки и гасит экран обратно — как сделал бы человек. Что именно нажимать, решаете вы.</p>';
     h += '<p><b>Служба доступности.</b> Её нужно один раз включить: ' + ((st && st.sdk >= 33) ? '1) откройте «Данные о приложении», нажмите ⋮ вверху справа и выберите «Разрешить ограниченные настройки» (Android 13 и новее блокирует службы доступности у приложений не из магазина); 2) ' : '') +
       'откройте настройки доступности, найдите «LifeTracker: автоматизация» (может лежать в «Установленные службы» или «Скачанные приложения») и включите её. Если служба включена, но не запущена, выключите и снова включите её.</p>';
-    h += '<p><b>Режим полёта.</b> Пока он включён, нет связи и интернета (в том числе у агентов во вкладке Claude).</p>';
-    h += '<p><b>Точка доступа.</b> Раздача интернета по Wi-Fi. Режим полёта выключает точку доступа, а при включённом режиме полёта её не включить.</p>';
-    h += '<p><b>Расписание.</b> Правило: «включить в ЧЧ:ММ» и/или «выключить в ЧЧ:ММ» в выбранные дни недели. Выключение раньше включения приходится на следующие сутки (23:00 → 07:00). Если телефон был выключен в нужное время, последнее пропущенное действие (не старше 2 часов) выполнится при включении. Настройки хранятся на этом устройстве, в облако и экспорт не входят.</p>';
-    h += '<p><b>Плитка в шторке.</b> У значков режима полёта и точки доступа в шторке нет надписей, а расположение у каждого своё, поэтому один раз покажите приложению, где они: кнопка «Показать плитку» откроет шторку, а вы коснитесь нужного значка (сам значок при этом не сработает). Переставили значки — покажите заново.</p>';
-    h += '<p><b>Кнопка «+» — своя карточка.</b> Она не привязана к режиму полёта или точке доступа: нужна, когда по расписанию или событию надо нажимать на другие значки шторки. Заглавие — как назвать карточку. Событие: «По расписанию» (время и дни недели, «нажать в ЧЧ:ММ»), «Начало тренировки» (сразу после нажатия на кнопку записи тренировки) или «Окончание тренировки» (после остановки записи). Другие события появятся позже.</p>';
+    h += '<p><b>Кнопка «+» — новая карточка.</b> Она не привязана ни к какому действию. Заглавие — как назвать карточку. Событие: «По расписанию» (время и дни недели, «нажать в ЧЧ:ММ»), «Начало тренировки» (сразу после нажатия на кнопку записи тренировки) или «Окончание тренировки» (после остановки записи). Другие события появятся позже. Если телефон был выключен в нужное время, последнее пропущенное нажатие (не старше 2 часов) выполнится при включении. Карточки хранятся на этом устройстве, в облако и экспорт не входят.</p>';
     h += '<p><b>Значки карточки.</b> «Добавить значок» открывает шторку — коснитесь нужной иконки, приложение запомнит её место. Можно добавить несколько значков: они нажимаются по очереди, с паузой в доли секунды, чтобы экран успевал принять нажатие. Порядок — как добавляли; ненужный значок убирается крестиком.</p>';
     h += '<p><b>«Проверить»</b> сразу нажимает на все значки карточки по очереди, как при срабатывании. Итог — в журнале. Карточка работает, только пока включён переключатель «Вкл».</p>';
-    h += '<p><b>Блокировка экрана.</b> Если на телефоне стоит PIN или отпечаток, шторка на заблокированном экране может не дать нажать значок — особенно «Точку доступа»: тогда в журнале будет причина. Если значок не удаётся найти или нажать, нажмите «Что видит служба» (шторка откроется, а в журнал попадёт список узлов) и пришлите журнал.</p>';
+    h += '<p><b>Блокировка экрана.</b> Если на телефоне стоит PIN или отпечаток, шторка на заблокированном экране может не дать нажать значок: тогда в журнале будет причина. Если значок не удаётся найти или нажать, нажмите «Что видит служба» (шторка откроется, а в журнал попадёт список узлов) и пришлите журнал.</p>';
     h += '<p><b>Журнал.</b> Здесь результаты: что и когда нажали, а если не вышло — почему. Пока он пуст, ничего ещё не срабатывало.</p>';
     return h;
   }
@@ -203,37 +194,6 @@
       days += '<button type="button" class="aut-day' + ((mask & (1 << d)) ? " on" : "") + '" data-act="day" data-d="' + d + '">' + DAY_NAMES[d] + '</button>';
     }
     return days;
-  }
-
-  function ruleHtml(f, r, i){
-    var onOn = r.on >= 0, offOn = r.off >= 0;
-    return '<div class="aut-rule" data-f="' + f + '" data-i="' + i + '">' +
-      '<label class="aut-line"><input type="checkbox" class="aut-onck"' + (onOn ? " checked" : "") + '><span class="lbl">Включить в</span>' +
-        '<input type="time" class="aut-ont" value="' + minToStr(onOn ? r.on : DEFAULT_RULE.on) + '"' + (onOn ? "" : " disabled") + '></label>' +
-      '<label class="aut-line"><input type="checkbox" class="aut-offck"' + (offOn ? " checked" : "") + '><span class="lbl">Выключить в</span>' +
-        '<input type="time" class="aut-offt" value="' + minToStr(offOn ? r.off : DEFAULT_RULE.off) + '"' + (offOn ? "" : " disabled") + '></label>' +
-      '<div class="aut-days">' + daysHtml(r.days) + '</div>' +
-      '<div class="aut-btns"><button type="button" class="aut-btn danger" data-act="del">Удалить правило</button></div>' +
-    '</div>';
-  }
-
-  function featureBlock(meta, st){
-    var f = st[meta.key] || { enabled: false, rules: [] };
-    var rules = f.rules || [];
-    var h = '<div class="aut-card' + (f.enabled ? "" : " off") + '" data-f="' + meta.key + '">' +
-      '<div class="aut-top"><div class="aut-name">' + esc(meta.title) + '</div>' +
-      '<label class="aut-switch"><span>По расписанию</span><input type="checkbox" class="aut-master"' + (f.enabled ? " checked" : "") + '></label></div>';
-    for(var i = 0; i < rules.length; i++) h += ruleHtml(meta.key, rules[i], i);
-    var taught = !!(st.tiles && st.tiles[meta.key]);
-    h += '<div class="aut-tile"><div class="aut-svc ' + (taught ? 'ok' : 'bad') + '">Плитка в шторке: ' + (taught ? '✓ запомнена' : '✗ не показана') + '</div>' +
-      '<div class="aut-btns"><button type="button" class="aut-btn main" data-act="teach">' + (taught ? 'Показать заново' : 'Показать плитку') + '</button>' +
-      (taught ? '<button type="button" class="aut-btn danger" data-act="tile-clear">Забыть</button>' : '') + '</div></div>';
-    h += '<div class="aut-btns">' +
-      (rules.length < MAX_RULES ? '<button type="button" class="aut-btn main" data-act="add">+ Правило</button>' : '') +
-      '<button type="button" class="aut-btn" data-act="now-on">Включить сейчас</button>' +
-      '<button type="button" class="aut-btn" data-act="now-off">Выключить сейчас</button></div>' +
-      '</div>';
-    return h;
   }
 
   // собственная карточка («+»)
@@ -306,13 +266,11 @@
       return;
     }
     var st = readState();
-    if(!st || !st.airplane){
+    if(!st || !Array.isArray(st.custom)){
       c.innerHTML = '<h3 class="common-tab-title">Автоматизация</h3><div class="mood-diagram-empty">Не удалось получить настройки.</div>';
       return;
     }
-    var canCustom = customBridge(b) && Array.isArray(st.custom);
-    var feats = "";
-    for(var i = 0; i < FEATURES.length; i++) feats += featureBlock(FEATURES[i], st);
+    var canCustom = customBridge(b);
     var cards = "";
     if(canCustom) for(var k = 0; k < st.custom.length; k++) cards += customBlock(st.custom[k]);
     c.innerHTML =
@@ -320,7 +278,6 @@
         '<h3 class="common-tab-title">Автоматизация</h3>' +
         serviceBlock(st) +
         nextHtml(st) +
-        feats +
         cards +
         '<div class="aut-h">Журнал</div>' +
         '<div id="autLog">' + logHtml(st) + '</div>' +
@@ -348,25 +305,6 @@
   function scheduleLogRefresh(){
     refreshTimers.forEach(function(t){ clearTimeout(t); });
     refreshTimers = [3000, 7000, 12000, 20000].map(function(ms){ return setTimeout(refreshLog, ms); });
-  }
-
-  // ---------- правка правил: режим полёта и точка доступа ----------
-
-  function collect(st){
-    var out = {};
-    FEATURES.forEach(function(m){
-      var f = st[m.key] || { enabled: false, rules: [] };
-      out[m.key] = { enabled: !!f.enabled, rules: (f.rules || []).map(function(r){ return { on: r.on, off: r.off, days: r.days }; }) };
-    });
-    return out;
-  }
-  function save(model, okText){
-    var b = bridge(); if(!b) return false;
-    var ok = false;
-    try{ ok = !!b.automationSave(JSON.stringify(model)); }catch(e){ ok = false; }
-    setStatus(ok ? (okText || "Сохранено.") : "Не удалось сохранить расписание.", ok ? "ok" : "err");
-    render();
-    return ok;
   }
 
   // ---------- правка собственных карточек ----------
@@ -528,53 +466,6 @@
     }
     var cardEl = up(t, "data-c");
     if(cardEl){ onCustomClick(b, t, act, cardEl); return; }
-    var card = up(t, "data-f");
-    if(!card) return;
-    var f = card.getAttribute("data-f");
-    if(act === "teach"){
-      var okt = false;
-      try{ okt = !!b.automationTeach(f); }catch(e){}
-      setStatus(okt ? "Сейчас откроется шторка. Коснитесь значка «" + titleOf(f) + "» — приложение запомнит его место." : "Не получилось: включите службу доступности.", okt ? "ok" : "err");
-      scheduleLogRefresh();
-      return;
-    }
-    if(act === "tile-clear"){
-      try{ b.automationTileClear(f); }catch(e){}
-      setStatus("Плитка забыта.", "");
-      render();
-      return;
-    }
-    if(act === "now-on" || act === "now-off"){
-      var okn = false;
-      try{ okn = !!b.automationRunNow(f, act === "now-on"); }catch(e){}
-      setStatus(okn ? "Задание отправлено: шторка откроется на несколько секунд, итог появится в журнале." : "Не получилось: включите службу доступности (см. выше).", okn ? "ok" : "err");
-      scheduleLogRefresh();
-      refreshLog();
-      return;
-    }
-    var st = readState(); if(!st) return;
-    var model = collect(st);
-    var rules = model[f].rules;
-    if(act === "add"){
-      if(rules.length >= MAX_RULES){ setStatus("Правил не больше " + MAX_RULES + ".", "err"); return; }
-      rules.push({ on: DEFAULT_RULE.on, off: DEFAULT_RULE.off, days: DEFAULT_RULE.days });
-      save(model, "Правило добавлено: 23:00 → 07:00 каждый день. Поменяйте время и дни.");
-      return;
-    }
-    var ruleEl = up(t, "data-i");
-    if(!ruleEl) return;
-    var i = parseInt(ruleEl.getAttribute("data-i"), 10);
-    if(!(i >= 0 && i < rules.length)) return;
-    if(act === "del"){
-      rules.splice(i, 1);
-      save(model, "Правило удалено.");
-    } else if(act === "day"){
-      var d = parseInt(t.getAttribute("data-d"), 10);
-      var days = rules[i].days ^ (1 << d);
-      if((days & 127) === 0){ setStatus("Нужен хотя бы один день недели.", "err"); return; }
-      rules[i].days = days & 127;
-      save(model);
-    }
   }
 
   function onChange(ev){
@@ -583,41 +474,6 @@
     if(!t || !t.classList) return;
     var cardEl = up(t, "data-c");
     if(cardEl){ onCustomChange(t, cardEl); return; }
-    var card = up(t, "data-f");
-    if(!card) return;
-    var f = card.getAttribute("data-f");
-    var st = readState(); if(!st) return;
-    var model = collect(st);
-    if(t.classList.contains("aut-master")){
-      model[f].enabled = !!t.checked;
-      var sv = st.service || {};
-      save(model, t.checked ? (sv.enabled ? "Расписание включено." : "Расписание включено, но служба доступности не включена — без неё ничего не переключится.") : "Расписание выключено.");
-      return;
-    }
-    var ruleEl = up(t, "data-i");
-    if(!ruleEl) return;
-    var i = parseInt(ruleEl.getAttribute("data-i"), 10);
-    var rules = model[f].rules;
-    if(!(i >= 0 && i < rules.length)) return;
-    var r = rules[i];
-    if(t.classList.contains("aut-onck")){
-      if(t.checked){ var o = strToMin((ruleEl.querySelector(".aut-ont") || {}).value); r.on = o >= 0 ? o : DEFAULT_RULE.on; }
-      else { if(r.off < 0){ setStatus("В правиле нужно хотя бы одно действие: включить или выключить.", "err"); render(); return; } r.on = -1; }
-    } else if(t.classList.contains("aut-offck")){
-      if(t.checked){ var o2 = strToMin((ruleEl.querySelector(".aut-offt") || {}).value); r.off = o2 >= 0 ? o2 : DEFAULT_RULE.off; }
-      else { if(r.on < 0){ setStatus("В правиле нужно хотя бы одно действие: включить или выключить.", "err"); render(); return; } r.off = -1; }
-    } else if(t.classList.contains("aut-ont")){
-      var m1 = strToMin(t.value);
-      if(m1 < 0){ render(); return; }
-      r.on = m1;
-    } else if(t.classList.contains("aut-offt")){
-      var m2 = strToMin(t.value);
-      if(m2 < 0){ render(); return; }
-      r.off = m2;
-    } else {
-      return;
-    }
-    save(model);
   }
 
   function bind(){
