@@ -1,4 +1,5 @@
 /* auto_fix.js
+   Версия: 1.9 (03.12) — ожидание между нажатием на карточку fix.zip и нажатием «Скачать» сокращено вдвое: WAIT_CLICK_MS 4 с → 2 с, кнопка «Скачать» нажимается сразу, как только открылся просмотр (раньше ждали все 4 с), а ход ожидания проверяется каждые 250 мс (раньше раз в секунду). Откат: auto_fix.js 1.8.
    Версия: 1.8 (01.12) — после окончательной неудачи скрипт не бросает карточку навсегда: пока оболочка сообщает «агент ждёт fix.zip» (`waiting`) и та же карточка на месте, через 90 с попытки начинаются заново (раньше, если страница была скрыта в свёрнутом приложении, шаг 2 висел до ручного скачивания). Откат: auto_fix.js 1.7.
    Версия: 1.7 (01.12) — автоскачивание больше не сдаётся с первой неудачи. Раньше скрипт ждал страницу через setInterval/setTimeout с жёстким лимитом (≈3 с + 12×0,7 с + 6 с); если страница в это время тормозила (рядом шло полноэкранное видео другой вкладки — все страницы приложения делят один процесс рендера, или таймеры скрытой страницы замедлены), лимит истекал, скрипт записывал ошибку, переставлял baseline и больше карточку не трогал: просмотр fix.zip оставался открытым, шаг 2 в острове вис, пока файл не скачивали руками. Теперь: (1) ожидание ведёт tick() по часам (Date.now), а не отдельные таймеры, и его подталкивает kick() оболочки; каждая фаза получает свежее окно с момента, когда страница реально отозвалась; (2) неудача не ставит baseline — карточка остаётся «новой», повтор через 5/10/20/30/60 с (до MAX_TRIES попыток), кнопка «Скачать» ищется в том числе среди уже открытых элементов (просмотр мог остаться открытым с прошлой попытки); (3) подсказка оболочки window.__ltFixCfg.waiting (агент ждёт fix.zip на шаге 2): ответ мог закончиться между двумя тиками замедленной страницы — рост числа карточек тогда не считается историей; (4) страж зависшего busy (3 мин). Откат: auto_fix.js 1.6.
    Причина «зависания» в целом — не в самом скрипте, а в том, что страница агента после отправки задачи паркуется за краем экрана и не рисуется (ClaudeTab 3.7 держит её нарисованной, пока у агента есть работа); повторы здесь — страховка, а диагностика (видимость и возраст последнего кадра) попадает в текст ошибки.
@@ -135,7 +136,7 @@
   }
 
   var MAX_TRIES = 6, RETRY_MS = [5000, 10000, 20000, 30000, 60000];
-  var WAIT_CLICK_MS = 4000, WAIT_BTN_MS = 20000, WAIT_DL_MS = 10000, BUSY_MAX_MS = 180000;
+  var WAIT_CLICK_MS = 2000, WAIT_BTN_MS = 20000, WAIT_DL_MS = 10000, BUSY_MAX_MS = 180000;
   var attempt = 0, retryAt = 0, firstSnapshot = null, pend = null, busySince = 0, lastFail = "";
 
   function resetRetry(){ attempt = 0; retryAt = 0; firstSnapshot = null; pend = null; lastFail = ""; }
@@ -174,6 +175,14 @@
     if(!p) return;
     if((window.__ltFixDl || 0) >= p.t0){ errText = ""; done(p.count); return; } // приложение уже забрало файл
     if(p.phase === "click"){            // нажали значок на карточке: ждём, не началось ли скачивание
+      // нажатие могло открыть просмотр с кнопкой «Скачать» — нажимаем её сразу, не дожидаясь конца WAIT_CLICK_MS
+      var quick = newDownloadControl(p.snapshot);
+      if(quick){
+        lastClicked = describe(quick);
+        fire(quick);
+        p.phase = "after"; p.until = now + WAIT_DL_MS;
+        return;
+      }
       if(now >= p.until){ p.phase = "button"; p.until = now + WAIT_BTN_MS; }
       return;
     }
@@ -232,6 +241,7 @@
         lastClicked = describe(open);
         fire(open);
         pend = { phase: "after", t0: t0, until: t0 + WAIT_DL_MS, count: count, snapshot: snapshot };
+        startFast();
         return;
       }
     }
@@ -241,13 +251,25 @@
       lastClicked = describe(ctrl);
       fire(ctrl);
       pend = { phase: "click", t0: t0, until: t0 + WAIT_CLICK_MS, count: count, snapshot: snapshot };
+      startFast();
       return;
     }
     // 2) нажать на саму карточку и подождать, что появится
     lastClicked = "карточку (" + card.tagName.toLowerCase() + ", значка рядом нет)";
     fire(clickable(card));
     pend = { phase: "button", t0: t0, until: t0 + WAIT_BTN_MS, count: count, snapshot: snapshot };
+    startFast();
   }
+
+  // Пока идёт нажатие (pend), ход ожидания проверяем чаще раза в секунду: кнопка «Скачать» нажимается сразу, как появилась.
+  var fastTimer = 0;
+  function fastTick(){
+    try{
+      if(!pend){ clearInterval(fastTimer); fastTimer = 0; return; }
+      advance();
+    }catch(e){}
+  }
+  function startFast(){ if(!fastTimer) fastTimer = setInterval(fastTick, 250); }
 
   var lastTickAt = 0;
   function tick(){
