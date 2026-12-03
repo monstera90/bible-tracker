@@ -1,4 +1,5 @@
 package com.app.lifetracker
+// Версия: 3.0 (03.12) — собственные карточки вкладки «Автоматизация» ([AutomationCustom]): задание `c:<id>` — открыть шторку и по очереди (пауза [CUSTOM_GAP_MS]) нажать на все значки карточки; «Добавить значок» запоминает значок в карточке; для событий тренировки перед началом пауза [AutomationTask.startDelayMs]. Откат: AutomationAccessibilityService.kt 2.0.
 // Версия: 2.0 (03.12) — плитки без надписей и свайп справа от камеры. (1) У плиток «Режим полёта» и «Точка доступа» в «Центре управления» нет названий, а расположение у каждого своё: плитку один раз показывают («Показать плитку» → касание иконки в открытой шторке, [AutomationRunner.requestTeach]); запоминается место (доли экрана) и признаки узла ([AutomationTiles]). При переключении плитка ищется так: по признакам узла → по названию (если у прошивки оно есть) → по запомненному месту (касание пальцем через dispatchGesture). (2) Шторка открывается СВАЙПОМ вниз из правой части строки состояния — правее выреза камеры, в области значков связи и батареи (x ≈ 84% ширины), чтобы не попасть на плавающий остров, часы и плашки приложения; не вышло — запасной путь GLOBAL_ACTION_QUICK_SETTINGS. Открыта ли шторка, определяется по появлению большого окна не-приложения (экран блокировки, уже стоявший на экране, не считается). (3) Результат проверяется по системе (режим полёта — Settings.Global; точка доступа — WifiManager, интерфейс ap0/swlan0), по узлу плитки и по подписи, которую «Центр управления» показывает сверху после нажатия («Точка доступа откл.»); если состояние до нажатия неизвестно, нажатие делается и по результату при необходимости исправляется повторным. Откат: AutomationAccessibilityService.kt 1.0 (вместе с AutomationTiles.kt и методами automationTeach / automationTileClear).
 // Версия: 1.0 (02.12) — служба доступности вкладки «Автоматизация»: по заданию будит экран, открывает шторку, находит плитку по надписи и нажимает, проверяет результат и закрывает шторку.
 
@@ -39,6 +40,10 @@ import java.util.ArrayDeque
  */
 class AutomationTask(val feature: String, val turnOn: Boolean, val source: String, val teach: Boolean = false) {
     var attempt = 0
+    /** Пауза перед началом (для событий тренировки). */
+    var startDelayMs = 0L
+    /** Значки собственной карточки, которые нажимаются по очереди ([AutomationCustom]). */
+    var steps: List<AutomationTiles.Tile> = emptyList()
     val createdAt: Long = System.currentTimeMillis()
 }
 
@@ -52,13 +57,22 @@ object AutomationRunner {
 
     /** true — задание принято (служба работает или вот-вот запустится); false — отказ, причина записана в журнал. */
     fun request(c: Context, feature: String, turnOn: Boolean, source: String): Boolean {
-        if (feature != AutomationPlan.AIRPLANE && feature != AutomationPlan.HOTSPOT && feature != DIAG) return false
+        if (feature != AutomationPlan.AIRPLANE && feature != AutomationPlan.HOTSPOT && feature != DIAG && AutomationCustom.get(c, feature) == null) return false
         return submit(c, AutomationTask(feature, turnOn, source))
+    }
+
+    /** Собственная карточка ([AutomationCustom]): нажать по очереди на все её значки. [source] — «по расписанию», «по событию» или «вручную» («Проверить»). */
+    fun requestCustom(c: Context, id: String, source: String): Boolean {
+        val key = AutomationCustom.keyOf(id)
+        if (AutomationCustom.get(c, key) == null) return false
+        val task = AutomationTask(key, true, source)
+        if (source == AutomationCustom.SOURCE_EVENT) task.startDelayMs = AutomationCustom.EVENT_DELAY_MS
+        return submit(c, task)
     }
 
     /** «Показать плитку»: шторка откроется, пользователь коснётся нужной иконки, служба запомнит её место. */
     fun requestTeach(c: Context, feature: String): Boolean {
-        if (feature != AutomationPlan.AIRPLANE && feature != AutomationPlan.HOTSPOT) return false
+        if (feature != AutomationPlan.AIRPLANE && feature != AutomationPlan.HOTSPOT && AutomationCustom.get(c, feature) == null) return false
         return submit(c, AutomationTask(feature, true, AutomationSchedule.SOURCE_MANUAL, true))
     }
 
@@ -121,6 +135,9 @@ class AutomationAccessibilityService : AccessibilityService() {
         private const val VERIFY_MAX = 7
         private const val MAX_ATTEMPTS = 3
         private const val TEACH_TIMEOUT_MS = 60_000L
+
+        /** Пауза между нажатиями на значки собственной карточки: экран успевает принять нажатие. */
+        private const val CUSTOM_GAP_MS = 350L
 
         /** Свайп вниз открывает шторку из правой части строки состояния: правее выреза камеры, на значках связи и батареи. */
         private const val SWIPE_X = 0.84f
@@ -215,7 +232,7 @@ class AutomationAccessibilityService : AccessibilityService() {
         } else if (woke) {
             screenWasOff = true // экран успел погаснуть между заданиями — после работы погасим его снова
         }
-        handler.postDelayed({ begin(t) }, if (woke) WAKE_MS else 0L)
+        handler.postDelayed({ begin(t) }, (if (woke) WAKE_MS else 0L) + t.startDelayMs)
     }
 
     private fun finish(t: AutomationTask, ok: Boolean, text: String) {
@@ -225,7 +242,8 @@ class AutomationAccessibilityService : AccessibilityService() {
         handler.postDelayed({ startNext() }, 700L)
     }
 
-    private fun title(feature: String): String = if (feature == AutomationPlan.AIRPLANE) "Режим полёта" else "Точка доступа"
+    private fun title(feature: String): String =
+        if (AutomationCustom.isCustom(feature)) AutomationCustom.title(applicationContext, feature) else if (feature == AutomationPlan.AIRPLANE) "Режим полёта" else "Точка доступа"
 
     // ---------- экран ----------
 
@@ -382,12 +400,60 @@ class AutomationAccessibilityService : AccessibilityService() {
             openThen(t) { handler.postDelayed({ finish(t, true, diagText()) }, 400L) }
             return
         }
+        if (AutomationCustom.isCustom(t.feature)) {
+            runCustom(t)
+            return
+        }
         val now = readActual(t.feature)
         if (now != null && now == t.turnOn) {
             finish(t, true, if (t.turnOn) "уже включён — нажимать не пришлось" else "уже выключен — нажимать не пришлось")
             return
         }
         openThen(t) { findAndClick(t) }
+    }
+
+    /** Собственная карточка: открыть шторку и по очереди нажать на все её значки (между нажатиями [CUSTOM_GAP_MS]). */
+    private fun runCustom(t: AutomationTask) {
+        val card = AutomationCustom.get(applicationContext, t.feature)
+        if (card == null) {
+            finish(t, false, "карточка удалена")
+            return
+        }
+        if (card.tiles.isEmpty()) {
+            finish(t, false, "в карточке нет значков — добавьте их кнопкой «Добавить значок»")
+            return
+        }
+        t.steps = card.tiles
+        openThen(t) {
+            pollCount = 0
+            customStep(t, 0)
+        }
+    }
+
+    private fun customStep(t: AutomationTask, idx: Int) {
+        if (current !== t) return
+        val tiles = t.steps
+        if (idx >= tiles.size) {
+            finish(t, true, "нажато значков: " + tiles.size)
+            return
+        }
+        val loc = locateTileBy(tiles[idx], emptyList())
+        if (loc == null || (loc.node == null && !shadeLooksOpen())) {
+            // шторка ещё не открылась или закрылась: вслепую по запомненному месту не касаемся
+            pollCount++
+            if (pollCount < POLL_MAX) {
+                handler.postDelayed({ customStep(t, idx) }, POLL_MS)
+            } else {
+                finish(t, false, "значок №" + (idx + 1) + " не нажат: шторка не открыта или значок не найден (нажато " + idx + " из " + tiles.size + ")")
+            }
+            return
+        }
+        if (!tap(loc, false)) {
+            finish(t, false, "не удалось нажать на значок №" + (idx + 1) + " (нажато " + idx + " из " + tiles.size + ")")
+            return
+        }
+        pollCount = 0
+        handler.postDelayed({ customStep(t, idx + 1) }, CUSTOM_GAP_MS)
     }
 
     private fun findAndClick(t: AutomationTask) {
@@ -474,7 +540,8 @@ class AutomationAccessibilityService : AccessibilityService() {
             panel.setPadding(dp(16), dp(14), dp(16), dp(14))
             panel.isClickable = true
             val tv = TextView(this)
-            tv.text = "Коснитесь значка «" + title(t.feature) + "» в шторке — приложение запомнит, где он. Сама плитка при этом не сработает."
+            tv.text = if (AutomationCustom.isCustom(t.feature)) "Коснитесь значка, на который должно нажимать приложение («" + title(t.feature) + "») — оно запомнит, где он. Сам значок при этом не сработает."
+                else "Коснитесь значка «" + title(t.feature) + "» в шторке — приложение запомнит, где он. Сама плитка при этом не сработает."
             tv.setTextColor(Color.WHITE)
             tv.textSize = 17f
             val cancel = Button(this)
@@ -529,8 +596,18 @@ class AutomationAccessibilityService : AccessibilityService() {
         val desc = (target?.contentDescription ?: hit?.contentDescription)?.toString() ?: ""
         val text = (target?.text ?: hit?.text)?.toString() ?: ""
         val cls = target?.className?.toString() ?: ""
-        AutomationTiles.set(applicationContext, t.feature, AutomationTiles.Tile(x / w, y / h, id, desc, text, cls))
+        val tile = AutomationTiles.Tile(x / w, y / h, id, desc, text, cls)
         val how = if (id.isNotEmpty() || desc.isNotEmpty() || text.isNotEmpty()) "место и признаки значка" else "место на экране"
+        if (AutomationCustom.isCustom(t.feature)) {
+            val n = AutomationCustom.addTile(applicationContext, t.feature, tile)
+            if (n > 0) {
+                finish(t, true, "запомнил значок №" + n + " карточки «" + title(t.feature) + "» (" + how + ", " + (x / w * 100).toInt() + "% × " + (y / h * 100).toInt() + "%)")
+            } else {
+                finish(t, false, "значок не сохранён: карточка удалена или в ней уже " + AutomationCustom.MAX_TILES + " значков")
+            }
+            return
+        }
+        AutomationTiles.set(applicationContext, t.feature, tile)
         finish(t, true, "запомнил плитку «" + title(t.feature) + "» (" + how + ", " + (x / w * 100).toInt() + "% × " + (y / h * 100).toInt() + "%)")
     }
 
@@ -791,14 +868,19 @@ class AutomationAccessibilityService : AccessibilityService() {
     }
 
     /** Плитка: по запомненным признакам → по названию → по запомненному месту. null — плитка не показана службе и по названию не находится. */
-    private fun locateTile(feature: String): Located? {
-        val tile = AutomationTiles.get(applicationContext, feature)
+    private fun locateTile(feature: String): Located? =
+        locateTileBy(AutomationTiles.get(applicationContext, feature), labelsFor(feature))
+
+    /** То же для заданной плитки [tile] (может быть null) и названий [labels] (у собственных значков их нет). */
+    private fun locateTileBy(tile: AutomationTiles.Tile?, labels: List<String>): Located? {
         if (tile != null) {
             val n = findBySignature(tile)
             if (n != null) return center(n)
         }
-        val byName = findByLabels(labelsFor(feature))
-        if (byName != null) return center(byName)
+        if (labels.isNotEmpty()) {
+            val byName = findByLabels(labels)
+            if (byName != null) return center(byName)
+        }
         if (tile != null) return Located(null, tile.nx * screenW(), tile.ny * screenH())
         return null
     }

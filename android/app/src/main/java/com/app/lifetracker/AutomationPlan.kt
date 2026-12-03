@@ -1,4 +1,5 @@
 package com.app.lifetracker
+// Версия: 1.1 (03.12) — `nextDue` считает и функции с другими ключами (собственные карточки «c:id», [AutomationCustom]). Откат: AutomationPlan.kt 1.0.
 // Версия: 1.0 (02.12) — правила расписания вкладки «Автоматизация» (режим полёта и точка доступа) без Android — проверяются JVM-тестами ([AutomationPlanTest]). Откат: удалить файл вместе с AutomationSchedule.kt, AutomationAccessibilityService.kt и вызовами из NativeBridge.kt / BootRestore.kt.
 
 import java.util.Calendar
@@ -66,10 +67,10 @@ object AutomationPlan {
         return out
     }
 
-    /** Ближайшее срабатывание любой функции строго после [after]; null — расписание пустое или выключено. */
+    /** Ближайшее срабатывание любой функции строго после [after] (сначала [FEATURES], потом остальные ключи, например карточки «c:id»); null — расписание пустое или выключено. */
     fun nextDue(features: Map<String, Feature>, after: Long): Event? {
         var best: Event? = null
-        for (name in FEATURES) {
+        for (name in FEATURES + features.keys.filter { it !in FEATURES }) {
             val f = features[name] ?: continue
             for (e in events(name, f, after, -1, 8)) {
                 if (e.at > after && e.at > e.addedAt && (best == null || e.at < best.at)) best = e

@@ -1,4 +1,5 @@
 package com.app.lifetracker
+// Версия: 20.2 (03.12) — после выдачи разрешения на геолокацию начавшаяся запись тренировки запускает карточки «Автоматизации» с событием «начало тренировки». Откат: MainActivity.kt 20.1.
 // Версия: 20.1 (01.12) — вкладки Claude принадлежат процессу ([ClaudeRuntime]), а не окну (ТЗ «Привет по расписанию без открытого приложения», 3.1): buildLayout «усыновляет» их ([ClaudeRuntime.adopt]) через переходник [claudeWindow], onDestroy «отпускает» ([ClaudeRuntime.release]) — WebView агентов больше не уничтожаются вместе с окном, а остаются жить в окне-насесте; закрытие окна (смахивание) во время «Привета» или задачи fix.zip их не прерывает. Откат: MainActivity.kt 20.0.
 // Версия: 20.0 (01.12) — `dispatchTouchEvent`: касание по плашке острова, дошедшее до окна приложения (а не до окна острова), забирает сам остров (`InAppIsland.onActivityTouch`) — остров нажимается и листается при открытом приложении, даже когда его окно «поверх всех» перестало получать касания. Откат: MainActivity.kt 19.3.
 // Версия: 19.3 (01.12) — onStop / onStart: `claudeTab.onAppHidden()` / `onAppVisible()` — в свёрнутом приложении страницы агентов Claude, у которых есть работа, переезжают в крошечное окно поверх приложений и продолжают получать кадры (ClaudeTab 3.9: без кадров панель просмотра fix.zip не достраивалась, автоскачивание не находило «Скачать»). Откат: MainActivity.kt 19.2.
@@ -310,6 +311,7 @@ class MainActivity : ComponentActivity() {
             val granted = result[Manifest.permission.ACCESS_FINE_LOCATION] == true
             if (granted && WorkoutService.gpsEnabled(applicationContext) && WorkoutTracker.begin(WorkoutTracker.nextKind)) {
                 WorkoutService.refresh(applicationContext)
+                AutomationCustom.onTrigger(applicationContext, AutomationCustom.TRIGGER_WORKOUT_START) // запись началась после выдачи разрешения — тоже «начало тренировки»
             }
             runOnUiThread {
                 if (!isDestroyed && pageTrusted) {

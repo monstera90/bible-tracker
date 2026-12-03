@@ -1,0 +1,227 @@
+package com.app.lifetracker
+// Версия: 1.0 (03.12) — собственные карточки вкладки «Автоматизация» (кнопка «+»): заглавие, событие («по расписанию» / «начало тренировки» / «окончание тренировки») и список значков шторки быстрых настроек, на которые нужно нажать по очереди (через доли секунды, [AutomationAccessibilityService]). Карточка не привязана к режиму полёта или точке доступа: что нажимать, пользователь показывает сам («Добавить значок» → касание иконки в открытой шторке). Расписание карточки — те же правила, что у режима полёта ([AutomationPlan]), но только «нажать в ЧЧ:ММ». Триггеры тренировки зовутся из [WorkoutTracker]/[NativeBridge]/[MainActivity] через [onTrigger]. Хранится на этом телефоне в SharedPreferences. Откат: удалить файл и вызовы из AutomationSchedule.kt / AutomationAccessibilityService.kt / NativeBridge.kt / WorkoutTracker.kt / MainActivity.kt.
+
+import android.content.Context
+import org.json.JSONArray
+import org.json.JSONObject
+
+object AutomationCustom {
+    /** Ключ карточки в заданиях, расписании и журнале: «c:» + id. */
+    const val PREFIX = "c:"
+    const val TRIGGER_SCHEDULE = "schedule"
+    const val TRIGGER_WORKOUT_START = "workout_start"
+    const val TRIGGER_WORKOUT_END = "workout_end"
+    val TRIGGERS: List<String> = listOf(TRIGGER_SCHEDULE, TRIGGER_WORKOUT_START, TRIGGER_WORKOUT_END)
+
+    const val SOURCE_EVENT = "по событию"
+    const val MAX_CARDS = 20
+    const val MAX_TILES = 12
+    const val MAX_TITLE = 60
+
+    /** Пауза перед нажатиями по событию: дать приложению и экрану успокоиться после нажатия на кнопку тренировки. */
+    const val EVENT_DELAY_MS = 1200L
+
+    private const val PREFS = "automation_custom"
+    private const val KEY = "cards"
+    private val ID_RE = Regex("^[a-z0-9]{1,24}$")
+
+    /** [feature]: enabled — карточка включена; rules — расписание (используется только при событии «по расписанию»). */
+    class Card(val id: String, val title: String, val trigger: String, val feature: AutomationPlan.Feature, val tiles: List<AutomationTiles.Tile>)
+
+    private class Parsed(val id: String, val title: String, val trigger: String, val enabled: Boolean, val rules: List<IntArray>)
+
+    private val lock = Any()
+    private var loaded = false
+    private var cards: List<Card> = emptyList()
+
+    fun isCustom(feature: String?): Boolean = feature != null && feature.startsWith(PREFIX) && feature.length > PREFIX.length
+    fun keyOf(id: String): String = PREFIX + id
+    private fun idOf(key: String): String = key.removePrefix(PREFIX)
+
+    // ---------- хранение ----------
+
+    private fun tileToJson(t: AutomationTiles.Tile): JSONObject =
+        JSONObject().put("nx", t.nx.toDouble()).put("ny", t.ny.toDouble()).put("id", t.id).put("desc", t.desc).put("text", t.text).put("cls", t.cls)
+
+    private fun tileFromJson(o: JSONObject): AutomationTiles.Tile? {
+        val t = AutomationTiles.Tile(o.optDouble("nx", -1.0).toFloat(), o.optDouble("ny", -1.0).toFloat(), o.optString("id", ""), o.optString("desc", ""), o.optString("text", ""), o.optString("cls", ""))
+        return if (t.nx in 0f..1f && t.ny in 0f..1f) t else null
+    }
+
+    private fun ensureLoaded(c: Context) {
+        synchronized(lock) {
+            if (loaded) return
+            loaded = true
+            try {
+                val raw = c.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(KEY, "") ?: ""
+                if (raw.isEmpty()) return
+                val arr = JSONArray(raw)
+                val list = ArrayList<Card>()
+                for (i in 0 until arr.length()) {
+                    val o = arr.optJSONObject(i) ?: continue
+                    val id = o.optString("id", "")
+                    if (!ID_RE.matches(id)) continue
+                    val trigger = o.optString("trigger", TRIGGER_SCHEDULE).let { if (it in TRIGGERS) it else TRIGGER_SCHEDULE }
+                    val tiles = ArrayList<AutomationTiles.Tile>()
+                    val ta = o.optJSONArray("tiles") ?: JSONArray()
+                    for (k in 0 until ta.length()) {
+                        val t = tileFromJson(ta.optJSONObject(k) ?: continue) ?: continue
+                        tiles.add(t)
+                    }
+                    list.add(Card(id, o.optString("title", ""), trigger, AutomationPlan.decode(o.optString("sched", "")), tiles.take(MAX_TILES)))
+                }
+                cards = list.take(MAX_CARDS)
+            } catch (e: Exception) { }
+        }
+    }
+
+    /** Под замком. */
+    private fun persist(c: Context) {
+        try {
+            val arr = JSONArray()
+            for (cd in cards) {
+                val tiles = JSONArray()
+                for (t in cd.tiles) tiles.put(tileToJson(t))
+                arr.put(JSONObject().put("id", cd.id).put("title", cd.title).put("trigger", cd.trigger).put("sched", AutomationPlan.encode(cd.feature)).put("tiles", tiles))
+            }
+            c.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString(KEY, arr.toString()).apply()
+        } catch (e: Exception) { }
+    }
+
+    // ---------- чтение ----------
+
+    /** Карточка по ключу «c:id»; null — такой нет. */
+    fun get(c: Context, key: String): Card? {
+        if (!isCustom(key)) return null
+        ensureLoaded(c)
+        val id = idOf(key)
+        synchronized(lock) { return cards.firstOrNull { it.id == id } }
+    }
+
+    fun title(c: Context, key: String): String {
+        val t = get(c, key)?.title?.trim() ?: ""
+        return if (t.isEmpty()) "Без названия" else t
+    }
+
+    /** Расписания карточек с событием «по расписанию» (ключ «c:id»), для общего будильника [AutomationSchedule]. */
+    fun scheduleFeatures(c: Context): Map<String, AutomationPlan.Feature> {
+        ensureLoaded(c)
+        val out = LinkedHashMap<String, AutomationPlan.Feature>()
+        synchronized(lock) {
+            for (cd in cards) if (cd.trigger == TRIGGER_SCHEDULE) out[keyOf(cd.id)] = cd.feature
+        }
+        return out
+    }
+
+    /** JSON-массив для страницы: `{id, title, trigger, enabled, rules:[{on, off, days}], tiles:[{x, y, label}]}` (x, y — место значка в % экрана). */
+    fun stateJson(c: Context): JSONArray {
+        ensureLoaded(c)
+        val arr = JSONArray()
+        synchronized(lock) {
+            for (cd in cards) {
+                val rules = JSONArray()
+                for (r in cd.feature.rules) rules.put(JSONObject().put("on", r.onMin).put("off", r.offMin).put("days", r.days))
+                val tiles = JSONArray()
+                for (t in cd.tiles) {
+                    val label = if (t.desc.isNotEmpty()) t.desc else t.text
+                    tiles.put(JSONObject().put("x", Math.round(t.nx * 100f)).put("y", Math.round(t.ny * 100f)).put("label", label.take(40)))
+                }
+                arr.put(JSONObject().put("id", cd.id).put("title", cd.title).put("trigger", cd.trigger).put("enabled", cd.feature.enabled).put("rules", rules).put("tiles", tiles))
+            }
+        }
+        return arr
+    }
+
+    // ---------- правка ----------
+
+    /**
+     * Сохранить карточки от страницы: JSON-массив `[{id, title, trigger, enabled, rules:[{on, days}]}]` — это весь список (чего в нём нет, то удалено;
+     * значки сохраняются за теми, у кого id прежний). false — формат не годится, ничего не менялось.
+     */
+    fun save(c: Context, json: String?): Boolean {
+        if (json == null) return false
+        val parsed = ArrayList<Parsed>()
+        try {
+            val arr = JSONArray(json)
+            if (arr.length() > MAX_CARDS) return false
+            val seen = HashSet<String>()
+            for (i in 0 until arr.length()) {
+                val o = arr.optJSONObject(i) ?: return false
+                var id = o.optString("id", "")
+                if (!ID_RE.matches(id)) id = java.lang.Long.toString(System.currentTimeMillis(), 36) + i
+                if (!seen.add(id)) return false
+                val trigger = o.optString("trigger", TRIGGER_SCHEDULE).let { if (it in TRIGGERS) it else TRIGGER_SCHEDULE }
+                val ra = o.optJSONArray("rules") ?: JSONArray()
+                if (ra.length() > AutomationPlan.MAX_RULES) return false
+                val rules = ArrayList<IntArray>()
+                for (k in 0 until ra.length()) {
+                    val ro = ra.optJSONObject(k) ?: return false
+                    val on = ro.optInt("on", -1)
+                    val days = ro.optInt("days", 0) and AutomationPlan.ALL_DAYS
+                    if (on < 0 || on > 1439 || days == 0) return false
+                    rules.add(intArrayOf(on, -1, days)) // у карточки только «нажать в»
+                }
+                parsed.add(Parsed(id, o.optString("title", "").trim().take(MAX_TITLE), trigger, o.optBoolean("enabled", false), rules))
+            }
+        } catch (e: Exception) {
+            return false
+        }
+        ensureLoaded(c)
+        val now = System.currentTimeMillis()
+        synchronized(lock) {
+            val old = cards.associateBy { it.id }
+            val next = ArrayList<Card>()
+            for (p in parsed) {
+                val prev = old[p.id]
+                val feature = AutomationPlan.merge(prev?.feature ?: AutomationPlan.emptyFeature(), p.enabled, p.rules, now)
+                next.add(Card(p.id, p.title, p.trigger, feature, prev?.tiles ?: emptyList()))
+            }
+            cards = next
+            persist(c)
+        }
+        AutomationSchedule.afterCustomChange(c)
+        return true
+    }
+
+    /** Запомнить ещё один значок карточки [key]; возвращает, каким по счёту он стал (0 — не получилось: карточки нет или значков уже [MAX_TILES]). */
+    fun addTile(c: Context, key: String, t: AutomationTiles.Tile): Int {
+        if (!isCustom(key)) return 0
+        ensureLoaded(c)
+        val id = idOf(key)
+        synchronized(lock) {
+            val cd = cards.firstOrNull { it.id == id } ?: return 0
+            if (cd.tiles.size >= MAX_TILES) return 0
+            val tiles = cd.tiles + t
+            cards = cards.map { if (it.id == id) Card(it.id, it.title, it.trigger, it.feature, tiles) else it }
+            persist(c)
+            return tiles.size
+        }
+    }
+
+    /** Убрать значок номер [index] (с нуля) у карточки [key]. */
+    fun removeTile(c: Context, key: String, index: Int): Boolean {
+        if (!isCustom(key)) return false
+        ensureLoaded(c)
+        val id = idOf(key)
+        synchronized(lock) {
+            val cd = cards.firstOrNull { it.id == id } ?: return false
+            if (index < 0 || index >= cd.tiles.size) return false
+            val tiles = cd.tiles.filterIndexed { i, _ -> i != index }
+            cards = cards.map { if (it.id == id) Card(it.id, it.title, it.trigger, it.feature, tiles) else it }
+            persist(c)
+            return true
+        }
+    }
+
+    // ---------- события ----------
+
+    /** Наступило событие [trigger] (начало / окончание тренировки): выполнить все включённые карточки с таким событием. Не бросает исключений. */
+    fun onTrigger(c: Context, trigger: String) {
+        try {
+            val app = c.applicationContext
+            ensureLoaded(app)
+            val ids = synchronized(lock) { cards.filter { it.trigger == trigger && it.feature.enabled }.map { it.id } }
+            for (id in ids) AutomationRunner.requestCustom(app, id, SOURCE_EVENT)
+        } catch (e: Exception) { }
+    }
+}

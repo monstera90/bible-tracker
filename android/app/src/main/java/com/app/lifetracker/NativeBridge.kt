@@ -1,4 +1,5 @@
 package com.app.lifetracker
+// Версия: 31.6 (03.12) — вкладка «Автоматизация», собственные карточки: `automationCustomSave(json)` / `automationCustomRun(id)` / `automationCustomTileDel(id, index)` (значок добавляется через `automationTeach("c:" + id)`); начало тренировки запускает карточки с событием «начало тренировки» ([AutomationCustom.onTrigger]). Версию моста не меняет — страница проверяет наличие методов. Откат: NativeBridge.kt 31.5.
 // Версия: 31.5 (03.12) — `automationTeach(feature)` / `automationTileClear(feature)`: показать службе, где в шторке плитка режима полёта / точки доступа (у плиток нет надписей). Версию моста не меняет — страница проверяет наличие методов. Откат: NativeBridge.kt 31.4.
 // Версия: 31.4 (02.12) — вкладка «Автоматизация»: `automationGet()` / `automationSave(json)` / `automationRunNow(feature, on)` / `automationDiag()` / `automationClearLog()` / `automationOpenAccessibility()` / `automationOpenAppInfo()` (AutomationSchedule, AutomationRunner): режим полёта и точка доступа по расписанию через службу доступности. Версию моста не меняет — страница проверяет наличие методов. Откат: NativeBridge.kt 31.3.
 // Версия: 31.3 (02.12) — `utabErasedGet(id)` / `utabErasedSet(id, at, rulesJson)`: список убранных на вкладке-сайте элементов целиком (с меткой времени) — страница отправляет его в облако вместе с записью вкладки и принимает с других устройств (UserTabs 9.4, usertabs.js 5.11). Версию моста не меняет: страница проверяет наличие методов. Откат: NativeBridge.kt 31.2.
@@ -828,6 +829,7 @@ class NativeBridge(private val activity: MainActivity) {
         if (!WorkoutService.gpsEnabled(ctx)) return "gps_off"
         if (!WorkoutTracker.begin(k)) return "busy"
         WorkoutService.refresh(ctx)
+        AutomationCustom.onTrigger(ctx, AutomationCustom.TRIGGER_WORKOUT_START) // карточки «Автоматизации» с событием «начало тренировки»
         return "ok"
     }
 
@@ -1148,6 +1150,30 @@ class NativeBridge(private val activity: MainActivity) {
     fun automationTeach(feature: String?): Boolean {
         if (!activity.pageTrusted || feature.isNullOrEmpty()) return false
         return try { AutomationRunner.requestTeach(activity.applicationContext, feature) } catch (e: Exception) { false }
+    }
+
+    /**
+     * Сохранить собственные карточки вкладки «Автоматизация» (кнопка «+»): JSON-массив `[{id, title, trigger: "schedule"|"workout_start"|"workout_end", enabled, rules:[{on, days}]}]` —
+     * весь список целиком (чего нет, то удалено); значки карточек хранит оболочка. true — сохранено.
+     */
+    @JavascriptInterface
+    fun automationCustomSave(json: String?): Boolean {
+        if (!activity.pageTrusted) return false
+        return try { AutomationCustom.save(activity.applicationContext, json) } catch (e: Exception) { false }
+    }
+
+    /** «Проверить»: сразу нажать по очереди на все значки карточки [id]. true — задание принято службой, итог появится в журнале. */
+    @JavascriptInterface
+    fun automationCustomRun(id: String?): Boolean {
+        if (!activity.pageTrusted || id.isNullOrEmpty()) return false
+        return try { AutomationRunner.requestCustom(activity.applicationContext, id, AutomationSchedule.SOURCE_MANUAL) } catch (e: Exception) { false }
+    }
+
+    /** Убрать значок номер [index] (с нуля) у карточки [id]. (Добавляется значок через automationTeach("c:" + id).) */
+    @JavascriptInterface
+    fun automationCustomTileDel(id: String?, index: Int): Boolean {
+        if (!activity.pageTrusted || id.isNullOrEmpty()) return false
+        return try { AutomationCustom.removeTile(activity.applicationContext, AutomationCustom.keyOf(id), index) } catch (e: Exception) { false }
     }
 
     /** Забыть запомненную плитку. */

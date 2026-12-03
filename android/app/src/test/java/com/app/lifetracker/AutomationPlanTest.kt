@@ -1,4 +1,5 @@
 package com.app.lifetracker
+// Версия: 1.1 (03.12) — тест расписания собственных карточек (ключ «c:id»). Откат: AutomationPlanTest.kt 1.0.
 // Версия: 1.0 (02.12) — тесты расписания вкладки «Автоматизация» ([AutomationPlan]): ближайшее действие, ночное правило через полночь (23:00 → 07:00), дни недели, догон пропущенного (не старше 2 часов), время «задним числом», выключенное расписание, хранение и слияние правил. (Разбор JSON не проверяется: org.json в JVM-тестах недоступен.) Откат: удалить файл.
 
 import org.junit.Assert.assertEquals
@@ -35,6 +36,23 @@ class AutomationPlanTest {
         val e2 = AutomationPlan.nextDue(p, at(2026, 12, 1, 7, 0))
         assertEquals(at(2026, 12, 1, 23, 0), e2!!.at)
         assertTrue(e2.turnOn)
+    }
+
+    @Test fun customCardKeysAreScheduledToo() {
+        // собственная карточка «c:abc»: одно действие «нажать в 08:30» (выключения нет), считается наравне с режимом полёта
+        val p = mapOf(
+            AutomationPlan.AIRPLANE to AutomationPlan.Feature(true, listOf(rule(hm(23, 0), -1))),
+            "c:abc" to AutomationPlan.Feature(true, listOf(rule(hm(8, 30), -1)))
+        )
+        val e = AutomationPlan.nextDue(p, at(2026, 12, 1, 6, 0))
+        assertEquals("c:abc", e!!.feature)
+        assertEquals(at(2026, 12, 1, 8, 30), e.at)
+        assertTrue(e.turnOn)
+        val e2 = AutomationPlan.nextDue(p, at(2026, 12, 1, 8, 30))
+        assertEquals(AutomationPlan.AIRPLANE, e2!!.feature)
+        // выключенная карточка событий не даёт
+        val off = mapOf("c:abc" to AutomationPlan.Feature(false, listOf(rule(hm(8, 30), -1))))
+        assertNull(AutomationPlan.nextDue(off, at(2026, 12, 1, 6, 0)))
     }
 
     @Test fun onlyChosenWeekdaysCount() {

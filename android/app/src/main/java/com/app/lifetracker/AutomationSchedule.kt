@@ -1,4 +1,5 @@
 package com.app.lifetracker
+// Версия: 2.0 (03.12) — в расписание (будильник, догон пропущенного, «ближайшее действие») входят и собственные карточки с событием «по расписанию» ([AutomationCustom]); в состояние для страницы добавлен массив `custom`; [afterCustomChange]. Откат: AutomationSchedule.kt 1.1.
 // Версия: 1.1 (03.12) — в состояние для страницы добавлено поле `tiles` (какие плитки уже показаны службе: AutomationTiles). Откат: AutomationSchedule.kt 1.0.
 // Версия: 1.0 (02.12) — вкладка «Автоматизация» настроек: режим полёта и точка доступа по расписанию. Расписание (по правилам «включить в … / выключить в … в такие-то дни», см. [AutomationPlan]) хранится в SharedPreferences и переживает перезапуск процесса и перезагрузку; на ближайшее время стоит один точный будильник ([AutomationAlarmReceiver]); сам «нажим» на плитки шторки делает служба доступности [AutomationAccessibilityService] через [AutomationRunner]. Телефон был выключен или приложение убито в нужное время — при следующем запуске ([restore] из BootRestore) применяется последнее пропущенное действие, если с него прошло не больше 2 часов ([GRACE_MS]). Журнал последних действий (30 записей) показывается на вкладке; сбой «по расписанию» ещё и уведомлением. Откат: удалить файл и вызовы из NativeBridge.kt / BootRestore.kt, приёмник и службу из AndroidManifest.xml.
 
@@ -96,6 +97,7 @@ object AutomationSchedule {
     fun stateJson(c: Context): String {
         ensureLoaded(c)
         val o = JSONObject()
+        val custom = AutomationCustom.scheduleFeatures(c)
         synchronized(lock) {
             for (name in AutomationPlan.FEATURES) {
                 val f = features[name] ?: AutomationPlan.emptyFeature()
@@ -103,7 +105,7 @@ object AutomationSchedule {
                 for (r in f.rules) rules.put(JSONObject().put("on", r.onMin).put("off", r.offMin).put("days", r.days))
                 o.put(name, JSONObject().put("enabled", f.enabled).put("rules", rules))
             }
-            val next = AutomationPlan.nextDue(features, System.currentTimeMillis())
+            val next = AutomationPlan.nextDue(features + custom, System.currentTimeMillis())
             if (next != null) o.put("next", JSONObject().put("at", next.at).put("feature", next.feature).put("on", next.turnOn))
             val arr = JSONArray()
             for (i in log.indices.reversed()) arr.put(log[i])
@@ -115,6 +117,7 @@ object AutomationSchedule {
         val tiles = JSONObject()
         for (name in AutomationPlan.FEATURES) tiles.put(name, AutomationTiles.get(c, name) != null)
         o.put("tiles", tiles)
+        o.put("custom", AutomationCustom.stateJson(c)) // собственные карточки («+»)
         o.put("sdk", Build.VERSION.SDK_INT)
         try { o.put("airplaneNow", Settings.Global.getInt(c.contentResolver, Settings.Global.AIRPLANE_MODE_ON, 0) != 0) } catch (e: Exception) { }
         return o.toString()
@@ -166,6 +169,16 @@ object AutomationSchedule {
 
     // ---------- ход работы ----------
 
+    /** Карточки изменились ([AutomationCustom.save]): «задним числом» ничего не догоняется, будильник пересчитывается. */
+    fun afterCustomChange(c: Context) {
+        ensureLoaded(c)
+        val now = System.currentTimeMillis()
+        synchronized(lock) {
+            if (lastCheck == 0L || lastCheck > now) { lastCheck = now; persistCheck() }
+        }
+        rearm(c)
+    }
+
     /** Сработал точный будильник. */
     fun onAlarm(c: Context) {
         ensureLoaded(c)
@@ -183,13 +196,13 @@ object AutomationSchedule {
     private fun runDue(c: Context) {
         val now = System.currentTimeMillis()
         val due = ArrayList<AutomationPlan.Event>()
+        val custom = AutomationCustom.scheduleFeatures(c)
         synchronized(lock) {
             if (lastCheck > now) lastCheck = now // часы перевели назад
             if (lastCheck == 0L) {
                 lastCheck = now
             } else {
-                for (name in AutomationPlan.FEATURES) {
-                    val f = features[name] ?: continue
+                for ((name, f) in features + custom) {
                     val e = AutomationPlan.latestDue(name, f, lastCheck, now, GRACE_MS)
                     if (e != null) due.add(e)
                 }
@@ -209,7 +222,8 @@ object AutomationSchedule {
     fun rearm(c: Context) {
         try {
             val app = c.applicationContext
-            val next = synchronized(lock) { AutomationPlan.nextDue(features, System.currentTimeMillis()) }
+            val custom = AutomationCustom.scheduleFeatures(app)
+            val next = synchronized(lock) { AutomationPlan.nextDue(features + custom, System.currentTimeMillis()) }
             val pending = alarmIntent(app)
             if (next == null) {
                 (app.getSystemService(Context.ALARM_SERVICE) as AlarmManager).cancel(pending)
@@ -242,21 +256,22 @@ object AutomationSchedule {
         }
     }
 
-    private fun title(feature: String): String = if (feature == AutomationPlan.AIRPLANE) "Режим полёта" else "Точка доступа"
+    private fun title(c: Context, feature: String): String =
+        if (AutomationCustom.isCustom(feature)) AutomationCustom.title(c, feature) else if (feature == AutomationPlan.AIRPLANE) "Режим полёта" else "Точка доступа"
 
     private fun notifyFailure(c: Context, feature: String, turnOn: Boolean, text: String) {
         try {
             val nm = c.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && nm.getNotificationChannel(CHANNEL) == null) {
                 val ch = NotificationChannel(CHANNEL, "Автоматизация: сбои", NotificationManager.IMPORTANCE_DEFAULT)
-                ch.description = "Режим полёта или точка доступа не переключились по расписанию"
+                ch.description = "Режим полёта, точка доступа или своя карточка не сработали по расписанию"
                 nm.createNotificationChannel(ch)
             }
             val open = Intent(c, MainActivity::class.java).apply { flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP }
             val pi = PendingIntent.getActivity(c, 6007, open, Compat.pendingFlags())
             val n = NotificationCompat.Builder(c, CHANNEL)
                 .setSmallIcon(R.drawable.ic_stat_notify)
-                .setContentTitle(title(feature) + ": не удалось " + (if (turnOn) "включить" else "выключить"))
+                .setContentTitle(title(c, feature) + ": не удалось " + (if (AutomationCustom.isCustom(feature)) "выполнить" else if (turnOn) "включить" else "выключить"))
                 .setContentText(text)
                 .setStyle(NotificationCompat.BigTextStyle().bigText(text))
                 .setAutoCancel(true)

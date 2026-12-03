@@ -1,4 +1,5 @@
 package com.app.lifetracker
+// Версия: 7.3 (03.12) — при остановке записи вызываются карточки «Автоматизации» с событием «окончание тренировки» ([AutomationCustom.onTrigger]). Откат: WorkoutTracker.kt 7.2.
 // Версия: 7.2 (13.11)
 
 import android.content.Context
@@ -337,6 +338,7 @@ object WorkoutTracker {
             }
         }
         if (rec == null) return false
+        AutomationCustom.onTrigger(app, AutomationCustom.TRIGGER_WORKOUT_END) // карточки «Автоматизации» с событием «окончание тренировки» (только если запись была, а не отмена поиска спутников)
         Thread {
             val done = rec.toJson(rec.rawM, "raw")
             try {
