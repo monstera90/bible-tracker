@@ -1,5 +1,6 @@
 /* ===========================================================================
    desk.js
+   Версия: 8.3 (03.12) — новые задачи прямо со стола: кнопка «новая задача» (`deskNewTaskBtn`, в нижнем ряду перед «скопированной задачей») открывает окно ввода; страница стола = один проект. Если у страницы проекта ещё нет (или он выполнен/удалён), окно просит ввести название проекта (`deskDlgProj`) и текст задачи: создаются проект (вкладка «Projects») и задача в «Inbox» с привязкой к проекту, карточка задачи встаёт на стол. Дальше новые задачи этой страницы идут в тот же проект (в окне — подпись «Проект: …»). Проект страницы — `page.projectId` (уходит в облако вместе со страницей). Нужен my.js 162.7 (`deskTasksApi.createProject`/`createInboxTask`/`projectAlive`/`projectName`). Откат: desk.js 8.2.
    Версия: 8.2 (02.12) — карточка задачи на столе: масштабируется ЦЕЛИКОМ, как картинка (внутри всегда сверстана на базовой ширине вкладок задач, снаружи — `transform: scale`; число строк текста, кнопки и поля не меняются; щипок и точка в углу — по диагонали); перемещение свободное, а не только по одной оси (на карточке и её содержимом `touch-action:none`, иначе браузер забирал жест на родной скролл). Нужен только desk.js. Откат: desk.js 8.1.
    Версия: 8.1 (02.12)
    Версия: 8.0 (02.12) — на стол можно выкладывать любые карточки, по одной: кнопка «карточка+» (`deskAddCardBtn`) открывает окно выбора (`deskPick`: вкладки «Карточки» / «Книги» / «Заметки», поиск по названию); нажатие на строку кладёт на стол ОДНУ карточку (в отличие от виджета, где выбирается набор). Карточка — элемент страницы `{ id, type:"card", src, ref, t, x, y, w, ar }`: `src` — откуда (`item` — карточка вкладки «QR-коды», `book` — книга, `note` — заметка), `ref` — id карточки / `bookWidgetId` книги / id заметки, `t` — название на момент добавления. Лицо рисуется заново при каждом показе страницы теми же стилями `.item-card`, что в сетках (ширина × 1,02, цветной выступ снизу; размер — `--item-card-w` = ширина карточки на столе), поэтому цвет, название и обложка всегда свежие; состояние таймеров и будильников живое (`deps.syncCards` после каждой вставки лица: идущий таймер тикает, у будильника верная строка «Заведён» / «Не заведён»). Двигается, масштабируется, переставляется по слоям и убирается со стола так же, как картинка (сама карточка/книга/заметка остаётся); одна и та же карточка на странице — один раз. Источник удалён — вместо лица серая заглушка с прежним названием. Синхронизация 7.0: карточка едет в записи страницы как есть (ссылка на источник, а источники карточек, книг и заметок и так общие у устройств одного аккаунта); в реестр картинок она НЕ попадает (манифест, `registerImage`/`unregisterImages` её пропускают). Нужны правки my.js 160.4 (`cardSources`, `cardNode`, `fitCardText`, `syncCards`) и itemcards.js 54.0 (`deskCardList`, `deskCardNode`, `deskSyncLive`, `fitCardText`). Откат: desk.js 7.0.
@@ -101,6 +102,7 @@ var MAX_ZOOM = 5;
   };
 
   ICON.addTask = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M9 3h6v3H9z"></path><path d="M8 5H6a1 1 0 0 0-1 1v14a1 1 0 0 0 1 1h6"></path><path d="M16 5h2a1 1 0 0 1 1 1v5"></path><path d="M8 11h6M8 15h3"></path><path d="M18 14.5v6M15 17.5h6"></path></svg>';
+  ICON.newTask = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="3.5" width="17" height="17" rx="3"></rect><path d="M12 8v8M8 12h8"></path></svg>';
   ICON.addCard = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="2.5" y="4" width="13" height="13.5" rx="2.2"></rect><path d="M2.5 15h13" stroke-opacity=".5"></path><path d="M19 15v6M16 18h6"></path></svg>';
   ICON.draw = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="9" r="5"></circle><rect x="11" y="11" width="10" height="10" rx="1.5"></rect></svg>';
   ICON.pen = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20l1-4L16.5 4.5a1.8 1.8 0 0 1 2.5 0l.5.5a1.8 1.8 0 0 1 0 2.5L8 19z"></path><path d="M14.5 6.5l3 3"></path></svg>';
@@ -244,7 +246,8 @@ var MAX_ZOOM = 5;
     }
     return str.length + ":" + h.toString(36);
   }
-  function pageContent(pg){ return { items: pg.items, marks: pg.marks }; }
+  function pageContent(pg){ return { items: pg.items, marks: pg.marks, projectId: pg.projectId || undefined }; } // projectId — проект страницы (новые задачи со стола); пустой в данные не попадает
+  function setPageProject(pg, id){ if(typeof id === "string" && id) pg.projectId = id; else delete pg.projectId; }
   function pageSig(pg){ return hashStr(JSON.stringify(pageContent(pg))); }
   // нетронутая страница: ни разу не правили и в ней пусто (стартовая «заглушка» устройства) — в облако не уходит
   function isPristine(pg){ return !pg.t && !pg.items.length && !pg.marks.length; }
@@ -343,12 +346,14 @@ var MAX_ZOOM = 5;
         if(loc.s !== pageSig(loc)) continue;          // свои правки ещё не ушли — они новее чужих
         loc.items = cleanItems(rec.c.items);
         loc.marks = cleanMarks(rec.c.marks);
+        setPageProject(loc, rec.c.projectId);
         loc.t = rec.t;
         loc.s = pageSig(loc);
         changed = true;
       } else {
         if(data.gone[pid]) continue;                  // эту страницу только что удалили здесь
         var np = { id: pid, items: cleanItems(rec.c.items), marks: cleanMarks(rec.c.marks), t: rec.t };
+        setPageProject(np, rec.c.projectId);
         np.s = pageSig(np);
         data.pages.push(np);
         changed = true;
@@ -854,6 +859,8 @@ var MAX_ZOOM = 5;
       "#deskTabRoot .desk-dlg-box{position:absolute;left:12px;right:12px;top:12%;padding:10px;box-sizing:border-box;border-radius:10px;background:#fffef8;box-shadow:0 3px 12px rgba(0,0,0,.45);}" +
       "#deskTabRoot .desk-dlg textarea{display:block;width:100%;min-height:84px;box-sizing:border-box;padding:8px;font-size:16px;line-height:1.35;border-radius:8px;resize:none;" +
         "border:1px solid var(--groove-shadow,rgba(0,0,0,.35));background:#fff;color:#222;-webkit-user-select:text;user-select:text;}" +
+      "#deskTabRoot .desk-dlg-cap{margin:0 0 6px;font-size:14px;line-height:1.3;color:var(--wood,#5b4a8a);word-break:break-word;}" +
+      "#deskTabRoot .desk-dlg input{display:block;width:100%;height:40px;box-sizing:border-box;margin:0 0 8px;padding:0 8px;font-size:16px;border-radius:8px;border:1px solid var(--groove-shadow,rgba(0,0,0,.35));background:#fff;color:#222;-webkit-user-select:text;user-select:text;}" +
       "#deskTabRoot .desk-dlg-btns{display:flex;justify-content:flex-end;margin-top:8px;}" +
       "#deskTabRoot .desk-dlg-btns button{height:36px;padding:0 16px;margin-left:8px;border-radius:8px;font-size:15px;border:1px solid var(--groove-shadow,rgba(0,0,0,.35));background:#fffef8;color:var(--wood,#5b4a8a);}" +
       "#deskTabRoot .desk-dlg-btns button.ok{background:#7F00FF;border-color:#7F00FF;color:#fff;}" +
@@ -993,6 +1000,8 @@ var MAX_ZOOM = 5;
         '<div class="desk-pal" id="deskPalette">' + paletteHtml() + '</div>' +
         '<div class="desk-tp" id="deskTaskPick"><div class="desk-tp-box" id="deskTaskPickBox"></div></div>' +
         '<div class="desk-dlg" id="deskDlg"><div class="desk-dlg-box">' +
+          '<div class="desk-dlg-cap" id="deskDlgCap" style="display:none;"></div>' +
+          '<input type="text" id="deskDlgProj" maxlength="120" placeholder="Название проекта" autocomplete="off" style="display:none;">' +
           '<textarea id="deskDlgText" rows="3" maxlength="400" placeholder="Текст"></textarea>' +
           '<div class="desk-dlg-btns"><button type="button" id="deskDlgCancel">Отмена</button><button type="button" class="ok" id="deskDlgOk">Готово</button></div>' +
         '</div></div>' +
@@ -1010,6 +1019,7 @@ var MAX_ZOOM = 5;
           '<div class="desk-sp"></div>' +
           '<div class="desk-tools" id="deskPageTools">' +
             '<button type="button" class="desk-ib" id="deskDrawBtn" title="Рисование">' + ICON.draw + '</button>' +
+            '<button type="button" class="desk-ib" id="deskNewTaskBtn" title="Новая задача (в проект этого стола)">' + ICON.newTask + '</button>' +
             '<button type="button" class="desk-ib" id="deskAddTaskBtn" title="Добавить скопированную задачу" style="display:none;">' + ICON.addTask + '</button>' +
             '<button type="button" class="desk-ib" id="deskAddImgBtn" title="Добавить картинки">' + ICON.addImg + '</button>' +
             '<button type="button" class="desk-ib" id="deskAddCardBtn" title="Добавить карточку, книгу или заметку">' + ICON.addCard + '</button>' +
@@ -1992,8 +2002,23 @@ var MAX_ZOOM = 5;
     var cur = "";
     if(st.mode === "edit"){ var m = findMark(st.id); cur = m ? m.t : ""; }
     ta.value = cur;
+    ta.placeholder = st.mode === "task" ? "Текст задачи" : "Текст";
+    var cap = q("deskDlgCap"), pr = q("deskDlgProj");
+    if(cap){ cap.style.display = "none"; cap.textContent = ""; }
+    if(pr){ pr.style.display = "none"; pr.value = ""; }
+    if(st.mode === "task"){
+      if(st.projectId){
+        var pn = "";
+        try{ pn = tasksApi.projectName(st.projectId); }catch(e0){}
+        if(cap){ cap.textContent = "Проект: " + (pn || "без названия") + ". Задача попадёт в Inbox."; cap.style.display = ""; }
+      } else {
+        if(cap){ cap.textContent = "Новый проект. Все задачи, добавленные на эту страницу стола, будут задачами одного проекта (сами задачи лежат в Inbox)."; cap.style.display = ""; }
+        if(pr) pr.style.display = "";
+      }
+    }
     dlg.className = "desk-dlg on";
-    setTimeout(function(){ try{ ta.focus(); }catch(e){} }, 60);
+    var focusEl = (st.mode === "task" && !st.projectId && pr) ? pr : ta;
+    setTimeout(function(){ try{ focusEl.focus(); }catch(e){} }, 60);
   }
   function closeTextDlg(){
     var dlg = q("deskDlg"), ta = q("deskDlgText");
@@ -2001,7 +2026,41 @@ var MAX_ZOOM = 5;
     if(dlg) dlg.className = "desk-dlg";
     dlgState = null;
   }
+  // новая задача со стола: проект страницы (создаётся при первой задаче) + задача в Inbox, привязанная к проекту
+  function openNewTask(){
+    if(!tasksApi || !tasksApi.createProject || !tasksApi.createInboxTask){ toast("Новые задачи со стола недоступны."); return; }
+    var pg = page();
+    if(pg.items.length >= MAX_ITEMS){ toast("На странице уже " + MAX_ITEMS + " элементов."); return; }
+    var pid = null;
+    try{ if(pg.projectId && tasksApi.projectAlive(pg.projectId)) pid = pg.projectId; }catch(e){}
+    openTextDlg({ mode: "task", projectId: pid });
+  }
+  function okNewTask(st){
+    var ta = q("deskDlgText"), pr = q("deskDlgProj");
+    var txt = ta ? String(ta.value || "").replace(/\s+$/, "") : "";
+    var name = pr ? String(pr.value || "").replace(/\s+/g, " ").replace(/^\s+|\s+$/g, "") : "";
+    if(!st.projectId && !name){ try{ pr.focus(); }catch(e){} return; } // окно остаётся открытым: без названия проект не создать
+    if(!txt.replace(/\s/g, "")){ try{ ta.focus(); }catch(e2){} return; }
+    var pg = page();
+    closeTextDlg();
+    if(pg.items.length >= MAX_ITEMS){ toast("На странице уже " + MAX_ITEMS + " элементов."); return; }
+    var pid = st.projectId;
+    try{
+      if(!pid){
+        pid = tasksApi.createProject(name);
+        setPageProject(pg, pid);
+        saveNow();
+      }
+      var tid = tasksApi.createInboxTask(txt, pid);
+      addTaskItem(tid);
+      toast("Задача добавлена в Inbox, проект «" + (name || tasksApi.projectName(pid) || "без названия") + "»", 3200);
+    }catch(e3){
+      dlog("новая задача: " + (e3 && e3.message ? e3.message : e3));
+      toast("Не удалось создать задачу.");
+    }
+  }
   function okTextDlg(){
+    if(dlgState && dlgState.mode === "task"){ okNewTask(dlgState); return; }
     var ta = q("deskDlgText"), st = dlgState;
     var txt = ta ? String(ta.value || "").replace(/\s+$/, "") : "";
     closeTextDlg();
@@ -2454,6 +2513,7 @@ var MAX_ZOOM = 5;
     q("deskNextBtn").addEventListener("click", function(){ gotoPage(data.cur + 1, 1); });
     q("deskAddPageBtn").addEventListener("click", addPage);
     q("deskAddTaskBtn").addEventListener("click", openTaskPick);
+    q("deskNewTaskBtn").addEventListener("click", openNewTask);
     q("deskTaskPick").addEventListener("click", function(e){
       var n = e.target;
       if(n && n.id === "deskTaskPick"){ closeTaskPick(); return; }

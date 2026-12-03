@@ -1,6 +1,7 @@
 /* ===========================================================================
    my.js
    Основная логика приложения «График чтения Библии»
+   Версия: 162.7 (03.12) — «Стол»: новые задачи прямо со стола (desk.js 8.3). В `deskTasksApi` — `projectAlive`/`projectName`/`createProject`/`createInboxTask`: проект — задача вкладки «Projects», задачи — в «Inbox» с `nextForProjectId` проекта. Экран «Все задачи проекта» (`openTaskNextPicker` → `getLinkedTasks`) показывает и next-задачи, и входящие задачи проекта. Откат: my.js 162.6 и desk.js 8.2.
    Версия: 162.6 (02.12) — вкладка «Автоматизация» (`set2s_19`, кнопка `settingsTabSet2Btn19`, модуль `automation.js`, `renderSettingsTabAutomation`): режим полёта и точка доступа по расписанию (через службу доступности оболочки); язычок режима колеса рядом с «Системой» и «Сохранением загрузок» (регистрация везде, где есть `DLFOLDERS_TAB_KEY`; `AUTOMATION_TAB_KEY`/`AUTOMATION_TAB_BTN_ID`). Откат: my.js 162.5.
    Версия: 162.5 (02.12)
    Версия: 162.5 (02.12) — содержание «Перевода Нового мира» в ридере: долгое нажатие на квадратик главы ставит («прочитано сегодня», обычный зелёный цвет) или снимает отметку чтения — ту же `state[«Книга|глава»]`, что в графике чтения Библии (`toggleBibleChapterRead`, `bookReaderBibleRef`); квадратик отмеченной главы выделен (`.is-read`). Откат: my.js 162.4.
@@ -7648,6 +7649,26 @@
       return out;
     },
     mount: function(id, onAfter){ renderTaskRowView(id, "desk", onAfter); },
+    // Новые задачи прямо со стола (desk.js 8.3): страница стола = один проект. Проект — обычная задача вкладки «Projects»,
+    // а сами задачи — в «Inbox» с привязкой к проекту (nextForProjectId): на экране «Все задачи проекта» они видны вместе с next-задачами.
+    projectAlive: function(id){
+      var t = id ? getTaskById(id) : null;
+      return !!(t && t.c && t.c.tab === "projects" && t.c.checked !== true);
+    },
+    projectName: function(id){
+      var t = id ? getTaskById(id) : null;
+      return t && t.c ? String(t.c.text || "").replace(/!\[\[[^\]]*\]\]/g, " ").replace(/[*_`#>]/g, "").replace(/\s+/g, " ").trim() : "";
+    },
+    createProject: function(name){
+      var id = genTaskId();
+      saveTaskData(id, {text: name, tab: "projects", checked: false, checkedAt: null, completionKey: null, nextForProjectId: null, flag: null, inWork: false});
+      return id;
+    },
+    createInboxTask: function(text, projectId){
+      var id = genTaskId();
+      saveTaskData(id, {text: text, tab: "inbox", checked: false, checkedAt: null, completionKey: null, nextForProjectId: projectId || null, flag: null, inWork: false});
+      return id;
+    },
     // пока задачи не сверены с облаком, «задачи нет» может значить «она ещё не пришла» — карточки со стола не убираем
     ready: function(){ return initialTaskSyncSettled; }
   };
@@ -28518,7 +28539,9 @@
     var isFirstRender = true;
 
     function getLinkedTasks(){
-      return getTasksForTab("next").filter(function(t){ return t.c.nextForProjectId === projectId; });
+      // next-действия проекта и его входящие задачи (созданные со стола — лежат в Inbox, но привязаны к проекту)
+      var list = getTasksForTab("next").concat(getTasksForTab("inbox")).filter(function(t){ return t.c.nextForProjectId === projectId; });
+      return list.sort(function(a,b){ return (a.c.createdAt != null ? a.c.createdAt : a.t) - (b.c.createdAt != null ? b.c.createdAt : b.t); });
     }
     // "доступные" — любая незакрытая задача, ещё не привязанная ни к одному проекту, из ЛЮБОЙ
     // вкладки-хранилища, кроме "projects" (сам проект не может быть next-действием для другого
