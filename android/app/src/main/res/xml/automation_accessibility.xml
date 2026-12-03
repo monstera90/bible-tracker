@@ -1,10 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Версия: 1.0 (02.12) — настройки службы доступности вкладки «Автоматизация» (AutomationAccessibilityService): читает окна, чтобы найти плитки «Режим полёта» / «Точка доступа» в шторке, и может нажать на них (в том числе «касанием пальцем»). События окон не нужны: служба действует только по заданию. -->
+<!-- Версия: 1.1 (03.12) — canTakeScreenshot: по снимку экрана служба определяет цвет значка шторки (включён / выключен); снимок не сохраняется. Откат: убрать атрибут (и действия «Включить» / «Выключить» работать не будут). Версия 1.0 (02.12) — настройки службы доступности вкладки «Автоматизация» (AutomationAccessibilityService): читает окна, чтобы найти плитки «Режим полёта» / «Точка доступа» в шторке, и может нажать на них (в том числе «касанием пальцем»). События окон не нужны: служба действует только по заданию. -->
 <accessibility-service xmlns:android="http://schemas.android.com/apk/res/android"
     android:accessibilityEventTypes="typeWindowStateChanged"
     android:accessibilityFeedbackType="feedbackGeneric"
     android:accessibilityFlags="flagRetrieveInteractiveWindows|flagIncludeNotImportantViews"
     android:canPerformGestures="true"
+    android:canTakeScreenshot="true"
     android:canRetrieveWindowContent="true"
     android:description="@string/automation_service_desc"
     android:notificationTimeout="200" />

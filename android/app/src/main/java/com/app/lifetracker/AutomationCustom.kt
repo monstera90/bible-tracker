@@ -1,4 +1,5 @@
 package com.app.lifetracker
+// Версия: 1.1 (03.12) — значок хранит действие и два цвета ([AutomationTiles.Tile]); [setTileAction], [setTileColor]; в состояние для страницы добавлены `action`, `hasOn`, `hasOff`. Откат: AutomationCustom.kt 1.0.
 // Версия: 1.0 (03.12) — собственные карточки вкладки «Автоматизация» (кнопка «+»): заглавие, событие («по расписанию» / «начало тренировки» / «окончание тренировки») и список значков шторки быстрых настроек, на которые нужно нажать по очереди (через доли секунды, [AutomationAccessibilityService]). Карточка не привязана к режиму полёта или точке доступа: что нажимать, пользователь показывает сам («Добавить значок» → касание иконки в открытой шторке). Расписание карточки — те же правила, что у режима полёта ([AutomationPlan]), но только «нажать в ЧЧ:ММ». Триггеры тренировки зовутся из [WorkoutTracker]/[NativeBridge]/[MainActivity] через [onTrigger]. Хранится на этом телефоне в SharedPreferences. Откат: удалить файл и вызовы из AutomationSchedule.kt / AutomationAccessibilityService.kt / NativeBridge.kt / WorkoutTracker.kt / MainActivity.kt.
 
 import android.content.Context
@@ -42,9 +43,12 @@ object AutomationCustom {
 
     private fun tileToJson(t: AutomationTiles.Tile): JSONObject =
         JSONObject().put("nx", t.nx.toDouble()).put("ny", t.ny.toDouble()).put("id", t.id).put("desc", t.desc).put("text", t.text).put("cls", t.cls)
+            .put("act", t.action).put("con", t.onColor).put("coff", t.offColor)
 
     private fun tileFromJson(o: JSONObject): AutomationTiles.Tile? {
-        val t = AutomationTiles.Tile(o.optDouble("nx", -1.0).toFloat(), o.optDouble("ny", -1.0).toFloat(), o.optString("id", ""), o.optString("desc", ""), o.optString("text", ""), o.optString("cls", ""))
+        val t = AutomationTiles.Tile(o.optDouble("nx", -1.0).toFloat(), o.optDouble("ny", -1.0).toFloat(), o.optString("id", ""), o.optString("desc", ""), o.optString("text", ""), o.optString("cls", ""),
+            o.optString("act", AutomationTiles.ACTION_TOGGLE).let { if (it == AutomationTiles.ACTION_ON || it == AutomationTiles.ACTION_OFF) it else AutomationTiles.ACTION_TOGGLE },
+            o.optInt("con", AutomationTiles.NO_COLOR), o.optInt("coff", AutomationTiles.NO_COLOR))
         return if (t.nx in 0f..1f && t.ny in 0f..1f) t else null
     }
 
@@ -124,7 +128,7 @@ object AutomationCustom {
                 val tiles = JSONArray()
                 for (t in cd.tiles) {
                     val label = if (t.desc.isNotEmpty()) t.desc else t.text
-                    tiles.put(JSONObject().put("x", Math.round(t.nx * 100f)).put("y", Math.round(t.ny * 100f)).put("label", label.take(40)))
+                    tiles.put(JSONObject().put("action", t.action).put("hasOn", t.onColor != AutomationTiles.NO_COLOR).put("hasOff", t.offColor != AutomationTiles.NO_COLOR).put("x", Math.round(t.nx * 100f)).put("y", Math.round(t.ny * 100f)).put("label", label.take(40)))
                 }
                 arr.put(JSONObject().put("id", cd.id).put("title", cd.title).put("trigger", cd.trigger).put("enabled", cd.feature.enabled).put("rules", rules).put("tiles", tiles))
             }
@@ -212,6 +216,31 @@ object AutomationCustom {
             return true
         }
     }
+
+    /** Заменить значок номер [index] (с нуля) у карточки [key] результатом [f]. false — карточки или значка нет. */
+    private fun updateTile(c: Context, key: String, index: Int, f: (AutomationTiles.Tile) -> AutomationTiles.Tile): Boolean {
+        if (!isCustom(key)) return false
+        ensureLoaded(c)
+        val id = idOf(key)
+        synchronized(lock) {
+            val cd = cards.firstOrNull { it.id == id } ?: return false
+            if (index < 0 || index >= cd.tiles.size) return false
+            val tiles = cd.tiles.mapIndexed { i, t -> if (i == index) f(t) else t }
+            cards = cards.map { if (it.id == id) Card(it.id, it.title, it.trigger, it.feature, tiles) else it }
+            persist(c)
+            return true
+        }
+    }
+
+    /** Действие значка: [AutomationTiles.ACTION_TOGGLE] / [AutomationTiles.ACTION_ON] / [AutomationTiles.ACTION_OFF]. */
+    fun setTileAction(c: Context, key: String, index: Int, action: String): Boolean {
+        if (action != AutomationTiles.ACTION_TOGGLE && action != AutomationTiles.ACTION_ON && action != AutomationTiles.ACTION_OFF) return false
+        return updateTile(c, key, index) { it.with(action = action) }
+    }
+
+    /** Запомнить цвет значка: [on] — во включённом состоянии, иначе в выключенном. */
+    fun setTileColor(c: Context, key: String, index: Int, on: Boolean, color: Int): Boolean =
+        updateTile(c, key, index) { if (on) it.with(onColor = color) else it.with(offColor = color) }
 
     // ---------- события ----------
 

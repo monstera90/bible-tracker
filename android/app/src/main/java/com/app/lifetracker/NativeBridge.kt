@@ -1,4 +1,5 @@
 package com.app.lifetracker
+// Версия: 31.10 (03.12) — `automationTileSetAction(id, index, action)` («toggle» / «on» / «off») и `automationTileLearn(id, index, on)` («запомнить цвет значка» в состоянии включён / выключен) — действия значков «Включить» / «Выключить» вкладки «Автоматизация». Версию моста не меняет — страница проверяет наличие методов. Откат: NativeBridge.kt 31.9.
 // Версия: 31.9 (03.12) — `automationOpenDisplaySettings()`: кнопка блока «Отключение режима в кармане» вкладки «Автоматизация» открывает системные настройки экрана. Версию моста не меняет — страница проверяет наличие метода. Откат: NativeBridge.kt 31.8.
 // Версия: 31.8 (03.12) — `automationSetBlockTouch(on)`: галочка вкладки «Автоматизация» «Блокировать действия пользователя на время выполнения действий» (состояние приходит в `automationGet().blockTouch`). Версию моста не меняет — страница проверяет наличие метода. Откат: NativeBridge.kt 31.7.
 // Версия: 31.7 (03.12) — убраны `automationSave` / `automationRunNow` / `automationTileClear` (встроенные «Режим полёта» и «Точка доступа» больше нет). Откат: NativeBridge.kt 31.6.
@@ -1163,6 +1164,20 @@ class NativeBridge(private val activity: MainActivity) {
     fun automationCustomTileDel(id: String?, index: Int): Boolean {
         if (!activity.pageTrusted || id.isNullOrEmpty()) return false
         return try { AutomationCustom.removeTile(activity.applicationContext, AutomationCustom.keyOf(id), index) } catch (e: Exception) { false }
+    }
+
+    /** Действие значка номер [index] (с нуля) карточки [id]: «toggle» — нажать, «on» — включить, «off» — выключить (по цвету значка на снимке экрана). */
+    @JavascriptInterface
+    fun automationTileSetAction(id: String?, index: Int, action: String?): Boolean {
+        if (!activity.pageTrusted || id.isNullOrEmpty() || action.isNullOrEmpty()) return false
+        return try { AutomationCustom.setTileAction(activity.applicationContext, AutomationCustom.keyOf(id), index, action) } catch (e: Exception) { false }
+    }
+
+    /** «Запомнить цвет»: открыть шторку и запомнить цвет значка номер [index] карточки [id]; [on] — значок сейчас включён (true) или выключен (false). true — задание принято. */
+    @JavascriptInterface
+    fun automationTileLearn(id: String?, index: Int, on: Boolean): Boolean {
+        if (!activity.pageTrusted || id.isNullOrEmpty()) return false
+        return try { AutomationRunner.requestLearn(activity.applicationContext, id, index, on) } catch (e: Exception) { false }
     }
 
     /** Галочка «Блокировать действия пользователя на время выполнения действий» (одна на всю вкладку). */
