@@ -1,4 +1,5 @@
 package com.app.lifetracker
+// Версия: 31.9 (03.12) — `automationOpenDisplaySettings()`: кнопка блока «Отключение режима в кармане» вкладки «Автоматизация» открывает системные настройки экрана. Версию моста не меняет — страница проверяет наличие метода. Откат: NativeBridge.kt 31.8.
 // Версия: 31.8 (03.12) — `automationSetBlockTouch(on)`: галочка вкладки «Автоматизация» «Блокировать действия пользователя на время выполнения действий» (состояние приходит в `automationGet().blockTouch`). Версию моста не меняет — страница проверяет наличие метода. Откат: NativeBridge.kt 31.7.
 // Версия: 31.7 (03.12) — убраны `automationSave` / `automationRunNow` / `automationTileClear` (встроенные «Режим полёта» и «Точка доступа» больше нет). Откат: NativeBridge.kt 31.6.
 // Версия: 31.6 (03.12) — вкладка «Автоматизация», собственные карточки: `automationCustomSave(json)` / `automationCustomRun(id)` / `automationCustomTileDel(id, index)` (значок добавляется через `automationTeach("c:" + id)`); начало тренировки запускает карточки с событием «начало тренировки» ([AutomationCustom.onTrigger]). Версию моста не меняет — страница проверяет наличие методов. Откат: NativeBridge.kt 31.5.
@@ -1184,6 +1185,18 @@ class NativeBridge(private val activity: MainActivity) {
         return try {
             activity.runOnUiThread {
                 try { activity.startActivity(android.content.Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)) } catch (e: Exception) { }
+            }
+            true
+        } catch (e: Exception) { false }
+    }
+
+    /** Открыть системные настройки экрана (там у большинства прошивок лежит «режим в кармане» / защита от случайных нажатий). */
+    @JavascriptInterface
+    fun automationOpenDisplaySettings(): Boolean {
+        if (!activity.pageTrusted) return false
+        return try {
+            activity.runOnUiThread {
+                try { activity.startActivity(android.content.Intent(android.provider.Settings.ACTION_DISPLAY_SETTINGS).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)) } catch (e: Exception) { }
             }
             true
         } catch (e: Exception) { false }

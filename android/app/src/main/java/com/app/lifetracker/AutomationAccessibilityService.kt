@@ -1,4 +1,5 @@
 package com.app.lifetracker
+// Версия: 4.2 (03.12) — (1) ускорение: шторка ждётся опросом каждые [SHADE_POLL_MS] (раньше — одна проверка через 1,3 с), пауза между значками [CUSTOM_GAP_MS] 350 → 120 мс, опрос значка [POLL_MS] 500 → 150 мс, паузы между заданиями и в конце сессии сокращены, жесты быстрее. (2) Закрытие шторки свайпом вверх надёжнее: старт у нижней части экрана ([SWIPE_UP_FROM_Y]), после жеста проверяется, что шторка закрылась ([closeShade]); не закрылась — второй свайп по центру, и только потом «назад». (3) Если действие не удалось, а на телефоне включён режим в кармане ([PocketMode]), в журнале это указано. Откат: AutomationAccessibilityService.kt 4.1.
 // Версия: 4.1 (03.12) — (1) шторка после действий закрывается СВАЙПОМ ВВЕРХ по правой части экрана ([swipeUp], x ≈ 84% ширины), а не системным «назад»; «назад» остаётся только запасным путём, если жест не удалось выполнить. (2) Галочка вкладки «Блокировать действия пользователя на время выполнения действий» ([AutomationSchedule.blockTouch]): на время сессии поверх экрана стоит невидимое окно службы ([showBlocker]), которое съедает касания пользователя; на время собственных жестов службы (свайпы, касания пальцем) оно на миг становится «прозрачным для касаний» ([dispatchPassing]), иначе жест упёрся бы в него же. Страховка: окно само снимается через [BLOCK_WATCHDOG_MS] после последнего задания; при обучении («Добавить значок») блокировки нет. Откат: AutomationAccessibilityService.kt 4.0.
 // Версия: 4.0 (03.12) — встроенные «Режим полёта» и «Точка доступа» убраны: остались только собственные карточки ([AutomationCustom]) и «Что видит служба». Удалены проверка состояния плитки, повторные нажатия и поиск по названию. Откат: AutomationAccessibilityService.kt 3.0.
 // Версия: 3.0 (03.12) — собственные карточки вкладки «Автоматизация» ([AutomationCustom]): задание `c:<id>` — открыть шторку и по очереди (пауза [CUSTOM_GAP_MS]) нажать на все значки карточки; «Добавить значок» запоминает значок в карточке; для событий тренировки перед началом пауза [AutomationTask.startDelayMs]. Откат: AutomationAccessibilityService.kt 2.0.
@@ -19,6 +20,7 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.PowerManager
+import android.os.SystemClock
 import android.provider.Settings
 import android.view.Gravity
 import android.view.MotionEvent
@@ -127,17 +129,26 @@ class AutomationAccessibilityService : AccessibilityService() {
     companion object {
         @Volatile var instance: AutomationAccessibilityService? = null
 
-        private const val WAKE_MS = 1200L
-        private const val OPEN_MS = 1000L
-        private const val POLL_MS = 500L
-        private const val POLL_MAX = 10
+        private const val WAKE_MS = 900L
+        /** Первая проверка шторки после свайпа (сам свайп идёт [SWIPE_DOWN_MS]) и дальше опрос с этим шагом. */
+        private const val SHADE_FIRST_MS = 220L
+        private const val SHADE_POLL_MS = 100L
+        /** Сколько ждать шторку после свайпа, прежде чем просить систему ([GLOBAL_ACTION_QUICK_SETTINGS]), и после этой просьбы. */
+        private const val SHADE_SWIPE_WAIT_MS = 1300L
+        private const val SHADE_GLOBAL_WAIT_MS = 1200L
+        /** Шторка найдена: дать ей закончить выезд, прежде чем искать значки. */
+        private const val SHADE_SETTLE_MS = 80L
+        private const val POLL_MS = 150L
+        private const val POLL_MAX = 33
+        private const val SWIPE_DOWN_MS = 200L
+        private const val SWIPE_UP_MS = 220L
         private const val TEACH_TIMEOUT_MS = 60_000L
 
         /** Страховка: невидимое окно, съедающее касания, снимается само, даже если сессия зависла. */
         private const val BLOCK_WATCHDOG_MS = 120_000L
 
         /** Пауза между нажатиями на значки собственной карточки: экран успевает принять нажатие. */
-        private const val CUSTOM_GAP_MS = 350L
+        private const val CUSTOM_GAP_MS = 120L
 
         /** Свайп вниз открывает шторку из правой части строки состояния: правее выреза камеры, на значках связи и батареи. */
         private const val SWIPE_X = 0.84f
@@ -145,8 +156,12 @@ class AutomationAccessibilityService : AccessibilityService() {
 
         /** Свайп вверх закрывает шторку: правая часть экрана (как и при открытии), от середины почти до верха. */
         private const val SWIPE_UP_X = 0.84f
-        private const val SWIPE_UP_FROM_Y = 0.55f
-        private const val SWIPE_UP_TO_Y = 0.05f
+        private const val SWIPE_UP_FROM_Y = 0.86f
+        private const val SWIPE_UP_TO_Y = 0.06f
+        /** Второй заход, если шторка осталась: центр экрана, чуть выше. */
+        private const val SWIPE_UP2_X = 0.5f
+        private const val SWIPE_UP2_FROM_Y = 0.70f
+        private const val SWIPE_UP2_TO_Y = 0.04f
 
 
         /** Включена ли служба в настройках доступности телефона (не обязательно уже соединена: см. [instance]). */
@@ -173,6 +188,7 @@ class AutomationAccessibilityService : AccessibilityService() {
     private var sessionOn = false
     private var shadeOpen = false
     private var triedGlobal = false
+    private var shadeSince = 0L
     private var screenWasOff = false
     private var wake: PowerManager.WakeLock? = null
     private var pollCount = 0
@@ -246,8 +262,9 @@ class AutomationAccessibilityService : AccessibilityService() {
     private fun finish(t: AutomationTask, ok: Boolean, text: String) {
         if (current !== t) return
         current = null
-        try { AutomationSchedule.report(applicationContext, t.feature, t.turnOn, ok, text, t.source) } catch (e: Exception) { }
-        handler.postDelayed({ startNext() }, 700L)
+        val note = if (!ok && !t.teach && PocketMode.isOn(applicationContext)) " · включён режим в кармане — он мешает нажатиям, выключите его" else ""
+        try { AutomationSchedule.report(applicationContext, t.feature, t.turnOn, ok, text + note, t.source) } catch (e: Exception) { }
+        handler.postDelayed({ startNext() }, 150L)
     }
 
     private fun title(feature: String): String =
@@ -283,11 +300,36 @@ class AutomationAccessibilityService : AccessibilityService() {
     private fun endSession() {
         if (!sessionOn) return
         val wasOff = screenWasOff
-        if (shadeOpen) {
-            // шторка закрывается свайпом вверх по правой части экрана; «назад» — только если жест не удался
-            if (!swipeUp()) performGlobalAction(GLOBAL_ACTION_BACK)
+        if (shadeOpen || shadeLooksOpen()) closeShade(0) { afterClose(wasOff) } else afterClose(wasOff)
+    }
+
+    /**
+     * Закрыть шторку свайпом вверх (обратный жест тому, которым она открывалась) и проверить, что она закрылась.
+     * Попытка 0 — по правой части экрана снизу вверх, 1 — по центру; «назад» — только если оба свайпа не помогли.
+     */
+    private fun closeShade(attempt: Int, done: () -> Unit) {
+        if (busy) return // пришло новое задание — сессия и шторка продолжаются
+        if (attempt >= 2) {
+            performGlobalAction(GLOBAL_ACTION_BACK)
             shadeOpen = false
+            handler.postDelayed({ done() }, 250L)
+            return
         }
+        val ok = if (attempt == 0) swipeUp(SWIPE_UP_X, SWIPE_UP_FROM_Y, SWIPE_UP_TO_Y)
+        else swipeUp(SWIPE_UP2_X, SWIPE_UP2_FROM_Y, SWIPE_UP2_TO_Y)
+        handler.postDelayed({
+            if (busy) return@postDelayed
+            if (!shadeLooksOpen()) {
+                shadeOpen = false
+                done()
+            } else {
+                closeShade(attempt + 1, done)
+            }
+        }, if (ok) SWIPE_UP_MS + 200L else 80L)
+    }
+
+    /** Шторка закрыта: убедиться, что не осталась, и погасить экран, если его будили. */
+    private fun afterClose(wasOff: Boolean) {
         handler.postDelayed({
             if (busy) return@postDelayed // пришло новое задание — сессия продолжается
             if (shadeLooksOpen()) performGlobalAction(GLOBAL_ACTION_HOME)
@@ -299,9 +341,9 @@ class AutomationAccessibilityService : AccessibilityService() {
                     releaseWake()
                     removeBlocker()
                     sessionOn = false
-                }, 800L)
-            }, 500L)
-        }, 900L)
+                }, 500L)
+            }, 250L)
+        }, 150L)
     }
 
     // ---------- шторка: свайп справа от камеры ----------
@@ -324,18 +366,18 @@ class AutomationAccessibilityService : AccessibilityService() {
         val p = Path()
         p.moveTo(x, y0)
         p.lineTo(x, y1)
-        val g = GestureDescription.Builder().addStroke(GestureDescription.StrokeDescription(p, 0L, 320L)).build()
+        val g = GestureDescription.Builder().addStroke(GestureDescription.StrokeDescription(p, 0L, SWIPE_DOWN_MS)).build()
         return dispatchPassing(g)
     }
 
-    /** Свайп вверх по правой части экрана — закрывает шторку. */
-    private fun swipeUp(): Boolean {
+    /** Свайп вверх из точки ([xf], [fromYf]) в точку ([xf], [toYf]) — доли экрана; закрывает шторку. */
+    private fun swipeUp(xf: Float, fromYf: Float, toYf: Float): Boolean {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N) return false
-        val x = screenW() * SWIPE_UP_X
+        val x = screenW() * xf
         val p = Path()
-        p.moveTo(x, screenH() * SWIPE_UP_FROM_Y)
-        p.lineTo(x, screenH() * SWIPE_UP_TO_Y)
-        val g = GestureDescription.Builder().addStroke(GestureDescription.StrokeDescription(p, 0L, 300L)).build()
+        p.moveTo(x, screenH() * fromYf)
+        p.lineTo(x, screenH() * toYf)
+        val g = GestureDescription.Builder().addStroke(GestureDescription.StrokeDescription(p, 0L, SWIPE_UP_MS)).build()
         return dispatchPassing(g)
     }
 
@@ -439,7 +481,7 @@ class AutomationAccessibilityService : AccessibilityService() {
         return false
     }
 
-    /** Открыть шторку и, когда она появилась, выполнить [action]. Сначала свайп, потом (если не вышло) системное действие. */
+    /** Открыть шторку и, когда она появилась, выполнить [action]. Сначала свайп, потом (если не вышло) системное действие. Появление шторки проверяется опросом, а не одной проверкой по таймеру. */
     private fun openThen(t: AutomationTask, action: () -> Unit) {
         if (shadeOpen && shadeLooksOpen()) {
             action()
@@ -448,25 +490,36 @@ class AutomationAccessibilityService : AccessibilityService() {
         shadeOpen = false
         triedGlobal = false
         snapshotWindows()
+        shadeSince = SystemClock.uptimeMillis()
         if (!swipeDown()) {
             triedGlobal = true
             performGlobalAction(GLOBAL_ACTION_QUICK_SETTINGS)
         }
-        handler.postDelayed({ checkShade(t, action) }, OPEN_MS + 300L)
+        handler.postDelayed({ checkShade(t, action) }, SHADE_FIRST_MS)
     }
 
     private fun checkShade(t: AutomationTask, action: () -> Unit) {
         if (current !== t) return
         if (shadeLooksOpen()) {
             shadeOpen = true
-            action()
+            handler.postDelayed({ if (current === t) action() }, SHADE_SETTLE_MS)
             return
         }
+        val waited = SystemClock.uptimeMillis() - shadeSince
         if (!triedGlobal) {
+            if (waited < SHADE_SWIPE_WAIT_MS) {
+                handler.postDelayed({ checkShade(t, action) }, SHADE_POLL_MS)
+                return
+            }
             // свайп не открыл шторку (например, поверх строки состояния окно, которое не пропускает касание) — просим систему
             triedGlobal = true
+            shadeSince = SystemClock.uptimeMillis()
             performGlobalAction(GLOBAL_ACTION_QUICK_SETTINGS)
-            handler.postDelayed({ checkShade(t, action) }, 1100L)
+            handler.postDelayed({ checkShade(t, action) }, SHADE_POLL_MS)
+            return
+        }
+        if (waited < SHADE_GLOBAL_WAIT_MS) {
+            handler.postDelayed({ checkShade(t, action) }, SHADE_POLL_MS)
             return
         }
         // определить окно шторки не удалось — продолжаем: найденный узел плитки сам скажет, что шторка есть
@@ -802,6 +855,7 @@ class AutomationAccessibilityService : AccessibilityService() {
     private fun diagText(): String {
         val sb = StringBuilder()
         sb.append("шторка ").append(if (shadeLooksOpen()) "открыта" else "не определена").append(". ")
+        sb.append("Режим в кармане: ").append(PocketMode.describe(applicationContext)).append(". ")
         val labels = LinkedHashSet<String>()
         val clicks = ArrayList<String>()
         val r = Rect()

@@ -1,4 +1,5 @@
 package com.app.lifetracker
+// Версия: 2.3 (03.12) — в состояние для страницы добавлено поле `pocket` (включён ли «режим в кармане»: [PocketMode]). Откат: AutomationSchedule.kt 2.2.
 // Версия: 2.2 (03.12) — настройка вкладки «Блокировать действия пользователя на время выполнения действий» ([blockTouch] / [setBlockTouch], одна на всю вкладку, по умолчанию выключена); в состояние для страницы добавлено поле `blockTouch`. Откат: AutomationSchedule.kt 2.1.
 // Версия: 2.1 (03.12) — встроенные «Режим полёта» и «Точка доступа» убраны: расписание только у собственных карточек ([AutomationCustom]); старые правила и плитки при первом запуске стираются; удалены `save`, `tiles`, `airplaneNow`. Откат: AutomationSchedule.kt 2.0.
 // Версия: 2.0 (03.12) — в расписание (будильник, догон пропущенного, «ближайшее действие») входят и собственные карточки с событием «по расписанию» ([AutomationCustom]); в состояние для страницы добавлен массив `custom`; [afterCustomChange]. Откат: AutomationSchedule.kt 1.1.
@@ -108,6 +109,7 @@ object AutomationSchedule {
             .put("connected", AutomationAccessibilityService.instance != null))
         o.put("custom", AutomationCustom.stateJson(c)) // собственные карточки («+»)
         o.put("blockTouch", blockTouch(c))
+        o.put("pocket", PocketMode.stateJson(c))
         o.put("sdk", Build.VERSION.SDK_INT)
         return o.toString()
     }

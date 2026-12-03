@@ -1,0 +1,74 @@
+package com.app.lifetracker
+// Версия: 1.0 (03.12) — узнаёт, включён ли на телефоне «режим в кармане» (защита от случайных нажатий / не будить экран в кармане): при включённом режиме нажатия службы доступности вкладки «Автоматизация» не проходят. У Android такой настройки нет — её заводит прошивка (у Xiaomi, Samsung и др. — со своим именем), поэтому читаются все записи системных настроек (System, Secure, Global), в имени которых есть «pocket»; значения 1 / true — включено, 0 / false — выключено. Нет ни одной такой записи (прошивка хранит настройку у себя) — состояние «не определено». Откат: удалить файл и его вызовы (AutomationSchedule.stateJson, AutomationAccessibilityService, NativeBridge.automationOpenDisplaySettings).
+
+import android.content.Context
+import android.net.Uri
+import android.provider.Settings
+import org.json.JSONArray
+import org.json.JSONObject
+
+object PocketMode {
+    const val ON = "on"
+    const val OFF = "off"
+    const val UNKNOWN = "unknown"
+
+    /** Найденная запись: таблица, имя, значение, включено ли (null — значение не похоже на «да / нет»). */
+    private class Entry(val table: String, val name: String, val value: String, val enabled: Boolean?)
+
+    private fun scan(c: Context): List<Entry> {
+        val out = ArrayList<Entry>()
+        val tables = arrayOf(
+            "system" to Settings.System.CONTENT_URI,
+            "secure" to Settings.Secure.CONTENT_URI,
+            "global" to Settings.Global.CONTENT_URI
+        )
+        for ((table, uri) in tables) readTable(c, table, uri, out)
+        return out
+    }
+
+    private fun readTable(c: Context, table: String, uri: Uri, out: MutableList<Entry>) {
+        try {
+            c.contentResolver.query(uri, arrayOf("name", "value"), null, null, null)?.use { cur ->
+                val ni = cur.getColumnIndex("name")
+                val vi = cur.getColumnIndex("value")
+                if (ni < 0 || vi < 0) return
+                while (cur.moveToNext()) {
+                    val name = cur.getString(ni) ?: continue
+                    if (!name.contains("pocket", true)) continue
+                    val v = cur.getString(vi) ?: ""
+                    val on = when (v.trim().lowercase()) {
+                        "1", "true", "on" -> true
+                        "0", "false", "off" -> false
+                        else -> null
+                    }
+                    out.add(Entry(table, name, v, on))
+                }
+            }
+        } catch (e: Exception) { }
+    }
+
+    /** [ON] — хотя бы одна запись включена; [OFF] — записи есть и все выключены; иначе [UNKNOWN]. */
+    private fun stateOf(list: List<Entry>): String {
+        if (list.any { it.enabled == true }) return ON
+        if (list.any { it.enabled == false }) return OFF
+        return UNKNOWN
+    }
+
+    fun isOn(c: Context): Boolean = try { stateOf(scan(c)) == ON } catch (e: Exception) { false }
+
+    /** Для страницы: `{state: "on"|"off"|"unknown", keys: ["system:имя=значение", …]}`. */
+    fun stateJson(c: Context): JSONObject {
+        val list = try { scan(c) } catch (e: Exception) { emptyList() }
+        val keys = JSONArray()
+        for (e in list.take(12)) keys.put(e.table + ":" + e.name + "=" + e.value)
+        return JSONObject().put("state", stateOf(list)).put("keys", keys)
+    }
+
+    /** Для «Что видит служба». */
+    fun describe(c: Context): String {
+        val list = try { scan(c) } catch (e: Exception) { emptyList() }
+        val st = when (stateOf(list)) { ON -> "включён"; OFF -> "выключен"; else -> "не определён" }
+        if (list.isEmpty()) return st + " (записей «pocket» в настройках системы нет)"
+        return st + " (" + list.take(12).joinToString(", ") { it.table + ":" + it.name + "=" + it.value } + ")"
+    }
+}

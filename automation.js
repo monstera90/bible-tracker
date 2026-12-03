@@ -1,6 +1,7 @@
 /* ===========================================================================
    automation.js
-   Версия: 2.3 (03.12)
+   Версия: 2.4 (03.12)
+   2.4 (03.12): (1) карточки автоматизаций свёрнуты: открыта не больше одной (по стрелке или по названию), у свёрнутой видны название, переключатель «Вкл» и краткая сводка (событие, время, число значков); новая карточка открывается сразу; при заходе на вкладку все свёрнуты. (2) Вверху блок «Отключение режима в кармане»: состояние (поле `pocket` в automationGet: включён / выключен / не определён) и кнопка «Открыть настройки экрана» (мост automationOpenDisplaySettings). Откат: automation.js 2.3.
    2.3 (03.12): одна галочка на всю вкладку «Блокировать действия пользователя на время выполнения действий» (мост automationSetBlockTouch, состояние — поле blockTouch в automationGet): пока служба нажимает на значки, касания пользователя не доходят до экрана. Шторка после действий закрывается свайпом вверх по правой части экрана (описание в «i» обновлено). Откат: automation.js 2.2.
    2.2 (03.12): кнопки «i» и «+» — как на других вкладках (вкладка «Виджеты»): ряд `.mdeditor-fab-row` из кнопок `.mdeditor-fab-btn` 30×30 в правом нижнем углу окна; «i» открывает отдельный экран описания, «домик» возвращает на вкладку. Откат: automation.js 2.1.
    2.1 (03.12): встроенные «Режим полёта» и «Точка доступа» убраны — человек сам решает, что автоматизировать: остались только собственные карточки («+»). Откат: automation.js 2.0.
@@ -37,6 +38,8 @@
   var PLUS_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14"></path><path d="M5 12h14"></path></svg>';
   var INFO_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"></circle><path d="M12 11v5.5"></path><circle cx="12" cy="7.6" r="0.6" fill="currentColor"></circle></svg>';
   var HOME_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 11.5L12 4l8 7.5"></path><path d="M6 10v9a1 1 0 0 0 1 1h10a1 1 0 0 0 1-1v-9"></path><path d="M10 20v-5h4v5"></path></svg>';
+  var openCardId = ""; // развёрнутая карточка (одна); остальные свёрнуты
+  var CHEV_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"></path></svg>';
   var delArmId = "";
   var delArmAt = 0;
 
@@ -138,6 +141,12 @@
       ".aut-status{font-size:13px;line-height:1.35;min-height:18px;margin:6px 0 0;color:var(--ink-soft,#6a6080);}" +
       ".aut-status.ok{color:var(--status-ok,#2fa15f);}" +
       ".aut-status.err{color:var(--status-err,#b0432e);}" +
+      ".aut-chev{flex-shrink:0;width:30px;height:30px;padding:3px;border-radius:9px;border:1px solid var(--wood,#8f7fb8);background:var(--parchment,#f4f0f8);color:var(--wood-dark,#6a5a91);cursor:pointer;display:flex;align-items:center;justify-content:center;transition:transform .15s;}" +
+      ".aut-chev svg{width:20px;height:20px;}" +
+      ".aut-chev.open{transform:rotate(180deg);}" +
+      ".aut-headtxt{flex:1;min-width:0;cursor:pointer;}" +
+      ".aut-sum{font-size:12px;color:var(--ink-soft,#6a6080);margin:2px 0 0;line-height:1.3;word-break:break-word;}" +
+      ".aut-card.closed{margin-bottom:8px;}" +
       ".aut-pad{height:48px;}" +
       ".aut-info{margin:0;}" +
       ".aut-info p{font-size:13px;line-height:1.4;color:var(--ink,#3b3350);margin:0 0 8px;}" +
@@ -163,6 +172,8 @@
     h += '<p><b>Значки карточки.</b> «Добавить значок» открывает шторку — коснитесь нужной иконки, приложение запомнит её место. Можно добавить несколько значков: они нажимаются по очереди, с паузой в доли секунды, чтобы экран успевал принять нажатие. Порядок — как добавляли; ненужный значок убирается крестиком.</p>';
     h += '<p><b>«Проверить»</b> сразу нажимает на все значки карточки по очереди, как при срабатывании. Итог — в журнале. Карточка работает, только пока включён переключатель «Вкл».</p>';
     h += '<p><b>Блокировать действия пользователя.</b> Одна галочка на всю вкладку. Пока приложение выполняет действия (будит экран, открывает шторку, нажимает на значки, закрывает шторку), поверх экрана стоит невидимое окно, которое не пропускает ваши касания, чтобы случайное нажатие не сбило нажатия приложения. Окно снимается само, когда действия закончены (и в любом случае не позже чем через 2 минуты). Во время «Добавить значок» касания не блокируются — вам нужно коснуться иконки. Шторка после действий закрывается свайпом вверх по правой части экрана.</p>';
+    h += '<p><b>Карточки.</b> Развёрнута не больше одной карточки: остальные свёрнуты до названия, переключателя «Вкл» и краткой сводки. Чтобы поработать с карточкой, нажмите на стрелку или на название; при заходе на вкладку все карточки свёрнуты.</p>';
+    h += '<p><b>Режим в кармане.</b> Если на телефоне включён режим в кармане (защита от случайных нажатий), автонажатия проходить не будут. Приложение читает его состояние из настроек системы, если прошивка его там хранит; иначе покажет «не удалось определить» — тогда проверьте режим вручную. Кнопка открывает настройки экрана; обычно режим лежит в настройках экрана или экрана блокировки, точный путь зависит от прошивки.</p>';
     h += '<p><b>Блокировка экрана.</b> Если на телефоне стоит PIN или отпечаток, шторка на заблокированном экране может не дать нажать значок: тогда в журнале будет причина. Если значок не удаётся найти или нажать, нажмите «Что видит служба» (шторка откроется, а в журнал попадёт список узлов) и пришлите журнал.</p>';
     h += '<p><b>Журнал.</b> Здесь результаты: что и когда нажали, а если не вышло — почему. Пока он пуст, ничего ещё не срабатывало.</p>';
     return h;
@@ -196,6 +207,27 @@
       '<span>Блокировать действия пользователя на время выполнения действий</span></label></div>';
   }
 
+  // «Отключение режима в кармане»: при включённом режиме нажатия службы не проходят
+  function pocketBlock(st, b){
+    var p = st.pocket;
+    if(!p) return "";
+    var h = '<div class="aut-card"><div class="aut-name">Отключение режима в кармане</div>';
+    if(p.state === "off"){
+      h += '<div class="aut-svc ok">✓ Режим в кармане выключен</div>';
+    } else if(p.state === "on"){
+      h += '<div class="aut-svc bad">✗ Режим в кармане включён — автонажатия проходить не будут. Выключите его.</div>';
+    } else {
+      h += '<div class="aut-svc">? Не удалось определить: эта прошивка не отдаёт приложению состояние режима. Проверьте вручную: при включённом режиме автонажатия проходить не будут.</div>';
+    }
+    if(p.keys && p.keys.length){
+      h += '<div class="aut-hint" style="margin:0 0 4px;">Найдено в настройках системы: ' + esc(p.keys.join(", ")) + '</div>';
+    }
+    if(typeof b.automationOpenDisplaySettings === "function"){
+      h += '<div class="aut-btns"><button type="button" class="aut-btn main" data-act="open-display">Открыть настройки экрана</button></div>';
+    }
+    return h + '</div>';
+  }
+
   function daysHtml(mask){
     var days = "";
     for(var d = 0; d < 7; d++){
@@ -214,6 +246,20 @@
     '</div>';
   }
 
+  // краткая сводка свёрнутой карточки: событие, время, число значков
+  function customSummary(cd){
+    var name = cd.trigger;
+    for(var k = 0; k < TRIGGERS.length; k++) if(TRIGGERS[k].key === cd.trigger) name = TRIGGERS[k].title;
+    var parts = [name];
+    if(cd.trigger === "schedule"){
+      var times = (cd.rules || []).map(function(r){ return minToStr(r.on >= 0 ? r.on : DEFAULT_CUSTOM_RULE.on); });
+      if(times.length) parts.push(times.join(", "));
+    }
+    var n = (cd.tiles || []).length;
+    parts.push("значков: " + (n || "нет"));
+    return parts.join(" · ");
+  }
+
   function customBlock(cd){
     var sched = cd.trigger === "schedule";
     var rules = cd.rules || [];
@@ -222,9 +268,17 @@
     for(var k = 0; k < TRIGGERS.length; k++){
       opts += '<option value="' + TRIGGERS[k].key + '"' + (cd.trigger === TRIGGERS[k].key ? " selected" : "") + '>' + esc(TRIGGERS[k].title) + '</option>';
     }
+    var open = openCardId === cd.id;
+    var chev = '<button type="button" class="aut-chev' + (open ? " open" : "") + '" data-act="ctoggle" aria-label="' + (open ? "Свернуть" : "Развернуть") + '">' + CHEV_SVG + '</button>';
+    var sw = '<label class="aut-switch"><span>Вкл</span><input type="checkbox" class="aut-cmaster"' + (cd.enabled ? " checked" : "") + '></label>';
+    if(!open){
+      return '<div class="aut-card closed' + (cd.enabled ? "" : " off") + '" data-c="' + esc(cd.id) + '">' +
+        '<div class="aut-top">' + chev +
+        '<div class="aut-headtxt" data-act="ctoggle"><div class="aut-name">' + esc((cd.title || "").trim() || "Без названия") + '</div><div class="aut-sum">' + esc(customSummary(cd)) + '</div></div>' +
+        sw + '</div></div>';
+    }
     var h = '<div class="aut-card' + (cd.enabled ? "" : " off") + '" data-c="' + esc(cd.id) + '">' +
-      '<div class="aut-top"><input type="text" class="aut-ctitle" maxlength="60" placeholder="Заглавие" value="' + esc(cd.title) + '">' +
-      '<label class="aut-switch"><span>Вкл</span><input type="checkbox" class="aut-cmaster"' + (cd.enabled ? " checked" : "") + '></label></div>' +
+      '<div class="aut-top">' + chev + '<input type="text" class="aut-ctitle" maxlength="60" placeholder="Заглавие" value="' + esc(cd.title) + '">' + sw + '</div>' +
       '<label class="aut-line"><span class="lbl">Событие</span><select class="aut-ctrig">' + opts + '</select></label>';
     if(sched){
       for(var i = 0; i < rules.length; i++) h += customRuleHtml(cd, rules[i], i);
@@ -296,6 +350,7 @@
       '<div id="' + ROOT_ID + '">' +
         '<h3 class="common-tab-title">Автоматизация</h3>' +
         serviceBlock(st) +
+        pocketBlock(st, b) +
         blockBlock(st, b) +
         nextHtml(st) +
         cards +
@@ -453,6 +508,16 @@
     if(!t) return;
     var act = t.getAttribute("data-act");
     if(act === "open-acc"){ try{ b.automationOpenAccessibility(); }catch(e){} return; }
+    if(act === "open-display"){ try{ b.automationOpenDisplaySettings(); }catch(e){} return; }
+    if(act === "ctoggle"){
+      var ce = up(t, "data-c"); if(!ce) return;
+      var cid = ce.getAttribute("data-c");
+      openCardId = (openCardId === cid) ? "" : cid;
+      render();
+      var ce2 = document.querySelector('#' + ROOT_ID + ' [data-c="' + cid + '"]');
+      if(ce2 && openCardId === cid && ce2.scrollIntoView){ try{ ce2.scrollIntoView({ block: "nearest" }); }catch(e){} }
+      return;
+    }
     if(act === "open-info"){ try{ b.automationOpenAppInfo(); }catch(e){} return; }
     if(act === "clear-log"){ try{ b.automationClearLog(); }catch(e){} setStatus("Журнал очищен.", ""); render(); return; }
     if(act === "info"){ infoScreen = true; render(); return; }
@@ -463,6 +528,7 @@
       if(list0.length >= MAX_CUSTOM){ setStatus("Карточек не больше " + MAX_CUSTOM + ".", "err"); return; }
       var nid = newId();
       list0.push({ id: nid, title: "", trigger: "schedule", enabled: false, rules: [{ on: DEFAULT_CUSTOM_RULE.on, off: -1, days: DEFAULT_CUSTOM_RULE.days }] });
+      openCardId = nid; // новая карточка открывается сразу
       if(saveCustom(list0, "Карточка добавлена: введите заглавие, выберите событие, добавьте значки, нажмите «Проверить» и включите её.")){
         var el = document.querySelector('#' + ROOT_ID + ' [data-c="' + nid + '"]');
         if(el && el.scrollIntoView){ try{ el.scrollIntoView({ block: "center" }); }catch(e){} }
@@ -508,5 +574,6 @@
     if(!document.hidden && document.getElementById(ROOT_ID)) render();
   });
 
-  window.AutomationTabMod = { render: render };
+  // вход на вкладку из my.js: все карточки свёрнуты (внутренние перерисовки открытую карточку сохраняют)
+  window.AutomationTabMod = { render: function(){ openCardId = ""; render(); } };
 })();
