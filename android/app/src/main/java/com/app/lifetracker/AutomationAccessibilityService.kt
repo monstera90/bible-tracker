@@ -1,4 +1,5 @@
 package com.app.lifetracker
+// Версия: 5.0 (03.12) — убраны ожидания: (1) шторка считается открытой, как только в ней виден нужный значок ([tileVisible]), а не только когда система покажет её окно (на экране блокировки окно определялось не сразу, и служба ждала до 2,5 с); (2) если свайп не открыл шторку, он повторяется через 0,45 с (раньше 1,3 с ждали и только потом просили систему); (3) опрос шторки и значка каждые 40 мс (было 100 и 150), пробуждение экрана 400→150 мс, первая проверка шторки 130→60 мс. Откат: AutomationAccessibilityService.kt 4.9.
 // Версия: 4.9 (03.12) — (1) «уже в нужном состоянии», хотя значок был в другом: тёмная шторка читалась по цвету одного снимка (во время анимации шторки цвет «плывёт»). Теперь сначала берётся состояние из самого значка ([nodeState]: stateDescription / checked), цвет — только если значок его не отдаёт; результат «по тёмной шторке» подтверждается вторым снимком; в журнал пишется, чем определено состояние и какой был цвет; (2) быстрее: шторка закрывается системным действием «убрать шторку» (Android 12+) вместо свайпа, пробуждение экрана 900→400 мс, открытие шторки и её выезд — короче. Откат: AutomationAccessibilityService.kt 4.8.
 // Версия: 4.8 (03.12) — «Включить»/«Выключить» не срабатывали по расписанию (вручную работали): цвет значка зависит от фона и темы шторки (на экране блокировки она тёмная: журнал 36,62,117 и 45,44,44 против запомненных светлых 212,201,224 и 132,129,136), плюс шторка анимируется после пробуждения. Теперь: (1) запасное определение по насыщенности и оттенку ([classifyChroma]) и для тёмной шторки ([classifyDark]: тёмный значок с насыщенностью ≥0,30 — включён, ≤0,12 — выключен); (2) при неудаче чтение повторяется до [STATE_RETRIES] раз без добавленных пауз; (3) в журнал пишется причина (код ошибки снимка или найденный и запомненные цвета); (4) шторка закрывается быстрее: если экран будили, он гасится сразу (шторка уберётся сама), иначе свайп 220→120 мс, частые проверки закрытия, без пауз после закрытия и после последнего значка. Откат: AutomationAccessibilityService.kt 4.7.
 // Версия: 4.7 (03.12) — при соединении служба отмечает «разрешение было выдано» ([AutomationSchedule.markGranted]) и убирает уведомление «служба отключена»; при отсоединении ([onUnbind]) — [AutomationSchedule.onServiceUnbound]: если службу выключили, а карточки включены, приложение напомнит включить её снова. Откат: AutomationAccessibilityService.kt 4.6.
@@ -156,17 +157,17 @@ class AutomationAccessibilityService : AccessibilityService() {
     companion object {
         @Volatile var instance: AutomationAccessibilityService? = null
 
-        private const val WAKE_MS = 400L
+        private const val WAKE_MS = 150L
         /** Первая проверка шторки после свайпа (сам свайп идёт [SWIPE_DOWN_MS]) и дальше опрос с этим шагом. */
-        private const val SHADE_FIRST_MS = 130L
-        private const val SHADE_POLL_MS = 100L
+        private const val SHADE_FIRST_MS = 60L
+        private const val SHADE_POLL_MS = 40L
         /** Сколько ждать шторку после свайпа, прежде чем просить систему ([GLOBAL_ACTION_QUICK_SETTINGS]), и после этой просьбы. */
-        private const val SHADE_SWIPE_WAIT_MS = 1300L
-        private const val SHADE_GLOBAL_WAIT_MS = 1200L
+        private const val SHADE_SWIPE_WAIT_MS = 450L
+        private const val SHADE_GLOBAL_WAIT_MS = 600L
         /** Шторка найдена: дать ей закончить выезд, прежде чем искать значки. */
-        private const val SHADE_SETTLE_MS = 50L
-        private const val POLL_MS = 150L
-        private const val POLL_MAX = 33
+        private const val SHADE_SETTLE_MS = 30L
+        private const val POLL_MS = 40L
+        private const val POLL_MAX = 120
         private const val SWIPE_DOWN_MS = 130L
         private const val SWIPE_UP_MS = 120L
 
@@ -240,6 +241,7 @@ class AutomationAccessibilityService : AccessibilityService() {
     private var lastShotError = -1
     private var lastStateNote = ""
     private var lastStateHow = ""
+    private var reswiped = false
     private var screenWasOff = false
     private var wake: PowerManager.WakeLock? = null
     private var pollCount = 0
@@ -560,6 +562,7 @@ class AutomationAccessibilityService : AccessibilityService() {
         }
         shadeOpen = false
         triedGlobal = false
+        reswiped = false
         snapshotWindows()
         shadeSince = SystemClock.uptimeMillis()
         if (!swipeDown()) {
@@ -569,9 +572,13 @@ class AutomationAccessibilityService : AccessibilityService() {
         handler.postDelayed({ checkShade(t, action) }, SHADE_FIRST_MS)
     }
 
+    /** В шторке уже виден первый значок задания: шторка открыта, даже если система ещё не показала её окно. */
+    private fun tileVisible(t: AutomationTask): Boolean =
+        try { t.steps.isNotEmpty() && locateTileBy(t.steps[0], emptyList())?.node != null } catch (e: Exception) { false }
+
     private fun checkShade(t: AutomationTask, action: () -> Unit) {
         if (current !== t) return
-        if (shadeLooksOpen()) {
+        if (shadeLooksOpen() || tileVisible(t)) {
             shadeOpen = true
             handler.postDelayed({ if (current === t) action() }, SHADE_SETTLE_MS)
             return
@@ -579,6 +586,14 @@ class AutomationAccessibilityService : AccessibilityService() {
         val waited = SystemClock.uptimeMillis() - shadeSince
         if (!triedGlobal) {
             if (waited < SHADE_SWIPE_WAIT_MS) {
+                handler.postDelayed({ checkShade(t, action) }, SHADE_POLL_MS)
+                return
+            }
+            if (!reswiped) {
+                // свайп мог не дойти (экран ещё просыпался) — повторяем его, а не ждём
+                reswiped = true
+                shadeSince = SystemClock.uptimeMillis()
+                swipeDown()
                 handler.postDelayed({ checkShade(t, action) }, SHADE_POLL_MS)
                 return
             }
