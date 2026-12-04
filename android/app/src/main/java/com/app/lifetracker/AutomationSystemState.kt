@@ -1,4 +1,5 @@
 package com.app.lifetracker
+// Версия: 1.1 (04.12) — (1) плитка «Экономия» не опознавалась (в подписи нет слов «энергосбережение»): добавлены «экономия» / «економія»; (2) «Без звука» и «Вибрация» — отдельные плитки: раньше «без звука» считалось включённым и при вибрации. Теперь «без звука» — звонок в беззвучном режиме, «вибрация» — в режиме вибрации; (3) точка доступа: если когда-либо был замечен включённый интерфейс раздачи (на этом телефоне ap0), его отсутствие потом считается «выключена» — иначе «выключена» нельзя было отличить от «система не отвечает». Откат: AutomationSystemState.kt 1.0.
 // Версия: 1.0 (04.12) — состояние значков шторки (Wi-Fi, точка доступа, Bluetooth, мобильные данные, геолокация, режим полёта, энергосбережение, «не беспокоить», без звука, NFC, автояркость, режим чтения, тёмный режим) берётся у САМОЙ СИСТЕМЫ, а не по цвету значка на снимке экрана: цвет зависит от обоев, темы и прозрачности, системное состояние — нет. [kindOf] определяет, какой это значок, по его подписи («Bluetooth», «Режим полета», «Точка доступа» — русский, украинский, английский); [read] возвращает 1 — включён, 0 — выключен, -1 — система этого не сообщает (тогда служба работает по-старому: по значку, потом по цвету). Откат: удалить файл и вызовы из AutomationAccessibilityService.kt 5.2.
 
 import android.app.NotificationManager
@@ -26,6 +27,7 @@ object AutomationSystemState {
     const val SAVER = "saver"
     const val DND = "dnd"
     const val SILENT = "silent"
+    const val VIBRATE = "vibrate"
     const val NFC = "nfc"
     const val AUTOBRIGHT = "autobright"
     const val READING = "reading"
@@ -41,12 +43,13 @@ object AutomationSystemState {
         Def(READING, "режим чтения", listOf("режим чтения", "режим читання", "reading mode", "reader mode", "paper mode")),
         Def(DARK, "тёмный режим", listOf("тёмный режим", "темный режим", "тёмная тема", "темная тема", "темний режим", "темна тема", "dark mode", "dark theme")),
         Def(DND, "не беспокоить", listOf("не беспокоить", "не турбувати", "do not disturb", "dnd")),
-        Def(SAVER, "энергосбережение", listOf("энергосбер", "енергозбер", "экономия заряда", "экономия энергии", "экономия батареи", "економія заряду", "battery saver", "power saving", "power saver")),
+        Def(SAVER, "энергосбережение", listOf("энергосбер", "енергозбер", "экономия", "економія", "экономия заряда", "экономия энергии", "экономия батареи", "економія заряду", "battery saver", "power saving", "power saver")),
         Def(DATA, "мобильные данные", listOf("мобильные данные", "мобильный интернет", "передача данных", "мобільні дані", "мобільний інтернет", "передача даних", "mobile data", "cellular data")),
         Def(LOCATION, "геолокация", listOf("службы местоположения", "местоположен", "геолокац", "геопозиц", "розташуван", "location")),
         Def(NFC, "NFC", listOf("nfc")),
         Def(BLUETOOTH, "Bluetooth", listOf("bluetooth", "блютуз", "блутус")),
         Def(WIFI, "Wi-Fi", listOf("wi-fi", "wifi", "вай-фай", "вайфай")),
+        Def(VIBRATE, "вибрация", listOf("вибрация", "вібрація", "vibrat")),
         Def(SILENT, "без звука", listOf("без звука", "без звуку", "беззвуч", "silent", "mute", "звук", "sound", "ringer"))
     )
 
@@ -65,7 +68,7 @@ object AutomationSystemState {
     }
 
     /** Значки, у которых включение и выключение — не одно нажатие (три положения) или долгое (секунды): повторное нажатие после неудачи не делается. */
-    fun slow(kind: String): Boolean = kind == HOTSPOT || kind == DATA || kind == SILENT
+    fun slow(kind: String): Boolean = kind == HOTSPOT || kind == DATA || kind == SILENT || kind == VIBRATE
 
     /** Сколько ждать, пока состояние сменится после нажатия, мс. */
     fun waitMs(kind: String): Long = if (kind == HOTSPOT || kind == DATA) 8000L else 3000L
@@ -83,7 +86,8 @@ object AutomationSystemState {
                 AIRPLANE -> bool(Settings.Global.getInt(app.contentResolver, Settings.Global.AIRPLANE_MODE_ON, -1))
                 SAVER -> saver(app)
                 DND -> dnd(app)
-                SILENT -> silent(app)
+                SILENT -> if (AudioMode.get(app) == AudioManager.RINGER_MODE_SILENT) 1 else 0
+                VIBRATE -> if (AudioMode.get(app) == AudioManager.RINGER_MODE_VIBRATE) 1 else 0
                 NFC -> nfc(app)
                 AUTOBRIGHT -> bool(Settings.System.getInt(app.contentResolver, Settings.System.SCREEN_BRIGHTNESS_MODE, -1))
                 READING -> bool(Settings.System.getInt(app.contentResolver, "screen_paper_mode_enabled", -1))
@@ -159,12 +163,6 @@ object AutomationSystemState {
         }
     }
 
-    /** «Без звука» включён, когда звонок не в обычном режиме (беззвучный или вибрация). */
-    private fun silent(c: Context): Int {
-        val am = c.getSystemService(Context.AUDIO_SERVICE) as AudioManager
-        return if (am.ringerMode == AudioManager.RINGER_MODE_NORMAL) 0 else 1
-    }
-
     private fun nfc(c: Context): Int {
         val a = NfcAdapter.getDefaultAdapter(c) ?: return -1
         return if (a.isEnabled) 1 else 0
@@ -183,8 +181,14 @@ object AutomationSystemState {
             viaMethod = if (m.invoke(wm) as Boolean) 1 else 0
         } catch (e: Throwable) { }
         if (viaMethod == 1) return 1
-        if (apInterfaceUp()) return 1
-        return viaMethod
+        val prefs = c.getSharedPreferences("automation_system_state", Context.MODE_PRIVATE)
+        if (apInterfaceUp()) {
+            // этот телефон показывает интерфейс раздачи: запоминаем, после этого его отсутствие что-то значит
+            try { prefs.edit().putBoolean("ap_iface_seen", true).apply() } catch (e: Exception) { }
+            return 1
+        }
+        if (viaMethod == 0) return 0
+        return if (prefs.getBoolean("ap_iface_seen", false)) 0 else -1
     }
 
     private fun apInterfaceUp(): Boolean {
@@ -218,4 +222,9 @@ object AutomationSystemState {
         } catch (e: Throwable) { }
         return if (sb.isEmpty()) "нет" else sb.toString()
     }
+}
+
+/** Режим звонка системы (обычный / вибрация / без звука). */
+private object AudioMode {
+    fun get(c: Context): Int = (c.getSystemService(Context.AUDIO_SERVICE) as AudioManager).ringerMode
 }
