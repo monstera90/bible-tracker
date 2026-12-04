@@ -1,6 +1,7 @@
 /* ===========================================================================
    my.js
    Основная логика приложения «График чтения Библии»
+   Версия: 163.1 (04.12) — задача с текстом «Привет» уходит агенту как «Обычная задача» даже в режиме fix.zip (`claudeIsHelloText` в `sendTaskToClaude`): перерыв «Агенты не должны работать» задерживает только настоящие fix.zip, «Привет» идёт и в нерабочее время. Откат: my.js 163.0.
    Версия: 163.0 (04.12)
    Версия: 162.9 (04.12) — долгое нажатие на сундучок, когда все агенты заняты: задача больше не отклоняется, а ставится на время, когда освободится первый агент (`sendTaskToFreeClaude` → `deferToFree`: срок `c.remindAt` = `ClaudeTabMod.nextFreeAt()`, дальше отправляет `sendDueTaskToFreeClaude`, режим — выбранный в плашке). Откат: my.js 162.8.
    Версия: 162.8 (04.12) — нет интернета: задача не отправляется агенту. Через очередь она ждёт сети и уходит сама (подсказка «Нет интернета…»), прямая отправка («отправить сейчас») отказывает с сообщением (`claudeOffline`, `ClaudeTabMod.netOnline`; claudetab.js 3.5). Откат: my.js 162.7.
@@ -25553,11 +25554,15 @@
     var m = window.ClaudeTabMod;
     try{ return !!(m && typeof m.netOnline === "function" && !m.netOnline()); }catch(e){ return false; }
   }
+  // задача, в которой написано только «Привет»: это не правка кода, fix.zip из неё не ждут — уходит как «Обычная задача» (в перерыв «Агенты не должны работать» не ждёт)
+  function claudeIsHelloText(text){
+    return /^привет[\s!.,]*$/i.test(claudeMarkStrip(text).trim());
+  }
   function sendTaskToClaude(id, tabId, mode, immediate){
     if(isGroupTaskId(id) && isGroupTasksReadOnly()) return false;
-    var plain = mode === "plain"; // «Обычная задача»: без архива репозитория и без автокоммита
     var task = getTaskById(id), mod = window.ClaudeTabMod;
     if(!task) return false;
+    var plain = mode === "plain" || claudeIsHelloText(task.c.text || ""); // «Обычная задача»: без архива репозитория и без автокоммита
     // +N+ в начале текста — отметка «агент N не доработал»: агенту она не нужна, а fix.zip уходит именно ему и в тот же диалог
     var mk = plain ? null : claudeTaskMarkTarget(task);
     var rawText = claudeMarkStrip(String(task.c.text || "")).trim();
