@@ -1,5 +1,6 @@
 /* ===========================================================================
    desk.js
+   Версия: 10.0 (04.12)
    Версия: 9.4 (04.12) — у КАЖДОЙ страницы стола есть свой проект (вкладка «Projects», имя «Стол N»): создаётся вместе со страницей (`ensureProjects`; у старых страниц — при первом запуске после обновления). Подпись проекта — плашка слева вверху листа (`deskProjLbl`), красная, пока на странице нет ни одной задачи. Удаление страницы (корзина) удаляет и её проект (задачи проекта остаются обычными задачами, без привязки); удаление проекта во вкладке «Projects» удаляет страницу стола (`dropDeadPages`, только по настоящему «надгробию» задачи, не по «ещё не пришла»; последняя страница не исчезает, а очищается и получает новый проект). Задачи, созданные внутри проекта, сами встают на стол этой страницы, в свободное место отдельно от остальных (`placeProjectTasks`; нет места — под всеми; раскладка/`auto`/`hidden` уходят в облако вместе со страницей). Убранная со стола карточка (корзина у карточки) сама обратно не возвращается (`hidden`). Нужен my.js 165.2 (`projectExists`/`projectDeleted`/`createDeskProject`/`removeDeskProject`, `Desk.projectInfo`). Откат: desk.js 9.3 и my.js 165.1.
    Версия: 9.3 (04.12) — задачи на столе больше не «копии»: разметка строки берётся у my.js (`tasksApi.rowHtml` = та же `buildTaskRowHtml`, что в списках вкладок), а оформление — те же `renderTaskRowView` → `taskCardize`/`fitTaskCard` и те же правила modals.css; у стола остались только положение, масштаб и нулевые отступы строки. Окно «добавить скопированную задачу» (`deskTaskPick`) показывает НАСТОЯЩИЕ карточки задач (раньше — упрощённые текстовые плашки `.desk-tp-card` со своими стилями): нажатие на карточку выбирает её (жесты карточки в окне отключены). Смена размера шрифта/значков задач на вкладках доходит до стола: `Desk.relayoutTasks` (зовёт my.js после `refitAllVisibleTaskBodies`). Нужен my.js 165.1. Откат: desk.js 9.2 и my.js 165.0.
    Версия: 9.2 (04.12) — стол можно двигать так, чтобы ЛЮБАЯ граница листа оказалась внутри экрана (на любом масштабе, в том числе на 100 %): раньше на 100 % лист ровно закрывал экран, сдвигать было нечего, а до краёв листа предметы не доезжали (палец упирался в край экрана / системные жесты по краям). Теперь лист можно отодвинуть от края экрана на `PAN_MARGIN` (30 % окна) со всех сторон: двумя пальцами (на 100 % один палец по-прежнему листает страницы, пока стол не сдвинут; после сдвига один палец по пустому месту двигает стол, значок «NN %» возвращает всё на место). Плюс при перетаскивании предмета или рисунка к краю экрана стол сам подъезжает (`edgePan*`), пока предмет не дойдёт до границы листа. Положение предметов и данные не менялись. Откат: desk.js 9.1.
@@ -155,6 +156,8 @@ var MAX_ZOOM = 5;
   var lastTouchAt = 0;
   var taskTouch = null;       // палец лёг на карточку задачи: сдвинется дальше DRAG_START_PX — карточка поедет за пальцем; не сдвинется — это нажатие, карточка живёт своими жестами
   var noClickUntil = 0;       // до этого момента нажатия на карточки гасим: палец только что таскал карточку, а не нажимал в ней
+  var carry = null;           // перенос двойным кликом мышью: { id, r0 } — предмет едет за курсором, клик ставит его, Esc возвращает
+  var carrySwallowUntil = 0;  // до этого момента гасим клики после того, как предмет поставлен (иначе клик попадёт в карточку)
   var saveTimer = null;
   var syncTimer = null;       // отложенная отправка изменённых страниц в облако
   var pendingRecs = null;     // чужие записи, принятые во время жеста/ввода текста — применим, когда он кончится
@@ -2764,6 +2767,87 @@ var MAX_ZOOM = 5;
     if(g.moved){ saveNow(); if(g.id) refitCard(g.id); } // у карточки после смены размера название подгоняется заново
   }
 
+  // ---------------------------------------------------------------- перенос двойным кликом (мышь / клавиатура)
+  // Двойной клик по задаче или картинке «берёт» её: предмет едет за курсором, следующий клик ставит его на место,
+  // Esc возвращает на прежнее. Работает только от мыши (касания идут своими жестами) и не трогает карточку,
+  // которая сейчас правится, кнопки, ссылки и фиолетовую точку растяжения.
+  var CARRY_SKIP_SEL = "a, button, input, textarea, .task-actions, .task-img-wrap, .task-flag-dot";
+  function carryFromClick(e){
+    if(carry || e.detail < 2 || e.button !== 0) return false;
+    if(Date.now() - lastTouchAt < 700) return false;
+    if(isHandle(e.target)) return false;
+    var el = hitItem(e.target);
+    if(!el) return false;
+    var id = el.getAttribute("data-id"), it = findItem(id);
+    if(!it) return false;
+    if(it.type === "task"){
+      if(e.target.closest && e.target.closest(CARRY_SKIP_SEL)) return false;
+      if(inTaskEditor(e.target, el) || el.querySelector(".task-editable")) return false; // идёт правка: двойной клик — работа с текстом
+      // первый клик уже поставил в карточке «ждать второго нажатия» (разворот на правку) — снимаем, второй клик не засчитывается как «выполнено»
+      for(var n = e.target; n && n !== el; n = n.parentNode){
+        if(n.__taskTapTimer){ clearTimeout(n.__taskTapTimer); n.__taskTapTimer = null; }
+      }
+      var tb = el.querySelectorAll ? el.querySelectorAll(".task-body") : [];
+      for(var b = 0; b < tb.length; b++) if(tb[b].__taskTapTimer){ clearTimeout(tb[b].__taskTapTimer); tb[b].__taskTapTimer = null; }
+    }
+    var sz = stageSize();
+    if(sz.w <= 0) return false;
+    var its = page().items;
+    if(its[its.length - 1].id !== id) bringTo(id, true);
+    select(id);
+    var p = localPoint(e);
+    gesture = { type: "move", id: id, sx: p.x, sy: p.y, r0: rectOf(it, sz.w, sz.h), moved: false };
+    carry = { id: id, r0: gesture.r0 };
+    var st = stageEl();
+    if(st) st.style.cursor = "grabbing";
+    document.addEventListener("mousemove", carryMove, true);
+    document.addEventListener("mousedown", carryDrop, true);
+    document.addEventListener("keydown", carryKey, true);
+    document.addEventListener("touchstart", carryAbort, true);
+    toast("Перенос: двигайте мышью, клик — поставить, Esc — вернуть", 3500);
+    return true;
+  }
+  function carryMove(e){
+    if(!carry || !gesture || gesture.id !== carry.id){ carryStop(); return; }
+    moveGesture([localPoint(e)]);
+  }
+  function carryDrop(e){
+    if(!carry) return;
+    e.stopPropagation(); e.preventDefault();
+    var c = carry;
+    carryStop();
+    carrySwallowUntil = Date.now() + 450;
+    noClickUntil = Date.now() + 450;
+    if(gesture && gesture.id === c.id) endGesture();
+    else gesture = null;
+  }
+  function carryKey(e){
+    if(!carry || e.key !== "Escape") return;
+    e.stopPropagation(); e.preventDefault();
+    carryAbort();
+  }
+  function carryAbort(){
+    if(!carry) return;
+    var c = carry, it = findItem(c.id), sz = stageSize();
+    carryStop();
+    edgePanStop();
+    gesture = null;
+    if(it && sz.w > 0){
+      setItemFromRect(it, c.r0, sz);
+      var el = itemEl(c.id); if(el) applyRect(el, c.r0);
+      saveNow();
+    }
+  }
+  function carryStop(){
+    carry = null;
+    document.removeEventListener("mousemove", carryMove, true);
+    document.removeEventListener("mousedown", carryDrop, true);
+    document.removeEventListener("keydown", carryKey, true);
+    document.removeEventListener("touchstart", carryAbort, true);
+    var st = stageEl();
+    if(st) st.style.cursor = "";
+  }
+
   function bindStage(){
     var st = stageEl();
     function pointsOf(e){
@@ -2870,7 +2954,12 @@ var MAX_ZOOM = 5;
 
     // после перетаскивания карточки задачи нажатие в ней не засчитывается (правка, двойное касание, кнопки)
     st.addEventListener("click", function(e){
-      if(Date.now() < noClickUntil){ e.stopPropagation(); e.preventDefault(); }
+      if(Date.now() < noClickUntil){ e.stopPropagation(); e.preventDefault(); return; }
+      if(carryFromClick(e)){ e.stopPropagation(); e.preventDefault(); }
+    }, true);
+
+    document.addEventListener("click", function(e){
+      if(Date.now() < carrySwallowUntil){ e.stopPropagation(); e.preventDefault(); }
     }, true);
 
     // колесо мыши (браузер на компьютере) — масштаб стола вокруг указателя
