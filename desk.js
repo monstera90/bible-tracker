@@ -1,5 +1,6 @@
 /* ===========================================================================
    desk.js
+   Версия: 10.1 (04.12) — карточка задачи на столе двигается и ВЛЕВО-ВПРАВО, а не только вверх-вниз: на телефоне она почти во всю ширину листа (`listCardW` = ширина − 16 px), и по горизонтали ей не было места. Теперь широкой карточке разрешён свес за край листа (`taskOverhang`: не меньше половины карточки остаётся на виду; у карточки ≤ ½ листа свеса нет). Правки: `taskRect`, `moveGesture` (перемещение, щипок, растяжение). Нужен только desk.js. Откат: desk.js 10.0.
    Версия: 10.0 (04.12)
    Версия: 9.4 (04.12) — у КАЖДОЙ страницы стола есть свой проект (вкладка «Projects», имя «Стол N»): создаётся вместе со страницей (`ensureProjects`; у старых страниц — при первом запуске после обновления). Подпись проекта — плашка слева вверху листа (`deskProjLbl`), красная, пока на странице нет ни одной задачи. Удаление страницы (корзина) удаляет и её проект (задачи проекта остаются обычными задачами, без привязки); удаление проекта во вкладке «Projects» удаляет страницу стола (`dropDeadPages`, только по настоящему «надгробию» задачи, не по «ещё не пришла»; последняя страница не исчезает, а очищается и получает новый проект). Задачи, созданные внутри проекта, сами встают на стол этой страницы, в свободное место отдельно от остальных (`placeProjectTasks`; нет места — под всеми; раскладка/`auto`/`hidden` уходят в облако вместе со страницей). Убранная со стола карточка (корзина у карточки) сама обратно не возвращается (`hidden`). Нужен my.js 165.2 (`projectExists`/`projectDeleted`/`createDeskProject`/`removeDeskProject`, `Desk.projectInfo`). Откат: desk.js 9.3 и my.js 165.1.
    Версия: 9.3 (04.12) — задачи на столе больше не «копии»: разметка строки берётся у my.js (`tasksApi.rowHtml` = та же `buildTaskRowHtml`, что в списках вкладок), а оформление — те же `renderTaskRowView` → `taskCardize`/`fitTaskCard` и те же правила modals.css; у стола остались только положение, масштаб и нулевые отступы строки. Окно «добавить скопированную задачу» (`deskTaskPick`) показывает НАСТОЯЩИЕ карточки задач (раньше — упрощённые текстовые плашки `.desk-tp-card` со своими стилями): нажатие на карточку выбирает её (жесты карточки в окне отключены). Смена размера шрифта/значков задач на вкладках доходит до стола: `Desk.relayoutTasks` (зовёт my.js после `refitAllVisibleTaskBodies`). Нужен my.js 165.1. Откат: desk.js 9.2 и my.js 165.0.
@@ -1409,6 +1410,9 @@ var MAX_ZOOM = 5;
   // Прямоугольник картинки в пикселях стола, всегда целиком внутри него (только для показа, в данные не пишется).
   // Карточка задачи на столе ведёт себя как картинка: внутри она всегда сверстана на «базовой» ширине (как во вкладках задач,
   // listCardW) и целиком масштабируется transform: scale — число строк текста, кнопки и поля при смене размера не меняются.
+  // Карточка задачи почти во всю ширину стола (listCardW = ширина окна − 16 px): в рамки листа она по горизонтали не двигалась, только вверх-вниз.
+  // Поэтому широкой карточке разрешён свес за край листа (не меньше половины карточки остаётся на виду); у узкой (≤ половины листа) свеса нет.
+  function taskOverhang(w, W){ return Math.max(0, w - 0.5 * W); }
   function taskRect(it, W, H){
     var B = listCardW(W), te = itemEl(it.id);
     var w = it.fit ? B : it.w * W;
@@ -1418,10 +1422,10 @@ var MAX_ZOOM = 5;
     var h0 = (te && te.offsetHeight > 0) ? te.offsetHeight : B * it.ar;
     var h = h0 * (w / B);
     if(H > 0 && h > H){ w = w * H / h; h = H; }
-    var x = it.x * W, y = it.y * W;
-    if(x > W - w) x = W - w;
+    var x = it.x * W, y = it.y * W, ov = taskOverhang(w, W);
+    if(x > W - w + ov) x = W - w + ov;
     if(y > H - h) y = H - h;
-    if(x < 0) x = 0;
+    if(x < -ov) x = -ov;
     if(y < 0) y = 0;
     return { x: x, y: y, w: w, h: h };
   }
@@ -2693,7 +2697,8 @@ var MAX_ZOOM = 5;
       var w = Math.max(minW, Math.min(maxW, g.r0.w * s));
       var h = w * ar1;
       var cx = g.r0.x + g.r0.w / 2, cy = g.r0.y + g.r0.h / 2;
-      var x = Math.max(0, Math.min(sz.w - w, cx - w / 2));
+      var ovp = it.type === "task" ? taskOverhang(w, sz.w) : 0;
+      var x = Math.max(-ovp, Math.min(sz.w - w + ovp, cx - w / 2));
       var y = Math.max(0, Math.min(sz.h - h, cy - h / 2));
       var rr = { x: x, y: y, w: w, h: h };
       if(it.type === "task") it.fit = false; // ширину задали руками
@@ -2720,7 +2725,8 @@ var MAX_ZOOM = 5;
     if(!it3) return;
     if(Math.abs(dx) > 3 || Math.abs(dy) > 3) g.moved = true;
     if(g.type === "move"){
-      var x2 = Math.max(0, Math.min(sz.w - g.r0.w, g.r0.x + dx));
+      var ov2 = it3.type === "task" ? taskOverhang(g.r0.w, sz.w) : 0;
+      var x2 = Math.max(-ov2, Math.min(sz.w - g.r0.w + ov2, g.r0.x + dx));
       var y2 = Math.max(0, Math.min(sz.h - g.r0.h, g.r0.y + dy));
       var r3 = { x: x2, y: y2, w: g.r0.w, h: g.r0.h };
       setItemFromRect(it3, r3, sz);
@@ -2728,7 +2734,7 @@ var MAX_ZOOM = 5;
     } else if(it3.type === "task"){ // масштаб карточки задачи целиком, как у картинки (по диагонали), левый верхний угол стоит
       var wt0 = g.r0.w, ht0 = g.r0.h, art = ht0 / wt0;
       var sct = 1 + (dx * wt0 + dy * ht0) / (wt0 * wt0 + ht0 * ht0);
-      var maxWt = Math.min(sz.w - g.r0.x, (sz.h - g.r0.y) / art);
+      var maxWt = Math.min(sz.w, Math.max(sz.w - g.r0.x, MIN_W * sz.w), (sz.h - g.r0.y) / art);
       var nwt = Math.max(MIN_W * sz.w, Math.min(maxWt, wt0 * sct));
       var r5 = { x: g.r0.x, y: g.r0.y, w: nwt, h: nwt * art };
       it3.fit = false; // ширину задали руками
