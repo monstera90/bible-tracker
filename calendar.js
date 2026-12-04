@@ -271,7 +271,7 @@
         return { start: b.start, end: b.end, dur: b.end - b.start, title: b.task, sub: mins >= 60 ? Math.floor(mins / 60) + " ч " + pad2(mins % 60) + " мин" : mins + " мин" };
       });
     } },
-    // чтение: периоды считает screentime.js (`readingPeriods`: ридер/ИПКД, правила заходов — в его шапке); только на этом устройстве
+    // чтение: периоды считает screentime.js (`readingPeriods`: ридер/ИПКД, правила заходов — в его шапке); свои + других устройств (через облако)
     { key: "read", label: "Чтение", get: function(){
       var S = window.ScreenTime;
       var list = (S && S.readingPeriods) ? S.readingPeriods() : [];

@@ -1,6 +1,6 @@
 /* ===========================================================================
    screentime.js
-   Версия: 3.1 (09.11)
+   Версия: 3.2 (04.12)
    Вкладка «Трекер экранов» (`screentime`, язычок над «Событиями» в стеке набора 1).
    `window.ScreenTime.{init, render, getTotals, getPeriodTotals, setAppActive, readingPeriods}`.
 
@@ -30,7 +30,7 @@
    «засчитанный». Цепочка = заходы, между которыми меньше RV_GAP_MS; начинается засчитанным заходом. Период чтения показывается, если один заход
    длился ≥ RV_CONT_MS либо в цепочке ≥ 2 засчитанных захода и от начала первого до конца последнего ≥ RV_SPAN_MS; после этого любой следующий заход
    (хоть секундный) в пределах RV_GAP_MS продлевает период (`rvChains`, `rvEst`). Нет захода RV_GAP_MS — цепочка закрыта и уходит в готовые
-   периоды (`rvSave`); следующий заход начинает новую. Хранение — только на устройстве, `localStorage` `readVisits_v1` {v: заходы, p: периоды, c: текущий заход}.
+   периоды (`rvSave`); следующий заход начинает новую. Заходы и текущий заход — только на устройстве, `localStorage` `readVisits_v1` {v: заходы, p: периоды, c: текущий заход}; готовые периоды (и идущий) каждое устройство кладёт в свою запись `__screenTime:<deviceId>` полем `rp` [[начало, конец]…] (последние KEEP_DAYS суток) — календарь на другом устройстве берёт их оттуда (`readingPeriods`).
    Чтобы добавить новый счётчик: строка В КОНЕЦ `CATEGORIES` (индекс в `d` — позиция), правило в `categoryFor` (экранный) или источник в `readNative` (оболочка).
    =========================================================================== */
 (function(){
@@ -191,10 +191,29 @@
       localStorage.setItem(RV_KEY, JSON.stringify({ v: rv.v, p: rv.p, c: rvCur }));
     }catch(e){}
   }
-  // периоды чтения для календаря: [{start, end}] (мс), включая идущий сейчас
-  function readingPeriods(){
+  function ownReadingPeriods(){
     var out = rv.p.map(function(p){ return { start: p[0], end: p[1] }; });
     rvChains(rvAll()).forEach(function(c){ if(rvEst(c)) out.push({ start: c.s, end: c.e }); });
+    return out;
+  }
+  // свои периоды в виде, который кладётся в state (пары [начало, конец], не старше KEEP_DAYS суток)
+  function ownReadingPairs(now){
+    var lim = now - KEEP_DAYS * 24 * 3600 * 1000;
+    return ownReadingPeriods().filter(function(p){ return p.end >= lim; })
+      .sort(function(a, b){ return a.start - b.start; })
+      .map(function(p){ return [p.start, p.end]; });
+  }
+  // периоды чтения для календаря: [{start, end}] (мс), включая идущий сейчас; свои считаются на месте,
+  // периоды других устройств приходят из облака (`rp` в их записи `__screenTime:<deviceId>`)
+  function readingPeriods(){
+    var out = ownReadingPeriods();
+    var st = (deps && deps.getState && deps.getState()) || {};
+    var mine = myKey();
+    Object.keys(st).forEach(function(k){
+      if(k.indexOf(KEY_PREFIX) !== 0 || k === mine) return;
+      var rec = st[k];
+      rvPairs(rec && rec.rp).forEach(function(p){ out.push({ start: p[0], end: p[1] }); });
+    });
     return out;
   }
 
@@ -202,6 +221,11 @@
     var st = deps.getState() || {};
     var rec = st[myKey()];
     return (rec && rec.c && typeof rec.c === "object") ? rec.c : null;
+  }
+  function getMyRp(){
+    var st = deps.getState() || {};
+    var rec = st[myKey()];
+    return (rec && Array.isArray(rec.rp)) ? rec.rp : null;
   }
   function getMyDays(){
     var st = deps.getState() || {};
@@ -296,10 +320,13 @@
     });
     var oldest = dayKey(addDays(dayStart(now), -KEEP_DAYS));
     Object.keys(days).forEach(function(k){ if(k < oldest){ delete days[k]; changed = true; } });
+    var rp = ownReadingPairs(now);
+    var oldRp = getMyRp();
+    if(!oldRp || JSON.stringify(oldRp) !== JSON.stringify(rp)){ changed = true; }
     if(changed){
       var st = deps.getState();
       if(st){
-        st[myKey()] = { c: next, d: days, t: now };
+        st[myKey()] = { c: next, d: days, rp: rp, t: now };
         deps.saveLocalState();
       }
     }
