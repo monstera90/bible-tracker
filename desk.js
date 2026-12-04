@@ -1,5 +1,13 @@
 /* ===========================================================================
    desk.js
+   Версия: 9.1 (04.12) — поворот экрана больше не двигает и не сжимает то, что лежит на столе. Причина была в том, что лист стола
+   растягивался на весь экран, а положение хранится долями ширины листа: у вертикального и горизонтального экрана разные
+   пропорции, поэтому при показе картинки «прижимались» к новым краям (нижние уезжали вверх, большие сжимались). Теперь у листа
+   постоянный размер, не зависящий от ориентации: ширина и пропорции берутся с вертикального экрана (`board`, localStorage
+   `deskBoard_v1`; пока вертикальным экран не был — оценка по короткой стороне экрана), в горизонтальном экран становится окном
+   на тот же лист: всё остаётся там же и того же размера, нижняя часть листа достаётся пальцем (вертикальный сдвиг — в
+   `moveGesture`, ветка «swipe»; листание страниц — по-прежнему горизонтальным свайпом). Лист не ниже самой нижней вещи на нём
+   (`contentAr`), поэтому сохранённое никогда не «прижимается» на показе. Откат: desk.js 9.0 (и sw.js той же правки).
    Версия: 9.0 (04.12)
    Версия: 8.3 (03.12) — новые задачи прямо со стола: кнопка «новая задача» (`deskNewTaskBtn`, в нижнем ряду перед «скопированной задачей») открывает окно ввода; страница стола = один проект. Если у страницы проекта ещё нет (или он выполнен/удалён), окно просит ввести название проекта (`deskDlgProj`) и текст задачи: создаются проект (вкладка «Projects») и задача в «Inbox» с привязкой к проекту, карточка задачи встаёт на стол. Дальше новые задачи этой страницы идут в тот же проект (в окне — подпись «Проект: …»). Проект страницы — `page.projectId` (уходит в облако вместе со страницей). Нужен my.js 162.7 (`deskTasksApi.createProject`/`createInboxTask`/`projectAlive`/`projectName`). Откат: desk.js 8.2.
    Версия: 8.2 (02.12) — карточка задачи на столе: масштабируется ЦЕЛИКОМ, как картинка (внутри всегда сверстана на базовой ширине вкладок задач, снаружи — `transform: scale`; число строк текста, кнопки и поля не меняются; щипок и точка в углу — по диагонали); перемещение свободное, а не только по одной оси (на карточке и её содержимом `touch-action:none`, иначе браузер забирал жест на родной скролл). Нужен только desk.js. Откат: desk.js 8.1.
@@ -47,9 +55,10 @@
    - раскладка (страницы, положение и размер картинок) — localStorage `deskLayout_v1`;
    - сами картинки — IndexedDB `lt_desk_v1` (хранилище `img`, ключ = id картинки, значение = data:URL; перед записью
      картинка уменьшается до MAX_SIDE по длинной стороне).
-   Положение и ширина картинки хранятся долями ширины стола (x, y, w), высота считается по соотношению сторон `ar`,
-   поэтому раскладка переживает поворот экрана; на показе картинка всегда подгоняется внутрь стола (в данные это
-   не записывается — только жест пользователя меняет сохранённые числа).
+   Положение и ширина картинки хранятся долями ширины листа стола (x, y, w), высота считается по соотношению сторон `ar`.
+   Лист имеет постоянный размер (см. версию 9.1), поэтому раскладка не зависит от поворота экрана; на показе картинка
+   подгоняется внутрь листа только в крайнем случае (в данные это не записывается — только жест пользователя меняет
+   сохранённые числа).
 
    Старый WebView (Android 5.0): только ES5, touch-события (+ мышь для браузера), без pointer events, без flex-gap,
    без canvas.toBlob (картинки идут через toDataURL), без Element.closest.
@@ -61,6 +70,8 @@ window.initDeskModule = function(deps){
   "use strict";
 
   var LAYOUT_KEY = "deskLayout_v1";
+  var BOARD_KEY = "deskBoard_v1";   // размер листа стола на этом устройстве: { w, ar, vw } (по вертикальному экрану)
+  var BOARD_DEF_AR = 1.7;           // высота/ширина листа, пока вертикальный экран не виден ни разу
   var DB_NAME = "lt_desk_v1";
   var STORE = "img";
   var ROOT_ID = "deskTabRoot";
@@ -146,6 +157,7 @@ var MAX_ZOOM = 5;
   var armTimer = null;
   var armed = "";             // "item" | "page" — какая кнопка удаления сейчас «взведена»
   var resizeBound = false;
+  var board = null;           // размер листа стола: { w: ширина px, ar: высота/ширина, vw: ширина окна при вертикальном экране } — не зависит от ориентации
   var dbRef = null;
   var dbFailed = false;
   var pickWait = false;       // системный выбор файла открыт, ответа ещё нет
@@ -431,7 +443,7 @@ var MAX_ZOOM = 5;
   // от 1576 — четыре; зазор колонок 2 px; поля списка по 8 px. Карточка на столе (пока её не растянули вручную, `fit`) берёт ту же ширину,
   // поэтому вид, размер текста и кнопок у неё такие же, как во вкладках.
   function listCardW(W){
-    var vw = window.innerWidth || W;
+    var vw = (board && board.vw) || window.innerWidth || W; // не зависит от ориентации: карточка задачи на столе не меняет вид при повороте
     var cols = vw >= 1576 ? 4 : vw >= 1182 ? 3 : vw >= 788 ? 2 : 1;
     return Math.max(1, (W - 16 - (cols - 1) * 2) / cols);
   }
@@ -1128,24 +1140,79 @@ var MAX_ZOOM = 5;
     return true;
   }
 
-  function stageSize(){
+  // Видимая область (окно на лист): меняется при повороте экрана, полноэкранном режиме, клавиатуре.
+  function viewSize(){
     var s = stageEl();
     return { w: s ? s.clientWidth : 0, h: s ? s.clientHeight : 0 };
+  }
+  function isPortrait(){ return (window.innerHeight || 0) >= (window.innerWidth || 0); }
+  function saveBoard(b){ try{ localStorage.setItem(BOARD_KEY, JSON.stringify(b)); }catch(e){} }
+  // Самая нижняя точка того, что лежит на текущей странице, в долях ширины листа.
+  function contentAr(){
+    var m = 0, pg = (data && data.pages && data.pages.length) ? page() : null;
+    if(!pg) return 0;
+    var its = pg.items || [], mk = pg.marks || [], i, j, e;
+    for(i = 0; i < its.length; i++){
+      e = (its[i].y || 0) + (its[i].w || 0) * (its[i].ar || 0);
+      if(e > m) m = e;
+    }
+    for(i = 0; i < mk.length; i++){
+      if(!mk[i].p) continue;
+      for(j = 0; j < mk[i].p.length; j++) if(mk[i].p[j] && mk[i].p[j][1] > m) m = mk[i].p[j][1];
+    }
+    return m;
+  }
+  // Размер листа стола: постоянный, от ориентации экрана не зависит. Меряется на вертикальном экране и запоминается;
+  // на горизонтальном берётся запомненный (экран там — окно на тот же лист).
+  function boardRec(){
+    var v = viewSize();
+    if(v.w <= 0 || v.h <= 0) return board;
+    var b = board;
+    if(!b){
+      try{ b = JSON.parse(localStorage.getItem(BOARD_KEY)); }catch(e){ b = null; }
+      if(!(b && b.w > 0 && b.ar > 0)) b = null;
+    }
+    if(isPortrait() && v.h >= v.w){ // окно уже вертикальное, а стол ещё нет (поворот в процессе) — этот размер не запоминаем
+      var nb = { w: v.w, ar: v.h / v.w, vw: window.innerWidth || v.w };
+      if(!b || Math.abs(b.w - nb.w) > 0.5 || Math.abs(b.ar - nb.ar) > 0.001 || b.vw !== nb.vw){ b = nb; saveBoard(b); }
+    } else if(!b){
+      var sw = Math.min(window.innerWidth || 0, window.innerHeight || 0) || v.h; // вертикальным ещё не был: ширина вертикального экрана
+      b = { w: sw, ar: BOARD_DEF_AR, vw: sw }; // оценка, не запоминается — первый же вертикальный экран её заменит
+    }
+    board = b;
+    return b;
+  }
+  function stageSize(){
+    var b = boardRec();
+    if(!b || !(b.w > 0)) return { w: 0, h: 0 };
+    var ar = b.ar, ext = contentAr();
+    if(ext > ar) ar = ext;
+    return { w: b.w, h: b.w * ar };
+  }
+  // Лист занимает свой постоянный размер (а не весь экран); лишнее обрезает стол.
+  function sizeBoard(){
+    var z = q("deskZoom"), b = stageSize();
+    if(!z || b.w <= 0) return;
+    z.style.width = b.w + "px";
+    z.style.height = b.h + "px";
   }
 
   // Масштаб всего стола. Слой #deskZoom (внутри — лист с картинками и рисунками) сдвигается и растягивается как есть;
   // данные и размеры картинок не меняются.
   function clampZoom(){
-    var sz = stageSize();
+    var sz = stageSize(), vs = viewSize();
     Z.z = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, Z.z));
-    var ex = sz.w * (1 - Z.z), ey = sz.h * (1 - Z.z);
+    var ex = vs.w - sz.w * Z.z, ey = vs.h - sz.h * Z.z; // запас: сколько окна больше листа (плюс) или лист больше окна (минус)
     Z.tx = Math.max(Math.min(0, ex), Math.min(Math.max(0, ex), Z.tx));
     Z.ty = Math.max(Math.min(0, ey), Math.min(Math.max(0, ey), Z.ty));
   }
   function zoomed(){ return Math.abs(Z.z - 1) > 0.02; }
+  // Лист выше окна (горизонтальный экран): его нижнюю часть достают вертикальным сдвигом
+  function canPanY(){ var sz = stageSize(), vs = viewSize(); return sz.h * Z.z > vs.h + 1; }
   function applyZoom(){
     var el = q("deskZoom");
     if(!el) return;
+    sizeBoard();
     clampZoom();
     var tr = (!zoomed() && Math.abs(Z.tx) < 0.5 && Math.abs(Z.ty) < 0.5) ? "" : "translate(" + Z.tx.toFixed(1) + "px," + Z.ty.toFixed(1) + "px) scale(" + Z.z.toFixed(4) + ")";
     el.style.webkitTransform = tr;
@@ -1309,6 +1376,7 @@ var MAX_ZOOM = 5;
   function renderPage(dir){
     var sh = sheetEl();
     if(!sh) return;
+    sizeBoard();
     var sz = stageSize();
     var its = page().items;
     // кэш картинок держим только для текущей страницы
@@ -1352,6 +1420,7 @@ var MAX_ZOOM = 5;
   function relayout(){
     var sh = sheetEl();
     if(!sh) return;
+    sizeBoard();
     var sz = stageSize();
     var its = page().items;
     for(var i = 0; i < its.length; i++){
@@ -2235,7 +2304,7 @@ var MAX_ZOOM = 5;
     // стол меняет размер без события resize (полноэкранный режим, клавиатура) — следим сами
     sizeTimer = setInterval(function(){
       if(!rootEl()){ clearInterval(sizeTimer); sizeTimer = null; return; }
-      var sz = stageSize(), key = sz.w + "x" + sz.h;
+      var vs = viewSize(), key = vs.w + "x" + vs.h + (isPortrait() ? "p" : "l");
       if(key !== lastSize){ lastSize = key; relayout(); }
     }, 350);
   }
@@ -2357,7 +2426,7 @@ var MAX_ZOOM = 5;
       return;
     }
     if(zoomed()){ gesture = { type: "pan", sx: p.rx, sy: p.ry, tx0: Z.tx, ty0: Z.ty, moved: false }; return; } // стол увеличен/уменьшен — палец двигает стол
-    gesture = { type: "swipe", sx: p.x, sy: p.y, moved: false, dx: 0, dy: 0 };
+    gesture = { type: "swipe", sx: p.x, sy: p.y, srx: p.rx, sry: p.ry, ty0: Z.ty, moved: false, dx: 0, dy: 0 };
   }
   function rawDist(a, b){ var dx = a.rx - b.rx, dy = a.ry - b.ry; return Math.sqrt(dx * dx + dy * dy); }
   function zoomTo(z, tx, ty){ Z.z = z; Z.tx = tx; Z.ty = ty; applyZoom(); }
@@ -2417,6 +2486,9 @@ var MAX_ZOOM = 5;
     if(g.type === "swipe"){
       g.dx = dx; g.dy = dy;
       if(Math.abs(dx) > 8 || Math.abs(dy) > 8) g.moved = true;
+      // лист выше окна, а палец пошёл больше вниз/вверх, чем вбок — это сдвиг листа, а не листание страницы
+      if(g.moved && !g.panY && canPanY() && Math.abs(dy) > Math.abs(dx)) g.panY = true;
+      if(g.panY) zoomTo(Z.z, Z.tx, g.ty0 + (p.ry - g.sry));
       return;
     }
     var it3 = findItem(g.id);
@@ -2460,6 +2532,7 @@ var MAX_ZOOM = 5;
     if(g.type === "pan"){ if(!g.moved) clearSel(); return; }
     if(g.type === "swipe"){
       if(!g.moved){ clearSel(); return; } // тап по пустому месту — снять выбор
+      if(g.panY) return; // лист двигали по вертикали — страницу не листаем
       if(Math.abs(g.dx) >= SWIPE_MIN && Math.abs(g.dx) > Math.abs(g.dy) * 1.5){
         if(g.dx < 0) gotoPage(data.cur + 1, 1); else gotoPage(data.cur - 1, -1);
       }
