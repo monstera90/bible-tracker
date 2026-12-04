@@ -1,4 +1,5 @@
 package com.app.lifetracker
+// Версия: 31.13 (04.12) — `claudeNetOnline()`: есть ли сейчас интернет (NetState); страница по нему не отправляет задачи агентам без сети. Версию моста не меняет — страница проверяет наличие метода. Откат: NativeBridge.kt 31.12.
 // Версия: 31.12 (03.12) — `automationOpenDisplaySettings()` на Xiaomi / Redmi / Poco открывает настройки блокировки экрана (где «Режим в кармане»), у остальных — настройки экрана (логика в PocketMode.openSettings). Версию моста не меняет. Откат: NativeBridge.kt 31.11.
 // Версия: 31.11 (03.12) — `automationColorLearn(on)` вместо `automationTileLearn(id, index, on)`: цвета значков «включён» / «выключен» запоминаются один раз для всей вкладки (шторка откроется, пользователь коснётся значка в нужном состоянии). Версию моста не меняет — страница проверяет наличие метода. Откат: NativeBridge.kt 31.10.
 // Версия: 31.10 (03.12) — `automationTileSetAction(id, index, action)` («toggle» / «on» / «off») и `automationTileLearn(id, index, on)` («запомнить цвет значка» в состоянии включён / выключен) — действия значков «Включить» / «Выключить» вкладки «Автоматизация». Версию моста не меняет — страница проверяет наличие методов. Откат: NativeBridge.kt 31.9.
@@ -1238,6 +1239,12 @@ class NativeBridge(private val activity: MainActivity) {
      * «Отправить всем «Привет»»: каждому свободному агенту в новый чат уходит «Привет», агент при этом не занимается, но получает окно токенов 5 ч 1 мин.
      * [skipJson] — JSON-массив id вкладок, которым не отправлять (им уже давали задачу в этом окне). Возвращает JSON {sent, busy, active, skipped}.
      */
+    @JavascriptInterface
+    fun claudeNetOnline(): Boolean {
+        if (!activity.pageTrusted) return true
+        return try { NetState.online(activity.applicationContext) } catch (e: Exception) { true }
+    }
+
     @JavascriptInterface
     fun claudeHelloAll(skipJson: String?): String {
         if (!activity.pageTrusted) return "{}"

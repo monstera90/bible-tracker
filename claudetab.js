@@ -1,5 +1,6 @@
 /* ===========================================================================
    claudetab.js
+   Версия: 3.5 (04.12) — нет интернета: `netOnline()` (мост `claudeNetOnline`, без метода — считается, что сеть есть); «Отправить всем «Привет»» без сети говорит об этом. Откат: claudetab.js 3.4.
    Версия: 3.4 (02.12) — остановка «токены кончились» передаёт в onTaskStop ещё и номер агента от оболочки (4-й аргумент). Откат: claudetab.js 3.3.
    Версия: 3.3 (02.12) — подложка под вкладками агентов 1–99 (`#claudeSubBackdrop`): верхний внешний угол скруглён на 14 px (`border-radius`, как у страницы вкладок-сайтов в usertabs.js), на странице Claude и на экранах «i» / «Агенты». Откат: claudetab.js 3.2.
    Версия: 3.2 (02.12) — «доделать в том же диалоге» (+N+ у задачи): `canResume` / `queueTaskResume` (мост claudeQueueTaskResume — задача fix.zip уходит в прежний чат агента с текстом «Доделай работу…» и свежим архивом) и опрос остановок «токены кончились» (мост claudeTaskStops, раз в 3 с и при возврате на страницу): `ClaudeTabMod.onTaskStop(taskId, tabId)` — my.js ставит у задачи +N+ и снимает сундучок. Откат: claudetab.js 3.1.
@@ -747,6 +748,7 @@
     });
     var res = {};
     try{ res = JSON.parse(b.claudeHelloAll(JSON.stringify(skip)) || "{}") || {}; }catch(e){ res = {}; }
+    if(res.offline){ agentsMsg = "Нет интернета — «Привет» не отправлен."; paintAgents(); return; }
     function names(a){ return (Array.isArray(a) ? a : []).map(agentName).join(", "); }
     var out = [];
     if(res.sent && res.sent.length) out.push("Отправляю: " + names(res.sent) + ".");
@@ -1286,6 +1288,12 @@
   // то же, что sendTask, но через очередь оболочки: "sent" — ушла сразу, "queued" — ждёт агента / очереди fix.zip, "" — не принята.
   // Итог отправки (и сбой уже из очереди) приходит так же — через onTaskResult.
   // доделать в том же диалоге (у задачи стоит +N+): оболочка новая, умеет отправлять в прежний чат агента
+  // есть ли сейчас интернет (Wi-Fi или мобильный); оболочка без метода — считаем, что есть
+  function netOnline(){
+    var b = window.LifeTrackerNative;
+    try{ if(b && typeof b.claudeNetOnline === "function") return !!b.claudeNetOnline(); }catch(e){}
+    return true;
+  }
   function canResume(){
     var b = window.LifeTrackerNative;
     return !!(canQueue() && b && typeof b.claudeQueueTaskResume === "function");
@@ -1358,6 +1366,6 @@
   }
 
   var api = { focusTab: focusTab, render: render, toggleAgents: toggleAgents, onSwitch: onSwitch, hide: hide,
-    tabIds: tabIds, pickFreeTab: pickFreeTab, nextFreeAt: nextFreeAt, tokenWaitEnd: tokenWaitEnd, canSendTask: canSendTask, canSendImages: canSendImages, canSendPlain: canSendPlain, sendTask: sendTask, canQueue: canQueue, canResume: canResume, queueTask: queueTask, queueTaskResume: queueTaskResume, queueState: queueState, queueCancel: queueCancel, queueRelease: queueRelease, restState: restState, pollResults: pollResults, ensureStyle: ensureStyle, tabIconHtml: tabIconHtml, onTaskResult: null, onTaskCommit: null, onTaskStop: null };
+    tabIds: tabIds, pickFreeTab: pickFreeTab, nextFreeAt: nextFreeAt, tokenWaitEnd: tokenWaitEnd, canSendTask: canSendTask, netOnline: netOnline, canSendImages: canSendImages, canSendPlain: canSendPlain, sendTask: sendTask, canQueue: canQueue, canResume: canResume, queueTask: queueTask, queueTaskResume: queueTaskResume, queueState: queueState, queueCancel: queueCancel, queueRelease: queueRelease, restState: restState, pollResults: pollResults, ensureStyle: ensureStyle, tabIconHtml: tabIconHtml, onTaskResult: null, onTaskCommit: null, onTaskStop: null };
   window.ClaudeTabMod = api;
 })();

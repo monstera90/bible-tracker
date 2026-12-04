@@ -1,4 +1,5 @@
 package com.app.lifetracker
+// Версия: 1.3 (04.12) — нет интернета ([NetState]): задачи из очереди не уходят агентам, а ждут; с возвращением сети (или на ближайшем шаге) уходят сами. Задача, у которой связь пропала в момент отправки, остаётся в очереди, а не падает ошибкой. Откат: ClaudeQueue.kt 1.2.
 // Версия: 1.2 (02.12) — запись очереди может быть «доделкой в том же диалоге» (`resume`, +N+ у задачи): при постановке остановленные запуски этой задачи закрываются ([AgentRuns.supersede]), иначе красный крестик держал бы агента, а в [ClaudeTabs.sendTask] уходит признак `resume`. Хранится и переживает перезапуск. Откат: ClaudeQueue.kt 1.1.
 // Версия: 1.1 (30.11) — график «Агенты не должны работать» ([AgentSchedule]): в перерыв задачи fix.zip не уходят и своего агента не занимают (обычные задачи идут как всегда), ждут в очереди и с концом перерыва уходят по одной (общее правило очереди fix.zip). Пока fix.zip ждёт конца перерыва, служба переднего плана держит процесс и ставит будильник на конец перерыва ([fixWaiting], AgentRuns.keepState). Откат: ClaudeQueue.kt 1.0.
 // Версия: 1.0 (28.11) — очередь задач вкладки «Задачи в работе» (ТЗ пользователя от 28.11): две отдельные очереди — обычных задач и fix.zip. Обычные не ждут друг друга, а только своего агента (две задачи одному агенту — вторая идёт, когда первая закончена). fix.zip: в работе одна задача на все агенты, следующая — когда прошла все циклы (в том числе «Далее») и закоммитилась; если у Claude кончились токены, очередь стоит. Очередь живёт в оболочке и идёт сама, пока страница спит. Откат: удалить файл и вызовы ClaudeQueue из ClaudeTabs.kt / NativeBridge.kt.
@@ -82,6 +83,7 @@ object ClaudeQueue {
         tabs = t
         ctx = appContext.applicationContext
         AgentSchedule.ensureLoaded(ctx)
+        NetState.start(appContext)
         synchronized(lock) {
             if (!loaded) {
                 loaded = true
@@ -102,6 +104,11 @@ object ClaudeQueue {
     }
 
     /** График изменился (мост): проверить очередь сразу — перерыв мог кончиться — и пересчитать службу. */
+    /** Интернет вернулся ([NetState]): проверить очередь сразу, не дожидаясь шага таймера. */
+    fun netChanged() {
+        handler.post { tick(); kick() }
+    }
+
     fun scheduleChanged() {
         tick()
         kick()
@@ -213,6 +220,7 @@ object ClaudeQueue {
         val now = System.currentTimeMillis()
         val ready: List<Item> = synchronized(lock) {
             if (items.isEmpty()) return
+            if (!NetState.online(ctx)) return // нет интернета: все задачи ждут, агентам ничего не уходит
             val byReq = items.associateBy { it.entry }
             val picked = ClaudeQueueLogic.pickReady(items.map { it.entry }, { AgentRuns.tabBusy(it, now) }, { AgentRuns.fixBusy(now) }, { !AgentSchedule.isRest(now) })
             picked.forEach { it.sending = true }
@@ -226,10 +234,18 @@ object ClaudeQueue {
         Thread {
             var ok = false
             try {
+                if (!NetState.online(ctx)) { // связь пропала между решением об отправке и самой отправкой: задача остаётся в очереди
+                    i.entry.sending = false
+                    return@Thread
+                }
                 val images = if (i.hasImages) readImages(i.reqId) else null
                 ok = t.sendTask(i.tabId, i.reqId, i.text, images, i.plain, i.resume)
             } catch (e: Exception) {
                 ok = false
+            }
+            if (!ok && !NetState.online(ctx)) { // отказ из-за пропавшей сети — не ошибка задачи: ждёт интернета в очереди
+                i.entry.sending = false
+                return@Thread
             }
             if (!ok) ClaudeTaskResults.add(i.reqId, false, "не удалось отправить задачу из очереди")
             synchronized(lock) {

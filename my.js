@@ -1,6 +1,7 @@
 /* ===========================================================================
    my.js
    Основная логика приложения «График чтения Библии»
+   Версия: 162.8 (04.12) — нет интернета: задача не отправляется агенту. Через очередь она ждёт сети и уходит сама (подсказка «Нет интернета…»), прямая отправка («отправить сейчас») отказывает с сообщением (`claudeOffline`, `ClaudeTabMod.netOnline`; claudetab.js 3.5). Откат: my.js 162.7.
    Версия: 162.7 (03.12) — «Стол»: новые задачи прямо со стола (desk.js 8.3). В `deskTasksApi` — `projectAlive`/`projectName`/`createProject`/`createInboxTask`: проект — задача вкладки «Projects», задачи — в «Inbox» с `nextForProjectId` проекта. Экран «Все задачи проекта» (`openTaskNextPicker` → `getLinkedTasks`) показывает и next-задачи, и входящие задачи проекта. Откат: my.js 162.6 и desk.js 8.2.
    Версия: 162.6 (02.12) — вкладка «Автоматизация» (`set2s_19`, кнопка `settingsTabSet2Btn19`, модуль `automation.js`, `renderSettingsTabAutomation`): режим полёта и точка доступа по расписанию (через службу доступности оболочки); язычок режима колеса рядом с «Системой» и «Сохранением загрузок» (регистрация везде, где есть `DLFOLDERS_TAB_KEY`; `AUTOMATION_TAB_KEY`/`AUTOMATION_TAB_BTN_ID`). Откат: my.js 162.5.
    Версия: 162.5 (02.12)
@@ -25500,6 +25501,11 @@
   // отправка: true — оболочка приняла задачу (или, если у задачи есть картинки, принято к отправке: они собираются в фоне),
   // сундучок переведён в «в работе» с номером вкладки
   // immediate — «отправить сразу» (кнопка-молния): мимо очереди оболочки; ждущая в очереди запись этой задачи снимается
+  // нет интернета (Wi-Fi или мобильного): агентам задачи не отправляем; оболочка без проверки — считаем, что сеть есть
+  function claudeOffline(){
+    var m = window.ClaudeTabMod;
+    try{ return !!(m && typeof m.netOnline === "function" && !m.netOnline()); }catch(e){ return false; }
+  }
   function sendTaskToClaude(id, tabId, mode, immediate){
     if(isGroupTaskId(id) && isGroupTasksReadOnly()) return false;
     var plain = mode === "plain"; // «Обычная задача»: без архива репозитория и без автокоммита
@@ -25521,6 +25527,10 @@
     // на старой оболочке без очереди — как раньше, сразу
     var useQueue = (!immediate || resume) && !!(mod && typeof mod.canQueue === "function" && mod.canQueue());
     var qKind = plain ? "plain" : "fix";
+    if(!useQueue && claudeOffline()){ // прямая отправка без очереди — без интернета не уходит (очередь же держит задачу до появления сети)
+      showShortToast("Нет интернета — задача не отправлена агенту", 4000);
+      return false;
+    }
     if(immediate){
       if(!mod || typeof mod.canSendTask !== "function" || !mod.canSendTask()){
         showShortToast("Отправка задачи в Claude работает только в приложении (APK) с обновлённой оболочкой", 4000);
@@ -25585,6 +25595,7 @@
     return true;
   }
   function claudeQueuedToast(kind, n){
+    if(claudeOffline()) return "Нет интернета: задача уйдёт агенту" + (n ? " " + n : "") + ", как только появится сеть";
     if(kind === "fix"){ // перерыв «Агенты не должны работать» (экран «Агенты» вкладки Claude): fix.zip ждёт его конца
       var rs = null;
       try{ var rm = window.ClaudeTabMod; rs = rm && typeof rm.restState === "function" ? rm.restState() : null; }catch(e){ rs = null; }

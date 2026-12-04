@@ -1,4 +1,5 @@
 package com.app.lifetracker
+// Версия: 3.2 (04.12) — нет интернета ([NetState]): [sendTask] задачу не принимает, «Привет» (всем и по расписанию) не отправляется — расписание повторит проход, когда сеть вернётся. Откат: ClaudeTabs.kt 3.1.
 // Версия: 2.10 (03.12)
 // Версия: 3.1 (02.12) — «доделать в том же диалоге» (+N+ у задачи): [sendTask] получил признак `resume` — задача fix.zip уходит не в новый чат, а в прежний чат этого агента ([ClaudeTaskChats]) с текстом «Доделай работу…» и свежим архивом; остановленные запуски задачи закрываются ([AgentRuns.supersede]). Остановка «токены кончились» запоминается для страницы ([AgentRuns.onTokenStop] → [ClaudeTaskChats.noteStop]). Откат: ClaudeTabs.kt 3.0.
 // Версия: 3.0 (01.12) — вкладки принадлежат процессу, а не окну (ТЗ «Привет без открытого приложения», 3.1–3.2): конструктор берёт контекст приложения вместо MainActivity и FrameLayout окна, создаёт и держит [ClaudeRuntime]; поток интерфейса — [ClaudeRuntime.ui]; окно подключается через [onWindowAdopted] / [onWindowReleased] (вкладки не уничтожаются вместе с окном); в [sendTask] исключение из экономии батареи спрашивается только при открытом окне, остров — через контекст приложения. Откат: ClaudeTabs.kt 2.9.
@@ -134,6 +135,7 @@ class ClaudeTabs(private val appCtx: Context) {
     fun sendTask(id: String?, reqId: String?, text: String?, imagesJson: String? = null, plain: Boolean = false, resume: Boolean = false): Boolean {
         val rid = reqId ?: return false
         if (!REQ_RE.matches(rid)) return false
+        if (!NetState.online(appCtx)) return false // нет интернета: агенту задачу не отправляем (очередь ждёт сети, страница скажет об этом)
         var body = (text ?: "").trim().take(MAX_TASK_CHARS)
         if (body.isEmpty()) return false
         val want = (id ?: ClaudeTab.MAIN_ID).ifEmpty { ClaudeTab.MAIN_ID }
@@ -201,6 +203,7 @@ class ClaudeTabs(private val appCtx: Context) {
             for (i in 0 until arr.length()) { val v = arr.optString(i, ""); if (ID_RE.matches(v) || v == ClaudeTab.MAIN_ID) skip.add(v) }
         } catch (e: Exception) { }
         val sent = JSONArray(); val busy = JSONArray(); val active = JSONArray(); val skipped = JSONArray()
+        if (!NetState.online(appCtx)) return JSONObject().put("sent", sent).put("busy", busy).put("active", active).put("skipped", skipped).put("offline", true).toString()
         for (id in agentIds()) {
             when {
                 id in skip -> skipped.put(id)
@@ -236,9 +239,12 @@ class ClaudeTabs(private val appCtx: Context) {
         val wait = LinkedHashMap<String, String>()
         // «Привет» уходит не всем сразу: десять страниц claude.ai, загружаемых разом при погашенном экране, не успевают собраться — часть отправок срывалась по времени
         var inFlight = agentIds().count { AgentHello.isPending(it, now) }
+        val offline = !NetState.online(appCtx) // нет интернета: «Привет» не уходит, расписание повторит проход, когда сеть вернётся
         for (id in agentIds()) {
             if (id in skip) continue
-            if (AgentHello.isPending(id, now)) {
+            if (offline && !AgentHello.isPending(id, now)) {
+                wait[id] = "нет интернета"
+            } else if (AgentHello.isPending(id, now)) {
                 wait[id] = "отправляется"
             } else if (AgentRuns.tokensOutUntil(id, now) > 0L) {
                 wait[id] = "нет токенов"
