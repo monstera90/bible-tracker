@@ -1,6 +1,7 @@
 /* ===========================================================================
    my.js
    Основная логика приложения «График чтения Библии»
+   Версия: 162.9 (04.12) — долгое нажатие на сундучок, когда все агенты заняты: задача больше не отклоняется, а ставится на время, когда освободится первый агент (`sendTaskToFreeClaude` → `deferToFree`: срок `c.remindAt` = `ClaudeTabMod.nextFreeAt()`, дальше отправляет `sendDueTaskToFreeClaude`, режим — выбранный в плашке). Откат: my.js 162.8.
    Версия: 162.8 (04.12) — нет интернета: задача не отправляется агенту. Через очередь она ждёт сети и уходит сама (подсказка «Нет интернета…»), прямая отправка («отправить сейчас») отказывает с сообщением (`claudeOffline`, `ClaudeTabMod.netOnline`; claudetab.js 3.5). Откат: my.js 162.7.
    Версия: 162.7 (03.12) — «Стол»: новые задачи прямо со стола (desk.js 8.3). В `deskTasksApi` — `projectAlive`/`projectName`/`createProject`/`createInboxTask`: проект — задача вкладки «Projects», задачи — в «Inbox» с `nextForProjectId` проекта. Экран «Все задачи проекта» (`openTaskNextPicker` → `getLinkedTasks`) показывает и next-задачи, и входящие задачи проекта. Откат: my.js 162.6 и desk.js 8.2.
    Версия: 162.6 (02.12) — вкладка «Автоматизация» (`set2s_19`, кнопка `settingsTabSet2Btn19`, модуль `automation.js`, `renderSettingsTabAutomation`): режим полёта и точка доступа по расписанию (через службу доступности оболочки); язычок режима колеса рядом с «Системой» и «Сохранением загрузок» (регистрация везде, где есть `DLFOLDERS_TAB_KEY`; `AUTOMATION_TAB_KEY`/`AUTOMATION_TAB_BTN_ID`). Откат: my.js 162.5.
@@ -25340,11 +25341,21 @@
     }
     // у недоделанной задачи (+N+) агент уже определён — свободный ей не нужен (sendTaskToClaude отправит её агенту N в тот же диалог)
     var mk = claudeTaskMarkTarget(getTaskById(id));
-    if(!mk && !claudePickFreeTab()){ noFree(); return; }
+    // свободных агентов нет — задача не отклоняется: ставится на время, когда освободится первый (срок c.remindAt, дальше её отправит
+    // runSends → sendDueTaskToFreeClaude, режим тот, что выбран в плашке — claudeLastModeSave)
+    function deferToFree(){
+      var at = typeof mod.nextFreeAt === "function" ? mod.nextFreeAt() : 0;
+      if(!at){ noFree(); return false; }
+      if(!setTaskReminder(id, Math.max(at, Date.now()))){ noFree(); return false; }
+      try{ Notifications.schedule(); }catch(e){}
+      var d = new Date(at), hhmm = ("0" + d.getHours()).slice(-2) + ":" + ("0" + d.getMinutes()).slice(-2);
+      showShortToast("Свободных агентов нет — задача уйдёт сама, как только освободится первый (около " + hhmm + ")", 6000);
+      return true;
+    }
     openClaudeTaskModePicker(function(mode){
       var tabId = claudePickFreeTab(); // выбор мог занять время — берём свободного на момент отправки (агентов с недоделанными задачами — в последнюю очередь)
       if(mk && mode === "fix") tabId = mk.tabId;
-      if(!tabId){ noFree(); return; }
+      if(!tabId){ if(deferToFree() && typeof after === "function") after(); return; }
       if(sendTaskToClaude(id, tabId, mode) && typeof after === "function") after();
     }, mk ? {title: "Агент " + mk.n + " не доделал задачу", fixLabel: "Доделать (fix.zip, тот же диалог)"} : undefined);
   }
