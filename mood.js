@@ -1,5 +1,6 @@
 /* ===========================================================================
    mood.js
+   Версия: 1.6 (04.12) — единый экран карт (mapsnav.js 1.0): заголовок «Карты настроений» — выпадающий список (привычки, «Карта настроений», «Карта дней года»); `openMoodMap` (отдан наружу) открывает карту на месте, где бы ни находился список. Откат: mood.js 1.5.
    Версия: 1.5 (30.11) — «Карта настроений»: кнопка справа от заголовка вкладки «Настроение» переключает диаграмму на карту дней года с настроениями (`renderMoodMap`): внизу галочка и выбор цвета у каждого настроения, галочка «Показывать смайлы» (только цвета, если снята); настройки хранятся в `__moodMapCfg` (синхронизируются). `resetMoodTabView` — при входе на вкладку всегда открывается диаграмма.
    Версия: 1.4 (15.11) — `hasMoodMarkToday` (есть ли сегодня отметка настроения, в т.ч. из виджета; экспорт для подсветки вкладки «Настроение» в my.js 149.6).
    Версия: 1.3 (14.11) — карточка «Как настроение?» в виджетах рабочего стола (мост ≥37): `syncWidgetMood` / `syncWidgetMoodSoon` сообщают оболочке время последней отметки настроения, `drainWidgetMood` вносит в журнал (`moodlog:`) настроения, отмеченные кнопками карточки в виджете; `commitMoodTabCheckin` сразу сообщает о новой отметке.
@@ -838,7 +839,7 @@
 
     container.innerHTML =
       '<div class="year-grid-tab-header">' +
-        '<div class="common-tab-title">Карта настроений</div>' +
+        (window.MapsNav ? window.MapsNav.titleHtml("mood", "Карта настроений") : '<div class="common-tab-title">Карта настроений</div>') +
         moodMapSwitchBtnHtml(true) +
       '</div>' +
       '<div class="year-grid-v-scroll mood-map-scroll" id="moodMapScroll"></div>' +
@@ -850,6 +851,7 @@
         '</div>' +
       '</div>';
 
+    if(window.MapsNav) window.MapsNav.bind(container);
     var scroll = document.getElementById("moodMapScroll");
     scroll.innerHTML = buildMoodMapGridHtml(cfg);
     // как в карте дней года: открыта прокрученной вниз, к сегодняшней неделе
@@ -886,6 +888,8 @@
       renderMoodMap();
     });
   }
+  // карта настроений на месте (из списка в заголовке других карт, mapsnav.js)
+  function openMoodMap(){ moodTabView = "map"; renderMoodMap(); }
   // при входе на вкладку «Настроение» всегда открывается диаграмма (с кнопками отметки), а не карта
   function resetMoodTabView(){ moodTabView = "diagram"; }
 
@@ -938,6 +942,7 @@
       resetMoodData: resetMoodData,
       renderSettingsTabMood: renderSettingsTabMood,
       resetMoodTabView: resetMoodTabView,
+      openMoodMap: openMoodMap,
       renderSettingsTabMoodResetConfirm: renderSettingsTabMoodResetConfirm,
       getMoodsByDay: getMoodsByDay,
       syncWidgetMood: syncWidgetMood,

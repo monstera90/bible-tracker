@@ -1,6 +1,7 @@
 /* ===========================================================================
    my.js
    Основная логика приложения «График чтения Библии»
+   Версия: 164.1 (04.12) — единый экран карт с отметками (mapsnav.js 1.0): заголовок «Карты дней года» — выпадающий список (все привычки, «Карта настроений», «Карта дней года»), как у карты привычки (itemcards.js 55.1) и карты настроений (mood.js 1.6); провайдер списка и переходов — `mapsNavProvider` (после `refreshYearGridIfOpen`); карта на чужой вкладке помнится в `yearOpenedFromMaps` (чтобы «назад» из дня возвращало к карте), повторное нажатие на язычок «Карта дней года» при чужой карте на экране открывает именно её, фоновое обновление года не затирает чужую карту. Откат: my.js 164.0.
    Версия: 164.0 (04.12) — структурная правка: экран «Сегодня» (вкладка `set2s_20`, кнопка `settingsTabSet2Btn20`, модуль `today.js`, `renderSettingsTabToday` и `openTodayDayNote`): боковой ряд «Активности», самая верхняя вкладка ряда (`TODAY_TAB_KEY` в `ACTIVITIES_STACK_TABS`/`ACTIVITIES_STACK_BTN_IDS`/`SET2_TAB_IDS`). Карточка «Мой дневник» и карта дней берутся у itemcards.js 55.0 (`todayCardNode`/`todayRun`/`todayMapBuild`), заметка дня открывается тем же переходом на «Мои заметки», что и из схемы «Мой дневник» — «назад» возвращает на «Сегодня». Откат: my.js 163.1.
    Версия: 163.1 (04.12) — задача с текстом «Привет» уходит агенту как «Обычная задача» даже в режиме fix.zip (`claudeIsHelloText` в `sendTaskToClaude`): перерыв «Агенты не должны работать» задерживает только настоящие fix.zip, «Привет» идёт и в нерабочее время. Откат: my.js 163.0.
    Версия: 163.0 (04.12)
@@ -12116,6 +12117,7 @@
   }
 
   function switchSettingsTab(tab){
+    yearOpenedFromMaps = false; // реальный переход на вкладку: «Карта дней года» снова только на своей (см. mapsNavProvider)
     var _switchTabT0 = performance.now();
     var _switchTabFrom = (typeof currentSettingsTab !== "undefined") ? currentSettingsTab : "?";
     // Реальное переключение вкладки внутри УЖЕ открытого окна настроек — отдельный "экран" с точки
@@ -21218,6 +21220,11 @@
       else renderSettingsTabYear(yearGridScrollKeep);
       return;
     }
+    // на языке «Карта дней года» / «Настроение» сейчас карта другого пункта списка (привычка и т.п.) — повторное нажатие открывает карту самого язычка
+    if((tab === "year" || tab === "mood") && tab === currentSettingsTab && window.MapsNav){
+      var shownMap = window.MapsNav.shown();
+      if(shownMap && shownMap !== tab){ window.MapsNav.open(tab); return; }
+    }
     if(bottomAltMode && !BOTTOM_ALT_TAB_IDS.hasOwnProperty(tab) && tab !== WHEEL_SYSTEM_TAB_KEY && tab !== DLFOLDERS_TAB_KEY && tab !== AUTOMATION_TAB_KEY && tab !== EVENTS_TAB_KEY && !isInfoStackTab(tab) && BOTTOM_ROW_TABS.indexOf(tab) === -1) return; // нижний ряд в режиме колеса остаётся рабочим (его вкладка выключает режим колеса)
     if(tab === "set2s_10" && tab === currentSettingsTab){ // повторное нажатие на «Claude»: второй экран с кнопкой «Привет» всем агентам
       try{ if(window.ClaudeTabMod && typeof window.ClaudeTabMod.toggleAgents === "function") window.ClaudeTabMod.toggleAgents(); }catch(e){}
@@ -23302,7 +23309,7 @@
     yearDayDetailOpen = true;
     if(window.AppNav){
       window.AppNav.push(function(){
-        if(currentSettingsTab === "year" && yearDayDetailOpen){
+        if((currentSettingsTab === "year" || yearOpenedFromMaps) && yearDayDetailOpen){
           flushPendingYearDayNoteEdit();
           flushPendingYearCommentEdits();
           renderSettingsTabYear(yearGridScrollKeep);
@@ -23693,11 +23700,12 @@
 
     container.innerHTML =
       '<div class="year-grid-tab-header">' +
-        '<div class="common-tab-title">Карта дней года</div>' +
+        (window.MapsNav ? window.MapsNav.titleHtml("year", "Карта дней года") : '<div class="common-tab-title">Карта дней года</div>') +
         '<button class="year-grid-active-days-btn" id="yearGridActiveDaysBtn" title="Дней с отметками за последние 365 дней">' + built.activeDays + '</button>' +
       '</div>' +
       '<div class="year-grid-v-scroll" id="yearGridVScroll">' + legendHtml + built.html + '</div>';
 
+    if(window.MapsNav) window.MapsNav.bind(container);
     var activeDaysBtn = document.getElementById("yearGridActiveDaysBtn");
     if(activeDaysBtn){
       activeDaysBtn.addEventListener("click", function(e){
@@ -23730,8 +23738,47 @@
   // чтение/доп. счётчик/настроение было видно сразу
   function refreshYearGridIfOpen(){
     var yearBtn = document.getElementById("settingsTabYearBtn");
+    // на вкладке «Карта дней года» сейчас может быть карта привычки/настроений (список в заголовке, mapsnav.js) — её не затираем
+    var shownMap = window.MapsNav ? window.MapsNav.shown() : "";
+    if(shownMap && shownMap !== "year") return;
     if(yearBtn && yearBtn.classList.contains("active")) renderSettingsTabYear();
   }
+
+  // ===================== ЕДИНЫЙ ЭКРАН КАРТ (mapsnav.js) =====================
+  // Карта каждой привычки, «Карта настроений» и «Карта дней года» — один экран с выпадающим списком в заголовке. Рисуются они в тот же
+  // #settingsTabContent, поэтому переход из списка — просто показ нужной карты на месте (вкладка не меняется, новой записи в «назад» нет:
+  // «назад» ведёт туда, откуда экран открыли). Список собирается заново при каждом раскрытии: привычки — карточки типа habit
+  // (скрытые глазом — только если открыта именно она), затем «Карта настроений» и «Карта дней года».
+  // yearOpenedFromMaps — «Карта дней года» показана не на своей вкладке (сбрасывается любым switchSettingsTab); нужна, чтобы «назад» из дня
+  // возвращало к сетке года, а не уходило дальше.
+  var yearOpenedFromMaps = false;
+  function mapsNavProvider(){
+    var shownKey = window.MapsNav ? window.MapsNav.shown() : "";
+    var items = [];
+    try{
+      ensureItemCards().getCards().forEach(function(c){
+        if(!c || c.type !== "habit") return;
+        if(c.hidden && shownKey !== "habit:" + c.id) return;
+        items.push({key: "habit:" + c.id, label: c.title || "Привычка", color: /^#[0-9a-fA-F]{6}$/.test(String(c.color || "")) ? c.color : "theme"});
+      });
+    }catch(e){}
+    items.push({key: "mood", label: "Карта настроений"});
+    items.push({key: "year", label: "Карта дней года"});
+    return {
+      items: items,
+      open: function(key){
+        if(key === "year"){
+          yearOpenedFromMaps = (currentSettingsTab !== "year");
+          renderSettingsTabYear();
+        } else if(key === "mood"){
+          if(Mood && Mood.openMoodMap) Mood.openMoodMap();
+        } else if(String(key).indexOf("habit:") === 0){
+          ensureItemCards().openHabitMap(String(key).slice(6), true);
+        }
+      }
+    };
+  }
+  if(window.MapsNav) window.MapsNav.setProvider(mapsNavProvider);
 
   // ===================== ЛИЧНЫЕ ЦЕЛИ =====================
   // Каждая цель — отдельный уникальный ключ state["goal:<id>"], поэтому объединение между

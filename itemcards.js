@@ -1,5 +1,6 @@
 /* ===========================================================================
    itemcards.js
+   Версия: 55.1 (04.12) — единый экран карт с отметками (mapsnav.js 1.0): заголовок карты привычки — выпадающий список (все привычки, «Карта настроений», «Карта дней года»), текущая выделена; `openHabitMap(id, noPush)` — при переключении из списка новая запись в «назад» не кладётся (`noPush`); отдана наружу как `openHabitMap`. Откат: itemcards.js 55.0.
    Версия: 55.0 (04.12) — структурная правка: экран «Сегодня» (today.js 1.0, вкладка set2s_20). Карта дней «Мой дневник» вынесена в `datedMapBuild` (одни и те же правила для схемы в «QR-кодах» и для экрана «Сегодня»: 365 дней, закрашены дни с заметкой дня, цвет карточки или темы); для экрана отданы наружу `todayCardNode` (лицо карточки «Мой дневник» как в виджете; нет карточки — такое же лицо без записи), `todayRun` (нажатие = то же, что скан её QR: заметка на сегодня) и `todayMapBuild`. Откат: itemcards.js 54.1.
    Версия: 54.1 (02.12) — таймеры в заметках (`{{timer:…}}`) снова запускаются: id таймера в оболочке был «nt_…», а `CardTimers.start` принимает только буквы и цифры и молча отказывал; теперь «NT» + id из записи (`NOTE_TIMER_ID_PREFIX`) — по префиксу такие таймеры узнаёт и виджет (отдельная карточка «Таймеры из заметок», QrPriority 6.2). Откат: itemcards.js 54.0.
    Версия: 54.0 (02.12) — карточки на «Столе» (desk.js 6.0): `deskCardList` (все карточки для окна выбора: id, тип, подпись типа, название, цвет) и `deskCardNode(id)` (лицо одной карточки теми же `cardFrontHtml` + `applyCardLook`, что в сетке, но без кнопок и оборота; размер — от `--item-card-w` родителя); `fitCardText` отдан наружу — стол подгоняет название после смены размера; `deskSyncLive` (= `syncTimersView` + `syncAlarmsView`, оба ищут лица по всему документу) — после вставки лица на стол таймер показывает настоящее состояние и идёт вживую, у будильника верная строка «Заведён» / «Не заведён». Остальной код не менялся. Откат: itemcards.js 53.0.
@@ -1252,20 +1253,27 @@ var PENDING_CLIMB_KEY = "pendingScanClimb_v1"; // очередь «окно яр
     habitDays(c).forEach(function(d){ marked[d] = 1; });
     return dayMapMarkup(color, function(iso){ return !!marked[iso]; }, null, true);
   }
-  function openHabitMap(id){
+  // noPush — открыто переключением из списка в заголовке (mapsnav.js): экран уже на месте, новую запись в «назад» не кладём
+  function openHabitMap(id, noPush){
     var c = findCard(id);
     var el = container();
     if(!c || !el) return;
     ensureHabitStyles();
     screenMode = "form"; // не сетка: возврат на вкладку всегда перерисовывает сетку карточек
     var built = habitMapMarkup(c);
+    var habitLabel = c.title || "Привычка";
+    var titleBlock = window.MapsNav
+      ? window.MapsNav.titleHtml("habit:" + c.id, habitLabel, cardColor(c) || "theme") // "theme" — квадратик цвета темы (привычка без цвета)
+      : '<div class="common-tab-title"><span class="habit-map-dot" style="background:' + (cardColor(c) || "var(--wood)") + ';"></span><span id="habitMapTitle"></span></div>';
     el.innerHTML =
       '<div class="year-grid-tab-header">' +
-        '<div class="common-tab-title"><span class="habit-map-dot" style="background:' + (cardColor(c) || "var(--wood)") + ';"></span><span id="habitMapTitle"></span></div>' +
+        titleBlock +
         '<button type="button" class="year-grid-active-days-btn" tabindex="-1" id="habitMapCount" title="Дней с отметками за последние 365 дней">' + built.count + '</button>' +
       '</div>' +
       '<div class="year-grid-v-scroll" id="habitMapScroll">' + built.html + '</div>';
-    document.getElementById("habitMapTitle").textContent = c.title || "Привычка";
+    var plainTitle = document.getElementById("habitMapTitle");
+    if(plainTitle) plainTitle.textContent = habitLabel;
+    if(window.MapsNav) window.MapsNav.bind(el);
     var sc = document.getElementById("habitMapScroll");
     scrollMapToBottom(sc); // сразу к текущей неделе (внизу)
     // нажатие на день — отметка; нажатие на отмеченный день снимает её (снятие помнится в `offs`, при сверке с облаком отметка не вернётся)
@@ -1289,7 +1297,7 @@ var PENDING_CLIMB_KEY = "pendingScanClimb_v1"; // очередь «окно яр
       cell.style.borderColor = "rgba(0,0,0,.25)";
       if(cnt) cnt.textContent = String((parseInt(cnt.textContent, 10) || 0) + 1);
     });
-    if(window.AppNav) window.AppNav.push(function(){ renderGrid(); });
+    if(!noPush && window.AppNav) window.AppNav.push(function(){ renderGrid(); });
   }
 
   // ---------- схема заметок «Мой дневник» ----------
@@ -4635,6 +4643,7 @@ var PENDING_CLIMB_KEY = "pendingScanClimb_v1"; // очередь «окно яр
     getRemindableCards: getRemindableCards,
     focusCard: focusCard,
     openCardFromNative: openCardFromNative,
+    openHabitMap: openHabitMap, // карта привычки из списка в заголовке (mapsnav.js, провайдер в my.js)
     drainPendingTasks: drainPendingTasks,
     drainPendingCombos: drainPendingCombos,
     startStandaloneScan: startStandaloneScan,
