@@ -1,4 +1,5 @@
 package com.app.lifetracker
+// Версия: 20.4 (04.12) — отправка задачи агенту по часам при свёрнутом приложении ([TaskSendWake]): [wakePageForSend] будит страницу точным будильником (WebView.onResume + вызов window.__ltSendWake), onStop не паузит WebView, пока страница удерживается; закрытое приложение будильник открывает сам (EXTRA_WAKE) — после отправки окно уходит назад, если пользователь его не трогал. Откат: MainActivity.kt 20.3.
 // Версия: 20.3 (03.12) — onResume: [AutomationSchedule.promptIfRevoked] — если служба доступности «Автоматизации» была включена, а её отключили, и есть включённые карточки, предлагает открыть настройки доступности (не чаще раза в 6 часов). Откат: MainActivity.kt 20.2.
 // Версия: 20.2 (03.12) — после выдачи разрешения на геолокацию начавшаяся запись тренировки запускает карточки «Автоматизации» с событием «начало тренировки». Откат: MainActivity.kt 20.1.
 // Версия: 20.1 (01.12) — вкладки Claude принадлежат процессу ([ClaudeRuntime]), а не окну (ТЗ «Привет по расписанию без открытого приложения», 3.1): buildLayout «усыновляет» их ([ClaudeRuntime.adopt]) через переходник [claudeWindow], onDestroy «отпускает» ([ClaudeRuntime.release]) — WebView агентов больше не уничтожаются вместе с окном, а остаются жить в окне-насесте; закрытие окна (смахивание) во время «Привета» или задачи fix.zip их не прерывает. Откат: MainActivity.kt 20.0.
@@ -191,6 +192,51 @@ class MainActivity : ComponentActivity() {
     private val keyboardPush = Runnable { pushKeyboardHeight(pendingKeyboardCssPx) }
 
     private val handler = Handler(Looper.getMainLooper())
+
+    // ---- отправка задачи агенту по часам при свёрнутом приложении (TaskSendWake) ----
+    /** Окно открыто будильником ради отправки задачи; пользователь его ещё не трогал — после отправки оно уходит назад. */
+    private var launchedForSend = false
+    private val sendHoldEnd = Runnable { releaseSendHold() }
+
+    /**
+     * Подошёл срок отправки задачи ([TaskSendWake.onAlarm]): будим страницу. В свёрнутом приложении WebView стоит на паузе (onStop),
+     * а таймеры страницы вместе с ним — задача ждала бы, пока пользователь зайдёт сам. Страница отправляет наступившие задачи, оболочка держит её
+     * бодрствующей [TaskSendWake.HOLD_MS] (хватает на картинки и передачу очереди), потом WebView снова паузится.
+     */
+    fun wakePageForSend() {
+        runOnUiThread {
+            if (isDestroyed || !::webView.isInitialized) return@runOnUiThread
+            TaskSendWake.beginHold()
+            try {
+                webView.onResume()
+                webView.resumeTimers()
+            } catch (e: Throwable) { }
+            if (pageTrusted) webView.evaluateJavascript("window.__ltSendWake && window.__ltSendWake()", null)
+            handler.removeCallbacks(sendHoldEnd)
+            handler.postDelayed(sendHoldEnd, TaskSendWake.HOLD_MS)
+            try { AgentKeepAlive.ensure(applicationContext, fromAlarm = true) } catch (e: Exception) { }
+        }
+    }
+
+    private fun releaseSendHold() {
+        handler.removeCallbacks(sendHoldEnd)
+        if (!TaskSendWake.holding) return
+        TaskSendWake.endHold()
+        if (isDestroyed || !::webView.isInitialized) return
+        if (!lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) {
+            try { webView.onPause() } catch (e: Throwable) { } // окно скрыто — страница снова может спать
+        }
+        if (launchedForSend) {
+            launchedForSend = false
+            try { moveTaskToBack(true) } catch (e: Exception) { } // окно открывал будильник, а не человек: возвращаем всё как было
+        }
+    }
+
+    override fun onUserInteraction() {
+        super.onUserInteraction()
+        launchedForSend = false // человек взял окно в руки — назад его не убираем
+    }
+
     private var trialWatchdogStarted = false
     private val trialWatchdog = Runnable {
         if (webUpdater.failTrial()) recreate()
@@ -463,6 +509,12 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         instance = this
+        if (intent?.getBooleanExtra(TaskSendWake.EXTRA_WAKE, false) == true) {
+            // приложение было закрыто, окно открыл будильник отправки задачи: страница сама отправит наступившее при запуске; держим её, пока идёт отправка
+            launchedForSend = true
+            TaskSendWake.beginHold()
+            handler.postDelayed(sendHoldEnd, TaskSendWake.HOLD_MS + 30_000L)
+        }
         loadBootUi()
         window.setBackgroundDrawable(ColorDrawable(backdropColor)) // окно сразу в цвете темы, а не в светло-сиреневом из темы Android
         WindowCompat.setDecorFitsSystemWindows(window, false)
@@ -530,6 +582,7 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
+        if (intent.getBooleanExtra(TaskSendWake.EXTRA_WAKE, false)) wakePageForSend()
         // Шаг 5: клик по уведомлению при уже запущенном приложении.
         handleNotifyIntent(intent)
         // Шаг 4: «Поделиться» (ACTION_SEND / ACTION_SEND_MULTIPLE) при уже запущенном приложении.
@@ -776,7 +829,8 @@ class MainActivity : ComponentActivity() {
         wasStopped = true
         pageHealthSeq++ // проверка прошлого возврата больше не нужна
         // Окно скрыто: теперь можно остановить анимации и таймеры страницы (страница о паузе уже узнала в onPause).
-        webView.onPause()
+        // Исключение — страница разбужена ради отправки задачи по часам ([TaskSendWake.holding]): паузится в [releaseSendHold].
+        if (!TaskSendWake.holding) webView.onPause()
         // Окно приложения больше не рисуется: страницы агентов Claude с работой переезжают в крошечное окно поверх приложений и продолжают получать кадры
         // (иначе в свёрнутом приложении не достраивается панель просмотра fix.zip и автоскачивание не находит кнопку «Скачать»).
         claudeTab.onAppHidden()

@@ -1,4 +1,5 @@
 package com.app.lifetracker
+// Версия: 31.14 (04.12) — `taskSendWakeSet(at)` (TaskSendWake): страница сообщает ближайший срок отправки задачи агенту по часам, оболочка ставит на него точный будильник и будит страницу в свёрнутом приложении. Версию моста не меняет — страница проверяет наличие метода. Откат: NativeBridge.kt 31.13.
 // Версия: 31.13 (04.12) — `claudeNetOnline()`: есть ли сейчас интернет (NetState); страница по нему не отправляет задачи агентам без сети. Версию моста не меняет — страница проверяет наличие метода. Откат: NativeBridge.kt 31.12.
 // Версия: 31.12 (03.12) — `automationOpenDisplaySettings()` на Xiaomi / Redmi / Poco открывает настройки блокировки экрана (где «Режим в кармане»), у остальных — настройки экрана (логика в PocketMode.openSettings). Версию моста не меняет. Откат: NativeBridge.kt 31.11.
 // Версия: 31.11 (03.12) — `automationColorLearn(on)` вместо `automationTileLearn(id, index, on)`: цвета значков «включён» / «выключен» запоминаются один раз для всей вкладки (шторка откроется, пользователь коснётся значка в нужном состоянии). Версию моста не меняет — страница проверяет наличие метода. Откат: NativeBridge.kt 31.10.
@@ -1099,6 +1100,16 @@ class NativeBridge(private val activity: MainActivity) {
             if (ok) ClaudeQueue.scheduleChanged()
             ok
         } catch (e: Exception) { false }
+    }
+
+    /**
+     * Ближайший срок отправки задачи агенту по часам (мс, 0 — сроков нет): оболочка ставит точный будильник и в этот момент будит страницу,
+     * даже если приложение свёрнуто (иначе страница стоит на паузе и задача ждёт, пока пользователь зайдёт сам). Страница шлёт при каждом пересчёте сроков.
+     */
+    @JavascriptInterface
+    fun taskSendWakeSet(at: Double): Boolean {
+        if (!activity.pageTrusted) return false
+        return try { TaskSendWake.set(activity.applicationContext, if (at.isNaN() || at < 0.0) 0L else at.toLong()) } catch (e: Exception) { false }
     }
 
     /** «Привет» по расписанию: JSON {days: [[минуты] ПН…ВС], next: ближайшее время (мс, 0 — нет), run: идущий запуск, last: итог последнего}. */

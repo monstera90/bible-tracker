@@ -1,0 +1,152 @@
+package com.app.lifetracker
+// Версия: 1.0 (04.12) — отправка задачи агенту «по часам» при свёрнутом приложении. Раньше срок у задачи (кнопка-часы, notifications.js runSends) ждала страницу, а страница в свёрнутом приложении стоит на паузе (MainActivity.onStop → webView.onPause): задача уходила, только когда пользователь заходил в приложение. Теперь страница сообщает оболочке ближайший срок ([set], мост `taskSendWakeSet`), оболочка ставит на него точный будильник и в этот момент будит страницу ([MainActivity.wakePageForSend]) — задача уходит той же страницей и тем же путём, что и всегда, а дальше её ведёт очередь оболочки. Окна нет (приложение закрыто) — оболочка открывает его сама (нужно «Поверх других приложений»), после отправки оно уходит назад; не вышло — уведомление «откройте приложение». Откат: удалить файл и его вызовы из MainActivity / NativeBridge / BootRestore / AgentRuns, приёмник из AndroidManifest.xml.
+
+import android.app.AlarmManager
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.os.Build
+import android.os.Handler
+import android.os.Looper
+import androidx.core.app.NotificationCompat
+
+object TaskSendWake {
+    const val ACTION_DUE = "com.app.lifetracker.tasksend.DUE"
+    /** Окно открыто будильником ради отправки задачи (не пользователем): после отправки оно уходит назад. */
+    const val EXTRA_WAKE = "task_send_wake"
+    /** Сколько страница бодрствует в свёрнутом приложении после будильника: хватает, чтобы собрать картинки и отдать задачу очереди оболочки. */
+    const val HOLD_MS = 90_000L
+
+    private const val REQUEST_ALARM = 7441
+    private const val NOTIFICATION_ID = 7442
+    private const val CHANNEL = "task_send_wake"
+    private const val PREFS = "task_send_wake"
+    private const val KEY_AT = "at"
+    private const val KEY_FIRED = "fired"
+    private const val MIN_LEAD_MS = 1_000L
+    private const val LAUNCH_CHECK_MS = 20_000L
+
+    /** Страница удерживается бодрствующей в фоне ([MainActivity.wakePageForSend]): служба и процессор нужны ([AgentRuns.keepState]), onStop WebView не паузит. */
+    @Volatile var holding = false
+        private set
+    @Volatile private var holdSince = 0L
+
+    fun beginHold() {
+        holding = true
+        holdSince = System.currentTimeMillis()
+    }
+
+    fun endHold() {
+        holding = false
+    }
+
+    private fun prefs(c: Context) = c.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+
+    fun savedAt(c: Context): Long = try { prefs(c).getLong(KEY_AT, 0L) } catch (e: Exception) { 0L }
+
+    private fun alarmIntent(c: Context): PendingIntent {
+        val i = Intent(c, TaskSendWakeReceiver::class.java).setAction(ACTION_DUE)
+        return PendingIntent.getBroadcast(c, REQUEST_ALARM, i, Compat.pendingFlags())
+    }
+
+    /**
+     * Страница сообщает ближайший срок отправки задачи агенту ([at], мс; 0 — сроков нет). Один будильник на приложение, новый заменяет прежний.
+     * Срок, на который будильник уже сработал и страница его не закрыла, второй раз не ставится — иначе будильник крутился бы впустую.
+     */
+    fun set(c: Context, at: Long): Boolean {
+        val app = c.applicationContext
+        val now = System.currentTimeMillis()
+        val v = if (at > 0L) at else 0L
+        try {
+            val p = prefs(app)
+            if (v > 0L && v <= now && v == p.getLong(KEY_FIRED, 0L)) return true
+            if (v == p.getLong(KEY_AT, 0L) && v > now) return true // будильник уже стоит на это время
+            p.edit().putLong(KEY_AT, v).apply()
+        } catch (e: Exception) { }
+        arm(app, v)
+        return true
+    }
+
+    private fun arm(app: Context, at: Long) {
+        try {
+            val pending = alarmIntent(app)
+            if (at <= 0L) {
+                (app.getSystemService(Context.ALARM_SERVICE) as AlarmManager).cancel(pending)
+                return
+            }
+            ReminderScheduler.setAlarm(app, pending, maxOf(at, System.currentTimeMillis() + MIN_LEAD_MS)) // точный, Doze не откладывает
+        } catch (e: Exception) {
+            // без будильника задача уйдёт, когда страница проснётся сама (открытие приложения)
+        }
+    }
+
+    /** Перезагрузка, смена времени, обновление приложения ([BootRestore.run]): будильник заново; срок, пропущенный до перезагрузки, срабатывает почти сразу. */
+    fun restore(c: Context) {
+        val app = c.applicationContext
+        val at = savedAt(app)
+        if (at > 0L) arm(app, at)
+    }
+
+    /** Сработал точный будильник: разбудить страницу (она отправит наступившие задачи) или, если окна нет, открыть приложение. */
+    fun onAlarm(c: Context) {
+        val app = c.applicationContext
+        try { prefs(app).edit().putLong(KEY_FIRED, savedAt(app)).apply() } catch (e: Exception) { }
+        val a = MainActivity.instance
+        if (a != null) {
+            a.wakePageForSend()
+            return
+        }
+        // окна нет: страницы, которая отправит задачу, тоже нет
+        var launched = false
+        if (ClaudeRuntime.canPerch(app)) { // «Поверх других приложений» даёт право открыть окно из фона
+            try {
+                app.startActivity(Intent(app, MainActivity::class.java)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION)
+                    .putExtra(EXTRA_WAKE, true))
+                launched = true
+            } catch (e: Exception) { }
+        }
+        if (!launched) {
+            showOpenAppNotification(app)
+        } else {
+            // система могла молча не пустить окно — через 20 с, если окна всё нет, напоминаем уведомлением
+            Handler(Looper.getMainLooper()).postDelayed({
+                if (MainActivity.instance == null) showOpenAppNotification(app)
+            }, LAUNCH_CHECK_MS)
+        }
+    }
+
+    private fun showOpenAppNotification(c: Context) {
+        try {
+            val nm = c.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && nm.getNotificationChannel(CHANNEL) == null) {
+                val ch = NotificationChannel(CHANNEL, "Отправка задачи агенту по часам", NotificationManager.IMPORTANCE_DEFAULT)
+                ch.description = "Подошло время отправки задачи агенту, а приложение закрыто"
+                nm.createNotificationChannel(ch)
+            }
+            val open = Intent(c, MainActivity::class.java).apply { flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP }
+            val pi = PendingIntent.getActivity(c, 6007, open, Compat.pendingFlags())
+            val n = NotificationCompat.Builder(c, CHANNEL)
+                .setSmallIcon(R.drawable.ic_stat_notify)
+                .setContentTitle("Задача ждёт отправки агенту")
+                .setContentText("Подошло время, но приложение закрыто. Откройте его — задача уйдёт сама. Чтобы уходила без вас, разрешите «Поверх других приложений».")
+                .setAutoCancel(true)
+                .setContentIntent(pi)
+                .build()
+            nm.notify(NOTIFICATION_ID, n)
+        } catch (e: Exception) {
+            // уведомление — только подсказка
+        }
+    }
+}
+
+/** Приёмник точного будильника [TaskSendWake]: подошёл срок отправки задачи агенту. */
+class TaskSendWakeReceiver : BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent) {
+        if (intent.action != TaskSendWake.ACTION_DUE) return
+        TaskSendWake.onAlarm(context.applicationContext)
+    }
+}

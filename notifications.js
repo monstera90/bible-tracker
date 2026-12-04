@@ -1,5 +1,6 @@
 /* ===========================================================================
    notifications.js
+   Версия: 5.1 (04.12) — отправка задачи агенту «по часам» при свёрнутом приложении: срок наступал, а задача уходила, только когда пользователь заходил в приложение (в свёрнутом APK страница стоит на паузе, её таймеры — тоже). Теперь `schedule` сообщает оболочке ближайший срок отправки (`pushSendWake` → `LifeTrackerNative.taskSendWakeSet`), оболочка ставит на него точный будильник и в этот момент будит страницу вызовом `window.__ltSendWake` (в `start`) — наступившие сроки уходят через `runSends` как обычно. Срок со статусом «ждём агента» (`sendRetry`) тоже идёт будильником. Откат: notifications.js 5.0.
    Версия: 5.0 (28.11) — структурная правка: срок у ЗАДАЧИ (не карточки) больше не напоминание, а время отправки задачи свободному агенту Claude. Новый dep `sendDueTask(task, at)` (my.js) → `{state: "sent" | "skip" | "wait", retryAt}`; новая функция `runSends` (зовётся в начале каждого `tick`, в том числе когда приложение не на экране) вызывает его для наступивших сроков; "wait" (нет свободного агента) — повтор в `retryAt`, срок «показанным» не помечается. Уведомления и карточки-напоминания по задачам не показываются, в оболочку (`pushNative`) задачи не уходят — только карточки вкладки 9, их напоминания прежние. Без dep `sendDueTask` всё работает как в 4.5. Откат: notifications.js 4.5.
    Версия: 4.5 (24.10) — в журнале событий у карточек «Было/Будет показано напоминание «…»» без «по карточке».
    Версия: 4.4 (24.10) — `pushNative` передаёт оболочке `repeatKind` (карточка «Напоминание»).
@@ -558,11 +559,21 @@ window.initNotificationsModule = function(deps){
   var timer = null;
   var sendRetry = {}; // id задачи → когда повторить отправку (свободного агента не было); только в памяти
 
+  // Срок отправки задачи агенту — оболочке (APK): страница в свёрнутом приложении стоит на паузе, её таймер не сработает; точный будильник оболочки разбудит
+  // страницу (window.__ltSendWake) в нужный момент. 0 — сроков нет. Шлём при каждом пересчёте: оболочка сама отличает «то же время» (будильник уже стоит).
+  function pushSendWake(at, taskCount){
+    var b = window.LifeTrackerNative;
+    if(!b || typeof b.taskSendWakeSet !== "function") return;
+    // сразу после запуска задачи могли ещё не загрузиться — пустой список не должен снять будильник
+    if(!taskCount && Date.now() - moduleStartedAt < NATIVE_EMPTY_GRACE_MS) return;
+    try{ b.taskSendWakeSet(at == null ? 0 : Math.round(at)); }catch(e){ log("taskSendWakeSet: " + (e && e.message ? e.message : e)); }
+  }
+
   function schedule(){
     if(timer){ clearTimeout(timer); timer = null; }
     var now = Date.now();
     var fired = loadFired();
-    var nextDue = null;
+    var nextDue = null, nextSend = null;
     var tasks = [];
     try{ tasks = getRemindableTasks() || []; }catch(e){}
     tasks.forEach(function(t){
@@ -570,7 +581,9 @@ window.initNotificationsModule = function(deps){
       if(at == null || (t.c && t.c.checked === true) || fired[t.id] === at) return;
       if(isSendTask(t) && (sendRetry[t.id] || 0) > at) at = sendRetry[t.id]; // ждём освобождения агента
       if(nextDue == null || at < nextDue) nextDue = at;
+      if(isSendTask(t) && (nextSend == null || at < nextSend)) nextSend = at; // ближайшая отправка агенту — её оболочка ждёт будильником
     });
+    pushSendWake(nextSend, tasks.length);
     var delay = TICK_MAX_MS;
     if(nextDue != null) delay = Math.min(Math.max(nextDue - now, 500), TICK_MAX_MS);
     timer = setTimeout(tick, delay);
@@ -729,6 +742,8 @@ window.initNotificationsModule = function(deps){
   function start(){
     if(started) return;
     started = true;
+    // оболочка будит страницу точным будильником в срок отправки задачи (приложение свёрнуто, страница на паузе): сразу проверяем сроки
+    window.__ltSendWake = function(){ try{ tick(); }catch(e){ log("__ltSendWake: " + (e && e.message ? e.message : e)); } };
     document.addEventListener("visibilitychange", function(){ if(!document.hidden){ ensurePermission(); tick(); } });
     window.addEventListener("focus", function(){ ensurePermission(); tick(); });
     window.addEventListener("pageshow", function(){ ensurePermission(); tick(); });
