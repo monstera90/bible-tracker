@@ -1,5 +1,6 @@
 /* ===========================================================================
    desk.js
+   Версия: 9.2 (04.12) — стол можно двигать так, чтобы ЛЮБАЯ граница листа оказалась внутри экрана (на любом масштабе, в том числе на 100 %): раньше на 100 % лист ровно закрывал экран, сдвигать было нечего, а до краёв листа предметы не доезжали (палец упирался в край экрана / системные жесты по краям). Теперь лист можно отодвинуть от края экрана на `PAN_MARGIN` (30 % окна) со всех сторон: двумя пальцами (на 100 % один палец по-прежнему листает страницы, пока стол не сдвинут; после сдвига один палец по пустому месту двигает стол, значок «NN %» возвращает всё на место). Плюс при перетаскивании предмета или рисунка к краю экрана стол сам подъезжает (`edgePan*`), пока предмет не дойдёт до границы листа. Положение предметов и данные не менялись. Откат: desk.js 9.1.
    Версия: 9.1 (04.12) — поворот экрана больше не двигает и не сжимает то, что лежит на столе. Причина была в том, что лист стола
    растягивался на весь экран, а положение хранится долями ширины листа: у вертикального и горизонтального экрана разные
    пропорции, поэтому при показе картинки «прижимались» к новым краям (нижние уезжали вверх, большие сжимались). Теперь у листа
@@ -85,6 +86,9 @@ window.initDeskModule = function(deps){
   var DRAG_START_PX = 10;       // на сколько px палец должен сдвинуться по карточке задачи, чтобы это стало перетаскиванием (так же, как у кнопок строки — меньше считается нажатием)
 var MIN_ZOOM = 0.5;           // масштаб всего стола: наименьший и наибольший
 var MAX_ZOOM = 5;
+  var PAN_MARGIN = 0.3;         // насколько (доля окна) границу листа можно оттянуть от края экрана внутрь
+  var EDGE_PAN_PX = 44;         // палец с предметом ближе этого к краю окна — стол сам подъезжает
+  var EDGE_PAN_STEP = 14;       // px за шаг (16 мс) у самого края
   var NEW_W = 0.3;              // ширина новой картинки, доля ширины стола
   var CARD_AR = 1.06;           // высота элемента-карточки / ширина: тело карточки 1,02 + цветной выступ снизу 0,04
   var CARD_SRC = { item: 1, book: 1, note: 1 }; // откуда карточка: карточки вкладки «QR-коды», книги, заметки
@@ -1199,14 +1203,26 @@ var MAX_ZOOM = 5;
 
   // Масштаб всего стола. Слой #deskZoom (внутри — лист с картинками и рисунками) сдвигается и растягивается как есть;
   // данные и размеры картинок не меняются.
-  function clampZoom(){
+  // Допустимый сдвиг листа. Обычный («естественный») — лист целиком в окне или окно целиком в листе; с запасом (margin) любую
+  // границу листа можно оттянуть внутрь окна на PAN_MARGIN окна — чтобы дотянуть предмет до самого края листа.
+  function panRange(margin){
     var sz = stageSize(), vs = viewSize();
-    Z.z = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, Z.z));
     var ex = vs.w - sz.w * Z.z, ey = vs.h - sz.h * Z.z; // запас: сколько окна больше листа (плюс) или лист больше окна (минус)
-    Z.tx = Math.max(Math.min(0, ex), Math.min(Math.max(0, ex), Z.tx));
-    Z.ty = Math.max(Math.min(0, ey), Math.min(Math.max(0, ey), Z.ty));
+    var mx = margin ? PAN_MARGIN * vs.w : 0, my = margin ? PAN_MARGIN * vs.h : 0;
+    return { x0: Math.min(0, ex) - mx, x1: Math.max(0, ex) + mx, y0: Math.min(0, ey) - my, y1: Math.max(0, ey) + my };
+  }
+  function clampZoom(){
+    Z.z = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, Z.z));
+    var r = panRange(true);
+    Z.tx = Math.max(r.x0, Math.min(r.x1, Z.tx));
+    Z.ty = Math.max(r.y0, Math.min(r.y1, Z.ty));
   }
   function zoomed(){ return Math.abs(Z.z - 1) > 0.02; }
+  // Стол оттянут за «естественные» пределы (граница листа подтянута внутрь экрана). На 100 % в вертикальном экране это любой сдвиг.
+  function plateShifted(){
+    var r = panRange(false);
+    return Z.tx < r.x0 - 0.5 || Z.tx > r.x1 + 0.5 || Z.ty < r.y0 - 0.5 || Z.ty > r.y1 + 0.5;
+  }
   // Лист выше окна (горизонтальный экран): его нижнюю часть достают вертикальным сдвигом
   function canPanY(){ var sz = stageSize(), vs = viewSize(); return sz.h * Z.z > vs.h + 1; }
   function applyZoom(){
@@ -1219,7 +1235,7 @@ var MAX_ZOOM = 5;
     el.style.transform = tr;
     var b = q("deskZoomBadge");
     if(b){
-      b.style.display = zoomed() ? "block" : "none";
+      b.style.display = (zoomed() || plateShifted()) ? "block" : "none";
       b.innerHTML = Math.round(Z.z * 100) + "%";
     }
   }
@@ -2425,7 +2441,7 @@ var MAX_ZOOM = 5;
       gesture = { type: handle ? "resize" : "move", id: iid, sx: p.x, sy: p.y, r0: r2, moved: false };
       return;
     }
-    if(zoomed()){ gesture = { type: "pan", sx: p.rx, sy: p.ry, tx0: Z.tx, ty0: Z.ty, moved: false }; return; } // стол увеличен/уменьшен — палец двигает стол
+    if(zoomed() || plateShifted()){ gesture = { type: "pan", sx: p.rx, sy: p.ry, tx0: Z.tx, ty0: Z.ty, moved: false }; return; } // стол увеличен/уменьшен/сдвинут — палец двигает стол
     gesture = { type: "swipe", sx: p.x, sy: p.y, srx: p.rx, sry: p.ry, ty0: Z.ty, moved: false, dx: 0, dy: 0 };
   }
   function rawDist(a, b){ var dx = a.rx - b.rx, dy = a.ry - b.ry; return Math.sqrt(dx * dx + dy * dy); }
@@ -2437,11 +2453,44 @@ var MAX_ZOOM = 5;
     it.w = r.w / sz.w;
   }
 
+  // Автопрокрутка: палец с предметом у края окна — стол подъезжает (только в обычных пределах, без запаса), предмет идёт за пальцем.
+  var edgePan = { timer: null, rx: 0, ry: 0 };
+  function edgePanStop(){ if(edgePan.timer){ clearInterval(edgePan.timer); edgePan.timer = null; } }
+  function edgeSpeed(rx, ry){
+    var vs = viewSize(), vx = 0, vy = 0, E = EDGE_PAN_PX;
+    if(rx < E) vx = (E - Math.max(rx, 0)) / E * EDGE_PAN_STEP;
+    else if(rx > vs.w - E) vx = -(Math.min(rx, vs.w) - (vs.w - E)) / E * EDGE_PAN_STEP;
+    if(ry < E) vy = (E - Math.max(ry, 0)) / E * EDGE_PAN_STEP;
+    else if(ry > vs.h - E) vy = -(Math.min(ry, vs.h) - (vs.h - E)) / E * EDGE_PAN_STEP;
+    return { x: vx, y: vy };
+  }
+  function edgePanTick(){
+    var g = gesture;
+    if(!g || (g.type !== "move" && g.type !== "mmove")){ edgePanStop(); return; }
+    var v = edgeSpeed(edgePan.rx, edgePan.ry);
+    if(!v.x && !v.y){ edgePanStop(); return; }
+    var r = panRange(false), nx = Z.tx + v.x, ny = Z.ty + v.y;
+    if(v.x > 0) nx = Math.min(nx, Math.max(r.x1, Z.tx)); else if(v.x < 0) nx = Math.max(nx, Math.min(r.x0, Z.tx));
+    if(v.y > 0) ny = Math.min(ny, Math.max(r.y1, Z.ty)); else if(v.y < 0) ny = Math.max(ny, Math.min(r.y0, Z.ty));
+    if(nx === Z.tx && ny === Z.ty) return;
+    Z.tx = nx; Z.ty = ny;
+    applyZoom();
+    moveGesture([{ rx: edgePan.rx, ry: edgePan.ry, x: (edgePan.rx - Z.tx) / Z.z, y: (edgePan.ry - Z.ty) / Z.z }]);
+  }
+  function edgePanNote(p){
+    if(!p) return;
+    edgePan.rx = p.rx; edgePan.ry = p.ry;
+    if(edgePan.timer) return;
+    var v = edgeSpeed(p.rx, p.ry);
+    if(v.x || v.y) edgePan.timer = setInterval(edgePanTick, 16);
+  }
+
   function moveGesture(pts){
     if(!gesture) return;
     var sz = stageSize();
     if(sz.w <= 0) return;
     var g = gesture;
+    if(g.type === "move" || g.type === "mmove") edgePanNote(pts[0]); else edgePanStop();
     if(g.type === "zoom"){
       if(pts.length < 2) return;
       var nz = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, g.z0 * rawDist(pts[0], pts[1]) / g.d0));
@@ -2523,6 +2572,7 @@ var MAX_ZOOM = 5;
   function endGesture(){
     var g = gesture;
     gesture = null;
+    edgePanStop();
     if(!g) return;
     if(g.type === "draw" || g.type === "text" || g.type === "mmove" || g.type === "mhandle" || g.type === "mpinch"){
       endMarkGesture(g);
