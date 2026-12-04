@@ -1,6 +1,7 @@
 /* ===========================================================================
    my.js
    Основная логика приложения «График чтения Библии»
+    Версия: 165.2 (04.12) — «Стол»: у каждой страницы стола есть свой проект (desk.js 9.4). В `deskTasksApi` — `projectExists`/`projectDeleted` (по «надгробию» задачи)/`createDeskProject` (имя «Стол N», первое свободное)/`removeDeskProject` (снимает привязку задач и удаляет проект); `projectTasks` отдаёт признак `has` (в задаче есть текст). Вкладка «Projects»: у проекта-страницы стола в строке значок «стол N»; красным (`task-text-red`) он подсвечивается, пока нет ни активных задач проекта, ни карточек задач на самом столе (`projectIsRed`). Удаление такого проекта (крестик в строке, в архиве) сначала спрашивает коротким предупреждением (`confirmDeskProjectDelete`): вместе с проектом удалится страница стола. Откат: my.js 165.1 и desk.js 9.3.
     Версия: 165.1 (04.12) — «Стол»: задачи на столе и в окне выбора задач оформляются тем же кодом, что на вкладках задач (desk.js 9.3). В `deskTasksApi` — `rowHtml` (разметка строки — та же `buildTaskRowHtml`), `mountPick` (карточка в окне выбора — тот же `renderTaskRowView`); `refitAllVisibleTaskBodies` после подгонки зовёт `Desk.relayoutTasks` (смена размера шрифта/значков доходит до стола). Откат: my.js 165.0 и desk.js 9.2.
    Версия: 165.0 (04.12) — структурная правка: «Основное устройство» для агентов (вкладка «Синхронизация» → галочка «Это основное устройство»). Задачи на вкладке «В работе» отдаются агентам Claude на основном устройстве (телефон), а на остальных (планшет) агентов входить не нужно: чемоданчик на втором устройстве открывает ту же плашку с номерами 1…N (число агентов основное устройство публикует само, `state[\"__claudeMain\"]` = «v1:<deviceId>:<N>»), а выбор уходит через облако как факт «задача отдана агенту N» — поля задачи `c.claudeReq` ({n, mode, imm, prev, t}: запрос, пока основное устройство не забрало) и `c.claudeN` (номер агента: цифра вместо чемоданчика на обоих устройствах). Основное устройство забирает запросы (`claudeRemoteProcess` — после слияния с облаком, при запуске и возврате в приложение), отправляет задачу своему агенту обычным путём (`sendTaskToClaude`: очередь, fix.zip, картинки, +N+) и снимает запрос; сбой — чемоданчик возвращается как был. Долгое нажатие на неактивный чемоданчик на втором устройстве — «любому свободному агенту» (n = 0): свободного выбирает основное устройство. Отправка «по часам» идёт только с основного устройства. Откат: my.js 164.1, sw.js v0.39.444.
    Версия: 164.1 (04.12) — единый экран карт с отметками (mapsnav.js 1.0): заголовок «Карты дней года» — выпадающий список (все привычки, «Карта настроений», «Карта дней года»), как у карты привычки (itemcards.js 55.1) и карты настроений (mood.js 1.6); провайдер списка и переходов — `mapsNavProvider` (после `refreshYearGridIfOpen`); карта на чужой вкладке помнится в `yearOpenedFromMaps` (чтобы «назад» из дня возвращало к карте), повторное нажатие на язычок «Карта дней года» при чужой карте на экране открывает именно её, фоновое обновление года не затирает чужую карту. Откат: my.js 164.0.
@@ -7662,6 +7663,26 @@
   function deskTasksRelayout(){
     try{ if(typeof Desk !== "undefined" && Desk && Desk.relayoutTasks) Desk.relayoutTasks(); }catch(e){}
   }
+  // проект — страница стола? → { n, total, tasks } или null
+  function deskProjectInfo(id){
+    try{ return (typeof Desk !== "undefined" && Desk && Desk.projectInfo) ? Desk.projectInfo(id) : null; }catch(e){ return null; }
+  }
+  // красным подсвечивается проект без активных задач; у проекта-страницы стола ещё и без карточек задач на самом столе
+  function projectIsRed(id){
+    if(projectHasActiveNext(id)) return false;
+    var di = deskProjectInfo(id);
+    return !(di && di.tasks > 0);
+  }
+  function deskProjectBadgeHtml(id){
+    var di = deskProjectInfo(id);
+    return di ? '<span class="task-desk-badge" title="Проект страницы стола">стол ' + di.n + '</span> ' : "";
+  }
+  // удаление проекта-страницы стола: короткое предупреждение, потом run()
+  function confirmDeskProjectDelete(id, run){
+    var di = deskProjectInfo(id);
+    if(!di){ run(); return; }
+    openAppConfirmBar("Это проект страницы стола " + di.n + ". " + (di.total > 1 ? "Вместе с ним удалится и страница стола." : "Единственная страница стола будет очищена."), run, {yesTitle: "Удалить", noTitle: "Отмена"});
+  }
   function deskTaskAlive(id){
     var t = getTaskById(id);
     return !!(t && t.c && t.c.checked !== true);
@@ -7698,9 +7719,39 @@
       if(!projectId) return out;
       getProjectLinkedTasks(projectId).forEach(function(t){
         var txt = String(t.c.text || "").replace(/!\[\[[^\]]*\]\]/g, " ").replace(/!\[[^\]]*\]\([^)]*\)/g, " ").replace(/[*_`#>]/g, "").replace(/\s+/g, " ").trim();
-        out.push({ id: t.id, text: txt || "Без названия", flagClass: taskFlagClass(t.c.flag) });
+        out.push({ id: t.id, text: txt || "Без названия", flagClass: taskFlagClass(t.c.flag), has: !!String(t.c.text || "").trim() });
       });
       return out;
+    },
+    // Проект страницы стола (desk.js 9.4): у каждой страницы стола свой проект. exists — запись есть (в любой вкладке, в том числе выполненный);
+    // deleted — есть именно «надгробие» (задачу удалили; «записи нет» может значить «ещё не пришла»).
+    projectExists: function(id){
+      var t = id ? getTaskById(id) : null;
+      return !!(t && t.c);
+    },
+    projectDeleted: function(id){
+      if(!id || isGroupTaskId(id)) return false;
+      var rec = personalTaskRawRecord(id);
+      return !!(rec && !rec.c);
+    },
+    // новый проект «Стол N» (первое свободное N среди проектов)
+    createDeskProject: function(){
+      var used = {};
+      getAllTasks().forEach(function(t){ if(t.c.tab === "projects") used[String(t.c.text || "").replace(/\s+/g, " ").trim().toLowerCase()] = true; });
+      var n = 1;
+      while(used["стол " + n]) n++;
+      return deskTasksApi.createProject("Стол " + n);
+    },
+    // страницу стола удалили — удаляется и её проект; его задачи остаются обычными (привязка снимается)
+    removeDeskProject: function(id){
+      if(!id || !getTaskById(id)) return;
+      getAllTasks().forEach(function(t){
+        if(t.c.nextForProjectId === id && t.c.checked !== true){
+          t.c.nextForProjectId = null;
+          saveTaskData(t.id, t.c);
+        }
+      });
+      deleteTaskPermanently(id);
     },
     // Новые задачи прямо со стола (desk.js 8.3): страница стола = один проект. Проект — обычная задача вкладки «Projects»,
     // а сами задачи — в «Inbox» с привязкой к проекту (nextForProjectId): на экране «Все задачи проекта» они видны вместе с next-задачами.
@@ -28014,10 +28065,11 @@
     var task = getTaskById(id);
     if(!body || !task) return;
     var isProjectsTab = task.c.tab === "projects";
-    var showRed = isProjectsTab && !projectHasActiveNext(id);
+    var showRed = isProjectsTab && projectIsRed(id);
     var placeholder = isProjectsTab ? "Новый проект" : "Новая задача";
     var taskInner = task.c.text ? taskTextInner(task.c.text, linkifyHtml) : null; // картинки — слева от текста (ТЗ 05.10)
     var textHtml = taskInner ? taskInner.html : '<span class="task-text-placeholder">' + placeholder + '</span>';
+    if(isProjectsTab) textHtml = deskProjectBadgeHtml(id) + textHtml; // страница стола — значок «стол N»
     var flagClass = taskFlagClass(task.c.flag);
     // В обычном виде строка ВСЕГДА обрезана по TASK_CLAMP_LINES: разворачивается задача только на
     // время редактирования (тап, см. bindTaskRowGestures), а выйдя из него — сворачивается обратно.
@@ -28218,9 +28270,11 @@
       },
       onDelete: function(){
         flushPendingTaskEdits();
-        deleteTaskPermanently(id);
-        if(onAfterAction) onAfterAction();
-        else renderTaskTabList(tabKey || task.c.tab);
+        confirmDeskProjectDelete(id, function(){ // проект-страница стола: сначала предупреждение
+          deleteTaskPermanently(id);
+          if(onAfterAction) onAfterAction();
+          else renderTaskTabList(tabKey || task.c.tab);
+        });
       }
     });
     var moveBtn = body.querySelector(".task-move-btn");
@@ -29483,8 +29537,10 @@
           fitTaskActions(body);
         },
         onDelete: function(){
-          if(isGroup) deleteGroupArchivedTaskPermanently(id); else deleteTaskPermanently(id);
-          renderTaskArchiveTab(isGroup);
+          confirmDeskProjectDelete(id, function(){
+            if(isGroup) deleteGroupArchivedTaskPermanently(id); else deleteTaskPermanently(id);
+            renderTaskArchiveTab(isGroup);
+          });
         }
       });
       fitTaskActions(body);

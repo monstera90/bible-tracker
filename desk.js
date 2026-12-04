@@ -1,5 +1,6 @@
 /* ===========================================================================
    desk.js
+   Версия: 9.4 (04.12) — у КАЖДОЙ страницы стола есть свой проект (вкладка «Projects», имя «Стол N»): создаётся вместе со страницей (`ensureProjects`; у старых страниц — при первом запуске после обновления). Подпись проекта — плашка слева вверху листа (`deskProjLbl`), красная, пока на странице нет ни одной задачи. Удаление страницы (корзина) удаляет и её проект (задачи проекта остаются обычными задачами, без привязки); удаление проекта во вкладке «Projects» удаляет страницу стола (`dropDeadPages`, только по настоящему «надгробию» задачи, не по «ещё не пришла»; последняя страница не исчезает, а очищается и получает новый проект). Задачи, созданные внутри проекта, сами встают на стол этой страницы, в свободное место отдельно от остальных (`placeProjectTasks`; нет места — под всеми; раскладка/`auto`/`hidden` уходят в облако вместе со страницей). Убранная со стола карточка (корзина у карточки) сама обратно не возвращается (`hidden`). Нужен my.js 165.2 (`projectExists`/`projectDeleted`/`createDeskProject`/`removeDeskProject`, `Desk.projectInfo`). Откат: desk.js 9.3 и my.js 165.1.
    Версия: 9.3 (04.12) — задачи на столе больше не «копии»: разметка строки берётся у my.js (`tasksApi.rowHtml` = та же `buildTaskRowHtml`, что в списках вкладок), а оформление — те же `renderTaskRowView` → `taskCardize`/`fitTaskCard` и те же правила modals.css; у стола остались только положение, масштаб и нулевые отступы строки. Окно «добавить скопированную задачу» (`deskTaskPick`) показывает НАСТОЯЩИЕ карточки задач (раньше — упрощённые текстовые плашки `.desk-tp-card` со своими стилями): нажатие на карточку выбирает её (жесты карточки в окне отключены). Смена размера шрифта/значков задач на вкладках доходит до стола: `Desk.relayoutTasks` (зовёт my.js после `refitAllVisibleTaskBodies`). Нужен my.js 165.1. Откат: desk.js 9.2 и my.js 165.0.
    Версия: 9.2 (04.12) — стол можно двигать так, чтобы ЛЮБАЯ граница листа оказалась внутри экрана (на любом масштабе, в том числе на 100 %): раньше на 100 % лист ровно закрывал экран, сдвигать было нечего, а до краёв листа предметы не доезжали (палец упирался в край экрана / системные жесты по краям). Теперь лист можно отодвинуть от края экрана на `PAN_MARGIN` (30 % окна) со всех сторон: двумя пальцами (на 100 % один палец по-прежнему листает страницы, пока стол не сдвинут; после сдвига один палец по пустому месту двигает стол, значок «NN %» возвращает всё на место). Плюс при перетаскивании предмета или рисунка к краю экрана стол сам подъезжает (`edgePan*`), пока предмет не дойдёт до границы листа. Положение предметов и данные не менялись. Откат: desk.js 9.1.
    Версия: 9.1 (04.12) — поворот экрана больше не двигает и не сжимает то, что лежит на столе. Причина была в том, что лист стола
@@ -264,8 +265,20 @@ var MAX_ZOOM = 5;
     }
     return str.length + ":" + h.toString(36);
   }
-  function pageContent(pg){ return { items: pg.items, marks: pg.marks, projectId: pg.projectId || undefined }; } // projectId — проект страницы (новые задачи со стола); пустой в данные не попадает
+  function pageContent(pg){ return { items: pg.items, marks: pg.marks, projectId: pg.projectId || undefined, auto: pg.auto ? 1 : undefined, hidden: (pg.hidden && pg.hidden.length) ? pg.hidden : undefined }; } // projectId — проект страницы; auto — задачи проекта сами встают на стол; hidden — задачи проекта, убранные со стола (обратно сами не встают); пустое в данные не попадает
   function setPageProject(pg, id){ if(typeof id === "string" && id) pg.projectId = id; else delete pg.projectId; }
+  function setPageExtra(pg, c){ // auto/hidden из чужой записи страницы
+    if(c && c.auto) pg.auto = 1; else delete pg.auto;
+    var h = [];
+    if(c && c.hidden && c.hidden.length !== undefined) for(var i = 0; i < c.hidden.length && h.length < 400; i++) if(typeof c.hidden[i] === "string" && c.hidden[i]) h.push(c.hidden[i]);
+    if(h.length) pg.hidden = h; else delete pg.hidden;
+  }
+  function isHidden(pg, taskId){ return !!(pg.hidden && pg.hidden.indexOf(taskId) >= 0); }
+  function hideTask(pg, taskId){
+    if(!pg.hidden) pg.hidden = [];
+    if(pg.hidden.indexOf(taskId) < 0) pg.hidden.push(taskId);
+    while(pg.hidden.length > 400) pg.hidden.shift();
+  }
   function pageSig(pg){ return hashStr(JSON.stringify(pageContent(pg))); }
   // нетронутая страница: ни разу не правили и в ней пусто (стартовая «заглушка» устройства) — в облако не уходит
   function isPristine(pg){ return !pg.t && !pg.items.length && !pg.marks.length; }
@@ -362,9 +375,12 @@ var MAX_ZOOM = 5;
       if(loc){
         if(rec.t <= (loc.t || 0)) continue;           // у нас то же или новее
         if(loc.s !== pageSig(loc)) continue;          // свои правки ещё не ушли — они новее чужих
+        var oldPid = loc.projectId;
         loc.items = cleanItems(rec.c.items);
         loc.marks = cleanMarks(rec.c.marks);
         setPageProject(loc, rec.c.projectId);
+        setPageExtra(loc, rec.c);
+        if(oldPid && oldPid !== loc.projectId) dropEmptyProject(oldPid); // на двух устройствах сразу завели проект одной странице — лишний пустой уходит
         loc.t = rec.t;
         loc.s = pageSig(loc);
         changed = true;
@@ -372,6 +388,7 @@ var MAX_ZOOM = 5;
         if(data.gone[pid]) continue;                  // эту страницу только что удалили здесь
         var np = { id: pid, items: cleanItems(rec.c.items), marks: cleanMarks(rec.c.marks), t: rec.t };
         setPageProject(np, rec.c.projectId);
+        setPageExtra(np, rec.c);
         np.s = pageSig(np);
         data.pages.push(np);
         changed = true;
@@ -382,7 +399,11 @@ var MAX_ZOOM = 5;
     for(i = 0; i < data.pages.length; i++) if(!isPristine(data.pages[i])) real++;
     if(real){
       for(i = data.pages.length - 1; i >= 0; i--){
-        if(isPristine(data.pages[i])){ data.pages.splice(i, 1); changed = true; }
+        if(isPristine(data.pages[i])){
+          var stubPid = data.pages[i].projectId;
+          data.pages.splice(i, 1); changed = true;
+          if(stubPid) dropEmptyProject(stubPid); // у стартовой «заглушки» проект уже мог завестись — он пустой и никому не нужен
+        }
       }
     }
     if(!data.pages.length){ data.pages.push({ id: uid(), items: [], marks: [] }); changed = true; }
@@ -473,6 +494,113 @@ var MAX_ZOOM = 5;
     if(changed) saveNow();
     return removed;
   }
+  // ---------------------------------------------------------------- проект страницы (9.4)
+  // Каждая страница стола = один проект вкладки «Projects». Страница хранит только его id (`projectId`); имя, задачи и «выполнено» — в самом проекте.
+  function projReady(){ return !!(tasksApi && tasksApi.createDeskProject && tasksApi.projectExists && (!tasksApi.ready || tasksApi.ready())); }
+  function projectName(pg){ var n = ""; try{ if(pg && pg.projectId && tasksApi && tasksApi.projectName) n = tasksApi.projectName(pg.projectId); }catch(e){} return n; }
+  function liveTaskCount(pg){
+    var n = 0;
+    for(var i = 0; i < pg.items.length; i++) if(pg.items[i].type === "task" && tasksApi && tasksApi.alive(pg.items[i].taskId)) n++;
+    return n;
+  }
+  // my.js: «этот проект — страница стола?» → { n: номер страницы, total, tasks: сколько живых карточек задач на ней } или null
+  function projectInfo(projectId){
+    if(!projectId) return null;
+    if(!data) data = loadData();
+    for(var i = 0; i < data.pages.length; i++){
+      if(data.pages[i].projectId === projectId) return { n: i + 1, total: data.pages.length, tasks: liveTaskCount(data.pages[i]) };
+    }
+    return null;
+  }
+  // у каждой страницы есть проект. Пока задачи не сверены с облаком — ничего не делаем (проект мог уже существовать).
+  // Нетронутую стартовую страницу (заглушку нового устройства) пропускаем, пока withStub не true: пришедшие страницы её заменят.
+  function ensureProjects(withStub){
+    if(!data || !projReady()) return false;
+    var changed = false;
+    for(var i = 0; i < data.pages.length; i++){
+      var pg = data.pages[i];
+      if(pg.projectId) continue;
+      if(isPristine(pg) && !withStub) continue;
+      var id = null;
+      try{ id = tasksApi.createDeskProject(); }catch(e){ dlog("не создал проект страницы: " + (e && e.message ? e.message : e)); }
+      if(!id) continue;
+      setPageProject(pg, id);
+      pg.auto = 1; delete pg.hidden; // проект новый и пустой: всё, что в нём появится, — новое
+      changed = true;
+    }
+    if(changed){ saveNow(); if(rootEl()) updateBar(); }
+    return changed;
+  }
+  // лишний пустой проект (страницу заменила чужая / стартовая заглушка ушла): убираем, если он нигде не нужен
+  function dropEmptyProject(pid){
+    if(!pid || !tasksApi || !tasksApi.removeDeskProject || !tasksApi.projectExists) return;
+    try{
+      for(var i = 0; i < data.pages.length; i++) if(data.pages[i].projectId === pid) return;
+      if(!tasksApi.projectExists(pid)) return;
+      if(tasksApi.projectTasks(pid).length) return;
+      tasksApi.removeDeskProject(pid);
+    }catch(e){ dlog("лишний проект не убрал: " + (e && e.message ? e.message : e)); }
+  }
+  // убрать страницу i (картинки уходят вместе с ней). Последняя страница не исчезает, а очищается. Возвращает true, если страница осталась.
+  function removePageAt(i){
+    var pg = data.pages[i], ids = [], j;
+    for(j = 0; j < pg.items.length; j++) if(pg.items[j].type !== "task" && pg.items[j].type !== "card") ids.push(pg.items[j].id);
+    idbDelete(ids);
+    for(j = 0; j < ids.length; j++) delete imgCache[ids[j]];
+    unregisterImages(ids);
+    if(data.pages.length === 1){
+      pg.items = [];
+      pg.marks = [];
+      return true;
+    }
+    if(!isPristine(pg)) data.gone[pg.id] = Math.max(Date.now(), (pg.t || 0) + 1); // облако узнает об удалении
+    data.pages.splice(i, 1);
+    if(i < data.cur) data.cur--;
+    if(data.cur >= data.pages.length) data.cur = data.pages.length - 1;
+    if(data.cur < 0) data.cur = 0;
+    return false;
+  }
+  // проект удалили (вкладка «Projects», другое устройство) — страница уходит вместе с ним. Только по настоящему «надгробию» задачи:
+  // «проекта нет» может значить «ещё не пришёл». Возвращает true, если что-то изменилось.
+  function dropDeadPages(){
+    if(!data || !tasksApi || !tasksApi.projectDeleted) return false;
+    if(tasksApi.ready && !tasksApi.ready()) return false;
+    var gone = false;
+    for(var i = data.pages.length - 1; i >= 0; i--){
+      var pg = data.pages[i];
+      if(!pg.projectId || !tasksApi.projectDeleted(pg.projectId)) continue;
+      var kept = removePageAt(i);
+      if(kept){ setPageProject(pg, null); delete pg.auto; delete pg.hidden; pg.t = Date.now(); } // единственная страница очищена; новый проект заведёт ensureProjects
+      gone = true;
+    }
+    if(gone){ selId = null; selMark = null; saveNow(); }
+    return gone;
+  }
+  // Задачи, созданные внутри проекта страницы (экран «Все задачи проекта»), встают на стол этой страницы. Что уже было в проекте к моменту,
+  // когда страница стала «автоматической», и что убрали со стола, обратно не возвращается (`hidden`).
+  function placeProjectTasks(){
+    if(!data || !projReady() || !tasksApi.projectTasks || !tasksApi.projectAlive) return false;
+    var placed = false, dirty = false, on = onDeskTaskIds();
+    for(var p = 0; p < data.pages.length; p++){
+      var pg = data.pages[p];
+      if(!pg.projectId || !tasksApi.projectAlive(pg.projectId)) continue;
+      var list = tasksApi.projectTasks(pg.projectId), j;
+      if(!pg.auto){ // страница из старой версии: то, что уже есть в проекте и не лежит на столе, «новым» не считается
+        pg.auto = 1;
+        for(j = 0; j < list.length; j++) if(!on[list[j].id]) hideTask(pg, list[j].id);
+        dirty = true;
+        continue;
+      }
+      for(j = 0; j < list.length; j++){
+        var t = list[j];
+        if(!t.has || on[t.id] || isHidden(pg, t.id)) continue; // пустую (ещё не написанную) пропускаем: встанет, когда в ней появится текст
+        if(pg.items.length >= MAX_ITEMS) break;
+        if(addTaskItem(t.id, pg)){ on[t.id] = true; placed = true; }
+      }
+    }
+    if(dirty && !placed) saveNow();
+    return placed;
+  }
   // my.js: состав задач изменился (отмечена выполненной где угодно — во вкладках задач, в архиве, с другого устройства).
   // Карточки таких задач сразу уходят со стола, без перезахода во вкладку.
   var tasksChangedTimer = null;
@@ -480,9 +608,15 @@ var MAX_ZOOM = 5;
     if(tasksChangedTimer) return;
     tasksChangedTimer = setTimeout(function(){
       tasksChangedTimer = null;
-      if(!data || !tasksApi) return;
+      if(!tasksApi) return;
+      if(!data) data = loadData(); // стол не открывали, а задачи уже меняются: проекты и задачи страниц живут и без открытой вкладки
+      var gone = dropDeadPages();
       var removed = pruneTasks() || [];
+      placeProjectTasks();
+      ensureProjects(false);
       if(!rootEl()) return;
+      if(gone){ renderPage(0); return; } // страница удалена вместе с проектом: перерисовываем целиком
+      updateBar();
       if(removed.length){
         for(var i = 0; i < removed.length; i++){
           var el = itemEl(removed[i]);
@@ -594,18 +728,25 @@ var MAX_ZOOM = 5;
     tasksApi.mount(it.taskId, function(){ afterTask(it.id); });
     taskSigs[it.id] = taskSigOf(it.taskId);
   }
-  function addTaskItem(taskId){
-    var pg = page();
-    if(!tasksApi || !tasksApi.alive(taskId)){ toast("Эта задача уже недоступна."); return; }
+  // размер листа, когда вкладка «Стол» не открыта (стол не на экране): по запомненному размеру листа
+  function offSize(){
+    var b = board;
+    if(!b){ try{ b = JSON.parse(localStorage.getItem(BOARD_KEY)); }catch(e){ b = null; } if(!(b && b.w > 0 && b.ar > 0)) b = null; }
+    return b ? { w: b.w, h: b.w * b.ar } : { w: 0, h: 0 };
+  }
+  // pgArg — страница, на которую класть (по умолчанию текущая); не текущая/стол закрыт — карточка просто записывается в раскладку
+  function addTaskItem(taskId, pgArg){
+    var pg = pgArg || page(), cur = (pg === page()) && !!rootEl();
+    if(!tasksApi || !tasksApi.alive(taskId)){ if(cur) toast("Эта задача уже недоступна."); return; }
     if(onDeskTaskIds()[taskId]) return;
-    if(pg.items.length >= MAX_ITEMS){ toast("На странице уже " + MAX_ITEMS + " элементов."); return; }
-    var sz = stageSize();
+    if(pg.items.length >= MAX_ITEMS){ if(cur) toast("На странице уже " + MAX_ITEMS + " элементов."); return; }
+    var sz = cur ? stageSize() : offSize();
     var hr = sz.w > 0 ? sz.h / sz.w : 1.3;
     var nw = sz.w > 0 ? listCardW(sz.w) / sz.w : 0.92;
-    var pos = findSlot(nw, nw * TASK_AR, hr);
+    var pos = findSlot(nw, nw * TASK_AR, hr, pg, !!pgArg); // задачи проекта, пришедшие сами, не налезают на остальное: нет места — встают под всем
     var it = { id: uid(), type: "task", taskId: taskId, x: pos.x, y: pos.y, w: nw, ar: TASK_AR, fit: true };
     pg.items.push(it);
-    var sh = sheetEl();
+    var sh = cur ? sheetEl() : null;
     if(sh){
       var el = makeItemEl(it);
       applyRect(el, rectOf(it, sz.w, sz.h));
@@ -985,6 +1126,10 @@ var MAX_ZOOM = 5;
       "#deskTabRoot .desk-dlg-btns button.ok{background:#7F00FF;border-color:#7F00FF;color:#fff;}" +
       "#deskTabRoot .desk-pg{flex:0 0 auto;min-width:var(--fab-size,30px);height:var(--fab-size,30px);padding:0 8px;box-sizing:border-box;border-radius:8px;display:flex;align-items:center;justify-content:center;" +
         "border:1px solid var(--groove-shadow,rgba(0,0,0,.35));background:#fffef8;box-shadow:0 2px 6px rgba(0,0,0,.28);font-size:14px;font-weight:600;pointer-events:none;}" +
+      "#deskTabRoot .desk-proj{position:absolute;left:8px;top:8px;z-index:4;max-width:58%;box-sizing:border-box;padding:2px 9px;border-radius:10px;border:1px solid var(--groove-shadow,rgba(0,0,0,.35));background:#fffef8;color:var(--wood,#5b4a8a);" +
+        "box-shadow:0 1px 4px rgba(0,0,0,.25);font-size:12px;font-weight:600;line-height:18px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;pointer-events:none;display:none;}" +
+      "#deskTabRoot .desk-proj.on{display:block;}" +
+      "#deskTabRoot .desk-proj.empty{color:#ff4d52;border-color:#ff4d52;}" +
       "#deskTabRoot .desk-sp{flex:1 1 auto;min-width:0;}" +
       "#deskTabRoot .desk-tools{display:flex;flex:0 0 auto;align-items:center;gap:var(--fab-gap,8px);}" +
       "#deskTabRoot .desk-stage{position:relative;flex:1 1 auto;min-height:200px;overflow:hidden;background:rgba(127,127,127,.13);" +
@@ -1108,6 +1253,7 @@ var MAX_ZOOM = 5;
         '<div class="desk-stage" id="deskStage"><div class="desk-zoom" id="deskZoom"><div class="desk-sheet" id="deskSheet"></div></div>' +
           '<div class="desk-zoom-badge" id="deskZoomBadge">100%</div>' +
           '<div class="desk-empty" id="deskEmpty">Стол пуст.<br>Кнопка с картинкой и «+» — выложить фото, кнопка с карточкой и «+» — выложить карточку, книгу или заметку.</div>' +
+          '<div class="desk-proj" id="deskProjLbl"></div>' +
           '<div class="desk-toast" id="deskToast"></div>' +
         '</div>' +
         '<div class="desk-dbar" id="deskDrawBar">' + toolButtonsHtml() +
@@ -1396,6 +1542,18 @@ var MAX_ZOOM = 5;
     if(em) em.style.display = (page().items.length || page().marks.length) ? "none" : "";
     var tb = q("deskAddTaskBtn");
     if(tb) tb.style.display = availableTasks().length ? "" : "none";
+    // проект этой страницы: плашка слева вверху листа; красная, пока на странице нет ни одной задачи
+    var pl = q("deskProjLbl");
+    if(pl){
+      var pn = projectName(page());
+      if(pn){
+        pl.textContent = "Проект: " + pn;
+        pl.className = "desk-proj on" + (liveTaskCount(page()) ? "" : " empty");
+      } else {
+        pl.textContent = "";
+        pl.className = "desk-proj";
+      }
+    }
   }
 
   // Полная перерисовка текущей страницы. dir: -1/1 — направление листания для короткой анимации, 0 — без неё.
@@ -1471,23 +1629,18 @@ var MAX_ZOOM = 5;
     data.pages.splice(data.cur + 1, 0, { id: uid(), items: [], marks: [], t: Date.now() }); // метка — чтобы пустую новую страницу не приняли за заглушку
     data.cur++;
     selId = null; selMark = null;
+    ensureProjects(false); // страница сразу получает свой проект («Стол N» во вкладке «Projects»)
     saveNow();
     renderPage(1);
   }
   function deletePage(){
-    var pg = page();
-    var ids = [];
-    for(var i = 0; i < pg.items.length; i++) if(pg.items[i].type !== "task" && pg.items[i].type !== "card") ids.push(pg.items[i].id);
-    idbDelete(ids);
-    for(var j = 0; j < ids.length; j++) delete imgCache[ids[j]];
-    unregisterImages(ids);
-    if(data.pages.length === 1){
-      pg.items = [];
-      pg.marks = [];
-    } else {
-      if(!isPristine(pg)) data.gone[pg.id] = Math.max(Date.now(), (pg.t || 0) + 1); // облако узнает об удалении
-      data.pages.splice(data.cur, 1);
-      if(data.cur >= data.pages.length) data.cur = data.pages.length - 1;
+    var pg = page(), pid = pg.projectId, onlyOne = data.pages.length === 1;
+    removePageAt(data.cur);
+    if(onlyOne){ // единственная страница очищается и остаётся со своим проектом; его задачи на неё сами не возвращаются
+      delete pg.hidden;
+      if(pid && tasksApi && tasksApi.projectTasks){ try{ var pl = tasksApi.projectTasks(pid); for(var k = 0; k < pl.length; k++) hideTask(pg, pl[k].id); }catch(e){} }
+    } else if(pid && tasksApi && tasksApi.removeDeskProject){
+      try{ tasksApi.removeDeskProject(pid); }catch(e2){ dlog("проект страницы не удалил: " + (e2 && e2.message ? e2.message : e2)); } // вместе со страницей уходит и её проект
     }
     selId = null; selMark = null;
     saveNow();
@@ -1496,8 +1649,8 @@ var MAX_ZOOM = 5;
 
   // ---------------------------------------------------------------- картинки: добавление, порядок, удаление
   // Ищем свободное место для новой картинки (шириной w, высотой h — в долях ширины стола); не нашли — каскадом.
-  function findSlot(w, h, hr){
-    var its = page().items, step = 0.02;
+  function findSlot(w, h, hr, pgArg, below){
+    var its = (pgArg || page()).items, step = 0.02;
     for(var y = 0.02; y + h <= hr - 0.01; y += step){
       for(var x = 0.02; x + w <= 1 - 0.01; x += step){
         var free = true;
@@ -1507,6 +1660,11 @@ var MAX_ZOOM = 5;
         }
         if(free) return { x: x, y: y };
       }
+    }
+    if(below){ // свободного места нет — под самой нижней вещью страницы (лист подрастёт сам, см. contentAr)
+      var bot = 0;
+      for(var q2 = 0; q2 < its.length; q2++){ var be = (its[q2].y || 0) + (its[q2].w || 0) * (its[q2].ar || 0); if(be > bot) bot = be; }
+      return { x: Math.min(0.02, Math.max(0, 1 - w)), y: bot + 0.02 };
     }
     var n = its.length % 8;
     return { x: Math.min(0.02 + n * 0.04, Math.max(0, 1 - w)), y: Math.min(0.02 + n * 0.04, Math.max(0, hr - h)) };
@@ -1593,7 +1751,12 @@ var MAX_ZOOM = 5;
   function deleteItem(id){
     var its = page().items, wasTask = false;
     for(var i = 0; i < its.length; i++){
-      if(its[i].id === id){ wasTask = its[i].type === "task" || its[i].type === "card"; its.splice(i, 1); break; }
+      if(its[i].id === id){
+        wasTask = its[i].type === "task" || its[i].type === "card";
+        if(its[i].type === "task") hideTask(page(), its[i].taskId); // убрали со стола сами — сама обратно не встанет
+        its.splice(i, 1);
+        break;
+      }
     }
     idbDelete([id]);
     delete imgCache[id];
@@ -2794,7 +2957,7 @@ var MAX_ZOOM = 5;
     q("deskDelPageBtn").addEventListener("click", function(){
       if(armed === "page"){ disarm(); deletePage(); return; }
       var n = page().items.length;
-      arm("page", "deskDelPageBtn", data.pages.length > 1 ? "Нажмите ещё раз — страница удалится" : (n ? "Нажмите ещё раз — стол очистится" : "Это единственная страница"));
+      arm("page", "deskDelPageBtn", data.pages.length > 1 ? ("Нажмите ещё раз — страница и её проект" + (projectName(page()) ? " «" + projectName(page()) + "»" : "") + " удалятся (задачи останутся в списках)") : (n ? "Нажмите ещё раз — стол очистится" : "Это единственная страница"));
     });
     q("deskFrontBtn").addEventListener("click", function(){ if(selId) bringTo(selId, true); });
     q("deskBackBtn").addEventListener("click", function(){ if(selId) bringTo(selId, false); });
@@ -2825,7 +2988,10 @@ var MAX_ZOOM = 5;
     paletteOpen = false;
     dlgState = null;
     try{ var sc = localStorage.getItem(COLOR_KEY); if(sc && /^#[0-9a-f]{6}$/i.test(sc)) curColor = sc; }catch(e){}
+    dropDeadPages();
     pruneTasks();
+    placeProjectTasks();
+    ensureProjects(false);
     if(!renderShell()) return;
     renderPage(0);
     if(syncApi){
@@ -2846,6 +3012,8 @@ var MAX_ZOOM = 5;
     }catch(e){}
     // размеры стола известны только после раскладки окна — подгоняем картинки ещё раз
     setTimeout(function(){ if(rootEl()) relayout(); }, 60);
+    // нетронутой стартовой странице проект заводим не сразу: за это время с другого устройства могут прийти настоящие страницы (они её заменят)
+    setTimeout(function(){ if(data && ensureProjects(true) && rootEl()) updateBar(); }, 2500);
   }
 
   return {
@@ -2855,6 +3023,7 @@ var MAX_ZOOM = 5;
     refreshTask: refreshTask,   // my.js: у задачи изменился статус агента/время/приоритет — перерисовать её карточку
     applyRemote: applyRemote,   // my.js: записи раскладки, пришедшие с других устройств
     resyncAll: resyncAll,       // my.js: сменилась область синхронизации — отправить раскладку заново
+    projectInfo: projectInfo,   // my.js: «проект — страница стола?» → { n, total, tasks } (подпись, красная подсветка, предупреждение при удалении)
     imageAdapter: imageAdapter  // my.js: registerFileRegistryAdapter("desk", …)
   };
 };

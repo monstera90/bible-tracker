@@ -1,5 +1,6 @@
 /* ===========================================================================
    modals.css
+   Версия: 24.5 (04.12) — значок «стол N» у проекта-страницы стола в строке проекта (`.task-desk-badge`, my.js 165.2).
    Версия: 24.4 (02.12) — скрепка задач перенесена в карточку (my.js 162.4): `#taskAttachBtn` невидима, место пустое. Откат: modals.css 24.3.
    Версия: 24.3 (02.12)
    Версия: 24.3 (02.12) — нижний ряд вкладок (`.settings-tabs-gear`) стоит вплотную к правому краю рамки окна (`inset-inline-end:0`, было 1px) — в правом нижнем углу он «заходил» на 1px левее боковой колонки вкладок (та стоит вплотную к рамке), и в углу получалась ступенька. Кнопка-язычок `.settings-fab` ставится в `layoutSettingsModal` (my.js 162.2) без зазора к ряду. Откат: modals.css 24.2.
@@ -1803,6 +1804,7 @@
     margin-bottom:2px;
   }
   .task-text-red{ color:#c0392b; }
+  .task-desk-badge{ display:inline-block; margin-right:4px; padding:0 6px; border:1px solid currentColor; border-radius:8px; font-size:.7em; line-height:1.5; font-weight:600; opacity:.75; vertical-align:middle; white-space:nowrap; }
   .task-icon-btn{
     display:inline-flex;
     align-items:center;
