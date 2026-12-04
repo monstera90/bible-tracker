@@ -1,6 +1,7 @@
 /* ===========================================================================
    my.js
    Основная логика приложения «График чтения Библии»
+   Версия: 164.0 (04.12) — структурная правка: экран «Сегодня» (вкладка `set2s_20`, кнопка `settingsTabSet2Btn20`, модуль `today.js`, `renderSettingsTabToday` и `openTodayDayNote`): боковой ряд «Активности», самая верхняя вкладка ряда (`TODAY_TAB_KEY` в `ACTIVITIES_STACK_TABS`/`ACTIVITIES_STACK_BTN_IDS`/`SET2_TAB_IDS`). Карточка «Мой дневник» и карта дней берутся у itemcards.js 55.0 (`todayCardNode`/`todayRun`/`todayMapBuild`), заметка дня открывается тем же переходом на «Мои заметки», что и из схемы «Мой дневник» — «назад» возвращает на «Сегодня». Откат: my.js 163.1.
    Версия: 163.1 (04.12) — задача с текстом «Привет» уходит агенту как «Обычная задача» даже в режиме fix.zip (`claudeIsHelloText` в `sendTaskToClaude`): перерыв «Агенты не должны работать» задерживает только настоящие fix.zip, «Привет» идёт и в нерабочее время. Откат: my.js 163.0.
    Версия: 163.0 (04.12)
    Версия: 162.9 (04.12) — долгое нажатие на сундучок, когда все агенты заняты: задача больше не отклоняется, а ставится на время, когда освободится первый агент (`sendTaskToFreeClaude` → `deferToFree`: срок `c.remindAt` = `ClaudeTabMod.nextFreeAt()`, дальше отправляет `sendDueTaskToFreeClaude`, режим — выбранный в плашке). Откат: my.js 162.8.
@@ -2104,8 +2105,11 @@
   // Отдельного режима и язычка «Активности» нет. Вкладки АКТИВНОСТЕЙ сверху вниз: Тренировки, Музыка, Помодоро, QR-коды, График чтения, Мои цели.
   // Ключи и кнопки у них прежние (workouts, set2s_*), живут в наборе 1.
   var TASKS_GAP_BTN_ID = "settingsTabTasksGapBtn";
-  var ACTIVITIES_STACK_TABS = ["workouts", "set2s_11", "set2s_16", "set2s_13", "set2s_12"];
-  var ACTIVITIES_STACK_BTN_IDS = { workouts: "settingsTabWorkoutsBtn", set2s_11: "settingsTabSet2Btn11", set2s_16: "settingsTabSet2Btn16", set2s_13: "settingsTabSet2Btn13", set2s_12: "settingsTabSet2Btn12" };
+  // «Сегодня» (set2s_20, today.js): самая верхняя вкладка набора активностей — заголовок с числом, карточка «Мой дневник» и карта дней заметок; константы объявлены ДО массивов (var не поднимает значение)
+  var TODAY_TAB_KEY = "set2s_20";
+  var TODAY_TAB_BTN_ID = "settingsTabSet2Btn20";
+  var ACTIVITIES_STACK_TABS = [TODAY_TAB_KEY, "workouts", "set2s_11", "set2s_16", "set2s_13", "set2s_12"];
+  var ACTIVITIES_STACK_BTN_IDS = { set2s_20: TODAY_TAB_BTN_ID, workouts: "settingsTabWorkoutsBtn", set2s_11: "settingsTabSet2Btn11", set2s_16: "settingsTabSet2Btn16", set2s_13: "settingsTabSet2Btn13", set2s_12: "settingsTabSet2Btn12" };
   function isActivitiesStackTab(tab){ return ACTIVITIES_STACK_TABS.indexOf(tab) !== -1; }
   // «Интернет» (нижний язычок settingsTabClaudeStackBtn между шестерёнкой и «Инструментами»): свой боковой ряд набора 1 (режим claudeStackMode),
   // работает как шестерёнка. Пока в ряду одна вкладка — «Claude» (set2s_10, claudetab.js); новая вкладка ряда: кнопка в `#settingsTabs` + ключ в списках ниже.
@@ -2347,7 +2351,8 @@
     set2s_16: "settingsTabSet2Btn16",
     set2s_17: "settingsTabSet2Btn17",
     set2s_18: "settingsTabSet2Btn18",
-    set2s_19: "settingsTabSet2Btn19"
+    set2s_19: "settingsTabSet2Btn19",
+    set2s_20: "settingsTabSet2Btn20"
   };
   var SET2_EXTRA_TAB_IDS = {
     set2b_1: "settingsTabSet2GearBtn1", set2b_2: "settingsTabSet2GearBtn2", set2b_3: "settingsTabSet2GearBtn3",
@@ -12275,6 +12280,8 @@
     else if(tab === "set2s_11") renderSettingsTabMusic();
     // вкладка «Помодоро» (set2s_16, ряд «Активности» между «Музыкой» и «QR-кодами»): таймер, кольцо, кнопки, см. pomodoro.js
     else if(tab === "set2s_16") renderSettingsTabPomodoro();
+    // экран «Сегодня» (set2s_20, самая верхняя вкладка ряда «Активности»): заголовок с числом, карточка «Мой дневник» и карта дней заметок, см. today.js
+    else if(tab === TODAY_TAB_KEY) renderSettingsTabToday();
     // вкладка «Прогресс» (set2s_12, между «Музыкой» и «Разделением epub»): прогресс-бары и счётчики, раньше стоявшие в шапке
     else if(tab === "set2s_12") renderSettingsTabProgress();
     // вкладка «График чтения» (set2s_13, между «Прогрессом» и «Разделением epub»): карточки книг с главами, раньше стоявшие на главной странице
@@ -12666,6 +12673,30 @@
   function renderSettingsTabPomodoro(){
     ensurePomodoroStore();
     if(window.PomodoroTab) window.PomodoroTab.render();
+  }
+  // Экран «Сегодня» (set2s_20, today.js): карточка «Мой дневник» и карта дней берутся у itemcards.js — правила дневника в одном месте
+  function renderSettingsTabToday(){
+    var ic = ensureItemCards();
+    if(!window.TodayTab || !ic || typeof ic.todayCardNode !== "function") return;
+    window.TodayTab.render({
+      cardNode: function(){ return ic.todayCardNode(); },
+      run: function(){ ic.todayRun(); },
+      mapBuild: function(){ return ic.todayMapBuild(); },
+      openNote: openTodayDayNote
+    });
+  }
+  // Нажатие на закрашенный день карты: открыть заметку дня. Тот же переход, что у схемы «Мой дневник» в «QR-кодах» (itemcards.js openDayNoteFromMap):
+  // вкладка «Мои заметки» + открытие заметки; переход вкладок сам становится шагом «назад», который вернёт на «Сегодня», отдельный шаг не нужен.
+  // false — заметки уже нет (карта перерисуется), вкладка при этом не меняется.
+  function openTodayDayNote(noteId){
+    var md = MdEditor;
+    if(!md || !md.openNoteByQr || !md.getDayNoteIdsByDay) return false;
+    var byTs = md.getDayNoteIdsByDay();
+    var alive = false;
+    if(byTs) Object.keys(byTs).forEach(function(ts){ if(byTs[ts] === noteId) alive = true; });
+    if(!alive) return false;
+    switchSettingsTab("set2s_1");
+    return !!md.openNoteByQr(noteId);
   }
   // ===== ВКЛАДКА «ПРОГРЕСС» (set2s_12) =====
   // Прогресс-бары и счётчики (общий прогресс, часы за месяц/год, личные цели, «пропущено дней») раньше стояли в шапке над

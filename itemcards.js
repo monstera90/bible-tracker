@@ -1,5 +1,6 @@
 /* ===========================================================================
    itemcards.js
+   Версия: 55.0 (04.12) — структурная правка: экран «Сегодня» (today.js 1.0, вкладка set2s_20). Карта дней «Мой дневник» вынесена в `datedMapBuild` (одни и те же правила для схемы в «QR-кодах» и для экрана «Сегодня»: 365 дней, закрашены дни с заметкой дня, цвет карточки или темы); для экрана отданы наружу `todayCardNode` (лицо карточки «Мой дневник» как в виджете; нет карточки — такое же лицо без записи), `todayRun` (нажатие = то же, что скан её QR: заметка на сегодня) и `todayMapBuild`. Откат: itemcards.js 54.1.
    Версия: 54.1 (02.12) — таймеры в заметках (`{{timer:…}}`) снова запускаются: id таймера в оболочке был «nt_…», а `CardTimers.start` принимает только буквы и цифры и молча отказывал; теперь «NT» + id из записи (`NOTE_TIMER_ID_PREFIX`) — по префиксу такие таймеры узнаёт и виджет (отдельная карточка «Таймеры из заметок», QrPriority 6.2). Откат: itemcards.js 54.0.
    Версия: 54.0 (02.12) — карточки на «Столе» (desk.js 6.0): `deskCardList` (все карточки для окна выбора: id, тип, подпись типа, название, цвет) и `deskCardNode(id)` (лицо одной карточки теми же `cardFrontHtml` + `applyCardLook`, что в сетке, но без кнопок и оборота; размер — от `--item-card-w` родителя); `fitCardText` отдан наружу — стол подгоняет название после смены размера; `deskSyncLive` (= `syncTimersView` + `syncAlarmsView`, оба ищут лица по всему документу) — после вставки лица на стол таймер показывает настоящее состояние и идёт вживую, у будильника верная строка «Заведён» / «Не заведён». Остальной код не менялся. Откат: itemcards.js 53.0.
    Версия: 53.0 (30.11) — структурная правка: «Общий таймер» (пункт «+» после «Скрытого таймера»): обычная карточка-таймер с признаком `shared` (ходит через облако в `cloudShape`), QR — `lt://v1/stimer/<секунды>[/<название>]` (`STIMER_PREFIX`, `qrTextFor`). Запуск и остановка одного участника группы повторяются у остальных: состояние (название, время, момент окончания, «идёт»/«выключен») ходит через группу — `/groups/<id>/sharedTimers/<id таймера>` (шифрование как у общих задач), в my.js это `deps.sharedTimers`. Id таймера считается от времени и названия (`timerCodeId(..., shared)`, «s»-хеш), поэтому у всех участников он один, карточка на другом телефоне не нужна. Новое: `publishShared`/`publishSharedRaw`, `pollShared`/`applySharedList` (опрос раз в 4 с, пока идёт общий таймер, иначе раз в 10 с, только при открытом приложении), очередь `pendingSharedTimers_v1` (скан в окне ярлыка → публикация при открытии приложения), `drainPendingShared`. Остановка в острове, шторке или виджете тоже доходит до остальных (при следующем опросе). Нужны правки cardscan.js 6.1 и my.js 159.2. Откат: itemcards.js 52.0.
@@ -1294,18 +1295,25 @@ var PENDING_CLIMB_KEY = "pendingScanClimb_v1"; // очередь «окно яр
   // ---------- схема заметок «Мой дневник» ----------
   // Та же карта дней, что у привычки: закрашены дни, когда написана заметка дня (заметка `дд.мм.гггг`, MdEditor.getDayNoteIdsByDay).
   // Нажатие на закрашенный день открывает заметку; «назад» из заметки возвращает к карте (шаг в AppNav).
+  // Разметка карты дней «Мой дневник» и число дней с заметкой — общая для схемы в «QR-кодах» (openDatedNotesMap) и экрана «Сегодня» (today.js).
+  // card — карточка «Мой дневник» (её цвет красит дни; нет карточки — цвет темы). loaded: false — заметки ещё не загружены (дней пока нет).
+  // У закрашенного дня атрибут data-note — id заметки дня.
+  function datedMapBuild(card){
+    var md = getMdEditor();
+    var byTs = (md && md.getDayNoteIdsByDay) ? md.getDayNoteIdsByDay() : null; // null — заметки ещё не загружены
+    var byIso = {};
+    if(byTs) Object.keys(byTs).forEach(function(ts){ byIso[isoOfDate(new Date(Number(ts)))] = byTs[ts]; });
+    var built = dayMapMarkup(cardColor(card) || "var(--wood)", function(iso){ return !!byIso[iso]; }, function(iso){ return ' data-note="' + byIso[iso] + '"'; });
+    return { html: built.html, count: built.count, loaded: byTs !== null };
+  }
   function openDatedNotesMap(id, noPush, tries){
     var c = findCard(id);
     var el = container();
     if(!c || !el) return;
     ensureHabitStyles();
     screenMode = "form"; // не сетка: возврат на вкладку всегда перерисовывает сетку карточек
-    var md = getMdEditor();
-    var byTs = (md && md.getDayNoteIdsByDay) ? md.getDayNoteIdsByDay() : null; // null — заметки ещё не загружены
-    var waiting = byTs === null && (tries || 0) < 25;
-    var byIso = {};
-    if(byTs) Object.keys(byTs).forEach(function(ts){ byIso[isoOfDate(new Date(Number(ts)))] = byTs[ts]; });
-    var built = dayMapMarkup(cardColor(c) || "var(--wood)", function(iso){ return !!byIso[iso]; }, function(iso){ return ' data-note="' + byIso[iso] + '"'; });
+    var built = datedMapBuild(c); // loaded false — заметки ещё не загружены
+    var waiting = !built.loaded && (tries || 0) < 25;
     el.innerHTML =
       '<div class="year-grid-tab-header">' +
         '<div class="common-tab-title"><span class="habit-map-dot" style="background:' + (cardColor(c) || "var(--wood)") + ';"></span><span>Заметки по дням</span></div>' +
@@ -3804,6 +3812,40 @@ var PENDING_CLIMB_KEY = "pendingScanClimb_v1"; // очередь «окно яр
     return card;
   }
 
+  // ---------- экран «Сегодня» (today.js): карточка «Мой дневник» и карта дней ----------
+  function findDatenoteCard(){
+    var list = loadCards();
+    for(var i = 0; i < list.length; i++) if(list[i].type === "datenote") return list[i];
+    return null;
+  }
+  // Лицо карточки «Мой дневник» — то же, что в сетке и в виджете (значок листка с датой и название); размер — от --item-card-w родителя.
+  // Карточку могли удалить (из меню «+» она возвращается) — экрану она нужна всё равно, поэтому без неё рисуется такое же лицо цвета по умолчанию.
+  function todayCardNode(){
+    reloadCards();
+    var src = findDatenoteCard() || {};
+    var c = { id: src.id || "", type: "datenote", icon: src.icon || DEFAULT_ICON.datenote, color: src.color || "" };
+    ensureHabitStyles();
+    var card = document.createElement("div");
+    card.className = "item-card item-card-datenote";
+    card.innerHTML = '<div class="item-card-front">' + cardFrontHtml(c) + '</div>';
+    var t = card.querySelector(".item-card-title");
+    if(t) t.textContent = cardTitle(c);
+    applyCardLook(card, c);
+    return card;
+  }
+  // Нажатие на карточку на экране «Сегодня» — ровно то же, что нажатие на карточку «Мой дневник» в виджете: заметка на сегодняшний день (есть — открывается, нет — создаётся)
+  function todayRun(){
+    reloadCards();
+    var c = findDatenoteCard();
+    openTodayFromScan(c ? c.id : TODAY_NATIVE_ID);
+  }
+  // Карта дней для экрана «Сегодня»: те же правила, что у схемы заметок «Мой дневник» (datedMapBuild); {html, count, loaded}
+  function todayMapBuild(){
+    reloadCards();
+    ensureHabitStyles();
+    return datedMapBuild(findDatenoteCard());
+  }
+
   // страница scan.html: сразу сканер, результат — на прозрачном фоне поверх рабочего стола
   function startStandaloneScan(){
     reloadCards();
@@ -4613,6 +4655,9 @@ var PENDING_CLIMB_KEY = "pendingScanClimb_v1"; // очередь «окно яр
     getCards: function(){ return loadCards().slice(); },
     deskCardList: deskCardList,
     deskCardNode: deskCardNode,
+    todayCardNode: todayCardNode,
+    todayRun: todayRun,
+    todayMapBuild: todayMapBuild,
     deskSyncLive: function(){ syncTimersView(); syncAlarmsView(); },
     fitCardText: fitCardText,
     qrTextForId: function(id){ return QR_PREFIX + id; }

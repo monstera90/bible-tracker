@@ -1,6 +1,7 @@
 <!DOCTYPE html>
 <html lang="ru">
 <!-- index.html
+   Версия: 44.0 (04.12) — структурная правка: кнопка вкладки «Сегодня» `settingsTabSet2Btn20` (set2s_20, боковой ряд «Активности», самая верхняя; после «Тренировок») и подключён `today.js`. Откат: index.html 43.4.
    Версия: 43.4 (02.12) — структурная правка: кнопка вкладки «Автоматизация» `settingsTabSet2Btn19` (set2s_19, режим колеса рядом с «Системой» и «Сохранением загрузок») и подключён `automation.js` (режим полёта и точка доступа по расписанию). Откат: index.html 43.3.
    Версия: 43.3 (01.12) — структурная правка: подключён `magicbutton.js` (невидимая magic-button в правом нижнем углу: пока палец удержан в углу, над язычками нижнего ряда показываются их названия). Откат: index.html 43.2.
    Версия: 43.2 (01.12) — структурная правка: кнопка вкладки «Редактор фото» `settingsTabSet2Btn18` (set2s_18, ряд «Инструменты», под «Изменением размера изображения») и подключён `photoedit.js`. Откат: index.html 43.1.
@@ -783,6 +784,16 @@ window.addEventListener("error", function(e){
           <path d="M11.2 13l-2.4 3.6-3.8-.4"></path>
         </svg>
       </button>
+      <!-- «Сегодня» (settingsTabSet2Btn20, "set2s_20", today.js): самая верхняя вкладка набора АКТИВНОСТЕЙ (последняя в DOM набора — на экране выше «Тренировок»);
+           заголовок с сегодняшним числом, слева карточка «Мой дневник», справа карта дней заметок. Скрыта display:none, показывается в refreshSettingsTabsVisibility (my.js, ACTIVITIES_STACK_BTN_IDS). -->
+      <button class="settings-tab" id="settingsTabSet2Btn20" title="Сегодня" style="display:none;">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+          <rect x="3.5" y="5" width="17" height="15.5" rx="2.2"></rect>
+          <path d="M3.5 10h17"></path>
+          <path d="M8 3v4M16 3v4"></path>
+          <circle cx="12" cy="15" r="2.2" fill="currentColor" stroke="none"></circle>
+        </svg>
+      </button>
       <!-- Боковой ряд нижнего язычка «Интернет» (settingsTabClaudeStackBtn, my.js claudeStackMode): одна вкладка «Claude» (settingsTabSet2Btn10, "set2s_10" — claudetab.js).
            Скрыта display:none, показывается в refreshSettingsTabsVisibility. -->
       <button class="settings-tab" id="settingsTabSet2Btn10" title="Claude" style="display:none;">
@@ -1080,6 +1091,7 @@ window.addEventListener("error", function(e){
 <script src="automation.js"></script>
 <script src="music.js"></script>
 <script src="pomodoro.js"></script>
+<script src="today.js"></script>
 <script src="calendar.js"></script>
 <script src="workouts.js"></script>
 <script src="mdeditor.js"></script>
