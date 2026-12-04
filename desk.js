@@ -1,5 +1,6 @@
 /* ===========================================================================
    desk.js
+   Версия: 9.3 (04.12) — задачи на столе больше не «копии»: разметка строки берётся у my.js (`tasksApi.rowHtml` = та же `buildTaskRowHtml`, что в списках вкладок), а оформление — те же `renderTaskRowView` → `taskCardize`/`fitTaskCard` и те же правила modals.css; у стола остались только положение, масштаб и нулевые отступы строки. Окно «добавить скопированную задачу» (`deskTaskPick`) показывает НАСТОЯЩИЕ карточки задач (раньше — упрощённые текстовые плашки `.desk-tp-card` со своими стилями): нажатие на карточку выбирает её (жесты карточки в окне отключены). Смена размера шрифта/значков задач на вкладках доходит до стола: `Desk.relayoutTasks` (зовёт my.js после `refitAllVisibleTaskBodies`). Нужен my.js 165.1. Откат: desk.js 9.2 и my.js 165.0.
    Версия: 9.2 (04.12) — стол можно двигать так, чтобы ЛЮБАЯ граница листа оказалась внутри экрана (на любом масштабе, в том числе на 100 %): раньше на 100 % лист ровно закрывал экран, сдвигать было нечего, а до краёв листа предметы не доезжали (палец упирался в край экрана / системные жесты по краям). Теперь лист можно отодвинуть от края экрана на `PAN_MARGIN` (30 % окна) со всех сторон: двумя пальцами (на 100 % один палец по-прежнему листает страницы, пока стол не сдвинут; после сдвига один палец по пустому месту двигает стол, значок «NN %» возвращает всё на место). Плюс при перетаскивании предмета или рисунка к краю экрана стол сам подъезжает (`edgePan*`), пока предмет не дойдёт до границы листа. Положение предметов и данные не менялись. Откат: desk.js 9.1.
    Версия: 9.1 (04.12) — поворот экрана больше не двигает и не сжимает то, что лежит на столе. Причина была в том, что лист стола
    растягивался на весь экран, а положение хранится долями ширины листа: у вертикального и горизонтального экрана разные
@@ -525,6 +526,15 @@ var MAX_ZOOM = 5;
     }
   }
   // my.js: у задачи изменилось то, что видно на карточке (статус агента, время, приоритет…) — перерисовать её карточку на текущей странице
+  // my.js: изменился общий вид карточек задач (шрифт, значки, ширина окна) — пересчитать размеры карточек на столе
+  var relayoutTasksTimer = null;
+  function relayoutTasks(){
+    if(relayoutTasksTimer) return;
+    relayoutTasksTimer = setTimeout(function(){
+      relayoutTasksTimer = null;
+      if(data && rootEl()) relayout();
+    }, 60);
+  }
   function refreshTask(taskId){
     if(!tasksApi || !data || !rootEl()) return;
     var its = page().items;
@@ -617,13 +627,22 @@ var MAX_ZOOM = 5;
     var o = q("deskTaskPick"), box = q("deskTaskPickBox");
     if(!o || !box) return;
     if(!list.length){ toast("Нет задач для добавления."); updateBar(); return; }
+    if(!tasksApi || !tasksApi.rowHtml || !tasksApi.mountPick){ toast("Окно выбора задач недоступно."); return; }
+    // в окне лежат НАСТОЯЩИЕ карточки задач (тот же код оформления, что на вкладках): разметка и отрисовка — из my.js; сверху каждой —
+    // обёртка, которая ловит нажатие (жесты самой карточки в окне выбора отключены)
     var h = '<div class="desk-tp-cap">Добавить задачу на стол</div>';
     for(var i = 0; i < list.length; i++){
-      h += '<button type="button" class="desk-tp-card" data-task="' + esc(list[i].id) + '"><i class="' + esc((list[i].flagClass || "").replace(/^\s+/, "")) + '"></i>' +
-        '<span class="desk-tp-text">' + esc(list[i].text) + '</span></button>';
+      h += '<div class="desk-tp-item" data-task="' + esc(list[i].id) + '">' + tasksApi.rowHtml(list[i].id) + '</div>';
     }
     box.innerHTML = h;
-    o.className = "desk-tp on";
+    o.className = "desk-tp on"; // сначала показываем окно: подгонка карточки меряет её уже на экране
+    var sz = stageSize();
+    var w = Math.max(1, Math.min(box.clientWidth - 16, sz.w > 0 ? listCardW(sz.w) : box.clientWidth - 16));
+    var items = box.querySelectorAll(".desk-tp-item");
+    for(var k = 0; k < items.length; k++){
+      items[k].style.width = w + "px";
+      try{ tasksApi.mountPick(items[k].getAttribute("data-task")); }catch(e){}
+    }
   }
 
   function openDb(cb){
@@ -992,15 +1011,12 @@ var MAX_ZOOM = 5;
       "#deskTabRoot .desk-tp.on{display:block;}" +
       "#deskTabRoot .desk-tp-box{position:absolute;left:8px;right:8px;bottom:calc(var(--fab-size,30px) + var(--fab-gap,8px) * 2 + 4px);max-height:72%;overflow-y:auto;-webkit-overflow-scrolling:touch;padding:8px;box-sizing:border-box;border-radius:12px;background:#fffef8;box-shadow:0 3px 12px rgba(0,0,0,.45);}" +
       "#deskTabRoot .desk-tp-cap{padding:0 4px 6px;font-size:13px;font-weight:700;opacity:.7;}" +
-      "#deskTabRoot .desk-tp-card{position:relative;display:block;width:100%;box-sizing:border-box;margin:0 0 6px;padding:9px 12px 9px 24px;text-align:left;border:2px solid var(--tc-line,#e9e0f1);border-radius:14px;background:var(--parchment,#fffef8);color:var(--ink,#222);font:inherit;font-size:15px;line-height:1.35;overflow:hidden;-webkit-tap-highlight-color:transparent;}" +
-      "#deskTabRoot .desk-tp-card:last-child{margin-bottom:0;}" +
-      "#deskTabRoot .desk-tp-card:active{background:var(--gold-light,#f3ead0);}" +
-      "#deskTabRoot .desk-tp-card i{position:absolute;left:0;top:0;bottom:0;width:10px;background:var(--wood,#5b4a8a);}" +
-      "#deskTabRoot .desk-tp-card i.flag-red{background:var(--tc-flag-red,#ff4d52);}#deskTabRoot .desk-tp-card i.flag-yellow{background:var(--tc-flag-orange,#ff8a3d);}" +
-      "#deskTabRoot .desk-tp-card i.flag-gold{background:var(--tc-flag-gold,#ffc933);}#deskTabRoot .desk-tp-card i.flag-green{background:var(--tc-flag-green,#3fcf6b);}" +
-      "#deskTabRoot .desk-tp-card i.flag-cyan{background:var(--tc-flag-cyan,#2ec4f1);}#deskTabRoot .desk-tp-card i.flag-blue{background:var(--tc-flag-blue,#3d6bff);}" +
-      "#deskTabRoot .desk-tp-card i.flag-purple{background:var(--tc-flag-purple,#8000ff);}" +
-      "#deskTabRoot .desk-tp-text{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;overflow:hidden;word-wrap:break-word;word-break:break-word;}" +
+      "#deskTabRoot .desk-tp-item{position:relative;display:block;box-sizing:border-box;margin:0 0 6px;cursor:pointer;-webkit-tap-highlight-color:transparent;}" +
+      "#deskTabRoot .desk-tp-item:last-child{margin-bottom:0;}" +
+      "#deskTabRoot .desk-tp-item:active{opacity:.7;}" +
+      "#deskTabRoot .desk-tp-item .task-row{display:block;padding:0;border:0;}" +
+      "#deskTabRoot .desk-tp-item,#deskTabRoot .desk-tp-item *{-webkit-user-select:none;user-select:none;}" +
+      "#deskTabRoot .desk-tp-item .task-row,#deskTabRoot .desk-tp-item .task-row *{pointer-events:none;}" +
       "#deskTabRoot .desk-empty{position:absolute;left:0;right:0;top:40%;padding:0 20px;text-align:center;font-size:15px;line-height:1.45;opacity:.8;pointer-events:none;}" +
       "#deskTabRoot .desk-toast{position:absolute;left:10px;right:10px;bottom:calc(var(--fab-size,30px) + var(--fab-gap,8px) * 2 + 4px);padding:7px 10px;border-radius:8px;text-align:center;font-size:13px;" +
         "background:rgba(0,0,0,.72);color:#fff;pointer-events:none;opacity:0;-webkit-transition:opacity .2s;transition:opacity .2s;}" +
@@ -1321,14 +1337,8 @@ var MAX_ZOOM = 5;
     if(it.type === "task"){
       el.className = "desk-item desk-task";
       el.setAttribute("data-task", "1");
-      var row = document.createElement("div");
-      row.className = "task-row";
-      row.setAttribute("data-id", it.taskId);
-      var bd = document.createElement("div");
-      bd.className = "task-body";
-      bd.setAttribute("data-id", it.taskId);
-      row.appendChild(bd);
-      el.appendChild(row);
+      // разметку строки даёт my.js (та же, что в списках вкладок задач): оформление карточки — общий код и общие правила CSS
+      if(tasksApi && tasksApi.rowHtml) el.innerHTML = tasksApi.rowHtml(it.taskId);
       return el;
     }
     if(it.type === "card"){
@@ -2841,6 +2851,7 @@ var MAX_ZOOM = 5;
   return {
     renderSettingsTabDesk: renderSettingsTabDesk,
     tasksChanged: tasksChanged, // my.js: задачи изменились (выполнены/удалены) — убрать их карточки со стола, перерисовать изменившиеся
+    relayoutTasks: relayoutTasks, // my.js: общий вид карточек задач изменился (размер шрифта/значков) — пересчитать размеры карточек на столе
     refreshTask: refreshTask,   // my.js: у задачи изменился статус агента/время/приоритет — перерисовать её карточку
     applyRemote: applyRemote,   // my.js: записи раскладки, пришедшие с других устройств
     resyncAll: resyncAll,       // my.js: сменилась область синхронизации — отправить раскладку заново
