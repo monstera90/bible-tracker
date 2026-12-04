@@ -1,6 +1,7 @@
 /* ===========================================================================
    my.js
    Основная логика приложения «График чтения Библии»
+   Версия: 163.0 (04.12)
    Версия: 162.9 (04.12) — долгое нажатие на сундучок, когда все агенты заняты: задача больше не отклоняется, а ставится на время, когда освободится первый агент (`sendTaskToFreeClaude` → `deferToFree`: срок `c.remindAt` = `ClaudeTabMod.nextFreeAt()`, дальше отправляет `sendDueTaskToFreeClaude`, режим — выбранный в плашке). Откат: my.js 162.8.
    Версия: 162.8 (04.12) — нет интернета: задача не отправляется агенту. Через очередь она ждёт сети и уходит сама (подсказка «Нет интернета…»), прямая отправка («отправить сейчас») отказывает с сообщением (`claudeOffline`, `ClaudeTabMod.netOnline`; claudetab.js 3.5). Откат: my.js 162.7.
    Версия: 162.7 (03.12) — «Стол»: новые задачи прямо со стола (desk.js 8.3). В `deskTasksApi` — `projectAlive`/`projectName`/`createProject`/`createInboxTask`: проект — задача вкладки «Projects», задачи — в «Inbox» с `nextForProjectId` проекта. Экран «Все задачи проекта» (`openTaskNextPicker` → `getLinkedTasks`) показывает и next-задачи, и входящие задачи проекта. Откат: my.js 162.6 и desk.js 8.2.
@@ -7639,6 +7640,10 @@
   function deskTasksChanged(){
     try{ if(typeof Desk !== "undefined" && Desk && Desk.tasksChanged) Desk.tasksChanged(); }catch(e){}
   }
+  // у задачи изменилось то, что видно на карточке (статус агента, время, приоритет…): карточка на столе перерисовывается
+  function deskTaskRefresh(id){
+    try{ if(typeof Desk !== "undefined" && Desk && Desk.refreshTask) Desk.refreshTask(id); }catch(e){}
+  }
   function deskTaskAlive(id){
     var t = getTaskById(id);
     return !!(t && t.c && t.c.checked !== true);
@@ -7657,6 +7662,23 @@
       return out;
     },
     mount: function(id, onAfter){ renderTaskRowView(id, "desk", onAfter); },
+    // «отпечаток» вида карточки: данные задачи + статус агента (номер, очередь, коммит). Стол перерисовывает карточку, когда он изменился
+    sig: function(id){
+      var t = getTaskById(id);
+      if(!t || !t.c) return "";
+      var n = claudeTaskNumber(t, id);
+      return JSON.stringify(t.c) + "|" + n + "|" + (n ? claudeTaskQueueKind(id) + (claudeTaskCommitted(id) ? "c" : "") : "");
+    },
+    // невыполненные задачи проекта — те же, что на экране «Все задачи проекта» (getProjectLinkedTasks)
+    projectTasks: function(projectId){
+      var out = [];
+      if(!projectId) return out;
+      getProjectLinkedTasks(projectId).forEach(function(t){
+        var txt = String(t.c.text || "").replace(/!\[\[[^\]]*\]\]/g, " ").replace(/!\[[^\]]*\]\([^)]*\)/g, " ").replace(/[*_`#>]/g, "").replace(/\s+/g, " ").trim();
+        out.push({ id: t.id, text: txt || "Без названия", flagClass: taskFlagClass(t.c.flag) });
+      });
+      return out;
+    },
     // Новые задачи прямо со стола (desk.js 8.3): страница стола = один проект. Проект — обычная задача вкладки «Projects»,
     // а сами задачи — в «Inbox» с привязкой к проекту (nextForProjectId): на экране «Все задачи проекта» они видны вместе с next-задачами.
     projectAlive: function(id){
@@ -24205,9 +24227,16 @@
   // отмеченной) задачи во вкладке "next", ссылающейся на неё через nextForProjectId — как только
   // такая next-задача отмечена и уходит в архив, проект автоматически снова подсвечивается красным
   function projectHasActiveNext(projectId){
+    // задачи, созданные со стола, лежат в Inbox с привязкой к проекту — это такие же задачи проекта, как next-действия
     return getAllTasks().some(function(t){
-      return t.c.tab === "next" && t.c.checked !== true && t.c.nextForProjectId === projectId;
+      return (t.c.tab === "next" || t.c.tab === "inbox") && t.c.checked !== true && t.c.nextForProjectId === projectId;
     });
+  }
+  // Невыполненные задачи проекта (next-действия и входящие, созданные со стола), старые сверху. Единое определение для экрана «Все задачи проекта»
+  // (openTaskNextPicker) и стола (deskTasksApi.projectTasks): что видно в проекте, то можно поставить на стол, и наоборот.
+  function getProjectLinkedTasks(projectId){
+    var list = getTasksForTab("next").concat(getTasksForTab("inbox")).filter(function(t){ return t.c.nextForProjectId === projectId; });
+    return list.sort(function(a,b){ return (a.c.createdAt != null ? a.c.createdAt : a.t) - (b.c.createdAt != null ? b.c.createdAt : b.t); });
   }
   // Кнопка "глаз" внизу вкладки "Next". Значение переживает перезагрузку страницы (localStorage),
   // как и другие подобные переключатели (см. bibleDebugMode_v1 в debug.js).
@@ -25266,16 +25295,23 @@
     claudeReservedTabIds().forEach(function(tid){ if(withReserved.indexOf(tid) < 0) withReserved.push(tid); });
     return mod.pickFreeTab(withReserved) || mod.pickFreeTab(base.length ? base : undefined);
   }
-  // перерисовать список задач на экране, если в нём не идёт правка
-  function claudeTasksRerender(){
+  // Перерисовать везде, где задача сейчас на экране: вкладка задач, экран «Все задачи проекта», стол. Звать renderTaskTabList(currentSettingsTab)
+  // напрямую нельзя: на экране проекта currentSettingsTab остаётся «projects» — список проектов подменил бы экран проекта (а событие агента
+  // закрыло бы его), а на столе это вкладка стола, не вкладка задач. Правка в строке не прерывается. id — задача (якорь прокрутки списка и карточка на столе)
+  function taskUiRefresh(id, anchor){
     try{
-      if(!currentSettingsTab || !TASK_TAB_IDS[currentSettingsTab]) return;
-      if(!settingsModalOverlay || !settingsModalOverlay.classList.contains("open")) return;
-      var ae = document.activeElement;
-      if(ae && ae.classList && ae.classList.contains("task-editable")) return;
-      renderTaskTabList(currentSettingsTab);
+      if(settingsModalOverlay && settingsModalOverlay.classList.contains("open")){
+        var ae = document.activeElement;
+        var editing = !!(ae && ae.classList && ae.classList.contains("task-editable"));
+        if(!editing){
+          if(activeProjectPickerRerender) activeProjectPickerRerender();
+          else if(currentSettingsTab && TASK_TAB_IDS.hasOwnProperty(currentSettingsTab)) renderTaskTabList(currentSettingsTab, anchor ? id : undefined);
+        }
+      }
     }catch(e){}
+    deskTaskRefresh(id);
   }
+  function claudeTasksRerender(id){ taskUiRefresh(id, false); }
   // у агента tabId кончились токены на задаче taskId (красный крестик): пометить задачу +N+ и снять сундучок
   function onClaudeTaskStop(taskId, tabId, t, num){
     try{
@@ -25295,7 +25331,7 @@
       task.c.inWork = false;
       saveTaskData(taskId, task.c);
       showShortToast("У агента " + n + " кончились токены: задача помечена +" + n + "+ и снята с работы", 6000);
-      claudeTasksRerender();
+      claudeTasksRerender(taskId);
     }catch(e){}
   }
   // fix.zip задачи закоммичен, а у неё стоит +N+ — агент всё-таки доделал: убираем отметку и отмечаем задачу выполненной. true — так и было
@@ -25312,7 +25348,7 @@
       saveTaskData(id, task.c);
       checkTaskDone(id);
       showShortToast("Агент " + n + " доделал задачу, fix.zip закоммичен — задача выполнена", 5000);
-      claudeTasksRerender();
+      claudeTasksRerender(id);
       return true;
     }catch(e){ return false; }
   }
@@ -25754,9 +25790,7 @@
       saveTaskData(taskId, task.c);
     }
     claudeTaskMapDel(taskId);
-    try{ // если список задач на экране — перерисовать строку
-      if(document.querySelector('.task-worktasks-btn[data-id="' + taskId + '"]') && currentSettingsTab) renderTaskTabList(currentSettingsTab, taskId);
-    }catch(e){}
+    taskUiRefresh(taskId, true); // строка на вкладке задач, на экране проекта или карточка на столе
   }
   try{ if(window.ClaudeTabMod){ window.ClaudeTabMod.onTaskResult = onClaudeTaskResult; window.ClaudeTabMod.onTaskCommit = onClaudeTaskCommit; window.ClaudeTabMod.onTaskStop = onClaudeTaskStop; } }catch(e){}
   // ---- отправка задачи агенту по часам ----
@@ -25792,9 +25826,7 @@
     function finish(state, msg, ms){
       if(msg) showShortToast(msg, ms || 6000);
       try{ clearTaskReminder(id); }catch(e){}
-      try{
-        if(document.querySelector('.task-reminder-btn[data-id="' + id + '"]') && TASK_TAB_IDS[currentSettingsTab]) renderTaskTabList(currentSettingsTab, id);
-      }catch(e){}
+      taskUiRefresh(id, true);
       return {state: state};
     }
     if(isGroupTaskId(id) && isGroupTasksReadOnly()) return finish("skip", "Задача " + q + " не отправлена агенту: общие задачи сейчас только для чтения");
@@ -28581,8 +28613,7 @@
 
     function getLinkedTasks(){
       // next-действия проекта и его входящие задачи (созданные со стола — лежат в Inbox, но привязаны к проекту)
-      var list = getTasksForTab("next").concat(getTasksForTab("inbox")).filter(function(t){ return t.c.nextForProjectId === projectId; });
-      return list.sort(function(a,b){ return (a.c.createdAt != null ? a.c.createdAt : a.t) - (b.c.createdAt != null ? b.c.createdAt : b.t); });
+      return getProjectLinkedTasks(projectId);
     }
     // "доступные" — любая незакрытая задача, ещё не привязанная ни к одному проекту, из ЛЮБОЙ
     // вкладки-хранилища, кроме "projects" (сам проект не может быть next-действием для другого
@@ -28817,6 +28848,7 @@
           '<button type="button" class="task-icon-btn task-top-btn" title="В начало списка">' + ARROW_TOP_ICON_SVG + '</button>' +
           '<button type="button" class="task-icon-btn task-bottom-btn" title="В конец списка">' + ARROW_BOTTOM_ICON_SVG + '</button>' +
           '<button type="button" class="task-icon-btn task-copy-btn" title="Копировать">' + COPY_ICON_SVG + '</button>' +
+          taskVideoBtnHtml(task) +
           '<button type="button" class="task-flag-dot' + flagClass + '" data-id="' + id + '" title="Приоритет"><span class="task-flag-dot-inner"></span></button>' +
           taskWorktasksBtnHtml(task, id) +
           taskReminderBtnHtml(task) +
@@ -28884,6 +28916,25 @@
           }, 1200);
         });
       }
+      // видео в задаче — та же логика, что в bindTaskRowActions: тап открывает с запомненного места, долгое нажатие — окно ввода места
+      var videoBtn = body.querySelector(".task-video-btn");
+      if(videoBtn){
+        var afterVideoChange = function(){ taskKeepListStill(body, function(){ renderRowView(id); }); };
+        bindTapOrHold(videoBtn, function(){
+          flushPendingTaskEdits();
+          var cur = getTaskById(id), vids = cur ? taskVideoLinks(cur.c.text) : [];
+          if(vids.length === 1){
+            var vpos = getTaskVideoPos(cur, vids[0]);
+            showShortToast(vpos > 0 ? "Видео с " + fmtVideoTime(vpos) : "Открываю видео", 1500);
+            openVideoLinkUrl(videoUrlAt(vids[0], vpos));
+          }else{
+            openTaskVideoPlaque(id, afterVideoChange);
+          }
+        }, function(){
+          flushPendingTaskEdits();
+          openTaskVideoPlaque(id, afterVideoChange);
+        });
+      }
       // ИЗМЕНЕНО — тот же цикл тап/долгое нажатие, что и в bindTaskRowActions выше (bindTapOrHold).
       var worktasksBtn = body.querySelector(".task-worktasks-btn");
       if(worktasksBtn){
@@ -28944,6 +28995,7 @@
           '<button type="button" class="task-icon-btn task-bottom-btn" title="В конец списка">' + ARROW_BOTTOM_ICON_SVG + '</button>' +
           '<button type="button" class="task-icon-btn task-copy-btn" title="Копировать">' + COPY_ICON_SVG + '</button>' +
           '<button type="button" class="task-icon-btn task-attach-btn" title="Вставить картинку">' + PAPERCLIP_ICON_SVG + '</button>' +
+          taskVideoBtnHtml(task) +
           '<button type="button" class="task-flag-dot' + flagClass + '" data-id="' + id + '" title="Приоритет"><span class="task-flag-dot-inner"></span></button>' +
           taskWorktasksBtnHtml(task, id) +
           taskReminderBtnHtml(task) +

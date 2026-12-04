@@ -1,5 +1,6 @@
 /* ===========================================================================
    desk.js
+   Версия: 9.0 (04.12)
    Версия: 8.3 (03.12) — новые задачи прямо со стола: кнопка «новая задача» (`deskNewTaskBtn`, в нижнем ряду перед «скопированной задачей») открывает окно ввода; страница стола = один проект. Если у страницы проекта ещё нет (или он выполнен/удалён), окно просит ввести название проекта (`deskDlgProj`) и текст задачи: создаются проект (вкладка «Projects») и задача в «Inbox» с привязкой к проекту, карточка задачи встаёт на стол. Дальше новые задачи этой страницы идут в тот же проект (в окне — подпись «Проект: …»). Проект страницы — `page.projectId` (уходит в облако вместе со страницей). Нужен my.js 162.7 (`deskTasksApi.createProject`/`createInboxTask`/`projectAlive`/`projectName`). Откат: desk.js 8.2.
    Версия: 8.2 (02.12) — карточка задачи на столе: масштабируется ЦЕЛИКОМ, как картинка (внутри всегда сверстана на базовой ширине вкладок задач, снаружи — `transform: scale`; число строк текста, кнопки и поля не меняются; щипок и точка в углу — по диагонали); перемещение свободное, а не только по одной оси (на карточке и её содержимом `touch-action:none`, иначе браузер забирал жест на родной скролл). Нужен только desk.js. Откат: desk.js 8.1.
    Версия: 8.1 (02.12)
@@ -413,9 +414,17 @@ var MAX_ZOOM = 5;
   // скопированные задачи, которых ещё нет на столе (ни на одной странице)
   function availableTasks(){
     if(!tasksApi || !data) return [];
-    var on = onDeskTaskIds(), list = [], out = [];
+    var on = onDeskTaskIds(), list = [], out = [], seen = {};
     try{ list = tasksApi.copied(); }catch(e){ list = []; }
-    for(var i = 0; i < list.length; i++) if(!on[list[i].id]) out.push(list[i]);
+    for(var i = 0; i < list.length; i++) if(!on[list[i].id]){ out.push(list[i]); seen[list[i].id] = true; }
+    // задачи проекта этой страницы (те же, что на экране «Все задачи проекта»), которых ещё нет на столе: новые задачи проекта можно поставить на стол
+    try{
+      var pg = page();
+      if(pg && pg.projectId && tasksApi.projectTasks && tasksApi.projectAlive(pg.projectId)){
+        var pl = tasksApi.projectTasks(pg.projectId);
+        for(var j = 0; j < pl.length; j++) if(!on[pl[j].id] && !seen[pl[j].id]){ out.push(pl[j]); seen[pl[j].id] = true; }
+      }
+    }catch(e2){}
     return out;
   }
   // Ширина карточки задачи на вкладках задач (modals.css, .task-grid-list): одна колонка; от 788 px ширины окна — две, от 1182 — три,
@@ -456,16 +465,60 @@ var MAX_ZOOM = 5;
       tasksChangedTimer = null;
       if(!data || !tasksApi) return;
       var removed = pruneTasks() || [];
-      if(!removed.length || !rootEl()) return;
-      for(var i = 0; i < removed.length; i++){
-        var el = itemEl(removed[i]);
-        if(el && el.parentNode) el.parentNode.removeChild(el);
-        if(selId === removed[i]) selId = null;
+      if(!rootEl()) return;
+      if(removed.length){
+        for(var i = 0; i < removed.length; i++){
+          var el = itemEl(removed[i]);
+          if(el && el.parentNode) el.parentNode.removeChild(el);
+          if(selId === removed[i]) selId = null;
+        }
+        restack();
+        syncSelectionView();
+        updateBar();
       }
-      restack();
-      syncSelectionView();
-      updateBar();
+      refreshChangedTasks(); // задача изменилась где-то ещё (вкладка задач, экран проекта, другое устройство, агент) — карточка показывает свежее
     }, 120);
+  }
+  // Вид задачи на момент последней отрисовки карточки (my.js tasksApi.sig): по нему видно, что карточка устарела
+  var taskSigs = {};
+  function taskSigOf(taskId){
+    try{ return tasksApi && tasksApi.sig ? String(tasksApi.sig(taskId)) : ""; }catch(e){ return ""; }
+  }
+  // в карточке идёт правка текста (поле в фокусе): перерисовывать её нельзя — оборвётся ввод
+  function taskCardEditing(el){
+    var ae = document.activeElement;
+    return !!(el && ae && el.contains(ae) && ae.className && String(ae.className).indexOf("task-editable") !== -1);
+  }
+  function remountTaskCard(it){
+    var el = itemEl(it.id);
+    if(!el) return;
+    mountTask(it);
+    var sz = stageSize();
+    applyRect(el, rectOf(it, sz.w, sz.h));
+    if(selId === it.id) syncSelectionView();
+  }
+  function refreshChangedTasks(){
+    if(!tasksApi || !tasksApi.sig || !data || !rootEl()) return;
+    var its = page().items;
+    for(var i = 0; i < its.length; i++){
+      var it = its[i];
+      if(it.type !== "task") continue;
+      var el = itemEl(it.id);
+      if(!el || taskSigs[it.id] === taskSigOf(it.taskId) || taskCardEditing(el)) continue;
+      remountTaskCard(it);
+    }
+  }
+  // my.js: у задачи изменилось то, что видно на карточке (статус агента, время, приоритет…) — перерисовать её карточку на текущей странице
+  function refreshTask(taskId){
+    if(!tasksApi || !data || !rootEl()) return;
+    var its = page().items;
+    for(var i = 0; i < its.length; i++){
+      var it = its[i];
+      if(it.type !== "task" || it.taskId !== taskId) continue;
+      var el = itemEl(it.id);
+      if(!el || taskCardEditing(el)) continue;
+      remountTaskCard(it);
+    }
   }
   // палец лёг в поле правки задачи: там свайп двигает каретку/выделение, карточку не таскаем
   function inTaskEditor(target, root){
@@ -513,6 +566,7 @@ var MAX_ZOOM = 5;
   function mountTask(it){
     if(!tasksApi) return;
     tasksApi.mount(it.taskId, function(){ afterTask(it.id); });
+    taskSigs[it.id] = taskSigOf(it.taskId);
   }
   function addTaskItem(taskId){
     var pg = page();
@@ -546,8 +600,8 @@ var MAX_ZOOM = 5;
     var list = availableTasks();
     var o = q("deskTaskPick"), box = q("deskTaskPickBox");
     if(!o || !box) return;
-    if(!list.length){ toast("Нет скопированных задач."); updateBar(); return; }
-    var h = '<div class="desk-tp-cap">Добавить скопированную задачу</div>';
+    if(!list.length){ toast("Нет задач для добавления."); updateBar(); return; }
+    var h = '<div class="desk-tp-cap">Добавить задачу на стол</div>';
     for(var i = 0; i < list.length; i++){
       h += '<button type="button" class="desk-tp-card" data-task="' + esc(list[i].id) + '"><i class="' + esc((list[i].flagClass || "").replace(/^\s+/, "")) + '"></i>' +
         '<span class="desk-tp-text">' + esc(list[i].text) + '</span></button>';
@@ -1050,7 +1104,7 @@ var MAX_ZOOM = 5;
           '<div class="desk-tools" id="deskPageTools">' +
             '<button type="button" class="desk-ib" id="deskDrawBtn" title="Рисование">' + ICON.draw + '</button>' +
             '<button type="button" class="desk-ib" id="deskNewTaskBtn" title="Новая задача (в проект этого стола)">' + ICON.newTask + '</button>' +
-            '<button type="button" class="desk-ib" id="deskAddTaskBtn" title="Добавить скопированную задачу" style="display:none;">' + ICON.addTask + '</button>' +
+            '<button type="button" class="desk-ib" id="deskAddTaskBtn" title="Добавить задачу на стол" style="display:none;">' + ICON.addTask + '</button>' +
             '<button type="button" class="desk-ib" id="deskAddImgBtn" title="Добавить картинки">' + ICON.addImg + '</button>' +
             '<button type="button" class="desk-ib" id="deskAddCardBtn" title="Добавить карточку, книгу или заметку">' + ICON.addCard + '</button>' +
             '<button type="button" class="desk-ib" id="deskAddPageBtn" title="Новая страница">' + ICON.addPage + '</button>' +
@@ -2663,7 +2717,8 @@ var MAX_ZOOM = 5;
 
   return {
     renderSettingsTabDesk: renderSettingsTabDesk,
-    tasksChanged: tasksChanged, // my.js: задачи изменились (выполнены/удалены) — убрать их карточки со стола
+    tasksChanged: tasksChanged, // my.js: задачи изменились (выполнены/удалены) — убрать их карточки со стола, перерисовать изменившиеся
+    refreshTask: refreshTask,   // my.js: у задачи изменился статус агента/время/приоритет — перерисовать её карточку
     applyRemote: applyRemote,   // my.js: записи раскладки, пришедшие с других устройств
     resyncAll: resyncAll,       // my.js: сменилась область синхронизации — отправить раскладку заново
     imageAdapter: imageAdapter  // my.js: registerFileRegistryAdapter("desk", …)
