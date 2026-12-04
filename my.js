@@ -1,6 +1,7 @@
 /* ===========================================================================
    my.js
    Основная логика приложения «График чтения Библии»
+   Версия: 165.0 (04.12) — структурная правка: «Основное устройство» для агентов (вкладка «Синхронизация» → галочка «Это основное устройство»). Задачи на вкладке «В работе» отдаются агентам Claude на основном устройстве (телефон), а на остальных (планшет) агентов входить не нужно: чемоданчик на втором устройстве открывает ту же плашку с номерами 1…N (число агентов основное устройство публикует само, `state[\"__claudeMain\"]` = «v1:<deviceId>:<N>»), а выбор уходит через облако как факт «задача отдана агенту N» — поля задачи `c.claudeReq` ({n, mode, imm, prev, t}: запрос, пока основное устройство не забрало) и `c.claudeN` (номер агента: цифра вместо чемоданчика на обоих устройствах). Основное устройство забирает запросы (`claudeRemoteProcess` — после слияния с облаком, при запуске и возврате в приложение), отправляет задачу своему агенту обычным путём (`sendTaskToClaude`: очередь, fix.zip, картинки, +N+) и снимает запрос; сбой — чемоданчик возвращается как был. Долгое нажатие на неактивный чемоданчик на втором устройстве — «любому свободному агенту» (n = 0): свободного выбирает основное устройство. Отправка «по часам» идёт только с основного устройства. Откат: my.js 164.1, sw.js v0.39.444.
    Версия: 164.1 (04.12) — единый экран карт с отметками (mapsnav.js 1.0): заголовок «Карты дней года» — выпадающий список (все привычки, «Карта настроений», «Карта дней года»), как у карты привычки (itemcards.js 55.1) и карты настроений (mood.js 1.6); провайдер списка и переходов — `mapsNavProvider` (после `refreshYearGridIfOpen`); карта на чужой вкладке помнится в `yearOpenedFromMaps` (чтобы «назад» из дня возвращало к карте), повторное нажатие на язычок «Карта дней года» при чужой карте на экране открывает именно её, фоновое обновление года не затирает чужую карту. Откат: my.js 164.0.
    Версия: 164.0 (04.12) — структурная правка: экран «Сегодня» (вкладка `set2s_20`, кнопка `settingsTabSet2Btn20`, модуль `today.js`, `renderSettingsTabToday` и `openTodayDayNote`): боковой ряд «Активности», самая верхняя вкладка ряда (`TODAY_TAB_KEY` в `ACTIVITIES_STACK_TABS`/`ACTIVITIES_STACK_BTN_IDS`/`SET2_TAB_IDS`). Карточка «Мой дневник» и карта дней берутся у itemcards.js 55.0 (`todayCardNode`/`todayRun`/`todayMapBuild`), заметка дня открывается тем же переходом на «Мои заметки», что и из схемы «Мой дневник» — «назад» возвращает на «Сегодня». Откат: my.js 163.1.
    Версия: 163.1 (04.12) — задача с текстом «Привет» уходит агенту как «Обычная задача» даже в режиме fix.zip (`claudeIsHelloText` в `sendTaskToClaude`): перерыв «Агенты не должны работать» задерживает только настоящие fix.zip, «Привет» идёт и в нерабочее время. Откат: my.js 163.0.
@@ -3753,6 +3754,7 @@
     // mdeditor.js).
     if(MdEditor && MdEditor.refreshBookmarksFromState) MdEditor.refreshBookmarksFromState();
     refreshHiddenTabsFromState(); // скрытые вкладки приходят из облака вместе с state
+    claudeAfterMerge(); // «основное устройство» для агентов: запросы с других устройств и число агентов
     refreshBooksViewModeFromState(); // режим показа списка книг — тоже из облака
     refreshTabOrderFromState(); // порядок язычков тоже приходит из облака вместе с state
     refreshTabMarksFromState(); // «заходил сегодня» на ИПКД / настроение / Red — тоже из облака
@@ -4954,7 +4956,11 @@
     try{ drainWidgetMood(); }catch(e){} // настроения, отмеченные кнопками карточки «Как настроение?» в виджете
     widgetsFeedTouch(); // карточки «задачи» и «события календаря» в виджетах: время ушло вперёд
     try{ deskCloudSyncSoon(1500); }catch(e){} // раскладка «Стола» с других устройств
+    try{ claudeAfterMerge(); }catch(e){} // основное устройство: число агентов и запросы, пришедшие пока приложение было свёрнуто
   };
+  // запуск: число агентов основного устройства и запросы, ждущие в облаке (state к этому времени уже загружен и слит с облаком)
+  setTimeout(function(){ try{ claudeAfterMerge(); }catch(e){} }, 4000);
+  setTimeout(function(){ try{ claudeAfterMerge(); }catch(e){} }, 15000);
   // APK: кнопка «развернуть» плавающего видео (FloatingVideo.kt) — открыть вкладку-сайт `utab_<id>`; сама вкладка, показавшись, забирает видео обратно.
   // APK: нажатие на раскрытую карточку острова (InAppIsland) — открыть вкладку занятия: «Помодоро», «Музыка», «Тренировки» или вкладку-сайт с видео.
   var ISLAND_OPEN_TABS = { set2s_16: 1, set2s_11: 1, workouts: 1, set2s_10: 1 };
@@ -21007,6 +21013,10 @@
           '<div class="modal-note" id="settingsSyncNote" style="margin-bottom:12px;"></div>' +
           '<button class="modal-btn" id="settingsSyncNowBtn">Синхронизировать сейчас</button>' +
           '<div class="modal-section">' +
+            '<div class="settings-row"><span>Это основное устройство</span><input type="checkbox" id="settingsClaudeMainCb"' + (claudeIsMainDevice() ? " checked" : "") + '></div>' +
+            '<p class="modal-note" id="settingsClaudeMainNote"></p>' +
+          '</div>' +
+          '<div class="modal-section">' +
             '<button class="modal-btn danger" id="settingsDisconnectBtn">Отключить синхронизацию на этом устройстве</button>' +
             '<p class="modal-note">Это не удалит облачную копию — просто это устройство перестанет с ней сверяться.</p>' +
           '</div>' +
@@ -21035,6 +21045,19 @@
         doCloudSync();
         var note = document.getElementById("settingsSyncNote");
         if(note) note.textContent = "Синхронизация запущена…";
+      });
+      var claudeMainCb = document.getElementById("settingsClaudeMainCb");
+      var claudeMainNote = document.getElementById("settingsClaudeMainNote");
+      var claudeMainNoteRefresh = function(){
+        if(!claudeMainNote) return;
+        claudeMainNote.textContent = "Задачи на вкладке «В работе» будут отдаваться агентам на этом устройстве." +
+          (claudeRemoteActive() ? " Сейчас основным отмечено другое устройство — если отметить это, оно перестанет быть основным." : "");
+      };
+      claudeMainNoteRefresh();
+      if(claudeMainCb) claudeMainCb.addEventListener("change", function(){
+        claudeMainSet(this.checked);
+        if(this.checked) claudeRemoteProcess(); // запросы, что уже ждут в облаке, забираем сразу
+        claudeMainNoteRefresh();
       });
       document.getElementById("settingsDisconnectBtn").addEventListener("click", function(){
         openAppConfirmBar("Отключить это устройство от синхронизации? Локальный прогресс сохранится.", function(){
@@ -25236,6 +25259,7 @@
     var task = getTaskById(id);
     if(!task) return null;
     claudeTaskMapDel(id); // цифра вкладки Claude (только на этом устройстве) снимается вместе с отметкой
+    delete task.c.claudeReq; delete task.c.claudeN; // и синхронизируемые: запрос основному устройству и номер агента
     task.c.inWork = false;
     saveTaskData(id, task.c);
     return "off";
@@ -25296,9 +25320,85 @@
   function claudeTaskNumber(task, id){
     if(getTaskWorkState(task) === "off") return 0;
     var rec = claudeTaskMapLoad()[id], mod = window.ClaudeTabMod;
-    if(!rec || !mod || typeof mod.tabIds !== "function") return 0;
-    var i = mod.tabIds().indexOf(rec.tab);
-    return i >= 0 ? i + 1 : 0;
+    if(rec && mod && typeof mod.tabIds === "function"){
+      var i = mod.tabIds().indexOf(rec.tab);
+      if(i >= 0) return i + 1;
+    }
+    // задача отдана агенту с другого устройства: номер ездит вместе с задачей (запрос ещё не забран — c.claudeReq, уже отправлена — c.claudeN)
+    var c = task && task.c ? task.c : null;
+    if(c && c.claudeReq && typeof c.claudeReq === "object"){
+      var rn = parseInt(c.claudeReq.n, 10) || 0;
+      if(rn > 0) return rn;
+    }
+    var cn = c ? (parseInt(c.claudeN, 10) || 0) : 0;
+    return cn > 0 ? cn : 0;
+  }
+  // запрос «отдать агенту» ждёт, пока основное устройство его заберёт
+  function claudeTaskRemotePending(task){
+    return !!(task && task.c && task.c.claudeReq && typeof task.c.claudeReq === "object" && getTaskWorkState(task) !== "off");
+  }
+  // ---- «Основное устройство» для агентов ----
+  // Агенты Claude (вкладки с входом в аккаунты) живут на одном устройстве — основном (телефон). Остальные устройства (планшет) задачи агентам
+  // не отправляют сами, а отдают основному через облако: в задаче лежит запрос c.claudeReq, основное устройство его забирает и отправляет.
+  // Кто основной и сколько у него агентов — в state[\"__claudeMain\"] строкой «v1:<deviceId>:<N>» (строка, а не объект: Firebase отбрасывает
+  // пустые значения, и «снять галочку» не дошло бы до других устройств; пустой deviceId = основного устройства нет).
+  var CLAUDE_MAIN_KEY = "__claudeMain";
+  var CLAUDE_MAIN_PREFIX = "v1:";
+  var CLAUDE_REQ_MAX_AGE_MS = 24 * 3600 * 1000; // запрос старше суток основное устройство не выполняет
+  function claudeMainParse(){
+    var r = state[CLAUDE_MAIN_KEY], v = (r && typeof r.c === "string") ? r.c : "";
+    if(v.indexOf(CLAUDE_MAIN_PREFIX) !== 0) return {dev: "", n: 0};
+    var p = v.slice(CLAUDE_MAIN_PREFIX.length).split(":");
+    return {dev: p[0] || "", n: Math.max(0, parseInt(p[1], 10) || 0)};
+  }
+  function claudeMainWrite(dev, n){
+    var val = CLAUDE_MAIN_PREFIX + (dev || "") + ":" + (n | 0);
+    var cur = state[CLAUDE_MAIN_KEY];
+    if(cur && cur.c === val) return false;
+    state[CLAUDE_MAIN_KEY] = {c: val, t: Date.now()};
+    saveLocalStateNow();
+    scheduleCloudPush();
+    return true;
+  }
+  function claudeIsMainDevice(){
+    var m = claudeMainParse();
+    return !!m.dev && m.dev === getDeviceId();
+  }
+  // агентов отдаёт другое устройство (основное — не это, и синхронизация подключена)
+  function claudeRemoteActive(){
+    var m = claudeMainParse();
+    return !!syncId && !!m.dev && m.dev !== getDeviceId();
+  }
+  // основное устройство публикует число своих агентов (ничего не пишет, если оно не изменилось)
+  function claudeMainPublish(){
+    try{
+      if(!claudeIsMainDevice()) return;
+      var mod = window.ClaudeTabMod;
+      var n = (mod && typeof mod.tabIds === "function") ? mod.tabIds().length : 0;
+      claudeMainWrite(getDeviceId(), n);
+    }catch(e){}
+  }
+  function claudeMainSet(on){
+    if(on){
+      var mod = window.ClaudeTabMod;
+      var n = (mod && typeof mod.tabIds === "function") ? mod.tabIds().length : 0;
+      claudeMainWrite(getDeviceId(), n);
+    }else if(claudeIsMainDevice()){
+      claudeMainWrite("", 0);
+    }
+  }
+  // id «вкладок» агентов основного устройства, как их видит второе устройство: r1, r2 … rN
+  function claudeRemoteTabIds(){
+    var n = claudeMainParse().n, out = [];
+    for(var i = 1; i <= n; i++) out.push("r" + i);
+    return out;
+  }
+  function claudeIsRemoteTabId(tid){ return typeof tid === "string" && /^r\d+$/.test(tid); }
+  // вкладки агентов, между которыми выбирает человек: свои, а если агентов отдаёт основное устройство — его
+  function claudeAgentTabIds(){
+    if(claudeRemoteActive()) return claudeRemoteTabIds();
+    var mod = window.ClaudeTabMod;
+    return (mod && typeof mod.tabIds === "function") ? mod.tabIds() : [];
   }
   // fix.zip этой задачи успешно закоммичен (только у кнопки с цифрой агента)
   function claudeTaskCommitted(id){
@@ -25346,9 +25446,8 @@
   // {n, tabId}: агент, которому принадлежит недоделанная задача (+N+), если такая вкладка Claude есть; иначе null
   function claudeTaskMarkTarget(task){
     var n = claudeMarkOf(task && task.c && task.c.text);
-    var mod = window.ClaudeTabMod;
-    if(!n || !mod || typeof mod.tabIds !== "function") return null;
-    var ids = mod.tabIds();
+    if(!n) return null;
+    var ids = claudeAgentTabIds();
     return n <= ids.length ? {n: n, tabId: ids[n - 1]} : null;
   }
   // id вкладок агентов, за которыми есть недоделанная задача: ищем по ВСЕМ невыполненным задачам, а не только «в работе»
@@ -25407,6 +25506,7 @@
       if(rec && rec.tab && rec.tab !== tabId) return; // задачу тем временем отправили другому агенту — это старая остановка
       if(claudeMarkOf(task.c.text) !== n) task.c.text = claudeMarkSet(task.c.text, n);
       claudeTaskMapDel(taskId);   // цифра сундучка (только на этом устройстве) снимается
+      delete task.c.claudeReq; delete task.c.claudeN; // номер агента на других устройствах — тоже
       task.c.inWork = false;
       saveTaskData(taskId, task.c);
       showShortToast("У агента " + n + " кончились токены: задача помечена +" + n + "+ и снята с работы", 6000);
@@ -25423,6 +25523,7 @@
       if(!n) return false;
       task.c.text = claudeMarkStrip(task.c.text);
       task.c.inWork = false;
+      delete task.c.claudeReq; delete task.c.claudeN;
       claudeTaskMapDel(id);
       saveTaskData(id, task.c);
       checkTaskDone(id);
@@ -25435,16 +25536,25 @@
   function taskWorktasksBtnHtml(task, id){
     var n = claudeTaskNumber(task, id);
     var qk = n ? claudeTaskQueueKind(id) : "";
+    var rp = claudeTaskRemotePending(task); // запрос агенту ждёт основное устройство
+    if(n && !qk && rp) qk = "remote";
     // слева от сундучка на вкладке «Задачи в работе»: отправить задачу выбранному агенту сразу, мимо очереди
     var sendNow = (currentSettingsTab === "worktasks" && !(isGroupTaskId(id) && isGroupTasksReadOnly()))
       ? '<button type="button" class="task-icon-btn task-sendnow-btn" data-id="' + id + '" title="Отправить сразу выбранному агенту (мимо очереди)">' + SEND_NOW_ICON_SVG + '</button>' : '';
     return sendNow + '<button type="button" class="task-icon-btn task-worktasks-btn' + taskWorktasksBtnClass(task) + (n ? ' has-claude-num' : '') + (n && claudeTaskCommitted(id) ? ' committed' : '') + (qk ? ' is-queued' : '') + '" data-id="' + id + '" title="' +
-      (qk ? 'В очереди: Claude ' + n + (qk === "fix" ? ' (fix.zip)' : '') : (n ? 'В работе: отправлено в Claude ' + n : 'В работе')) + '">' + (n ? '<span class="task-claude-num">' + n + '</span>' : TASK_MOVE_ICON_SVG("worktasks")) + '</button>';
+      (qk === "remote" ? 'Ждёт отправки с основного устройства: Claude ' + n : qk ? 'В очереди: Claude ' + n + (qk === "fix" ? ' (fix.zip)' : '') : (n ? 'В работе: отправлено в Claude ' + n : (rp ? 'Ждёт отправки свободному агенту с основного устройства' : 'В работе'))) + '">' + (n ? '<span class="task-claude-num">' + n + '</span>' : TASK_MOVE_ICON_SVG("worktasks")) + '</button>';
   }
   // долгое нажатие на неактивный чемоданчик: задача уходит свободному агенту (вкладке Claude без задач последние 5 ч 1 мин).
   // Режим («fix.zip» / «Обычная задача») спрашивается той же второй плашкой; вкладка выбирается после выбора режима. after() — перерисовка строки
   function sendTaskToFreeClaude(id, after){
     var mod = window.ClaudeTabMod;
+    if(claudeRemoteActive()){ // агентов отдаёт основное устройство: свободного выберет оно (запрос с n = 0)
+      var mkr = claudeTaskMarkTarget(getTaskById(id));
+      openClaudeTaskModePicker(function(mode){
+        if(claudeRemoteSubmit(id, (mkr && mode === "fix") ? mkr.n : 0, mode, false) && typeof after === "function") after();
+      }, mkr ? {title: "Агент " + mkr.n + " не доделал задачу", fixLabel: "Доделать (fix.zip, тот же диалог)"} : undefined);
+      return;
+    }
     if(!mod || typeof mod.pickFreeTab !== "function" || typeof mod.canSendTask !== "function" || !mod.canSendTask()){
       showShortToast("Отправка задачи в Claude работает только в приложении (APK) с обновлённой оболочкой", 4000);
       return;
@@ -25498,7 +25608,8 @@
   function openClaudeTaskPicker(id, onPick){
     closeClaudeTaskPicker();
     var mod = window.ClaudeTabMod;
-    var canSend = !!(mod && typeof mod.canSendTask === "function" && mod.canSendTask());
+    var remote = claudeRemoteActive(); // агентов отдаёт основное устройство: номера берём у него, отправка — запросом через облако
+    var canSend = remote ? claudeMainParse().n > 0 : !!(mod && typeof mod.canSendTask === "function" && mod.canSendTask());
     // у недоделанной задачи (+N+) агент один — тот же, у которого она осталась: вкладку выбирать не нужно, спрашиваем только режим
     var mk = canSend ? claudeTaskMarkTarget(getTaskById(id)) : null;
     if(mk){
@@ -25513,12 +25624,15 @@
     var box = document.createElement("div");
     box.className = "claude-pick";
     if(!canSend){
-      box.innerHTML = '<div class="claude-pick-note">Отправка задачи в Claude работает только в приложении (APK) с обновлённой оболочкой. Обновите приложение.</div>';
+      box.innerHTML = remote
+        ? '<div class="claude-pick-note">На основном устройстве пока нет агентов: откройте на нём приложение, чтобы оно сообщило их число.</div>'
+        : '<div class="claude-pick-note">Отправка задачи в Claude работает только в приложении (APK) с обновлённой оболочкой. Обновите приложение.</div>';
     }else{
       var rec = claudeTaskMapLoad()[id], cur = rec ? rec.tab : null;
-      box.innerHTML = '<div class="claude-pick-title">Отправить задачу в Claude</div><div class="claude-pick-row"></div>';
+      if(remote){ var curTask = getTaskById(id), cn = claudeTaskNumber(curTask, id); cur = cn > 0 ? "r" + cn : null; }
+      box.innerHTML = '<div class="claude-pick-title">' + (remote ? "Отправить задачу агенту на основном устройстве" : "Отправить задачу в Claude") + '</div><div class="claude-pick-row"></div>';
       var row = box.querySelector(".claude-pick-row");
-      mod.tabIds().forEach(function(tid, i){
+      claudeAgentTabIds().forEach(function(tid, i){
         var bt = document.createElement("button");
         bt.type = "button";
         bt.className = "claude-sub-tab" + (tid === cur ? " active" : "");
@@ -25526,7 +25640,7 @@
         bt.innerHTML = mod.tabIconHtml(i + 1);
         // ожидание токенов у агента не сбросилось — кнопка остаётся серой (класс waiting), но отправка разрешена:
         // у агента могло остаться немного токенов, задача может успеть выполниться
-        var waitEnd = (typeof mod.tokenWaitEnd === "function") ? mod.tokenWaitEnd(tid) : 0;
+        var waitEnd = (!remote && typeof mod.tokenWaitEnd === "function") ? mod.tokenWaitEnd(tid) : 0;
         if(waitEnd > Date.now()){
           var wd = new Date(waitEnd), wt = ("0" + wd.getHours()).slice(-2) + ":" + ("0" + wd.getMinutes()).slice(-2);
           bt.classList.add("waiting");
@@ -25638,6 +25752,8 @@
   }
   function sendTaskToClaude(id, tabId, mode, immediate){
     if(isGroupTaskId(id) && isGroupTasksReadOnly()) return false;
+    // агента выбрали из списка основного устройства (r1…rN, r0 — любой свободный): задача уходит ему запросом через облако
+    if(claudeIsRemoteTabId(tabId)) return claudeRemoteSubmit(id, parseInt(tabId.slice(1), 10) || 0, mode, !!immediate);
     var task = getTaskById(id), mod = window.ClaudeTabMod;
     if(!task) return false;
     var plain = mode === "plain" || claudeIsHelloText(task.c.text || ""); // «Обычная задача»: без архива репозитория и без автокоммита
@@ -25724,6 +25840,104 @@
     }
     return true;
   }
+  // ---- отдать задачу агенту на основном устройстве (это устройство — не основное) ----
+  // n — номер агента основного устройства (1…N) или 0 — «любой свободный». В задачу пишется запрос c.claudeReq, она получает «в работе» и цифру
+  // агента (c.claudeN) — это и есть синхронизируемый факт «задача отдана агенту N»; сам запрос основное устройство заберёт при ближайшей синхронизации.
+  function claudeRemoteSubmit(id, n, mode, immediate){
+    if(isGroupTaskId(id) && isGroupTasksReadOnly()) return false;
+    var task = getTaskById(id);
+    if(!task) return false;
+    var plain = mode === "plain" || claudeIsHelloText(task.c.text || "");
+    var mk = plain ? null : claudeTaskMarkTarget(task); // недоделанная (+N+) задача уходит своему агенту
+    if(mk) n = mk.n;
+    var rawText = claudeMarkStrip(String(task.c.text || "")).trim();
+    var textOnly = rawText.replace(/!\[\[([^\[\]\n]+)\]\]/g, "").trim();
+    if(!textOnly && !claudeTaskImageNames(rawText).length){ showShortToast("У задачи нет текста — отправлять нечего", 2600); return false; }
+    var cnt = claudeMainParse().n;
+    if(cnt <= 0){ showShortToast("На основном устройстве пока нет агентов", 4000); return false; }
+    if(n > cnt){ showShortToast("На основном устройстве нет агента " + n, 4000); return false; }
+    var c = task.c;
+    var prev = (c.claudeReq && c.claudeReq.prev !== undefined) ? c.claudeReq.prev : (c.inWork || false); // состояние ДО первой отправки
+    c.claudeReq = {n: n, mode: plain ? "plain" : "fix", imm: !!immediate, prev: prev, t: Date.now()};
+    c.inWork = "work";
+    if(n > 0) c.claudeN = n; else delete c.claudeN;
+    saveTaskData(id, c);
+    showShortToast("Задача отдана " + (n > 0 ? "агенту " + n : "свободному агенту") + " на основном устройстве — оно отправит её при следующей синхронизации", 4200);
+    return true;
+  }
+  // основное устройство: забрать запросы других устройств и отправить задачи своим агентам обычным путём (sendTaskToClaude)
+  var claudeRemoteBusy = {};
+  // после слияния с облаком, при запуске и возврате в приложение: основное устройство публикует число агентов и забирает запросы; галочка в настройках — по свежим данным
+  function claudeAfterMerge(){
+    setTimeout(function(){
+      try{
+        claudeMainPublish();
+        claudeRemoteProcess();
+        var cb = document.getElementById("settingsClaudeMainCb");
+        if(cb) cb.checked = claudeIsMainDevice();
+      }catch(e){}
+    }, 0);
+  }
+  function claudeRemoteProcess(){
+    try{
+      if(!claudeIsMainDevice()) return;
+      getAllTasks().forEach(function(t){
+        if(!t.c || !t.c.claudeReq || typeof t.c.claudeReq !== "object" || claudeRemoteBusy[t.id]) return;
+        claudeRemoteBusy[t.id] = true;
+        setTimeout(function(){ delete claudeRemoteBusy[t.id]; }, 8000);
+        try{ claudeRemoteHandle(t.id); }catch(e){ if(window.Debug) window.Debug.log("claudeRemoteHandle: " + (e && e.message ? e.message : e)); }
+      });
+    }catch(e){}
+  }
+  function claudeRemoteHandle(id){
+    var task = getTaskById(id);
+    if(!task || !task.c.claudeReq) return;
+    var c = task.c, req = c.claudeReq;
+    var n = parseInt(req.n, 10) || 0, mode = req.mode === "plain" ? "plain" : "fix", imm = !!req.imm;
+    var prev = req.prev === undefined ? false : req.prev;
+    function giveUp(msg){ // отправить не вышло: запрос снимается, чемоданчик возвращается как был (синхронизируется на другое устройство)
+      delete c.claudeReq; delete c.claudeN; c.inWork = prev;
+      saveTaskData(id, c);
+      if(msg) showShortToast(msg, 6000);
+      taskUiRefresh(id, true);
+    }
+    if(c.checked === true){ delete c.claudeReq; delete c.claudeN; saveTaskData(id, c); return; }
+    if(Date.now() - (req.t || 0) > CLAUDE_REQ_MAX_AGE_MS){ giveUp("Запрос агенту старше суток — не отправлен"); return; }
+    var mod = window.ClaudeTabMod;
+    var ids = (mod && typeof mod.tabIds === "function") ? mod.tabIds() : [];
+    var tabId = null;
+    if(n > 0){
+      tabId = ids[n - 1];
+      if(!tabId){ giveUp("На этом устройстве нет агента " + n + " — задача, отданная с другого устройства, не отправлена"); return; }
+    }else{
+      claudeLastModeSave(mode); // отправка по часам тем же режимом
+      tabId = claudePickFreeTab();
+      if(!tabId){ // свободных нет — ждём первого освободившегося (срок c.remindAt, дальше её отправит sendDueTaskToFreeClaude), как у долгого нажатия на этом устройстве
+        var at = (mod && typeof mod.nextFreeAt === "function") ? mod.nextFreeAt() : 0;
+        delete c.claudeReq; delete c.claudeN; c.inWork = prev;
+        if(at){
+          c.remindAt = Math.max(at, Date.now());
+          saveTaskData(id, c);
+          try{ Notifications.schedule(); }catch(e){}
+          var d = new Date(at);
+          showShortToast("Задача с другого устройства: свободных агентов нет — уйдёт сама, как освободится первый (около " + ("0" + d.getHours()).slice(-2) + ":" + ("0" + d.getMinutes()).slice(-2) + ")", 6000);
+        }else{
+          saveTaskData(id, c);
+          showShortToast("Задача с другого устройства не отправлена: свободных агентов нет", 6000);
+        }
+        taskUiRefresh(id, true);
+        return;
+      }
+    }
+    // sendTaskToClaude запомнит «прежнее состояние» из inWork и сам выставит «в работе» — поэтому возвращаем прежнее и снимаем запрос ДО вызова
+    delete c.claudeReq;
+    c.inWork = prev;
+    c.claudeN = ids.indexOf(tabId) + 1;
+    if(!sendTaskToClaude(id, tabId, mode, imm)){ giveUp(null); return; }
+    var rec = claudeTaskMapLoad()[id], nn = (rec && ids.indexOf(rec.tab) >= 0) ? ids.indexOf(rec.tab) + 1 : 0; // +N+ мог направить задачу другому агенту
+    if(nn > 0 && c.claudeN !== nn){ c.claudeN = nn; saveTaskData(id, c); }
+    taskUiRefresh(id, true);
+  }
   function claudeQueuedToast(kind, n){
     if(claudeOffline()) return "Нет интернета: задача уйдёт агенту" + (n ? " " + n : "") + ", как только появится сеть";
     if(kind === "fix"){ // перерыв «Агенты не должны работать» (экран «Агенты» вкладки Claude): fix.zip ждёт его конца
@@ -25777,10 +25991,11 @@
         var b = btns[i], id = b.getAttribute("data-id");
         var n = (b.textContent || "").trim();
         var qk = claudeTaskQueueKind(id);
-        if(qk){
+        var rp = !qk && claudeTaskRemotePending(getTaskById(id));
+        if(qk || rp){
           b.classList.add("is-queued");
           b.classList.remove("committed");
-          b.title = "В очереди: Claude " + n + (qk === "fix" ? " (fix.zip)" : "");
+          b.title = rp ? "Ждёт отправки с основного устройства: Claude " + n : "В очереди: Claude " + n + (qk === "fix" ? " (fix.zip)" : "");
         }else{
           b.classList.remove("is-queued");
           b.title = "В работе: отправлено в Claude " + n;
@@ -25870,6 +26085,7 @@
     var task = getTaskById(taskId);
     if(task && !(isGroupTaskId(taskId) && isGroupTasksReadOnly()) && getTaskWorkState(task) !== "off"){
       task.c.inWork = rec.prev || false;
+      delete task.c.claudeReq; delete task.c.claudeN; // отправка не удалась — на других устройствах чемоданчик тоже возвращается
       saveTaskData(taskId, task.c);
     }
     claudeTaskMapDel(taskId);
@@ -25903,6 +26119,8 @@
     var id = task.id, mod = window.ClaudeTabMod, now = Date.now();
     var cur = getTaskById(id);
     if(!cur || cur.c.checked === true) return {state: "skip"};
+    // агентов отдаёт основное устройство: срок наступит и там, отправит оно; это устройство ничего не трогает (срок не снимает)
+    if(claudeRemoteActive()) return {state: "wait", retryAt: now + 5 * 60 * 1000};
     var label = autoSendShortText(cur);
     var q = label ? "«" + label + "»" : "";
     // итог окончательный — снимаем срок, чтобы часы не показывали старое время; строка перерисовывается, если она на экране
