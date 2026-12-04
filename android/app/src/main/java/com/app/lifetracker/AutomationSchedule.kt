@@ -300,7 +300,7 @@ object AutomationSchedule {
             }
             persistCheck()
         }
-        for (e in due) AutomationRunner.request(c, e.feature, e.turnOn, SOURCE_SCHEDULE)
+        for (e in due) AutomationRunner.request(c, e.feature, e.turnOn, SOURCE_SCHEDULE, e.at)
     }
 
     private fun alarmIntent(c: Context): PendingIntent {
@@ -328,10 +328,10 @@ object AutomationSchedule {
     // ---------- журнал ----------
 
     /** Итог одного действия (зовёт служба доступности). Сбой «по расписанию» показывается ещё и уведомлением. */
-    fun report(c: Context, feature: String, turnOn: Boolean, ok: Boolean, text: String, source: String) {
+    fun report(c: Context, feature: String, turnOn: Boolean, ok: Boolean, text: String, source: String, at: Long = 0L) {
         ensureLoaded(c)
         synchronized(lock) {
-            log.add(JSONObject().put("t", System.currentTimeMillis()).put("f", feature).put("on", turnOn).put("ok", ok).put("text", text).put("src", source))
+            log.add(JSONObject().put("t", if (at > 0L && source == SOURCE_SCHEDULE) at else System.currentTimeMillis()).put("f", feature).put("on", turnOn).put("ok", ok).put("text", text).put("src", source))
             while (log.size > LOG_MAX) log.removeAt(0)
             persistLog()
         }

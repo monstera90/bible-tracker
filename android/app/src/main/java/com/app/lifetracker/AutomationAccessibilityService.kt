@@ -1,4 +1,5 @@
 package com.app.lifetracker
+// Версия: 5.1 (04.12) — (1) «уже в нужном состоянии», хотя точка доступа была выключена: в тёмной шторке значок читался по одной насыщенности цвета, а полупрозрачный выключенный значок берёт оттенок обоев (журнал: цвет 69,90,49 — зелёный фон — принят за «включён»). Теперь [classifyDark] смотрит ещё и на оттенок: «включён» — только оттенок, близкий к запомненному акцентному ([DARK_HUE_TOL]) и насыщенность ≥ 0,40; чужой оттенок (обои) — «выключен»; без запомненного акцента нужна насыщенность ≥ 0,50, иначе «не уверены» (значок не нажимается). (2) В журнале по расписанию время — запланированное (07:00), а не момент окончания работы (раньше писалось, когда служба закончила: шторка, снимки, повторы); если будильник опоздал или работа шла долго, это дописывается в конце записи. Откат: AutomationAccessibilityService.kt 5.0 и AutomationSchedule.kt до этой правки.
 // Версия: 5.0 (03.12) — убраны ожидания: (1) шторка считается открытой, как только в ней виден нужный значок ([tileVisible]), а не только когда система покажет её окно (на экране блокировки окно определялось не сразу, и служба ждала до 2,5 с); (2) если свайп не открыл шторку, он повторяется через 0,45 с (раньше 1,3 с ждали и только потом просили систему); (3) опрос шторки и значка каждые 40 мс (было 100 и 150), пробуждение экрана 400→150 мс, первая проверка шторки 130→60 мс. Откат: AutomationAccessibilityService.kt 4.9.
 // Версия: 4.9 (03.12) — (1) «уже в нужном состоянии», хотя значок был в другом: тёмная шторка читалась по цвету одного снимка (во время анимации шторки цвет «плывёт»). Теперь сначала берётся состояние из самого значка ([nodeState]: stateDescription / checked), цвет — только если значок его не отдаёт; результат «по тёмной шторке» подтверждается вторым снимком; в журнал пишется, чем определено состояние и какой был цвет; (2) быстрее: шторка закрывается системным действием «убрать шторку» (Android 12+) вместо свайпа, пробуждение экрана 900→400 мс, открытие шторки и её выезд — короче. Откат: AutomationAccessibilityService.kt 4.8.
 // Версия: 4.8 (03.12) — «Включить»/«Выключить» не срабатывали по расписанию (вручную работали): цвет значка зависит от фона и темы шторки (на экране блокировки она тёмная: журнал 36,62,117 и 45,44,44 против запомненных светлых 212,201,224 и 132,129,136), плюс шторка анимируется после пробуждения. Теперь: (1) запасное определение по насыщенности и оттенку ([classifyChroma]) и для тёмной шторки ([classifyDark]: тёмный значок с насыщенностью ≥0,30 — включён, ≤0,12 — выключен); (2) при неудаче чтение повторяется до [STATE_RETRIES] раз без добавленных пауз; (3) в журнал пишется причина (код ошибки снимка или найденный и запомненные цвета); (4) шторка закрывается быстрее: если экран будили, он гасится сразу (шторка уберётся сама), иначе свайп 220→120 мс, частые проверки закрытия, без пауз после закрытия и после последнего значка. Откат: AutomationAccessibilityService.kt 4.7.
@@ -67,6 +68,8 @@ class AutomationTask(val feature: String, val turnOn: Boolean, val source: Strin
     /** Чем определено состояние каждого значка (для журнала). */
     var detail = ""
     val createdAt: Long = System.currentTimeMillis()
+    /** Запланированное время действия («по расписанию»): в журнале показывается оно, а не момент окончания работы. 0 — не задано. */
+    var dueAt = 0L
 }
 
 /** Точка входа для расписания и страницы: ставит задание службе доступности (если её ещё не поднял процесс — ждёт до [SERVICE_WAIT_MS]). */
@@ -80,9 +83,11 @@ object AutomationRunner {
     private val handler by lazy { Handler(Looper.getMainLooper()) }
 
     /** true — задание принято (служба работает или вот-вот запустится); false — отказ, причина записана в журнал. */
-    fun request(c: Context, feature: String, turnOn: Boolean, source: String): Boolean {
+    fun request(c: Context, feature: String, turnOn: Boolean, source: String, dueAt: Long = 0L): Boolean {
         if (feature != DIAG && AutomationCustom.get(c, feature) == null) return false
-        return submit(c, AutomationTask(feature, turnOn, source))
+        val task = AutomationTask(feature, turnOn, source)
+        task.dueAt = dueAt
+        return submit(c, task)
     }
 
     /** Собственная карточка ([AutomationCustom]): нажать по очереди на все её значки. [source] — «по расписанию», «по событию» или «вручную» («Проверить»). */
@@ -181,6 +186,8 @@ class AutomationAccessibilityService : AccessibilityService() {
         private const val MIN_SAT_SEP = 0.15f
         /** Цвета «включён» и «выключен» должны отличаться хотя бы на столько (расстояние в RGB, 0…441). */
         private const val MIN_COLOR_SEP = 30f
+        /** Тёмная шторка: насколько оттенок значка может отличаться от запомненного оттенка «включён» (градусы), чтобы считаться акцентным, а не цветом обоев. */
+        private const val DARK_HUE_TOL = 75f
         private const val TEACH_TIMEOUT_MS = 60_000L
 
         /** Страховка: невидимое окно, съедающее касания, снимается само, даже если сессия зависла. */
@@ -319,7 +326,15 @@ class AutomationAccessibilityService : AccessibilityService() {
         if (current !== t) return
         current = null
         val note = if (!ok && !t.teach && !t.learnColor && PocketMode.isOn(applicationContext)) " · включён режим в кармане — он мешает нажатиям, выключите его" else ""
-        try { AutomationSchedule.report(applicationContext, t.feature, t.turnOn, ok, text + note, t.source) } catch (e: Exception) { }
+        var timing = ""
+        if (t.dueAt > 0L) {
+            val now = System.currentTimeMillis()
+            val late = (t.createdAt - t.dueAt) / 1000L
+            val took = (now - t.createdAt) / 1000L
+            if (late >= 30L) timing += " · будильник сработал на " + late + " с позже"
+            if (took >= 30L) timing += " · выполнялось " + took + " с"
+        }
+        try { AutomationSchedule.report(applicationContext, t.feature, t.turnOn, ok, text + note + timing, t.source, t.dueAt) } catch (e: Exception) { }
         handler.postDelayed({ startNext() }, 20L)
     }
 
@@ -890,18 +905,21 @@ class AutomationAccessibilityService : AccessibilityService() {
     }
 
     /**
-     * Тёмная шторка (экран блокировки, тёмная тема): запомненные светлые цвета не подходят. Значок с заметной насыщенностью (акцентный, например синий) — включён,
-     * тёмно-серый — выключен. Светлый цвет сюда не попадает (там работают запомненные цвета). -1 — не уверены.
+     * Тёмная шторка (экран блокировки, тёмная тема): запомненные светлые цвета не подходят. Полупрозрачный выключенный значок берёт оттенок обоев
+     * (зелёный, синий…), поэтому одной насыщенности мало: «включён» — только акцентный оттенок, близкий к запомненному цвету включённого значка
+     * ([DARK_HUE_TOL]) при насыщенности ≥ 0,40; цветной, но чужого оттенка — это фон, значок выключен. Серый (насыщенность ≤ 0,12) — выключен.
+     * Если запомненный «включён» почти серый (оттенка нет), «включён» только при насыщенности ≥ 0,50, всё остальное — не уверены. Светлый цвет сюда не попадает. -1 — не уверены.
      */
-    private fun classifyDark(color: Int): Int {
+    private fun classifyDark(color: Int, onColor: Int): Int {
         val lum = 0.299f * Color.red(color) + 0.587f * Color.green(color) + 0.114f * Color.blue(color)
         if (lum >= 100f) return -1
         val s = saturation(color)
-        return when {
-            s >= 0.30f -> 1
-            s <= 0.12f -> 0
-            else -> -1
+        if (s <= 0.12f) return 0
+        val accentKnown = onColor != AutomationTiles.NO_COLOR && saturation(onColor) >= 0.08f
+        if (accentKnown) {
+            return if (hueDiff(hue(color), hue(onColor)) <= DARK_HUE_TOL) (if (s >= 0.40f) 1 else -1) else 0
         }
+        return if (s >= 0.50f) 1 else -1
     }
 
     private fun rgbText(c: Int): String = Color.red(c).toString() + "," + Color.green(c) + "," + Color.blue(c)
@@ -929,7 +947,7 @@ class AutomationAccessibilityService : AccessibilityService() {
                     var how = "запомненные цвета"
                     state = classify(color, onColor, offColor)
                     if (state < 0) { state = classifyChroma(color, onColor, offColor); how = "насыщенность" }
-                    if (state < 0) { state = classifyDark(color); how = "тёмная шторка"; dark = state >= 0 }
+                    if (state < 0) { state = classifyDark(color, onColor); how = "тёмная шторка"; dark = state >= 0 }
                     if (state < 0) lastStateNote = "цвет значка " + rgbText(color) + ", запомнено: включён " + rgbText(onColor) + ", выключен " + rgbText(offColor) + (if (keyguardLocked()) ", экран заблокирован" else "")
                     else lastStateHow = "цвет " + rgbText(color) + " → " + (if (state == 1) "включён" else "выключен") + " (" + how + ")"
                 }
