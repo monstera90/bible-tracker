@@ -1,4 +1,5 @@
 package com.app.lifetracker
+// Версия: 5.2 (04.12) — состояние значка «Включить» / «Выключить» берётся у системы, а не по цвету ([AutomationSystemState]): значок опознаётся по подписи (Wi-Fi, точка доступа, Bluetooth, мобильные данные, геолокация, режим полёта, энергосбережение, «не беспокоить», без звука, NFC, автояркость, режим чтения, тёмный режим), его состояние читается через API системы — не зависит от обоев, темы и прошивки. После нажатия состояние перепроверяется ([verifyState]): не сменилось — для быстрых значков одно повторное нажатие, для медленных (точка доступа, мобильные данные, без звука) честный отказ в журнале; журнал пишет «по системе». Не опознанный значок или состояние, которое система не сообщает, — как раньше (значок → цвет). «Что видит служба» теперь показывает состояния по системе, подписи внутри безымянных значков и их stateDescription / отметку. Откат: AutomationAccessibilityService.kt 5.1 (и удалить AutomationSystemState.kt).
 // Версия: 5.1 (04.12) — (1) «уже в нужном состоянии», хотя точка доступа была выключена: в тёмной шторке значок читался по одной насыщенности цвета, а полупрозрачный выключенный значок берёт оттенок обоев (журнал: цвет 69,90,49 — зелёный фон — принят за «включён»). Теперь [classifyDark] смотрит ещё и на оттенок: «включён» — только оттенок, близкий к запомненному акцентному ([DARK_HUE_TOL]) и насыщенность ≥ 0,40; чужой оттенок (обои) — «выключен»; без запомненного акцента нужна насыщенность ≥ 0,50, иначе «не уверены» (значок не нажимается). (2) В журнале по расписанию время — запланированное (07:00), а не момент окончания работы (раньше писалось, когда служба закончила: шторка, снимки, повторы); если будильник опоздал или работа шла долго, это дописывается в конце записи. Откат: AutomationAccessibilityService.kt 5.0 и AutomationSchedule.kt до этой правки.
 // Версия: 5.0 (03.12) — убраны ожидания: (1) шторка считается открытой, как только в ней виден нужный значок ([tileVisible]), а не только когда система покажет её окно (на экране блокировки окно определялось не сразу, и служба ждала до 2,5 с); (2) если свайп не открыл шторку, он повторяется через 0,45 с (раньше 1,3 с ждали и только потом просили систему); (3) опрос шторки и значка каждые 40 мс (было 100 и 150), пробуждение экрана 400→150 мс, первая проверка шторки 130→60 мс. Откат: AutomationAccessibilityService.kt 4.9.
 // Версия: 4.9 (03.12) — (1) «уже в нужном состоянии», хотя значок был в другом: тёмная шторка читалась по цвету одного снимка (во время анимации шторки цвет «плывёт»). Теперь сначала берётся состояние из самого значка ([nodeState]: stateDescription / checked), цвет — только если значок его не отдаёт; результат «по тёмной шторке» подтверждается вторым снимком; в журнал пишется, чем определено состояние и какой был цвет; (2) быстрее: шторка закрывается системным действием «убрать шторку» (Android 12+) вместо свайпа, пробуждение экрана 900→400 мс, открытие шторки и её выезд — короче. Откат: AutomationAccessibilityService.kt 4.8.
@@ -189,6 +190,8 @@ class AutomationAccessibilityService : AccessibilityService() {
         /** Тёмная шторка: насколько оттенок значка может отличаться от запомненного оттенка «включён» (градусы), чтобы считаться акцентным, а не цветом обоев. */
         private const val DARK_HUE_TOL = 75f
         private const val TEACH_TIMEOUT_MS = 60_000L
+        /** Проверка состояния по системе после нажатия: шаг опроса. */
+        private const val VERIFY_POLL_MS = 150L
 
         /** Страховка: невидимое окно, съедающее касания, снимается само, даже если сессия зависла. */
         private const val BLOCK_WATCHDOG_MS = 120_000L
@@ -696,6 +699,21 @@ class AutomationAccessibilityService : AccessibilityService() {
         }
         // «Включить» / «Выключить»: сначала узнать, в каком состоянии значок сейчас
         val want = tile.action == AutomationTiles.ACTION_ON
+        // известный значок (Bluetooth, режим полёта…) — состояние у самой системы: не зависит от цвета, обоев и темы
+        val kind = AutomationSystemState.kindOf(tileLabels(tile, loc))
+        if (kind != null) {
+            val sys = AutomationSystemState.read(applicationContext, kind)
+            if (sys >= 0) {
+                t.detail += " · №" + (idx + 1) + ": " + AutomationSystemState.title(kind) + " " + (if (sys == 1) "включён" else "выключен") + " (по системе)"
+                if ((sys == 1) == want) {
+                    t.skipped++
+                    handler.postDelayed({ customStep(t, idx + 1) }, 40L)
+                } else {
+                    pressVerified(t, idx, loc, kind, want, 0)
+                }
+                return
+            }
+        }
         if (!colorsReady()) {
             finish(t, false, "значок №" + (idx + 1) + ": не запомнены цвета «включён» и «выключен» — запомните оба состояния вверху вкладки (нажато " + idx + " из " + tiles.size + ")")
             return
@@ -723,6 +741,78 @@ class AutomationAccessibilityService : AccessibilityService() {
         }
         val ns = nodeState(loc.node)
         if (ns >= 0) handle(ns) else readTileState(tile, loc, handle)
+    }
+
+    /** Подписи значка: запомненные при обучении и найденные внутри него на экране (у безымянных квадратов название висит на соседнем узле внутри). */
+    private fun tileLabels(tile: AutomationTiles.Tile, loc: Located): List<String> {
+        val out = ArrayList<String>()
+        out.add(tile.desc)
+        out.add(tile.text)
+        try {
+            val n = loc.node
+            if (n != null) out.addAll(subtreeLabels(clickableOf(n) ?: n, 8))
+        } catch (e: Exception) { }
+        return out
+    }
+
+    /** Подписи (текст и описание) узла и его потомков до глубины 3, не больше [limit] штук. */
+    private fun subtreeLabels(root: AccessibilityNodeInfo, limit: Int): List<String> {
+        val out = ArrayList<String>()
+        val q = ArrayDeque<Pair<AccessibilityNodeInfo, Int>>()
+        q.add(Pair(root, 0))
+        var seen = 0
+        while (!q.isEmpty() && out.size < limit && seen < 60) {
+            val (nd, depth) = q.poll() ?: break
+            seen++
+            val a = nd.text?.toString()?.trim() ?: ""
+            val b = nd.contentDescription?.toString()?.trim() ?: ""
+            if (a.isNotEmpty() && a.length < 60) out.add(a)
+            if (b.isNotEmpty() && b.length < 80) out.add(b)
+            if (depth < 3) {
+                for (i in 0 until nd.childCount) {
+                    val ch = nd.getChild(i) ?: continue
+                    q.add(Pair(ch, depth + 1))
+                }
+            }
+        }
+        return out
+    }
+
+    /** Нажать значок известного вида и убедиться по системе, что состояние стало нужным ([verifyState]). */
+    private fun pressVerified(t: AutomationTask, idx: Int, loc: Located, kind: String, want: Boolean, attempt: Int) {
+        if (current !== t) return
+        if (!tap(loc, attempt > 0)) {
+            finish(t, false, "не удалось нажать на значок №" + (idx + 1) + " (нажато " + t.pressed + " из " + t.steps.size + ")")
+            return
+        }
+        if (attempt == 0) t.pressed++
+        handler.postDelayed({ verifyState(t, idx, kind, want, attempt, SystemClock.uptimeMillis()) }, VERIFY_POLL_MS)
+    }
+
+    /**
+     * После нажатия ждём, пока система покажет нужное состояние. Система не сообщает состояние (-1) — верим нажатию. Не сменилось за [AutomationSystemState.waitMs]:
+     * быстрый значок нажимаем ещё раз (первое нажатие могло не дойти), медленный (точка доступа, данные, звук) — не нажимаем повторно, чтобы не вернуть обратно то, что просто долго включается.
+     */
+    private fun verifyState(t: AutomationTask, idx: Int, kind: String, want: Boolean, attempt: Int, since: Long) {
+        if (current !== t) return
+        val s = AutomationSystemState.read(applicationContext, kind)
+        if (s < 0 || (s == 1) == want) {
+            if (s >= 0) t.detail += " · №" + (idx + 1) + ": стало " + (if (want) "включён" else "выключен") + " (по системе)"
+            handler.postDelayed({ customStep(t, idx + 1) }, if (idx + 1 >= t.steps.size) 30L else CUSTOM_GAP_MS)
+            return
+        }
+        if (SystemClock.uptimeMillis() - since < AutomationSystemState.waitMs(kind)) {
+            handler.postDelayed({ verifyState(t, idx, kind, want, attempt, since) }, VERIFY_POLL_MS)
+            return
+        }
+        if (attempt == 0 && !AutomationSystemState.slow(kind)) {
+            val again = locateTileBy(t.steps[idx], emptyList())
+            if (again != null) {
+                pressVerified(t, idx, again, kind, want, 1)
+                return
+            }
+        }
+        finish(t, false, "значок №" + (idx + 1) + " («" + AutomationSystemState.title(kind) + "») нажат, но не стал " + (if (want) "включённым" else "выключенным") + " — по системе он " + (if (s == 1) "включён" else "выключен") + " (нажато " + t.pressed + " из " + t.steps.size + ")")
     }
 
     /** Состояние значка, которое он сам сообщает системе доступности (stateDescription «Включено/Выключено», checked): точнее цвета. -1 — значок этого не сообщает. */
@@ -1286,6 +1376,7 @@ class AutomationAccessibilityService : AccessibilityService() {
         val sb = StringBuilder()
         sb.append("шторка ").append(if (shadeLooksOpen()) "открыта" else "не определена").append(". ")
         sb.append("Режим в кармане: ").append(PocketMode.describe(applicationContext)).append(". ")
+        sb.append("Состояние по системе: ").append(AutomationSystemState.describeAll(applicationContext)).append(". ")
         val labels = LinkedHashSet<String>()
         val clicks = ArrayList<String>()
         val r = Rect()
@@ -1299,7 +1390,19 @@ class AutomationAccessibilityService : AccessibilityService() {
             if (nd.isClickable && clicks.size < 30) {
                 nd.getBoundsInScreen(r)
                 val id = (nd.viewIdResourceName ?: "").substringAfterLast('/')
-                clicks.add((if (id.isEmpty()) "?" else id) + "|" + (nd.className?.toString() ?: "").substringAfterLast('.') + "|" + (if (b.isNotEmpty()) b else a) +
+                var extra = ""
+                try {
+                    if (a.isEmpty() && b.isEmpty()) {
+                        val inner = subtreeLabels(nd, 3)
+                        if (inner.isNotEmpty()) extra += "{" + inner.joinToString("/") + "}"
+                    }
+                    val parts = ArrayList<String>()
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) { val sd = nd.stateDescription?.toString()?.trim() ?: ""; if (sd.isNotEmpty()) parts.add("sd=" + sd) }
+                    if (nd.isCheckable) parts.add("chk=" + nd.isChecked)
+                    if (nd.isSelected) parts.add("sel")
+                    if (parts.isNotEmpty()) extra += "[" + parts.joinToString(",") + "]"
+                } catch (e: Exception) { }
+                clicks.add((if (id.isEmpty()) "?" else id) + "|" + (nd.className?.toString() ?: "").substringAfterLast('.') + "|" + (if (b.isNotEmpty()) b else a) + extra +
                     "@" + (r.exactCenterX() / w * 100).toInt() + "," + (r.exactCenterY() / h * 100).toInt())
             }
             if (labels.size >= 40 && clicks.size >= 30) break

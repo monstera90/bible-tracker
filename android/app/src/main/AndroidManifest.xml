@@ -18,6 +18,8 @@
     <uses-permission android:name="android.permission.INTERNET" />
     <!-- Состояние сети (NetState): нет интернета — задачи агентам не отправляются, а ждут. -->
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <!-- Чтение состояния Wi-Fi для вкладки «Автоматизация» (AutomationSystemState): обычное разрешение, пользователю не показывается. -->
+    <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
     <!-- Ссылки на видео (VideoLinks): вкладка «Система» показывает установленные приложения, которые умеют открывать такие адреса. -->
     <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES" />
     <!-- Обновление самого APK из GitHub Releases (ApkUpdater): запуск системного установщика скачанного файла. -->
