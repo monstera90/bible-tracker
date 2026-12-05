@@ -1,4 +1,5 @@
 package com.app.lifetracker
+// Версия: 2.0 (05.12) — структурная правка: пробуждение страницы вынесено в [wake] (js, повод): его зовёт не только будильник срока отправки ([onAlarm]), но и [AgentInbox] — основное устройство нашло в облаке запрос агенту со второго устройства. Текст уведомления «откройте приложение» зависит от повода. Откат: TaskSendWake.kt 1.0, AgentInbox.kt удалить.
 // Версия: 1.0 (04.12) — отправка задачи агенту «по часам» при свёрнутом приложении. Раньше срок у задачи (кнопка-часы, notifications.js runSends) ждала страницу, а страница в свёрнутом приложении стоит на паузе (MainActivity.onStop → webView.onPause): задача уходила, только когда пользователь заходил в приложение. Теперь страница сообщает оболочке ближайший срок ([set], мост `taskSendWakeSet`), оболочка ставит на него точный будильник и в этот момент будит страницу ([MainActivity.wakePageForSend]) — задача уходит той же страницей и тем же путём, что и всегда, а дальше её ведёт очередь оболочки. Окна нет (приложение закрыто) — оболочка открывает его сама (нужно «Поверх других приложений»), после отправки оно уходит назад; не вышло — уведомление «откройте приложение». Откат: удалить файл и его вызовы из MainActivity / NativeBridge / BootRestore / AgentRuns, приёмник из AndroidManifest.xml.
 
 import android.app.AlarmManager
@@ -94,9 +95,19 @@ object TaskSendWake {
     fun onAlarm(c: Context) {
         val app = c.applicationContext
         try { prefs(app).edit().putLong(KEY_FIRED, savedAt(app)).apply() } catch (e: Exception) { }
+        wake(app, null, false)
+    }
+
+    /**
+     * Разбудить страницу: окно есть — выполнить на ней [js] (null — обычный `__ltSendWake`, проверка сроков отправки); окна нет (приложение закрыто) —
+     * открыть его самим (страница при запуске сама синхронизируется и забирает всё, что ждёт), не вышло — уведомление «откройте приложение».
+     * [forInbox] — повод: запрос агенту с другого устройства ([AgentInbox]), а не срок отправки; от него зависит только текст уведомления.
+     */
+    fun wake(c: Context, js: String?, forInbox: Boolean) {
+        val app = c.applicationContext
         val a = MainActivity.instance
         if (a != null) {
-            a.wakePageForSend()
+            a.wakePageForSend(js)
             return
         }
         // окна нет: страницы, которая отправит задачу, тоже нет
@@ -110,16 +121,16 @@ object TaskSendWake {
             } catch (e: Exception) { }
         }
         if (!launched) {
-            showOpenAppNotification(app)
+            showOpenAppNotification(app, forInbox)
         } else {
             // система могла молча не пустить окно — через 20 с, если окна всё нет, напоминаем уведомлением
             Handler(Looper.getMainLooper()).postDelayed({
-                if (MainActivity.instance == null) showOpenAppNotification(app)
+                if (MainActivity.instance == null) showOpenAppNotification(app, forInbox)
             }, LAUNCH_CHECK_MS)
         }
     }
 
-    private fun showOpenAppNotification(c: Context) {
+    private fun showOpenAppNotification(c: Context, forInbox: Boolean) {
         try {
             val nm = c.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && nm.getNotificationChannel(CHANNEL) == null) {
@@ -131,8 +142,11 @@ object TaskSendWake {
             val pi = PendingIntent.getActivity(c, 6007, open, Compat.pendingFlags())
             val n = NotificationCompat.Builder(c, CHANNEL)
                 .setSmallIcon(R.drawable.ic_stat_notify)
-                .setContentTitle("Задача ждёт отправки агенту")
-                .setContentText("Подошло время, но приложение закрыто. Откройте его — задача уйдёт сама. Чтобы уходила без вас, разрешите «Поверх других приложений».")
+                .setContentTitle(if (forInbox) "Для агента есть задача с другого устройства" else "Задача ждёт отправки агенту")
+                .setContentText(
+                    (if (forInbox) "Её нужно отправить с этого устройства, но приложение закрыто. " else "Подошло время, но приложение закрыто. ") +
+                        "Откройте его — задача уйдёт сама. Чтобы уходила без вас, разрешите «Поверх других приложений»."
+                )
                 .setAutoCancel(true)
                 .setContentIntent(pi)
                 .build()

@@ -1,4 +1,5 @@
 package com.app.lifetracker
+// Версия: 32.0 (05.12) — структурная правка: `setAgentInboxWatch(json)` — страница основного устройства сообщает оболочке {db, syncId, deviceId}, чтобы раз в ~10 минут в уже работающем опросе по будильнику ([GroupWatcher]/[NotifyReceiver]) заглядывать в «ящик запросов агенту» облака ([AgentInbox]) и будить страницу, когда второе устройство отдало задачу агенту. Версию моста не меняет — страница проверяет наличие метода. Откат: NativeBridge.kt 31.14.
 // Версия: 31.14 (04.12) — `taskSendWakeSet(at)` (TaskSendWake): страница сообщает ближайший срок отправки задачи агенту по часам, оболочка ставит на него точный будильник и будит страницу в свёрнутом приложении. Версию моста не меняет — страница проверяет наличие метода. Откат: NativeBridge.kt 31.13.
 // Версия: 31.13 (04.12) — `claudeNetOnline()`: есть ли сейчас интернет (NetState); страница по нему не отправляет задачи агентам без сети. Версию моста не меняет — страница проверяет наличие метода. Откат: NativeBridge.kt 31.12.
 // Версия: 31.12 (03.12) — `automationOpenDisplaySettings()` на Xiaomi / Redmi / Poco открывает настройки блокировки экрана (где «Режим в кармане»), у остальных — настройки экрана (логика в PocketMode.openSettings). Версию моста не меняет. Откат: NativeBridge.kt 31.11.
@@ -467,6 +468,19 @@ class NativeBridge(private val activity: MainActivity) {
         if (!activity.pageTrusted) return false
         val ctx = activity.applicationContext
         if (!NotifyStore.setWatch(ctx, json)) return false
+        GroupWatcher.scheduleNextPoll(ctx)
+        return true
+    }
+
+    /**
+     * Слежение за «ящиком запросов агенту» при закрытом/свёрнутом приложении (только основное устройство): JSON {db, syncId, deviceId}
+     * или пустая строка / null (устройство не основное или синхронизации нет — слежение выключается). Опрос идёт в том же будильнике, что и общие задачи.
+     */
+    @JavascriptInterface
+    fun setAgentInboxWatch(json: String?): Boolean {
+        if (!activity.pageTrusted) return false
+        val ctx = activity.applicationContext
+        if (!AgentInbox.setWatch(ctx, json)) return false
         GroupWatcher.scheduleNextPoll(ctx)
         return true
     }

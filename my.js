@@ -1,6 +1,7 @@
 /* ===========================================================================
    my.js
    Основная логика приложения «График чтения Библии»
+    Версия: 171.0 (05.12) — структурная правка: «ящик запросов агенту» (`claudeInboxNotify`/`claudeInboxFlush`/`claudeInboxWatchPush`/`claudeInboxSweep`/`claudeInboxClear`, `window.__ltAgentInboxWake`; ветка облака `claudeInbox` в `CLOUD_RESERVED_SUBTREES`). Задача, отданная агенту со второго устройства, доходила до основного только когда на нём открывали приложение: в свёрнутом/заблокированном приложении страница спит и в облако не ходит. Теперь второе устройство после того, как задача с запросом `c.claudeReq` долетела в облако, кладёт туда запись `/syncs/<код>/claudeInbox/<id задачи>` = {t, n}; основное устройство сообщает оболочке APK, где искать ящик (`LTNotify.setAgentInboxWatch`), а оболочка (AgentInbox.kt) раз в ~10 минут в уже работающем фоновом опросе читает только эту ветку и, увидев запись, будит страницу: она синхронизируется, забирает запрос (`claudeRemoteProcess`) и убирает запись. Запись старше суток не обрабатывается. Ключ `claudeInboxPending_v1` (записи, ещё не ушедшие в облако) добавлен в `EXPORT_REGISTRY.exclude`. Откат: my.js 170.0, native-shell.js 1.2.
     Версия: 170.0 (05.12)
     Версия: 169.9 (05.12) — красный крестик у агента («токены кончились», +N+): задача больше не пропадает из очереди. `onClaudeTaskStop` оставляет её «в работе» и ставит в очередь как запланированную на время, когда у агента N сбросятся токены (`claudeStopRetryAt`: `ClaudeTabMod.tokenWaitEnd`, иначе остановка + 5 ч 1 мин; `claudePlanSet`, срок `c.remindAt` — часы у задачи показывают это время), номер агента остаётся (`c.claudeN`), сундучок с цифрой N в очереди, подсказка «Ждёт агента N: уйдёт в ЧЧ:ММ» (`claudeTaskWaitAgent`). Пока агент N ждёт свою задачу, другим задачам он в авто-режиме не достаётся совсем (`claudeWaitingTabIds` в `claudePickFreeTab`; раньше его брали «в последнюю очередь»). В назначенное время `sendDueTaskToFreeClaude` отправляет задачу тому же агенту в тот же диалог — свежий архив репозитория и текст «Доделай работу…» (`queueTaskResume`); если токены к сроку не сбросились, срок сдвигается на настоящий. Откат: my.js 169.8, AgentRuns/ClaudeTabs без `autoRenew = false` при остановке.
     Версия: 169.8 (05.12) — отметка «агент выполнил задачу» (fix.zip закоммичен, белая окантовка сундучка с цифрой) видна на всех устройствах: на «Столе» и во вкладках задач. Причина: отметка лежала только в локальной записи `claudeTaskTabs_v1` (`done`) основного устройства и в синхронизируемую задачу не попадала, поэтому второе устройство рисовало сундучок без окантовки. Теперь `onClaudeTaskCommit` пишет в саму задачу `c.claudeDone` (время коммита), `claudePublishNumbers` дописывает её для уже закоммиченных задач, а `claudeTaskCommitted` читает и локальную запись, и `c.claudeDone`. Поле снимается там же, где снимается номер агента (`c.claudeN`): сброс сундучка, новая отправка, отказ/сбой, остановка по токенам. Стол перерисовывает карточку сам — `sig` уже включает `c` и `claudeTaskCommitted`. Откат: my.js 169.7.
@@ -4427,6 +4428,9 @@
                                              // /syncs/<syncId>/desk/<id> = {c,t} — по записи на страницу и запись порядка; свой цикл
                                              // движка, в общий state НЕ подмешивается (как personalTasks/settings/goals)
     "desk_meta": true,                      // маячок того же store (<name>_meta, см. «personalTasks_meta» выше)
+    "claudeInbox": true,                    // 05.12: «ящик запросов агенту» (раздел «ЯЩИК ЗАПРОСОВ АГЕНТУ» рядом с claudeRemoteHandle),
+                                             // /syncs/<syncId>/claudeInbox/<id задачи> = {t, n} — крошечные записи, которые основное устройство
+                                             // читает отдельно (в том числе оболочка APK без страницы); в общий state НЕ подмешиваются
     "state_meta": true                      // 27.09 (см. CLOUD_STATE_MARKER_KEY выше) — маячок самого
                                              // doCloudSync/fetchCloudBlob пути (task:*/book:*/goal:*/…),
                                              // тот же приём и по той же причине, что и три ветки-маячка
@@ -4737,6 +4741,7 @@
     syncInProgress = true;
     setSyncState("syncing");
     var syncT0 = Date.now();
+    claudeInboxSyncStart = syncT0; // ящик запросов агенту: с какого момента идёт этот цикл (claudeInboxAfterSync)
     if(window.Debug) window.Debug.log("doCloudSync: старт" + (urgent ? " (urgent)" : ""));
     fetchCloudBlob(syncId, {keepalive: urgent}).then(function(cloudData){
       cloudData = stripCloudReservedSubtrees(cloudData, "doCloudSync");
@@ -4824,6 +4829,7 @@
         pendingPushAfterSync = false;
         scheduleCloudPush();
       }
+      claudeInboxAfterSync(); // ящик запросов агенту: что ждало отправки — уходит в облако; основное устройство, разбуженное оболочкой, забирает запросы
     }).catch(function(err){
       console.error("Ошибка синхронизации:", err);
       if(window.Debug) window.Debug.log("doCloudSync: ОШИБКА за " + (Date.now() - syncT0) + " мс — " + (err && err.name ? err.name + ": " : "") + (err && err.message ? err.message : err) + " (повторов уже было: " + syncRetryCount + " из " + SYNC_RETRY_DELAYS.length + ")");
@@ -9205,6 +9211,7 @@
         "bibleOfflineMode_v1": "решение заказчика: не переносить",
         "bibleDeviceId_v1": "id устройства, у каждого устройства свой",
         "todayAutoSentLog_v1": "журнал отправок задач агентам по часам для блока «Автоматизации» на экране «Сегодня» (my.js autoSendLogAdd): только на этом устройстве",
+        "claudeInboxPending_v1": "записи «ящика запросов агенту», ещё не ушедшие в облако (my.js claudeInboxNotify): только на этом устройстве",
         "bibleDebugMode_v1": "технический режим отладки",
         "bibleDebugPersistLog_v1": "журнал отладки"
       },
@@ -21257,6 +21264,7 @@
           localStorage.removeItem(SYNC_ID_KEY);
           savePersistedCloudSnapshot(null, null, null);
           personalShadowTouch();
+          claudeInboxWatchPush(); // синхронизации нет — оболочке больше не за чем следить
           refreshStatusBase();
           renderSettingsTabSync();
         }, { yesTitle:"Отключить" });
@@ -25695,6 +25703,7 @@
     }else if(claudeIsMainDevice()){
       claudeMainWrite("", 0);
     }
+    claudeInboxWatchPush(); // галочка «основное устройство» включена/снята — оболочке сразу сообщаем, следить за ящиком или нет
   }
   // id «вкладок» агентов основного устройства, как их видит второе устройство: r1, r2 … rN
   function claudeRemoteTabIds(){
@@ -26269,6 +26278,7 @@
     c.inWork = "work";
     if(n > 0) c.claudeN = n; else delete c.claudeN; delete c.claudeDone;
     saveTaskData(id, c);
+    claudeInboxNotify(id, c.claudeReq); // основное устройство заметит запрос и при свёрнутом приложении (запись в ящик уйдёт в облако после самой задачи)
     showShortToast("Задача отдана " + (n > 0 ? "агенту " + n : "свободному агенту") + " на основном устройстве — оно отправит её при следующей синхронизации", 4200);
     return true;
   }
@@ -26279,8 +26289,10 @@
     setTimeout(function(){
       try{
         claudeMainPublish();
+        claudeInboxWatchPush(); // основное устройство: оболочка APK следит за ящиком запросов; остальные — слежение выключено
         claudeRemoteProcess();
         claudePublishNumbers();
+        claudeInboxFlush(); // второе устройство: записи ящика, ждавшие, пока задача долетит в облако
         var cb = document.getElementById("settingsClaudeMainCb");
         if(cb) cb.checked = claudeIsMainDevice();
       }catch(e){}
@@ -26293,7 +26305,11 @@
         if(!t.c || !t.c.claudeReq || typeof t.c.claudeReq !== "object" || claudeRemoteBusy[t.id]) return;
         claudeRemoteBusy[t.id] = true;
         setTimeout(function(){ delete claudeRemoteBusy[t.id]; }, 8000);
-        try{ claudeRemoteHandle(t.id); }catch(e){ if(window.Debug) window.Debug.log("claudeRemoteHandle: " + (e && e.message ? e.message : e)); }
+        try{
+          claudeRemoteHandle(t.id);
+          var after = getTaskById(t.id);
+          if(!after || !after.c || !after.c.claudeReq) claudeInboxClear(t.id); // запрос обработан или снят — запись ящика больше не нужна
+        }catch(e){ if(window.Debug) window.Debug.log("claudeRemoteHandle: " + (e && e.message ? e.message : e)); }
       });
     }catch(e){}
   }
@@ -26348,6 +26364,135 @@
     if(nn > 0 && c.claudeN !== nn){ c.claudeN = nn; saveTaskData(id, c); }
     taskUiRefresh(id, true);
   }
+  // ---- ЯЩИК ЗАПРОСОВ АГЕНТУ: задача, отданная агенту со второго устройства, доходит до основного и при свёрнутом/заблокированном приложении ----
+  // Раньше основное устройство забирало запросы (c.claudeReq) только когда страницу открывали: в свёрнутом приложении страница спит и в облако не ходит.
+  // Теперь второе устройство, отдавая задачу, кладёт в облако крошечную запись /syncs/<код>/claudeInbox/<id задачи> = {t, n} (ветка внесена в
+  // CLOUD_RESERVED_SUBTREES — в state не подмешивается) — но не раньше, чем сама задача с запросом долетела в облако (claudeInboxFlush зовётся
+  // в конце успешного doCloudSync, пока ничего не ждёт отправки). Основное устройство сообщает оболочке APK, где искать ящик
+  // (claudeInboxWatchPush → LTNotify.setAgentInboxWatch); оболочка раз в ~10 минут в уже работающем фоновом опросе читает только эту ветку и, увидев
+  // запись, будит страницу — window.__ltAgentInboxWake: страница синхронизируется, забирает запросы (claudeRemoteProcess) и убирает записи ящика.
+  // Запись старше суток (CLAUDE_REQ_MAX_AGE_MS) не обрабатывается и удаляется оболочкой. Без APK / без синхронизации / с отключённым облаком всё как раньше.
+  var CLAUDE_INBOX_BRANCH = "claudeInbox";
+  var CLAUDE_INBOX_PENDING_KEY = "claudeInboxPending_v1"; // localStorage: записи, ещё не ушедшие в облако — {id: {t, n}}
+  var claudeInboxWatchSent = null; // что оболочке уже сообщено (строка JSON; "" — слежение выключено)
+  var claudeInboxWakeUntil = 0;    // до этого момента (мс) страница разбужена оболочкой ради ящика: после каждой синхронизации забираем запросы
+  var claudeInboxSyncStart = 0;    // когда начался текущий (последний начатый) цикл doCloudSync
+  var claudeInboxSyncOkStart = 0;  // когда начался последний УСПЕШНО законченный цикл: всё, что было записано в state раньше, уже в облаке
+  var claudeInboxPutting = {};     // записи, что отправляются прямо сейчас (id → true)
+  function claudeInboxLog(msg){ try{ if(window.Debug) window.Debug.log("ЯщикАгенту: " + msg); }catch(e){} }
+  function claudeInboxUrl(id){
+    return cloudNodeUrl(syncId, "/" + CLAUDE_INBOX_BRANCH + (id ? "/" + encodeURIComponent(id) : ""));
+  }
+  function claudeInboxIdOk(id){ return typeof id === "string" && id !== "" && !/[.$#\[\]\/\u0000-\u001f\u007f]/.test(id); }
+  function claudeInboxPendingLoad(){
+    try{
+      var o = JSON.parse(localStorage.getItem(CLAUDE_INBOX_PENDING_KEY) || "{}");
+      return (o && typeof o === "object" && !Array.isArray(o)) ? o : {};
+    }catch(e){ return {}; }
+  }
+  function claudeInboxPendingSave(o){
+    try{
+      if(Object.keys(o).length) localStorage.setItem(CLAUDE_INBOX_PENDING_KEY, JSON.stringify(o));
+      else localStorage.removeItem(CLAUDE_INBOX_PENDING_KEY);
+    }catch(e){}
+  }
+  // второе устройство: задача отдана агенту (запрос c.claudeReq записан) — запись ящика ждёт, пока задача долетит в облако
+  function claudeInboxNotify(id, req){
+    try{
+      if(!syncId || !claudeInboxIdOk(id) || !req || typeof req !== "object") return;
+      var p = claudeInboxPendingLoad();
+      p[id] = {t: parseInt(req.t, 10) || Date.now(), n: parseInt(req.n, 10) || 0, s: Date.now()}; // s — когда записали запрос в задачу: ждём цикл синхронизации, начатый позже
+      claudeInboxPendingSave(p);
+    }catch(e){}
+  }
+  // отправить в облако записи, что ждут. Запись уходит, только когда задача с запросом уже в облаке: после УСПЕШНОГО цикла doCloudSync, начатого позже, чем
+  // запрос записан в задачу (иначе запись обогнала бы саму задачу, и основное устройство, проснувшись, не нашло бы запрос).
+  function claudeInboxFlush(){
+    try{
+      if(!syncId || !isNetworkAvailable()) return;
+      var p = claudeInboxPendingLoad(), ids = Object.keys(p);
+      if(!ids.length) return;
+      ids.forEach(function(id){
+        var task = getTaskById(id);
+        if(!task || !task.c || !task.c.claudeReq || typeof task.c.claudeReq !== "object" || task.c.checked === true){
+          var cur = claudeInboxPendingLoad(); delete cur[id]; claudeInboxPendingSave(cur); // запрос уже снят — ящику сообщать нечего
+          return;
+        }
+        var rec = p[id];
+        if(!rec || !(rec.s > 0) || rec.s > claudeInboxSyncOkStart || claudeInboxPutting[id]) return; // задача ещё не долетела в облако (или запись уже уходит)
+        claudeInboxPutting[id] = true;
+        fetchWithTimeout(claudeInboxUrl(id) + "?print=silent", {method: "PUT", headers: {"Content-Type": "application/json"}, body: JSON.stringify({t: rec.t, n: rec.n})}, 8000).then(function(res){
+          if(!res.ok) throw new Error("put_failed_" + res.status);
+          var cur2 = claudeInboxPendingLoad();
+          if(cur2[id] && cur2[id].s === rec.s) delete cur2[id]; // за время отправки задачу могли отдать заново — новая запись остаётся
+          claudeInboxPendingSave(cur2);
+          claudeInboxLog("запись о задаче отправлена основному устройству");
+        }).catch(function(err){
+          claudeInboxLog("запись не ушла (" + (err && err.message ? err.message : err) + ") — повтор при следующей синхронизации");
+        }).then(function(){ delete claudeInboxPutting[id]; });
+      });
+    }catch(e){}
+  }
+  // основное устройство: убрать запись ящика (запрос обработан или снят). Не вышло — её уберёт claudeInboxSweep или оболочка по сроку.
+  function claudeInboxClear(id){
+    try{
+      if(!syncId || !claudeInboxIdOk(id) || !isNetworkAvailable()) return;
+      fetchWithTimeout(claudeInboxUrl(id) + "?print=silent", {method: "DELETE"}, 8000).catch(function(){});
+    }catch(e){}
+  }
+  // основное устройство: прибрать записи, по которым в задаче уже нет запроса (обработан, снят, задача выполнена); свежую запись, задачи которой ещё нет, не трогаем
+  function claudeInboxSweep(){
+    try{
+      if(!syncId || !claudeIsMainDevice() || !isNetworkAvailable()) return;
+      fetchWithTimeout(claudeInboxUrl(""), {method: "GET"}, 8000).then(function(res){
+        if(!res.ok) throw new Error("fetch_failed_" + res.status);
+        return res.json();
+      }).then(function(map){
+        if(!map || typeof map !== "object") return;
+        Object.keys(map).forEach(function(id){
+          var rec = map[id], t = (rec && typeof rec.t === "number") ? rec.t : 0;
+          var old = !t || (Date.now() - t > CLAUDE_REQ_MAX_AGE_MS);
+          var task = getTaskById(id);
+          var pending = !!(task && task.c && task.c.claudeReq && typeof task.c.claudeReq === "object" && task.c.checked !== true);
+          if(old || (task && !pending)) claudeInboxClear(id);
+        });
+      }).catch(function(err){
+        claudeInboxLog("прибрать ящик не вышло (" + (err && err.message ? err.message : err) + ")");
+      });
+    }catch(e){}
+  }
+  // основное устройство с синхронизацией: оболочке APK — где искать ящик; иначе слежение выключается. Шлётся только при изменении.
+  function claudeInboxWatchPush(){
+    try{
+      var N = window.LTNotify;
+      if(!N || typeof N.setAgentInboxWatch !== "function") return;
+      var cfg = (syncId && claudeIsMainDevice()) ? {db: FIREBASE_DB_URL, syncId: syncId, deviceId: getDeviceId()} : null;
+      var json = cfg ? JSON.stringify(cfg) : "";
+      if(json === claudeInboxWatchSent) return;
+      if(N.setAgentInboxWatch(cfg)) claudeInboxWatchSent = json;
+    }catch(e){}
+  }
+  // конец успешного doCloudSync: записи ящика уходят в облако; разбуженное ради ящика основное устройство забирает запросы
+  function claudeInboxAfterSync(){
+    try{
+      claudeInboxSyncOkStart = claudeInboxSyncStart; // всё, записанное в state до начала этого цикла, теперь в облаке
+      claudeInboxFlush();
+      if(Date.now() < claudeInboxWakeUntil){
+        claudeAfterMerge(); // публикует число агентов и забирает запросы (claudeRemoteProcess), как после слияния с облаком
+        setTimeout(claudeInboxSweep, 2500); // обработанные запросы уже сняты — убираем их записи, остальное просроченное тоже
+      }
+    }catch(e){}
+  }
+  // оболочка APK будит страницу, когда в ящике основного устройства есть запрос (AgentInbox.kt → TaskSendWake.wake → MainActivity.wakePageForSend)
+  window.__ltAgentInboxWake = function(){
+    try{
+      claudeInboxLog("разбужена оболочкой: в ящике есть запрос агенту");
+      claudeInboxWakeUntil = Date.now() + 60000;
+      claudeInboxWatchPush();
+      doCloudSync(); // после успешного цикла claudeInboxAfterSync заберёт запросы
+      setTimeout(function(){ try{ claudeAfterMerge(); }catch(e){} }, 20000); // страховка: цикл не состоялся или ничего не изменил в state
+    }catch(e){ claudeInboxLog("__ltAgentInboxWake: " + (e && e.message ? e.message : e)); }
+  };
   function claudeQueuedToast(kind, n){
     if(claudeOffline()) return "Нет интернета: задача уйдёт агенту" + (n ? " " + n : "") + ", как только появится сеть";
     if(kind === "fix"){ // перерыв «Агенты не должны работать» (экран «Агенты» вкладки Claude): fix.zip ждёт его конца

@@ -1,5 +1,6 @@
 /* ===========================================================================
    native-shell.js
+   Версия: 2.0 (05.12) — структурная правка: `LTNotify.setAgentInboxWatch(cfg)` — основное устройство сообщает оболочке, где искать «ящик запросов агенту» в облаке (my.js, `claudeInboxWatchPush`); оболочка заглядывает в него в уже работающем фоновом опросе и будит страницу. На старом APK (нет моста `setAgentInboxWatch`) метод возвращает false, всё работает по-прежнему. Откат: native-shell.js 1.2.
    Версия: 1.2 (09.10) — добавлена эмуляция navigator.virtualKeyboard (раздел 4): в WebView этого API нет, поэтому подъём
    текста задачи/заметки над клавиатурой (initTaskKeyboardLift в my.js) в APK не включался. Нужен APK с мостом версии 4
    (setKeyboardOverlay); на старом APK ничего не меняется.
@@ -295,6 +296,13 @@
       try { return !!N.setGroupWatch(cfg ? JSON.stringify(cfg) : ""); } catch (e) { return false; }
     },
     takeGroupSeen: function () { return callJson("takeGroupSeen", []); },
+    // cfg: {db, syncId, deviceId} — только на основном устройстве с включённой синхронизацией; null — слежение за «ящиком запросов агенту» выключить
+    setAgentInboxWatch: function (cfg) {
+      try {
+        if (!has("setAgentInboxWatch")) return false;
+        return !!N.setAgentInboxWatch(cfg ? JSON.stringify(cfg) : "");
+      } catch (e) { return false; }
+    },
     // для страницы диагностики
     scheduleTestReminder: function (seconds) { try { return !!N.scheduleTestReminder(seconds | 0); } catch (e) { return false; } },
     runGroupPollNow: function () { try { return !!N.runGroupPollNow(); } catch (e) { return false; } }

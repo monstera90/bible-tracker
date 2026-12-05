@@ -1,4 +1,5 @@
 package com.app.lifetracker
+// Версия: 1.1 (05.12) — будильник опроса держится и тогда, когда общей группы нет, но включено слежение за «ящиком запросов агенту» ([AgentInbox.active]): тот же будильник раз в ~10 минут служит обоим опросам ([NotifyReceiver.ACTION_POLL]). Без группы опрос общих задач больше не пишет в журнал «нет настроек группы» каждые 10 минут, если работает только ящик. Откат: GroupWatcher.kt без версии.
 
 import android.app.AlarmManager
 import android.app.PendingIntent
@@ -14,7 +15,7 @@ import javax.crypto.spec.GCMParameterSpec
 import javax.crypto.spec.SecretKeySpec
 
 /**
- * Уведомление «новая общая задача от другого участника» при ЗАКРЫТОМ приложении (шаг 5).
+ * Уведомление «новая общая задача от другого участника» при ЗАКРЫТОМ приложении (шаг 5). Будильник опроса общий с [AgentInbox] (запросы агенту со второго устройства).
  * Раз в ~10 минут (будильник, переживает закрытие приложения и перезагрузку) оболочка без страницы:
  *  1. спрашивает у базы только список id общих задач группы (?shallow=true — несколько байт);
  *  2. для id, которых нет среди уже увиденных, скачивает запись и расшифровывает её (ключ AES-256-GCM = SHA-256(groupId),
@@ -44,7 +45,8 @@ object GroupWatcher {
     fun scheduleNextPoll(ctx: Context) {
         val pending = pollIntent(ctx)
         val watch = NotifyStore.getWatch(ctx)
-        if (watch == null || watch.optString("groupId").isEmpty()) {
+        val groupOn = watch != null && watch.optString("groupId").isNotEmpty()
+        if (!groupOn && !AgentInbox.active(ctx)) {
             val am = ctx.getSystemService(Context.ALARM_SERVICE) as AlarmManager
             am.cancel(pending)
             return
@@ -90,7 +92,7 @@ object GroupWatcher {
     fun poll(ctx: Context, force: Boolean = false) {
         val watch = NotifyStore.getWatch(ctx)
         if (watch == null) {
-            NotifyStore.logPoll(ctx, "нет настроек группы — пропуск")
+            if (!AgentInbox.active(ctx)) NotifyStore.logPoll(ctx, "нет настроек группы — пропуск")
             return
         }
         if (NotifyStore.appForeground && !force) {

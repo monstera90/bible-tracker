@@ -1,4 +1,5 @@
 package com.app.lifetracker
+// Версия: 20.5 (05.12) — [wakePageForSend] принимает js для страницы (по умолчанию прежний `__ltSendWake`): им же основное устройство будит страницу, когда в облаке ждёт запрос агенту со второго устройства ([AgentInbox], `__ltAgentInboxWake`). Откат: MainActivity.kt 20.4.
 // Версия: 20.4 (04.12) — отправка задачи агенту по часам при свёрнутом приложении ([TaskSendWake]): [wakePageForSend] будит страницу точным будильником (WebView.onResume + вызов window.__ltSendWake), onStop не паузит WebView, пока страница удерживается; закрытое приложение будильник открывает сам (EXTRA_WAKE) — после отправки окно уходит назад, если пользователь его не трогал. Откат: MainActivity.kt 20.3.
 // Версия: 20.3 (03.12) — onResume: [AutomationSchedule.promptIfRevoked] — если служба доступности «Автоматизации» была включена, а её отключили, и есть включённые карточки, предлагает открыть настройки доступности (не чаще раза в 6 часов). Откат: MainActivity.kt 20.2.
 // Версия: 20.2 (03.12) — после выдачи разрешения на геолокацию начавшаяся запись тренировки запускает карточки «Автоматизации» с событием «начало тренировки». Откат: MainActivity.kt 20.1.
@@ -203,7 +204,7 @@ class MainActivity : ComponentActivity() {
      * а таймеры страницы вместе с ним — задача ждала бы, пока пользователь зайдёт сам. Страница отправляет наступившие задачи, оболочка держит её
      * бодрствующей [TaskSendWake.HOLD_MS] (хватает на картинки и передачу очереди), потом WebView снова паузится.
      */
-    fun wakePageForSend() {
+    fun wakePageForSend(js: String? = null) {
         runOnUiThread {
             if (isDestroyed || !::webView.isInitialized) return@runOnUiThread
             TaskSendWake.beginHold()
@@ -211,7 +212,7 @@ class MainActivity : ComponentActivity() {
                 webView.onResume()
                 webView.resumeTimers()
             } catch (e: Throwable) { }
-            if (pageTrusted) webView.evaluateJavascript("window.__ltSendWake && window.__ltSendWake()", null)
+            if (pageTrusted) webView.evaluateJavascript(js ?: "window.__ltSendWake && window.__ltSendWake()", null)
             handler.removeCallbacks(sendHoldEnd)
             handler.postDelayed(sendHoldEnd, TaskSendWake.HOLD_MS)
             try { AgentKeepAlive.ensure(applicationContext, fromAlarm = true) } catch (e: Exception) { }
