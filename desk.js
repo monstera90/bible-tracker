@@ -1,5 +1,6 @@
 /* ===========================================================================
    desk.js
+   Версия: 13.6 (05.12) — мышь/тачпад на «Столе»: (1) нажатие левой кнопки на пустом месте карточки задачи и перетягивание двигает карточку (раньше мышью задачу не таскали вовсе); (2) перенос двойным кликом считается по самим нажатиям мыши, а не по событию click (оно терялось), работает и для картинок, и для пустого места задачи. Нужен только desk.js (+ sw.js). Откат: desk.js 13.5.
    Версия: 13.5 (05.12) — карточку задачи на столе можно двигать, пока она правится: палец, сдвинувшийся по полю правки (раньше долгого нажатия, 350 мс, и без выделенного текста), несёт карточку, как обычно; нажатие, долгое нажатие и выделение текста работают как раньше. Поле остаётся в фокусе, текст не теряется, после отпускания карточка стоит на новом месте (положение считается так же, как у любой карточки — по размеру уже занятой части окна стола). Откат: desk.js 13.4.
    Версия: 13.4 (05.12)
    Версия: 13.3 (05.12) — нижний ряд стола стоит поверх листа, без подложки: у `.desk-stage` убран `margin-bottom` (резерв под ряд, из-за него под кнопками была сплошная полоса фона), лист стола доходит до самого низа окна и виден за кнопками, как на остальных вкладках. Ряд кнопок «подпрыгивал» не из-за клавиатуры как таковой, а из-за пустого блока-подложки (`liftSpacer` в my.js, `initTaskKeyboardLift`), который при правке текста задачи на столе добавлялся в `#settingsTabContent` и ужимал `#deskTabRoot` (а на столе список не прокручивается, поэтому блок не снимался) — теперь на столе подъём над клавиатурой не работает (my.js 169.6).
@@ -3116,30 +3117,36 @@ var MAX_ZOOM = 5;
   // Esc возвращает на прежнее. Работает только от мыши (касания идут своими жестами) и не трогает карточку,
   // которая сейчас правится, кнопки, ссылки и фиолетовую точку растяжения.
   var CARRY_SKIP_SEL = "a, button, input, textarea, .task-actions, .task-img-wrap, .task-flag-dot";
-  function carryFromClick(e){
-    if(carry || e.detail < 2 || e.button !== 0) return false;
-    if(Date.now() - lastTouchAt < 700) return false;
-    if(isHandle(e.target)) return false;
-    var el = hitItem(e.target);
-    if(!el) return false;
-    var id = el.getAttribute("data-id"), it = findItem(id);
+  // снять «ожидание второго нажатия» у карточки задачи (первый клик уже поставил его: разворот на правку / «выполнено»)
+  function clearTaskTapTimers(el, target){
+    for(var n = target; n && n !== el; n = n.parentNode){
+      if(n.__taskTapTimer){ clearTimeout(n.__taskTapTimer); n.__taskTapTimer = null; }
+    }
+    var tb = el.querySelectorAll ? el.querySelectorAll(".task-body") : [];
+    for(var b = 0; b < tb.length; b++) if(tb[b].__taskTapTimer){ clearTimeout(tb[b].__taskTapTimer); tb[b].__taskTapTimer = null; }
+  }
+  // можно ли «взять» предмет двойным кликом в этом месте
+  function carryAllowed(target, el){
+    if(carry || !el || isHandle(target)) return false;
+    var it = findItem(el.getAttribute("data-id"));
     if(!it) return false;
     if(it.type === "task"){
-      if(e.target.closest && e.target.closest(CARRY_SKIP_SEL)) return false;
-      if(inTaskEditor(e.target, el) || el.querySelector(".task-editable")) return false; // идёт правка: двойной клик — работа с текстом
-      // первый клик уже поставил в карточке «ждать второго нажатия» (разворот на правку) — снимаем, второй клик не засчитывается как «выполнено»
-      for(var n = e.target; n && n !== el; n = n.parentNode){
-        if(n.__taskTapTimer){ clearTimeout(n.__taskTapTimer); n.__taskTapTimer = null; }
-      }
-      var tb = el.querySelectorAll ? el.querySelectorAll(".task-body") : [];
-      for(var b = 0; b < tb.length; b++) if(tb[b].__taskTapTimer){ clearTimeout(tb[b].__taskTapTimer); tb[b].__taskTapTimer = null; }
+      if(target && target.closest && target.closest(CARRY_SKIP_SEL)) return false;
+      if(inTaskEditor(target, el) || el.querySelector(".task-editable")) return false; // идёт правка: двойной клик — работа с текстом
     }
+    return true;
+  }
+  function startCarry(e, el){
+    var id = el.getAttribute("data-id"), it = findItem(id);
+    if(!it) return false;
+    if(it.type === "task") clearTaskTapTimers(el, e.target);
     var sz = stageSize();
     if(sz.w <= 0) return false;
     var its = page().items;
     if(its[its.length - 1].id !== id) bringTo(id, true);
     select(id);
     var p = localPoint(e);
+    noClickUntil = Date.now() + 500; // «клик» от этого же нажатия не должен попасть в карточку
     gesture = { type: "move", id: id, sx: p.x, sy: p.y, r0: rectOf(it, sz.w, sz.h), moved: false };
     carry = { id: id, r0: gesture.r0 };
     var st = stageEl();
@@ -3150,6 +3157,77 @@ var MAX_ZOOM = 5;
     document.addEventListener("touchstart", carryAbort, true);
     toast("Перенос: двигайте мышью, клик — поставить, Esc — вернуть", 3500);
     return true;
+  }
+  // запасной путь: по событию click (если двойное нажатие уже распознано в mouseup, carry занят и сюда не доходит)
+  function carryFromClick(e){
+    if(carry || e.detail < 2 || e.button !== 0) return false;
+    if(Date.now() - lastTouchAt < 700) return false;
+    var el = hitItem(e.target);
+    if(!carryAllowed(e.target, el)) return false;
+    return startCarry(e, el);
+  }
+  // двойное нажатие мышью: два отпускания подряд на одном предмете, рядом и быстро
+  var DBL_PRESS_MS = 450, DBL_PRESS_TASK_MS = 330, DBL_PRESS_PX = 8; // у задачи окно короче 350 мс «ожидания второго тапа» в my.js
+  var lastPress = null;
+  function pressDouble(e, el){
+    var id = el.getAttribute("data-id"), now = Date.now();
+    var lp = lastPress;
+    if(lp && lp.id === id && now - lp.t <= (el.getAttribute("data-task") ? DBL_PRESS_TASK_MS : DBL_PRESS_MS) && Math.abs(e.clientX - lp.x) <= DBL_PRESS_PX && Math.abs(e.clientY - lp.y) <= DBL_PRESS_PX){
+      lastPress = null;
+      return true;
+    }
+    lastPress = { id: id, t: now, x: e.clientX, y: e.clientY };
+    return false;
+  }
+  // нажатие мыши на пустом месте карточки задачи: сдвиг мимо порога — перетаскивание карточки, без сдвига — обычное нажатие
+  function mouseTaskDown(e, tel){
+    if(carry) return;
+    if(e.target && e.target.closest && e.target.closest(CARRY_SKIP_SEL)){ lastPress = null; return; }
+    if(inTaskEditor(e.target, tel) || tel.querySelector(".task-editable")){ lastPress = null; return; } // правка: мышь работает с текстом
+    var tid = tel.getAttribute("data-id"), it = findItem(tid), sz = stageSize();
+    if(!it || sz.w <= 0) return;
+    if(selId !== tid || selMark){
+      var tits = page().items;
+      if(tits[tits.length - 1].id !== tid) bringTo(tid, true);
+      select(tid);
+    }
+    var p0 = localPoint(e), started = false;
+    function noSel(ev){ ev.preventDefault(); }
+    function mm(ev){
+      var pm = localPoint(ev);
+      if(!started){
+        if(Math.abs(pm.rx - p0.rx) <= DRAG_START_PX && Math.abs(pm.ry - p0.ry) <= DRAG_START_PX) return;
+        var it2 = findItem(tid), sz2 = stageSize();
+        if(!it2 || sz2.w <= 0){ cleanup(); return; }
+        started = true;
+        lastPress = null;
+        try{ var sl = window.getSelection && window.getSelection(); if(sl && sl.removeAllRanges) sl.removeAllRanges(); }catch(x){}
+        document.addEventListener("selectstart", noSel, true);
+        gesture = { type: "move", id: tid, sx: p0.x, sy: p0.y, r0: rectOf(it2, sz2.w, sz2.h), moved: false };
+        noClickUntil = Date.now() + 700;
+        var stg = stageEl(); if(stg) stg.style.cursor = "grabbing";
+      }
+      if(ev.cancelable) ev.preventDefault();
+      moveGesture([pm]);
+    }
+    function cleanup(){
+      document.removeEventListener("mousemove", mm, true);
+      document.removeEventListener("mouseup", mu, true);
+      document.removeEventListener("selectstart", noSel, true);
+      var stg = stageEl(); if(stg && !carry) stg.style.cursor = "";
+    }
+    function mu(ev){
+      cleanup();
+      if(started){
+        if(gesture && gesture.id === tid && gesture.type === "move") endGesture(); else gesture = null;
+        noClickUntil = Date.now() + 400; // «клик» после отпускания — не нажатие в карточке
+        return;
+      }
+      if(carry) return;
+      if(pressDouble(ev, tel) && carryAllowed(ev.target, tel)) startCarry(ev, tel);
+    }
+    document.addEventListener("mousemove", mm, true);
+    document.addEventListener("mouseup", mu, true);
   }
   function carryMove(e){
     if(!carry || !gesture || gesture.id !== carry.id){ carryStop(); return; }
@@ -3327,16 +3405,22 @@ var MAX_ZOOM = 5;
     // мышь (браузер на компьютере); после касания эмулированные события мыши игнорируем
     st.addEventListener("mousedown", function(e){
       if(Date.now() - lastTouchAt < 700 || e.button !== 0) return;
-      if(isTaskContent(e.target)) return;
+      if(isTaskContent(e.target)){ mouseTaskDown(e, hitItem(e.target)); return; }
       blurTaskEditorOutside();
       e.preventDefault();
       if(e.target && e.target.id === "deskZoomBadge"){ resetZoom(); return; }
+      var elDown = hitItem(e.target), onHandle = isHandle(e.target);
       beginGesture([localPoint(e)], e.target);
       function mm(ev){ moveGesture([localPoint(ev)]); }
-      function mu(){
+      function mu(ev){
         document.removeEventListener("mousemove", mm, false);
         document.removeEventListener("mouseup", mu, false);
+        var g0 = gesture, still = !!(g0 && g0.type === "move" && !g0.moved);
         endGesture();
+        // двойное нажатие на картинке (без сдвига) — «взять» её и нести за курсором
+        if(elDown && !onHandle){
+          if(still && pressDouble(ev, elDown) && carryAllowed(ev.target, elDown)) startCarry(ev, elDown);
+        } else lastPress = null;
       }
       document.addEventListener("mousemove", mm, false);
       document.addEventListener("mouseup", mu, false);
