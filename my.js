@@ -1,6 +1,7 @@
 /* ===========================================================================
    my.js
    Основная логика приложения «График чтения Библии»
+    Версия: 167.0 (05.12) — экран «Сегодня»: (1) карточка «ИПКД» (того же размера, что все карточки приложения; нажатие открывает вкладку ИПКД; показывается только если публикация ИПКД загружена — `ipkdFileExists`, иначе нет ни карточки, ни намёка); (2) карта дней «Мой дневник» убрана с экрана и стала пунктом единого экрана карт (`mapsNavProvider`: ключ `diary`, `openDiaryMap` из itemcards.js 55.2); `openTodayDayNote` удалена. today.js 2.0. Откат: my.js 166.0.
     Версия: 166.0 (05.12) — вкладка «Сегодня» (`set2s_20`) перенесена из бокового ряда «Активности» в нижний ряд: самостоятельный нижний язычок (`isTodayBottomTab`, входит в `isStandaloneBottomTab`/`updateNotesWide`/`bottomHighlightIds`/`computeBottomOwner`), по умолчанию второй слева, сразу после «Настройки и статистика»; место меняется перетаскиванием (зона «bottom» в `tabReorderGroups`). Нижний ряд теперь листается: если язычки не помещаются даже в самом узком виде — класс `lt-gear-scroll` (`updateGearRowScroll`/`revealActiveGearTab`), листание пальцем, мышью и колесом. Откат: my.js 165.2.
     Версия: 165.2 (04.12) — «Стол»: у каждой страницы стола есть свой проект (desk.js 9.4). В `deskTasksApi` — `projectExists`/`projectDeleted` (по «надгробию» задачи)/`createDeskProject` (имя «Стол N», первое свободное)/`removeDeskProject` (снимает привязку задач и удаляет проект); `projectTasks` отдаёт признак `has` (в задаче есть текст). Вкладка «Projects»: у проекта-страницы стола в строке значок «стол N»; красным (`task-text-red`) он подсвечивается, пока нет ни активных задач проекта, ни карточек задач на самом столе (`projectIsRed`). Удаление такого проекта (крестик в строке, в архиве) сначала спрашивает коротким предупреждением (`confirmDeskProjectDelete`): вместе с проектом удалится страница стола. Откат: my.js 165.1 и desk.js 9.3.
     Версия: 165.1 (04.12) — «Стол»: задачи на столе и в окне выбора задач оформляются тем же кодом, что на вкладках задач (desk.js 9.3). В `deskTasksApi` — `rowHtml` (разметка строки — та же `buildTaskRowHtml`), `mountPick` (карточка в окне выбора — тот же `renderTaskRowView`); `refitAllVisibleTaskBodies` после подгонки зовёт `Desk.relayoutTasks` (смена размера шрифта/значков доходит до стола). Откат: my.js 165.0 и desk.js 9.2.
@@ -12747,29 +12748,20 @@
     ensurePomodoroStore();
     if(window.PomodoroTab) window.PomodoroTab.render();
   }
-  // Экран «Сегодня» (set2s_20, today.js): карточка «Мой дневник» и карта дней берутся у itemcards.js — правила дневника в одном месте
+  // Экран «Сегодня» (set2s_20, today.js): карточка «Мой дневник» (правила дневника — в itemcards.js) и карточка «ИПКД» — она есть, только если публикация
+  // ИПКД загружена на устройство (ipkdFileExists); без файла ни карточки, ни намёка на неё. Размер карточек — тот же, что в сетке «Карточек предметов».
+  // Карта дней «Мой дневник» с этого экрана убрана: она пункт единого экрана карт (mapsNavProvider, ключ "diary").
   function renderSettingsTabToday(){
     var ic = ensureItemCards();
     if(!window.TodayTab || !ic || typeof ic.todayCardNode !== "function") return;
     window.TodayTab.render({
       cardNode: function(){ return ic.todayCardNode(); },
       run: function(){ ic.todayRun(); },
-      mapBuild: function(){ return ic.todayMapBuild(); },
-      openNote: openTodayDayNote
+      ipkdAvailable: ipkdFileExists,
+      ipkdCardNode: function(){ return ic.ipkdCardNode(); },
+      openIpkd: openIpkdFromBooks,
+      applySize: function(el){ ic.applySizeTo(el); }
     });
-  }
-  // Нажатие на закрашенный день карты: открыть заметку дня. Тот же переход, что у схемы «Мой дневник» в «QR-кодах» (itemcards.js openDayNoteFromMap):
-  // вкладка «Мои заметки» + открытие заметки; переход вкладок сам становится шагом «назад», который вернёт на «Сегодня», отдельный шаг не нужен.
-  // false — заметки уже нет (карта перерисуется), вкладка при этом не меняется.
-  function openTodayDayNote(noteId){
-    var md = MdEditor;
-    if(!md || !md.openNoteByQr || !md.getDayNoteIdsByDay) return false;
-    var byTs = md.getDayNoteIdsByDay();
-    var alive = false;
-    if(byTs) Object.keys(byTs).forEach(function(ts){ if(byTs[ts] === noteId) alive = true; });
-    if(!alive) return false;
-    switchSettingsTab("set2s_1");
-    return !!md.openNoteByQr(noteId);
   }
   // ===== ВКЛАДКА «ПРОГРЕСС» (set2s_12) =====
   // Прогресс-бары и счётчики (общий прогресс, часы за месяц/год, личные цели, «пропущено дней») раньше стояли в шапке над
@@ -23877,7 +23869,7 @@
   }
 
   // ===================== ЕДИНЫЙ ЭКРАН КАРТ (mapsnav.js) =====================
-  // Карта каждой привычки, «Карта настроений» и «Карта дней года» — один экран с выпадающим списком в заголовке. Рисуются они в тот же
+  // Карта каждой привычки, «Карта настроений», «Мой дневник» и «Карта дней года» — один экран с выпадающим списком в заголовке. Рисуются они в тот же
   // #settingsTabContent, поэтому переход из списка — просто показ нужной карты на месте (вкладка не меняется, новой записи в «назад» нет:
   // «назад» ведёт туда, откуда экран открыли). Список собирается заново при каждом раскрытии: привычки — карточки типа habit
   // (скрытые глазом — только если открыта именно она), затем «Карта настроений» и «Карта дней года».
@@ -23895,6 +23887,13 @@
       });
     }catch(e){}
     items.push({key: "mood", label: "Карта настроений"});
+    var diaryColor = "theme";
+    try{
+      ensureItemCards().getCards().forEach(function(c){
+        if(c && c.type === "datenote" && /^#[0-9a-fA-F]{6}$/.test(String(c.color || ""))) diaryColor = c.color;
+      });
+    }catch(e){}
+    items.push({key: "diary", label: "Мой дневник", color: diaryColor});
     items.push({key: "year", label: "Карта дней года"});
     return {
       items: items,
@@ -23904,6 +23903,8 @@
           renderSettingsTabYear();
         } else if(key === "mood"){
           if(Mood && Mood.openMoodMap) Mood.openMoodMap();
+        } else if(key === "diary"){
+          ensureItemCards().openDiaryMap(true);
         } else if(String(key).indexOf("habit:") === 0){
           ensureItemCards().openHabitMap(String(key).slice(6), true);
         }

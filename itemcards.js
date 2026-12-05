@@ -1,5 +1,6 @@
 /* ===========================================================================
    itemcards.js
+   Версия: 55.2 (05.12) — экран «Сегодня» без карты дней, карта «Мой дневник» ушла в единый экран карт (mapsnav.js): `openDatedNotesMap` теперь с выпадающим списком в заголовке (ключ `diary`, название «Мой дневник»), работает и без карточки «Мой дневник» (`openDiaryMap`, отдана наружу); для «Сегодня» отданы `ipkdCardNode` (лицо карточки «ИПКД» — тот же `.item-card`) и `applySizeTo` (колонки и ширина карточки — те же, что в сетке вкладки). `todayMapBuild` оставлен для совместимости, но экран «Сегодня» его больше не зовёт. Откат: itemcards.js 55.1.
    Версия: 55.1 (04.12) — единый экран карт с отметками (mapsnav.js 1.0): заголовок карты привычки — выпадающий список (все привычки, «Карта настроений», «Карта дней года»), текущая выделена; `openHabitMap(id, noPush)` — при переключении из списка новая запись в «назад» не кладётся (`noPush`); отдана наружу как `openHabitMap`. Откат: itemcards.js 55.0.
    Версия: 55.0 (04.12) — структурная правка: экран «Сегодня» (today.js 1.0, вкладка set2s_20). Карта дней «Мой дневник» вынесена в `datedMapBuild` (одни и те же правила для схемы в «QR-кодах» и для экрана «Сегодня»: 365 дней, закрашены дни с заметкой дня, цвет карточки или темы); для экрана отданы наружу `todayCardNode` (лицо карточки «Мой дневник» как в виджете; нет карточки — такое же лицо без записи), `todayRun` (нажатие = то же, что скан её QR: заметка на сегодня) и `todayMapBuild`. Откат: itemcards.js 54.1.
    Версия: 54.1 (02.12) — таймеры в заметках (`{{timer:…}}`) снова запускаются: id таймера в оболочке был «nt_…», а `CardTimers.start` принимает только буквы и цифры и молча отказывал; теперь «NT» + id из записи (`NOTE_TIMER_ID_PREFIX`) — по префиксу такие таймеры узнаёт и виджет (отдельная карточка «Таймеры из заметок», QrPriority 6.2). Откат: itemcards.js 54.0.
@@ -295,9 +296,12 @@ var PENDING_CLIMB_KEY = "pendingScanClimb_v1"; // очередь «окно яр
   ICONS.weather = '<circle cx="8.5" cy="8.5" r="2.6"></circle><path d="M8.5 3v1.2M3 8.5h1.2M4.6 4.6l.9.9M12.4 4.6l-.9.9"></path><path d="M8 19.5h9.2a3.3 3.3 0 0 0 .5-6.55A4.6 4.6 0 0 0 9 12.6 3.4 3.4 0 0 0 8 19.5z"></path>';
   ICONS.climb = '<path d="M2.5 20l6.5-11 4 6.5 2.5-3.5 6 8z"></path><path d="M18 3v5M15.5 5.5h5"></path>';
   ICONS.combo = '<path d="M12 2.5l9 5-9 5-9-5z"></path><path d="M3 12.5l9 5 9-5"></path><path d="M3 17l9 5 9-5"></path>';
+  ICONS.ipkd = '<path d="M12 6.6C10.2 5.2 7.5 4.6 3.8 4.8v13.2c3.7-.2 6.4.4 8.2 1.8 1.8-1.4 4.5-2 8.2-1.8V4.8c-3.7-.2-6.4.4-8.2 1.8z"></path><path d="M12 6.6v13.2"></path><path d="M15.2 9.2h2.2M15.2 12h2.2"></path>';
   ICONS.habit = '<rect x="4" y="5" width="16" height="15" rx="2"></rect><path d="M4 10h16M8 3v4M16 3v4"></path><path d="M9 15l2 2 4-4"></path>';
   var DATENOTE_TITLE = "Мой дневник";
   var REMINDER_TITLE = "Напоминалка";
+  var IPKD_TITLE = "ИПКД";
+  var IPKD_CARD_COLOR = "#1e88e5"; // синяя карточка (цвет из палитры карточек), чтобы не сливалась с сиреневым «Мой дневник»
   // «Мой дневник» (бывшая «Заметка с датой») и «Напоминалка» — по одной на приложение, без формы: название всегда своё
   // (в записях и в облаке у старых карточек «Мой дневник» может лежать прежнее название — оно не показывается)
   // ---------- привычка ----------
@@ -1314,20 +1318,27 @@ var PENDING_CLIMB_KEY = "pendingScanClimb_v1"; // очередь «окно яр
     var built = dayMapMarkup(cardColor(card) || "var(--wood)", function(iso){ return !!byIso[iso]; }, function(iso){ return ' data-note="' + byIso[iso] + '"'; });
     return { html: built.html, count: built.count, loaded: byTs !== null };
   }
+  // Карта «Мой дневник» — один из пунктов единого экрана карт (mapsnav.js, ключ `diary`): заголовок — список (привычки, настроение, дневник, год).
+  // id — карточка «Мой дневник»; пустой id — карточки нет (её могли удалить): карта всё равно рисуется цветом темы.
   function openDatedNotesMap(id, noPush, tries){
-    var c = findCard(id);
+    var c = id ? findCard(id) : null;
     var el = container();
-    if(!c || !el) return;
+    if(!el || (id && !c)) return;
     ensureHabitStyles();
     screenMode = "form"; // не сетка: возврат на вкладку всегда перерисовывает сетку карточек
     var built = datedMapBuild(c); // loaded false — заметки ещё не загружены
     var waiting = !built.loaded && (tries || 0) < 25;
+    var diaryColor = cardColor(c) || "theme"; // "theme" — квадратик цвета темы
+    var titleBlock = window.MapsNav
+      ? window.MapsNav.titleHtml("diary", DATENOTE_TITLE, diaryColor)
+      : '<div class="common-tab-title"><span class="habit-map-dot" style="background:' + (cardColor(c) || "var(--wood)") + ';"></span><span>' + DATENOTE_TITLE + '</span></div>';
     el.innerHTML =
       '<div class="year-grid-tab-header">' +
-        '<div class="common-tab-title"><span class="habit-map-dot" style="background:' + (cardColor(c) || "var(--wood)") + ';"></span><span>Заметки по дням</span></div>' +
+        titleBlock +
         '<button type="button" class="year-grid-active-days-btn" tabindex="-1" title="Дней с заметками за последние 365 дней">' + (waiting ? "…" : built.count) + '</button>' +
       '</div>' +
       '<div class="year-grid-v-scroll" id="datedMapScroll">' + built.html + '</div>';
+    if(window.MapsNav) window.MapsNav.bind(el);
     var sc = document.getElementById("datedMapScroll");
     scrollMapToBottom(sc); // сразу к текущей неделе (внизу)
     sc.addEventListener("click", function(e){
@@ -1339,6 +1350,12 @@ var PENDING_CLIMB_KEY = "pendingScanClimb_v1"; // очередь «окно яр
     if(waiting) setTimeout(function(){ // заметки на холодном старте грузятся не сразу: перерисовываем карту, пока она на экране
       if(document.getElementById("datedMapScroll")) openDatedNotesMap(id, true, (tries || 0) + 1);
     }, 300);
+  }
+  // Переключение из списка в заголовке (mapsnav.js): экран уже на месте, новую запись в «назад» не кладём
+  function openDiaryMap(noPush){
+    reloadCards();
+    var c = findDatenoteCard();
+    openDatedNotesMap(c ? c.id : "", noPush !== false);
   }
   function backToDatedNotesMap(cardId){
     if(deps.openItemCardsTab){ try{ deps.openItemCardsTab(); }catch(e){} }
@@ -3853,6 +3870,28 @@ var PENDING_CLIMB_KEY = "pendingScanClimb_v1"; // очередь «окно яр
     ensureHabitStyles();
     return datedMapBuild(findDatenoteCard());
   }
+  // Лицо карточки «ИПКД» для экрана «Сегодня» (today.js): тот же `.item-card`, что у остальных карточек (значок книги, название, сегодняшнее число);
+  // размер — от --item-card-w родителя (applySizeTo). Нужна ли она вообще (есть ли публикация на устройстве), решает today.js/my.js, не эта функция.
+  var RU_MONTHS_GEN = ["января", "февраля", "марта", "апреля", "мая", "июня", "июля", "августа", "сентября", "октября", "ноября", "декабря"];
+  function ipkdCardNode(){
+    ensureHabitStyles();
+    var c = { type: "ipkd", color: IPKD_CARD_COLOR };
+    var d = new Date();
+    var card = document.createElement("div");
+    card.className = "item-card item-card-ipkd";
+    card.innerHTML = '<div class="item-card-front"><div class="item-card-icon">' + iconSvg("ipkd") + '</div>' +
+      '<div class="item-card-title"></div><div class="item-card-date"></div></div>';
+    card.querySelector(".item-card-title").textContent = IPKD_TITLE;
+    card.querySelector(".item-card-date").textContent = d.getDate() + " " + RU_MONTHS_GEN[d.getMonth()];
+    applyCardLook(card, c);
+    return card;
+  }
+  // Колонки и ширина карточки — ровно как в сетке вкладки «Карточки предметов» (один размер на всё приложение): rootEl — сетка `.item-cards-grid` на экране «Сегодня»
+  function applySizeTo(rootEl){
+    if(!rootEl) return;
+    applySize(rootEl);
+    fitCardText(rootEl);
+  }
 
   // страница scan.html: сразу сканер, результат — на прозрачном фоне поверх рабочего стола
   function startStandaloneScan(){
@@ -4667,6 +4706,9 @@ var PENDING_CLIMB_KEY = "pendingScanClimb_v1"; // очередь «окно яр
     todayCardNode: todayCardNode,
     todayRun: todayRun,
     todayMapBuild: todayMapBuild,
+    ipkdCardNode: ipkdCardNode,
+    applySizeTo: applySizeTo,
+    openDiaryMap: openDiaryMap,
     deskSyncLive: function(){ syncTimersView(); syncAlarmsView(); },
     fitCardText: fitCardText,
     qrTextForId: function(id){ return QR_PREFIX + id; }
