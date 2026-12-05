@@ -1,6 +1,7 @@
 /* ===========================================================================
    my.js
    Основная логика приложения «График чтения Библии»
+    Версия: 171.1 (05.12) — вкладки «Помодоро» (`set2s_16`, кнопка `settingsTabSet2Btn16`) больше нет: убраны из `ACTIVITIES_STACK_TABS`, `ACTIVITIES_STACK_BTN_IDS`, `SET2_TAB_IDS`, `ISLAND_OPEN_TABS`, ветка `switchSettingsTab` и `renderSettingsTabPomodoro`. Помодоро — карточка в «QR-кодах» (itemcards.js 56.0, pomodoro.js 3.0). Нажатие на раскрытую карточку помодоро в острове (оболочка по-прежнему шлёт ключ `set2s_16`) → `__ltOpenTab` открывает «QR-коды» и окно идущей сессии (`PomodoroTab.openSession`). Хранилище отрезков `pomo:*` и забор отрезков (`ensurePomodoroStore`, `drain`) без изменений. Откат: my.js 171.0.
     Версия: 171.0 (05.12) — структурная правка: «ящик запросов агенту» (`claudeInboxNotify`/`claudeInboxFlush`/`claudeInboxWatchPush`/`claudeInboxSweep`/`claudeInboxClear`, `window.__ltAgentInboxWake`; ветка облака `claudeInbox` в `CLOUD_RESERVED_SUBTREES`). Задача, отданная агенту со второго устройства, доходила до основного только когда на нём открывали приложение: в свёрнутом/заблокированном приложении страница спит и в облако не ходит. Теперь второе устройство после того, как задача с запросом `c.claudeReq` долетела в облако, кладёт туда запись `/syncs/<код>/claudeInbox/<id задачи>` = {t, n}; основное устройство сообщает оболочке APK, где искать ящик (`LTNotify.setAgentInboxWatch`), а оболочка (AgentInbox.kt) раз в ~10 минут в уже работающем фоновом опросе читает только эту ветку и, увидев запись, будит страницу: она синхронизируется, забирает запрос (`claudeRemoteProcess`) и убирает запись. Запись старше суток не обрабатывается. Ключ `claudeInboxPending_v1` (записи, ещё не ушедшие в облако) добавлен в `EXPORT_REGISTRY.exclude`. Откат: my.js 170.0, native-shell.js 1.2.
     Версия: 170.0 (05.12)
     Версия: 169.9 (05.12) — красный крестик у агента («токены кончились», +N+): задача больше не пропадает из очереди. `onClaudeTaskStop` оставляет её «в работе» и ставит в очередь как запланированную на время, когда у агента N сбросятся токены (`claudeStopRetryAt`: `ClaudeTabMod.tokenWaitEnd`, иначе остановка + 5 ч 1 мин; `claudePlanSet`, срок `c.remindAt` — часы у задачи показывают это время), номер агента остаётся (`c.claudeN`), сундучок с цифрой N в очереди, подсказка «Ждёт агента N: уйдёт в ЧЧ:ММ» (`claudeTaskWaitAgent`). Пока агент N ждёт свою задачу, другим задачам он в авто-режиме не достаётся совсем (`claudeWaitingTabIds` в `claudePickFreeTab`; раньше его брали «в последнюю очередь»). В назначенное время `sendDueTaskToFreeClaude` отправляет задачу тому же агенту в тот же диалог — свежий архив репозитория и текст «Доделай работу…» (`queueTaskResume`); если токены к сроку не сбросились, срок сдвигается на настоящий. Откат: my.js 169.8, AgentRuns/ClaudeTabs без `autoRenew = false` при остановке.
@@ -2131,8 +2132,8 @@
   var TODAY_TAB_KEY = "set2s_20";
   var TODAY_TAB_BTN_ID = "settingsTabSet2Btn20";
   function isTodayBottomTab(tab){ return tab === TODAY_TAB_KEY; }
-  var ACTIVITIES_STACK_TABS = ["workouts", "set2s_11", "set2s_16", "set2s_13", "set2s_12"];
-  var ACTIVITIES_STACK_BTN_IDS = { workouts: "settingsTabWorkoutsBtn", set2s_11: "settingsTabSet2Btn11", set2s_16: "settingsTabSet2Btn16", set2s_13: "settingsTabSet2Btn13", set2s_12: "settingsTabSet2Btn12" };
+  var ACTIVITIES_STACK_TABS = ["workouts", "set2s_11", "set2s_13", "set2s_12"];
+  var ACTIVITIES_STACK_BTN_IDS = { workouts: "settingsTabWorkoutsBtn", set2s_11: "settingsTabSet2Btn11", set2s_13: "settingsTabSet2Btn13", set2s_12: "settingsTabSet2Btn12" };
   function isActivitiesStackTab(tab){ return ACTIVITIES_STACK_TABS.indexOf(tab) !== -1; }
   // «Интернет» (нижний язычок settingsTabClaudeStackBtn между шестерёнкой и «Инструментами»): свой боковой ряд набора 1 (режим claudeStackMode),
   // работает как шестерёнка. Пока в ряду одна вкладка — «Claude» (set2s_10, claudetab.js); новая вкладка ряда: кнопка в `#settingsTabs` + ключ в списках ниже.
@@ -2371,7 +2372,6 @@
     set2s_4: "settingsTabSet2Btn4", set2s_11: "settingsTabSet2Btn11", set2s_12: "settingsTabSet2Btn12", set2s_13: "settingsTabSet2Btn13", set2s_5: "settingsTabSet2Btn5", set2s_6: "settingsTabSet2Btn6", set2s_14: "settingsTabSet2Btn14",
     set2s_7: "settingsTabSet2Btn7", set2s_8: "settingsTabSet2Btn8", set2s_9: "settingsTabSet2Btn9",
     set2s_10: "settingsTabSet2Btn10",
-    set2s_16: "settingsTabSet2Btn16",
     set2s_17: "settingsTabSet2Btn17",
     set2s_18: "settingsTabSet2Btn18",
     set2s_19: "settingsTabSet2Btn19",
@@ -4990,10 +4990,17 @@
   setTimeout(function(){ try{ claudeAfterMerge(); }catch(e){} }, 15000);
   // APK: кнопка «развернуть» плавающего видео (FloatingVideo.kt) — открыть вкладку-сайт `utab_<id>`; сама вкладка, показавшись, забирает видео обратно.
   // APK: нажатие на раскрытую карточку острова (InAppIsland) — открыть вкладку занятия: «Помодоро», «Музыка», «Тренировки» или вкладку-сайт с видео.
-  var ISLAND_OPEN_TABS = { set2s_16: 1, set2s_11: 1, workouts: 1, set2s_10: 1 };
+  var ISLAND_OPEN_TABS = { set2s_11: 1, workouts: 1, set2s_10: 1 };
   window.__ltOpenTab = function(key){
     try{
       key = String(key || "");
+      // «Помодоро»: вкладки больше нет, помодоро — карточка в «QR-кодах». Ключ set2s_16 остров шлёт прежний (InAppIsland.tabKeyOf): открываем «QR-коды» и окно идущей сессии
+      if(key === "set2s_16"){
+        ensurePomodoroStore();
+        openSettingsTabDirect(ITEM_CARDS_TAB_KEY);
+        setTimeout(function(){ try{ if(window.PomodoroTab) window.PomodoroTab.openSession(); }catch(e){} }, 150);
+        return true;
+      }
       // «Claude»: ключ set2s_10 (первая вкладка) или set2s_10_<id> (вкладка ряда агента) — открывается именно та вкладка Claude, где работает агент
       var cm = /^set2s_10(?:_([a-z0-9]{1,24}))?$/.exec(key);
       if(cm){
@@ -12439,8 +12446,6 @@
     else if(tab === "set2s_4") renderSettingsTabForgottenNotes();
     // вкладка «Музыка» (set2s_11, между «Забытыми заметками» и «Разделением epub»): библиотека и плеер, см. music.js
     else if(tab === "set2s_11") renderSettingsTabMusic();
-    // вкладка «Помодоро» (set2s_16, ряд «Активности» между «Музыкой» и «QR-кодами»): таймер, кольцо, кнопки, см. pomodoro.js
-    else if(tab === "set2s_16") renderSettingsTabPomodoro();
     // экран «Сегодня» (set2s_20, самая верхняя вкладка ряда «Активности»): заголовок с числом, карточка «Мой дневник» и карта дней заметок, см. today.js
     else if(tab === TODAY_TAB_KEY) renderSettingsTabToday();
     // вкладка «Прогресс» (set2s_12, между «Музыкой» и «Разделением epub»): прогресс-бары и счётчики, раньше стоявшие в шапке
@@ -12830,10 +12835,6 @@
   }
   function renderSettingsTabMusic(){
     if(window.MusicTab) window.MusicTab.render();
-  }
-  function renderSettingsTabPomodoro(){
-    ensurePomodoroStore();
-    if(window.PomodoroTab) window.PomodoroTab.render();
   }
   // Экран «Сегодня» (set2s_20, today.js): карточка «Мой дневник» (правила дневника — в itemcards.js) и под датой карточка с текстом сегодняшнего дня ИПКД (в стиле
   // свёрнутой задачи, ipkdTodayPreview) — она есть, только если публикация ИПКД загружена на устройство; без файла ни карточки, ни намёка на неё. Размер карточек «Мой дневник» — как в «Карточках предметов».

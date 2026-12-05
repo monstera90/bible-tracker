@@ -1,5 +1,6 @@
 /* ===========================================================================
    itemcards.js
+   Версия: 56.0 (05.12) — структурная правка: новый тип карточки «Помодоро» (`pomodoro`, пункт «Помодоро» в меню «+» после «Общего таймера», «Помодоро» в воронке). Вкладки «Помодоро» (set2s_16) больше нет — интервалы живут в карточке: поля `pomoWork` (работа, мин), `pomoShort` (короткий перерыв), `pomoLong` (длинный), `pomoCycles` (циклов до длинного) ходят через облако (`cloudShape`); название карточки — название сессии. Форма — название, четыре строки «−/+» (`pomoRowHtml`, пределы `POMO_LIMITS` те же, что в pomodoro.js) и цвет. Лицо — как у таймера (`timerFaceHtml`, ветка `pomoFaceState`): пока сессия карточки идёт, в кольце минуты до конца фазы, подпись «работа 2/4» / «перерыв» / «пауза» (`.tf-cap`); нажатие (`pomodoroTap`) запускает сессию через `PomodoroTab.start` и открывает её окно, у идущей сессии (этой или другой карточки) — просто открывает окно (кнопки «Пауза», «+5 минут», «Пропустить», «Завершить» — там). Скан кода карточки (`lt://v1/card/<id>`) делает то же; из окна ярлыка — `openInApp(id, "note")` → `openCardFromNative`. Нужен pomodoro.js 3.0. Откат: itemcards.js 55.3.
    Версия: 55.3 (05.12) — убрана карточка «ИПКД» экрана «Сегодня» (`ipkdCardNode`, `IPKD_TITLE`, `IPKD_CARD_COLOR`): теперь это карточка-абзац в стиле задачи, её рисует today.js 3.1. Остальной код не менялся. Откат: itemcards.js 55.2.
    Версия: 55.2 (05.12) — экран «Сегодня» без карты дней, карта «Мой дневник» ушла в единый экран карт (mapsnav.js): `openDatedNotesMap` теперь с выпадающим списком в заголовке (ключ `diary`, название «Мой дневник»), работает и без карточки «Мой дневник» (`openDiaryMap`, отдана наружу); для «Сегодня» отданы `ipkdCardNode` (лицо карточки «ИПКД» — тот же `.item-card`) и `applySizeTo` (колонки и ширина карточки — те же, что в сетке вкладки). `todayMapBuild` оставлен для совместимости, но экран «Сегодня» его больше не зовёт. Откат: itemcards.js 55.1.
    Версия: 55.1 (04.12) — единый экран карт с отметками (mapsnav.js 1.0): заголовок карты привычки — выпадающий список (все привычки, «Карта настроений», «Карта дней года»), текущая выделена; `openHabitMap(id, noPush)` — при переключении из списка новая запись в «назад» не кладётся (`noPush`); отдана наружу как `openHabitMap`. Откат: itemcards.js 55.0.
@@ -232,6 +233,24 @@ var PENDING_CLIMB_KEY = "pendingScanClimb_v1"; // очередь «окно яр
     virtualCards[vc.id] = vc;
     return vc;
   }
+  // ---------- помодоро ----------
+  // Карточка: {type:"pomodoro", title (название сессии), pomoWork, pomoShort, pomoLong, pomoCycles}. Сам отсчёт ведёт оболочка (PomodoroTimer.kt),
+  // страница шлёт команды через window.PomodoroTab (pomodoro.js). [мин, макс, шаг, по умолчанию] — как LIMITS в pomodoro.js
+  var POMO_LIMITS = { work: [5, 90, 5, 25], short: [1, 30, 1, 5], long: [5, 60, 5, 15], cycles: [2, 8, 1, 4] };
+  var POMO_FIELD = { work: "pomoWork", short: "pomoShort", long: "pomoLong", cycles: "pomoCycles" };
+  var POMO_KEYS = ["work", "short", "long", "cycles"];
+  var POMO_TITLE_MAX = 60;
+  function pomoVal(k, v){
+    var lim = POMO_LIMITS[k], n = Math.round(Number(v));
+    if(!isFinite(n) || n < lim[0] || n > lim[1]) return lim[3];
+    return n;
+  }
+  function pomoCfg(c){
+    var o = {};
+    POMO_KEYS.forEach(function(k){ o[k] = pomoVal(k, c ? c[POMO_FIELD[k]] : undefined); });
+    return o;
+  }
+  function pomoApi(){ return (!standalone && window.PomodoroTab && typeof window.PomodoroTab.start === "function") ? window.PomodoroTab : null; }
   // ---------- будильник ----------
   // Карточка: {type:"alarm", title, alarmTime:"ЧЧ:ММ", alarmEvery:0|5|15|30 (минут между повторами), alarmTimes:0..4 (повторов)}.
   // Всего звонков 1 + alarmTimes. Скан кода заводит будильник в оболочке (CardAlarms.kt) на ближайшее такое время.
@@ -296,6 +315,7 @@ var PENDING_CLIMB_KEY = "pendingScanClimb_v1"; // очередь «окно яр
   var DEFAULT_ICON = { item: "", timer: "", task: "", datenote: "datepaper", reminder: "reminder", weather: "weather", combo: "combo", climb: "climb" };
   ICONS.weather = '<circle cx="8.5" cy="8.5" r="2.6"></circle><path d="M8.5 3v1.2M3 8.5h1.2M4.6 4.6l.9.9M12.4 4.6l-.9.9"></path><path d="M8 19.5h9.2a3.3 3.3 0 0 0 .5-6.55A4.6 4.6 0 0 0 9 12.6 3.4 3.4 0 0 0 8 19.5z"></path>';
   ICONS.climb = '<path d="M2.5 20l6.5-11 4 6.5 2.5-3.5 6 8z"></path><path d="M18 3v5M15.5 5.5h5"></path>';
+  ICONS.pomodoro = '<circle cx="12" cy="13.5" r="7.5"></circle><path d="M12 13.5V9.6"></path><path d="M12 13.5l2.6 1.6"></path><path d="M12 6V3.8"></path><path d="M9.6 3.6c1.5-.2 3.3-.2 4.8 0"></path>';
   ICONS.combo = '<path d="M12 2.5l9 5-9 5-9-5z"></path><path d="M3 12.5l9 5 9-5"></path><path d="M3 17l9 5 9-5"></path>';
   ICONS.ipkd = '<path d="M12 6.6C10.2 5.2 7.5 4.6 3.8 4.8v13.2c3.7-.2 6.4.4 8.2 1.8 1.8-1.4 4.5-2 8.2-1.8V4.8c-3.7-.2-6.4.4-8.2 1.8z"></path><path d="M12 6.6v13.2"></path><path d="M15.2 9.2h2.2M15.2 12h2.2"></path>';
   ICONS.habit = '<rect x="4" y="5" width="16" height="15" rx="2"></rect><path d="M4 10h16M8 3v4M16 3v4"></path><path d="M9 15l2 2 4-4"></path>';
@@ -502,7 +522,7 @@ var PENDING_CLIMB_KEY = "pendingScanClimb_v1"; // очередь «окно яр
   // запись карточки в том виде, как она ходит между устройствами (и проверка пришедшей из облака)
   function cloudShape(r){
     if(!r || typeof r.id !== "string" || !/^[A-Za-z0-9]{4,32}$/.test(r.id)) return null;
-    if(r.type !== "timer" && r.type !== "alarm" && r.type !== "item" && r.type !== "task" && r.type !== "datenote" && r.type !== "reminder" && r.type !== "habit" && r.type !== "remind" && r.type !== "weather" && r.type !== "combo" && r.type !== "climb") return null;
+    if(r.type !== "timer" && r.type !== "alarm" && r.type !== "item" && r.type !== "task" && r.type !== "datenote" && r.type !== "reminder" && r.type !== "habit" && r.type !== "remind" && r.type !== "weather" && r.type !== "combo" && r.type !== "climb" && r.type !== "pomodoro") return null;
     var o = {
       id: r.id,
       type: r.type,
@@ -526,6 +546,7 @@ var PENDING_CLIMB_KEY = "pendingScanClimb_v1"; // очередь «окно яр
       var hOffs = habitOffs(r), hOns = habitOns(r);
       if(Object.keys(hOffs).length){ o.offs = hOffs; o.ons = hOns; }
     }
+    if(r.type === "pomodoro"){ var pcfg = pomoCfg(r); POMO_KEYS.forEach(function(k){ o[POMO_FIELD[k]] = pcfg[k]; }); } // интервалы помодоро
     if(r.type === "alarm"){ var ahm = alarmHM(r); o.alarmTime = ahm ? pad2(ahm.h) + ":" + pad2(ahm.m) : ""; o.alarmEvery = alarmEvery(r); o.alarmTimes = alarmTimes(r); }
     if(r.type === "weather"){ // город: координаты (название — в title)
       var wla = Number(r.lat), wlo = Number(r.lon);
@@ -738,6 +759,7 @@ var PENDING_CLIMB_KEY = "pendingScanClimb_v1"; // очередь «окно яр
   var FILTERS = [
     { key: "all", label: "Все" },
     { key: "timer", label: "Таймеры" },
+    { key: "pomodoro", label: "Помодоро" },
     { key: "alarm", label: "Будильники" },
     { key: "weather", label: "Погода" },
     { key: "climb", label: "К высоте" },
@@ -1007,7 +1029,24 @@ var PENDING_CLIMB_KEY = "pendingScanClimb_v1"; // очередь «окно яр
   }
   // Что показывать сейчас: число, доля кольца (остаток / заданное, 1 — целое кольцо) и ключ перерисовки. Ключ меняется, только когда меняется число минут
   // (или состояние: запуск, пауза, остановка) — так лицо «тикает» раз в минуту, как в виджете; посекундно таймер идёт в острове
+  // Помодоро: пока идёт сессия ЭТОЙ карточки — остаток фазы, дуга и подпись; иначе минуты работы и «работа · перерыв»
+  function pomoFaceState(c){
+    var cfg = pomoCfg(c), idle = { num: timerNumText(cfg.work * 60, false), frac: 1, key: "i", running: false, paused: false, cap: cfg.work + " · " + cfg.short + " мин" };
+    var P = pomoApi(), A = null;
+    try{ A = P && P.available() ? P.active() : null; }catch(e){ A = null; }
+    if(!A || A.cardId !== c.id) return idle;
+    if(A.wait) return { num: "0", frac: 1, key: "w:" + A.cycle, running: false, paused: false, cap: "ждёт" };
+    var sec = Math.ceil(A.leftMs / 1000);
+    var frac = A.totalMs > 0 ? Math.max(0, Math.min(1, A.leftMs / A.totalMs)) : 1;
+    var cap = A.paused ? "пауза" : (A.phase === "work" ? "работа " + A.cycle + "/" + A.cycles : (A.phase === "long" ? "длинный перерыв" : "перерыв"));
+    return {
+      num: timerNumText(sec, A.running), frac: frac, cap: cap,
+      key: (A.running ? "r" + A.endAt : "p") + ":" + A.phase + ":" + A.cycle + ":" + Math.ceil(sec / 60),
+      running: !!A.running, paused: !!A.paused
+    };
+  }
   function timerFaceState(c){
+    if(c && c.type === "pomodoro") return pomoFaceState(c);
     var info = timerInfo(runId(c)), total = c.seconds | 0;
     if(!info) return { num: timerNumText(total, false), frac: 1, key: "i", running: false, paused: false };
     var sec = Math.ceil(info.leftMs / 1000);
@@ -1023,7 +1062,8 @@ var PENDING_CLIMB_KEY = "pendingScanClimb_v1"; // очередь «окно яр
     return { dash: full ? "100 100" : (Math.max(0, frac) * 100).toFixed(2) + " 100", trackOpacity: full ? "0" : "0.3" };
   }
   function timerFaceHtml(c){
-    var st = timerFaceState(c), a = timerArcAttrs(st.frac), title = String(c.title || "Таймер").trim() || "Таймер";
+    var dfl = c.type === "pomodoro" ? "Помодоро" : "Таймер";
+    var st = timerFaceState(c), a = timerArcAttrs(st.frac), title = String(c.title || dfl).trim() || dfl;
     var tw = title.length * 10.8 * 0.56, num = st.num;
     var h = '<svg class="item-card-timer-svg" viewBox="0 0 100 102" aria-hidden="true">';
     if(c.shared) h += '<g class="tf-shared" fill="#fff" fill-opacity="0.85"><circle cx="90" cy="5.4" r="2.3"/><circle cx="95.2" cy="5.4" r="2.3"/></g>'; // метка «общий таймер»: два кружка
@@ -1031,11 +1071,12 @@ var PENDING_CLIMB_KEY = "pendingScanClimb_v1"; // очередь «окно яр
     h += '<circle class="tf-track" cx="50" cy="59" r="' + TF_R + '" fill="none" stroke="#fff" stroke-width="3.8" stroke-opacity="' + a.trackOpacity + '"/>';
     h += '<circle class="tf-arc" cx="50" cy="59" r="' + TF_R + '" fill="none" stroke="#fff" stroke-width="3.8" pathLength="100" stroke-dasharray="' + a.dash + '" transform="rotate(-90 50 59)"/>';
     h += '<text class="tf-num' + (st.paused ? ' paused' : '') + '" data-id="' + escapeHtml(c.id) + '" data-key="' + escapeHtml(st.key) + '" x="50" y="' + (59 + (num.length > 3 ? 20 : 29) * 0.355).toFixed(1) + '" font-size="' + (num.length > 3 ? 20 : 29) + '" text-anchor="middle" fill="#fff" font-family="sans-serif">' + escapeHtml(num) + '</text>';
+    if(c.type === "pomodoro") h += '<text class="tf-cap" x="50" y="98" font-size="8.6" text-anchor="middle" fill="#fff" fill-opacity="0.9" font-family="sans-serif">' + escapeHtml(st.cap || "") + '</text>'; // подпись под кольцом: «25 · 5 мин» / «работа 2/4»
     return h + '</svg>';
   }
   function cardFrontHtml(c){
     var icon = iconSvg(c.icon);
-    if(c.type === "timer"){ // лицо как у карточки «Таймеры» в виджете (QrTimerFace.kt): название, кольцо и минуты; цифры и дуга обновляются раз в минуту
+    if(c.type === "timer" || c.type === "pomodoro"){ // лицо как у карточки «Таймеры» в виджете (QrTimerFace.kt): название, кольцо и минуты; цифры и дуга обновляются раз в минуту
       return '<div class="item-card-title" style="display:none;"></div>' + timerFaceHtml(c);
     }
     if(c.type === "alarm"){ // лицо как у карточки «Будильники» в виджете; тап заводит и выключает (onCardTap); название в svg, скрытый .item-card-title нужен коду, что подставляет название
@@ -1092,6 +1133,7 @@ var PENDING_CLIMB_KEY = "pendingScanClimb_v1"; // очередь «окно яр
       '<button type="button" class="workbooks-run-btn" data-type="timer">Таймер</button>' +
       '<button type="button" class="workbooks-run-btn" data-type="htimer">Скрытый таймер</button>' +
       '<button type="button" class="workbooks-run-btn" data-type="stimer">Общий таймер</button>' +
+      '<button type="button" class="workbooks-run-btn" data-type="pomodoro">Помодоро</button>' +
       '<button type="button" class="workbooks-run-btn" data-type="alarm">Будильник</button>' +
       '<button type="button" class="workbooks-run-btn" data-type="weather">Погода</button>' +
       '<button type="button" class="workbooks-run-btn" data-type="climb">+ к высоте</button>' +
@@ -1625,7 +1667,30 @@ var PENDING_CLIMB_KEY = "pendingScanClimb_v1"; // очередь «окно яр
       startAlarmForCard(cur);
     }, HABIT_DOUBLE_MS);
   }
+  // Помодоро: сессия в оболочке одна. Не идёт — запускаем с интервалами карточки и открываем окно; идёт (эта или другая карточка) — только открываем окно.
+  // Из окна ярлыка (виджет, scan.html) сессию ведёт приложение: открываем его тем же входом, что «Мой дневник» (`openInApp(id, "note")` → `openCardFromNative`).
+  function pomodoroTap(c){
+    if(standalone){
+      if(nativeScan && nativeScan.openInApp){ try{ nativeScan.openInApp(c.id, "note"); }catch(e){} }
+      leaveStandalone();
+      return;
+    }
+    var P = pomoApi();
+    if(!P || !P.available()){ showNoticeOverlay({ kind: "msg", text: "Помодоро работает только в приложении на телефоне." }); return; }
+    var A = null;
+    try{ A = P.active(); }catch(e){ A = null; }
+    if(!A){
+      var cfg = pomoCfg(c);
+      if(!P.start({ task: c.title || "", work: cfg.work, short: cfg.short, long: cfg.long, cycles: cfg.cycles }, c.id)){
+        showNoticeOverlay({ kind: "msg", text: "Не удалось запустить помодоро." });
+        return;
+      }
+    }
+    P.openSession();
+    syncTimersView();
+  }
   function onCardTap(c){
+    if(c.type === "pomodoro"){ notifyWidgetFired(c); pomodoroTap(c); return; }
     if(c.type === "habit"){ habitTap(c); return; } // привычка — как в виджете: одно нажатие открывает карту дней (отметка — нажатием на день), два подряд отмечают сегодня; скан кода по-прежнему отмечает сегодня
     if(c.type === "alarm" && alarmSupported()){ // будильник — как в виджете: не заведён — заводим (одним или двумя нажатиями); заведён — одно нажатие заглушает звонок (повторы остаются), два подряд выключают совсем; лицо меняет надпись «Не заведён» ↔ «Заведён»
       refreshAlarms();
@@ -1880,7 +1945,7 @@ var PENDING_CLIMB_KEY = "pendingScanClimb_v1"; // очередь «окно яр
   }
 
   // ---------- форма создания / правки ----------
-  var TYPE_LABEL = { timer: "Таймер", alarm: "Будильник", weather: "Погода", climb: "+ к высоте", htimer: "Скрытый таймер", stimer: "Общий таймер", item: "Предмет", task: "Создавать задачу", habit: "Привычка", datenote: DATENOTE_TITLE, reminder: REMINDER_TITLE, remind: "Напоминание", combo: "Комбинированный" };
+  var TYPE_LABEL = { timer: "Таймер", pomodoro: "Помодоро", alarm: "Будильник", weather: "Погода", climb: "+ к высоте", htimer: "Скрытый таймер", stimer: "Общий таймер", item: "Предмет", task: "Создавать задачу", habit: "Привычка", datenote: DATENOTE_TITLE, reminder: REMINDER_TITLE, remind: "Напоминание", combo: "Комбинированный" };
   // выбор цвета карточки (необязательный, у любого типа): разметка и привязка; сиреневый квадрат — цвет по умолчанию (пустое значение)
   function colorPaletteHtml(type, domId){
     var h = '<div class="item-form-hint">' + (type === "habit"
@@ -1936,6 +2001,7 @@ var PENDING_CLIMB_KEY = "pendingScanClimb_v1"; // очередь «окно яр
     if(isNew && isShared) data.shared = 1;
     data.color = isNew ? defaultColorFor(colorKey) : cardColor(card); // новая карточка — с запомненным цветом этого типа
     var colorTouched = false;
+    var pomoVals = null; // помодоро: текущие значения строк «−/+» (работа, перерывы, циклы)
     if(type === "habit" && isNew) data.days = [];
     var html = '<div class="mdeditor-tab item-card-form" id="itemCardForm">';
     html += '<h3 class="common-tab-title">' + escapeHtml(TYPE_LABEL[isShared ? "stimer" : (hideIsland ? "htimer" : type)]) + '</h3>';
@@ -1947,6 +2013,9 @@ var PENDING_CLIMB_KEY = "pendingScanClimb_v1"; // очередь «окно яр
     }
     if(type === "alarm"){
       html += '<div class="item-form-hint">Время, повтор и название зашиты в код. Кто его отсканирует, у того будильник заведётся на ближайшее такое время (сегодня, если оно ещё не прошло, иначе завтра) и сработает карточкой на экране, в том числе заблокированном; выключить — смахнуть карточку. Повторы необязательны: если выбраны, будильник прозвонит ещё несколько раз через равные промежутки — каждый звонок гасится смахиванием.</div>';
+    }
+    if(type === "pomodoro"){
+      html += '<div class="item-form-hint">Нажатие на карточку запускает сессию: работа → короткий перерыв, после каждого цикла N — длинный. Остров и плашка вверху показывают ход сессии, пока вы на других вкладках; кнопки «Пауза», «+5 минут», «Пропустить перерыв» и «Завершить» — в окне сессии, оно открывается нажатием на карточку, пока сессия идёт. Название — над чем работаете. Одновременно идёт одна сессия.</div>';
     }
     if(type === "climb"){
       html += '<div class="item-form-hint">Метры зашиты в код. Нажатие на карточку или скан её кода добавляет эти метры к набору высоты в последней сегодняшней тренировке и в общий счётчик высоты. Если сегодня тренировки не было, метры просто попадают в общий счётчик. Такие метры на вкладке «Тренировки» помечаются как «внесено вручную». Повторное нажатие добавляет метры ещё раз.</div>';
@@ -1963,7 +2032,7 @@ var PENDING_CLIMB_KEY = "pendingScanClimb_v1"; // очередь «окно яр
     if(type === "remind"){
       html += '<div class="item-form-hint">Напоминание сработает в выбранный день и час. QR-кода у этой карточки нет.</div>';
     }
-    if(!isSingle && type !== "weather") html += '<input type="text" class="mdeditor-cleanup-input item-form-title" id="icfTitle" placeholder="' + (type === "task" ? "Текст задачи (до " + TASK_TEXT_MAX + " знаков)" : (type === "climb" ? "Название (необязательно)" : "Название")) + '" maxlength="' + (type === "task" ? TASK_TEXT_MAX : (type === "habit" ? HABIT_TITLE_MAX : 80)) + '" autocomplete="off">';
+    if(!isSingle && type !== "weather") html += '<input type="text" class="mdeditor-cleanup-input item-form-title" id="icfTitle" placeholder="' + (type === "task" ? "Текст задачи (до " + TASK_TEXT_MAX + " знаков)" : (type === "climb" ? "Название (необязательно)" : (type === "pomodoro" ? "Над чем работаешь?" : "Название"))) + '" maxlength="' + (type === "task" ? TASK_TEXT_MAX : (type === "habit" ? HABIT_TITLE_MAX : (type === "pomodoro" ? POMO_TITLE_MAX : 80))) + '" autocomplete="off">';
     if(isSingle){
       // только цвет (ниже)
     } else if(type === "task"){
@@ -2008,6 +2077,10 @@ var PENDING_CLIMB_KEY = "pendingScanClimb_v1"; // очередь «окно яр
       html += '<select class="mdeditor-cleanup-input" id="icfAlarmTimes" style="display:none;">';
       [["1", "1 повтор"], ["2", "2 повтора"], ["3", "3 повтора"], ["4", "4 повтора"]].forEach(function(o){ html += '<option value="' + o[0] + '">' + o[1] + '</option>'; });
       html += '</select>';
+    } else if(type === "pomodoro"){
+      html += '<div class="item-pomo-form" id="icfPomo">' +
+        pomoRowHtml("work", "Работа") + pomoRowHtml("short", "Короткий перерыв") + pomoRowHtml("long", "Длинный перерыв") + pomoRowHtml("cycles", "Циклов до длинного") +
+      '</div>';
     } else if(type === "timer"){
       html += '<div class="item-form-timer" id="icfTimer">' +
         wheelHtml("h", 24, "ч") + wheelHtml("m", 60, "мин") + wheelHtml("s", 60, "с") +
@@ -2051,6 +2124,19 @@ var PENDING_CLIMB_KEY = "pendingScanClimb_v1"; // очередь «окно яр
       var showTimes = function(){ tmSel.style.display = evSel.value ? "" : "none"; }; // «Количество повторов» появляется, только когда выбран повтор
       showTimes();
       evSel.addEventListener("change", showTimes);
+    } else if(type === "pomodoro"){
+      pomoVals = pomoCfg(data);
+      var pomoShow = function(){ POMO_KEYS.forEach(function(k){ var ve = document.getElementById("icfPomoV_" + k); if(ve) ve.textContent = pomoVals[k] + (k === "cycles" ? "" : " мин"); }); };
+      pomoShow();
+      document.getElementById("icfPomo").addEventListener("click", function(ev){
+        var t = ev.target;
+        while(t && t.id !== "icfPomo" && !(t.getAttribute && t.getAttribute("data-pstep"))) t = t.parentNode;
+        if(!t || t.id === "icfPomo") return;
+        var k = t.getAttribute("data-pstep"), lim = POMO_LIMITS[k];
+        if(!lim) return;
+        pomoVals[k] = Math.max(lim[0], Math.min(lim[1], pomoVals[k] + Number(t.getAttribute("data-d")) * lim[2]));
+        pomoShow();
+      });
     } else if(type === "timer"){
       var total = data.seconds | 0;
       setWheel("h", Math.floor(total / 3600));
@@ -2228,6 +2314,9 @@ var PENDING_CLIMB_KEY = "pendingScanClimb_v1"; // очередь «окно яр
         data.alarmEvery = ALARM_EVERY.indexOf(evv) >= 0 ? evv : 0;
         data.alarmTimes = data.alarmEvery ? Math.max(1, Math.min(ALARM_TIMES_MAX, parseInt(document.getElementById("icfAlarmTimes").value, 10) || 1)) : 0;
       }
+      if(type === "pomodoro" && pomoVals){
+        POMO_KEYS.forEach(function(k){ data[POMO_FIELD[k]] = pomoVals[k]; });
+      }
       if(type === "timer"){
         var sec = getWheel("h") * 3600 + getWheel("m") * 60 + getWheel("s");
         if(sec <= 0){ errEl.textContent = "Задайте время."; return; }
@@ -2256,6 +2345,7 @@ var PENDING_CLIMB_KEY = "pendingScanClimb_v1"; // очередь «окно яр
           if(data.color) cur.color = data.color; else delete cur.color; // отметки дней (days) правка не трогает
           cur.date = data.date;
           cur.seconds = data.seconds;
+          if(type === "pomodoro"){ POMO_KEYS.forEach(function(k){ cur[POMO_FIELD[k]] = data[POMO_FIELD[k]]; }); }
           if(type === "weather"){ cur.lat = data.lat; cur.lon = data.lon; }
           if(type === "climb") cur.meters = data.meters;
           if(type === "alarm"){ cur.alarmTime = data.alarmTime; cur.alarmEvery = data.alarmEvery; cur.alarmTimes = data.alarmTimes; }
@@ -2273,6 +2363,13 @@ var PENDING_CLIMB_KEY = "pendingScanClimb_v1"; // очередь «окно яр
     });
   }
 
+  // строка формы помодоро: название и «−  значение  +» (значение рисует openForm → pomoShow)
+  function pomoRowHtml(k, title){
+    return '<div class="item-pomo-row"><div class="item-pomo-name">' + title + '</div>' +
+      '<div class="item-pomo-step"><button type="button" data-pstep="' + k + '" data-d="-1" aria-label="Меньше">\u2212</button>' +
+      '<span id="icfPomoV_' + k + '"></span>' +
+      '<button type="button" data-pstep="' + k + '" data-d="1" aria-label="Больше">+</button></div></div>';
+  }
   // колесо времени «как в часах»: вертикальная прокрутка с прилипанием, значение = позиция
   var WHEEL_ROW = 40;
   function wheelHtml(key, count, label){
@@ -2380,6 +2477,8 @@ var PENDING_CLIMB_KEY = "pendingScanClimb_v1"; // очередь «окно яр
       var arc = svg && svg.querySelector(".tf-arc"), track = svg && svg.querySelector(".tf-track");
       if(arc) arc.setAttribute("stroke-dasharray", a.dash);
       if(track) track.setAttribute("stroke-opacity", a.trackOpacity);
+      var capEl = svg && svg.querySelector(".tf-cap");
+      if(capEl) capEl.textContent = st.cap || "";
     }
     return any;
   }
@@ -3380,6 +3479,7 @@ var PENDING_CLIMB_KEY = "pendingScanClimb_v1"; // очередь «окно яр
       showCardOverlay(c, "Заведён: " + dayWord(alAt) + " в " + clockOf(alAt), function(){ stopAlarmForCard(c); evLogUndoKey("alarm:" + runId(c) + ":", alSince); });
       return;
     }
+    if(c.type === "pomodoro"){ if(!standalone) endScanSession(false); pomodoroTap(c); return; } // скан кода карточки (и нажатие на неё в виджете): как нажатие в сетке
     if(c.type === "combo"){ runCombo(c.acts, { card: c, scan: true }); return; } // код карточки (виджет рабочего стола): те же действия, что у «Пуск» на карточке
     if(c.type === "habit"){ // скан привычки: один день — одна отметка, повторный скан в тот же день ничего не делает
       var hSince = Date.now();
@@ -3709,6 +3809,7 @@ var PENDING_CLIMB_KEY = "pendingScanClimb_v1"; // очередь «окно яр
     var c = findCard(id);
     if(mode === "create" && !c){ openTypeChooser(id); return; }
     if(mode === "note" && c && c.type === "datenote"){ createDatedNoteWhenReady(0); return; } // скан «Мой дневник» из окна ярлыка
+    if(mode === "note" && c && c.type === "pomodoro"){ renderGrid(); pomodoroTap(c); return; } // карточка «Помодоро» из окна ярлыка (виджет): сессию ведёт приложение
     if(mode === "note" && !c){ openNoteByQrWhenReady(id, 0); return; } // id не карточки — id заметки из QR (скан в окне ярлыка)
     renderGrid();
   }
@@ -3756,6 +3857,8 @@ var PENDING_CLIMB_KEY = "pendingScanClimb_v1"; // очередь «окно яр
       }
     } else if(c.type === "alarm"){
       f.big = alarmClock(c); f.title = c.title || "Будильник"; f.alarmId = runId(c); var ahm = alarmHM(c); f.alarmSpec = ahm ? { h: ahm.h, m: ahm.m, every: alarmEvery(c), times: alarmTimes(c), title: c.title || "" } : null; // alarmSpec: по ним оболочка сама заводит/выключает будильник по нажатию в виджете, без окна; alarmId: по нему оболочка узнаёт, заведён ли будильник (лицо с надписью «Заведён»)
+    } else if(c.type === "pomodoro"){
+      f.big = pomoCfg(c).work + " мин"; f.sub = "Помодоро"; f.svg = iconSvg("pomodoro"); // нажатие в виджете открывает приложение и запускает сессию (pomodoroTap)
     } else if(c.type === "weather"){
       f.svg = iconSvg(c.icon || "weather");
     } else if(c.type === "climb"){
@@ -3810,7 +3913,7 @@ var PENDING_CLIMB_KEY = "pendingScanClimb_v1"; // очередь «окно яр
   }
 
   // ---------- карточки на «Столе» (desk.js): лицо как в сетке вкладки, без кнопок и оборота ----------
-  var DESK_TYPE_LABEL = { timer: "Таймер", alarm: "Будильник", weather: "Погода", climb: "+ к высоте", combo: "Комбинированный", item: "Предмет", task: "Задача", habit: "Привычка", remind: "Напоминание" };
+  var DESK_TYPE_LABEL = { timer: "Таймер", pomodoro: "Помодоро", alarm: "Будильник", weather: "Погода", climb: "+ к высоте", combo: "Комбинированный", item: "Предмет", task: "Задача", habit: "Привычка", remind: "Напоминание" };
   function deskTypeLabel(c){
     if(c.type === "datenote") return DATENOTE_TITLE;
     if(c.type === "reminder") return REMINDER_TITLE;

@@ -1,5 +1,6 @@
 /* ===========================================================================
    components.css
+   Версия: 28.0 (05.12) — карточка «Помодоро» (itemcards.js 56.0): лицо как у таймера (`.item-card-pomodoro .item-card-front`, `.item-card-timer-svg`, подпись `.tf-cap`), строки формы «−/+» (`.item-pomo-*`). Откат: components.css 27.9.
    Версия: 27.9 (05.12) — экран «Сегодня» (today.js): под колонкой дня (`.cal-daycol`) в `.today-cards-tab.daycal-on` — зазор под нижний ряд кнопок и `clear:both`, чтобы колонка не уходила под кнопки. Откат: components.css 27.8.
    Версия: 27.8 (02.12) — содержание книги в ридере: `.book-chapters-cell.is-read` — квадратик главы Библии, отмеченной прочитанной (как галочка главы в графике). Откат: components.css 27.7.
    Версия: 27.7 (02.12) — убран `.mdeditor-attach-btn` (скрепка в шапке заметки отменена). Откат: components.css 27.6.
@@ -4656,6 +4657,7 @@ body::after{
 .item-card-timer .item-card-front{ padding:0; } /* лицо таймера — svg на всю карточку, как у карточки «Таймеры» в виджете */
 .item-card-timer-svg{ display:block; width:100%; height:100%; max-width:none; }
 .tf-num.paused{ opacity:.6; }
+.item-card-pomodoro .item-card-front{ padding:0; } /* лицо помодоро — то же svg на всю карточку, что у таймера (itemcards.js timerFaceHtml) */
 .item-card-alarm .item-card-front{ padding:0; } /* лицо будильника — svg на всю карточку, как у карточки в виджете */
 .item-card-alarm-svg{ display:block; width:100%; height:100%; max-width:none; }
 .item-card-front > *{ flex:0 0 auto; max-width:100%; box-sizing:border-box; } /* строки лица не сжимаются (иначе вторая строка названия обрезалась) */
@@ -4706,7 +4708,15 @@ body::after{
 }
 /* таймер и будильник: название чуть мельче, строка «повтор…/заведён…» в одну строку (длинная — с многоточием) */
 .item-card-timer .item-card-title,
+.item-card-pomodoro .item-card-title,
 .item-card-alarm .item-card-title{ font-size:calc(var(--item-card-w, 112px) * 0.11); }
+/* форма «Помодоро»: строка «название — [−] значение [+]» (без flex-gap: старый WebView) */
+.item-pomo-form{ margin:6px 0 4px; }
+.item-pomo-row{ display:flex; align-items:center; justify-content:space-between; margin:0 0 10px; }
+.item-pomo-name{ font-size:15px; color:var(--ink,#3b3350); }
+.item-pomo-step{ white-space:nowrap; }
+.item-pomo-step button{ font:inherit; font-size:18px; font-weight:700; width:36px; height:36px; border-radius:50%; cursor:pointer; border:1px solid var(--wood,#8f7fb8); background:var(--parchment,#f4f0f8); color:var(--wood-dark,#6a5a91); padding:0; }
+.item-pomo-step span{ display:inline-block; min-width:68px; text-align:center; font-size:15px; font-weight:600; color:var(--ink,#3b3350); }
 .item-card-date.item-card-alarm-state{
   margin-top:calc(var(--item-card-w, 112px) * 0.02);
   font-size:calc(var(--item-card-w, 112px) * 0.085);

@@ -1,28 +1,32 @@
 /* ===========================================================================
    pomodoro.js
-   Версия: 2.1 (10.11)
-   Вкладка «Помодоро» (set2s_16, кнопка settingsTabSet2Btn16; боковой ряд «Активности» между «Музыкой» и «QR-кодами»).
-   Здесь вся полная информация о сессии: кольцо прогресса, остаток времени, название задачи, «цикл N из M», кнопки
-   «Пауза», «+5 минут», «Пропустить перерыв» («Начать работу» после перерыва) и «Завершить». Сам таймер, будильник конца
-   фазы, вибрация, плашка в приложении и остров Xiaomi — в оболочке Android (PomodoroTimer.kt, PomodoroService.kt,
-   мост LifeTrackerNative версии 25: pomodoroStart / pomodoroPause / pomodoroPlus5 / pomodoroSkip / pomodoroStop /
-   pomodoroState / pomodoroUi). Страница только показывает состояние и шлёт команды; время считает по часам телефона
-   (endAt/waitSince из состояния), состояние перечитывает раз в секунду. В браузере без моста вкладка показывает пояснение.
+   Версия: 3.0 (05.12) — вкладки «Помодоро» (set2s_16) больше нет: помодоро — карточка в «QR-кодах» (itemcards.js, тип `pomodoro`, форма с
+   интервалами, «Таймер» → «Помодоро» в меню «+»). Настройки (название, работа, короткий и длинный перерыв, циклов до длинного) лежат в самой карточке,
+   поэтому ходят через облако и попадают в экспорт; прежние `pomodoroCfg_v1` не используются. Этот модуль остался оболочкой над мостом Android:
+   `start(cfg, cardId)` запускает сессию, `active()` отдаёт состояние (для лица карточки), `openSession()` открывает окно сессии поверх приложения:
+   кольцо прогресса, остаток времени, название задачи, «цикл N из M», кнопки «Пауза», «+5 минут», «Пропустить перерыв» («Начать работу» после
+   перерыва) и «Завершить». Нажатие на раскрытую карточку помодоро в острове (`__ltOpenTab("set2s_16")` в my.js) открывает «QR-коды» и это же окно.
+   Сам таймер, будильник конца фазы, вибрация, плашка в приложении и остров Xiaomi — в оболочке (PomodoroTimer.kt, PomodoroService.kt, мост
+   LifeTrackerNative версии 25: pomodoroStart / pomodoroPause / pomodoroPlus5 / pomodoroSkip / pomodoroStop / pomodoroState / pomodoroUi). Страница
+   только показывает состояние и шлёт команды; время считает по часам телефона (endAt/waitSince из состояния), состояние перечитывает раз в секунду.
+   В браузере без моста карточка показывает пояснение.
+   Какая карточка запустила идущую сессию, помнит `pomodoroCardId_v1` (localStorage, только на устройстве): по нему лицо карточки показывает ход
+   сессии, а чужие карточки видят «занято». Сессия в оболочке одна.
    Законченные рабочие отрезки (мост ≥26: pomodoroTakeFinished / pomodoroAckFinished): оболочка копит их в очереди (работа кончилась
    сама или нажато «Завершить»; короче минуты не записывается), страница забирает их в `drain`, кладёт в личный state через
    хранилище от my.js (`setStore`, ключ `pomo:<id>` = {task, start, end}; едет в облако) и пишет в «Историю» («Пользователь начал
    работу над «…» и закончил её в 8:00»; запись журнала — только на том устройстве, где отрезок забран). Календарь («Трекеры
    занятий») читает их через `records()`.
-   Точка входа — window.PomodoroTab.{render,sync,setStore,drain,records}; my.js зовёт render из switchSettingsTab, sync и drain — из __ltOnAppResume.
+   Точка входа — window.PomodoroTab.{available,limits,start,active,openSession,closeSession,sync,setStore,drain,records}; my.js зовёт sync и drain —
+   из __ltOnAppResume. Откат: pomodoro.js 2.1 (вернуть вкладку: кнопку settingsTabSet2Btn16 в index.html и ветку set2s_16 в my.js).
    Стили вставляет сам модуль; без flex-gap, grid и inset (старый WebView Android 5.0).
-   Раскладка: заголовок вверху, карточка с кольцом/формой и кнопками прижата к низу области (`margin-top:auto`, как
-   `.settings-content-bottom` у остальных вкладок) — до кнопок дотягиваться большим пальцем.
    =========================================================================== */
 (function(){
   "use strict";
 
   var ROOT_ID = "pomodoroTabRoot";
-  var CFG_KEY = "pomodoroCfg_v1";
+  var CARD_KEY = "pomodoroCardId_v1"; // id карточки, запустившей идущую сессию (только на этом устройстве)
+  var OVERLAY_ID = "pomodoroOverlay";
   var CIRC = 553; // длина окружности кольца: 2π · 88
   var POLL_MS = 1000;
   var TICK_MS = 250;
@@ -30,6 +34,7 @@
 
   // [мин, макс, шаг]
   var LIMITS = { work: [5, 90, 5], short: [1, 30, 1], long: [5, 60, 5], cycles: [2, 8, 1] };
+  var DEFAULTS = { work: 25, short: 5, long: 15, cycles: 4 };
 
   var st = null;        // последнее состояние от оболочки (null — сессии нет)
   var shape = "";       // что сейчас нарисовано (перерисовываем целиком только при смене)
@@ -62,22 +67,9 @@
   }
   function elapsed(ms){ return clock(Math.floor(ms / 1000) * 1000); }
 
-  // ---------- настройки (только на устройстве) ----------
-  function loadCfg(){
-    var c = { task: "", work: 25, short: 5, long: 15, cycles: 4 };
-    try{
-      var o = JSON.parse(localStorage.getItem(CFG_KEY) || "{}");
-      if(typeof o.task === "string") c.task = o.task.slice(0, 60);
-      ["work", "short", "long", "cycles"].forEach(function(k){
-        var v = Number(o[k]);
-        if(isFinite(v) && v >= LIMITS[k][0] && v <= LIMITS[k][1]) c[k] = Math.round(v);
-      });
-    }catch(e){}
-    return c;
-  }
-  function saveCfg(c){
-    try{ localStorage.setItem(CFG_KEY, JSON.stringify(c)); }catch(e){}
-  }
+  // ---------- какая карточка запустила сессию ----------
+  function getCard(){ try{ return localStorage.getItem(CARD_KEY) || ""; }catch(e){ return ""; } }
+  function setCard(id){ try{ if(id) localStorage.setItem(CARD_KEY, String(id)); else localStorage.removeItem(CARD_KEY); }catch(e){} }
 
   // ---------- состояние ----------
   function parse(json){
@@ -102,6 +94,10 @@
     var st0 = document.createElement("style");
     st0.id = "pomodoroTabStyle";
     st0.textContent =
+      ".pomo-overlay{position:fixed;top:0;right:0;bottom:0;left:0;z-index:100000;display:flex;flex-direction:column;box-sizing:border-box;padding:10px 14px 14px;overflow-y:auto;-webkit-overflow-scrolling:touch;background:var(--parchment,#f4f0f8);}" +
+      ".pomo-top{display:flex;align-items:center;justify-content:space-between;flex:0 0 auto;margin:0 0 6px;}" +
+      ".pomo-top h3{margin:0;font-size:18px;color:var(--ink,#3b3350);}" +
+      ".pomo-close{font:inherit;font-size:22px;line-height:1;width:40px;height:40px;border-radius:50%;cursor:pointer;border:1px solid var(--wood,#8f7fb8);background:transparent;color:var(--wood-dark,#6a5a91);padding:0;}" +
       ".pomo-root{--pomo:#e24a33;--pomo-soft:rgba(226,74,51,.10);display:flex;flex-direction:column;flex:1 0 auto;}" +
       ".pomo-root::after{content:\"\";display:block;flex:0 0 auto;height:12px;}" +
       ".pomo-phase-short{--pomo:#5fbf98;--pomo-soft:rgba(95,191,152,.14);}" +
@@ -130,15 +126,6 @@
       ".pomo-btn.main{background:var(--pomo);color:#fff;}" +
       ".pomo-stop{font:inherit;font-size:13px;background:none;border:none;color:var(--ink-soft,#6a6080);margin:10px 0 0;padding:6px 10px;cursor:pointer;text-decoration:underline;}" +
       ".pomo-stop.armed{color:#b0432e;font-weight:600;}" +
-      ".pomo-idle-row{display:flex;align-items:center;justify-content:space-between;margin:0 0 10px;text-align:left;}" +
-      ".pomo-idle-name{font-size:14px;color:var(--ink,#3b3350);}" +
-      ".pomo-step{white-space:nowrap;}" +
-      ".pomo-step button{font:inherit;font-size:18px;font-weight:700;width:34px;height:34px;border-radius:50%;cursor:pointer;" +
-        "border:1px solid var(--wood,#8f7fb8);background:var(--parchment,#f4f0f8);color:var(--wood-dark,#6a5a91);padding:0;}" +
-      ".pomo-step span{display:inline-block;min-width:64px;text-align:center;font-size:15px;font-weight:600;color:var(--ink,#3b3350);}" +
-      ".pomo-input{box-sizing:border-box;width:100%;font:inherit;font-size:15px;padding:10px 12px;margin:0 0 14px;border-radius:12px;" +
-        "border:1px solid var(--wood,#8f7fb8);background:var(--parchment,#f4f0f8);color:var(--ink,#3b3350);}" +
-      ".pomo-note{font-size:12px;color:var(--ink-soft,#6a6080);margin:12px 4px 0;line-height:1.35;}" +
       "@keyframes pomoPulse{0%,100%{opacity:1}50%{opacity:.5}}" +
       "@keyframes pomoGlow{0%,100%{opacity:1;stroke-width:12}50%{opacity:.55;stroke-width:15}}" +
       ".pomo-pulse .pomo-prog{animation:pomoPulse 2s ease-in-out infinite;}" +
@@ -193,8 +180,7 @@
       sub = s.phase === "work" ? "" : '<button type="button" class="pomo-btn" data-act="skip">Пропустить перерыв</button>';
     }
     var h = hint(s, d);
-    return '<h3 class="common-tab-title">Помодоро</h3>' +
-      '<div class="pomo-card">' +
+    return '<div class="pomo-card">' +
         '<div class="pomo-label" id="pomoLabel">' + esc(phaseLabel(s, d)) + '</div>' +
         '<div class="pomo-ringwrap">' +
           '<svg class="pomo-ring" viewBox="0 0 200 200" aria-hidden="true">' +
@@ -211,43 +197,22 @@
         '<button type="button" class="pomo-stop' + (stopArmedAt ? " armed" : "") + '" data-act="stop">' + (stopArmedAt ? "Нажми ещё раз, чтобы завершить" : "Завершить сессию") + '</button>' +
       '</div>';
   }
-  function stepRow(k, title, unit){
-    var c = loadCfg();
-    return '<div class="pomo-idle-row"><div class="pomo-idle-name">' + title + '</div>' +
-      '<div class="pomo-step"><button type="button" data-step="' + k + '" data-d="-1">−</button>' +
-      '<span id="pomoV_' + k + '">' + c[k] + unit + '</span>' +
-      '<button type="button" data-step="' + k + '" data-d="1">+</button></div></div>';
-  }
-  function idleHtml(){
-    var c = loadCfg();
-    return '<h3 class="common-tab-title">Помодоро</h3>' +
-      '<div class="pomo-card">' +
-        '<input type="text" class="pomo-input" id="pomoTask" maxlength="60" placeholder="Над чем работаешь?" value="' + esc(c.task) + '">' +
-        stepRow("work", "Работа", " мин") +
-        stepRow("short", "Короткий перерыв", " мин") +
-        stepRow("long", "Длинный перерыв", " мин") +
-        stepRow("cycles", "Циклов до длинного", "") +
-        '<div class="pomo-btns"><button type="button" class="pomo-btn main" data-act="start">Начать</button></div>' +
-        '<div class="pomo-note">Работа → короткий перерыв, после каждого цикла N — длинный. Остров и плашка вверху показывают ход сессии, пока вы на других вкладках.</div>' +
-      '</div>';
-  }
-
   // перерисовка целиком — только когда изменилась «форма» экрана; секундные изменения идут через updateDynamic
   function paint(){
     var root = document.getElementById(ROOT_ID);
     if(!root) return;
+    if(!st){ closeSession(); return; } // сессия кончилась или остановлена — окно закрывается
     var now = Date.now();
-    var key, d = null;
-    if(st){ d = derive(st, now); key = activeShape(st, d); } else { key = "idle"; }
+    var d = derive(st, now), key = activeShape(st, d);
     if(key !== shape){
       shape = key;
-      root.innerHTML = st ? activeHtml(st, d) : idleHtml();
+      root.innerHTML = activeHtml(st, d);
     }
     updateDynamic(root, now, d);
   }
 
   function updateDynamic(root, now, d){
-    if(!st){ root.className = "pomo-root pomo-idle"; return; }
+    if(!st) return;
     if(!d) d = derive(st, now);
     var cls = "pomo-root pomo-phase-" + st.phase;
     if(d.paused) cls += " pomo-paused";
@@ -299,7 +264,7 @@
   }
   function setState(s){
     st = s;
-    if(!s) stopArmedAt = 0;
+    if(!s){ stopArmedAt = 0; setCard(""); }
     paint();
   }
 
@@ -361,31 +326,10 @@
   }
   function onClick(ev){
     var t = ev.target;
-    while(t && t.id !== ROOT_ID && !(t.getAttribute && (t.getAttribute("data-act") || t.getAttribute("data-step")))) t = t.parentNode;
+    while(t && t.id !== ROOT_ID && !(t.getAttribute && t.getAttribute("data-act"))) t = t.parentNode;
     if(!t || t.id === ROOT_ID) return;
-    var b = bridge();
-    if(!b) return;
-    var step = t.getAttribute("data-step");
-    if(step){
-      var c = loadCfg();
-      var lim = LIMITS[step];
-      var v = c[step] + Number(t.getAttribute("data-d")) * lim[2];
-      c[step] = Math.max(lim[0], Math.min(lim[1], v));
-      saveCfg(c);
-      var el = document.getElementById("pomoV_" + step);
-      if(el) el.textContent = c[step] + (step === "cycles" ? "" : " мин");
-      return;
-    }
     var act = t.getAttribute("data-act");
-    if(act === "start"){
-      var cfg = loadCfg();
-      var inp = document.getElementById("pomoTask");
-      if(inp){ cfg.task = String(inp.value || "").slice(0, 60); saveCfg(cfg); }
-      var ret = "";
-      try{ ret = b.pomodoroStart(cfg.task, cfg.work, cfg.short, cfg.long, cfg.cycles); }catch(e){}
-      shape = "";
-      setState(parse(ret));
-    }else if(act === "pause"){
+    if(act === "pause"){
       command("pomodoroPause");
     }else if(act === "plus"){
       command("pomodoroPlus5");
@@ -396,44 +340,94 @@
         stopArmedAt = 0;
         shape = "";
         command("pomodoroStop");
+        setCard("");
       }else{
         stopArmedAt = Date.now();
         paint();
       }
     }
   }
-  function onInput(ev){
-    var t = ev.target;
-    if(!t || t.id !== "pomoTask") return;
-    var c = loadCfg();
-    c.task = String(t.value || "").slice(0, 60);
-    saveCfg(c);
-  }
 
   // ---------- вход ----------
-  function render(){
-    var c = document.getElementById("settingsTabContent");
-    if(!c) return;
-    ensureStyle();
-    stopTimers();
+  function limit(k, v){
+    var lim = LIMITS[k];
+    v = Math.round(Number(v));
+    if(!isFinite(v)) v = DEFAULTS[k];
+    return Math.max(lim[0], Math.min(lim[1], v));
+  }
+  // можно ли вообще запускать помодоро (есть оболочка с мостом)
+  function available(){ return !!bridge(); }
+
+  // Запуск сессии из карточки: cfg = {task, work, short, long, cycles}; true — оболочка приняла
+  function start(cfg, cardId){
     var b = bridge();
-    if(!b){
-      c.innerHTML =
-        '<h3 class="common-tab-title">Помодоро</h3>' +
-        '<div class="mood-diagram-empty">Вкладка «Помодоро» работает только в приложении (APK) с обновлённой оболочкой.</div>';
-      return;
-    }
-    shape = "";
-    stopArmedAt = 0;
-    c.innerHTML = '<div id="' + ROOT_ID + '" class="pomo-root"></div>';
+    if(!b) return false;
+    cfg = cfg || {};
+    var ret = "";
+    try{
+      ret = b.pomodoroStart(String(cfg.task || "").slice(0, 60), limit("work", cfg.work), limit("short", cfg.short), limit("long", cfg.long), limit("cycles", cfg.cycles));
+    }catch(e){ return false; }
+    var s = parse(ret);
+    if(!s) return false;
+    setCard(cardId || "");
+    return true;
+  }
+
+  // Состояние идущей сессии для лица карточки: null — сессии нет
+  function active(){
+    var b = bridge();
+    if(!b) return null;
+    var s = parse(b.pomodoroState());
+    if(!s){ if(getCard()) setCard(""); return null; }
+    var d = derive(s, Date.now());
+    return {
+      cardId: getCard(), phase: String(s.phase || ""), running: !!s.running, wait: d.wait, paused: d.paused,
+      leftMs: d.left, totalMs: Number(s.totalMs) || 0, endAt: Number(s.endAt) || 0,
+      cycle: s.cycle | 0, cycles: s.cycles | 0, task: String(s.task || "")
+    };
+  }
+
+  // Окно сессии поверх приложения; false — сессии нет (или нет моста)
+  function openSession(){
+    var b = bridge();
+    if(!b) return false;
+    var s = parse(b.pomodoroState());
+    if(!s) return false;
+    ensureStyle();
+    closeSession(true);
+    var ov = document.createElement("div");
+    ov.id = OVERLAY_ID;
+    ov.className = "pomo-overlay";
+    ov.innerHTML = '<div class="pomo-top"><h3>Помодоро</h3><button type="button" class="pomo-close" data-close="1" aria-label="Закрыть">\u00D7</button></div>' +
+      '<div id="' + ROOT_ID + '" class="pomo-root"></div>';
+    document.body.appendChild(ov);
+    ov.addEventListener("click", function(ev){ // «×» в шапке окна (делегирование: кнопка может перерисоваться)
+      var t = ev.target;
+      while(t && t !== ov){
+        if(t.getAttribute && t.getAttribute("data-close")){ closeSession(); return; }
+        t = t.parentNode;
+      }
+    });
     var root = document.getElementById(ROOT_ID);
     root.addEventListener("click", onClick);
-    root.addEventListener("input", onInput);
-    st = parse(b.pomodoroState());
+    st = s;
+    shape = "";
+    stopArmedAt = 0;
     paint();
     try{ b.pomodoroUi(true); }catch(e){}
     startTimers();
     drain();
+    return true;
+  }
+
+  function closeSession(silent){
+    var ov = document.getElementById(OVERLAY_ID);
+    stopTimers();
+    if(ov && ov.parentNode) ov.parentNode.removeChild(ov);
+    if(ov && !silent){
+      var b = bridge();
+      if(b){ try{ b.pomodoroUi(false); }catch(e){} }
+    }
   }
 
   // вернулись в приложение: сразу перечитать состояние (оболочка при сворачивании сбросила «вкладка на экране»)
@@ -443,7 +437,13 @@
   }
 
   window.PomodoroTab = {
-    render: render,
+    available: available,
+    limits: LIMITS,
+    defaults: DEFAULTS,
+    start: start,
+    active: active,
+    openSession: openSession,
+    closeSession: closeSession,
     sync: sync,
     setStore: function(s){ STORE = s; },
     drain: drain,
