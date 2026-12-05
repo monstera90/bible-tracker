@@ -1,5 +1,6 @@
 /* ===========================================================================
    today.js
+   Версия: 4.1 (05.12) — структурная правка: (1) блок «Автоматизации» назван «Сегодняшняя история»; (2) карточка «Мой дневник» на экране заменена кнопкой: те же пропорции и вид (лицо карточки, цвет), но вдвое меньше по каждой стороне (в 4 раза меньше по площади) и только пиктограмма, без надписи; (3) нажатие на кнопку добавляет в «Сегодняшнюю историю» карточку записи — вид свёрнутой задачи (то же соотношение сторон `--tc-ratio`, рамка, шрифт), корешок салатовый (#9cdb4e из палитры карточек itemcards.js), внизу справа одна круглая кнопка «удалить» (кнопок задач нет). Карточка встаёт по времени создания среди строк истории (после прошедшего, перед будущим), появляется сразу развёрнутой с фокусом в поле; тап по свёрнутой разворачивает её для правки; потеря фокуса (тап мимо) сохраняет текст и сворачивает; пустая запись после потери фокуса удаляется. Записи хранятся на устройстве (localStorage `todayDiaryEntries_v1`: [{id, at, text}]), показываются за сегодняшний день. Нажатие на кнопку больше не открывает заметку дня (она открывается из виджета/карточки «Мой дневник» в «Карточках предметов»). Откат: today.js 4.0.
    Версия: 4.0 (05.12)
    Версия: 3.3 (05.12) — карточка ИПКД: размер шрифта берётся не от задач (`--task-font-size`), а от размера текста области чтения — общей переменной `--mdeditor-font-size` («Аа», как в ридере книг и в заметках; запасное значение 15.5px, как у них); текст карточки — курсивом. Число строк в карточке по-прежнему считает fitIpkd по фактической высоте строки, поэтому при другом размере шрифта обрезка пересчитывается сама (экран перерисовывается при каждом заходе на «Сегодня»). Откат: today.js 3.2.
    Версия: 3.2 (05.12) — карточка ИПКД: убрана цветная полоса слева; карточка на всю ширину экрана (одна на строку при любой ширине, пропорции как у свёрнутой задачи сохранены: высота = ширина / --tc-ratio); колонка календаря на сегодня начинается сразу под ней (карточка стоит в `.today-cards-tab` ПЕРЕД колонкой), карточки и блок «Автоматизации» по-прежнему обтекают колонку. Откат: today.js 3.1.
@@ -33,6 +34,9 @@
   var GRID_ID = "todayCardsGrid";
   var IPKD_ID = "todayIpkdCard";
   var STYLE_ID = "todayTabStyle";
+  var DIARY_BTN_ID = "todayDiaryBtn";
+  var DIARY_KEY = "todayDiaryEntries_v1"; // [{id, at, text}] — записи «Сегодняшней истории» (только на этом устройстве)
+  var CROSS_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 6l12 12"></path><path d="M18 6L6 18"></path></svg>'; // тот же крестик, что у кнопки «удалить» задачи (my.js CROSS_SMALL_ICON_SVG)
   var MONTHS = ["января", "февраля", "марта", "апреля", "мая", "июня", "июля", "августа", "сентября", "октября", "ноября", "декабря"];
 
   var api = null;
@@ -40,6 +44,7 @@
   var busyUntil = 0;
   var watching = false;
   var renderToken = 0; // ответ проверки ИПКД от устаревшей отрисовки игнорируется
+  var diaryActiveId = ""; // запись, которая сейчас правится (пустая запись без правки не показывается и стирается)
   var dayCol = null;   // колонка календаря на сегодня (calendar.js mountDayColumn), живёт до следующей отрисовки экрана
 
   function dayKey(){
@@ -56,6 +61,17 @@
     st.id = STYLE_ID;
     st.textContent =
       ".today-cards-tab .item-card:active{filter:brightness(.94);}" +
+      // кнопка «дневник» — то же лицо, что у карточки «Мой дневник», но вдвое меньше по каждой стороне (ширину и --item-card-w ставит relayout) и только пиктограмма
+      ".today-cards-tab .item-card.today-diary-btn{justify-self:start;}" +
+      ".today-diary-btn .item-card-front{padding:0;}" +
+      ".today-diary-btn .item-card-icon{width:calc(var(--item-card-w, 56px) * .52);height:calc(var(--item-card-w, 56px) * .52);margin:0;}" +
+      // карточка записи в «Сегодняшней истории» — вид свёрнутой задачи (modals.css, `.task-body.task-card`), корешок салатовый, внизу справа только «удалить»
+      ".today-auto > .today-auto-diary{padding:2px 0 4px;}" +
+      ".today-auto-diary .task-body.task-card{position:relative;cursor:pointer;-webkit-tap-highlight-color:transparent;}" +
+      ".today-auto-diary .task-body.task-card > .comment-card-strip.today-diary-strip{background:#9cdb4e;}" +
+      ".today-auto-diary .task-body.task-card > .task-text-view{white-space:pre-wrap;}" +
+      ".today-auto-diary .today-diary-edit{box-sizing:border-box;display:block;flex:1 0 auto;width:100%;min-height:1.5em;margin:0;padding:5px var(--tc-pad-r,14px) 0 var(--tc-pad-l,23px);border:0;border-radius:0;outline:none;background:transparent;resize:none;overflow:hidden;font:inherit;color:inherit;line-height:inherit;-webkit-appearance:none;appearance:none;}" +
+      ".today-auto-diary .today-diary-edit::placeholder{color:var(--ink-soft,#888);opacity:.7;}" +
       // карточка ИПКД — вид свёрнутой задачи (modals.css, блок «КАРТОЧКА ЗАДАЧИ»: те же переменные --tc-*, рамка, скругление, шрифт задач), но без цветной
       // полосы слева; ширина — вся строка (колонка календаря стоит под ней), высота — ширина / --tc-ratio (ставит fitIpkd: aspect-ratio есть не везде)
       ".today-ipkd-row{overflow:hidden;padding:6px 0 6px;}" +
@@ -169,7 +185,48 @@
     return out;
   }
 
-  var SOURCES = [helloItems, taskItems];
+  // ---- записи пользователя («дневник» дня): кнопка на экране добавляет запись, она встаёт в историю по времени создания
+  function diaryLoad(){
+    var a = null;
+    try{ a = JSON.parse(localStorage.getItem(DIARY_KEY) || "[]"); }catch(e){ a = null; }
+    if(!Array.isArray(a)) return [];
+    return a.filter(function(x){ return x && x.id && Number(x.at) > 0; });
+  }
+  function diarySave(list){
+    try{
+      if(list.length > 500) list = list.slice(list.length - 500);
+      localStorage.setItem(DIARY_KEY, JSON.stringify(list));
+    }catch(e){}
+  }
+  function diaryGet(id){
+    var list = diaryLoad();
+    for(var i = 0; i < list.length; i++) if(list[i].id === id) return list[i];
+    return null;
+  }
+  function diarySetText(id, text){
+    var list = diaryLoad();
+    for(var i = 0; i < list.length; i++) if(list[i].id === id){ list[i].text = text; diarySave(list); return; }
+  }
+  function diaryRemove(id){
+    diarySave(diaryLoad().filter(function(x){ return x.id !== id; }));
+  }
+  // пустые записи (кроме той, что правится сейчас) — след оборванной правки: стираем
+  function diaryPurgeEmpty(){
+    var list = diaryLoad(), keep = list.filter(function(x){ return String(x.text || "").trim() || x.id === diaryActiveId; });
+    if(keep.length !== list.length) diarySave(keep);
+  }
+  function diaryItems(day, now){
+    var out = [];
+    diaryLoad().forEach(function(x){
+      var at = Number(x.at);
+      if(at < day.start || at >= day.end) return;
+      if(!String(x.text || "").trim() && x.id !== diaryActiveId) return;
+      out.push({ at: at, text: "", diaryId: String(x.id), up: false });
+    });
+    return out;
+  }
+
+  var SOURCES = [helloItems, taskItems, diaryItems];
 
   function collectAuto(){
     var day = dayInfo(), now = Date.now(), all = [];
@@ -200,7 +257,12 @@
     var ae = document.activeElement;
     return !!(wrap && ae && wrap.contains(ae) && ae.className && String(ae.className).indexOf("task-editable") !== -1);
   }
+  function diaryEditing(){
+    var ae = document.activeElement;
+    return !!(ae && ae.className && String(ae.className).indexOf("today-diary-edit") !== -1);
+  }
   function anyCardEditing(){
+    if(diaryEditing()) return true;
     var list = cardWraps();
     for(var i = 0; i < list.length; i++) if(cardEditing(list[i])) return true;
     return false;
@@ -243,6 +305,136 @@
     }, 120);
   }
 
+  // ---- карточка записи: вид свёрнутой задачи (modals.css `.task-body.task-card`), корешок салатовый, внизу справа только «удалить»
+  function diaryWraps(){
+    var box = document.getElementById(AUTO_ID);
+    return box ? Array.prototype.slice.call(box.querySelectorAll(".today-auto-diary")) : [];
+  }
+  function diaryWrap(id){
+    var list = diaryWraps();
+    for(var i = 0; i < list.length; i++) if(list[i].getAttribute("data-did") === id) return list[i];
+    return null;
+  }
+  // высота свёрнутой карточки = ширина / --tc-ratio (как у задач; aspect-ratio есть не везде), число строк текста — сколько влезает над кнопкой;
+  // развёрнутая растёт по тексту, но не ниже свёрнутой
+  function diaryFit(body){
+    if(!body) return;
+    var w = body.offsetWidth;
+    if(!(w > 0)) return;
+    var ratio = parseFloat(window.getComputedStyle(document.documentElement).getPropertyValue("--tc-ratio")) || 2.113;
+    var h = Math.round(w / ratio);
+    if(body.classList.contains("task-card-open")){
+      body.style.height = "";
+      body.style.minHeight = h + "px";
+      var ta = body.querySelector(".today-diary-edit");
+      if(ta){ ta.style.height = "auto"; ta.style.height = ta.scrollHeight + "px"; }
+      return;
+    }
+    body.style.minHeight = "";
+    body.style.height = h + "px";
+    var view = body.querySelector(".task-text-view");
+    if(!view) return;
+    var cs = window.getComputedStyle(view);
+    var lh = parseFloat(cs.lineHeight);
+    if(!(lh > 0)) lh = (parseFloat(cs.fontSize) || 14) * 1.5;
+    var lines = Math.max(1, Math.floor((view.clientHeight - 5) / lh));
+    view.style.webkitLineClamp = String(lines);
+    view.style.lineClamp = String(lines);
+  }
+  function diaryFitAll(){
+    diaryWraps().forEach(function(w){ diaryFit(w.querySelector(".task-body")); });
+  }
+  function diaryShowText(body, text){
+    var view = body.querySelector(".task-text-view");
+    if(view) view.textContent = text || "";
+  }
+  // свернуть: текст сохранён, поле заменено обычным видом; пустая запись стирается
+  function diaryClose(body, id){
+    var ta = body.querySelector(".today-diary-edit");
+    if(!ta || !diaryGet(id)) return;
+    if(!document.body.contains(body)) return; // карточку убрали вместе с перестройкой блока: текст уже сохранён при вводе
+    var text = String(ta.value || "").replace(/\s+$/, "");
+    if(diaryActiveId === id) diaryActiveId = "";
+    if(!text.trim()){ diaryRemove(id); paintAuto(); return; }
+    diarySetText(id, text);
+    var view = document.createElement("div");
+    view.className = "task-text-view task-text-clamped";
+    view.textContent = text;
+    body.replaceChild(view, ta);
+    body.classList.remove("task-card-open");
+    diaryFit(body);
+  }
+  function diaryOpen(body, id){
+    if(!body || body.classList.contains("task-card-open")) return;
+    var e = diaryGet(id), view = body.querySelector(".task-text-view");
+    if(!e || !view) return;
+    diaryActiveId = id;
+    var ta = document.createElement("textarea");
+    ta.className = "today-diary-edit";
+    ta.rows = 1;
+    ta.value = e.text || "";
+    ta.placeholder = "Что произошло?";
+    body.classList.add("task-card-open");
+    body.replaceChild(ta, view);
+    diaryFit(body);
+    var armedAt = 0;
+    var del = body.querySelector(".task-delete-btn");
+    if(del){ // нажатие на «удалить» не должно сперва сворачивать карточку (у неё сдвинулись бы кнопки)
+      ["pointerdown", "touchstart", "mousedown"].forEach(function(ev){ del.addEventListener(ev, function(){ armedAt = Date.now(); }, true); });
+    }
+    ta.addEventListener("input", function(){
+      diaryFit(body);
+      diarySetText(id, ta.value); // сохраняем при вводе: если приложение закроют, текст не потеряется
+    });
+    ta.addEventListener("blur", function(ev){
+      if(Date.now() - armedAt < 700 || (ev && ev.relatedTarget === del)) return;
+      diaryClose(body, id);
+    });
+    try{ ta.focus(); ta.setSelectionRange(ta.value.length, ta.value.length); }catch(err){}
+  }
+  function mountDiary(wrap){
+    var id = wrap.getAttribute("data-did"), e = id ? diaryGet(id) : null;
+    if(!e) return;
+    wrap.innerHTML =
+      '<div class="task-body task-card" data-did="' + esc(id) + '">' +
+        '<span class="comment-card-strip today-diary-strip"></span>' +
+        '<div class="task-text-view task-text-clamped"></div>' +
+        '<div class="task-actions"><span class="task-actions-l"></span><span class="task-actions-r">' +
+          '<button type="button" class="task-icon-btn task-delete-btn" title="Удалить" aria-label="Удалить">' + CROSS_SVG + '</button>' +
+        '</span></div>' +
+      '</div>';
+    var body = wrap.firstChild;
+    diaryShowText(body, e.text);
+    body.addEventListener("click", function(ev){
+      if(ev.target && ev.target.closest && ev.target.closest(".task-delete-btn")) return;
+      diaryOpen(body, id);
+    });
+    var del = body.querySelector(".task-delete-btn");
+    del.addEventListener("mousedown", function(ev){ ev.preventDefault(); }); // фокус из поля не отнимаем
+    del.addEventListener("click", function(ev){
+      ev.stopPropagation();
+      diaryRemove(id);
+      if(diaryActiveId === id) diaryActiveId = "";
+      var ta = body.querySelector(".today-diary-edit");
+      if(ta){ try{ ta.blur(); }catch(err){} } // запись уже стёрта — diaryClose ничего не делает
+      paintAuto();
+    });
+    diaryFit(body);
+    return body;
+  }
+  // нажатие на кнопку: новая запись встаёт в историю по времени, сразу развёрнута и с фокусом в поле
+  function newDiaryEntry(){
+    if(diaryEditing()){ try{ document.activeElement.blur(); }catch(err){} } // предыдущая правка сохранится и свернётся
+    var list = diaryLoad();
+    var e = { id: "d" + Date.now().toString(36) + Math.floor(Math.random() * 46656).toString(36), at: Date.now(), text: "" };
+    list.push(e);
+    diarySave(list);
+    diaryActiveId = e.id;
+    paintAuto();
+    var w = diaryWrap(e.id);
+    if(w) diaryOpen(w.querySelector(".task-body"), e.id);
+  }
+
   // блок под сеткой карточек; пусто — блока нет (как у карточки «ИПКД»: ни заголовка, ни пустого места)
   function paintAuto(){
     var g = grid();
@@ -261,8 +453,12 @@
     // карточка — под последней строкой каждой задачи (одна задача — одна карточка); задачи нет или она выполнена — строка называет её в кавычках
     var last = {};
     items.forEach(function(it, i){ if(it.taskId && taskAliveNow(it.taskId)) last[it.taskId] = i; });
-    var html = '<div class="event-day">Автоматизации</div>';
+    var html = '<div class="event-day">Сегодняшняя история</div>';
     items.forEach(function(it, i){
+      if(it.diaryId){
+        html += '<div class="event-row"><span class="event-time">' + hhmm(it.at) + '</span></div><div class="today-auto-diary" data-did="' + esc(it.diaryId) + '"></div>';
+        return;
+      }
       var withCard = !!(it.taskId && last[it.taskId] === i);
       html += '<div class="event-row' + (it.up ? ' event-row-upcoming' : '') + '"><span class="event-time">' + hhmm(it.at) + '</span> ' + esc(withCard ? it.textCard : it.text) + '</div>';
       if(withCard) html += '<div class="today-auto-task" data-tid="' + esc(it.taskId) + '"></div>';
@@ -279,11 +475,13 @@
       box.innerHTML = html;
       autoSkel = html;
       cardWraps().forEach(mountCard);
+      diaryWraps().forEach(mountDiary);
     }else{
       syncCards();
     }
     if(host.className.indexOf("today-has-auto") < 0) host.className += " today-has-auto";
     if(fresh) relayout();
+    else diaryFitAll();
   }
 
   // нажатие на карточку; двойное нажатие не должно дважды открывать заметку/вкладку
@@ -298,7 +496,19 @@
   function relayout(){
     var g = grid();
     if(g && api && api.applySize) api.applySize(g);
+    sizeDiaryBtn();
     fitIpkd();
+    diaryFitAll();
+  }
+  // кнопка «дневник» — та же карточка, но вдвое меньше по каждой стороне (в 4 раза по площади): ширину и --item-card-w берём от сетки
+  function sizeDiaryBtn(){
+    var g = grid(), b = document.getElementById(DIARY_BTN_ID);
+    if(!g || !b) return;
+    var w = parseFloat(window.getComputedStyle(g).getPropertyValue("--item-card-w")) || 0;
+    if(!(w > 0)) return;
+    var half = Math.round(w / 2 * 100) / 100;
+    b.style.width = half + "px";
+    b.style.setProperty("--item-card-w", half + "px");
   }
   // высота карточки ИПКД = ширина / --tc-ratio (как у свёрнутой задачи) и число строк текста, которое в неё влезает (остальное обрезается)
   function fitIpkd(){
@@ -331,6 +541,22 @@
     g.parentNode.insertBefore(row, g.parentNode.firstChild);
     if(g.parentNode.className.indexOf("today-has-ipkd") < 0) g.parentNode.className += " today-has-ipkd";
     relayout();
+  }
+  // лицо карточки «Мой дневник» без надписи (только пиктограмма); нажатие — новая запись в «Сегодняшней истории»
+  function addDiaryBtn(){
+    var node = api && api.cardNode ? api.cardNode() : null;
+    if(!node) return;
+    node.id = DIARY_BTN_ID;
+    node.className += " today-diary-btn";
+    node.title = "Новая запись";
+    node.setAttribute("aria-label", "Новая запись в сегодняшней истории");
+    var front = node.querySelector(".item-card-front");
+    if(front){
+      Array.prototype.slice.call(front.children).forEach(function(ch){
+        if(!(ch.classList && ch.classList.contains("item-card-icon"))) front.removeChild(ch);
+      });
+    }
+    addCard(node, newDiaryEntry);
   }
   function addCard(node, onTap){
     var g = grid();
@@ -376,7 +602,9 @@
     document.getElementById("todayTitle").textContent = titleText();
     mountDayCol(c.querySelector(".today-cards-tab"));
 
-    addCard(api.cardNode(), function(){ api.run(); });
+    diaryActiveId = "";
+    diaryPurgeEmpty();
+    addDiaryBtn();
 
     // ИПКД — только если публикация загружена и текст нашёлся; до ответа на экране ничего про неё нет
     var p = null;
