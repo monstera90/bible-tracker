@@ -1,6 +1,7 @@
 /* ===========================================================================
    my.js
    Основная логика приложения «График чтения Библии»
+    Версия: 168.0 (05.12) — структурная правка: журнал отправок задач агентам по часам (`autoSendLogRead`/`autoSendLogAdd`, localStorage `todayAutoSentLog_v1`, только на этом устройстве; пишет `sendDueTaskToFreeClaude`: отправлена агенту N / отправлять не стали) и `autoSendToday` — задачи по часам на сегодня (запланированные, ждущие, отправленные) для блока «Автоматизации» на экране «Сегодня» (today.js 3.0, `api.agentTasksToday`). Срок у задачи снимается сразу после отправки, поэтому «что ушло сегодня» помнит этот журнал. Ключ добавлен в `EXPORT_REGISTRY.exclude`. Откат: my.js 167.1 и today.js 2.1.
     Версия: 167.1 (05.12) — «Стол» (desk.js 11.1): (1) раскладка уходит в облако сразу после правки (`deskSyncApi.cloudSoon` — 0,3 с вместо 2,5 с) и открытый стол сам проверяет облако (`deskSyncApi.poll` → `deskCloudSyncSoon(0)`: общая склеенная сверка binding'а, сначала дешёвый маячок `desk_meta`); (2) `getProjectLinkedTasks` добавляет к привязанным задачам те, чьи карточки лежат на странице стола этого проекта (`Desk.pageTaskIds`) — экран «Все задачи проекта» больше не показывает «0 задач», когда на столе они есть. Откат: my.js 167.0 и desk.js 11.0.
     Версия: 167.0 (05.12) — экран «Сегодня»: (1) карточка «ИПКД» (того же размера, что все карточки приложения; нажатие открывает вкладку ИПКД; показывается только если публикация ИПКД загружена — `ipkdFileExists`, иначе нет ни карточки, ни намёка); (2) карта дней «Мой дневник» убрана с экрана и стала пунктом единого экрана карт (`mapsNavProvider`: ключ `diary`, `openDiaryMap` из itemcards.js 55.2); `openTodayDayNote` удалена. today.js 2.0. Откат: my.js 166.0.
     Версия: 166.0 (05.12) — вкладка «Сегодня» (`set2s_20`) перенесена из бокового ряда «Активности» в нижний ряд: самостоятельный нижний язычок (`isTodayBottomTab`, входит в `isStandaloneBottomTab`/`updateNotesWide`/`bottomHighlightIds`/`computeBottomOwner`), по умолчанию второй слева, сразу после «Настройки и статистика»; место меняется перетаскиванием (зона «bottom» в `tabReorderGroups`). Нижний ряд теперь листается: если язычки не помещаются даже в самом узком виде — класс `lt-gear-scroll` (`updateGearRowScroll`/`revealActiveGearTab`), листание пальцем, мышью и колесом. Откат: my.js 165.2.
@@ -9127,6 +9128,7 @@
         "s89TemplateFile": "решение заказчика: подложка приходит через облако",
         "bibleOfflineMode_v1": "решение заказчика: не переносить",
         "bibleDeviceId_v1": "id устройства, у каждого устройства свой",
+        "todayAutoSentLog_v1": "журнал отправок задач агентам по часам для блока «Автоматизации» на экране «Сегодня» (my.js autoSendLogAdd): только на этом устройстве",
         "bibleDebugMode_v1": "технический режим отладки",
         "bibleDebugPersistLog_v1": "журнал отладки"
       },
@@ -12762,7 +12764,8 @@
       ipkdAvailable: ipkdFileExists,
       ipkdCardNode: function(){ return ic.ipkdCardNode(); },
       openIpkd: openIpkdFromBooks,
-      applySize: function(el){ ic.applySizeTo(el); }
+      applySize: function(el){ ic.applySizeTo(el); },
+      agentTasksToday: autoSendToday
     });
   }
   // ===== ВКЛАДКА «ПРОГРЕСС» (set2s_12) =====
@@ -26239,6 +26242,47 @@
     var t = String(task && task.c && task.c.text || "").replace(/!\[\[[^\[\]\n]+\]\]/g, "").replace(/\s+/g, " ").trim();
     return t.length > 60 ? t.slice(0, 60) + "…" : t;
   }
+  // Журнал отправок по часам — для блока «Автоматизации» на экране «Сегодня» (today.js). Срок у задачи снимается сразу после отправки (finish ниже),
+  // поэтому «что ушло сегодня» помним отдельно. Запись: {id, at: срок (мс), ok: 1 — отправлена / 0 — отправлять не стали, n: номер агента, label}.
+  // Только на этом устройстве (в экспорт не входит, см. EXPORT_REGISTRY.exclude).
+  var AUTO_SEND_LOG_KEY = "todayAutoSentLog_v1";
+  var AUTO_SEND_LOG_KEEP_MS = 3 * 24 * 3600 * 1000;
+  var AUTO_SEND_LOG_MAX = 60;
+  function autoSendLogRead(){
+    try{
+      var a = JSON.parse(localStorage.getItem(AUTO_SEND_LOG_KEY) || "[]");
+      return Array.isArray(a) ? a : [];
+    }catch(e){ return []; }
+  }
+  function autoSendLogAdd(id, at, ok, n, label){
+    try{
+      var now = Date.now();
+      var a = autoSendLogRead().filter(function(r){ return r && r.at > now - AUTO_SEND_LOG_KEEP_MS && !(r.id === id && r.at === at); });
+      a.push({ id: id, at: at, ok: ok ? 1 : 0, n: n || 0, label: label || "" });
+      if(a.length > AUTO_SEND_LOG_MAX) a = a.slice(a.length - AUTO_SEND_LOG_MAX);
+      localStorage.setItem(AUTO_SEND_LOG_KEY, JSON.stringify(a));
+    }catch(e){}
+  }
+  // Задачи агентам «по часам» на сегодня: [{at, label, state, n}]. state: "planned" — срок впереди; "waiting" — срок наступил, задача ещё не ушла
+  // (ждёт свободного агента); "sent" — отправлена агенту n; "skip" — отправлять не стали. Напоминания карточек (id «card:…») — не отправки, сюда не входят.
+  function autoSendToday(){
+    var out = [], now = Date.now(), d = new Date();
+    var start = new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+    var end = new Date(d.getFullYear(), d.getMonth(), d.getDate() + 1).getTime();
+    autoSendLogRead().forEach(function(r){
+      if(!r || !(r.at >= start && r.at < end)) return;
+      out.push({ at: r.at, label: r.label || "", state: r.ok ? "sent" : "skip", n: r.n || 0 });
+    });
+    var tasks = [];
+    try{ tasks = getRemindableTasks() || []; }catch(e){}
+    tasks.forEach(function(t){
+      if(!t || !t.c || String(t.id).indexOf("card:") === 0 || t.c.checked === true) return;
+      var at = getTaskReminderAt(t);
+      if(at == null || at < start || at >= end) return;
+      out.push({ at: at, label: autoSendShortText(t), state: at > now ? "planned" : "waiting", n: 0 });
+    });
+    return out;
+  }
   // task — {id, c}; at — срок (мс). Возвращает {state: "sent" | "skip"} (итог окончательный) или {state: "wait", retryAt} (агентов нет — повторить позже)
   function sendDueTaskToFreeClaude(task, at){
     var id = task.id, mod = window.ClaudeTabMod, now = Date.now();
@@ -26251,6 +26295,7 @@
     // итог окончательный — снимаем срок, чтобы часы не показывали старое время; строка перерисовывается, если она на экране
     function finish(state, msg, ms){
       if(msg) showShortToast(msg, ms || 6000);
+      if(state === "skip") autoSendLogAdd(id, at, false, 0, label);
       try{ clearTaskReminder(id); }catch(e){}
       taskUiRefresh(id, true);
       return {state: state};
@@ -26285,6 +26330,7 @@
     try{
       if(window.EventLog) window.EventLog.add("Задача «" + label + "» поставлена в работу агенту Claude" + (n ? " " + n : "") + " по часам", {at: now, key: "task-autosend:" + id + ":" + at});
     }catch(e){}
+    autoSendLogAdd(id, at, true, n, label);
     return finish("sent");
   }
   // ---- напоминание для задачи ----
