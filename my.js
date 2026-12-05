@@ -1,6 +1,7 @@
 /* ===========================================================================
    my.js
    Основная логика приложения «График чтения Библии»
+    Версия: 171.3 (05.12) — отметка задачи («выполнено» и любая другая правка) со «Стола» доходит до другого устройства сразу. Причина: открытый стол опрашивал облако через канал личных задач (`personalShadowCloudSyncSoon`), но при выключенном флаге `biblePersonalCutover_v1` пришедшие записи оставались только в store, а карточки и списки читают `state`, который обновлял лишь старый цикл `doCloudSync` (он идёт по своей правке, при старте и при сети, но не по опросу) — отметка появлялась, когда что-нибудь запускало этот цикл. Теперь `personalViewOnRemoteChange` при выключенном флаге зовёт `personalStoreMirrorToState`: записи store новее записи в `state` переносятся в `state` (тот же last-write-wins по `t`) и списки со столом перерисовываются. Отправитель: `saveTaskData` после записи в store сразу просит сверку с облаком (`personalShadowCloudSyncSoon(300)`), а не ждёт отложенную сверку state→store (≈1,6 с). Откат: my.js 171.2.
     Версия: 171.2 (05.12) — привязка задач к проектам: на экране «Все задачи проекта» кнопка «Прикрепить существующую задачу» (звенья слева в нижнем ряду, длиннющий список всех задач) убрана вместе с режимом `attach` в `openTaskNextPicker`. Вместо неё у каждой задачи (кроме проектов и общих задач группы) есть кнопка-звено `.task-link-btn` — в обычном виде и при правке, на вкладках задач и в строках экрана проекта: тап открывает плашку со списком незакрытых проектов (`openTaskProjectPicker` → `openAppBubbleGrid` с `column`), выбор привязывает (`applyTaskProjectLink`: `nextForProjectId`, задача с другой вкладки переезжает во «Next», из «Inbox» остаётся), у привязанной задачи кнопка залита, а первым пунктом идёт «Без проекта» (отвязать). Обновлён экран «Кнопки задач». Нужны my.js 171.2 и modals.css 24.9. Откат: my.js 171.1 и modals.css 24.8.
     Версия: 171.1 (05.12) — вкладки «Помодоро» (`set2s_16`, кнопка `settingsTabSet2Btn16`) больше нет: убраны из `ACTIVITIES_STACK_TABS`, `ACTIVITIES_STACK_BTN_IDS`, `SET2_TAB_IDS`, `ISLAND_OPEN_TABS`, ветка `switchSettingsTab` и `renderSettingsTabPomodoro`. Помодоро — карточка в «QR-кодах» (itemcards.js 56.0, pomodoro.js 3.0). Нажатие на раскрытую карточку помодоро в острове (оболочка по-прежнему шлёт ключ `set2s_16`) → `__ltOpenTab` открывает «QR-коды» и окно идущей сессии (`PomodoroTab.openSession`). Хранилище отрезков `pomo:*` и забор отрезков (`ensurePomodoroStore`, `drain`) без изменений. Откат: my.js 171.0.
     Версия: 171.0 (05.12) — структурная правка: «ящик запросов агенту» (`claudeInboxNotify`/`claudeInboxFlush`/`claudeInboxWatchPush`/`claudeInboxSweep`/`claudeInboxClear`, `window.__ltAgentInboxWake`; ветка облака `claudeInbox` в `CLOUD_RESERVED_SUBTREES`). Задача, отданная агенту со второго устройства, доходила до основного только когда на нём открывали приложение: в свёрнутом/заблокированном приложении страница спит и в облако не ходит. Теперь второе устройство после того, как задача с запросом `c.claudeReq` долетела в облако, кладёт туда запись `/syncs/<код>/claudeInbox/<id задачи>` = {t, n}; основное устройство сообщает оболочке APK, где искать ящик (`LTNotify.setAgentInboxWatch`), а оболочка (AgentInbox.kt) раз в ~10 минут в уже работающем фоновом опросе читает только эту ветку и, увидев запись, будит страницу: она синхронизируется, забирает запрос (`claudeRemoteProcess`) и убирает запись. Запись старше суток не обрабатывается. Ключ `claudeInboxPending_v1` (записи, ещё не ушедшие в облако) добавлен в `EXPORT_REGISTRY.exclude`. Откат: my.js 170.0, native-shell.js 1.2.
@@ -6829,9 +6830,49 @@
     var needsHydration = !personalView.hydrated || personalView.scope !== personalCurrentScope();
     if(force || needsHydration || (v && (v.written || v.tombstoned))) personalViewRefresh(force ? "после сверки" : "изменения state");
   }
+  // 171.3: store → state при выключенном чтении из store. Записи, пришедшие с облака через канал личных задач, лежат только в store;
+  // без этого их в state приносил лишь цикл doCloudSync (по своей правке, при старте, при сети) — отметка, сделанная на другом
+  // устройстве (в том числе на «Столе»), доходила с задержкой. Переносим только записи новее state (last-write-wins по t, как mergeStates).
+  var personalStoreMirrorRunning = null, personalStoreMirrorAgain = false;
+  function personalStoreMirrorToState(reason){
+    if(personalCutoverOn || !personalShadowReady) return Promise.resolve(null);
+    if(personalStoreMirrorRunning){ personalStoreMirrorAgain = true; return personalStoreMirrorRunning; }
+    var binding;
+    try{ binding = getPersonalTasksBinding(); }catch(err){ syncEngineLog("PersonalMirror: " + personalShadowErrText(err)); return Promise.resolve(null); }
+    var scope = personalCurrentScope();
+    personalStoreMirrorRunning = binding.snapshot({filter: function(id, t){
+      var sr = state["task:" + id];
+      return !sr || typeof sr.t !== "number" || sr.t < t;
+    }}).then(function(r){
+      personalStoreMirrorRunning = null;
+      var mirrored = 0;
+      if(r && r.ok && r.value && r.value.scope === scope && personalCurrentScope() === scope){
+        r.value.records.forEach(function(rec){
+          var k = "task:" + rec.id, sr = state[k];
+          if(sr && typeof sr.t === "number" && sr.t >= rec.t) return; // state обновился, пока шёл снимок
+          state[k] = {c: rec.dead ? null : rec.c, t: rec.t};
+          mirrored += 1;
+        });
+      }else if(r && !r.ok){
+        syncEngineLog("PersonalMirror [" + reason + "]: снимок store не получен");
+      }
+      if(mirrored){
+        syncEngineLog("PersonalMirror [" + reason + "]: из store в state — " + mirrored + " зап.");
+        saveLocalState();
+        scheduleCloudPush(); // блоб получает то же (для устройств со старым путём)
+        personalViewScheduleRerender();
+        deskTasksChanged();
+      }
+      if(personalStoreMirrorAgain){ personalStoreMirrorAgain = false; personalStoreMirrorToState("повтор"); }
+      return mirrored;
+    });
+    return personalStoreMirrorRunning;
+  }
   // Транспорт применил чужие записи с облака.
   function personalViewOnRemoteChange(e){
-    personalViewRefresh("облако: принято " + (e && e.applied ? e.applied : "?"));
+    var why = "облако: принято " + (e && e.applied ? e.applied : "?");
+    if(personalCutoverOn) personalViewRefresh(why);
+    else personalStoreMirrorToState(why); // 171.3: флаг выключен — UI читает state, и чужие записи надо перенести в него самим
     deskTasksChanged();
     try{ if(typeof Notifications !== "undefined" && Notifications) Notifications.schedule(); }catch(err){}
   }
@@ -24432,6 +24473,7 @@
     if(prevRec && typeof prevRec.t === "number" && prevRec.t >= savedAt) savedAt = prevRec.t + 1; // часы устройств расходятся: правка должна быть новее версии, из которой выросла, иначе при слиянии проиграет
     state["task:" + id] = {c: data, t: savedAt};
     personalShadowSave(id, data, savedAt);
+    personalShadowCloudSyncSoon(300); // 171.3: запись уже в store — в облако сразу, не ждём отложенной сверки state→store
     personalViewSet(id, data, savedAt); // шаг 8: при включённом cutover UI читает вид — та же запись и метка сразу и туда
     // ⚠️ единая точка сохранения текста/данных задачи: фиксируем id, t и длину текста ПРЯМО ПЕРЕД
     // записью в localStorage — если после перезагрузки в логе (после reload) окажется другой
