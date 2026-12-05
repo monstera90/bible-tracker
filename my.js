@@ -1,6 +1,7 @@
 /* ===========================================================================
    my.js
    Основная логика приложения «График чтения Библии»
+    Версия: 169.1 (05.12) — скрепка в правке задачи: метка «![[загрузка N…]]» вставляется в поле сразу после выбора файла, а не после пережатия и записи в хранилище; когда имя известно, метка заменяется на «![[имя]]» (`insertTextIntoTaskEditable` теперь возвращает вставленный узел и умеет не сохранять метку, сохранение вынесено в `saveTaskEditableNow`). Если строка успела закрыться — имя подставляется в текст задачи, при сбое метка убирается. Откат: my.js 169.0.
     Версия: 169.0 (05.12) — «Стол» (desk.js 12.0): новая задача проекта сразу появляется на Столе другого устройства. (1) `deskTasksApi.unknown(id)` — у задачи нет ни записи, ни надгробия (ещё не пришла с облака; стол не выкидывает её карточку); (2) `deskSyncApi.pullTasks` и опрос открытого стола (`deskSyncApi.poll`) теперь сверяют с облаком и задачи (`personalShadowCloudSyncSoon(0)`), а не только раскладку; (3) личные задачи уходят в облако быстрее: `PERSONAL_SHADOW_RECONCILE_DELAY_MS` 1,5 с → 0,6 с, пауза перед отправкой (`cloudDelayMs`) 2,5 с → 1 с; (4) `personalShadowAfterCloudSync` пишет в журнал и сверяет store со state только если что-то принято/отправлено или была ошибка (иначе при частом опросе стола журнал и диагностика работали бы впустую). Откат: my.js 168.0 и desk.js 11.1.
     Версия: 168.0 (05.12) — структурная правка: журнал отправок задач агентам по часам (`autoSendLogRead`/`autoSendLogAdd`, localStorage `todayAutoSentLog_v1`, только на этом устройстве; пишет `sendDueTaskToFreeClaude`: отправлена агенту N / отправлять не стали) и `autoSendToday` — задачи по часам на сегодня (запланированные, ждущие, отправленные) для блока «Автоматизации» на экране «Сегодня» (today.js 3.0, `api.agentTasksToday`). Срок у задачи снимается сразу после отправки, поэтому «что ушло сегодня» помнит этот журнал. Ключ добавлен в `EXPORT_REGISTRY.exclude`. Откат: my.js 167.1 и today.js 2.1.
     Версия: 167.1 (05.12) — «Стол» (desk.js 11.1): (1) раскладка уходит в облако сразу после правки (`deskSyncApi.cloudSoon` — 0,3 с вместо 2,5 с) и открытый стол сам проверяет облако (`deskSyncApi.poll` → `deskCloudSyncSoon(0)`: общая склеенная сверка binding'а, сначала дешёвый маячок `desk_meta`); (2) `getProjectLinkedTasks` добавляет к привязанным задачам те, чьи карточки лежат на странице стола этого проекта (`Desk.pageTaskIds`) — экран «Все задачи проекта» больше не показывает «0 задач», когда на столе они есть. Откат: my.js 167.0 и desk.js 11.0.
@@ -8842,6 +8843,7 @@
     // contenteditable-поля на практике часто теряются (особенно на мобильных), так что спрашивать
     // про них уже поздно — держим тут.
     var taskImageInsertTarget = null;
+    var taskAttachSeq = 0; // номер метки «![[загрузка N…]]», чтобы две подряд вставленные картинки не путались
     if(attachBtn){
       attachBtn.addEventListener("click", function(){
         var editable = document.querySelector(".task-editable");
@@ -8888,25 +8890,70 @@
           taskAttachDialogOpen = false;
           return;
         }
+        // Метка «![[загрузка…]]» вставляется в поле СРАЗУ (пережатие + запись в хранилище идут сотни мс, а на
+        // больших фото и секунды — раньше текст картинки появлялся только после них). Когда имя файла известно,
+        // метка заменяется на настоящее «![[имя]]». Всё это время taskAttachDialogOpen остаётся взведённым,
+        // так что поле не теряет правку из-за blur.
+        taskAttachSeq++;
+        var placeholder = "![[загрузка " + taskAttachSeq + "…]]";
+        var placeholderNode = insertTextIntoTaskEditable(target.editable, target.range, placeholder, true);
+        function dropPlaceholder(){
+          if(placeholderNode && document.body.contains(placeholderNode)){
+            var ed = target.editable;
+            if(placeholderNode.parentNode) placeholderNode.parentNode.removeChild(placeholderNode);
+            if(ed && document.body.contains(ed)) ed.dispatchEvent(new Event("input", { bubbles: true }));
+          } else if(target.taskId){
+            // строка успела сохраниться вместе с меткой — убираем метку из самого текста задачи
+            var tk0 = getTaskById(target.taskId);
+            if(tk0 && String(tk0.c.text || "").indexOf(placeholder) !== -1){
+              setTaskText(target.taskId, String(tk0.c.text).split(placeholder).join("").trim());
+            }
+          }
+        }
         // перед сохранением картинка пережимается (MdEditor.prepareImageFile: без видимой потери качества,
         // оригинал сохраняется, если выигрыша нет); сбой пережатия не мешает — берётся оригинал
         MdEditor.prepareImageFile(file).then(function(prep){
           return MdEditor.saveImageBytes(prep.name, prep.bytes, prep.type);
         }).then(function(finalName){
-          if(target.taskId && !document.body.contains(target.editable)){
-            // строка успела перерисоваться/закрыться, пока шёл выбор файла: картинку дописываем в сам текст задачи, а не теряем
+          var token = "![[" + finalName + "]]";
+          if(placeholderNode && document.body.contains(placeholderNode) && document.body.contains(target.editable)){
+            // обычный путь: поле всё ещё на экране — заменяем метку на имя файла и сразу сохраняем текст задачи
+            placeholderNode.textContent = token;
+            var ed2 = target.editable;
+            try {
+              var sel2 = window.getSelection();
+              if(sel2 && document.activeElement === ed2){
+                var r2 = document.createRange();
+                r2.setStartAfter(placeholderNode);
+                r2.collapse(true);
+                sel2.removeAllRanges();
+                sel2.addRange(r2);
+              }
+            } catch(eSel){}
+            ed2.dispatchEvent(new Event("input", { bubbles: true }));
+            saveTaskEditableNow(ed2);
+            return;
+          }
+          if(target.taskId){
+            // строка успела перерисоваться/закрыться, пока шла загрузка: подставляем имя в сам текст задачи (или дописываем), а не теряем картинку
             var tk = getTaskById(target.taskId);
             if(tk){
               var prevText = String(tk.c.text || "");
-              setTaskText(target.taskId, (prevText ? prevText + "\n" : "") + "![[" + finalName + "]]");
-              if(window.Debug) window.Debug.log("скрепка: строка задачи " + target.taskId + " исчезла из DOM во время выбора файла — картинка дописана в текст задачи");
+              var nextText = prevText.indexOf(placeholder) !== -1
+                ? prevText.split(placeholder).join(token)
+                : (prevText ? prevText + "\n" : "") + token;
+              setTaskText(target.taskId, nextText);
+              if(window.Debug) window.Debug.log("скрепка: строка задачи " + target.taskId + " исчезла из DOM во время загрузки — картинка подставлена в текст задачи");
             }
             return;
           }
-          insertTextIntoTaskEditable(target.editable, target.range, "![[" + finalName + "]]");
+          if(!placeholderNode && document.body.contains(target.editable)){
+            insertTextIntoTaskEditable(target.editable, target.range, token);
+          }
         }).catch(function(){
-          // не удалось сохранить картинку — хотя бы возвращаем фокус в editable, чтобы
+          // не удалось сохранить картинку — убираем метку и возвращаем фокус в editable, чтобы
           // редактирование не осталось "подвешенным"
+          dropPlaceholder();
           if(target.editable && document.body.contains(target.editable)) target.editable.focus();
         }).then(function(){
           taskAttachDialogOpen = false;
@@ -8918,8 +8965,8 @@
   // Без сохранённого range (или если сохранённый узел уже не в DOM — строка успела перерисоваться,
   // пока шёл выбор файла) вставляет в конец поля, тем же приёмом, что и wrapEditableSelection выше,
   // только не оборачивая выделение, а просто вставляя текст в точку.
-  function insertTextIntoTaskEditable(editable, range, text){
-    if(!editable || !document.body.contains(editable)) return;
+  function insertTextIntoTaskEditable(editable, range, text, noSave){
+    if(!editable || !document.body.contains(editable)) return null;
     editable.focus();
     var sel = window.getSelection();
     var useRange = range;
@@ -8939,26 +8986,28 @@
     sel.removeAllRanges();
     sel.addRange(newRange);
     editable.dispatchEvent(new Event("input", { bubbles: true }));
+    // noSave: временная метка загрузки картинки — в state её писать не нужно, сохранение произойдёт после замены на имя файла
+    if(!noSave) saveTaskEditableNow(editable);
+    return node;
+  }
 
-    // Вставка картинки — редкое дискретное действие (не часть потока нажатий клавиш), и именно
-    // после него пользователь чаще всего сразу уходит из приложения (выбор файла открывал системный
-    // диалог) — окно в 300мс, рассчитанное на подавление серии нажатий клавиш, для этого случая
-    // неоправданно и совпадало с потерей задачи/картинки при обновлении страницы сразу после
-    // вставки. Поэтому здесь, сразу после вставки текста с "![[имя]]", записываем текст задачи в
-    // state немедленно, не дожидаясь blur поля — setTaskText сама уходит в saveTaskData, которая
-    // теперь (см. Шаг 2 того же ТЗ) сохраняет в localStorage синхронно, минуя debounce. Работает
-    // только для задач (у этого поля есть data-task-id — см. renderTaskRowEdit); для комментариев
-    // кнопки-скрепки нет (см. PROJECT_MAP_MYJS.md, раздел про картинки в задачах).
-    var taskIdForImmediateSave = editable.getAttribute("data-task-id");
-    if(taskIdForImmediateSave){
-      var immediateText = getEditableNoteText(editable).trim();
-      // ⚠️ фиксируем, что именно ушло в setTaskText сразу после вставки картинки: id задачи, длина
-      // текста и реально ли в нём есть "![[", чтобы при следующем разборе лога было видно,
-      // действительно ли этот вызов произошёл и с каким текстом, а не гадать по косвенным
-      // признакам.
-      if(window.Debug) window.Debug.log("insertTextIntoTaskEditable: setTaskText(" + taskIdForImmediateSave + "), длина=" + immediateText.length + ", есть картинка=" + (immediateText.indexOf("![[") !== -1));
-      setTaskText(taskIdForImmediateSave, immediateText);
-    }
+  // Вставка картинки — редкое дискретное действие (не часть потока нажатий клавиш), и именно
+  // после него пользователь чаще всего сразу уходит из приложения (выбор файла открывал системный
+  // диалог) — окно в 300мс, рассчитанное на подавление серии нажатий клавиш, для этого случая
+  // неоправданно и совпадало с потерей задачи/картинки при обновлении страницы сразу после
+  // вставки. Поэтому сразу после вставки текста с "![[имя]]" записываем текст задачи в
+  // state немедленно, не дожидаясь blur поля — setTaskText сама уходит в saveTaskData, которая
+  // сохраняет в localStorage синхронно, минуя debounce. Работает только для задач (у этого поля есть
+  // data-task-id — см. renderTaskRowEdit); для комментариев кнопки-скрепки нет.
+  function saveTaskEditableNow(editable){
+    var taskIdForImmediateSave = editable && editable.getAttribute("data-task-id");
+    if(!taskIdForImmediateSave) return;
+    var immediateText = getEditableNoteText(editable).trim();
+    // ⚠️ фиксируем, что именно ушло в setTaskText сразу после вставки картинки: id задачи, длина
+    // текста и реально ли в нём есть "![[", чтобы при разборе лога было видно, действительно ли
+    // этот вызов произошёл и с каким текстом.
+    if(window.Debug) window.Debug.log("insertTextIntoTaskEditable: setTaskText(" + taskIdForImmediateSave + "), длина=" + immediateText.length + ", есть картинка=" + (immediateText.indexOf("![[") !== -1));
+    setTaskText(taskIdForImmediateSave, immediateText);
   }
 
   // Копирование текста в буфер обмена (кнопки «Копировать» в ридере книг, задачах и «Моём блокноте»; в APK
