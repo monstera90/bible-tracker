@@ -1,6 +1,7 @@
 /* ===========================================================================
    my.js
    Основная логика приложения «График чтения Библии»
+    Версия: 169.8 (05.12) — отметка «агент выполнил задачу» (fix.zip закоммичен, белая окантовка сундучка с цифрой) видна на всех устройствах: на «Столе» и во вкладках задач. Причина: отметка лежала только в локальной записи `claudeTaskTabs_v1` (`done`) основного устройства и в синхронизируемую задачу не попадала, поэтому второе устройство рисовало сундучок без окантовки. Теперь `onClaudeTaskCommit` пишет в саму задачу `c.claudeDone` (время коммита), `claudePublishNumbers` дописывает её для уже закоммиченных задач, а `claudeTaskCommitted` читает и локальную запись, и `c.claudeDone`. Поле снимается там же, где снимается номер агента (`c.claudeN`): сброс сундучка, новая отправка, отказ/сбой, остановка по токенам. Стол перерисовывает карточку сам — `sig` уже включает `c` и `claudeTaskCommitted`. Откат: my.js 169.7.
     Версия: 169.7 (05.12) — задача с картинкой не уходит агенту, пока картинка не синхронизировалась на основное устройство (`claudeWaitTaskImages` в `sendTaskToClaude`): раньше недостающая картинка пропускалась со словами «не приложена», и агент получал задачу без информации, которая могла быть только на картинке. Теперь задача ждёт (проверка файла раз в 3 с, принудительная сверка реестра файлов раз в 15 с — личного, а у общей задачи ещё и группового, до 20 мин); не дождались или синхронизация файлов выключена — задача не отправляется, сундучок возвращается как был (`onClaudeTaskResult`), а прочитать приложенную картинку не удалось — тоже не отправляется. Сброс сундучка во время ожидания отменяет отправку. Работает и для задач, отданных со второго устройства, и для отправки по часам. Откат: my.js 169.6.
     Версия: 169.6 (05.12) — «Стол»: при правке текста задачи на столе нижний ряд кнопок поднимался над клавиатурой и после её закрытия оставался поднятым. Причина: `initTaskKeyboardLift` (`setSpacer`) добавлял в `#settingsTabContent` пустой блок высотой в перекрытие клавиатуры, а `#deskTabRoot` — flex-ребёнок этого контейнера, поэтому ужимался вместе с нижним рядом; снимался блок только по прокрутке контейнера, а на столе он не прокручивается. Теперь на столе подложка не ставится (и удержание строки `startPin` не включается).
     Версия: 169.5 (05.12) — второе устройство не показывало номер агента у задачи, отданной через основное устройство: карточка задачи на «Столе» после слияния с облаком не перерисовывалась (обновлялся только список задач в окне), и на ней оставался чемоданчик. Теперь `rerenderAllFromState` зовёт `deskTasksChanged`. Заодно `saveTaskData` не ставит метке `t` значение меньше или равное прежнему (иначе при отстающих часах основного устройства его запись с номером агента проигрывала бы запросу второго устройства). Откат: my.js 169.4.
@@ -25509,7 +25510,7 @@
     var task = getTaskById(id);
     if(!task) return null;
     claudeTaskMapDel(id); // цифра вкладки Claude (только на этом устройстве) снимается вместе с отметкой
-    delete task.c.claudeReq; delete task.c.claudeN; // и синхронизируемые: запрос основному устройству и номер агента
+    delete task.c.claudeReq; delete task.c.claudeN; delete task.c.claudeDone; // и синхронизируемые: запрос основному устройству и номер агента
     if(task.c.claudePlan){ // запланированная задача: снимаем план и срок, который поставил он
       if(task.c.remindAt === task.c.claudePlan.at) task.c.remindAt = null;
       delete task.c.claudePlan;
@@ -25626,9 +25627,10 @@
       var task = getTaskById(id);
       if(!task || !task.c || task.c.checked === true || getTaskWorkState(task) === "off") return;
       if(task.c.claudeReq && typeof task.c.claudeReq === "object") return; // запрос ещё не забран — номер там
-      if((parseInt(task.c.claudeN, 10) || 0) === i + 1) return;
-      task.c.claudeN = i + 1;
-      saveTaskData(id, task.c);
+      var chg = false;
+      if((parseInt(task.c.claudeN, 10) || 0) !== i + 1){ task.c.claudeN = i + 1; chg = true; }
+      if(rec.done && !task.c.claudeDone){ task.c.claudeDone = rec.done; chg = true; } // fix.zip уже закоммичен: отметка идёт на другие устройства
+      if(chg) saveTaskData(id, task.c);
     });
   }
   // запрос «отдать агенту» ждёт, пока основное устройство его заберёт
@@ -25701,7 +25703,10 @@
   // fix.zip этой задачи успешно закоммичен (только у кнопки с цифрой агента)
   function claudeTaskCommitted(id){
     var rec = claudeTaskMapLoad()[id];
-    return !!(rec && rec.done);
+    if(rec && rec.done) return true;
+    // 169.8: на втором устройстве записи claudeTaskTabs_v1 нет — отметка приходит вместе с задачей (c.claudeDone, её пишет основное устройство)
+    var t = getTaskById(id);
+    return !!(t && t.c && t.c.claudeDone && getTaskWorkState(t) !== "off");
   }
   // оболочка сообщила об успешном коммите fix.zip: taskId — задача (пусто, если запуск не от задачи), tabId — вкладка Claude.
   // Пустой taskId: берём самую свежую задачу, отправленную в эту вкладку за последние сутки и ещё не закоммиченную
@@ -25723,6 +25728,8 @@
     try{
       var task = getTaskById(id);
       if(task && getTaskWorkState(task) !== "off"){
+        // 169.8: отметка «выполнено агентом» едет вместе с задачей — другие устройства (планшет) рисуют ту же окантовку на столе и в списках
+        if(!task.c.claudeDone && !(isGroupTaskId(id) && isGroupTasksReadOnly())){ task.c.claudeDone = m[id].done; saveTaskData(id, task.c); taskUiRefresh(id, true); }
         var btns = document.querySelectorAll('.task-worktasks-btn.has-claude-num[data-id="' + id + '"]');
         for(var i = 0; i < btns.length; i++) btns[i].classList.add("committed");
       }
@@ -25804,7 +25811,7 @@
       if(rec && rec.tab && rec.tab !== tabId) return; // задачу тем временем отправили другому агенту — это старая остановка
       if(claudeMarkOf(task.c.text) !== n) task.c.text = claudeMarkSet(task.c.text, n);
       claudeTaskMapDel(taskId);   // цифра сундучка (только на этом устройстве) снимается
-      delete task.c.claudeReq; delete task.c.claudeN; // номер агента на других устройствах — тоже
+      delete task.c.claudeReq; delete task.c.claudeN; delete task.c.claudeDone; // номер агента на других устройствах — тоже
       task.c.inWork = false;
       saveTaskData(taskId, task.c);
       showShortToast("У агента " + n + " кончились токены: задача помечена +" + n + "+ и снята с работы", 6000);
@@ -25821,7 +25828,7 @@
       if(!n) return false;
       task.c.text = claudeMarkStrip(task.c.text);
       task.c.inWork = false;
-      delete task.c.claudeReq; delete task.c.claudeN;
+      delete task.c.claudeReq; delete task.c.claudeN; delete task.c.claudeDone;
       claudeTaskMapDel(id);
       saveTaskData(id, task.c);
       checkTaskDone(id);
@@ -26153,6 +26160,7 @@
     }
     task.c.inWork = "work";
     var n = mod.tabIds().indexOf(tabId) + 1;
+    delete task.c.claudeDone; // новая отправка — отметка «закоммичено» прежней снимается и на других устройствах
     if(n > 0) task.c.claudeN = n; // номер агента едет вместе с задачей: другие устройства (планшет) рисуют цифру, а не чемоданчик
     saveTaskData(id, task.c);
     if(st === "queued"){
@@ -26204,7 +26212,7 @@
     var prev = (c.claudeReq && c.claudeReq.prev !== undefined) ? c.claudeReq.prev : (c.inWork || false); // состояние ДО первой отправки
     c.claudeReq = {n: n, mode: plain ? "plain" : "fix", imm: !!immediate, prev: prev, t: Date.now()};
     c.inWork = "work";
-    if(n > 0) c.claudeN = n; else delete c.claudeN;
+    if(n > 0) c.claudeN = n; else delete c.claudeN; delete c.claudeDone;
     saveTaskData(id, c);
     showShortToast("Задача отдана " + (n > 0 ? "агенту " + n : "свободному агенту") + " на основном устройстве — оно отправит её при следующей синхронизации", 4200);
     return true;
@@ -26241,12 +26249,12 @@
     var n = parseInt(req.n, 10) || 0, mode = req.mode === "plain" ? "plain" : "fix", imm = !!req.imm;
     var prev = req.prev === undefined ? false : req.prev;
     function giveUp(msg){ // отправить не вышло: запрос снимается, чемоданчик возвращается как был (синхронизируется на другое устройство)
-      delete c.claudeReq; delete c.claudeN; c.inWork = prev;
+      delete c.claudeReq; delete c.claudeN; delete c.claudeDone; c.inWork = prev;
       saveTaskData(id, c);
       if(msg) showShortToast(msg, 6000);
       taskUiRefresh(id, true);
     }
-    if(c.checked === true){ delete c.claudeReq; delete c.claudeN; saveTaskData(id, c); return; }
+    if(c.checked === true){ delete c.claudeReq; delete c.claudeN; delete c.claudeDone; saveTaskData(id, c); return; }
     if(Date.now() - (req.t || 0) > CLAUDE_REQ_MAX_AGE_MS){ giveUp("Запрос агенту старше суток — не отправлен"); return; }
     var mod = window.ClaudeTabMod;
     var ids = (mod && typeof mod.tabIds === "function") ? mod.tabIds() : [];
@@ -26259,7 +26267,7 @@
       tabId = claudePickFreeTab();
       if(!tabId){ // свободных нет — ждём первого освободившегося (срок c.remindAt, дальше её отправит sendDueTaskToFreeClaude), как у долгого нажатия на этом устройстве
         var at = (mod && typeof mod.nextFreeAt === "function") ? mod.nextFreeAt() : 0;
-        delete c.claudeReq; delete c.claudeN; c.inWork = prev;
+        delete c.claudeReq; delete c.claudeN; delete c.claudeDone; c.inWork = prev;
         if(at){
           c.remindAt = Math.max(at, Date.now());
           c.claudePlan = {mode: mode, prev: prev, at: c.remindAt, t: Date.now()}; // в очередь «Задач в работе» как запланированная
@@ -26436,7 +26444,7 @@
     var task = getTaskById(taskId);
     if(task && !(isGroupTaskId(taskId) && isGroupTasksReadOnly()) && getTaskWorkState(task) !== "off"){
       task.c.inWork = rec.prev || false;
-      delete task.c.claudeReq; delete task.c.claudeN; // отправка не удалась — на других устройствах чемоданчик тоже возвращается
+      delete task.c.claudeReq; delete task.c.claudeN; delete task.c.claudeDone; // отправка не удалась — на других устройствах чемоданчик тоже возвращается
       saveTaskData(taskId, task.c);
     }
     claudeTaskMapDel(taskId);
