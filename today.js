@@ -1,5 +1,6 @@
 /* ===========================================================================
    today.js
+   Версия: 3.1 (05.12) — карточка ИПКД теперь в стиле свёрнутой задачи (тот же размер, рамка, цветная полоса слева, шрифт задач): стоит сразу под заголовком с датой, над карточками, без надписи «ИПКД»; показывает абзац, который идёт сразу за датой на том месте, куда открывается ИПКД (текст отдаёт my.js: `api.ipkdPreview`). Нажатие открывает ИПКД, как раньше. Нет публикации или текста — карточки нет совсем. Откат: today.js 3.0.
    Версия: 3.0 (05.12) — структурная правка: под карточками блок «Автоматизации» — что приложение делает само СЕГОДНЯ, по времени, одной строкой на событие: прошедшее — «Был отправлен «Привет» всем агентам», будущее (серым, как «предстоящее» на вкладке «События») — «Будет отправлен «Привет» всем агентам». Без технических подробностей (таймеры, ключи, повторы) — они остаются на вкладке «События». Сейчас два источника: «Привет» по расписанию (мост `claudeHelloSchedGet`: время на сегодня, поле `added` — когда время добавлено, `last`/`run` — итог) и задачи, отправляемые агентам по часам (`api.agentTasksToday`: запланированные, ждущие агента, отправленные). Нет ни одной строки — блока нет. Блок обновляется раз в 20 секунд и при возврате в приложение. Новый источник — функция в массиве `SOURCES`. Откат: today.js 2.1.
    Версия: 2.1 (05.12) — справа на экране «Сегодня» тонкая полоска календаря на сегодня — та же колонка дня, что в сегодняшней заметке (calendar.js `mountDayColumn`, стили `.cal-daycol` в components.css): float справа у края окна, карточки её обтекают, сетка пересчитывает колонки под оставшуюся ширину; нет ни одного нескрытого мероприятия — полоски нет, карточки на всю ширину. Откат: today.js 2.0.
    Версия: 2.0 (05.12) — карта дней «Мой дневник» убрана с экрана: теперь она один из пунктов единого экрана карт (mapsnav.js, выпадающий список
@@ -8,12 +9,13 @@
    Экран «Сегодня» (вкладка set2s_20, кнопка settingsTabSet2Btn20; нижний язычок, по умолчанию второй слева).
    Вверху заголовок с сегодняшним числом («Сегодня, 25 июля»). Карточки:
      1) «Мой дневник» — нажатие открывает заметку на сегодняшний день (есть — открывается, нет — создаётся; то же, что скан её QR-кода);
-     2) «ИПКД» — нажатие открывает вкладку ИПКД. Карточка появляется ТОЛЬКО если публикация ИПКД загружена на устройство; пока её нет, на экране
-        нет ни карточки, ни пустого места, ни подсказки — как будто её не существует. Наличие проверяется при каждой отрисовке экрана
+     2) ИПКД — карточка в стиле свёрнутой задачи сразу под заголовком (выше карточек), без надписи: в ней текст, с которого открывается сегодняшний день
+        в ИПКД; нажатие открывает вкладку ИПКД. Карточка появляется ТОЛЬКО если публикация ИПКД загружена на устройство и текст нашёлся; пока этого нет, на
+        экране нет ни карточки, ни пустого места, ни подсказки — как будто её не существует. Проверяется при каждой отрисовке экрана
         (загрузили публикацию на вкладке ИПКД — вернулись на «Сегодня» — карточка уже здесь).
    Точка входа — window.TodayTab.render(api); my.js зовёт её из switchSettingsTab (renderSettingsTabToday). api:
      cardNode() — лицо карточки «Мой дневник»; run() — нажатие на неё;
-     ipkdAvailable() — Promise<boolean>: публикация ИПКД есть на устройстве; ipkdCardNode() — лицо карточки «ИПКД»; openIpkd() — открыть вкладку ИПКД;
+     ipkdPreview() — Promise<string>: текст карточки ИПКД; "" — публикации нет или текст не нашёлся (карточки нет); openIpkd() — открыть вкладку ИПКД;
      applySize(el) — выставить колонки и ширину карточки для сетки el.
      agentTasksToday() — задачи агентам «по часам» на сегодня: [{at, label, state: "planned" | "waiting" | "sent" | "skip", n}] (необязательно).
    Число в заголовке обновляется при смене суток (раз в минуту и при возврате в приложение).
@@ -23,6 +25,7 @@
   "use strict";
 
   var GRID_ID = "todayCardsGrid";
+  var IPKD_ID = "todayIpkdCard";
   var STYLE_ID = "todayTabStyle";
   var MONTHS = ["января", "февраля", "марта", "апреля", "мая", "июня", "июля", "августа", "сентября", "октября", "ноября", "декабря"];
 
@@ -47,6 +50,17 @@
     st.id = STYLE_ID;
     st.textContent =
       ".today-cards-tab .item-card:active{filter:brightness(.94);}" +
+      // карточка ИПКД — вид свёрнутой задачи (modals.css, блок «КАРТОЧКА ЗАДАЧИ»: те же переменные --tc-*, рамка, скругление, полоса слева цвета темы,
+      // шрифт задач); ширина — как у столбца карточек задач (1 / 2 / 3 / 4 столбца), высота — ширина / --tc-ratio (ставит fitIpkd: aspect-ratio есть не везде)
+      ".today-ipkd-row{overflow:hidden;padding:6px 0 0;}" +
+      ".today-ipkd-card{position:relative;box-sizing:border-box;width:100%;overflow:hidden;background:var(--parchment);border:2px solid var(--tc-line,#e9e0f1);border-radius:14px;cursor:pointer;-webkit-tap-highlight-color:transparent;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;font-family:\"Palatino Linotype\",Georgia,serif;font-size:var(--task-font-size,var(--mdeditor-font-size,14px));line-height:1.5;color:var(--ink);}" +
+      ".today-ipkd-card:active{filter:brightness(.96);}" +
+      ".today-ipkd-strip{position:absolute;left:0;top:0;bottom:0;width:var(--tc-strip,10px);background:var(--wood);}" +
+      ".today-ipkd-text{box-sizing:border-box;margin:0;padding:5px var(--tc-pad-r,14px) 0 var(--tc-pad-l,23px);overflow:hidden;word-break:break-word;display:-webkit-box;-webkit-box-orient:vertical;}" +
+      "@media (min-width:788px){.today-ipkd-card{width:calc(50% - 1px);}}" +
+      "@media (min-width:1182px){.today-ipkd-card{width:calc(33.333% - 1px);}}" +
+      "@media (min-width:1576px){.today-ipkd-card{width:calc(25% - 1px);}}" +
+      ".today-cards-tab.today-has-ipkd .item-cards-grid{padding-top:8px;}" +
       ".today-cards-tab .item-cards-grid{padding-top:10px;}" +
       // блок «Автоматизации» под карточками: свой отступ вместо нижнего зазора сетки; без колонки дня зазор под нижний ряд кнопок — тут,
       // с колонкой его даёт ::after обёртки (components.css)
@@ -194,6 +208,38 @@
   function relayout(){
     var g = grid();
     if(g && api && api.applySize) api.applySize(g);
+    fitIpkd();
+  }
+  // высота карточки ИПКД = ширина / --tc-ratio (как у свёрнутой задачи) и число строк текста, которое в неё влезает (остальное обрезается)
+  function fitIpkd(){
+    var card = document.getElementById(IPKD_ID), text = card && card.querySelector(".today-ipkd-text");
+    if(!card || !text) return;
+    var w = card.offsetWidth;
+    if(!(w > 0)) return;
+    var ratio = parseFloat(window.getComputedStyle(document.documentElement).getPropertyValue("--tc-ratio")) || 2.113;
+    card.style.height = Math.round(w / ratio) + "px";
+    var cs = window.getComputedStyle(text);
+    var lh = parseFloat(cs.lineHeight);
+    if(!(lh > 0)) lh = (parseFloat(cs.fontSize) || 14) * 1.5;
+    var lines = Math.max(1, Math.floor((card.clientHeight - 5 - 8) / lh));
+    text.style.webkitLineClamp = String(lines);
+    text.style.maxHeight = (lines * lh + 5) + "px";
+  }
+  // карточка ИПКД — отдельной строкой сразу под заголовком, выше сетки карточек (колонка календаря, если есть, плавает справа и строку сужает)
+  function addIpkdRow(text, onTap){
+    var g = grid();
+    if(!g || !g.parentNode || !text) return;
+    var old = document.getElementById(IPKD_ID + "Row");
+    if(old && old.parentNode) old.parentNode.removeChild(old);
+    var row = document.createElement("div");
+    row.className = "today-ipkd-row";
+    row.id = IPKD_ID + "Row";
+    row.innerHTML = '<div class="today-ipkd-card" id="' + IPKD_ID + '"><div class="today-ipkd-strip"></div><div class="today-ipkd-text"></div></div>';
+    row.querySelector(".today-ipkd-text").textContent = text;
+    row.firstChild.addEventListener("click", guarded(onTap));
+    g.parentNode.insertBefore(row, g);
+    if(g.parentNode.className.indexOf("today-has-ipkd") < 0) g.parentNode.className += " today-has-ipkd";
+    relayout();
   }
   function addCard(node, onTap){
     var g = grid();
@@ -203,7 +249,7 @@
     relayout();
   }
 
-  // смена суток при открытом экране: число в заголовке и число на карточке «ИПКД» (блок «Автоматизации» перерисовывается в watch)
+  // смена суток при открытом экране: число в заголовке и текст карточки ИПКД (блок «Автоматизации» перерисовывается в watch)
   function checkDay(){
     if(!api || !grid() || dayKey() === shownDay) return;
     render(api);
@@ -241,13 +287,13 @@
 
     addCard(api.cardNode(), function(){ api.run(); });
 
-    // «ИПКД» — только если публикация загружена; до ответа проверки на экране ничего про неё нет
+    // ИПКД — только если публикация загружена и текст нашёлся; до ответа на экране ничего про неё нет
     var p = null;
-    try{ p = api.ipkdAvailable && api.ipkdAvailable(); }catch(e){ p = null; }
+    try{ p = api.ipkdPreview && api.ipkdPreview(); }catch(e){ p = null; }
     if(p && typeof p.then === "function"){
-      p.then(function(has){
-        if(token !== renderToken || !has || !grid()) return;
-        addCard(api.ipkdCardNode(), function(){ api.openIpkd(); });
+      p.then(function(text){
+        if(token !== renderToken || !text || !grid()) return;
+        addIpkdRow(String(text), function(){ api.openIpkd(); });
       }, function(){});
     }
     paintAuto();

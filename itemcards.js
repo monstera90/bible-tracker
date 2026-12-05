@@ -1,5 +1,6 @@
 /* ===========================================================================
    itemcards.js
+   Версия: 55.3 (05.12) — убрана карточка «ИПКД» экрана «Сегодня» (`ipkdCardNode`, `IPKD_TITLE`, `IPKD_CARD_COLOR`): теперь это карточка-абзац в стиле задачи, её рисует today.js 3.1. Остальной код не менялся. Откат: itemcards.js 55.2.
    Версия: 55.2 (05.12) — экран «Сегодня» без карты дней, карта «Мой дневник» ушла в единый экран карт (mapsnav.js): `openDatedNotesMap` теперь с выпадающим списком в заголовке (ключ `diary`, название «Мой дневник»), работает и без карточки «Мой дневник» (`openDiaryMap`, отдана наружу); для «Сегодня» отданы `ipkdCardNode` (лицо карточки «ИПКД» — тот же `.item-card`) и `applySizeTo` (колонки и ширина карточки — те же, что в сетке вкладки). `todayMapBuild` оставлен для совместимости, но экран «Сегодня» его больше не зовёт. Откат: itemcards.js 55.1.
    Версия: 55.1 (04.12) — единый экран карт с отметками (mapsnav.js 1.0): заголовок карты привычки — выпадающий список (все привычки, «Карта настроений», «Карта дней года»), текущая выделена; `openHabitMap(id, noPush)` — при переключении из списка новая запись в «назад» не кладётся (`noPush`); отдана наружу как `openHabitMap`. Откат: itemcards.js 55.0.
    Версия: 55.0 (04.12) — структурная правка: экран «Сегодня» (today.js 1.0, вкладка set2s_20). Карта дней «Мой дневник» вынесена в `datedMapBuild` (одни и те же правила для схемы в «QR-кодах» и для экрана «Сегодня»: 365 дней, закрашены дни с заметкой дня, цвет карточки или темы); для экрана отданы наружу `todayCardNode` (лицо карточки «Мой дневник» как в виджете; нет карточки — такое же лицо без записи), `todayRun` (нажатие = то же, что скан её QR: заметка на сегодня) и `todayMapBuild`. Откат: itemcards.js 54.1.
@@ -300,8 +301,6 @@ var PENDING_CLIMB_KEY = "pendingScanClimb_v1"; // очередь «окно яр
   ICONS.habit = '<rect x="4" y="5" width="16" height="15" rx="2"></rect><path d="M4 10h16M8 3v4M16 3v4"></path><path d="M9 15l2 2 4-4"></path>';
   var DATENOTE_TITLE = "Мой дневник";
   var REMINDER_TITLE = "Напоминалка";
-  var IPKD_TITLE = "ИПКД";
-  var IPKD_CARD_COLOR = "#1e88e5"; // синяя карточка (цвет из палитры карточек), чтобы не сливалась с сиреневым «Мой дневник»
   // «Мой дневник» (бывшая «Заметка с датой») и «Напоминалка» — по одной на приложение, без формы: название всегда своё
   // (в записях и в облаке у старых карточек «Мой дневник» может лежать прежнее название — оно не показывается)
   // ---------- привычка ----------
@@ -3870,22 +3869,6 @@ var PENDING_CLIMB_KEY = "pendingScanClimb_v1"; // очередь «окно яр
     ensureHabitStyles();
     return datedMapBuild(findDatenoteCard());
   }
-  // Лицо карточки «ИПКД» для экрана «Сегодня» (today.js): тот же `.item-card`, что у остальных карточек (значок книги, название, сегодняшнее число);
-  // размер — от --item-card-w родителя (applySizeTo). Нужна ли она вообще (есть ли публикация на устройстве), решает today.js/my.js, не эта функция.
-  var RU_MONTHS_GEN = ["января", "февраля", "марта", "апреля", "мая", "июня", "июля", "августа", "сентября", "октября", "ноября", "декабря"];
-  function ipkdCardNode(){
-    ensureHabitStyles();
-    var c = { type: "ipkd", color: IPKD_CARD_COLOR };
-    var d = new Date();
-    var card = document.createElement("div");
-    card.className = "item-card item-card-ipkd";
-    card.innerHTML = '<div class="item-card-front"><div class="item-card-icon">' + iconSvg("ipkd") + '</div>' +
-      '<div class="item-card-title"></div><div class="item-card-date"></div></div>';
-    card.querySelector(".item-card-title").textContent = IPKD_TITLE;
-    card.querySelector(".item-card-date").textContent = d.getDate() + " " + RU_MONTHS_GEN[d.getMonth()];
-    applyCardLook(card, c);
-    return card;
-  }
   // Колонки и ширина карточки — ровно как в сетке вкладки «Карточки предметов» (один размер на всё приложение): rootEl — сетка `.item-cards-grid` на экране «Сегодня»
   function applySizeTo(rootEl){
     if(!rootEl) return;
@@ -4706,7 +4689,6 @@ var PENDING_CLIMB_KEY = "pendingScanClimb_v1"; // очередь «окно яр
     todayCardNode: todayCardNode,
     todayRun: todayRun,
     todayMapBuild: todayMapBuild,
-    ipkdCardNode: ipkdCardNode,
     applySizeTo: applySizeTo,
     openDiaryMap: openDiaryMap,
     deskSyncLive: function(){ syncTimersView(); syncAlarmsView(); },

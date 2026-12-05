@@ -3,7 +3,8 @@
    Основная логика приложения «График чтения Библии»
     Версия: 168.0 (05.12) — структурная правка: журнал отправок задач агентам по часам (`autoSendLogRead`/`autoSendLogAdd`, localStorage `todayAutoSentLog_v1`, только на этом устройстве; пишет `sendDueTaskToFreeClaude`: отправлена агенту N / отправлять не стали) и `autoSendToday` — задачи по часам на сегодня (запланированные, ждущие, отправленные) для блока «Автоматизации» на экране «Сегодня» (today.js 3.0, `api.agentTasksToday`). Срок у задачи снимается сразу после отправки, поэтому «что ушло сегодня» помнит этот журнал. Ключ добавлен в `EXPORT_REGISTRY.exclude`. Откат: my.js 167.1 и today.js 2.1.
     Версия: 167.1 (05.12) — «Стол» (desk.js 11.1): (1) раскладка уходит в облако сразу после правки (`deskSyncApi.cloudSoon` — 0,3 с вместо 2,5 с) и открытый стол сам проверяет облако (`deskSyncApi.poll` → `deskCloudSyncSoon(0)`: общая склеенная сверка binding'а, сначала дешёвый маячок `desk_meta`); (2) `getProjectLinkedTasks` добавляет к привязанным задачам те, чьи карточки лежат на странице стола этого проекта (`Desk.pageTaskIds`) — экран «Все задачи проекта» больше не показывает «0 задач», когда на столе они есть. Откат: my.js 167.0 и desk.js 11.0.
-    Версия: 167.0 (05.12) — экран «Сегодня»: (1) карточка «ИПКД» (того же размера, что все карточки приложения; нажатие открывает вкладку ИПКД; показывается только если публикация ИПКД загружена — `ipkdFileExists`, иначе нет ни карточки, ни намёка); (2) карта дней «Мой дневник» убрана с экрана и стала пунктом единого экрана карт (`mapsNavProvider`: ключ `diary`, `openDiaryMap` из itemcards.js 55.2); `openTodayDayNote` удалена. today.js 2.0. Откат: my.js 166.0.
+    Версия: 168.0 (05.12) — экран «Сегодня»: карточка ИПКД стала карточкой в стиле свёрнутой задачи (today.js 3.1, itemcards.js 55.3) — стоит сразу под датой, без надписи «ИПКД», с текстом, с которого открывается сегодняшний день в ИПКД: абзац после даты (`ipkdTodayPreview`, `ipkdPreviewTextFrom`; результат за сутки хранится в `ipkdPreview_v1`). Нажатие открывает ИПКД на сегодняшнем месте, как раньше. Нет публикации (или текст не нашёлся) — карточки нет вообще. Мост для экрана: `ipkdPreview` вместо `ipkdAvailable`/`ipkdCardNode`. Откат: my.js 167.0.
+   Версия: 167.0 (05.12) — экран «Сегодня»: (1) карточка «ИПКД» (того же размера, что все карточки приложения; нажатие открывает вкладку ИПКД; показывается только если публикация ИПКД загружена — `ipkdFileExists`, иначе нет ни карточки, ни намёка); (2) карта дней «Мой дневник» убрана с экрана и стала пунктом единого экрана карт (`mapsNavProvider`: ключ `diary`, `openDiaryMap` из itemcards.js 55.2); `openTodayDayNote` удалена. today.js 2.0. Откат: my.js 166.0.
     Версия: 166.0 (05.12) — вкладка «Сегодня» (`set2s_20`) перенесена из бокового ряда «Активности» в нижний ряд: самостоятельный нижний язычок (`isTodayBottomTab`, входит в `isStandaloneBottomTab`/`updateNotesWide`/`bottomHighlightIds`/`computeBottomOwner`), по умолчанию второй слева, сразу после «Настройки и статистика»; место меняется перетаскиванием (зона «bottom» в `tabReorderGroups`). Нижний ряд теперь листается: если язычки не помещаются даже в самом узком виде — класс `lt-gear-scroll` (`updateGearRowScroll`/`revealActiveGearTab`), листание пальцем, мышью и колесом. Откат: my.js 165.2.
     Версия: 165.2 (04.12) — «Стол»: у каждой страницы стола есть свой проект (desk.js 9.4). В `deskTasksApi` — `projectExists`/`projectDeleted` (по «надгробию» задачи)/`createDeskProject` (имя «Стол N», первое свободное)/`removeDeskProject` (снимает привязку задач и удаляет проект); `projectTasks` отдаёт признак `has` (в задаче есть текст). Вкладка «Projects»: у проекта-страницы стола в строке значок «стол N»; красным (`task-text-red`) он подсвечивается, пока нет ни активных задач проекта, ни карточек задач на самом столе (`projectIsRed`). Удаление такого проекта (крестик в строке, в архиве) сначала спрашивает коротким предупреждением (`confirmDeskProjectDelete`): вместе с проектом удалится страница стола. Откат: my.js 165.1 и desk.js 9.3.
     Версия: 165.1 (04.12) — «Стол»: задачи на столе и в окне выбора задач оформляются тем же кодом, что на вкладках задач (desk.js 9.3). В `deskTasksApi` — `rowHtml` (разметка строки — та же `buildTaskRowHtml`), `mountPick` (карточка в окне выбора — тот же `renderTaskRowView`); `refitAllVisibleTaskBodies` после подгонки зовёт `Desk.relayoutTasks` (смена размера шрифта/значков доходит до стола). Откат: my.js 165.0 и desk.js 9.2.
@@ -9121,6 +9122,7 @@
         "bibleProjectPickerScrollMap_v1": "решение заказчика (Q16 C): мала польза",
         "bibleGoalsBandExpanded_v1": "устарело: режим «меньше прогресс-баров» удалён, ключ больше не пишется",
         "ipkdLastOpenedDate_v1": "решение заказчика (Q16 C)",
+        "ipkdPreview_v1": "кэш текста карточки ИПКД на экране «Сегодня» (my.js ipkdTodayPreview): пересчитывается из файла публикации, только на этом устройстве",
         "moodLastOpenedDate_v1": "решение заказчика (Q16 C)",
         "redLastOpenedDate_v1": "решение заказчика (Q16 C)",
         "bibleSubtitleExtractedText_v1": "решение заказчика (Q16 C): извлекается заново",
@@ -12752,8 +12754,8 @@
     ensurePomodoroStore();
     if(window.PomodoroTab) window.PomodoroTab.render();
   }
-  // Экран «Сегодня» (set2s_20, today.js): карточка «Мой дневник» (правила дневника — в itemcards.js) и карточка «ИПКД» — она есть, только если публикация
-  // ИПКД загружена на устройство (ipkdFileExists); без файла ни карточки, ни намёка на неё. Размер карточек — тот же, что в сетке «Карточек предметов».
+  // Экран «Сегодня» (set2s_20, today.js): карточка «Мой дневник» (правила дневника — в itemcards.js) и под датой карточка с текстом сегодняшнего дня ИПКД (в стиле
+  // свёрнутой задачи, ipkdTodayPreview) — она есть, только если публикация ИПКД загружена на устройство; без файла ни карточки, ни намёка на неё. Размер карточек «Мой дневник» — как в «Карточках предметов».
   // Карта дней «Мой дневник» с этого экрана убрана: она пункт единого экрана карт (mapsNavProvider, ключ "diary").
   function renderSettingsTabToday(){
     var ic = ensureItemCards();
@@ -12761,8 +12763,7 @@
     window.TodayTab.render({
       cardNode: function(){ return ic.todayCardNode(); },
       run: function(){ ic.todayRun(); },
-      ipkdAvailable: ipkdFileExists,
-      ipkdCardNode: function(){ return ic.ipkdCardNode(); },
+      ipkdPreview: ipkdTodayPreview,
       openIpkd: openIpkdFromBooks,
       applySize: function(el){ ic.applySizeTo(el); },
       agentTasksToday: autoSendToday
@@ -19618,6 +19619,56 @@
   // scrollBookReaderToChapterTitleTop) — вид, который пользователь подтвердил как верный.
   function ipkdTodayPosition(chapters){
     return { ch: ipkdChapterIndexForToday(chapters), blk: -1 };
+  }
+  // Текст карточки ИПКД на экране «Сегодня»: абзац, который идёт сразу за датой на том месте, куда открывается ИПКД (ipkdTodayPosition: заголовок
+  // сегодняшней главы). Обычный день: заголовок главы = дата, значит нужный абзац — первый текстовый блок главы. Первое число месяца: заголовок главы —
+  // «Месяц», а дата стоит отдельным абзацем в начале главы (см. ipkdChapterIndexForToday), тогда берётся первый непустой абзац после него.
+  // Картинки и пустые блоки пропускаются. Чистая функция: тот же выбор главы, что и у открытия ИПКД, поэтому карточка показывает то, что откроется.
+  function ipkdPreviewTextFrom(chapters){
+    if(!chapters || !chapters.length) return "";
+    var ch = chapters[ipkdChapterIndexForToday(chapters)];
+    if(!ch) return "";
+    var blocks = ch.blocks || [], re = ipkdDateRegexForToday(), start = 0;
+    if(!(ch.title && re.test(ch.title))){
+      for(var k = 0; k < Math.min(3, blocks.length); k++){
+        if(blocks[k].type === "paragraph" && re.test(flatBlockText(blocks[k]))){ start = k + 1; break; }
+      }
+    }
+    for(var i = start; i < blocks.length; i++){
+      if(blocks[i].type !== "paragraph") continue;
+      var t = flatBlockText(blocks[i]).replace(/[\s\u00A0]+/g, " ").replace(/^\s+|\s+$/g, "");
+      if(t) return t;
+    }
+    return "";
+  }
+  // Promise<string> для today.js: текст карточки; "" — публикации нет на устройстве или текст не нашёлся (тогда карточки на экране нет). Результат за сутки
+  // помнится по подписи файла (размер + время изменения): в `ipkdPreview_v1` на устройстве — повторные заходы и перезапуски приложения файл не разбирают;
+  // новые сутки или заменённая публикация — разбор заново (его результат остаётся в ipkdParsedCache, ИПКД по нажатию на карточку открывается без нового разбора).
+  var IPKD_PREVIEW_KEY = "ipkdPreview_v1";
+  function ipkdTodayPreview(){
+    var day = ipkdTodayDateKey();
+    return getBooksDirHandle().then(function(dir){
+      return dir.getFileHandle(IPKD_BOOK_NAME, { create: false });
+    }).then(function(fh){
+      return fh.getFile();
+    }).then(function(file){
+      var sig = file.size + "|" + file.lastModified, saved = null;
+      try{ saved = JSON.parse(localStorage.getItem(IPKD_PREVIEW_KEY) || "null"); }catch(e){ saved = null; }
+      if(saved && saved.sig === sig && saved.day === day && typeof saved.text === "string") return saved.text;
+      return file.arrayBuffer().then(function(buf){
+        return sha256Hex(buf).then(function(hash){
+          if(ipkdParsedCache && ipkdParsedCache.hash === hash) return ipkdParsedCache.parsed;
+          return parseBookBuffer(IPKD_BOOK_NAME, buf, null, hash).then(function(parsed){
+            ipkdParsedCache = { hash: hash, parsed: parsed };
+            return parsed;
+          });
+        });
+      }).then(function(parsed){
+        var text = ipkdPreviewTextFrom(parsed && parsed.chapters);
+        try{ localStorage.setItem(IPKD_PREVIEW_KEY, JSON.stringify({ sig: sig, day: day, text: text })); }catch(e){}
+        return text;
+      });
+    }).catch(function(){ return ""; });
   }
   // Книга уже открыта этой сессией (bookReaderState жив, просто вернулись на вкладку) —
   // принудительно текстовый режим (не список глав) и заново сегодняшний день, а не запомненная
