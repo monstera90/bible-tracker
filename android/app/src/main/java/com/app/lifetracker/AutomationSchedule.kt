@@ -1,4 +1,5 @@
 package com.app.lifetracker
+// Версия: 3.1 (05.12) — будильник расписания ставится через [ReminderScheduler.setClockAlarm] (`setAlarmClock`): раньше `setExactAndAllowWhileIdle` в Doze опаздывал на 2–5 минут («будильник сработал на 148 с позже» в журнале), потому что лимит Doze на точные будильники общий для всего приложения. Откат: AutomationSchedule.kt 3.0.
 // Версия: 3.0 (03.12) — повторный запрос службы доступности, если её отключили (отозвали разрешение): [markGranted] помнит, что служба хоть раз работала; [accessRevoked] — «работала, а теперь выключена»; [promptIfRevoked] при возврате в приложение (не чаще раза в [PROMPT_COOLDOWN_MS]) показывает окно «Открыть настройки доступности» (на Android 13+ ещё «Данные о приложении» для «Разрешить ограниченные настройки»), если есть включённые карточки; [onServiceUnbound] — то же уведомлением, когда службу выключили, а приложение закрыто; уведомление о сбое «по расписанию» при выключенной службе открывает настройки доступности; в состояние для страницы добавлено `service.revoked`. Откат: AutomationSchedule.kt 2.4.
 // Версия: 2.4 (03.12) — общие цвета значков «включён» / «выключен» ([stateColor] / [setStateColor]): запоминаются один раз для всей вкладки (раньше — отдельно у каждого значка), в состояние для страницы добавлено поле `colors` {hasOn, hasOff}. Откат: AutomationSchedule.kt 2.3.
 // Версия: 2.3 (03.12) — в состояние для страницы добавлено поле `pocket` (включён ли «режим в кармане»: [PocketMode]). Откат: AutomationSchedule.kt 2.2.
@@ -319,7 +320,7 @@ object AutomationSchedule {
                 (app.getSystemService(Context.ALARM_SERVICE) as AlarmManager).cancel(pending)
                 return
             }
-            ReminderScheduler.setAlarm(app, pending, next.at) // точный, Doze не откладывает; без разрешения — неточный
+            ReminderScheduler.setClockAlarm(app, pending, next.at) // как у часов: Doze и его лимит не задерживают
         } catch (e: Exception) {
             // без будильника остаётся догон при следующем запуске
         }

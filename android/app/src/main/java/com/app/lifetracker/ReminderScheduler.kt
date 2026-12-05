@@ -1,4 +1,5 @@
 package com.app.lifetracker
+// Версия: 1.3 (05.12) — [setClockAlarm]: будильник «как у часов» (`setAlarmClock`) для расписаний, которым важна минута (автоматизация, «Привет» агентам). Причина: `setExactAndAllowWhileIdle` в режиме Doze пропускает не чаще одного срабатывания раз в ~9 минут на всё приложение, а лимит делят все будильники приложения (страховочные будильники агентов каждые 90 с, напоминания, таймеры) — отсюда опоздание на 2–5 минут ночью. Откат: ReminderScheduler.kt 1.2.
 // Версия: 1.2 (27.10) — повторы «день»/«неделя» и repeatDays считаются по календарным суткам (`daysAdd`, `kindAdd`): после перевода часов срок не сдвигается на час, как и в itemcards.js 30.1.
 // Версия: 1.1 (24.10) — повтор по видам (repeatKind: hour/8h/day/week/month/year), `kindAdd`/`kindLast`.
 // Версия: 1.0 (17.10) — fireDue: повторяющиеся напоминания (repeatDays) сдвигают срок на период, а не выбывают.
@@ -49,6 +50,22 @@ object ReminderScheduler {
             // разрешение на точные будильники отозвано: падаем на неточный
         }
         am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, pending)
+    }
+
+    /**
+     * Будильник «как у часов»: точный, не подпадает под лимит Doze (раз в ~9 минут на приложение для `setExactAndAllowWhileIdle`) и не требует
+     * разрешения на точные будильники. Цена — значок будильника в строке состояния, пока он стоит (так же работают [CardAlarms]).
+     * Не получилось — обычный [setAlarm].
+     */
+    fun setClockAlarm(ctx: Context, pending: PendingIntent, at: Long) {
+        try {
+            val am = ctx.getSystemService(Context.ALARM_SERVICE) as AlarmManager
+            val open = Intent(ctx, MainActivity::class.java).apply { flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP }
+            val show = PendingIntent.getActivity(ctx, 6002, open, Compat.pendingFlags())
+            am.setAlarmClock(AlarmManager.AlarmClockInfo(at, show), pending)
+        } catch (e: Exception) {
+            setAlarm(ctx, pending, at)
+        }
     }
 
     /** Пересчитывает будильник по текущему списку напоминаний (вызывать после любого изменения списка). */
