@@ -1,5 +1,6 @@
 /* ===========================================================================
    modals.css
+   Версия: 24.7 (05.12) — миниатюра телефона у номера агента, работающего на другом устройстве (`.num-remote`, `.task-claude-phone`, my.js 169.3). Откат: modals.css 24.6.
    Версия: 24.6 (05.12) — нижний ряд вкладок листается (`.settings-tabs-gear.lt-gear-scroll`, my.js 166.0): когда язычки не помещаются даже при минимальной ширине, ряд прокручивается по горизонтали. Откат: modals.css 24.5.
    Версия: 24.5 (04.12) — значок «стол N» у проекта-страницы стола в строке проекта (`.task-desk-badge`, my.js 165.2).
    Версия: 24.4 (02.12) — скрепка задач перенесена в карточку (my.js 162.4): `#taskAttachBtn` невидима, место пустое. Откат: modals.css 24.3.
@@ -1885,6 +1886,18 @@
     font-variant-numeric:tabular-nums;
     pointer-events:none;
   }
+  /* агент работает на ДРУГОМ устройстве (номер пришёл вместе с задачей, my.js claudeTaskNumberRemote): у цифры в правом нижнем углу круга — миниатюра телефона */
+  .task-icon-btn.task-worktasks-btn.num-remote{ position:relative; overflow:visible; --claude-ph:calc(var(--task-circle, 19px) * .42); }
+  .task-worktasks-btn .task-claude-phone{
+    position:absolute;
+    right:calc(var(--claude-ph) * -.35);
+    bottom:calc(var(--claude-ph) * -.35);
+    width:var(--claude-ph);
+    height:calc(var(--claude-ph) * 1.6);
+    color:var(--wood);
+    pointer-events:none;
+    z-index:2;
+  }
   /* задача ждёт в очереди (ещё не отправлена агенту): вместо заливки — кольцо цветом темы, номер агента остаётся */
   .task-icon-btn.task-worktasks-btn.active.is-queued{
     background:transparent;
@@ -3274,6 +3287,7 @@ html.lefty .task-joint-menu-popup > *{ direction:ltr; }
   color:var(--ink);
 }
 .task-body.task-card .task-worktasks-btn .task-claude-num{ font-size:calc(var(--tc-btn) * .5); }
+.task-body.task-card .task-icon-btn.task-worktasks-btn.num-remote{ --claude-ph:calc(var(--tc-btn) * .42); }
 /* карточка ждущей в очереди задачи: кольцо с номером агента вместо заливки */
 .task-body.task-card .task-icon-btn.task-worktasks-btn.active.is-queued{
   background:transparent;

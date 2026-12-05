@@ -1,6 +1,7 @@
 /* ===========================================================================
    my.js
    Основная логика приложения «График чтения Библии»
+    Версия: 169.3 (05.12) — номер агента у задачи виден на всех устройствах. Причина: когда агента задаче давал сам телефон, номер писался только в его localStorage (`claudeTaskMapSet`), а в синхронизируемую задачу (`c.claudeN`) не попадал — планшет рисовал чемоданчик вместо цифры (`c.claudeN` писался лишь при запросе с другого устройства). Теперь `sendTaskToClaude` пишет `c.claudeN` сразу, а `claudePublishNumbers` (после слияния с облаком, при запуске и возврате в приложение) дописывает номер уже отправленным задачам. Если агент не на этом устройстве и оно не основное (`claudeTaskNumberRemote`), у цифры рисуется миниатюра телефона (`.num-remote`, `CLAUDE_PHONE_ICON_SVG`); на телефоне значок прежний. Откат: my.js 169.2.
     Версия: 169.2 (05.12) — задача, отданная агентам, когда у всех ещё не сбросились токены (долгое нажатие на сундучок; срок по часам, который наступил без свободного агента; запрос с другого устройства), больше не прячется на вкладке «Ожидание»: она сразу встаёт в очередь вкладки «Задачи в работе» как запланированная (`claudePlanSet`, поле `c.claudePlan` = {mode, prev, at, t}, синхронизируется; сундучок — кольцо без цифры). Лежит в «Очереди fix.zip» / «Очереди» после ждущих в оболочке (`splitWorkTasksByQueue`) и уходит сама, когда освободится первый агент (`sendDueTaskToFreeClaude`, режим берётся из плана). Долгое нажатие на сундучок снимает план и срок (`clearTaskWorkState`); ручная отправка агенту (`sendTaskToClaude`) план снимает. Откат: my.js 169.1.
     Версия: 169.1 (05.12) — скрепка в правке задачи: метка «![[загрузка N…]]» вставляется в поле сразу после выбора файла, а не после пережатия и записи в хранилище; когда имя известно, метка заменяется на «![[имя]]» (`insertTextIntoTaskEditable` теперь возвращает вставленный узел и умеет не сохранять метку, сохранение вынесено в `saveTaskEditableNow`). Если строка успела закрыться — имя подставляется в текст задачи, при сбое метка убирается. Откат: my.js 169.0.
     Версия: 169.0 (05.12) — «Стол» (desk.js 12.0): новая задача проекта сразу появляется на Столе другого устройства. (1) `deskTasksApi.unknown(id)` — у задачи нет ни записи, ни надгробия (ещё не пришла с облака; стол не выкидывает её карточку); (2) `deskSyncApi.pullTasks` и опрос открытого стола (`deskSyncApi.poll`) теперь сверяют с облаком и задачи (`personalShadowCloudSyncSoon(0)`), а не только раскладку; (3) личные задачи уходят в облако быстрее: `PERSONAL_SHADOW_RECONCILE_DELAY_MS` 1,5 с → 0,6 с, пауза перед отправкой (`cloudDelayMs`) 2,5 с → 1 с; (4) `personalShadowAfterCloudSync` пишет в журнал и сверяет store со state только если что-то принято/отправлено или была ошибка (иначе при частом опросе стола журнал и диагностика работали бы впустую). Откат: my.js 168.0 и desk.js 11.1.
@@ -7723,7 +7724,7 @@
       var t = getTaskById(id);
       if(!t || !t.c) return "";
       var n = claudeTaskNumber(t, id);
-      return JSON.stringify(t.c) + "|" + n + "|" + (n ? claudeTaskQueueKind(id) + (claudeTaskCommitted(id) ? "c" : "") : "");
+      return JSON.stringify(t.c) + "|" + n + "|" + (n ? claudeTaskQueueKind(id) + (claudeTaskCommitted(id) ? "c" : "") + (claudeTaskNumberRemote(t, id) ? "r" : "") : "");
     },
     // невыполненные задачи проекта — те же, что на экране «Все задачи проекта» (getProjectLinkedTasks)
     projectTasks: function(projectId){
@@ -25591,6 +25592,34 @@
     var cn = c ? (parseInt(c.claudeN, 10) || 0) : 0;
     return cn > 0 ? cn : 0;
   }
+  // номер агента показан со ЧУЖОГО устройства: вкладки Claude этой задачи нет здесь (номер пришёл вместе с задачей, c.claudeN), а это устройство — не основное.
+  // Такому номеру рисуется миниатюра телефона (агенты живут на основном устройстве — телефоне); на самом основном устройстве значок без неё.
+  function claudeTaskNumberRemote(task, id){
+    if(!task || getTaskWorkState(task) === "off") return false;
+    var rec = claudeTaskMapLoad()[id], mod = window.ClaudeTabMod;
+    if(rec && mod && typeof mod.tabIds === "function" && mod.tabIds().indexOf(rec.tab) >= 0) return false; // агент здесь, на этом устройстве
+    if(claudeIsMainDevice()) return false;
+    return claudeTaskNumber(task, id) > 0;
+  }
+  // устройство, где живут агенты, кладёт номер агента в саму задачу (c.claudeN), чтобы он дошёл до остальных устройств. Нужно для задач, отправленных
+  // до того, как номер стал синхронизироваться, и когда вкладки Claude поменяли порядок. Пишет только при расхождении — лишних записей нет.
+  function claudePublishNumbers(){
+    var mod = window.ClaudeTabMod;
+    if(!mod || typeof mod.tabIds !== "function") return;
+    var ids = mod.tabIds(), m = claudeTaskMapLoad();
+    if(!ids || !ids.length) return;
+    Object.keys(m).forEach(function(id){
+      var rec = m[id], i = rec ? ids.indexOf(rec.tab) : -1;
+      if(i < 0) return;
+      if(isGroupTaskId(id) && isGroupTasksReadOnly()) return;
+      var task = getTaskById(id);
+      if(!task || !task.c || task.c.checked === true || getTaskWorkState(task) === "off") return;
+      if(task.c.claudeReq && typeof task.c.claudeReq === "object") return; // запрос ещё не забран — номер там
+      if((parseInt(task.c.claudeN, 10) || 0) === i + 1) return;
+      task.c.claudeN = i + 1;
+      saveTaskData(id, task.c);
+    });
+  }
   // запрос «отдать агенту» ждёт, пока основное устройство его заберёт
   function claudeTaskRemotePending(task){
     return !!(task && task.c && task.c.claudeReq && typeof task.c.claudeReq === "object" && getTaskWorkState(task) !== "off");
@@ -25790,19 +25819,22 @@
       return true;
     }catch(e){ return false; }
   }
+  // миниатюра телефона у цифры агента, который работает на другом устройстве (размер и положение — modals.css, .task-claude-phone)
+  var CLAUDE_PHONE_ICON_SVG = '<svg class="task-claude-phone" viewBox="0 0 10 16" aria-hidden="true"><rect x="1" y="1" width="8" height="14" rx="1.9" fill="#fff" stroke="currentColor" stroke-width="1.5"/><line x1="3.8" y1="12.3" x2="6.2" y2="12.3" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg>';
   // кнопка-сундучок строки задачи (одна на все места, где она рисуется); с цифрой — вместо пиктограммы
   function taskWorktasksBtnHtml(task, id){
     var n = claudeTaskNumber(task, id);
     var qk = n ? claudeTaskQueueKind(id) : "";
     var rp = claudeTaskRemotePending(task); // запрос агенту ждёт основное устройство
     if(n && !qk && rp) qk = "remote";
+    var nr = n ? claudeTaskNumberRemote(task, id) : false; // агент на другом устройстве (телефоне): рядом с цифрой миниатюра телефона
     var planned = !n && claudeTaskPlanned(task); // запланирована: свободных агентов нет, уйдёт сама (кольцо без цифры)
     if(planned) qk = "planned";
     // слева от сундучка на вкладке «Задачи в работе»: отправить задачу выбранному агенту сразу, мимо очереди
     var sendNow = (currentSettingsTab === "worktasks" && !(isGroupTaskId(id) && isGroupTasksReadOnly()))
       ? '<button type="button" class="task-icon-btn task-sendnow-btn" data-id="' + id + '" title="Отправить сразу выбранному агенту (мимо очереди)">' + SEND_NOW_ICON_SVG + '</button>' : '';
-    return sendNow + '<button type="button" class="task-icon-btn task-worktasks-btn' + taskWorktasksBtnClass(task) + (n ? ' has-claude-num' : '') + (n && claudeTaskCommitted(id) ? ' committed' : '') + (qk ? ' is-queued' : '') + '" data-id="' + id + '" title="' +
-      (qk === "planned" ? 'В очереди: ждёт свободного агента' + (task.c.claudePlan.mode === "plain" ? '' : ' (fix.zip)') : qk === "remote" ? 'Ждёт отправки с основного устройства: Claude ' + n : qk ? 'В очереди: Claude ' + n + (qk === "fix" ? ' (fix.zip)' : '') : (n ? 'В работе: отправлено в Claude ' + n : (rp ? 'Ждёт отправки свободному агенту с основного устройства' : 'В работе'))) + '">' + (n ? '<span class="task-claude-num">' + n + '</span>' : TASK_MOVE_ICON_SVG("worktasks")) + '</button>';
+    return sendNow + '<button type="button" class="task-icon-btn task-worktasks-btn' + taskWorktasksBtnClass(task) + (n ? ' has-claude-num' : '') + (nr ? ' num-remote' : '') + (n && claudeTaskCommitted(id) ? ' committed' : '') + (qk ? ' is-queued' : '') + '" data-id="' + id + '" title="' +
+      (qk === "planned" ? 'В очереди: ждёт свободного агента' + (task.c.claudePlan.mode === "plain" ? '' : ' (fix.zip)') : qk === "remote" ? 'Ждёт отправки с основного устройства: Claude ' + n : qk ? 'В очереди: Claude ' + n + (qk === "fix" ? ' (fix.zip)' : '') : (n ? 'В работе: отправлено в Claude ' + n : (rp ? 'Ждёт отправки свободному агенту с основного устройства' : 'В работе'))) + '">' + (n ? '<span class="task-claude-num">' + n + '</span>' + (nr ? CLAUDE_PHONE_ICON_SVG : '') : TASK_MOVE_ICON_SVG("worktasks")) + '</button>';
   }
   // долгое нажатие на неактивный чемоданчик: задача уходит свободному агенту (вкладке Claude без задач последние 5 ч 1 мин).
   // Режим («fix.zip» / «Обычная задача») спрашивается той же второй плашкой; вкладка выбирается после выбора режима. after() — перерисовка строки
@@ -26077,8 +26109,9 @@
       delete task.c.claudePlan;
     }
     task.c.inWork = "work";
-    saveTaskData(id, task.c);
     var n = mod.tabIds().indexOf(tabId) + 1;
+    if(n > 0) task.c.claudeN = n; // номер агента едет вместе с задачей: другие устройства (планшет) рисуют цифру, а не чемоданчик
+    saveTaskData(id, task.c);
     if(st === "queued"){
       showShortToast(claudeQueuedToast(qKind, n), 3600);
       claudeQueueSyncStart();
@@ -26139,6 +26172,7 @@
       try{
         claudeMainPublish();
         claudeRemoteProcess();
+        claudePublishNumbers();
         var cb = document.getElementById("settingsClaudeMainCb");
         if(cb) cb.checked = claudeIsMainDevice();
       }catch(e){}
