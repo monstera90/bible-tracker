@@ -1,5 +1,6 @@
 /* ===========================================================================
    today.js
+   Версия: 2.1 (05.12) — справа на экране «Сегодня» тонкая полоска календаря на сегодня — та же колонка дня, что в сегодняшней заметке (calendar.js `mountDayColumn`, стили `.cal-daycol` в components.css): float справа у края окна, карточки её обтекают, сетка пересчитывает колонки под оставшуюся ширину; нет ни одного нескрытого мероприятия — полоски нет, карточки на всю ширину. Откат: today.js 2.0.
    Версия: 2.0 (05.12) — карта дней «Мой дневник» убрана с экрана: теперь она один из пунктов единого экрана карт (mapsnav.js, выпадающий список
    в заголовке: привычки, «Карта настроений», «Мой дневник», «Карта дней года»). На экране — только карточки, сеткой и ровно того же размера, что
    все карточки приложения (колонки и ширину считает itemcards.js `applySizeTo`, как для вкладки «Карточки предметов»). Откат: today.js 1.0.
@@ -28,6 +29,7 @@
   var busyUntil = 0;
   var watching = false;
   var renderToken = 0; // ответ проверки ИПКД от устаревшей отрисовки игнорируется
+  var dayCol = null;   // колонка календаря на сегодня (calendar.js mountDayColumn), живёт до следующей отрисовки экрана
 
   function dayKey(){
     var d = new Date();
@@ -47,6 +49,20 @@
     document.head.appendChild(st);
   }
   function grid(){ return document.getElementById(GRID_ID); }
+
+  function unmountDayCol(){
+    if(dayCol){ try{ dayCol.destroy(); }catch(e){} dayCol = null; }
+  }
+  // календарь на сегодня — тонкая колонка у правого края, как в сегодняшней заметке; host — обёртка карточек (`.today-cards-tab`)
+  function mountDayCol(host){
+    unmountDayCol();
+    var CT = window.CalendarTab;
+    if(!host || !CT || !CT.mountDayColumn) return;
+    try{
+      // onLayout: колонка появилась/исчезла (мероприятие закончилось) — сетка карточек пересчитывает колонки под новую ширину
+      dayCol = CT.mountDayColumn(host, { day: Date.now(), onLayout: function(){ relayout(); } });
+    }catch(e){ dayCol = null; }
+  }
 
   // нажатие на карточку; двойное нажатие не должно дважды открывать заметку/вкладку
   function guarded(fn){
@@ -96,11 +112,13 @@
       return;
     }
     shownDay = dayKey();
+    unmountDayCol();
     // обёртка и сетка — те же классы, что у вкладки «Карточки предметов»: поля и ширина карточки совпадают
     c.innerHTML =
       '<h3 class="common-tab-title" id="todayTitle"></h3>' +
       '<div class="mdeditor-tab item-cards-tab today-cards-tab"><div class="item-cards-grid" id="' + GRID_ID + '"></div></div>';
     document.getElementById("todayTitle").textContent = titleText();
+    mountDayCol(c.querySelector(".today-cards-tab"));
 
     addCard(api.cardNode(), function(){ api.run(); });
 

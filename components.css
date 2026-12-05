@@ -1,5 +1,6 @@
 /* ===========================================================================
    components.css
+   Версия: 27.9 (05.12) — экран «Сегодня» (today.js): под колонкой дня (`.cal-daycol`) в `.today-cards-tab.daycal-on` — зазор под нижний ряд кнопок и `clear:both`, чтобы колонка не уходила под кнопки. Откат: components.css 27.8.
    Версия: 27.8 (02.12) — содержание книги в ридере: `.book-chapters-cell.is-read` — квадратик главы Библии, отмеченной прочитанной (как галочка главы в графике). Откат: components.css 27.7.
    Версия: 27.7 (02.12) — убран `.mdeditor-attach-btn` (скрепка в шапке заметки отменена). Откат: components.css 27.6.
    Версия: 27.5 (02.12) — кнопка «Зафиксировать плавающий таймер» под списком стилей плавающих часов: `.fclock-lock-btn` (+ `.on`), `.fclock-lock-note`. Откат: components.css 27.4.
@@ -5254,6 +5255,10 @@ body::after{
 .cal-daycol .cal-dc-labels span{ position:absolute; left:3px; font-size:8px; line-height:10px; color:var(--ink-soft, var(--ink)); opacity:.75; pointer-events:none; font-variant-numeric:tabular-nums; }
 .cal-daycol .cal-wk-col{ position:absolute; left:0; right:0; top:0; bottom:0; }
 .cal-daycol .cal-wk-today-col{ background:transparent; } /* вся колонка — «сегодня»: серая подложка недели здесь не нужна, фон = фон окна */
+/* экран «Сегодня» (today.js): колонка дня — float:right в начале .today-cards-tab, карточки её обтекают; конец колонки вмещает ::after (clear:both),
+   он же даёт зазор под нижний ряд кнопок вместо padding-bottom сетки */
+.today-cards-tab.daycal-on::after{ content:""; display:block; clear:both; height:44px; }
+.today-cards-tab.daycal-on .item-cards-grid{ padding-bottom:0; }
 /* форма мероприятия поверх заметки (calendar.js extForm): слой на всё окно настроек, выше нижнего ряда кнопок заметки */
 .cal-dayform{ position:absolute; left:0; right:0; top:0; bottom:0; z-index:20; background:var(--parchment); overflow-y:auto; overflow-x:hidden; -webkit-overflow-scrolling:touch; font-family:"Palatino Linotype",Georgia,serif; color:var(--ink); }
 
