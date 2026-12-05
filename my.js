@@ -1,6 +1,7 @@
 /* ===========================================================================
    my.js
    Основная логика приложения «График чтения Библии»
+    Версия: 169.0 (05.12) — «Стол» (desk.js 12.0): новая задача проекта сразу появляется на Столе другого устройства. (1) `deskTasksApi.unknown(id)` — у задачи нет ни записи, ни надгробия (ещё не пришла с облака; стол не выкидывает её карточку); (2) `deskSyncApi.pullTasks` и опрос открытого стола (`deskSyncApi.poll`) теперь сверяют с облаком и задачи (`personalShadowCloudSyncSoon(0)`), а не только раскладку; (3) личные задачи уходят в облако быстрее: `PERSONAL_SHADOW_RECONCILE_DELAY_MS` 1,5 с → 0,6 с, пауза перед отправкой (`cloudDelayMs`) 2,5 с → 1 с; (4) `personalShadowAfterCloudSync` пишет в журнал и сверяет store со state только если что-то принято/отправлено или была ошибка (иначе при частом опросе стола журнал и диагностика работали бы впустую). Откат: my.js 168.0 и desk.js 11.1.
     Версия: 168.0 (05.12) — структурная правка: журнал отправок задач агентам по часам (`autoSendLogRead`/`autoSendLogAdd`, localStorage `todayAutoSentLog_v1`, только на этом устройстве; пишет `sendDueTaskToFreeClaude`: отправлена агенту N / отправлять не стали) и `autoSendToday` — задачи по часам на сегодня (запланированные, ждущие, отправленные) для блока «Автоматизации» на экране «Сегодня» (today.js 3.0, `api.agentTasksToday`). Срок у задачи снимается сразу после отправки, поэтому «что ушло сегодня» помнит этот журнал. Ключ добавлен в `EXPORT_REGISTRY.exclude`. Откат: my.js 167.1 и today.js 2.1.
     Версия: 167.1 (05.12) — «Стол» (desk.js 11.1): (1) раскладка уходит в облако сразу после правки (`deskSyncApi.cloudSoon` — 0,3 с вместо 2,5 с) и открытый стол сам проверяет облако (`deskSyncApi.poll` → `deskCloudSyncSoon(0)`: общая склеенная сверка binding'а, сначала дешёвый маячок `desk_meta`); (2) `getProjectLinkedTasks` добавляет к привязанным задачам те, чьи карточки лежат на странице стола этого проекта (`Desk.pageTaskIds`) — экран «Все задачи проекта» больше не показывает «0 задач», когда на столе они есть. Откат: my.js 167.0 и desk.js 11.0.
     Версия: 168.0 (05.12) — экран «Сегодня»: карточка ИПКД стала карточкой в стиле свёрнутой задачи (today.js 3.1, itemcards.js 55.3) — стоит сразу под датой, без надписи «ИПКД», с текстом, с которого открывается сегодняшний день в ИПКД: абзац после даты (`ipkdTodayPreview`, `ipkdPreviewTextFrom`; результат за сутки хранится в `ipkdPreview_v1`). Нажатие открывает ИПКД на сегодняшнем месте, как раньше. Нет публикации (или текст не нашёлся) — карточки нет вообще. Мост для экрана: `ipkdPreview` вместо `ipkdAvailable`/`ipkdCardNode`. Откат: my.js 167.0.
@@ -6234,7 +6235,7 @@
   var PERSONAL_SHADOW_ENABLED_KEY = "biblePersonalShadow_v1";
   var PERSONAL_SHADOW_CLOUD_KEY = "biblePersonalShadowCloud_v1";
   var PERSONAL_SHADOW_CLOUD_BRANCH = "personalTasks";
-  var PERSONAL_SHADOW_RECONCILE_DELAY_MS = 1500;
+  var PERSONAL_SHADOW_RECONCILE_DELAY_MS = 600;
   var personalTasksBinding = null;
   var personalShadowReady = false;
   var personalShadowReconcileTimer = null;
@@ -6460,7 +6461,7 @@
   // forceView: после сверки обязательно подтянуть вид из store (старт, замена state целиком).
   function personalShadowReconcileNow(tombstoneMissing, label, verbose, forceView){
     try{
-      return getPersonalTasksBinding().reconcile(state, {tombstoneMissing: !!tombstoneMissing, verbose: !!verbose, cloudDelayMs: 2500}).then(function(r){
+      return getPersonalTasksBinding().reconcile(state, {tombstoneMissing: !!tombstoneMissing, verbose: !!verbose, cloudDelayMs: 1000}).then(function(r){
         if(label) personalShadowDiagnose(label);
         personalViewAfterReconcile(r, !!forceView);
         return r;
@@ -6490,6 +6491,8 @@
   function personalShadowAfterCloudSync(res){
     if(res && res.ok && res.value){
       var pull = res.value.pull || {}, push = res.value.push || {};
+      // открытый стол опрашивает облако каждые 3 с: пустые сверки (ничего не принято/не отправлено, без ошибок) в журнал и в диагностику не идут
+      if(!(pull.applied || push.pushed || pull.error || push.error)) return;
       syncEngineLog("PersonalShadow: сверка с облаком — принято " + (pull.applied || 0) + ", отправлено " + (push.pushed || 0) +
         ((pull.error || push.error) ? ", ОШИБКА: " + personalShadowErrText(pull.error || push.error) : ""));
     }
@@ -7792,7 +7795,12 @@
       return id;
     },
     // пока задачи не сверены с облаком, «задачи нет» может значить «она ещё не пришла» — карточки со стола не убираем
-    ready: function(){ return initialTaskSyncSettled; }
+    ready: function(){ return initialTaskSyncSettled; },
+    // у задачи нет ни записи, ни «надгробия»: она ещё не пришла с облака (стол не убирает карточку, которая пришла раньше задачи)
+    unknown: function(id){
+      if(!id || isGroupTaskId(id)) return false;
+      return !personalTaskRawRecord(id);
+    }
   };
 
   // ===================== СТОЛ: СИНХРОНИЗАЦИЯ МЕЖДУ УСТРОЙСТВАМИ =====================
@@ -7875,7 +7883,8 @@
     saveMeta: function(c, t){ return getDeskBinding().save("meta", c, t); },
     cloudSoon: function(){ deskCloudSyncSoon(300); }, // 167.1: раскладка уходит сразу после правки (раньше через 2,5 с)
     pull: function(){ return deskCloudSyncNow(); },
-    poll: function(){ deskCloudSyncSoon(0); return Promise.resolve(); }, // 167.1: опрос открытого стола — через общую склеенную сверку binding'а (маячок → полный узел только при изменении)
+    pullTasks: function(){ personalShadowCloudSyncSoon(0); }, // 169.0: попросить облако прислать задачи (карточка пришла раньше задачи)
+    poll: function(){ deskCloudSyncSoon(0); personalShadowCloudSyncSoon(0); return Promise.resolve(); }, // 167.1: опрос открытого стола — через общую склеенную сверку binding'а (маячок → полный узел только при изменении)
     syncImages: function(force){ return syncFileRegistry("desk", undefined, force ? {force: true} : undefined); },
     registerImage: function(id, size){ return registerFileInRegistry("desk", id, id, size); },
     unregisterImage: function(id){ return registerFileDeletion("desk", id); }
