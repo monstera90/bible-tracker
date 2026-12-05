@@ -1,5 +1,6 @@
 /* ===========================================================================
    desk.js
+   Версия: 13.4 (05.12)
    Версия: 13.3 (05.12) — нижний ряд стола стоит поверх листа, без подложки: у `.desk-stage` убран `margin-bottom` (резерв под ряд, из-за него под кнопками была сплошная полоса фона), лист стола доходит до самого низа окна и виден за кнопками, как на остальных вкладках. Ряд кнопок «подпрыгивал» не из-за клавиатуры как таковой, а из-за пустого блока-подложки (`liftSpacer` в my.js, `initTaskKeyboardLift`), который при правке текста задачи на столе добавлялся в `#settingsTabContent` и ужимал `#deskTabRoot` (а на столе список не прокручивается, поэтому блок не снимался) — теперь на столе подъём над клавиатурой не работает (my.js 169.6).
    Версия: 13.2 (05.12) — в нижнем ряду стола кнопка «Аа» (`deskFontBtn`) с ползунком (`deskFontBar`): размер шрифта задач на столе. Это тот же размер, что у «Аа» на вкладках задач, — общий для задач во всём приложении (`tasksApi.fontBind`, my.js 169.4), а не отдельная настройка стола; шрифт книг, заметок и чтения регулируется как раньше. Нужны desk.js, my.js, modals.css (+ sw.js). Откат: desk.js 13.1.
    Версия: 13.1 (05.12) — расстояния между карточками задач на одном столе одинаковы на телефоне и планшете. Причина: положения хранятся в долях ширины листа, а ширину обычной (не растянутой вручную, `fit`) карточки брали из `listCardW` — колонки вкладок задач, у телефона она почти во весь лист, у планшета половина; карточки на телефоне выходили вдвое шире и наезжали друг на друга. Теперь ширина обычной карточки — `FIT_W` долей листа (`fitCardW`, 0,48), одна на всех устройствах, как у картинки; `listCardW` остался только базой вёрстки внутри карточки (число строк текста и кнопки как во вкладках), на экране карточка масштабируется до `fitCardW`. Текст на телефоне при масштабе стола 100 % стал мельче (щипком стол увеличивается). Нужен только desk.js (+ sw.js). Откат: desk.js 13.0.
@@ -886,6 +887,16 @@ var MAX_ZOOM = 5;
   function inTaskEditor(target, root){
     for(var n = target; n && n !== root; n = n.parentNode){
       if(n.className && String(n.className).indexOf("task-editable") !== -1) return true;
+    }
+    return false;
+  }
+  // поле правки, в которое попал палец, пустое (новая задача, текст ещё не набран): каретку двигать не во что — такое касание таскает карточку
+  function editorEmptyAt(target, root){
+    for(var n = target; n && n !== root; n = n.parentNode){
+      if(n.className && String(n.className).indexOf("task-editable") !== -1){
+        if(n.querySelector && n.querySelector("img")) return false;
+        return !String(n.textContent || "").replace(/[\s\u200b\ufeff]/g, "");
+      }
     }
     return false;
   }
@@ -3195,7 +3206,9 @@ var MAX_ZOOM = 5;
             if(tits[tits.length - 1].id !== tid) bringTo(tid, true);
             select(tid); // выбранной карточке показывается фиолетовая точка в правом нижнем углу (растянуть/сузить)
           }
-          if(!inTaskEditor(e.target, tel)) taskTouch = { id: tid, rx: tpt.rx, ry: tpt.ry, sx: tpt.x, sy: tpt.y };
+          var inEd = inTaskEditor(e.target, tel);
+          // в поле правки свайп двигает каретку/выделение — но пока поле пустое, он таскает карточку (поле при этом остаётся в фокусе)
+          if(!inEd || editorEmptyAt(e.target, tel)) taskTouch = { id: tid, rx: tpt.rx, ry: tpt.ry, sx: tpt.x, sy: tpt.y, ed: inEd };
         }
         return;
       }
@@ -3218,7 +3231,10 @@ var MAX_ZOOM = 5;
       if(!gesture && taskTouch){
         if(e.touches.length !== 1){ taskTouch = null; return; }
         var tm = localPoint(e.touches[0]);
-        if(Math.abs(tm.rx - taskTouch.rx) <= DRAG_START_PX && Math.abs(tm.ry - taskTouch.ry) <= DRAG_START_PX) return; // ещё нажатие
+        if(Math.abs(tm.rx - taskTouch.rx) <= DRAG_START_PX && Math.abs(tm.ry - taskTouch.ry) <= DRAG_START_PX){
+          if(taskTouch.ed && e.cancelable) e.preventDefault(); // пустое поле правки: браузер не должен начать свой жест раньше нашего
+          return; // ещё нажатие
+        }
         var tit = findItem(taskTouch.id), tsz = stageSize();
         if(tit && tsz.w > 0){
           // палец сдвинулся: карточка едет за ним (как картинка); нажатия внутри карточки после этого не засчитываются
