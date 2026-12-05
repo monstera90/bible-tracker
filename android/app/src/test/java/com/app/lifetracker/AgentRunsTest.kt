@@ -1,4 +1,5 @@
 package com.app.lifetracker
+// Версия: 2.1 (05.12)
 // Версия: 2.0 (02.12) — тесты «доделать в том же диалоге»: остановка по токенам сообщает onTokenStop (только у задачи fix.zip), supersede снимает остановленный запуск задачи (агент и очередь свободны, автопродление выключено), идущие запуски и «Обычная задача» не трогаются. Откат: AgentRunsTest.kt 1.9.
 // Версия: 1.9 (01.12) — тесты пустого «Далее» (fruitless): если после «Далее» ответ не пошёл, а страница снова просит «Далее», само больше не нажимаем; если ответ шёл — снова можно. Откат: AgentRunsTest.kt 1.8.
 // Версия: 1.8 (01.12) — тест awaitingFix: подсказка странице «агент ждёт fix.zip» только на шаге «Claude думает» и не для «Обычной задачи». Откат: AgentRunsTest.kt 1.7.
@@ -645,5 +646,84 @@ class AgentRunsTest {
         } finally {
             AgentRuns.onTokenStop = null
         }
+    }
+
+    // ---------- кому достаётся пришедший fix.zip (beginFix) ----------
+
+    @Test fun fixSkipsRunReleasedByHuman() {
+        val a = thinking("main", "ra")
+        AgentRuns.pageState("main", "ask", false, 100L) // агент ответил вопросом
+        assertEquals(AgentRuns.ST_ASK, a.state)
+        assertEquals(1, AgentRuns.releaseWaiting(150L) { it.reqId == "ra" }) // «Не ждать»
+        val b = thinking("main", "rb") // следующая задача ушла тому же агенту
+        assertTrue(AgentRuns.beginFix("main", 200L) === b)
+        assertEquals(AgentRuns.ST_ASK, a.state) // чужой запуск не тронут
+        assertEquals(AgentRuns.STEP_DOWNLOAD, b.step)
+    }
+
+    @Test fun fixSkipsDismissedStoppedRun() {
+        val a = thinking("main", "rc")
+        AgentRuns.pageState("main", "tokens", false, 100L)
+        assertEquals(AgentRuns.ST_NO_TOKENS, a.state)
+        AgentRuns.dismiss(a.id) // крестик на плашке
+        val b = thinking("main", "rd")
+        assertTrue(AgentRuns.beginFix("main", 200L) === b)
+        assertEquals(AgentRuns.ST_NO_TOKENS, a.state)
+    }
+
+    @Test fun fixPrefersLiveRunOverUncommittedError() {
+        val a = thinking("main", "re")
+        AgentRuns.fail(a, "ответ не пришёл", 50L) // давний запуск мог остаться не закоммиченным
+        val b = thinking("main", "rf")
+        assertTrue(AgentRuns.beginFix("main", 100L) === b)
+        assertEquals(AgentRuns.ST_ERROR, a.state)
+        assertEquals(AgentRuns.STEP_THINK, a.step)
+    }
+
+    @Test fun fixFallsBackToUncommittedErrorWhenNothingLive() {
+        val a = thinking("main", "rg")
+        AgentRuns.fail(a, "ответ не пришёл", 50L)
+        assertTrue(AgentRuns.beginFix("main", 100L) === a) // агент дописал fix.zip позже — запуск оживает
+        assertEquals(AgentRuns.ST_RUN, a.state)
+        assertEquals(AgentRuns.STEP_DOWNLOAD, a.step)
+    }
+
+    @Test fun fixWithHintGoesToThatTask() {
+        val a = thinking("main", "rh")
+        val b = thinking("main", "ri")
+        assertTrue(AgentRuns.beginFix("main", 10L, "ri") === b) // на странице чат задачи ri
+        assertEquals(AgentRuns.STEP_DOWNLOAD, b.step)
+        assertEquals(AgentRuns.STEP_THINK, a.step)
+        assertTrue(AgentRuns.beginFix("main", 11L, "rh") === a)
+    }
+
+    @Test fun fixWithHintOfFinishedTaskStartsNewRun() {
+        val a = thinking("main", "rj")
+        val b = thinking("x1", "rk")
+        val first = AgentRuns.beginFix("main", 10L, "rj")
+        assertTrue(first === a)
+        AgentRuns.done(a, "1 файлов, abcdef0", 20L)
+        val again = AgentRuns.beginFix("main", 30L, "rj") // ещё один fix.zip в том же чате
+        assertTrue(again !== a)
+        assertEquals("", again.reqId)
+        assertEquals(AgentRuns.STEP_THINK, b.step) // чужие запуски не трогаются
+    }
+
+    @Test fun fixWithHintDoesNotTakeOtherTabsRun() {
+        val a = thinking("x1", "rl")
+        val f = AgentRuns.beginFix("main", 10L, "rl")
+        assertTrue(f !== a)
+        assertEquals(AgentRuns.STEP_THINK, a.step)
+    }
+
+    @Test fun fixBeforeSendResultTakesSendingRun() {
+        val r = AgentRuns.start("main", "rm", 0L) // итог отправки ещё не дошёл, а fix.zip уже пришёл
+        assertTrue(AgentRuns.beginFix("main", 10L) === r)
+        assertEquals(AgentRuns.STEP_DOWNLOAD, r.step)
+        AgentRuns.taskResult("rm", true, "", 20L) // итог пришёл с опозданием
+        assertEquals(AgentRuns.STEP_DOWNLOAD, r.step) // назад на «Claude думает» не возвращаемся
+        AgentRuns.setStep(r, AgentRuns.STEP_COMMIT, 0f, 30L)
+        AgentRuns.taskResult("rm", true, "", 40L)
+        assertEquals(AgentRuns.STEP_COMMIT, r.step)
     }
 }

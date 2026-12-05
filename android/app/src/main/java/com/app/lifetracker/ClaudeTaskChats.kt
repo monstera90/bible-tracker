@@ -1,4 +1,5 @@
 package com.app.lifetracker
+// Версия: 2.0 (05.12)
 // Версия: 1.1 (02.12) — остановка несёт номер агента (`n`, как в острове): страница ставит +N+ по нему, если сама не нашла вкладку в своём списке. Откат: ClaudeTaskChats.kt 1.0.
 // Версия: 1.0 (02.12) — «Доделать задачу в том же диалоге» (+N+ у задачи, сундучок): (а) запоминаем, в каком чате (/chat/…) какого агента ушла каждая задача fix.zip ([put] / [get]);
 // (б) копим остановки «токены кончились» (красный крестик в острове) по задачам ([noteStop] / [takeStops], мост claudeTaskStops) — страница ставит у такой задачи отметку +N+
@@ -52,6 +53,21 @@ object ClaudeTaskChats {
             }
         }
         return null
+    }
+
+    /** Какая задача ушла агенту [tabId] в чат [path] (последняя); пусто — чат не опознан (не из задач fix.zip или адреса нет). */
+    fun reqOf(ctx: Context, tabId: String, path: String?): String {
+        val tab = clean(tabId)
+        val p = clean(path ?: "")
+        if (tab.isEmpty() || !p.startsWith("/chat/")) return ""
+        synchronized(lock) {
+            val raw = sp(ctx).getString(K_CHATS, "") ?: ""
+            for (line in raw.split("\n").asReversed()) {
+                val f = line.split("\t")
+                if (f.size >= 3 && f[1] == tab && f[2] == p) return f[0]
+            }
+        }
+        return ""
     }
 
     /** У агента [tabId] кончились токены на задаче [reqId] (красный крестик): запоминаем, пока страница не заберёт. */

@@ -1,4 +1,5 @@
 package com.app.lifetracker
+// Версия: 2.1 (05.12)
 // Версия: 2.0 (01.12) — ручной коммит: [commitFromDownloads] берёт самый свежий fix.zip из папки «Загрузки» и коммитит его той же цепочкой (кнопка «Закоммитить fix.zip» на экране «Агенты»; мост commitFixZip / commitFixZipState). [process] принимает run = null (без плашки в острове). Откат: AutoCommit.kt 1.5.
 // Версия: 1.5 (01.12) — [intercept] / [process] / [toast] / [fail] принимают Context вместо MainActivity: страницы Claude живут без окна приложения (ТЗ «Привет без открытого приложения», 3.1), и fix.zip, пришедший при закрытом окне, скачивается и коммитится как обычно; сообщение (тост) показывается через главный поток без Activity. Откат: AutoCommit.kt 1.4.
 // Версия: 1.4 (28.11) — успешный коммит (не «нечего коммитить» и не ошибка) запоминает id задачи и вкладку ([noteTaskCommit]); страница забирает их через [takeTaskCommits] (мост claudeTaskCommits) и рисует у сундучка задачи белую окантовку. Очередь в SharedPreferences — переживает перезапуск приложения. Откат: AutoCommit.kt 1.3.
@@ -191,7 +192,7 @@ object AutoCommit {
      */
     fun intercept(
         activity: Context, view: WebView, name: String?, url: String?, userAgent: String?, mime: String?, cookies: CookieManager,
-        expected: Boolean = false, tabId: String = ClaudeTab.MAIN_ID
+        expected: Boolean = false, tabId: String = ClaudeTab.MAIN_ID, reqHint: String = ""
     ): Boolean {
         // expected — скрипт автоскачивания только что нажал на карточку fix.zip: zip без имени (WebView его часто не передаёт) тоже берём.
         val zipLike = (mime?.contains("zip", ignoreCase = true) == true) || (name?.endsWith(".zip", ignoreCase = true) == true) || (name?.startsWith("download", ignoreCase = true) == true)
@@ -207,7 +208,7 @@ object AutoCommit {
         // Сообщаем скрипту автоскачивания (auto_fix.js), что файл забрало приложение: вторую кнопку «Скачать» он нажимать не будет.
         try { view.evaluateJavascript("window.__ltFixDl=Date.now();", null) } catch (e: Exception) { }
         // плашка агента в острове: fix.zip пришёл — шаг 3 (скачивание); дальше шаг 4 (коммит) в [process]
-        val run = AgentRuns.beginFix(tabId)
+        val run = AgentRuns.beginFix(tabId, reqHint = reqHint) // reqHint — задача, чей чат открыт на странице: fix.zip идёт ровно в её запуск
         InAppIsland.ensureBackground(activity)
         val got = { bytes: ByteArray?, err: String? ->
             if (bytes == null) fail(activity, err ?: "не удалось получить файл", run) else worker.execute { process(activity, bytes, run) }

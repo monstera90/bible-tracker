@@ -1,4 +1,5 @@
 package com.app.lifetracker
+// Версия: 4.0 (05.12)
 // Версия: 3.6 (04.12) — [keepState]: пока страница бодрствует в фоне ради отправки задачи по часам ([TaskSendWake.holding]), служба и процессор нужны — иначе система замораживала свёрнутое приложение, не дав странице отдать задачу. Откат: AgentRuns.kt 3.5.
 // Версия: 3.5 (02.12) — «+N+» не ставилось при красном крестике: остановка «токены кончились» цеплялась к САМОМУ ДАВНЕМУ запуску вкладки, который стоял на «Claude думает» (старый, завис, без задачи), а не к последней отправленной задаче; теперь берётся последний запуск fix.zip с задачей. Плюс страховка: остановка, о которой не удалось сообщить (обработчика ещё не было), отдаётся при следующем опросе страницы ([Run.stopSent]). Откат: AgentRuns.kt 3.4.
 // Версия: 3.4 (02.12) — «доделать в том же диалоге» (+N+ у задачи): [onTokenStop] сообщает, что у запуска задачи кончились токены (красный крестик), а [supersede] снимает остановленные запуски задачи, когда её отправили доделывать в прежний чат (они больше не держат ни агента, ни очередь, автопродление у них выключено). Откат: AgentRuns.kt 3.3.
@@ -214,18 +215,18 @@ object AgentRuns {
             r.sent = true
             r.sawGen = false
             r.idleSince = 0L
-            setStep(r, STEP_THINK, -1f, now)
+            // итог отправки мог прийти позже fix.zip (страница тормозила): запуск уже на скачивании/коммите — назад на «Claude думает» не возвращаем
+            if (r.step <= STEP_THINK) setStep(r, STEP_THINK, -1f, now)
         } else fail(r, msg.ifEmpty { "не удалось отправить задачу" }, now)
     }
 
     /**
-     * Пришёл `fix.zip` из вкладки [tabId]: берём самый давний запуск этой вкладки, который ждёт ответа (шаг 2); нет такого
-     * (например, задачу отправили руками) — заводим запуск без задачи. Дальше он на шаге 3.
+     * Пришёл `fix.zip` из вкладки [tabId]: находим запуск, которому он принадлежит ([fixTarget]); нет такого
+     * (например, задачу отправляли руками) — заводим запуск без задачи. Дальше он на шаге 3.
+     * [reqHint] — id задачи, чей чат сейчас открыт на странице ([ClaudeTaskChats.reqOf]); пусто — чат не опознан.
      */
-    fun beginFix(tabId: String, now: Long = System.currentTimeMillis()): Run {
-        val r = list.firstOrNull {
-            !it.plain && it.tabId == tabId && ((it.state == ST_RUN && it.step == STEP_THINK) || it.state == ST_NO_TOKENS || it.state == ST_NEXT || it.state == ST_ASK || uncommitted(it, now))
-        } ?: start(tabId, "", now)
+    fun beginFix(tabId: String, now: Long = System.currentTimeMillis(), reqHint: String = ""): Run {
+        val r = fixTarget(tabId, reqHint, now) ?: start(tabId, "", now)
         if (r.state != ST_RUN) { // остановленный запуск довели руками или он доработал сам — снова идёт
             r.state = ST_RUN
             r.text = ""
@@ -234,6 +235,34 @@ object AgentRuns {
         }
         setStep(r, STEP_DOWNLOAD, -1f, now)
         return r
+    }
+
+    /** Запуск ещё ждёт свой fix.zip: идёт на шаге «Репозиторий» / «Claude думает», остановлен (токены / «Далее» / вопрос) или кончился ошибкой уже после того, как агент получил задачу. */
+    private fun awaitsFix(r: Run): Boolean = !r.plain && when (r.state) {
+        ST_RUN -> r.step == STEP_REPO || r.step == STEP_THINK
+        ST_NO_TOKENS, ST_NEXT, ST_ASK -> true
+        ST_ERROR -> r.step >= STEP_THINK
+        else -> false
+    }
+
+    /**
+     * Какому запуску вкладки [tabId] принадлежит пришедший fix.zip.
+     * 1) Чат на странице опознан ([reqHint]) — это ровно запуск этой задачи; если он уже закоммичен, значит это ещё один fix.zip в том же чате: null (новый запуск без задачи), чужие запуски не трогаем.
+     * 2) Иначе — живой запуск, который ждёт ответа и не снят человеком («Не ждать», крестик): самый давний.
+     * 3) Затем запуск, итог отправки которого ещё не дошёл (шаг «Репозиторий»), и запуск, который мог остаться не закоммиченным (ошибка / перезапуск).
+     * 4) В последнюю очередь — снятые вручную. Раньше брался просто самый давний запуск вкладки, в том числе закрытый крестиком или снятый кнопкой «Не ждать»:
+     *    он забирал fix.zip следующей задачи, а сама задача оставалась на шаге «Claude думает» и держала очередь, пока не истекали 45 минут.
+     */
+    private fun fixTarget(tabId: String, reqHint: String, now: Long): Run? {
+        val mine = list.filter { !it.plain && it.tabId == tabId }
+        if (reqHint.isNotEmpty()) return mine.lastOrNull { it.reqId == reqHint && awaitsFix(it) }
+        mine.firstOrNull {
+            !it.released && ((it.state == ST_RUN && it.step == STEP_THINK) ||
+                (!it.hidden && (it.state == ST_NO_TOKENS || it.state == ST_NEXT || it.state == ST_ASK)))
+        }?.let { return it }
+        mine.firstOrNull { !it.released && it.state == ST_RUN && it.step == STEP_REPO && it.reqId.isNotEmpty() }?.let { return it }
+        mine.firstOrNull { uncommitted(it, now) }?.let { return it }
+        return mine.firstOrNull { it.state != ST_ERROR && awaitsFix(it) }
     }
 
     /**
