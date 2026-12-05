@@ -1,5 +1,6 @@
 /* ===========================================================================
    usertabs.js
+   Версия: 5.13 (05.12) — значки вкладок ездят между устройствами аккаунта и у НЕзафиксированных вкладок: в записи вкладки (`utab`) поле `icon` теперь всегда несёт значок (у зафиксированной — зафиксированный, у обычной — тот, что отдал сайт), так что на втором устройстве значок появляется и у вкладки, которую там ни разу не открывали. Облачный значок — запасной (`cloudIcons`): пока оболочка своего значка не отдала, на кнопке он; свой значок оболочки всегда главнее и облачный не затирает. В облако свой значок уходит, только если там ещё нет никакого (без `updatedAt`, чтобы не затирать адрес и фиксацию), поэтому устройства не перебивают друг друга. Галочка «Зафиксировать» и так ездила (5.5); зафиксированная вкладка без значка подхватывает облачный. Kotlin не менялся. Откат: usertabs.js 5.12.
    Версия: 5.12 (02.12) — в форме адреса галочка «Вход только на этой вкладке» (по вкладке, по умолчанию выключена, только на этом устройстве): вход на сайт не распространяется на другие вкладки и не берётся из общего. Хранит оболочка (мосты `utabOwnLogin` / `utabOwnLoginGet` / `utabOwnLoginOk`, UserTabs.kt 9.5); без них или без поддержки профилей в WebView галочки нет. Переключение пересоздаёт страницу вкладки — войти на сайте нужно заново. Откат: usertabs.js 5.11.
    Версия: 5.11 (02.12) — (1) кнопка «Вернуть убранное» оформлена как остальные кнопки формы (`.ut-btns`), а не серая системная; (2) убранные на сайте элементы теперь действуют на всех страницах сайта вкладки (UserTabs.kt 9.4, ElementEraser.kt 1.1); (3) список убранного ездит между устройствами аккаунта вместе с записью вкладки (`utab`): поля `er` ([{h, s}], до ER_SYNC_MAX символов, самые новые) и `ea` (метка времени списка). Список сверяется отдельно от адреса и значка — новее по `ea` побеждает целиком, а «Вернуть убранное» доходит до других устройств так же, как добавление. Нужны методы моста `utabErasedGet` / `utabErasedSet` (UserTabs.kt 9.4); без них список остаётся только на этом устройстве, а чужой `er` в облаке не затирается. Откат: usertabs.js 5.10.
    Версия: 5.10 (02.12) — убрано «долгое нажатие → крестик → удаление» у вкладок-сайтов (`arm`/`disarm`, `armedId`, `CROSS_SVG`): долгое нажатие на такой кнопке теперь свободно для перестановки вкладок (tabreorder.js). Удалить вкладку можно кнопкой «Удалить вкладку» в форме настроек (повторное нажатие на открытую вкладку); теперь она есть и у ещё не открытой (пустой) вкладки. Долгое нажатие на «Ссылки» (закрыть все ссылки) не менялось. Исправлены комментарии: форма открывается повторным нажатием, а не долгим. Откат: usertabs.js 5.9.
@@ -51,6 +52,8 @@
   var icons = {};           // id -> data:image/png (значок сайта от оболочки)
   var locks = loadLocks();  // id -> зафиксированный значок («» — зафиксирована буква/глобус, пока значка не было)
   var iconRev = {};         // id -> ревизия значка, которую мы уже забрали
+  var cloudIcons = {};      // id -> значок из облака: запасной, пока оболочка своего не отдала (вкладка на этом устройстве ещё не открывалась)
+  var iconPushed = {};      // id -> значок, который мы уже отправили в облако (чтобы не слать повторно)
   var active = false;       // нативный WebView вкладки activeId должен быть на экране
   var activeId = null;
   var formFor = null;       // id вкладки, у которой открыта форма адреса
@@ -199,8 +202,8 @@
   function currentIcon(id){
     if(icons[id]) return icons[id];
     var b = bridge();
-    if(b){ try{ return b.utabGetIcon(id) || ""; }catch(e){} }
-    return "";
+    if(b){ try{ var u = b.utabGetIcon(id); if(u) return u; }catch(e){} }
+    return cloudIcons[id] || "";
   }
 
   function load(){
@@ -271,7 +274,8 @@
   }
   // значок вкладки: миниатюра сайта (значок, который отдала страница), пока её нет — первая буква адреса
   function iconHtml(t){
-    if(icons[t.id]) return '<img class="ut-ico" alt="" src="' + icons[t.id] + '">';
+    var ic = icons[t.id] || cloudIcons[t.id];
+    if(ic) return '<img class="ut-ico" alt="" src="' + ic + '">';
     var h = hostOf(t.home).replace(/^www\./, "");
     return h ? letterSvg(h.charAt(0).toUpperCase()) : GLOBE_SVG;
   }
@@ -432,6 +436,8 @@
     if(btn && btn.parentNode) btn.parentNode.removeChild(btn);
     delete icons[id];
     delete iconRev[id];
+    delete cloudIcons[id];
+    delete iconPushed[id];
     if(locked(id)){ delete locks[id]; saveLocks(); }
     if(formFor === id) formFor = null;
     var wasCurrent = deps.getCurrentTab && deps.getCurrentTab() === keyOf(id);
@@ -792,11 +798,10 @@
     if(adopt && r && r.ea){ o.ea = r.ea; o.er = r.er; }
     else if(le){ if(le.at > 0){ o.ea = le.at; o.er = cleanRules(le.r); } }
     else if(r && r.ea){ o.ea = r.ea; o.er = r.er; } // оболочка списка не знает — чужой список в облаке не затираем
-    if(locked(t.id)){
-      o.lock = 1;
-      var ic = locks[t.id] || "";
-      if(ic && ic.length <= ICON_SYNC_MAX && ICON_RE.test(ic)) o.icon = ic;
-    }else o.lock = 0;
+    // значок едет всегда: у зафиксированной — зафиксированный, у обычной — тот, что отдал сайт (или уже лежащий в облаке)
+    var ic = (locked(t.id) ? locks[t.id] : "") || icons[t.id] || cloudIcons[t.id] || (r && r.ic) || "";
+    if(ic && ic.length <= ICON_SYNC_MAX && ICON_RE.test(ic)) o.icon = ic;
+    o.lock = locked(t.id) ? 1 : 0;
     return o;
   }
   // фиксация из облака: lock 1/0, а у записи старой версии (поля нет) — null («не знаю», локальное не трогаем); icon — только настоящий png
@@ -833,6 +838,7 @@
     var home = normalizeUrl(r.home);
     if(!home) return null;
     return { id: r.id, home: home, createdAt: Number(r.createdAt) || 0, updatedAt: Number(r.updatedAt) || 0, lk: cloudLock(r),
+      ic: (typeof r.icon === "string" && r.icon.length <= ICON_SYNC_MAX && ICON_RE.test(r.icon)) ? r.icon : "",
       ea: Number(r.ea) > 0 ? Number(r.ea) : 0, er: cleanRules(r.er) };
   }
   // true — локальный список изменился
@@ -857,7 +863,7 @@
     info.pending = keep;
 
     // 2) локальные вкладки против облака
-    var out = [], removed = [], homeChanged = [];
+    var out = [], removed = [], homeChanged = [], iconsTouched = [];
     tabs.forEach(function(t){
       var r = remote[t.id];
       if(!r){
@@ -873,6 +879,9 @@
       }
       delete remote[t.id];
       info.synced[t.id] = 1;
+      // значок из облака — запасной (своего у оболочки может ещё не быть); у зафиксированной вкладки без значка он становится зафиксированным
+      if(r.ic && cloudIcons[t.id] !== r.ic){ cloudIcons[t.id] = r.ic; iconsTouched.push(t.id); }
+      if(r.ic && locked(t.id) && !locks[t.id]){ locks[t.id] = r.ic; icons[t.id] = r.ic; saveLocks(); iconsTouched.push(t.id); }
       // список убранного сверяется сам по себе (метка `ea`), независимо от адреса и значка
       var le = erasedLocal(t.id), adopt = false;
       if(le && r.ea > le.at) adopt = applyCloudErased(t.id, r);
@@ -893,6 +902,14 @@
       }else if(t.home && !adopt && le && le.at > (r.ea || 0)){
         m.cardMetaSave(cloudOf(t, r)); // убранное здесь новее (или в облаке его ещё нет)
       }
+      // у нас есть значок, а в облаке никакого нет — отправляем (updatedAt не трогаем: адрес и фиксацию это не затирает)
+      if(t.home && !r.ic){
+        var own = (locked(t.id) ? locks[t.id] : "") || icons[t.id] || "";
+        if(own && own !== iconPushed[t.id] && own.length <= ICON_SYNC_MAX && ICON_RE.test(own)){
+          iconPushed[t.id] = own;
+          m.cardMetaSave(cloudOf(t, r, false));
+        }
+      }
       out.push(t);
     });
 
@@ -901,13 +918,18 @@
       var r = remote[id];
       applyCloudLock(id, r.lk);
       applyCloudErased(id, r);
+      if(r.ic){ cloudIcons[id] = r.ic; if(locked(id) && !locks[id]){ locks[id] = r.ic; icons[id] = r.ic; saveLocks(); } }
       out.push({ id: id, home: r.home, createdAt: r.createdAt || Date.now(), updatedAt: r.updatedAt || 0 });
       info.synced[id] = 1;
       changed = true;
     });
 
     saveSync(info);
-    if(!changed) return false;
+    if(!changed){
+      // значки могли прийти и без изменения списка — перерисовать их кнопки
+      iconsTouched.forEach(function(id){ var t = find(id); if(t) updateButton(t); });
+      return false;
+    }
     var wasCurrent = deps.getCurrentTab ? deps.getCurrentTab() : null;
     tabs = sortTabs(out);
     save();
@@ -918,6 +940,8 @@
       if(b){ try{ b.utabRemove(id); }catch(e){} }
       delete icons[id];
       delete iconRev[id];
+      delete cloudIcons[id];
+      delete iconPushed[id];
       if(locked(id)){ delete locks[id]; saveLocks(); }
     });
     homeChanged.forEach(function(t){
