@@ -1,5 +1,6 @@
 /* ===========================================================================
    desk.js
+   Версия: 11.0 (05.12) — стол стал бесконечной координатной плоскостью. Положение предмета — его ЛЕВЫЙ ВЕРХНИЙ угол (`x`, `y`), размер — ширина `w` (высота = `w` × `ar`); всё в долях ширины листа (`board.w`, она не зависит от поворота экрана), поэтому у разных устройств одни и те же числа дают одну и ту же раскладку. Раньше при показе предметы «прижимались» к краям листа (высота листа у каждого устройства своя, а у горизонтального экрана ещё и росла вместе с содержимым): записанное на одном устройстве показывалось на другом иначе, а при повороте нижние вещи сдвигались. Теперь на показе НИЧЕГО не подгоняется: предмет, картинка, задача, карточка и рисунок лежат ровно там, где записаны, в том числе за границами листа и за краем экрана (допустимо ±`COORD_LIM` ширин листа) — стол может открыться, а предметы быть вне экрана, это нормально: масштабировать и двигать стол можно до любой вещи (`worldBox` = лист ∪ все предметы и рисунки; `panRange` считает сдвиг по нему). Размер предмета не ограничен листом (до `MAX_ITEM_W` ширин) и вместе с положением уходит в запись страницы (облако, тот же личный канал движка, что и у личных задач). Новые предметы встают в свободное место ВИДИМОЙ части стола (`viewFr`). Нижний ряд кнопок больше не перекрывает стол: окно стола кончается над рядом (`.desk-stage{margin-bottom}`), предметы под кнопки не заезжают. Перед сворачиванием приложения несохранённые правки сразу уходят движку (`flushNow`). Данные не менялись, нужен только desk.js (+ sw.js). Откат: desk.js 10.1.
    Версия: 10.1 (04.12) — карточка задачи на столе двигается и ВЛЕВО-ВПРАВО, а не только вверх-вниз: на телефоне она почти во всю ширину листа (`listCardW` = ширина − 16 px), и по горизонтали ей не было места. Теперь широкой карточке разрешён свес за край листа (`taskOverhang`: не меньше половины карточки остаётся на виду; у карточки ≤ ½ листа свеса нет). Правки: `taskRect`, `moveGesture` (перемещение, щипок, растяжение). Нужен только desk.js. Откат: desk.js 10.0.
    Версия: 10.0 (04.12)
    Версия: 9.4 (04.12) — у КАЖДОЙ страницы стола есть свой проект (вкладка «Projects», имя «Стол N»): создаётся вместе со страницей (`ensureProjects`; у старых страниц — при первом запуске после обновления). Подпись проекта — плашка слева вверху листа (`deskProjLbl`), красная, пока на странице нет ни одной задачи. Удаление страницы (корзина) удаляет и её проект (задачи проекта остаются обычными задачами, без привязки); удаление проекта во вкладке «Projects» удаляет страницу стола (`dropDeadPages`, только по настоящему «надгробию» задачи, не по «ещё не пришла»; последняя страница не исчезает, а очищается и получает новый проект). Задачи, созданные внутри проекта, сами встают на стол этой страницы, в свободное место отдельно от остальных (`placeProjectTasks`; нет места — под всеми; раскладка/`auto`/`hidden` уходят в облако вместе со страницей). Убранная со стола карточка (корзина у карточки) сама обратно не возвращается (`hidden`). Нужен my.js 165.2 (`projectExists`/`projectDeleted`/`createDeskProject`/`removeDeskProject`, `Desk.projectInfo`). Откат: desk.js 9.3 и my.js 165.1.
@@ -88,6 +89,8 @@ window.initDeskModule = function(deps){
   var TASK_AR = 0.474;          // высота/ширина карточки задачи (1 / --tc-ratio) — для первичной раскладки (потом берётся настоящая высота)
   var TASK_MIN_W = 0.6;         // уже карточка не сжимается: в ряду кнопок не хватит места
   var DRAG_START_PX = 10;       // на сколько px палец должен сдвинуться по карточке задачи, чтобы это стало перетаскиванием (так же, как у кнопок строки — меньше считается нажатием)
+var COORD_LIM = 12;           // дальше стольких ширин листа от начала координат предмет не уходит (чтобы не потерять его насовсем)
+  var MAX_ITEM_W = 3;           // наибольшая ширина предмета, в ширинах листа
 var MIN_ZOOM = 0.5;           // масштаб всего стола: наименьший и наибольший
 var MAX_ZOOM = 5;
   var PAN_MARGIN = 0.3;         // насколько (доля окна) границу листа можно оттянуть от края экрана внутрь
@@ -335,6 +338,13 @@ var MAX_ZOOM = 5;
     }
   }
   // новая область синхронизации (подключились по коду, сменили код): старые подписи «уже отправлено» больше не верны — отправляем всё заново
+  // приложение сворачивают / закрывают: не ждать паузы — несохранённое и неотправленное уходит сразу
+  function flushNow(){
+    if(!data) return;
+    if(saveTimer){ clearTimeout(saveTimer); saveTimer = null; persist(); }
+    if(syncTimer){ clearTimeout(syncTimer); syncTimer = null; }
+    pushNow();
+  }
   function resyncAll(){
     if(!data) data = loadData();
     for(var i = 0; i < data.pages.length; i++) data.pages[i].s = null;
@@ -1117,7 +1127,7 @@ var MAX_ZOOM = 5;
       "#deskTabRoot .desk-sw{display:inline-block;vertical-align:top;width:30px;height:30px;margin:4px;border-radius:50%;box-sizing:border-box;border:2px solid rgba(0,0,0,.3);}" +
       "#deskTabRoot .desk-sw.cur{border:3px solid #7F00FF;}" +
       "#deskTabRoot .desk-marks{position:absolute;left:0;top:0;right:0;bottom:0;z-index:100000;pointer-events:none;}" +
-      "#deskTabRoot .desk-marks svg{display:block;}" +
+      "#deskTabRoot .desk-marks svg{display:block;overflow:visible;}" +
       "#deskTabRoot .desk-dlg{position:absolute;left:0;top:0;right:0;bottom:0;z-index:30;display:none;background:rgba(0,0,0,.35);}" +
       "#deskTabRoot .desk-dlg.on{display:block;}" +
       "#deskTabRoot .desk-dlg-box{position:absolute;left:12px;right:12px;top:12%;padding:10px;box-sizing:border-box;border-radius:10px;background:#fffef8;box-shadow:0 3px 12px rgba(0,0,0,.45);}" +
@@ -1136,7 +1146,7 @@ var MAX_ZOOM = 5;
       "#deskTabRoot .desk-proj.empty{color:#ff4d52;border-color:#ff4d52;}" +
       "#deskTabRoot .desk-sp{flex:1 1 auto;min-width:0;}" +
       "#deskTabRoot .desk-tools{display:flex;flex:0 0 auto;align-items:center;gap:var(--fab-gap,8px);}" +
-      "#deskTabRoot .desk-stage{position:relative;flex:1 1 auto;min-height:200px;overflow:hidden;background:rgba(127,127,127,.13);" +
+      "#deskTabRoot .desk-stage{position:relative;flex:1 1 auto;min-height:200px;margin-bottom:calc(var(--fab-size,30px) + var(--fab-gap,8px) * 2);overflow:hidden;background:rgba(127,127,127,.13);" +
         "-ms-touch-action:none;touch-action:none;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;-webkit-tap-highlight-color:transparent;}" +
       "#deskTabRoot .desk-zoom{position:absolute;left:0;top:0;right:0;bottom:0;-webkit-transform-origin:0 0;transform-origin:0 0;}" +
       "#deskTabRoot .desk-zoom-badge{position:absolute;top:8px;right:8px;z-index:7;display:none;padding:5px 10px;border-radius:14px;font-size:13px;font-weight:700;background:rgba(0,0,0,.65);color:#fff;-webkit-tap-highlight-color:transparent;}" +
@@ -1317,21 +1327,6 @@ var MAX_ZOOM = 5;
   }
   function isPortrait(){ return (window.innerHeight || 0) >= (window.innerWidth || 0); }
   function saveBoard(b){ try{ localStorage.setItem(BOARD_KEY, JSON.stringify(b)); }catch(e){} }
-  // Самая нижняя точка того, что лежит на текущей странице, в долях ширины листа.
-  function contentAr(){
-    var m = 0, pg = (data && data.pages && data.pages.length) ? page() : null;
-    if(!pg) return 0;
-    var its = pg.items || [], mk = pg.marks || [], i, j, e;
-    for(i = 0; i < its.length; i++){
-      e = (its[i].y || 0) + (its[i].w || 0) * (its[i].ar || 0);
-      if(e > m) m = e;
-    }
-    for(i = 0; i < mk.length; i++){
-      if(!mk[i].p) continue;
-      for(j = 0; j < mk[i].p.length; j++) if(mk[i].p[j] && mk[i].p[j][1] > m) m = mk[i].p[j][1];
-    }
-    return m;
-  }
   // Размер листа стола: постоянный, от ориентации экрана не зависит. Меряется на вертикальном экране и запоминается;
   // на горизонтальном берётся запомненный (экран там — окно на тот же лист).
   function boardRec(){
@@ -1355,9 +1350,7 @@ var MAX_ZOOM = 5;
   function stageSize(){
     var b = boardRec();
     if(!b || !(b.w > 0)) return { w: 0, h: 0 };
-    var ar = b.ar, ext = contentAr();
-    if(ext > ar) ar = ext;
-    return { w: b.w, h: b.w * ar };
+    return { w: b.w, h: b.w * b.ar }; // «домашний» лист; предметы могут лежать и вне его (см. worldBox)
   }
   // Лист занимает свой постоянный размер (а не весь экран); лишнее обрезает стол.
   function sizeBoard(){
@@ -1371,11 +1364,36 @@ var MAX_ZOOM = 5;
   // данные и размеры картинок не меняются.
   // Допустимый сдвиг листа. Обычный («естественный») — лист целиком в окне или окно целиком в листе; с запасом (margin) любую
   // границу листа можно оттянуть внутрь окна на PAN_MARGIN окна — чтобы дотянуть предмет до самого края листа.
+  // Границы всего, что есть на столе, в пикселях: домашний лист ∪ предметы ∪ рисунки текущей страницы.
+  function worldBox(){
+    var sz = stageSize(), x0 = 0, y0 = 0, x1 = sz.w, y1 = sz.h;
+    var pg = (data && data.pages && data.pages.length) ? page() : null;
+    if(pg && sz.w > 0){
+      var its = pg.items || [], mk = pg.marks || [], i, e, w, h, x, y;
+      for(i = 0; i < its.length; i++){
+        e = its[i];
+        w = (e.type === "task" && e.fit) ? listCardW(sz.w) : (e.w || 0) * sz.w;
+        h = w * (e.ar || 0);
+        x = (e.x || 0) * sz.w; y = (e.y || 0) * sz.w;
+        if(x < x0) x0 = x; if(y < y0) y0 = y;
+        if(x + w > x1) x1 = x + w; if(y + h > y1) y1 = y + h;
+      }
+      for(i = 0; i < mk.length; i++){
+        if(!mk[i].p || !mk[i].p.length) continue;
+        var bb = bboxPx(mk[i], sz.w);
+        if(bb.x < x0) x0 = bb.x; if(bb.y < y0) y0 = bb.y;
+        if(bb.x + bb.w > x1) x1 = bb.x + bb.w; if(bb.y + bb.h > y1) y1 = bb.y + bb.h;
+      }
+    }
+    return { x0: x0, y0: y0, x1: x1, y1: y1 };
+  }
+  // Допустимый сдвиг стола. Обычный («естественный») — всё, что есть на столе, целиком в окне или окно целиком внутри этого; с запасом (margin)
+  // любую границу можно оттянуть внутрь окна на PAN_MARGIN окна — чтобы дотянуть предмет до самого края.
   function panRange(margin){
-    var sz = stageSize(), vs = viewSize();
-    var ex = vs.w - sz.w * Z.z, ey = vs.h - sz.h * Z.z; // запас: сколько окна больше листа (плюс) или лист больше окна (минус)
+    var b = worldBox(), vs = viewSize(), z = Z.z;
+    var ax = -z * b.x0, bx = vs.w - z * b.x1, ay = -z * b.y0, by = vs.h - z * b.y1;
     var mx = margin ? PAN_MARGIN * vs.w : 0, my = margin ? PAN_MARGIN * vs.h : 0;
-    return { x0: Math.min(0, ex) - mx, x1: Math.max(0, ex) + mx, y0: Math.min(0, ey) - my, y1: Math.max(0, ey) + my };
+    return { x0: Math.min(ax, bx) - mx, x1: Math.max(ax, bx) + mx, y0: Math.min(ay, by) - my, y1: Math.max(ay, by) + my };
   }
   function clampZoom(){
     Z.z = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, Z.z));
@@ -1390,7 +1408,7 @@ var MAX_ZOOM = 5;
     return Z.tx < r.x0 - 0.5 || Z.tx > r.x1 + 0.5 || Z.ty < r.y0 - 0.5 || Z.ty > r.y1 + 0.5;
   }
   // Лист выше окна (горизонтальный экран): его нижнюю часть достают вертикальным сдвигом
-  function canPanY(){ var sz = stageSize(), vs = viewSize(); return sz.h * Z.z > vs.h + 1; }
+  function canPanY(){ var b = worldBox(), vs = viewSize(); return (b.y1 - b.y0) * Z.z > vs.h + 1; }
   function applyZoom(){
     var el = q("deskZoom");
     if(!el) return;
@@ -1410,38 +1428,24 @@ var MAX_ZOOM = 5;
   // Прямоугольник картинки в пикселях стола, всегда целиком внутри него (только для показа, в данные не пишется).
   // Карточка задачи на столе ведёт себя как картинка: внутри она всегда сверстана на «базовой» ширине (как во вкладках задач,
   // listCardW) и целиком масштабируется transform: scale — число строк текста, кнопки и поля при смене размера не меняются.
-  // Карточка задачи почти во всю ширину стола (listCardW = ширина окна − 16 px): в рамки листа она по горизонтали не двигалась, только вверх-вниз.
-  // Поэтому широкой карточке разрешён свес за край листа (не меньше половины карточки остаётся на виду); у узкой (≤ половины листа) свеса нет.
-  function taskOverhang(w, W){ return Math.max(0, w - 0.5 * W); }
+  // Карточка задачи (как и любой предмет) лежит ровно там, где записана: ни свес, ни рамки листа на показе не подгоняют её.
+  function limPos(v, W){ var L = COORD_LIM * W; return Math.max(-L, Math.min(L, v)); }
   function taskRect(it, W, H){
     var B = listCardW(W), te = itemEl(it.id);
     var w = it.fit ? B : it.w * W;
-    if(w > W) w = W;
+    if(w > MAX_ITEM_W * W) w = MAX_ITEM_W * W;
     if(w < 1) w = 1;
     if(te && te.style.width !== B + "px") te.style.width = B + "px"; // высота снимается при базовой ширине
     var h0 = (te && te.offsetHeight > 0) ? te.offsetHeight : B * it.ar;
     var h = h0 * (w / B);
-    if(H > 0 && h > H){ w = w * H / h; h = H; }
-    var x = it.x * W, y = it.y * W, ov = taskOverhang(w, W);
-    if(x > W - w + ov) x = W - w + ov;
-    if(y > H - h) y = H - h;
-    if(x < -ov) x = -ov;
-    if(y < 0) y = 0;
-    return { x: x, y: y, w: w, h: h };
+    return { x: it.x * W, y: it.y * W, w: w, h: h }; // ровно там, где записано: на показе ничего не подгоняется
   }
   function rectOf(it, W, H){
     if(it.type === "task") return taskRect(it, W, H);
     var w = it.w * W;
-    var maxW = Math.min(W, H / it.ar);
-    if(w > maxW) w = maxW;
+    if(w > MAX_ITEM_W * W) w = MAX_ITEM_W * W;
     if(w < 1) w = 1;
-    var h = w * it.ar;
-    var x = it.x * W, y = it.y * W;
-    if(x > W - w) x = W - w;
-    if(y > H - h) y = H - h;
-    if(x < 0) x = 0;
-    if(y < 0) y = 0;
-    return { x: x, y: y, w: w, h: h };
+    return { x: it.x * W, y: it.y * W, w: w, h: w * it.ar };
   }
   function applyRect(el, r){
     el.style.left = r.x + "px";
@@ -1656,10 +1660,19 @@ var MAX_ZOOM = 5;
 
   // ---------------------------------------------------------------- картинки: добавление, порядок, удаление
   // Ищем свободное место для новой картинки (шириной w, высотой h — в долях ширины стола); не нашли — каскадом.
+  // Видимая часть стола в долях ширины листа (null — стол не показан).
+  function viewFr(){
+    var sz = stageSize(), vs = viewSize();
+    if(!rootEl() || !(sz.w > 0) || !(vs.w > 0) || !(Z.z > 0)) return null;
+    return { x0: -Z.tx / Z.z / sz.w, y0: -Z.ty / Z.z / sz.w, x1: (vs.w - Z.tx) / Z.z / sz.w, y1: (vs.h - Z.ty) / Z.z / sz.w };
+  }
+  // Ищем свободное место для нового предмета (шириной w, высотой h — в долях ширины стола): в видимой части стола (если стол открыт и страница
+  // текущая), иначе на домашнем листе; нашли не сразу — каскадом от левого верхнего угла видимой части.
   function findSlot(w, h, hr, pgArg, below){
-    var its = (pgArg || page()).items, step = 0.02;
-    for(var y = 0.02; y + h <= hr - 0.01; y += step){
-      for(var x = 0.02; x + w <= 1 - 0.01; x += step){
+    var pg = pgArg || page(), its = pg.items, step = 0.02, vr = (!pgArg || pgArg === page()) ? viewFr() : null;
+    var rx0 = vr ? vr.x0 : 0, rx1 = vr ? vr.x1 : 1, ry0 = vr ? vr.y0 : 0, ry1 = vr ? vr.y1 : hr;
+    for(var y = ry0 + 0.02; y + h <= ry1 - 0.01; y += step){
+      for(var x = rx0 + 0.02; x + w <= rx1 - 0.01; x += step){
         var free = true;
         for(var i = 0; i < its.length; i++){
           var o = its[i], ow = o.w, oh = o.w * o.ar;
@@ -1668,12 +1681,13 @@ var MAX_ZOOM = 5;
         if(free) return { x: x, y: y };
       }
     }
-    if(below){ // свободного места нет — под самой нижней вещью страницы (лист подрастёт сам, см. contentAr)
+    if(below){ // свободного места нет — под самой нижней вещью страницы
       var bot = 0;
       for(var q2 = 0; q2 < its.length; q2++){ var be = (its[q2].y || 0) + (its[q2].w || 0) * (its[q2].ar || 0); if(be > bot) bot = be; }
       return { x: Math.min(0.02, Math.max(0, 1 - w)), y: bot + 0.02 };
     }
     var n = its.length % 8;
+    if(vr) return { x: rx0 + 0.02 + n * 0.04, y: ry0 + 0.02 + n * 0.04 };
     return { x: Math.min(0.02 + n * 0.04, Math.max(0, 1 - w)), y: Math.min(0.02 + n * 0.04, Math.max(0, hr - h)) };
   }
 
@@ -1721,7 +1735,7 @@ var MAX_ZOOM = 5;
           var sz = stageSize();
           var hr = sz.w > 0 ? sz.h / sz.w : 1.3;
           var ar = res.h / res.w;
-          var w = Math.min(NEW_W, hr / ar);
+          var w = NEW_W;
           var pos = findSlot(w, w * ar, hr);
           var it = { id: id, x: pos.x, y: pos.y, w: w, ar: ar };
           // страница могла смениться, пока читался файл
@@ -1845,7 +1859,7 @@ var MAX_ZOOM = 5;
     if(cardOnPage(src, ref)) return "dup";
     if(pg.items.length >= MAX_ITEMS) return "full";
     var sz = stageSize(), hr = sz.w > 0 ? sz.h / sz.w : 1.3;
-    var w = Math.min(NEW_W, hr / CARD_AR);
+    var w = NEW_W;
     var pos = findSlot(w, w * CARD_AR, hr);
     var it = { id: uid(), type: "card", src: src, ref: ref, t: String(title || "").slice(0, 60), x: pos.x, y: pos.y, w: w, ar: CARD_AR };
     pg.items.push(it);
@@ -2080,8 +2094,8 @@ var MAX_ZOOM = 5;
   function markHandles(m, W){
     var P = ptsPx(m, W);
     if(m.k === "pen" || m.k === "text"){
-      var b = bboxPx(m, W), sz = stageSize();
-      return [{ h: "s", x: sz.w > 0 ? Math.min(b.x + b.w + 8, sz.w - 10) : b.x + b.w + 8, y: sz.h > 0 ? Math.min(b.y + b.h + 8, sz.h - 10) : b.y + b.h + 8 }];
+      var b = bboxPx(m, W);
+      return [{ h: "s", x: b.x + b.w + 8, y: b.y + b.h + 8 }];
     }
     return [{ h: 0, x: P[0].x, y: P[0].y }, { h: 1, x: P[1].x, y: P[1].y }];
   }
@@ -2172,17 +2186,12 @@ var MAX_ZOOM = 5;
 
   // --- правка рисунка
   // Целиком внутрь стола (только сдвигом).
-  function fitMarkIntoStage(m, sz){
-    var b = bboxPx(m, sz.w), dx = 0, dy = 0;
-    if(b.x < 0) dx = -b.x; else if(b.x + b.w > sz.w) dx = sz.w - b.x - b.w;
-    if(b.y < 0) dy = -b.y; else if(b.y + b.h > sz.h) dy = sz.h - b.y - b.h;
-    if(!dx && !dy) return;
-    for(var i = 0; i < m.p.length; i++) m.p[i] = [r4(m.p[i][0] + dx / sz.w), r4(m.p[i][1] + dy / sz.w)];
+  function fitMarkIntoStage(m, sz){ // рисунок лежит где записан (в том числе вне листа); только не дальше COORD_LIM
+    var L = COORD_LIM;
+    for(var i = 0; i < m.p.length; i++) m.p[i] = [r4(clamp(m.p[i][0], -L, L)), r4(clamp(m.p[i][1], -L, L))];
   }
   function translateMark(m, orig, dx, dy, sz){
     var b = bboxPx(orig, sz.w), nx = b.x + dx, ny = b.y + dy;
-    if(b.w <= sz.w) nx = clamp(nx, 0, sz.w - b.w);
-    if(b.h <= sz.h) ny = clamp(ny, 0, sz.h - b.h);
     var ddx = (nx - b.x) / sz.w, ddy = (ny - b.y) / sz.w;
     for(var i = 0; i < orig.p.length; i++) m.p[i] = [r4(orig.p[i][0] + ddx), r4(orig.p[i][1] + ddy)];
   }
@@ -2245,7 +2254,7 @@ var MAX_ZOOM = 5;
     }
     var ms = page().marks;
     if(ms.length >= MAX_MARKS){ toast("На странице уже " + MAX_MARKS + " рисунков."); gesture = { type: "text", sx: p.x, sy: p.y, moved: true }; return; }
-    var x = r4(clamp(p.x, 0, sz.w) / sz.w), y = r4(clamp(p.y, 0, sz.h) / sz.w);
+    var x = r4(limPos(p.x, sz.w) / sz.w), y = r4(limPos(p.y, sz.w) / sz.w);
     var m = { id: uid(), k: tool, c: curColor, p: [[x, y]] };
     if(tool !== "pen") m.p.push([x, y]);
     ms.push(m);
@@ -2263,7 +2272,7 @@ var MAX_ZOOM = 5;
     m = findMark(g.id);
     if(!m) return;
     if(g.type === "draw"){
-      var cx = clamp(p.x, 0, sz.w), cy = clamp(p.y, 0, sz.h);
+      var cx = limPos(p.x, sz.w), cy = limPos(p.y, sz.w);
       if(m.k === "pen"){
         var ddx = cx - g.lx, ddy = cy - g.ly, dd = Math.sqrt(ddx * ddx + ddy * ddy);
         if(dd >= 2.5 && m.p.length < MAX_PEN_PTS){
@@ -2281,7 +2290,7 @@ var MAX_ZOOM = 5;
     }
     if(g.type === "mpinch"){
       if(pts.length < 2) return;
-      var b0 = bboxPx(g.orig, sz.w), lim = scaleLimits(g.orig, sz, { w: sz.w, h: sz.h });
+      var b0 = bboxPx(g.orig, sz.w), lim = scaleLimits(g.orig, sz, null);
       var s = clamp(dist(pts[0], pts[1]) / g.d0, lim.min, lim.max);
       scaleMark(m, g.orig, s, b0.x + b0.w / 2, b0.y + b0.h / 2, sz);
       fitMarkIntoStage(m, sz);
@@ -2296,11 +2305,11 @@ var MAX_ZOOM = 5;
       translateMark(m, g.orig, dx, dy, sz);
     } else if(g.h === "s"){ // карандаш и текст: масштаб от левого верхнего угла рамки по проекции смещения на диагональ
       var b = bboxPx(g.orig, sz.w), den = b.w * b.w + b.h * b.h;
-      var lim2 = scaleLimits(g.orig, sz, { w: Math.max(1, sz.w - b.x), h: Math.max(1, sz.h - b.y) });
+      var lim2 = scaleLimits(g.orig, sz, null);
       var s2 = clamp(1 + (den > 0 ? (dx * b.w + dy * b.h) / den : 0), lim2.min, lim2.max);
       scaleMark(m, g.orig, s2, b.x, b.y, sz);
     } else { // фигура: тянем одну из двух точек
-      m.p[g.h] = [r4(clamp(p.x, 0, sz.w) / sz.w), r4(clamp(p.y, 0, sz.h) / sz.w)];
+      m.p[g.h] = [r4(limPos(p.x, sz.w) / sz.w), r4(limPos(p.y, sz.w) / sz.w)];
     }
     scheduleMarks();
   }
@@ -2320,7 +2329,7 @@ var MAX_ZOOM = 5;
     var sz = stageSize();
     if(g.type === "text"){
       if(!g.moved && tool === "text"){
-        openTextDlg({ mode: "new", x: clamp(g.sx, 0, sz.w), y: clamp(g.sy, 0, sz.h) });
+        openTextDlg({ mode: "new", x: limPos(g.sx, sz.w), y: limPos(g.sy, sz.w) });
       }
       return;
     }
@@ -2693,13 +2702,12 @@ var MAX_ZOOM = 5;
       if(!it) return;
       var s = dist(pts[0], pts[1]) / g.d0;
       var ar1 = it.type === "task" ? g.r0.h / g.r0.w : it.ar; // у задачи — её настоящая пропорция (масштабируется целиком, как картинка)
-      var maxW = Math.min(sz.w, sz.h / ar1), minW = MIN_W * sz.w;
+      var maxW = MAX_ITEM_W * sz.w, minW = MIN_W * sz.w;
       var w = Math.max(minW, Math.min(maxW, g.r0.w * s));
       var h = w * ar1;
       var cx = g.r0.x + g.r0.w / 2, cy = g.r0.y + g.r0.h / 2;
-      var ovp = it.type === "task" ? taskOverhang(w, sz.w) : 0;
-      var x = Math.max(-ovp, Math.min(sz.w - w + ovp, cx - w / 2));
-      var y = Math.max(0, Math.min(sz.h - h, cy - h / 2));
+      var x = limPos(cx - w / 2, sz.w);
+      var y = limPos(cy - h / 2, sz.w);
       var rr = { x: x, y: y, w: w, h: h };
       if(it.type === "task") it.fit = false; // ширину задали руками
       setItemFromRect(it, rr, sz);
@@ -2725,16 +2733,15 @@ var MAX_ZOOM = 5;
     if(!it3) return;
     if(Math.abs(dx) > 3 || Math.abs(dy) > 3) g.moved = true;
     if(g.type === "move"){
-      var ov2 = it3.type === "task" ? taskOverhang(g.r0.w, sz.w) : 0;
-      var x2 = Math.max(-ov2, Math.min(sz.w - g.r0.w + ov2, g.r0.x + dx));
-      var y2 = Math.max(0, Math.min(sz.h - g.r0.h, g.r0.y + dy));
+      var x2 = limPos(g.r0.x + dx, sz.w);
+      var y2 = limPos(g.r0.y + dy, sz.w);
       var r3 = { x: x2, y: y2, w: g.r0.w, h: g.r0.h };
       setItemFromRect(it3, r3, sz);
       var el3 = itemEl(g.id); if(el3) applyRect(el3, r3);
     } else if(it3.type === "task"){ // масштаб карточки задачи целиком, как у картинки (по диагонали), левый верхний угол стоит
       var wt0 = g.r0.w, ht0 = g.r0.h, art = ht0 / wt0;
       var sct = 1 + (dx * wt0 + dy * ht0) / (wt0 * wt0 + ht0 * ht0);
-      var maxWt = Math.min(sz.w, Math.max(sz.w - g.r0.x, MIN_W * sz.w), (sz.h - g.r0.y) / art);
+      var maxWt = MAX_ITEM_W * sz.w;
       var nwt = Math.max(MIN_W * sz.w, Math.min(maxWt, wt0 * sct));
       var r5 = { x: g.r0.x, y: g.r0.y, w: nwt, h: nwt * art };
       it3.fit = false; // ширину задали руками
@@ -2743,7 +2750,7 @@ var MAX_ZOOM = 5;
     } else { // resize: масштаб по проекции смещения на диагональ картинки, левый верхний угол стоит
       var w0 = g.r0.w, h0 = g.r0.h;
       var sc = 1 + (dx * w0 + dy * h0) / (w0 * w0 + h0 * h0);
-      var maxW2 = Math.min(sz.w - g.r0.x, (sz.h - g.r0.y) / it3.ar), minW2 = MIN_W * sz.w;
+      var maxW2 = MAX_ITEM_W * sz.w, minW2 = MIN_W * sz.w;
       var nw = Math.max(minW2, Math.min(maxW2, w0 * sc));
       var r4 = { x: g.r0.x, y: g.r0.y, w: nw, h: nw * it3.ar };
       setItemFromRect(it3, r4, sz);
@@ -3032,7 +3039,8 @@ var MAX_ZOOM = 5;
     if(!pickBound){
       pickBound = true;
       window.addEventListener("focus", onBack);
-      document.addEventListener("visibilitychange", function(){ if(document.visibilityState === "visible") onBack(); });
+      document.addEventListener("visibilitychange", function(){ if(document.visibilityState === "visible") onBack(); else flushNow(); });
+      window.addEventListener("pagehide", flushNow);
     }
     function onPicked(){
       pickWait = false;
