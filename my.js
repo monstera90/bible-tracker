@@ -1,6 +1,7 @@
 /* ===========================================================================
    my.js
    Основная логика приложения «График чтения Библии»
+    Версия: 169.2 (05.12) — задача, отданная агентам, когда у всех ещё не сбросились токены (долгое нажатие на сундучок; срок по часам, который наступил без свободного агента; запрос с другого устройства), больше не прячется на вкладке «Ожидание»: она сразу встаёт в очередь вкладки «Задачи в работе» как запланированная (`claudePlanSet`, поле `c.claudePlan` = {mode, prev, at, t}, синхронизируется; сундучок — кольцо без цифры). Лежит в «Очереди fix.zip» / «Очереди» после ждущих в оболочке (`splitWorkTasksByQueue`) и уходит сама, когда освободится первый агент (`sendDueTaskToFreeClaude`, режим берётся из плана). Долгое нажатие на сундучок снимает план и срок (`clearTaskWorkState`); ручная отправка агенту (`sendTaskToClaude`) план снимает. Откат: my.js 169.1.
     Версия: 169.1 (05.12) — скрепка в правке задачи: метка «![[загрузка N…]]» вставляется в поле сразу после выбора файла, а не после пережатия и записи в хранилище; когда имя известно, метка заменяется на «![[имя]]» (`insertTextIntoTaskEditable` теперь возвращает вставленный узел и умеет не сохранять метку, сохранение вынесено в `saveTaskEditableNow`). Если строка успела закрыться — имя подставляется в текст задачи, при сбое метка убирается. Откат: my.js 169.0.
     Версия: 169.0 (05.12) — «Стол» (desk.js 12.0): новая задача проекта сразу появляется на Столе другого устройства. (1) `deskTasksApi.unknown(id)` — у задачи нет ни записи, ни надгробия (ещё не пришла с облака; стол не выкидывает её карточку); (2) `deskSyncApi.pullTasks` и опрос открытого стола (`deskSyncApi.poll`) теперь сверяют с облаком и задачи (`personalShadowCloudSyncSoon(0)`), а не только раскладку; (3) личные задачи уходят в облако быстрее: `PERSONAL_SHADOW_RECONCILE_DELAY_MS` 1,5 с → 0,6 с, пауза перед отправкой (`cloudDelayMs`) 2,5 с → 1 с; (4) `personalShadowAfterCloudSync` пишет в журнал и сверяет store со state только если что-то принято/отправлено или была ошибка (иначе при частом опросе стола журнал и диагностика работали бы впустую). Откат: my.js 168.0 и desk.js 11.1.
     Версия: 168.0 (05.12) — структурная правка: журнал отправок задач агентам по часам (`autoSendLogRead`/`autoSendLogAdd`, localStorage `todayAutoSentLog_v1`, только на этом устройстве; пишет `sendDueTaskToFreeClaude`: отправлена агенту N / отправлять не стали) и `autoSendToday` — задачи по часам на сегодня (запланированные, ждущие, отправленные) для блока «Автоматизации» на экране «Сегодня» (today.js 3.0, `api.agentTasksToday`). Срок у задачи снимается сразу после отправки, поэтому «что ушло сегодня» помнит этот журнал. Ключ добавлен в `EXPORT_REGISTRY.exclude`. Откат: my.js 167.1 и today.js 2.1.
@@ -25497,6 +25498,10 @@
     if(!task) return null;
     claudeTaskMapDel(id); // цифра вкладки Claude (только на этом устройстве) снимается вместе с отметкой
     delete task.c.claudeReq; delete task.c.claudeN; // и синхронизируемые: запрос основному устройству и номер агента
+    if(task.c.claudePlan){ // запланированная задача: снимаем план и срок, который поставил он
+      if(task.c.remindAt === task.c.claudePlan.at) task.c.remindAt = null;
+      delete task.c.claudePlan;
+    }
     task.c.inWork = false;
     saveTaskData(id, task.c);
     return "off";
@@ -25552,6 +25557,22 @@
   function claudeTaskQueueKind(id){
     var rec = claudeTaskMapLoad()[id];
     return (rec && (rec.q === "fix" || rec.q === "plain")) ? rec.q : "";
+  }
+  // задача запланирована: свободных агентов нет, она стоит в очереди вкладки «Задачи в работе» и уйдёт сама, когда освободится первый (c.claudePlan)
+  function claudeTaskPlanned(task){
+    return !!(task && task.c && task.c.claudePlan && typeof task.c.claudePlan === "object" && getTaskWorkState(task) !== "off");
+  }
+  // поставить задачу в очередь как запланированную: «в работе» + план + срок отправки at (по нему её отправит sendDueTaskToFreeClaude)
+  function claudePlanSet(id, mode, at){
+    if(isGroupTaskId(id) && isGroupTasksReadOnly()) return false;
+    var task = getTaskById(id);
+    if(!task) return false;
+    var c = task.c, had = claudeTaskPlanned(task);
+    c.claudePlan = {mode: mode === "plain" ? "plain" : "fix", prev: had ? c.claudePlan.prev : (c.inWork || false), at: at, t: had && c.claudePlan.t ? c.claudePlan.t : Date.now()};
+    c.inWork = "work";
+    c.remindAt = at;
+    saveTaskData(id, c);
+    return true;
   }
   // номер вкладки Claude, в которую отправлена задача (1, 2, 3 …), или 0, если задача не «в работе» / вкладки уже нет
   function claudeTaskNumber(task, id){
@@ -25775,11 +25796,13 @@
     var qk = n ? claudeTaskQueueKind(id) : "";
     var rp = claudeTaskRemotePending(task); // запрос агенту ждёт основное устройство
     if(n && !qk && rp) qk = "remote";
+    var planned = !n && claudeTaskPlanned(task); // запланирована: свободных агентов нет, уйдёт сама (кольцо без цифры)
+    if(planned) qk = "planned";
     // слева от сундучка на вкладке «Задачи в работе»: отправить задачу выбранному агенту сразу, мимо очереди
     var sendNow = (currentSettingsTab === "worktasks" && !(isGroupTaskId(id) && isGroupTasksReadOnly()))
       ? '<button type="button" class="task-icon-btn task-sendnow-btn" data-id="' + id + '" title="Отправить сразу выбранному агенту (мимо очереди)">' + SEND_NOW_ICON_SVG + '</button>' : '';
     return sendNow + '<button type="button" class="task-icon-btn task-worktasks-btn' + taskWorktasksBtnClass(task) + (n ? ' has-claude-num' : '') + (n && claudeTaskCommitted(id) ? ' committed' : '') + (qk ? ' is-queued' : '') + '" data-id="' + id + '" title="' +
-      (qk === "remote" ? 'Ждёт отправки с основного устройства: Claude ' + n : qk ? 'В очереди: Claude ' + n + (qk === "fix" ? ' (fix.zip)' : '') : (n ? 'В работе: отправлено в Claude ' + n : (rp ? 'Ждёт отправки свободному агенту с основного устройства' : 'В работе'))) + '">' + (n ? '<span class="task-claude-num">' + n + '</span>' : TASK_MOVE_ICON_SVG("worktasks")) + '</button>';
+      (qk === "planned" ? 'В очереди: ждёт свободного агента' + (task.c.claudePlan.mode === "plain" ? '' : ' (fix.zip)') : qk === "remote" ? 'Ждёт отправки с основного устройства: Claude ' + n : qk ? 'В очереди: Claude ' + n + (qk === "fix" ? ' (fix.zip)' : '') : (n ? 'В работе: отправлено в Claude ' + n : (rp ? 'Ждёт отправки свободному агенту с основного устройства' : 'В работе'))) + '">' + (n ? '<span class="task-claude-num">' + n + '</span>' : TASK_MOVE_ICON_SVG("worktasks")) + '</button>';
   }
   // долгое нажатие на неактивный чемоданчик: задача уходит свободному агенту (вкладке Claude без задач последние 5 ч 1 мин).
   // Режим («fix.zip» / «Обычная задача») спрашивается той же второй плашкой; вкладка выбирается после выбора режима. after() — перерисовка строки
@@ -25805,19 +25828,20 @@
     var mk = claudeTaskMarkTarget(getTaskById(id));
     // свободных агентов нет — задача не отклоняется: ставится на время, когда освободится первый (срок c.remindAt, дальше её отправит
     // runSends → sendDueTaskToFreeClaude, режим тот, что выбран в плашке — claudeLastModeSave)
-    function deferToFree(){
+    function deferToFree(mode){
       var at = typeof mod.nextFreeAt === "function" ? mod.nextFreeAt() : 0;
       if(!at){ noFree(); return false; }
-      if(!setTaskReminder(id, Math.max(at, Date.now()))){ noFree(); return false; }
+      claudeLastModeSave(mode);
+      if(!claudePlanSet(id, mode, Math.max(at, Date.now()))){ noFree(); return false; }
       try{ Notifications.schedule(); }catch(e){}
       var d = new Date(at), hhmm = ("0" + d.getHours()).slice(-2) + ":" + ("0" + d.getMinutes()).slice(-2);
-      showShortToast("Свободных агентов нет — задача уйдёт сама, как только освободится первый (около " + hhmm + ")", 6000);
+      showShortToast("Свободных агентов нет — задача в очереди и уйдёт сама, как только освободится первый (около " + hhmm + ")", 6000);
       return true;
     }
     openClaudeTaskModePicker(function(mode){
       var tabId = claudePickFreeTab(); // выбор мог занять время — берём свободного на момент отправки (агентов с недоделанными задачами — в последнюю очередь)
       if(mk && mode === "fix") tabId = mk.tabId;
-      if(!tabId){ if(deferToFree() && typeof after === "function") after(); return; }
+      if(!tabId){ if(deferToFree(mode) && typeof after === "function") after(); return; }
       if(sendTaskToClaude(id, tabId, mode) && typeof after === "function") after();
     }, mk ? {title: "Агент " + mk.n + " не доделал задачу", fixLabel: "Доделать (fix.zip, тот же диалог)"} : undefined);
   }
@@ -26045,8 +26069,13 @@
       if(imgNames.length) showShortToast("Картинки задачи не отправятся: обновите приложение", 5000);
     }
     var old = claudeTaskMapLoad()[id];
-    var prev = old && old.prev !== undefined ? old.prev : (task.c.inWork || false); // при повторной отправке помним состояние ДО первой
+    var plan = claudeTaskPlanned(task) ? task.c.claudePlan : null; // запланированная задача уходит агенту: план и его срок снимаются
+    var prev = old && old.prev !== undefined ? old.prev : (plan && plan.prev !== undefined ? plan.prev : (task.c.inWork || false)); // при повторной отправке помним состояние ДО первой
     claudeTaskMapSet(id, tabId, prev, st === "queued" ? qKind : "", resume, qKind);
+    if(task.c.claudePlan){
+      if(task.c.remindAt === task.c.claudePlan.at) task.c.remindAt = null;
+      delete task.c.claudePlan;
+    }
     task.c.inWork = "work";
     saveTaskData(id, task.c);
     var n = mod.tabIds().indexOf(tabId) + 1;
@@ -26154,6 +26183,8 @@
         delete c.claudeReq; delete c.claudeN; c.inWork = prev;
         if(at){
           c.remindAt = Math.max(at, Date.now());
+          c.claudePlan = {mode: mode, prev: prev, at: c.remindAt, t: Date.now()}; // в очередь «Задач в работе» как запланированная
+          c.inWork = "work";
           saveTaskData(id, c);
           try{ Notifications.schedule(); }catch(e){}
           var d = new Date(at);
@@ -26296,11 +26327,12 @@
   // тоже в «Очереди fix.zip»: стоит в ней первой, ждущие — за ней. Выходит из очереди, когда fix.zip закоммичен (rec.done) или задачу сбросили / закрыли.
   var CLAUDE_FIX_RUN_MAX_MS = 24 * 3600 * 1000; // забытая без коммита задача не висит в очереди вечно
   function splitWorkTasksByQueue(tasks){
-    var m = claudeTaskMapLoad(), out = {active: [], plain: [], fix: []}, running = [], now = Date.now();
+    var m = claudeTaskMapLoad(), out = {active: [], plain: [], fix: []}, running = [], planned = {plain: [], fix: []}, now = Date.now();
     tasks.forEach(function(t){
       var rec = m[t.id], off = getTaskWorkState(t) === "off";
       var q = (rec && (rec.q === "plain" || rec.q === "fix") && !off) ? rec.q : "";
       if(q){ out[q].push(t); return; }
+      if(!off && t.c.claudePlan && typeof t.c.claudePlan === "object"){ planned[t.c.claudePlan.mode === "plain" ? "plain" : "fix"].push(t); return; } // запланированные — за ждущими в оболочке
       if(rec && rec.m === "fix" && !off && !rec.done && t.c.checked !== true && now - (rec.t || 0) < CLAUDE_FIX_RUN_MAX_MS){ running.push(t); return; }
       out.active.push(t);
     });
@@ -26309,6 +26341,9 @@
     out.fix.sort(byTime);
     running.sort(byTime);
     out.fix = running.concat(out.fix);
+    var byPlan = function(a, b){ return (a.c.claudePlan.t || 0) - (b.c.claudePlan.t || 0); };
+    out.plain = out.plain.concat(planned.plain.sort(byPlan));
+    out.fix = out.fix.concat(planned.fix.sort(byPlan));
     return out;
   }
   // итог фоновой отправки (claudetab.js опрашивает оболочку): успех — короткое сообщение; сбой — возвращаем сундучок в прежнее состояние
@@ -26411,7 +26446,8 @@
     }
     if(isGroupTaskId(id) && isGroupTasksReadOnly()) return finish("skip", "Задача " + q + " не отправлена агенту: общие задачи сейчас только для чтения");
     if(now - at > AUTO_SEND_LATE_MAX_MS) return finish("skip", "Задача " + q + " не отправлена агенту: время прошло больше суток назад");
-    if(getTaskWorkState(cur) !== "off") return finish("skip", "Задача " + q + " уже в работе — по часам повторно не отправляю");
+    if(getTaskWorkState(cur) !== "off" && !claudeTaskPlanned(cur)) return finish("skip", "Задача " + q + " уже в работе — по часам повторно не отправляю");
+    var planMode = claudeTaskPlanned(cur) ? (cur.c.claudePlan.mode === "plain" ? "plain" : "fix") : claudeLastMode(); // запланированная уходит в том режиме, в каком её ставили
     if(!mod || typeof mod.pickFreeTab !== "function" || typeof mod.canSendTask !== "function" || !mod.canSendTask()){
       return finish("skip", "Отправка задачи агенту работает только в приложении (APK) с обновлённой оболочкой");
     }
@@ -26420,7 +26456,7 @@
       return true;
     });
     // недоделанная (+N+) задача по часам уходит своему агенту в тот же диалог, а не любому свободному
-    var mkDue = claudeLastMode() === "fix" ? claudeTaskMarkTarget(cur) : null;
+    var mkDue = planMode === "fix" ? claudeTaskMarkTarget(cur) : null;
     var tabId = mkDue ? mkDue.tabId : claudePickFreeTab(skip);
     if(!tabId){
       var nf = typeof mod.nextFreeAt === "function" ? mod.nextFreeAt() : 0;
@@ -26429,12 +26465,13 @@
         autoSendWaitToast[wkey] = true;
         var d = nf ? new Date(nf) : null;
         var hhmm = d ? ("0" + d.getHours()).slice(-2) + ":" + ("0" + d.getMinutes()).slice(-2) : "";
-        showShortToast("Свободных агентов нет — задача " + q + " уйдёт, как только освободится первый" + (hhmm ? " (в " + hhmm + ")" : ""), 6000);
+        showShortToast("Свободных агентов нет — задача " + q + " в очереди и уйдёт, как только освободится первый" + (hhmm ? " (в " + hhmm + ")" : ""), 6000);
       }
+      if(!claudeTaskPlanned(cur) && claudePlanSet(id, planMode, at)) taskUiRefresh(id, true); // срок наступил, агентов нет — задача встаёт в очередь «Задач в работе»
       return {state: "wait", retryAt: nf ? nf + 1000 : now + 15000};
     }
     autoSendHold[tabId] = now;
-    if(!sendTaskToClaude(id, tabId, claudeLastMode())){ delete autoSendHold[tabId]; return finish("skip"); } // причину показал sendTaskToClaude
+    if(!sendTaskToClaude(id, tabId, planMode)){ delete autoSendHold[tabId]; return finish("skip"); } // причину показал sendTaskToClaude
     var n = mod.tabIds().indexOf(tabId) + 1;
     try{
       if(window.EventLog) window.EventLog.add("Задача «" + label + "» поставлена в работу агенту Claude" + (n ? " " + n : "") + " по часам", {at: now, key: "task-autosend:" + id + ":" + at});
@@ -28397,6 +28434,7 @@
       '<span class="task-icon-btn task-worktasks-btn">' + TASK_MOVE_ICON_SVG("worktasks") + '</span> не в работе → ' +
       '<span class="task-icon-btn task-worktasks-btn active has-claude-num"><span class="task-claude-num">2</span></span> в работе, отправлена во вкладку Claude 2. ' +
       "Нажатие открывает выбор вкладки Claude (1, 2, 3 …, сколько их создано). Приложение в фоне скачивает свежую версию репозитория и отправляет архив вместе с текстом задачи в новый диалог выбранной вкладки; сама задача переходит на вкладку «Задачи в работе». " +
+      "Нет свободных агентов — долгое нажатие на неактивный сундучок ставит задачу в очередь (кольцо без цифры): она уйдёт сама, когда освободится первый. " +
       "Долгое нажатие (около четверти секунды) снимает отметку совсем."
     );
     html += iconRow(
