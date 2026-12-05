@@ -1,5 +1,6 @@
 /* ===========================================================================
    modals.css
+   Версия: 24.8 (05.12) — вращающаяся дуга «агент работает» (`taskAgentSpin`) больше не рисуется у значка с миниатюрой телефона (`.num-remote`): такой агент работает на другом устройстве, а крутится значок только там, где автоматизация агента идёт на самом этом устройстве. Откат: modals.css 24.7.
    Версия: 24.7 (05.12) — миниатюра телефона у номера агента, работающего на другом устройстве (`.num-remote`, `.task-claude-phone`, my.js 169.3). Откат: modals.css 24.6.
    Версия: 24.6 (05.12) — нижний ряд вкладок листается (`.settings-tabs-gear.lt-gear-scroll`, my.js 166.0): когда язычки не помещаются даже при минимальной ширине, ряд прокручивается по горизонтали. Откат: modals.css 24.5.
    Версия: 24.5 (04.12) — значок «стол N» у проекта-страницы стола в строке проекта (`.task-desk-badge`, my.js 165.2).
@@ -1938,11 +1939,11 @@
   /* агент работает над задачей прямо сейчас (значок с номером, не в очереди и fix.zip ещё не закоммичен): по краю круга бежит белая дуга с затухающим хвостом.
      Дуга — SVG-картинка (работает и в старых WebView без conic-gradient), крутится непрерывно: оборот за --agent-spin (4 с — как кольцо шага в плавающем острове, где дуга
      сдвигается на 45° раз в полсекунды). Хвост из четырёх отрезков с нарастающей непрозрачностью, голова закруглена — вид «загрузки» без рывков. */
-  .task-icon-btn.task-worktasks-btn.active.has-claude-num:not(.committed):not(.is-queued){
+  .task-icon-btn.task-worktasks-btn.active.has-claude-num:not(.committed):not(.is-queued):not(.num-remote){
     position:relative;
     --agent-spin:4s;
   }
-  .task-icon-btn.task-worktasks-btn.active.has-claude-num:not(.committed):not(.is-queued)::after{
+  .task-icon-btn.task-worktasks-btn.active.has-claude-num:not(.committed):not(.is-queued):not(.num-remote)::after{
     content:"";
     position:absolute;
     left:0;top:0;right:0;bottom:0;
@@ -3298,7 +3299,7 @@ html.lefty .task-joint-menu-popup > *{ direction:ltr; }
   box-shadow:inset 0 0 0 1px var(--wood), inset 0 0 0 3px #fff;
 }
 /* карточка: у кнопки рамка 2px — дуга идёт по её внешнему краю */
-.task-body.task-card .task-icon-btn.task-worktasks-btn.active.has-claude-num:not(.committed):not(.is-queued)::after{
+.task-body.task-card .task-icon-btn.task-worktasks-btn.active.has-claude-num:not(.committed):not(.is-queued):not(.num-remote)::after{
   left:-2px;top:-2px;right:-2px;bottom:-2px;
 }
 /* напоминание: без напоминания — обычная круглая кнопка с часами; стоит — овал с часами и временем (число слева — если другой день) */

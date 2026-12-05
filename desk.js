@@ -1,5 +1,6 @@
 /* ===========================================================================
    desk.js
+   Версия: 13.2 (05.12) — в нижнем ряду стола кнопка «Аа» (`deskFontBtn`) с ползунком (`deskFontBar`): размер шрифта задач на столе. Это тот же размер, что у «Аа» на вкладках задач, — общий для задач во всём приложении (`tasksApi.fontBind`, my.js 169.4), а не отдельная настройка стола; шрифт книг, заметок и чтения регулируется как раньше. Нужны desk.js, my.js, modals.css (+ sw.js). Откат: desk.js 13.1.
    Версия: 13.1 (05.12) — расстояния между карточками задач на одном столе одинаковы на телефоне и планшете. Причина: положения хранятся в долях ширины листа, а ширину обычной (не растянутой вручную, `fit`) карточки брали из `listCardW` — колонки вкладок задач, у телефона она почти во весь лист, у планшета половина; карточки на телефоне выходили вдвое шире и наезжали друг на друга. Теперь ширина обычной карточки — `FIT_W` долей листа (`fitCardW`, 0,48), одна на всех устройствах, как у картинки; `listCardW` остался только базой вёрстки внутри карточки (число строк текста и кнопки как во вкладках), на экране карточка масштабируется до `fitCardW`. Текст на телефоне при масштабе стола 100 % стал мельче (щипком стол увеличивается). Нужен только desk.js (+ sw.js). Откат: desk.js 13.0.
    Версия: 13.0 (05.12) — три исправления «Стола». (1) Масштаб и положение окна на столе запоминаются на каждом устройстве отдельно (localStorage `deskView_v1`, по странице; в облако НЕ идут): раньше при каждом открытии вкладки стол сбрасывался на 100 % и в начало. Хранится в долях ширины листа, поэтому не зависит от поворота экрана. Сдвиг и масштаб больше не «поправляются» сами при фоновой перерисовке (только жестом или при смене размера окна). (2) Раскладка между устройствами сливается ПО ПРЕДМЕТАМ, а не страницей целиком: у каждого предмета и рисунка своя метка последней правки `u` (общие часы `data.hlc` — сдвиг часов телефонов не мешает), у страницы — «надгробия» удалённых предметов `del`. Новая запись из облака объединяется с локальной: побеждает более свежая правка именно этого предмета, чужое перемещение не стирает свои неотправленные правки и не откатывает остальные предметы; в запись уходят точные координаты каждого предмета. (3) Новая задача не двигает ничего: карточка задачи получила постоянный id `k<taskId>`, поэтому два устройства, положившие карточку одной и той же задачи, дают ОДНУ карточку (раньше — две, лишняя удалялась, и оставшаяся «прыгала»); карточка, выложенная автоматически (`placeProjectTasks`), встаёт в свободное место по самой странице (`autoSlot`, не зависит от окна и устройства), ждёт `AUTO_GRACE_MS`, пока автор пришлёт свою, и уступает любой карточке, положенной руками (`u` = 1). Новая задача со стола по-прежнему встаёт в видимое свободное место. Окно стола не прокручивается браузером при фокусе в карточке. Нужен только desk.js (+ sw.js). Откат: desk.js 12.0.
    Версия: 12.0 (05.12) — новая задача проекта доходит до Стола другого устройства сразу и не пропадает по дороге. Раньше: (1) открытый стол опрашивал облако только про раскладку, а сама задача едет другим каналом (задачи), который сверялся раз в минуту — карточка приходила, а задачи под ней ещё не было; (2) хуже того, `pruneTasks` принимал «задачи ещё нет» за «задачи нет» и выкидывал только что пришедшую карточку, после чего страница без неё уходила в облако и стирала карточку у автора. Теперь: (1) карточку, чья задача на этом устройстве ещё не пришла вовсе (ни записи, ни надгробия — `tasksApi.unknown`), стол не трогает до `PENDING_TASK_MS`, а `askTasksNow` сразу просит у облака задачи (`syncApi.pullTasks`, не чаще раза в `ASK_TASKS_MIN_MS`); (2) опрос открытого стола идёт каждые `PULL_WATCH_MS` = 3 с (было 4 с) и спрашивает и раскладку, и задачи (my.js 169.0). Выполненные и удалённые задачи по-прежнему уходят со стола сразу. Нужны desk.js и my.js 169.0. Откат: desk.js 11.1 и my.js 168.0.
@@ -1326,6 +1327,12 @@ var MAX_ZOOM = 5;
         "-webkit-tap-highlight-color:transparent;}" +
       "#deskTabRoot .desk-ib svg{width:100%;height:100%;}" +
       "#deskTabRoot .desk-ib[disabled]{opacity:.35;}" +
+      "#deskTabRoot .desk-ib.desk-aa{padding:0;font-size:14px;font-weight:700;line-height:1;font-family:inherit;}" +
+      "#deskTabRoot .desk-fs{position:absolute;right:var(--fab-gap,8px);bottom:calc(var(--fab-size,30px) + var(--fab-gap,8px) * 2 + 4px);z-index:7;display:none;align-items:center;width:260px;max-width:calc(100% - 12px);padding:4px 10px;box-sizing:border-box;border-radius:10px;" +
+        "border:1px solid var(--groove-shadow,rgba(0,0,0,.35));background:#fffef8;box-shadow:0 2px 8px rgba(0,0,0,.35);pointer-events:auto;}" +
+      "#deskTabRoot .desk-fs.open{display:flex;}" +
+      "#deskTabRoot .desk-fs .fontsize-bar-range{flex:1 1 auto;min-width:0;margin:0 6px;}" +
+      "#deskTabRoot .desk-fs .fontsize-bar-val{flex:0 0 auto;min-width:4.4em;text-align:right;font-size:12px;}" +
       "#deskTabRoot .desk-ib.armed{background:#c62828;border-color:#c62828;color:#fff;}" +
       "#deskTabRoot .desk-ib.on{background:#7F00FF;border-color:#7F00FF;color:#fff;}" +
       "#deskTabRoot .desk-dot{display:block;width:100%;height:100%;border-radius:50%;border:2px solid rgba(0,0,0,.4);box-sizing:border-box;}" +
@@ -1485,6 +1492,9 @@ var MAX_ZOOM = 5;
           '<button type="button" class="desk-ib" id="deskColorBtn" title="Цвет"></button>' +
         '</div>' +
         '<div class="desk-pal" id="deskPalette">' + paletteHtml() + '</div>' +
+        '<div class="desk-fs" id="deskFontBar"><div id="deskFontPop" style="display:none;"></div>' +
+          '<input type="range" class="fontsize-bar-range" id="deskFontRange" min="-6" max="12" step="1" value="0" aria-label="Размер шрифта задач">' +
+          '<span class="fontsize-bar-val" id="deskFontVal"></span></div>' +
         '<div class="desk-tp" id="deskTaskPick"><div class="desk-tp-box" id="deskTaskPickBox"></div></div>' +
         '<div class="desk-dlg" id="deskDlg"><div class="desk-dlg-box">' +
           '<div class="desk-dlg-cap" id="deskDlgCap" style="display:none;"></div>' +
@@ -1523,6 +1533,7 @@ var MAX_ZOOM = 5;
             '<button type="button" class="desk-ib" id="deskMarkEditBtn" title="Изменить текст" style="display:none;">' + ICON.text + '</button>' +
             '<button type="button" class="desk-ib" id="deskDelMarkBtn" title="Удалить рисунок">' + ICON.trash + '</button>' +
           '</div>' +
+          '<button type="button" class="desk-ib desk-aa" id="deskFontBtn" title="Размер шрифта задач">Аа</button>' +
           '<button type="button" class="desk-ib fullscreen-mode-btn" id="deskFullscreenBtn" title="Полноэкранный режим"></button>' +
         '</div>' +
         '<input type="file" id="deskFileInput" accept="image/*" style="display:none;">' +
@@ -2789,6 +2800,28 @@ var MAX_ZOOM = 5;
     }, 350);
   }
 
+  // «Аа» стола: ползунок размера шрифта ЗАДАЧ (общий для задач во всём приложении; работает через my.js → MdEditor.setTaskFontSizeStep)
+  function bindFontUi(){
+    var btn = q("deskFontBtn"), bar = q("deskFontBar"), pop = q("deskFontPop");
+    if(!btn || !bar || !pop) return;
+    var sync = (tasksApi && tasksApi.fontBind) ? tasksApi.fontBind(pop, bar) : null;
+    if(!sync){ btn.style.display = "none"; return; }
+    function setOpen(on){
+      pop.classList.toggle("open", !!on);
+      btn.classList.toggle("on", !!on);
+      sync();
+    }
+    btn.addEventListener("mousedown", function(ev){ ev.preventDefault(); });
+    btn.addEventListener("click", function(){ setOpen(!pop.classList.contains("open")); });
+    // касание самого стола закрывает ползунок
+    var st = stageEl();
+    if(st){
+      var closeFs = function(){ if(pop.classList.contains("open")) setOpen(false); };
+      st.addEventListener("touchstart", closeFs, true);
+      st.addEventListener("mousedown", closeFs, true);
+    }
+  }
+
   function bindMarkUi(){
     q("deskDrawBtn").addEventListener("click", function(){
       drawOpen = !drawOpen;
@@ -2813,6 +2846,7 @@ var MAX_ZOOM = 5;
       if(armed === "mark"){ disarm(); deleteMark(selMark); return; }
       arm("mark", "deskDelMarkBtn", "Нажмите ещё раз — рисунок удалится");
     });
+    bindFontUi();
     q("deskDlgOk").addEventListener("click", okTextDlg);
     q("deskDlgCancel").addEventListener("click", closeTextDlg);
     var fsb = q("deskFullscreenBtn");
