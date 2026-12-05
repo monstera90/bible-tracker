@@ -1,5 +1,6 @@
 /* ===========================================================================
    desk.js
+   Версия: 11.1 (05.12) — раскладка стола доходит до другого устройства быстро и надёжно: (1) отправка изменённых страниц — через 0,3 с вместо 1,5 с (`SYNC_DELAY_MS`), облачная сверка сразу после неё; (2) если движок отказал в записи страницы (`savePage` вернул `ok:false`), подпись «уже отправлено» снимается и страница уходит повторно (раньше правка молча считалась отправленной и терялась); (3) пока вкладка «Стол» открыта и приложение на экране, стол раз в `PULL_WATCH_MS` спрашивает облако о чужих правках (`startPullWatch`; запрос — дешёвый «маячок», полный узел скачивается только если что-то изменилось) — раньше второе устройство забирало раскладку только при открытии вкладки или при собственной сверке; (4) запись страницы без `projectId` (старое устройство) больше не стирает проект страницы на этом устройстве; (5) `pageTaskIds(projectId)` — задачи, карточки которых лежат на странице проекта (my.js 167.1: экран «Все задачи проекта» показывает их, даже если у задачи снята привязка `nextForProjectId` или она лежит не в Inbox/Next). Нужны desk.js и my.js 167.1. Откат: desk.js 11.0 и my.js 167.0.
    Версия: 11.0 (05.12) — стол стал бесконечной координатной плоскостью. Положение предмета — его ЛЕВЫЙ ВЕРХНИЙ угол (`x`, `y`), размер — ширина `w` (высота = `w` × `ar`); всё в долях ширины листа (`board.w`, она не зависит от поворота экрана), поэтому у разных устройств одни и те же числа дают одну и ту же раскладку. Раньше при показе предметы «прижимались» к краям листа (высота листа у каждого устройства своя, а у горизонтального экрана ещё и росла вместе с содержимым): записанное на одном устройстве показывалось на другом иначе, а при повороте нижние вещи сдвигались. Теперь на показе НИЧЕГО не подгоняется: предмет, картинка, задача, карточка и рисунок лежат ровно там, где записаны, в том числе за границами листа и за краем экрана (допустимо ±`COORD_LIM` ширин листа) — стол может открыться, а предметы быть вне экрана, это нормально: масштабировать и двигать стол можно до любой вещи (`worldBox` = лист ∪ все предметы и рисунки; `panRange` считает сдвиг по нему). Размер предмета не ограничен листом (до `MAX_ITEM_W` ширин) и вместе с положением уходит в запись страницы (облако, тот же личный канал движка, что и у личных задач). Новые предметы встают в свободное место ВИДИМОЙ части стола (`viewFr`). Нижний ряд кнопок больше не перекрывает стол: окно стола кончается над рядом (`.desk-stage{margin-bottom}`), предметы под кнопки не заезжают. Перед сворачиванием приложения несохранённые правки сразу уходят движку (`flushNow`). Данные не менялись, нужен только desk.js (+ sw.js). Откат: desk.js 10.1.
    Версия: 10.1 (04.12) — карточка задачи на столе двигается и ВЛЕВО-ВПРАВО, а не только вверх-вниз: на телефоне она почти во всю ширину листа (`listCardW` = ширина − 16 px), и по горизонтали ей не было места. Теперь широкой карточке разрешён свес за край листа (`taskOverhang`: не меньше половины карточки остаётся на виду; у карточки ≤ ½ листа свеса нет). Правки: `taskRect`, `moveGesture` (перемещение, щипок, растяжение). Нужен только desk.js. Откат: desk.js 10.0.
    Версия: 10.0 (04.12)
@@ -110,7 +111,8 @@ var MAX_ZOOM = 5;
   var IDB_MS = 8000;            // сколько ждём IndexedDB, мс; не ответил — картинка идёт в запасное хранилище
   var PICK_KEY = "deskPickAt_v1"; // метка «выбор файла открыт»; осталась после перезагрузки страницы — приложение перезапустилось во время выбора
   var LS_PREFIX = "deskImg_";   // запасное хранение картинки в localStorage, если IndexedDB не отвечает
-  var SYNC_DELAY_MS = 1500;     // пауза между правкой и отправкой изменённых страниц в облако
+  var SYNC_DELAY_MS = 300;      // пауза между правкой и отправкой изменённых страниц в облако
+  var PULL_WATCH_MS = 4000;     // как часто открытый стол спрашивает облако о чужих правках раскладки
   var INCOMING_KEY = "deskImgIncoming_v1"; // картинки, пришедшие с других устройств раньше, чем пришла страница с ними (чтобы не качать повторно)
   var syncApi = (deps && deps.sync) || null; // облако раскладки (my.js): savePage/removePage/saveMeta/cloudSoon/pull/syncImages/registerImage/unregisterImage
 
@@ -164,6 +166,8 @@ var MAX_ZOOM = 5;
   var carrySwallowUntil = 0;  // до этого момента гасим клики после того, как предмет поставлен (иначе клик попадёт в карточку)
   var saveTimer = null;
   var syncTimer = null;       // отложенная отправка изменённых страниц в облако
+  var pullTimer = null;       // опрос облака на открытом столе (startPullWatch)
+  var pullBusy = false;       // предыдущий запрос ещё идёт
   var pendingRecs = null;     // чужие записи, принятые во время жеста/ввода текста — применим, когда он кончится
   var applyTimer = null;
   var toastTimer = null;
@@ -303,6 +307,22 @@ var MAX_ZOOM = 5;
     if(syncTimer) clearTimeout(syncTimer);
     syncTimer = setTimeout(pushNow, SYNC_DELAY_MS);
   }
+  // движок мог отказать в записи (нет области синхронизации, ошибка хранилища): тогда страница НЕ отправлена — снимаем подпись «отправлено»,
+  // чтобы следующая отправка взяла её снова (метка `t` остаётся прежней)
+  function retryPush(){
+    if(syncTimer) return;
+    syncTimer = setTimeout(pushNow, 5000);
+  }
+  function watchSave(pg, sig, res){
+    if(!res || typeof res.then !== "function") return;
+    res.then(function(r){
+      if(r && r.ok === false){
+        if(pg.s === sig) pg.s = null;
+        dlog("движок не принял страницу, повторю");
+        retryPush();
+      }
+    }, function(){ if(pg.s === sig) pg.s = null; retryPush(); });
+  }
   // отдать движку всё, что изменилось с прошлой отправки: страницы (по подписи), удалённые страницы, порядок
   function pushNow(){
     syncTimer = null;
@@ -317,7 +337,7 @@ var MAX_ZOOM = 5;
       if(!pg.t || pg.s) pg.t = Math.max(now, (pg.t || 0) + 1);
       pg.s = sig;
       dirty = true;
-      try{ syncApi.savePage("pg-" + pg.id, pageContent(pg), pg.t); }catch(e){ dlog("не отдал страницу движку: " + (e && e.message ? e.message : e)); }
+      try{ watchSave(pg, sig, syncApi.savePage("pg-" + pg.id, pageContent(pg), pg.t)); }catch(e){ pg.s = null; retryPush(); dlog("не отдал страницу движку: " + (e && e.message ? e.message : e)); }
     }
     for(var gid in data.gone){
       if(!data.gone.hasOwnProperty(gid)) continue;
@@ -392,7 +412,7 @@ var MAX_ZOOM = 5;
         var oldPid = loc.projectId;
         loc.items = cleanItems(rec.c.items);
         loc.marks = cleanMarks(rec.c.marks);
-        setPageProject(loc, rec.c.projectId);
+        if(rec.c.projectId || !loc.projectId) setPageProject(loc, rec.c.projectId); // запись без проекта (старое устройство) проект страницы не стирает
         setPageExtra(loc, rec.c);
         if(oldPid && oldPid !== loc.projectId) dropEmptyProject(oldPid); // на двух устройствах сразу завели проект одной странице — лишний пустой уходит
         loc.t = rec.t;
@@ -525,6 +545,18 @@ var MAX_ZOOM = 5;
       if(data.pages[i].projectId === projectId) return { n: i + 1, total: data.pages.length, tasks: liveTaskCount(data.pages[i]) };
     }
     return null;
+  }
+  // my.js: id задач, чьи карточки лежат на странице этого проекта (для экрана «Все задачи проекта»)
+  function pageTaskIds(projectId){
+    var out = [];
+    if(!projectId) return out;
+    if(!data) data = loadData();
+    for(var i = 0; i < data.pages.length; i++){
+      if(data.pages[i].projectId !== projectId) continue;
+      var its = data.pages[i].items;
+      for(var j = 0; j < its.length; j++) if(its[j].type === "task" && its[j].taskId && out.indexOf(its[j].taskId) < 0) out.push(its[j].taskId);
+    }
+    return out;
   }
   // у каждой страницы есть проект. Пока задачи не сверены с облаком — ничего не делаем (проект мог уже существовать).
   // Нетронутую стартовую страницу (заглушку нового устройства) пропускаем, пока withStub не true: пришедшие страницы её заменят.
@@ -2503,6 +2535,24 @@ var MAX_ZOOM = 5;
     syncDrawUi();
   }
 
+  // открытый стол сам спрашивает облако, не появилась ли чужая правка раскладки (облако само ничего не присылает).
+  // Запрос дешёвый: сначала точечная проверка «маячка» узла, полный узел качается, только если он изменился (syncengine_transport.js).
+  function startPullWatch(){
+    if(pullTimer) clearInterval(pullTimer);
+    pullBusy = false;
+    pullTimer = setInterval(function(){
+      if(!rootEl()){ clearInterval(pullTimer); pullTimer = null; return; }
+      var poll = syncApi && (syncApi.poll || syncApi.pull);
+      if(pullBusy || !poll) return;
+      if(typeof document !== "undefined" && document.visibilityState === "hidden") return;
+      pullBusy = true;
+      var done = function(){ pullBusy = false; };
+      try{
+        var pr = poll.call(syncApi);
+        if(pr && typeof pr.then === "function") pr.then(done, done); else done();
+      }catch(e){ done(); }
+    }, PULL_WATCH_MS);
+  }
   function startSizeWatch(){
     if(sizeTimer) clearInterval(sizeTimer);
     lastSize = "";
@@ -3103,6 +3153,7 @@ var MAX_ZOOM = 5;
     }
     syncDrawUi();
     startSizeWatch();
+    startPullWatch();
     try{
       var pk = parseInt(localStorage.getItem(PICK_KEY) || "0", 10);
       if(pk){
@@ -3124,6 +3175,7 @@ var MAX_ZOOM = 5;
     tasksChanged: tasksChanged, // my.js: задачи изменились (выполнены/удалены) — убрать их карточки со стола, перерисовать изменившиеся
     relayoutTasks: relayoutTasks, // my.js: общий вид карточек задач изменился (размер шрифта/значков) — пересчитать размеры карточек на столе
     refreshTask: refreshTask,   // my.js: у задачи изменился статус агента/время/приоритет — перерисовать её карточку
+    pageTaskIds: pageTaskIds,   // my.js: задачи, лежащие карточками на странице проекта
     applyRemote: applyRemote,   // my.js: записи раскладки, пришедшие с других устройств
     resyncAll: resyncAll,       // my.js: сменилась область синхронизации — отправить раскладку заново
     projectInfo: projectInfo,   // my.js: «проект — страница стола?» → { n, total, tasks } (подпись, красная подсветка, предупреждение при удалении)

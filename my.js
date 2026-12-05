@@ -1,6 +1,7 @@
 /* ===========================================================================
    my.js
    Основная логика приложения «График чтения Библии»
+    Версия: 167.1 (05.12) — «Стол» (desk.js 11.1): (1) раскладка уходит в облако сразу после правки (`deskSyncApi.cloudSoon` — 0,3 с вместо 2,5 с) и открытый стол сам проверяет облако (`deskSyncApi.poll` → `deskCloudSyncSoon(0)`: общая склеенная сверка binding'а, сначала дешёвый маячок `desk_meta`); (2) `getProjectLinkedTasks` добавляет к привязанным задачам те, чьи карточки лежат на странице стола этого проекта (`Desk.pageTaskIds`) — экран «Все задачи проекта» больше не показывает «0 задач», когда на столе они есть. Откат: my.js 167.0 и desk.js 11.0.
     Версия: 167.0 (05.12) — экран «Сегодня»: (1) карточка «ИПКД» (того же размера, что все карточки приложения; нажатие открывает вкладку ИПКД; показывается только если публикация ИПКД загружена — `ipkdFileExists`, иначе нет ни карточки, ни намёка); (2) карта дней «Мой дневник» убрана с экрана и стала пунктом единого экрана карт (`mapsNavProvider`: ключ `diary`, `openDiaryMap` из itemcards.js 55.2); `openTodayDayNote` удалена. today.js 2.0. Откат: my.js 166.0.
     Версия: 166.0 (05.12) — вкладка «Сегодня» (`set2s_20`) перенесена из бокового ряда «Активности» в нижний ряд: самостоятельный нижний язычок (`isTodayBottomTab`, входит в `isStandaloneBottomTab`/`updateNotesWide`/`bottomHighlightIds`/`computeBottomOwner`), по умолчанию второй слева, сразу после «Настройки и статистика»; место меняется перетаскиванием (зона «bottom» в `tabReorderGroups`). Нижний ряд теперь листается: если язычки не помещаются даже в самом узком виде — класс `lt-gear-scroll` (`updateGearRowScroll`/`revealActiveGearTab`), листание пальцем, мышью и колесом. Откат: my.js 165.2.
     Версия: 165.2 (04.12) — «Стол»: у каждой страницы стола есть свой проект (desk.js 9.4). В `deskTasksApi` — `projectExists`/`projectDeleted` (по «надгробию» задачи)/`createDeskProject` (имя «Стол N», первое свободное)/`removeDeskProject` (снимает привязку задач и удаляет проект); `projectTasks` отдаёт признак `has` (в задаче есть текст). Вкладка «Projects»: у проекта-страницы стола в строке значок «стол N»; красным (`task-text-red`) он подсвечивается, пока нет ни активных задач проекта, ни карточек задач на самом столе (`projectIsRed`). Удаление такого проекта (крестик в строке, в архиве) сначала спрашивает коротким предупреждением (`confirmDeskProjectDelete`): вместе с проектом удалится страница стола. Откат: my.js 165.1 и desk.js 9.3.
@@ -7870,8 +7871,9 @@
     savePage: function(id, c, t){ return getDeskBinding().save(id, c, t); },
     removePage: function(id, t){ return getDeskBinding().remove(id, t); },
     saveMeta: function(c, t){ return getDeskBinding().save("meta", c, t); },
-    cloudSoon: function(){ deskCloudSyncSoon(2500); },
+    cloudSoon: function(){ deskCloudSyncSoon(300); }, // 167.1: раскладка уходит сразу после правки (раньше через 2,5 с)
     pull: function(){ return deskCloudSyncNow(); },
+    poll: function(){ deskCloudSyncSoon(0); return Promise.resolve(); }, // 167.1: опрос открытого стола — через общую склеенную сверку binding'а (маячок → полный узел только при изменении)
     syncImages: function(force){ return syncFileRegistry("desk", undefined, force ? {force: true} : undefined); },
     registerImage: function(id, size){ return registerFileInRegistry("desk", id, id, size); },
     unregisterImage: function(id){ return registerFileDeletion("desk", id); }
@@ -24448,6 +24450,19 @@
   // (openTaskNextPicker) и стола (deskTasksApi.projectTasks): что видно в проекте, то можно поставить на стол, и наоборот.
   function getProjectLinkedTasks(projectId){
     var list = getTasksForTab("next").concat(getTasksForTab("inbox")).filter(function(t){ return t.c.nextForProjectId === projectId; });
+    // 167.1: задачи, чьи карточки лежат на странице стола этого проекта, — тоже задачи проекта, даже если привязка (nextForProjectId)
+    // у них снята (перенос на другую вкладку, чужая версия записи) или они лежат не в Inbox/Next. Иначе проект «пуст», а на столе задачи есть.
+    try{
+      if(typeof Desk !== "undefined" && Desk && Desk.pageTaskIds){
+        var have = {};
+        list.forEach(function(t){ have[t.id] = true; });
+        Desk.pageTaskIds(projectId).forEach(function(tid){
+          if(have[tid]) return;
+          var dt = getTaskById(tid);
+          if(dt && dt.c && dt.c.checked !== true && dt.c.tab !== "projects"){ list.push(dt); have[tid] = true; }
+        });
+      }
+    }catch(eDesk){}
     return list.sort(function(a,b){ return (a.c.createdAt != null ? a.c.createdAt : a.t) - (b.c.createdAt != null ? b.c.createdAt : b.t); });
   }
   // Кнопка "глаз" внизу вкладки "Next". Значение переживает перезагрузку страницы (localStorage),
