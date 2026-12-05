@@ -1,4 +1,5 @@
 package com.app.lifetracker
+// Версия: 3.3 (05.12) — остановка «токены кончились» отключает автопродление запуска ([AgentRuns.Run.autoRenew]): задачу теперь ставит в очередь «ждёт агента N» страница (my.js 169.9) и в назначенное время отправляет в тот же диалог со свежим архивом; «Дальше» от автопродления в этот же момент мешало бы. Откат: ClaudeTabs.kt 3.2.
 // Версия: 3.2 (04.12) — нет интернета ([NetState]): [sendTask] задачу не принимает, «Привет» (всем и по расписанию) не отправляется — расписание повторит проход, когда сеть вернётся. Откат: ClaudeTabs.kt 3.1.
 // Версия: 2.10 (03.12)
 // Версия: 3.1 (02.12) — «доделать в том же диалоге» (+N+ у задачи): [sendTask] получил признак `resume` — задача fix.zip уходит не в новый чат, а в прежний чат этого агента ([ClaudeTaskChats]) с текстом «Доделай работу…» и свежим архивом; остановленные запуски задачи закрываются ([AgentRuns.supersede]). Остановка «токены кончились» запоминается для страницы ([AgentRuns.onTokenStop] → [ClaudeTaskChats.noteStop]). Откат: ClaudeTabs.kt 3.0.
@@ -69,7 +70,10 @@ class ClaudeTabs(private val appCtx: Context) {
             override fun load(): String = sp.getString("tabs", "") ?: ""
             override fun save(data: String) { sp.edit().putString("tabs", data).apply() }
         })
-        AgentRuns.onTokenStop = { r -> ClaudeTaskChats.noteStop(appCtx, r.reqId, r.tabId, numberOf(appCtx, r.tabId)) } // красный крестик у задачи → страница ставит +N+ и снимает сундучок
+        AgentRuns.onTokenStop = { r ->
+            r.autoRenew = false // страница ставит задачу «ждёт агента N» на время сброса токенов и сама отправит её в тот же диалог со свежим архивом — «Дальше» от автопродления не нужно
+            ClaudeTaskChats.noteStop(appCtx, r.reqId, r.tabId, numberOf(appCtx, r.tabId))
+        } // красный крестик у задачи → страница ставит +N+ и ставит задачу в очередь «ждёт агента N»
         ClaudeQueue.attach(this, appCtx)
         AgentKeepAlive.attach(appCtx)
         AgentHelloSchedule.attach(this, appCtx) // «Привет» по расписанию: будильник, догон пропущенного, опрос

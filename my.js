@@ -1,6 +1,7 @@
 /* ===========================================================================
    my.js
    Основная логика приложения «График чтения Библии»
+    Версия: 169.9 (05.12) — красный крестик у агента («токены кончились», +N+): задача больше не пропадает из очереди. `onClaudeTaskStop` оставляет её «в работе» и ставит в очередь как запланированную на время, когда у агента N сбросятся токены (`claudeStopRetryAt`: `ClaudeTabMod.tokenWaitEnd`, иначе остановка + 5 ч 1 мин; `claudePlanSet`, срок `c.remindAt` — часы у задачи показывают это время), номер агента остаётся (`c.claudeN`), сундучок с цифрой N в очереди, подсказка «Ждёт агента N: уйдёт в ЧЧ:ММ» (`claudeTaskWaitAgent`). Пока агент N ждёт свою задачу, другим задачам он в авто-режиме не достаётся совсем (`claudeWaitingTabIds` в `claudePickFreeTab`; раньше его брали «в последнюю очередь»). В назначенное время `sendDueTaskToFreeClaude` отправляет задачу тому же агенту в тот же диалог — свежий архив репозитория и текст «Доделай работу…» (`queueTaskResume`); если токены к сроку не сбросились, срок сдвигается на настоящий. Откат: my.js 169.8, AgentRuns/ClaudeTabs без `autoRenew = false` при остановке.
     Версия: 169.8 (05.12) — отметка «агент выполнил задачу» (fix.zip закоммичен, белая окантовка сундучка с цифрой) видна на всех устройствах: на «Столе» и во вкладках задач. Причина: отметка лежала только в локальной записи `claudeTaskTabs_v1` (`done`) основного устройства и в синхронизируемую задачу не попадала, поэтому второе устройство рисовало сундучок без окантовки. Теперь `onClaudeTaskCommit` пишет в саму задачу `c.claudeDone` (время коммита), `claudePublishNumbers` дописывает её для уже закоммиченных задач, а `claudeTaskCommitted` читает и локальную запись, и `c.claudeDone`. Поле снимается там же, где снимается номер агента (`c.claudeN`): сброс сундучка, новая отправка, отказ/сбой, остановка по токенам. Стол перерисовывает карточку сам — `sig` уже включает `c` и `claudeTaskCommitted`. Откат: my.js 169.7.
     Версия: 169.7 (05.12) — задача с картинкой не уходит агенту, пока картинка не синхронизировалась на основное устройство (`claudeWaitTaskImages` в `sendTaskToClaude`): раньше недостающая картинка пропускалась со словами «не приложена», и агент получал задачу без информации, которая могла быть только на картинке. Теперь задача ждёт (проверка файла раз в 3 с, принудительная сверка реестра файлов раз в 15 с — личного, а у общей задачи ещё и группового, до 20 мин); не дождались или синхронизация файлов выключена — задача не отправляется, сундучок возвращается как был (`onClaudeTaskResult`), а прочитать приложенную картинку не удалось — тоже не отправляется. Сброс сундучка во время ожидания отменяет отправку. Работает и для задач, отданных со второго устройства, и для отправки по часам. Откат: my.js 169.6.
     Версия: 169.6 (05.12) — «Стол»: при правке текста задачи на столе нижний ряд кнопок поднимался над клавиатурой и после её закрытия оставался поднятым. Причина: `initTaskKeyboardLift` (`setSpacer`) добавлял в `#settingsTabContent` пустой блок высотой в перекрытие клавиатуры, а `#deskTabRoot` — flex-ребёнок этого контейнера, поэтому ужимался вместе с нижним рядом; снимался блок только по прокрутке контейнера, а на столе он не прокручивается. Теперь на столе подложка не ставится (и удержание строки `startPin` не включается).
@@ -25770,10 +25771,24 @@
     return out;
   }
   // свободный агент для задачи без закрепления: сначала те, за кем недоделанных задач нет; закреплённых — только когда остальные уже заняты
+  // id вкладок агентов, которых ждут их недоделанные задачи (+N+ с планом по часам): им других задач в авто-режиме не дают совсем
+  function claudeWaitingTabIds(){
+    var mod = window.ClaudeTabMod, out = [];
+    if(!mod || typeof mod.tabIds !== "function") return out;
+    var ids = mod.tabIds();
+    try{
+      getAllTasks().forEach(function(t){
+        var w = claudeTaskWaitAgent(t);
+        if(w && w.n <= ids.length && out.indexOf(ids[w.n - 1]) < 0) out.push(ids[w.n - 1]);
+      });
+    }catch(e){}
+    return out;
+  }
   function claudePickFreeTab(skip){
     var mod = window.ClaudeTabMod;
     if(!mod || typeof mod.pickFreeTab !== "function") return null;
     var base = (skip && skip.length) ? skip.slice() : [];
+    claudeWaitingTabIds().forEach(function(tid){ if(base.indexOf(tid) < 0) base.push(tid); });
     var withReserved = base.slice();
     claudeReservedTabIds().forEach(function(tid){ if(withReserved.indexOf(tid) < 0) withReserved.push(tid); });
     return mod.pickFreeTab(withReserved) || mod.pickFreeTab(base.length ? base : undefined);
@@ -25795,7 +25810,28 @@
     deskTaskRefresh(id);
   }
   function claudeTasksRerender(id){ taskUiRefresh(id, false); }
-  // у агента tabId кончились токены на задаче taskId (красный крестик): пометить задачу +N+ и снять сундучок
+  // когда у агента сбросятся токены (мс): время от оболочки (окно 5 ч 1 мин / лимит со страницы), иначе остановка + 5 ч 1 мин; не раньше «сейчас»
+  var CLAUDE_TOKEN_WINDOW_MS = (5 * 60 + 1) * 60 * 1000;
+  function claudeStopRetryAt(tabId, stopT){
+    var mod = window.ClaudeTabMod, now = Date.now(), at = 0;
+    try{ at = (mod && typeof mod.tokenWaitEnd === "function") ? (Number(mod.tokenWaitEnd(tabId)) || 0) : 0; }catch(e){ at = 0; }
+    if(!(at > now)) at = (stopT > 0 ? stopT : now) + CLAUDE_TOKEN_WINDOW_MS;
+    return Math.max(at, now);
+  }
+  // «ЧЧ:ММ» (или «дд.мм ЧЧ:ММ», если не сегодня)
+  function claudeClockText(at){
+    var d = new Date(at), p = function(v){ return ("0" + v).slice(-2); }, t = p(d.getHours()) + ":" + p(d.getMinutes()), n = new Date();
+    return (d.getFullYear() === n.getFullYear() && d.getMonth() === n.getMonth() && d.getDate() === n.getDate()) ? t : p(d.getDate()) + "." + p(d.getMonth() + 1) + " " + t;
+  }
+  // задача ждёт СВОЕГО агента (+N+ и план по часам): {n, at} или null. Агент N занят ею до срока — другим задачам в авто-режиме не достаётся
+  function claudeTaskWaitAgent(task){
+    if(!claudeTaskPlanned(task) || task.c.checked === true) return null;
+    var n = claudeMarkOf(task.c.text);
+    if(!n) return null;
+    var pl = task.c.claudePlan;
+    return {n: n, at: (pl && typeof pl.at === "number") ? pl.at : 0};
+  }
+  // у агента tabId кончились токены на задаче taskId (красный крестик): пометить задачу +N+ и поставить её в очередь «ждёт агента N» на время сброса токенов
   function onClaudeTaskStop(taskId, tabId, t, num){
     try{
       if(!taskId) return;
@@ -25809,12 +25845,21 @@
       if(n <= 0) return;
       var rec = claudeTaskMapLoad()[taskId];
       if(rec && rec.tab && rec.tab !== tabId) return; // задачу тем временем отправили другому агенту — это старая остановка
+      var prev = (rec && rec.prev !== undefined) ? rec.prev : (task.c.claudePlan && task.c.claudePlan.prev !== undefined ? task.c.claudePlan.prev : false);
       if(claudeMarkOf(task.c.text) !== n) task.c.text = claudeMarkSet(task.c.text, n);
-      claudeTaskMapDel(taskId);   // цифра сундучка (только на этом устройстве) снимается
-      delete task.c.claudeReq; delete task.c.claudeN; delete task.c.claudeDone; // номер агента на других устройствах — тоже
-      task.c.inWork = false;
+      claudeTaskMapDel(taskId);   // цифра сундучка (только на этом устройстве) снимается — дальше её рисует план
+      delete task.c.claudeReq; delete task.c.claudeDone;
+      task.c.claudeN = n;         // номер агента остаётся и едет на другие устройства: сундучок показывает «ждёт агента N»
+      task.c.inWork = prev;       // claudePlanSet запомнит прежнее состояние и снова поставит «в работе»
       saveTaskData(taskId, task.c);
-      showShortToast("У агента " + n + " кончились токены: задача помечена +" + n + "+ и снята с работы", 6000);
+      var at = claudeStopRetryAt(tabId, Number(t) || 0);
+      if(claudePlanSet(taskId, "fix", at)){
+        try{ Notifications.schedule(); }catch(e){}
+        showShortToast("У агента " + n + " кончились токены: задача ждёт его до " + claudeClockText(at) + " и тогда уйдёт ему же в тот же диалог", 7000);
+      }else{
+        task.c.inWork = false; delete task.c.claudeN; saveTaskData(taskId, task.c);
+        showShortToast("У агента " + n + " кончились токены: задача помечена +" + n + "+ и снята с работы", 6000);
+      }
       claudeTasksRerender(taskId);
     }catch(e){}
   }
@@ -25848,11 +25893,13 @@
     var nr = n ? claudeTaskNumberRemote(task, id) : false; // агент на другом устройстве (телефоне): рядом с цифрой миниатюра телефона
     var planned = !n && claudeTaskPlanned(task); // запланирована: свободных агентов нет, уйдёт сама (кольцо без цифры)
     if(planned) qk = "planned";
+    var wa = claudeTaskWaitAgent(task); // +N+ и план: ждёт своего агента до сброса токенов
+    if(wa){ qk = "waitagent"; if(!n) n = wa.n; }
     // слева от сундучка на вкладке «Задачи в работе»: отправить задачу выбранному агенту сразу, мимо очереди
     var sendNow = (currentSettingsTab === "worktasks" && !(isGroupTaskId(id) && isGroupTasksReadOnly()))
       ? '<button type="button" class="task-icon-btn task-sendnow-btn" data-id="' + id + '" title="Отправить сразу выбранному агенту (мимо очереди)">' + SEND_NOW_ICON_SVG + '</button>' : '';
     return sendNow + '<button type="button" class="task-icon-btn task-worktasks-btn' + taskWorktasksBtnClass(task) + (n ? ' has-claude-num' : '') + (nr ? ' num-remote' : '') + (n && claudeTaskCommitted(id) ? ' committed' : '') + (qk ? ' is-queued' : '') + '" data-id="' + id + '" title="' +
-      (qk === "planned" ? 'В очереди: ждёт свободного агента' + (task.c.claudePlan.mode === "plain" ? '' : ' (fix.zip)') : qk === "remote" ? 'Ждёт отправки с основного устройства: Claude ' + n : qk ? 'В очереди: Claude ' + n + (qk === "fix" ? ' (fix.zip)' : '') : (n ? 'В работе: отправлено в Claude ' + n : (rp ? 'Ждёт отправки свободному агенту с основного устройства' : 'В работе'))) + '">' + (n ? '<span class="task-claude-num">' + n + '</span>' + (nr ? CLAUDE_PHONE_ICON_SVG : '') : TASK_MOVE_ICON_SVG("worktasks")) + '</button>';
+      (qk === "waitagent" ? 'Ждёт агента ' + wa.n + (wa.at ? ': уйдёт в ' + claudeClockText(wa.at) : '') + ' (тот же диалог, fix.zip)' : qk === "planned" ? 'В очереди: ждёт свободного агента' + (task.c.claudePlan.mode === "plain" ? '' : ' (fix.zip)') : qk === "remote" ? 'Ждёт отправки с основного устройства: Claude ' + n : qk ? 'В очереди: Claude ' + n + (qk === "fix" ? ' (fix.zip)' : '') : (n ? 'В работе: отправлено в Claude ' + n : (rp ? 'Ждёт отправки свободному агенту с основного устройства' : 'В работе'))) + '">' + (n ? '<span class="task-claude-num">' + n + '</span>' + (nr ? CLAUDE_PHONE_ICON_SVG : '') : TASK_MOVE_ICON_SVG("worktasks")) + '</button>';
   }
   // долгое нажатие на неактивный чемоданчик: задача уходит свободному агенту (вкладке Claude без задач последние 5 ч 1 мин).
   // Режим («fix.zip» / «Обычная задача») спрашивается той же второй плашкой; вкладка выбирается после выбора режима. after() — перерисовка строки
@@ -26347,7 +26394,12 @@
         var n = (b.textContent || "").trim();
         var qk = claudeTaskQueueKind(id);
         var rp = !qk && claudeTaskRemotePending(getTaskById(id));
-        if(qk || rp){
+        var wa = claudeTaskWaitAgent(getTaskById(id)); // +N+ и план: ждёт своего агента до сброса токенов
+        if(wa){
+          b.classList.add("is-queued");
+          b.classList.remove("committed");
+          b.title = "Ждёт агента " + wa.n + (wa.at ? ": уйдёт в " + claudeClockText(wa.at) : "") + " (тот же диалог, fix.zip)";
+        }else if(qk || rp){
           b.classList.add("is-queued");
           b.classList.remove("committed");
           b.title = rp ? "Ждёт отправки с основного устройства: Claude " + n : "В очереди: Claude " + n + (qk === "fix" ? " (fix.zip)" : "");
@@ -26544,6 +26596,19 @@
     });
     // недоделанная (+N+) задача по часам уходит своему агенту в тот же диалог, а не любому свободному
     var mkDue = planMode === "fix" ? claudeTaskMarkTarget(cur) : null;
+    // токены своего агента ещё не сбросились (срок был поставлен по оценке): ждём и показываем настоящее время
+    if(mkDue && typeof mod.tokenWaitEnd === "function"){
+      var wend = 0;
+      try{ wend = Number(mod.tokenWaitEnd(mkDue.tabId)) || 0; }catch(e){ wend = 0; }
+      if(wend > now + 1000){
+        if(claudeTaskPlanned(cur) && cur.c.claudePlan.at !== wend){
+          cur.c.claudePlan.at = wend; cur.c.remindAt = wend;
+          saveTaskData(id, cur.c);
+          taskUiRefresh(id, true);
+        }
+        return {state: "wait", retryAt: wend + 1000};
+      }
+    }
     var tabId = mkDue ? mkDue.tabId : claudePickFreeTab(skip);
     if(!tabId){
       var nf = typeof mod.nextFreeAt === "function" ? mod.nextFreeAt() : 0;
