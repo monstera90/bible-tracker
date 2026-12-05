@@ -1,5 +1,6 @@
 /* ===========================================================================
    desk.js
+   Версия: 13.5 (05.12) — карточку задачи на столе можно двигать, пока она правится: палец, сдвинувшийся по полю правки (раньше долгого нажатия, 350 мс, и без выделенного текста), несёт карточку, как обычно; нажатие, долгое нажатие и выделение текста работают как раньше. Поле остаётся в фокусе, текст не теряется, после отпускания карточка стоит на новом месте (положение считается так же, как у любой карточки — по размеру уже занятой части окна стола). Откат: desk.js 13.4.
    Версия: 13.4 (05.12)
    Версия: 13.3 (05.12) — нижний ряд стола стоит поверх листа, без подложки: у `.desk-stage` убран `margin-bottom` (резерв под ряд, из-за него под кнопками была сплошная полоса фона), лист стола доходит до самого низа окна и виден за кнопками, как на остальных вкладках. Ряд кнопок «подпрыгивал» не из-за клавиатуры как таковой, а из-за пустого блока-подложки (`liftSpacer` в my.js, `initTaskKeyboardLift`), который при правке текста задачи на столе добавлялся в `#settingsTabContent` и ужимал `#deskTabRoot` (а на столе список не прокручивается, поэтому блок не снимался) — теперь на столе подъём над клавиатурой не работает (my.js 169.6).
    Версия: 13.2 (05.12) — в нижнем ряду стола кнопка «Аа» (`deskFontBtn`) с ползунком (`deskFontBar`): размер шрифта задач на столе. Это тот же размер, что у «Аа» на вкладках задач, — общий для задач во всём приложении (`tasksApi.fontBind`, my.js 169.4), а не отдельная настройка стола; шрифт книг, заметок и чтения регулируется как раньше. Нужны desk.js, my.js, modals.css (+ sw.js). Откат: desk.js 13.1.
@@ -907,6 +908,15 @@ var MAX_ZOOM = 5;
     if(!ae || !st || !ae.className || String(ae.className).indexOf("task-editable") === -1) return;
     if(!st.contains(ae)) return;
     try{ ae.blur(); }catch(e){}
+  }
+  // в открытом поле правки есть выделенный текст (его тянут за маркеры): касание поля не должно таскать карточку
+  var EDIT_DRAG_HOLD_MS = 350; // нажатие в поле правки дольше этого — выделение текста, а не перенос карточки
+  function editorHasSelection(){
+    try{
+      var sel = window.getSelection && window.getSelection(), ae = document.activeElement;
+      if(!sel || sel.isCollapsed || !sel.rangeCount) return false;
+      return !!(ae && ae.className && String(ae.className).indexOf("task-editable") !== -1);
+    }catch(e){ return false; }
   }
   function isTaskContent(target){
     var el = hitItem(target);
@@ -3207,8 +3217,9 @@ var MAX_ZOOM = 5;
             select(tid); // выбранной карточке показывается фиолетовая точка в правом нижнем углу (растянуть/сузить)
           }
           var inEd = inTaskEditor(e.target, tel);
-          // в поле правки свайп двигает каретку/выделение — но пока поле пустое, он таскает карточку (поле при этом остаётся в фокусе)
-          if(!inEd || editorEmptyAt(e.target, tel)) taskTouch = { id: tid, rx: tpt.rx, ry: tpt.ry, sx: tpt.x, sy: tpt.y, ed: inEd };
+          // 13.5: карточку можно двигать и во время правки. Касание в поле правки пока считается нажатием (каретка, долгое нажатие — выделение);
+          // карточка поедет, только если палец сдвинулся раньше долгого нажатия и в поле нет выделения (см. touchmove). Поле остаётся в фокусе
+          taskTouch = { id: tid, rx: tpt.rx, ry: tpt.ry, sx: tpt.x, sy: tpt.y, ed: inEd, empty: inEd && editorEmptyAt(e.target, tel), t0: Date.now() };
         }
         return;
       }
@@ -3232,9 +3243,11 @@ var MAX_ZOOM = 5;
         if(e.touches.length !== 1){ taskTouch = null; return; }
         var tm = localPoint(e.touches[0]);
         if(Math.abs(tm.rx - taskTouch.rx) <= DRAG_START_PX && Math.abs(tm.ry - taskTouch.ry) <= DRAG_START_PX){
-          if(taskTouch.ed && e.cancelable) e.preventDefault(); // пустое поле правки: браузер не должен начать свой жест раньше нашего
+          if(taskTouch.ed && taskTouch.empty && e.cancelable) e.preventDefault(); // пустое поле правки: браузер не должен начать свой жест раньше нашего
           return; // ещё нажатие
         }
+        // палец сдвинулся в поле правки с текстом: это выделение, а не перенос, если нажатие уже долгое или в поле есть выделенный текст
+        if(taskTouch.ed && !taskTouch.empty && (Date.now() - taskTouch.t0 > EDIT_DRAG_HOLD_MS || editorHasSelection())){ taskTouch = null; return; }
         var tit = findItem(taskTouch.id), tsz = stageSize();
         if(tit && tsz.w > 0){
           // палец сдвинулся: карточка едет за ним (как картинка); нажатия внутри карточки после этого не засчитываются

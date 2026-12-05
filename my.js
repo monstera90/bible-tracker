@@ -1,6 +1,7 @@
 /* ===========================================================================
    my.js
    Основная логика приложения «График чтения Библии»
+    Версия: 169.7 (05.12) — задача с картинкой не уходит агенту, пока картинка не синхронизировалась на основное устройство (`claudeWaitTaskImages` в `sendTaskToClaude`): раньше недостающая картинка пропускалась со словами «не приложена», и агент получал задачу без информации, которая могла быть только на картинке. Теперь задача ждёт (проверка файла раз в 3 с, принудительная сверка реестра файлов раз в 15 с — личного, а у общей задачи ещё и группового, до 20 мин); не дождались или синхронизация файлов выключена — задача не отправляется, сундучок возвращается как был (`onClaudeTaskResult`), а прочитать приложенную картинку не удалось — тоже не отправляется. Сброс сундучка во время ожидания отменяет отправку. Работает и для задач, отданных со второго устройства, и для отправки по часам. Откат: my.js 169.6.
     Версия: 169.6 (05.12) — «Стол»: при правке текста задачи на столе нижний ряд кнопок поднимался над клавиатурой и после её закрытия оставался поднятым. Причина: `initTaskKeyboardLift` (`setSpacer`) добавлял в `#settingsTabContent` пустой блок высотой в перекрытие клавиатуры, а `#deskTabRoot` — flex-ребёнок этого контейнера, поэтому ужимался вместе с нижним рядом; снимался блок только по прокрутке контейнера, а на столе он не прокручивается. Теперь на столе подложка не ставится (и удержание строки `startPin` не включается).
     Версия: 169.5 (05.12) — второе устройство не показывало номер агента у задачи, отданной через основное устройство: карточка задачи на «Столе» после слияния с облаком не перерисовывалась (обновлялся только список задач в окне), и на ней оставался чемоданчик. Теперь `rerenderAllFromState` зовёт `deskTasksChanged`. Заодно `saveTaskData` не ставит метке `t` значение меньше или равное прежнему (иначе при отстающих часах основного устройства его запись с номером агента проигрывала бы запросу второго устройства). Откат: my.js 169.4.
     Версия: 169.4 (05.12) — «Стол»: у `deskTasksApi` появился `fontBind` — привязка ползунка «Аа» стола (desk.js 13.2) к тому же размеру шрифта задач (`MdEditor.setTaskFontSizeStep`, `--task-font-size`), что и на вкладках задач; остальные шрифты (книги, заметки, чтение) не затронуты. Откат: my.js 169.3.
@@ -26020,6 +26021,38 @@
       r.readAsDataURL(blob);
     });
   }
+  // 169.2: задача с картинкой не уходит агенту, пока картинка не появилась на ЭТОМ устройстве. Раньше недостающая картинка просто пропускалась
+  // («не приложена»), и агент получал задачу без важной информации, которая могла быть только на картинке. Теперь ждём: раз в несколько секунд
+  // проверяем файл, периодически просим сверку реестра файлов (личного, а у общей задачи — ещё и группового). Отмена — если сундучок сбросили.
+  // Не ждём впустую: нет синхронизации (syncId) или она для файлов выключена — картинка сама не придёт, задача не отправляется сразу.
+  var CLAUDE_IMG_WAIT_MAX_MS = 20 * 60 * 1000, CLAUDE_IMG_WAIT_POLL_MS = 3000, CLAUDE_IMG_WAIT_SYNC_MS = 15000;
+  function claudeImageIsLocal(name){
+    if(typeof MdEditor === "undefined" || !MdEditor.getImageBlobUrl) return Promise.resolve(false);
+    return MdEditor.getImageBlobUrl(name).then(function(u){ return !!u; }).catch(function(){ return false; });
+  }
+  function claudeWaitTaskImages(id, names){
+    return new Promise(function(resolve, reject){
+      var started = Date.now(), toasted = false, lastSync = 0;
+      function fail(msg){ var e = new Error(msg); e.waitFail = true; reject(e); }
+      function check(){
+        if(!claudeTaskMapLoad()[id]){ var ce = new Error("cancelled"); ce.cancelled = true; reject(ce); return; } // сундучок сбросили, пока ждали
+        Promise.all(names.map(claudeImageIsLocal)).then(function(res){
+          var miss = names.filter(function(n, i){ return !res[i]; });
+          if(!miss.length){ resolve(); return; }
+          if(!syncId || !getFileSyncEnabled()){ fail("картинки «" + miss.join("», «") + "» нет на этом устройстве, а синхронизация файлов выключена"); return; }
+          if(Date.now() - started > CLAUDE_IMG_WAIT_MAX_MS){ fail("картинка «" + miss[0] + "» так и не синхронизировалась за " + Math.round(CLAUDE_IMG_WAIT_MAX_MS / 60000) + " мин"); return; }
+          if(!toasted){ toasted = true; showShortToast("Жду, пока синхронизируется картинка задачи — без неё агенту не отправляю", 5000); }
+          if(Date.now() - lastSync >= CLAUDE_IMG_WAIT_SYNC_MS){
+            lastSync = Date.now();
+            try{ syncFileRegistry("images", undefined, {force: true}); }catch(e){}
+            try{ if(isGroupTaskId(id)) syncGroupImageRegistry(); }catch(e){}
+          }
+          setTimeout(check, CLAUDE_IMG_WAIT_POLL_MS);
+        });
+      }
+      check();
+    });
+  }
   function collectTaskImagesForClaude(names){
     var images = [], missing = [], skipped = [], total = 0;
     var chain = Promise.resolve();
@@ -26130,8 +26163,9 @@
     }
     if(withImages){
       // картинки читаются из images/ в фоне; сбой на любом шаге возвращает сундучок через onClaudeTaskResult
-      collectTaskImagesForClaude(imgNames).then(function(res){
+      claudeWaitTaskImages(id, imgNames).then(function(){ return collectTaskImagesForClaude(imgNames); }).then(function(res){
         if(!claudeTaskMapLoad()[id]) return; // пока читались картинки, сундучок сбросили — задача не уходит
+        if(res.missing.length){ onClaudeTaskResult(id, false, "не удалось прочитать картинки: " + res.missing.join(", ") + " — задача не отправлена"); return; } // с недостающей картинкой не отправляем никогда
         var attached = {};
         res.images.forEach(function(im){ attached[im.name.toLowerCase()] = 1; });
         var text = rawText.replace(/!\[\[([^\[\]\n]+)\]\]/g, function(m, nm){
@@ -26144,7 +26178,8 @@
         if(!st2) onClaudeTaskResult(id, false, "не удалось начать отправку");
         else if(st2 === "queued") claudeTaskMarkQueued(id, qKind);
       }).catch(function(e){
-        onClaudeTaskResult(id, false, "не удалось собрать картинки: " + (e && e.message ? e.message : e));
+        if(e && e.cancelled) return;
+        onClaudeTaskResult(id, false, e && e.waitFail ? e.message : "не удалось собрать картинки: " + (e && e.message ? e.message : e));
       });
     }
     return true;
