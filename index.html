@@ -1,6 +1,7 @@
 <!DOCTYPE html>
 <html lang="ru">
 <!-- index.html
+   Версия: 44.1 (05.12) — вкладка «Сегодня» (`settingsTabSet2Btn20`) перенесена из бокового ряда «Активности» в нижний ряд: второй слева, сразу после «Настройки и статистика» (самостоятельный нижний язычок, класс `settings-tab-gear`, без `display:none`). Откат: index.html 44.0.
    Версия: 44.0 (04.12) — структурная правка: кнопка вкладки «Сегодня» `settingsTabSet2Btn20` (set2s_20, боковой ряд «Активности», самая верхняя; после «Тренировок») и подключён `today.js`. Откат: index.html 43.4.
    Версия: 43.4 (02.12) — структурная правка: кнопка вкладки «Автоматизация» `settingsTabSet2Btn19` (set2s_19, режим колеса рядом с «Системой» и «Сохранением загрузок») и подключён `automation.js` (режим полёта и точка доступа по расписанию). Откат: index.html 43.3.
    Версия: 43.3 (01.12) — структурная правка: подключён `magicbutton.js` (невидимая magic-button в правом нижнем углу: пока палец удержан в углу, над язычками нижнего ряда показываются их названия). Откат: index.html 43.2.
@@ -784,16 +785,6 @@ window.addEventListener("error", function(e){
           <path d="M11.2 13l-2.4 3.6-3.8-.4"></path>
         </svg>
       </button>
-      <!-- «Сегодня» (settingsTabSet2Btn20, "set2s_20", today.js): самая верхняя вкладка набора АКТИВНОСТЕЙ (последняя в DOM набора — на экране выше «Тренировок»);
-           заголовок с сегодняшним числом, слева карточка «Мой дневник», справа карта дней заметок. Скрыта display:none, показывается в refreshSettingsTabsVisibility (my.js, ACTIVITIES_STACK_BTN_IDS). -->
-      <button class="settings-tab" id="settingsTabSet2Btn20" title="Сегодня" style="display:none;">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
-          <rect x="3.5" y="5" width="17" height="15.5" rx="2.2"></rect>
-          <path d="M3.5 10h17"></path>
-          <path d="M8 3v4M16 3v4"></path>
-          <circle cx="12" cy="15" r="2.2" fill="currentColor" stroke="none"></circle>
-        </svg>
-      </button>
       <!-- Боковой ряд нижнего язычка «Интернет» (settingsTabClaudeStackBtn, my.js claudeStackMode): одна вкладка «Claude» (settingsTabSet2Btn10, "set2s_10" — claudetab.js).
            Скрыта display:none, показывается в refreshSettingsTabsVisibility. -->
       <button class="settings-tab" id="settingsTabSet2Btn10" title="Claude" style="display:none;">
@@ -863,6 +854,17 @@ window.addEventListener("error", function(e){
           <rect x="5" y="11" width="3.6" height="7.5" rx="0.9"></rect>
           <rect x="10.2" y="5" width="3.6" height="13.5" rx="0.9"></rect>
           <rect x="15.4" y="8.5" width="3.6" height="10" rx="0.9"></rect>
+        </svg>
+      </button>
+      <!-- «Сегодня» (settingsTabSet2Btn20, "set2s_20", today.js): самостоятельный нижний язычок набора 1, по умолчанию ВТОРОЙ слева (сразу справа от «Настройки и статистика»),
+           как «Заметки»/«Книги»/«QR-коды»/«Календарь»: бокового ряда нет, окно открывается на всю область (my.js: isTodayBottomTab, updateNotesWide).
+           Заголовок с сегодняшним числом, слева карточка «Мой дневник», справа карта дней заметок. Место можно менять перетаскиванием (tabreorder.js, зона «bottom»). -->
+      <button class="settings-tab settings-tab-gear" id="settingsTabSet2Btn20" title="Сегодня">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+          <rect x="3.5" y="5" width="17" height="15.5" rx="2.2"></rect>
+          <path d="M3.5 10h17"></path>
+          <path d="M8 3v4M16 3v4"></path>
+          <circle cx="12" cy="15" r="2.2" fill="currentColor" stroke="none"></circle>
         </svg>
       </button>
       <!-- «Интернет» (settingsTabClaudeStackBtn): между шестерёнкой и «Инструментами»; работает как шестерёнка — включает свой боковой ряд

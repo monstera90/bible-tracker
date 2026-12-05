@@ -1,6 +1,7 @@
 /* ===========================================================================
    my.js
    Основная логика приложения «График чтения Библии»
+    Версия: 166.0 (05.12) — вкладка «Сегодня» (`set2s_20`) перенесена из бокового ряда «Активности» в нижний ряд: самостоятельный нижний язычок (`isTodayBottomTab`, входит в `isStandaloneBottomTab`/`updateNotesWide`/`bottomHighlightIds`/`computeBottomOwner`), по умолчанию второй слева, сразу после «Настройки и статистика»; место меняется перетаскиванием (зона «bottom» в `tabReorderGroups`). Нижний ряд теперь листается: если язычки не помещаются даже в самом узком виде — класс `lt-gear-scroll` (`updateGearRowScroll`/`revealActiveGearTab`), листание пальцем, мышью и колесом. Откат: my.js 165.2.
     Версия: 165.2 (04.12) — «Стол»: у каждой страницы стола есть свой проект (desk.js 9.4). В `deskTasksApi` — `projectExists`/`projectDeleted` (по «надгробию» задачи)/`createDeskProject` (имя «Стол N», первое свободное)/`removeDeskProject` (снимает привязку задач и удаляет проект); `projectTasks` отдаёт признак `has` (в задаче есть текст). Вкладка «Projects»: у проекта-страницы стола в строке значок «стол N»; красным (`task-text-red`) он подсвечивается, пока нет ни активных задач проекта, ни карточек задач на самом столе (`projectIsRed`). Удаление такого проекта (крестик в строке, в архиве) сначала спрашивает коротким предупреждением (`confirmDeskProjectDelete`): вместе с проектом удалится страница стола. Откат: my.js 165.1 и desk.js 9.3.
     Версия: 165.1 (04.12) — «Стол»: задачи на столе и в окне выбора задач оформляются тем же кодом, что на вкладках задач (desk.js 9.3). В `deskTasksApi` — `rowHtml` (разметка строки — та же `buildTaskRowHtml`), `mountPick` (карточка в окне выбора — тот же `renderTaskRowView`); `refitAllVisibleTaskBodies` после подгонки зовёт `Desk.relayoutTasks` (смена размера шрифта/значков доходит до стола). Откат: my.js 165.0 и desk.js 9.2.
    Версия: 165.0 (04.12) — структурная правка: «Основное устройство» для агентов (вкладка «Синхронизация» → галочка «Это основное устройство»). Задачи на вкладке «В работе» отдаются агентам Claude на основном устройстве (телефон), а на остальных (планшет) агентов входить не нужно: чемоданчик на втором устройстве открывает ту же плашку с номерами 1…N (число агентов основное устройство публикует само, `state[\"__claudeMain\"]` = «v1:<deviceId>:<N>»), а выбор уходит через облако как факт «задача отдана агенту N» — поля задачи `c.claudeReq` ({n, mode, imm, prev, t}: запрос, пока основное устройство не забрало) и `c.claudeN` (номер агента: цифра вместо чемоданчика на обоих устройствах). Основное устройство забирает запросы (`claudeRemoteProcess` — после слияния с облаком, при запуске и возврате в приложение), отправляет задачу своему агенту обычным путём (`sendTaskToClaude`: очередь, fix.zip, картинки, +N+) и снимает запрос; сбой — чемоданчик возвращается как был. Долгое нажатие на неактивный чемоданчик на втором устройстве — «любому свободному агенту» (n = 0): свободного выбирает основное устройство. Отправка «по часам» идёт только с основного устройства. Откат: my.js 164.1, sw.js v0.39.444.
@@ -2109,11 +2110,13 @@
   // Отдельного режима и язычка «Активности» нет. Вкладки АКТИВНОСТЕЙ сверху вниз: Тренировки, Музыка, Помодоро, QR-коды, График чтения, Мои цели.
   // Ключи и кнопки у них прежние (workouts, set2s_*), живут в наборе 1.
   var TASKS_GAP_BTN_ID = "settingsTabTasksGapBtn";
-  // «Сегодня» (set2s_20, today.js): самая верхняя вкладка набора активностей — заголовок с числом, карточка «Мой дневник» и карта дней заметок; константы объявлены ДО массивов (var не поднимает значение)
+  // «Сегодня» (set2s_20, today.js): с 05.12 САМОСТОЯТЕЛЬНЫЙ нижний язычок (по умолчанию второй слева, сразу после «Настройки и статистика»; кнопка лежит в #settingsTabsGear),
+  // бокового ряда у него нет, окно открывается на всю область (isTodayBottomTab, updateNotesWide). В набор активностей больше не входит.
   var TODAY_TAB_KEY = "set2s_20";
   var TODAY_TAB_BTN_ID = "settingsTabSet2Btn20";
-  var ACTIVITIES_STACK_TABS = [TODAY_TAB_KEY, "workouts", "set2s_11", "set2s_16", "set2s_13", "set2s_12"];
-  var ACTIVITIES_STACK_BTN_IDS = { set2s_20: TODAY_TAB_BTN_ID, workouts: "settingsTabWorkoutsBtn", set2s_11: "settingsTabSet2Btn11", set2s_16: "settingsTabSet2Btn16", set2s_13: "settingsTabSet2Btn13", set2s_12: "settingsTabSet2Btn12" };
+  function isTodayBottomTab(tab){ return tab === TODAY_TAB_KEY; }
+  var ACTIVITIES_STACK_TABS = ["workouts", "set2s_11", "set2s_16", "set2s_13", "set2s_12"];
+  var ACTIVITIES_STACK_BTN_IDS = { workouts: "settingsTabWorkoutsBtn", set2s_11: "settingsTabSet2Btn11", set2s_16: "settingsTabSet2Btn16", set2s_13: "settingsTabSet2Btn13", set2s_12: "settingsTabSet2Btn12" };
   function isActivitiesStackTab(tab){ return ACTIVITIES_STACK_TABS.indexOf(tab) !== -1; }
   // «Интернет» (нижний язычок settingsTabClaudeStackBtn между шестерёнкой и «Инструментами»): свой боковой ряд набора 1 (режим claudeStackMode),
   // работает как шестерёнка. Пока в ряду одна вкладка — «Claude» (set2s_10, claudetab.js); новая вкладка ряда: кнопка в `#settingsTabs` + ключ в списках ниже.
@@ -2141,7 +2144,7 @@
   var ITEM_CARDS_TAB_KEY = "set2s_9";
   function isItemCardsBottomTab(tab){ return tab === ITEM_CARDS_TAB_KEY; }
   // нижняя вкладка без своего бокового ряда («Мои заметки», «Мои книги» с ИПКД, «QR-коды» и «Календарь»)
-  function isStandaloneBottomTab(tab){ return isNotesBottomTab(tab) || isBooksBottomTab(tab) || isItemCardsBottomTab(tab) || isCalendarBottomTab(tab) || isBookmarksScreenTab(tab); }
+  function isStandaloneBottomTab(tab){ return isNotesBottomTab(tab) || isBooksBottomTab(tab) || isItemCardsBottomTab(tab) || isCalendarBottomTab(tab) || isTodayBottomTab(tab) || isBookmarksScreenTab(tab); }
   // «Заметки» (settingsTabSet2Btn1, пиктограмма заметок) и «Книги» (settingsTabSet2Btn7, пиктограмма раскрытой книги) — ДВА отдельных нижних язычка рядом:
   // заметки слева, книги справа от них. Переключателя «Заметки | Книги» вверху экрана нет; ключи вкладок прежние (set2s_1, set2s_7).
   // вкладка набора 1 из «своих» (боковые ряды «Статистика», «Инструменты», «Задачи и активности» (набор активностей), «Интернет» и нижние «Мои заметки», «Мои книги») — набор 2 их не показывает
@@ -10817,6 +10820,7 @@
     if(!settingsCornerPatch) return;
     // листание ряда (tabscroll.js): сначала пересчитываем, какие вкладки сейчас на экране — ниже считаем только их
     try{ if(window.TabScroll) window.TabScroll.update(); }catch(e){}
+    try{ updateGearRowScroll(); }catch(e){} // нижний ряд: язычки не помещаются даже в самом узком виде — ряд листается по горизонтали
     var top = null;
     var topTab = null, topTabY = null;
     // градиент статус-бар→полоса не должен ложиться на язычок: его высота — только свободное место над верхним язычком колонки
@@ -11243,7 +11247,7 @@
   // «Мой блокнот», «Книги» (с ИПКД), «QR-коды» и «Календарь» без открытого бокового ряда: колонки язычков нет, окно растягивается на её ширину (класс notes-wide на оверлее, modals.css)
   function updateNotesWide(){
     if(!settingsModalOverlay) return;
-    var on = (currentSettingsTab === NOTES_TAB_KEY || isBooksBottomTab(currentSettingsTab) || isItemCardsBottomTab(currentSettingsTab) || isCalendarBottomTab(currentSettingsTab) || isBookmarksScreenTab(currentSettingsTab)) && !bottomAltMode && !tasksStackMode && !toolsStackMode && !claudeStackMode;
+    var on = (currentSettingsTab === NOTES_TAB_KEY || isBooksBottomTab(currentSettingsTab) || isItemCardsBottomTab(currentSettingsTab) || isCalendarBottomTab(currentSettingsTab) || isTodayBottomTab(currentSettingsTab) || isBookmarksScreenTab(currentSettingsTab)) && !bottomAltMode && !tasksStackMode && !toolsStackMode && !claudeStackMode;
     if(on === settingsModalOverlay.classList.contains("notes-wide")) return;
     settingsModalOverlay.classList.toggle("notes-wide", on);
     if(settingsModalOverlay.classList.contains("open")){
@@ -21831,7 +21835,7 @@
     var activities = vals(ACTIVITIES_STACK_BTN_IDS);
     var tasks = vals(TASK_TAB_IDS).concat([EXTRA_TAB_IDS.extra2]);
     return {
-      bottom: { host: "settingsTabsGear", ids: [INFO_STACK_BTN_ID, CLAUDE_STACK_BTN_ID, TOOLS_STACK_BTN_ID, SET2_TAB_IDS[NOTES_TAB_KEY], SET2_TAB_IDS[BOOKS_TAB_KEY], SET2_TAB_IDS[ITEM_CARDS_TAB_KEY], TASKS_STACK_BTN_ID, CALENDAR_TAB_BTN_ID] },
+      bottom: { host: "settingsTabsGear", ids: [INFO_STACK_BTN_ID, TODAY_TAB_BTN_ID, CLAUDE_STACK_BTN_ID, TOOLS_STACK_BTN_ID, SET2_TAB_IDS[NOTES_TAB_KEY], SET2_TAB_IDS[BOOKS_TAB_KEY], SET2_TAB_IDS[ITEM_CARDS_TAB_KEY], TASKS_STACK_BTN_ID, CALENDAR_TAB_BTN_ID] },
       statset: { host: "settingsTabs", ids: stats.concat(settings), gap: TASKS_GAP_BTN_ID, legacy: [{ key: "stats", ids: stats }, { key: "settings", ids: settings }] },
       tasksact: { host: "settingsTabs", ids: activities.concat(tasks), gap: TASKS_GAP_BTN_ID, legacy: [{ key: "activities", ids: activities }, { key: "tasks", ids: tasks }] },
       tools: { host: "settingsTabs", ids: vals(TOOLS_STACK_BTN_IDS) },
@@ -21918,7 +21922,7 @@
     try{ if(window.TabScroll) window.TabScroll.reveal(); }catch(e){} // выбранная вкладка листаемого ряда не на экране — докручиваем до неё
   }
   function bottomHighlightIds(){
-    return ["settingsTabGearBtnSet2", TASKS_STACK_BTN_ID, CALENDAR_TAB_BTN_ID, INFO_STACK_BTN_ID, TOOLS_STACK_BTN_ID, CLAUDE_STACK_BTN_ID, SET2_TAB_IDS[NOTES_TAB_KEY], SET2_TAB_IDS[BOOKS_TAB_KEY], SET2_TAB_IDS[ITEM_CARDS_TAB_KEY]];
+    return ["settingsTabGearBtnSet2", TASKS_STACK_BTN_ID, CALENDAR_TAB_BTN_ID, TODAY_TAB_BTN_ID, INFO_STACK_BTN_ID, TOOLS_STACK_BTN_ID, CLAUDE_STACK_BTN_ID, SET2_TAB_IDS[NOTES_TAB_KEY], SET2_TAB_IDS[BOOKS_TAB_KEY], SET2_TAB_IDS[ITEM_CARDS_TAB_KEY]];
   }
   // Внизу выделен ровно один язычок: «Заметки», «Книги» или «Календарь» (бокового ряда у них нет), иначе язычок включённого бокового ряда
   // (колесо, «Задачи и активности», «Статистика», «Инструменты», «Интернет»); второе выделение — вкладка в боковом ряду (applySideActive)
@@ -21927,6 +21931,7 @@
     var t = currentSettingsTab;
     if(isNotesBottomTab(t)){ nbLastOwnerKey = NOTES_TAB_KEY; return SET2_TAB_IDS[NOTES_TAB_KEY]; }
     if(isCalendarBottomTab(t)) return CALENDAR_TAB_BTN_ID; // «Календарь» — свой нижний язычок без бокового ряда
+    if(isTodayBottomTab(t)) return TODAY_TAB_BTN_ID; // «Сегодня» — свой нижний язычок без бокового ряда
     if(isItemCardsBottomTab(t)) return SET2_TAB_IDS[ITEM_CARDS_TAB_KEY]; // «QR-коды» — свой нижний язычок без бокового ряда
     if(isBooksBottomTab(t)){ nbLastOwnerKey = BOOKS_TAB_KEY; return SET2_TAB_IDS[BOOKS_TAB_KEY]; } // «Книги» (и ИПКД) — свой нижний язычок
     if(isBookmarksScreenTab(t)) return SET2_TAB_IDS[nbLastOwnerKey]; // экран «Закладки» открывается из «Заметок» или «Книг» — подсвечен язычок, откуда зашли
@@ -22007,7 +22012,50 @@
       b.classList.toggle("active", on);
     });
     applySideActive(currentSettingsTab);
+    try{ revealActiveGearTab(); }catch(e){} // выбранный нижний язычок не на экране (ряд прокручен) — докручиваем до него
   }
+  // ---- прокрутка нижнего ряда (05.12) ----
+  // Язычки нижнего ряда сначала сжимаются поровну (до 34px, см. .settings-tab-gear в modals.css). Если и в самом узком виде они не помещаются в ширину рамки
+  // (узкий экран, много вкладок, «Размер язычков»), ряд получает класс lt-gear-scroll (modals.css) и листается пальцем/мышью/колесом по горизонтали — как боковые ряды
+  // по вертикали. Пока всё помещается, класса нет и ряд выглядит как раньше (без обрезки теней).
+  function gearRowEl(){ return document.getElementById("settingsTabsGear"); }
+  function updateGearRowScroll(){
+    var row = gearRowEl();
+    if(!row || row.offsetWidth <= 0) return; // ряд скрыт (набор 2, режим чтения, окно закрыто) — оставляем как есть
+    var has = row.classList.contains("lt-gear-scroll");
+    var over = (row.scrollWidth - row.clientWidth) > 1;
+    if(over !== has){
+      row.classList.toggle("lt-gear-scroll", over);
+      if(!over) row.scrollLeft = 0;
+    }
+    if(over) revealActiveGearTab();
+  }
+  // докрутить ряд так, чтобы выбранный (.active) язычок был виден целиком; по экрану, поэтому работает и в раскладке для левши (rtl)
+  function revealActiveGearTab(){
+    var row = gearRowEl();
+    if(!row || !row.classList.contains("lt-gear-scroll") || row.offsetWidth <= 0) return;
+    var a = row.querySelector(".settings-tab.active");
+    if(!a || a.offsetWidth <= 0) return;
+    var rr = row.getBoundingClientRect(), ar = a.getBoundingClientRect();
+    var d = 0;
+    if(ar.left < rr.left) d = ar.left - rr.left;
+    else if(ar.right > rr.right) d = ar.right - rr.right;
+    if(d) row.scrollLeft = row.scrollLeft + d;
+  }
+  (function(){
+    var row = gearRowEl();
+    if(!row) return;
+    // колесо мыши листает ряд (вертикальное колесо — по горизонтали), если ряд листается
+    row.addEventListener("wheel", function(e){
+      if(!row.classList.contains("lt-gear-scroll")) return;
+      var d = Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.deltaY;
+      if(!d) return;
+      row.scrollLeft = row.scrollLeft + d;
+      e.preventDefault();
+    });
+    // после жеста прокрутки пальцем нажатие, которым он закончился, не должно открывать вкладку: браузер сам не шлёт click после настоящего скролла
+    window.addEventListener("resize", function(){ setTimeout(function(){ try{ updateGearRowScroll(); }catch(e){} }, 150); });
+  })();
   (function(){
     ["settingsTabs", "settingsTabsSet2"].forEach(function(id){
       var el = document.getElementById(id);

@@ -1,5 +1,6 @@
 /* ===========================================================================
    modals.css
+   Версия: 24.6 (05.12) — нижний ряд вкладок листается (`.settings-tabs-gear.lt-gear-scroll`, my.js 166.0): когда язычки не помещаются даже при минимальной ширине, ряд прокручивается по горизонтали. Откат: modals.css 24.5.
    Версия: 24.5 (04.12) — значок «стол N» у проекта-страницы стола в строке проекта (`.task-desk-badge`, my.js 165.2).
    Версия: 24.4 (02.12) — скрепка задач перенесена в карточку (my.js 162.4): `#taskAttachBtn` невидима, место пустое. Откат: modals.css 24.3.
    Версия: 24.3 (02.12)
@@ -979,6 +980,22 @@
     gap:1px;
     max-width:100%; /* ряд не шире рамки окна: если язычки не помещаются, они сжимаются поровну, а не уезжают за край экрана */
   }
+  /* Нижний ряд листается (05.12): язычки сначала сжимаются (до min-width ниже); если и так не помещаются — my.js (updateGearRowScroll) ставит ряду
+     класс lt-gear-scroll, и ряд листается по горизонтали пальцем/мышью/колесом. Отступы сверху/снизу вмещают тени язычков (иначе overflow их обрежет);
+     bottom сдвинут на ту же величину, поэтому сами язычки остаются на прежнем месте. Пока всё помещается, класса нет — ряд как раньше. */
+  .settings-tabs-gear.lt-gear-scroll{
+    overflow-x:auto;
+    overflow-y:hidden;
+    padding:4px 0 8px;
+    bottom:-43px;
+    -webkit-overflow-scrolling:touch;
+    overscroll-behavior-x:contain;
+    touch-action:pan-x;
+    scrollbar-width:none;
+    -ms-overflow-style:none;
+  }
+  .settings-tabs-gear.lt-gear-scroll::-webkit-scrollbar{ display:none; width:0; height:0; }
+  .settings-tabs-gear.lt-gear-scroll > .settings-tab{ flex-shrink:0; width:34px; flex-basis:34px; }
   .settings-tab-gear{
     width:var(--tab-len, 60px);height:35px;
     flex:0 1 var(--tab-len, 60px);
