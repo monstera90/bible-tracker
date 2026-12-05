@@ -1,5 +1,6 @@
 /* ===========================================================================
    modals.css
+   Версия: 24.9 (05.12) — кнопка «Привязать к проекту» в строке задачи (`.task-link-btn`, my.js 171.2): у привязанной задачи залита цветом темы (`.is-linked`); плашка со списком проектов (`.app-bubble-list`) прокручивается, длинные названия обрезаются многоточием; убрано правило кнопки-звена экрана проекта (`.task-project-fab-link`). Откат: modals.css 24.8.
    Версия: 24.8 (05.12) — вращающаяся дуга «агент работает» (`taskAgentSpin`) больше не рисуется у значка с миниатюрой телефона (`.num-remote`): такой агент работает на другом устройстве, а крутится значок только там, где автоматизация агента идёт на самом этом устройстве. Откат: modals.css 24.7.
    Версия: 24.7 (05.12) — миниатюра телефона у номера агента, работающего на другом устройстве (`.num-remote`, `.task-claude-phone`, my.js 169.3). Откат: modals.css 24.6.
    Версия: 24.6 (05.12) — нижний ряд вкладок листается (`.settings-tabs-gear.lt-gear-scroll`, my.js 166.0): когда язычки не помещаются даже при минимальной ширине, ряд прокручивается по горизонтали. Откат: modals.css 24.5.
@@ -2063,6 +2064,29 @@
     white-space:nowrap;
     font-size:calc(var(--rb, 32px) * .42);
   }
+  /* длинный список (проекты для привязки задачи): плашка прокручивается, пункты не сжимаются, длинное название обрезается */
+  .app-confirm-bar.app-reminder-bar.app-bubble-list{
+    max-height:min(60vh, 420px);
+    overflow-y:auto;
+    -webkit-overflow-scrolling:touch;
+  }
+  .app-bubble-list .reminder-bubble-wide{
+    flex:0 0 auto;
+    overflow:hidden;
+    text-overflow:ellipsis;
+    text-align:left;
+  }
+  /* «Привязать к проекту»: задача уже привязана — кнопка залита цветом темы, как у чемоданчика «в работе» */
+  .task-icon-btn.task-link-btn.is-linked{
+    background:var(--wood);
+    color:var(--parchment);
+    border-radius:50%;
+  }
+  .task-body.task-card .task-icon-btn.task-link-btn.is-linked{
+    background:var(--wood);
+    border-color:var(--wood);
+    color:var(--parchment);
+  }
   .reminder-bubble-time{ min-width:calc(var(--rb, 32px) * 1.9); padding:0 calc(var(--rb, 32px) * .35); border-radius:calc(var(--rb, 32px) / 2); }
   .reminder-bubble.is-set{
     background:var(--wood);
@@ -2813,12 +2837,6 @@
      экран, где кнопку режима чтения нельзя показать (звенья её бы
      перекрыли); explicit скрытие #taskReadingWrap — в openTaskNextPicker/
      render() (my.js), тем же приёмом, что у globalFab/homeStubHide там же. */
-  .task-project-fab-link{
-    position:absolute;
-    inset-inline-end:calc(var(--fab-gap, 8px) + 10 * (var(--fab-size, 30px) + var(--fab-gap, 8px)));
-    bottom:var(--fab-gap, 8px);
-    z-index:5;
-  }
   /* "+" этого экрана (см. #taskProjectCreateFab в my.js) — тот же класс
      .task-add-fab, что и общая кнопка "новая задача" (одинаковый вид), но
      здесь она НЕ в правом углу (там "Домик", см. ниже) — своя позиция

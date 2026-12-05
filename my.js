@@ -1,6 +1,7 @@
 /* ===========================================================================
    my.js
    Основная логика приложения «График чтения Библии»
+    Версия: 171.2 (05.12) — привязка задач к проектам: на экране «Все задачи проекта» кнопка «Прикрепить существующую задачу» (звенья слева в нижнем ряду, длиннющий список всех задач) убрана вместе с режимом `attach` в `openTaskNextPicker`. Вместо неё у каждой задачи (кроме проектов и общих задач группы) есть кнопка-звено `.task-link-btn` — в обычном виде и при правке, на вкладках задач и в строках экрана проекта: тап открывает плашку со списком незакрытых проектов (`openTaskProjectPicker` → `openAppBubbleGrid` с `column`), выбор привязывает (`applyTaskProjectLink`: `nextForProjectId`, задача с другой вкладки переезжает во «Next», из «Inbox» остаётся), у привязанной задачи кнопка залита, а первым пунктом идёт «Без проекта» (отвязать). Обновлён экран «Кнопки задач». Нужны my.js 171.2 и modals.css 24.9. Откат: my.js 171.1 и modals.css 24.8.
     Версия: 171.1 (05.12) — вкладки «Помодоро» (`set2s_16`, кнопка `settingsTabSet2Btn16`) больше нет: убраны из `ACTIVITIES_STACK_TABS`, `ACTIVITIES_STACK_BTN_IDS`, `SET2_TAB_IDS`, `ISLAND_OPEN_TABS`, ветка `switchSettingsTab` и `renderSettingsTabPomodoro`. Помодоро — карточка в «QR-кодах» (itemcards.js 56.0, pomodoro.js 3.0). Нажатие на раскрытую карточку помодоро в острове (оболочка по-прежнему шлёт ключ `set2s_16`) → `__ltOpenTab` открывает «QR-коды» и окно идущей сессии (`PomodoroTab.openSession`). Хранилище отрезков `pomo:*` и забор отрезков (`ensurePomodoroStore`, `drain`) без изменений. Откат: my.js 171.0.
     Версия: 171.0 (05.12) — структурная правка: «ящик запросов агенту» (`claudeInboxNotify`/`claudeInboxFlush`/`claudeInboxWatchPush`/`claudeInboxSweep`/`claudeInboxClear`, `window.__ltAgentInboxWake`; ветка облака `claudeInbox` в `CLOUD_RESERVED_SUBTREES`). Задача, отданная агенту со второго устройства, доходила до основного только когда на нём открывали приложение: в свёрнутом/заблокированном приложении страница спит и в облако не ходит. Теперь второе устройство после того, как задача с запросом `c.claudeReq` долетела в облако, кладёт туда запись `/syncs/<код>/claudeInbox/<id задачи>` = {t, n}; основное устройство сообщает оболочке APK, где искать ящик (`LTNotify.setAgentInboxWatch`), а оболочка (AgentInbox.kt) раз в ~10 минут в уже работающем фоновом опросе читает только эту ветку и, увидев запись, будит страницу: она синхронизируется, забирает запрос (`claudeRemoteProcess`) и убирает запись. Запись старше суток не обрабатывается. Ключ `claudeInboxPending_v1` (записи, ещё не ушедшие в облако) добавлен в `EXPORT_REGISTRY.exclude`. Откат: my.js 170.0, native-shell.js 1.2.
     Версия: 170.0 (05.12)
@@ -28622,6 +28623,68 @@
     var t = String(text || "");
     return t.length > 280 || t.split("\n").length > 6;
   }
+  // ===================== ПРИВЯЗКА ЗАДАЧИ К ПРОЕКТУ (171.2) =====================
+  // Вместо кнопки «Прикрепить существующую задачу» на экране «Все задачи проекта» (там был длиннющий список всех задач)
+  // у каждой задачи (кроме самих проектов и общих задач группы) есть кнопка-звено: она открывает плашку со списком
+  // проектов; выбор привязывает задачу (nextForProjectId), «Без проекта» — отвязывает. Привязанные задачи живут во
+  // «Next» и «Inbox» (см. getProjectLinkedTasks): задача с другой вкладки при привязке переезжает во «Next» (как и раньше
+  // при привязке с экрана проекта), задача из «Inbox» остаётся на месте.
+  function taskCanLinkToProject(task){
+    return !!task && task.c.tab !== "projects" && !isGroupTaskId(task.id);
+  }
+  function taskLinkBtnHtml(task){
+    if(!taskCanLinkToProject(task)) return "";
+    var linked = !!task.c.nextForProjectId;
+    return '<button type="button" class="task-icon-btn task-link-btn' + (linked ? ' is-linked' : '') +
+      '" title="' + (linked ? 'Проект задачи (сменить или отвязать)' : 'Привязать к проекту') + '">' + LINK_NEXT_ICON_SVG + '</button>';
+  }
+  function projectLinkLabel(t){
+    var txt = String(t.c.text || "").replace(/!\[\[[^\]]*\]\]/g, " ").replace(/\s+/g, " ").trim();
+    if(!txt) return "Без названия";
+    return txt.length > 48 ? txt.slice(0, 47) + "…" : txt;
+  }
+  // незакрытые проекты, новые сверху (тот же порядок, что в списках задач)
+  function getProjectsForLink(){
+    return getAllTasks().filter(function(t){ return t.c.tab === "projects" && t.c.checked !== true; })
+      .sort(function(a, b){ return (b.c.createdAt != null ? b.c.createdAt : b.t) - (a.c.createdAt != null ? a.c.createdAt : a.t); });
+  }
+  function applyTaskProjectLink(id, projectId){
+    flushPendingTaskEdits();
+    var t = getTaskById(id);
+    if(!t) return;
+    if(projectId){
+      if(t.c.tab !== "next" && t.c.tab !== "inbox") moveTaskToTab(id, "next");
+      t = getTaskById(id);
+      if(!t) return;
+      t.c.nextForProjectId = projectId;
+    }else{
+      t.c.nextForProjectId = null;
+    }
+    saveTaskData(id, t.c);
+  }
+  function openTaskProjectPicker(id, anchorEl, after){
+    var task = getTaskById(id);
+    if(!task) return;
+    var curId = task.c.nextForProjectId || null;
+    var items = getProjectsForLink().map(function(t){
+      var name = projectLinkLabel(t);
+      return {key: t.id, title: name, text: name, current: t.id === curId};
+    });
+    if(curId) items.unshift({key: "__none", title: "Отвязать от проекта", text: "Без проекта"});
+    if(!items.length){ showShortToast("Проектов пока нет", 1500); return; }
+    openAppBubbleGrid(anchorEl, items, function(key){
+      applyTaskProjectLink(id, key === "__none" ? null : key);
+      if(after) after();
+    }, { label: "Привязать к проекту", text: "Проект:", column: true, blurBeforePick: true });
+  }
+  function bindTaskLinkBtn(body, id, after){
+    var btn = body.querySelector(".task-link-btn");
+    if(!btn) return;
+    // нажатие не отнимает фокус у редактируемой строки (плашка встанет над клавиатурой)
+    btn.addEventListener("mousedown", function(e){ e.preventDefault(); });
+    btn.addEventListener("click", function(){ openTaskProjectPicker(id, btn, after); });
+  }
+
   function renderTaskRowView(id, tabKey, onAfterAction){
     var body = document.querySelector('.task-body[data-id="' + id + '"]');
     var task = getTaskById(id);
@@ -28650,6 +28713,7 @@
         '<button type="button" class="task-icon-btn task-bottom-btn" title="В конец списка">' + ARROW_BOTTOM_ICON_SVG + '</button>' +
         (isProjectsTab ? '<button type="button" class="task-icon-btn task-next-btn" title="Все задачи проекта">' + LINK_NEXT_ICON_SVG + '</button>' : '') +
         '<button type="button" class="task-icon-btn task-copy-btn" title="Копировать">' + COPY_ICON_SVG + '</button>' +
+        taskLinkBtnHtml(task) +
         taskVideoBtnHtml(task) +
         '<button type="button" class="task-flag-dot' + flagClass + '" data-id="' + task.id + '" title="Приоритет"><span class="task-flag-dot-inner"></span></button>' +
         taskWorktasksBtnHtml(task, task.id) +
@@ -28719,7 +28783,8 @@
     html += iconRow(ARROW_MOVE_ICON_SVG, true, "Открывает плашку с пиктограммами вкладок — нажатие на пиктограмму переносит задачу сразу. Перенос задач работает между вкладками:" + moveTabsHtml);
     html += iconRow(ARROW_TOP_ICON_SVG, false, "Переносит задачу в самое начало списка.");
     html += iconRow(ARROW_BOTTOM_ICON_SVG, false, "Переносит задачу в самый конец списка.");
-    html += iconRow(LINK_NEXT_ICON_SVG, false, "Только на вкладке «Проекты»: открывает список всех next-задач, привязанных к этому проекту.");
+    html += iconRow(LINK_NEXT_ICON_SVG, false, "На проекте (вкладка «Проекты»): открывает список всех задач, привязанных к этому проекту.");
+    html += iconRow(LINK_NEXT_ICON_SVG, false, "У остальных задач: открывает список проектов — выбор привязывает задачу к проекту (она появится на экране «Все задачи проекта»; задача с другой вкладки переедет во «Next»). У привязанной задачи пункт «Без проекта» отвязывает её.");
     html += iconRow(COPY_ICON_SVG, false, "Копирует текст задачи в буфер обмена.");
     html += iconRow(PLAY_ICON_SVG, false, "Появляется у задачи со ссылкой на видео. Нажатие открывает видео с запомненного места — в приложении, которое выбрано на вкладке «Система» → «Ссылки на видео». Долгое нажатие открывает окно: впишите, на какой минуте остановились (12:34 или 1:02:03), — место запомнится для этого видео и уедет на другие устройства вместе с задачей. Если в задаче несколько видео, нажатие сразу открывает это окно. Кнопка закрашена, когда место запомнено.");
     html += iconRow(
@@ -28918,6 +28983,11 @@
     }
     var nextBtn = body.querySelector(".task-next-btn");
     if(nextBtn) nextBtn.addEventListener("click", function(){ openTaskNextPicker(id, tabKey); });
+    // «Привязать к проекту» (171.2): плашка со списком проектов
+    bindTaskLinkBtn(body, id, function(){
+      if(onAfterAction) onAfterAction();
+      else renderTaskTabList(tabKey || task.c.tab);
+    });
     // пиктограмма-чемоданчик. На витрине "Задачи в работе" состав списка зависит от inWork, поэтому
     // там нужна полная пересборка (задача может тут же исчезнуть/появиться), на остальных вкладках
     // — точечное обновление своей строки. ИЗМЕНЕНО: тап — шаг цикла (см. cycleTaskWorkState),
@@ -29273,6 +29343,7 @@
         '<button type="button" class="task-icon-btn task-bottom-btn" title="В конец списка">' + ARROW_BOTTOM_ICON_SVG + '</button>' +
         (isProjectsTab ? '<button type="button" class="task-icon-btn task-next-btn" title="Все задачи проекта">' + LINK_NEXT_ICON_SVG + '</button>' : '') +
         '<button type="button" class="task-icon-btn task-copy-btn" title="Копировать">' + COPY_ICON_SVG + '</button>' +
+        taskLinkBtnHtml(task) +
         '<button type="button" class="task-icon-btn task-attach-btn" title="Вставить картинку">' + PAPERCLIP_ICON_SVG + '</button>' +
         taskVideoBtnHtml(task) +
         '<button type="button" class="task-flag-dot' + flagClass + '" data-id="' + id + '" title="Приоритет"><span class="task-flag-dot-inner"></span></button>' +
@@ -29534,29 +29605,12 @@
     // приложения, не только "резюме" всего экрана целиком.
     if(resumeScrollTop == null) resumeScrollTop = getSavedProjectScrollTop(projectId);
 
-    var mode = "linked"; // "linked" — обычный вид (проект + next-задачи),
-                          // "attach" — выбор существующей задачи для привязки взводится только на
-                          // самый первый render() этого открытия — см. восстановление
-                          // resumeScrollTop и сохранение позиции ниже
-    var isFirstRender = true;
+    var isFirstRender = true; // true только на самый первый render() этого открытия — см. восстановление resumeScrollTop и сохранение позиции ниже
 
     function getLinkedTasks(){
       // next-действия проекта и его входящие задачи (созданные со стола — лежат в Inbox, но привязаны к проекту)
       return getProjectLinkedTasks(projectId);
     }
-    // "доступные" — любая незакрытая задача, ещё не привязанная ни к одному проекту, из ЛЮБОЙ
-    // вкладки-хранилища, кроме "projects" (сам проект не может быть next-действием для другого
-    // проекта)
-    function getAvailableTasks(){
-      // новые сверху — тот же порядок (по createdAt, по убыванию), что и во всех остальных списках
-      // задач (см. getTasksForTab выше); getAllTasks() сам по себе отсортирован по t (времени
-      // последнего изменения, по возрастанию), и без пересортировки только что созданные/ещё не
-      // привязанные задачи оказывались бы в самом низу списка для привязки.
-      return getAllTasks().filter(function(t){
-        return t.c.checked !== true && t.c.tab !== "projects" && !t.c.nextForProjectId;
-      }).sort(function(a,b){ return (b.c.createdAt != null ? b.c.createdAt : b.t) - (a.c.createdAt != null ? a.c.createdAt : a.t); });
-    }
-
     // ---------- сверху всегда сам проект, ниже — либо привязанные к нему
     // next-задачи (обычный режим), либо список для привязки существующей задачи (режим "attach",
     // включается кнопкой-звеном). Задачи из других списков в обычном режиме не показываются вовсе —
@@ -29583,25 +29637,13 @@
       var projectNameHtml = '<h3 class="common-tab-title">' +
         (projectTask && projectTask.c.text ? linkifyHtml(projectTask.c.text) : '<span class="task-text-placeholder">Без названия</span>') +
         '</h3>';
-      var areaHtml;
-      if(mode === "attach"){
-        var available = getAvailableTasks();
-        var availableHtml = available.map(function(t){
-          var label = t.c.text ? escapeHtml(t.c.text) : "Без названия";
-          return '<button type="button" class="version-history-item" data-avail-id="' + t.id + '">' + label + '</button>';
-        }).join("");
-        areaHtml = projectNameHtml + '<div class="task-list">' + availableHtml +
-          (available.length === 0 ? '' : TASK_LIST_BOTTOM_SPACER_HTML) + '</div>' +
-          (available.length === 0 ? '<div class="task-empty">Нет доступных задач.</div>' : '');
-      } else {
-        var linked = getLinkedTasks();
-        var linkedHtml = linked.map(function(t){
-          return '<div class="task-row" data-id="' + t.id + '"><div class="task-body" data-id="' + t.id + '"></div></div>';
-        }).join("");
-        areaHtml = projectNameHtml + '<div class="task-list">' + linkedHtml +
-          (linked.length === 0 ? '' : TASK_LIST_BOTTOM_SPACER_HTML) + '</div>' +
-          (linked.length === 0 ? '<div class="task-empty">Пока нет задач, привязанных к проекту.</div>' : '');
-      }
+      var linked = getLinkedTasks();
+      var linkedHtml = linked.map(function(t){
+        return '<div class="task-row" data-id="' + t.id + '"><div class="task-body" data-id="' + t.id + '"></div></div>';
+      }).join("");
+      var areaHtml = projectNameHtml + '<div class="task-list">' + linkedHtml +
+        (linked.length === 0 ? '' : TASK_LIST_BOTTOM_SPACER_HTML) + '</div>' +
+        (linked.length === 0 ? '<div class="task-empty">Пока нет задач, привязанных к проекту.</div>' : '');
       container.innerHTML =
         '<h3 class="common-tab-title">Все задачи проекта</h3>' +
         '<div class="task-project-modal-body">' +
@@ -29618,7 +29660,6 @@
         // квадратная кнопка (.mdeditor-fab-btn, тот же вид, что у Ж/Аа/скрепки/"+" везде в
         // приложении), поставлена ЛЕВЕЕ ВСЕХ кнопок ряда.
         '<button type="button" class="mdeditor-fab-btn task-project-fab-home" id="taskProjectHomeBtn" title="К списку проектов">' + READER_HOME_ICON_SVG + '</button>' +
-        '<button type="button" class="mdeditor-fab-btn task-project-fab-link' + (mode === "attach" ? " pressed" : "") + '" id="taskProjectLinkFab" title="Прикрепить существующую задачу">' + LINK_NEXT_ICON_SVG + '</button>' +
         '<button type="button" class="task-add-fab visible" id="taskProjectCreateFab" title="Новая задача">+</button>';
 
       // Глобальные "Ж"/"Аа"/скрепка (см. #taskFormatWrap/#taskFontSizeWrap/#taskAttachWrap) здесь
@@ -29657,29 +29698,7 @@
       // Название проекта уже вставлено выше (projectNameHtml) — без кнопок управления (см.
       // комментарий у projectNameHtml), поэтому renderRowView (с полным набором кнопок) для него
       // больше не вызывается, только для связанных next-задач ниже.
-      if(mode !== "attach"){
-        getLinkedTasks().forEach(function(t){ renderRowView(t.id); });
-      }
-
-      if(mode === "attach"){
-        Array.prototype.forEach.call(container.querySelectorAll("[data-avail-id]"), function(btn){
-          btn.addEventListener("click", function(){
-            flushPendingTaskEdits();
-            var aid = btn.getAttribute("data-avail-id");
-            var t = getTaskById(aid);
-            if(!t) return;
-            // задача из любой другой вкладки становится next-действием — физически переезжает во
-            // "next" (единственная вкладка, где вообще работает nextForProjectId) и сразу
-            // привязывается
-            if(t.c.tab !== "next") moveTaskToTab(aid, "next");
-            var updated = getTaskById(aid);
-            updated.c.nextForProjectId = projectId;
-            saveTaskData(aid, updated.c);
-            mode = "linked";
-            render();
-          });
-        });
-      }
+      getLinkedTasks().forEach(function(t){ renderRowView(t.id); });
 
       // "Домик" — реальный, осознанный выход к списку всех проектов (в отличие от простого
       // переключения на другую вкладку и обратно — см. activeProjectPickerId выше, теперь ТОЛЬКО
@@ -29704,12 +29723,6 @@
         syncTaskFabRowForTab("projects");
       });
 
-      document.getElementById("taskProjectLinkFab").addEventListener("click", function(){
-        flushPendingTaskEdits();
-        mode = (mode === "attach") ? "linked" : "attach";
-        render();
-      });
-
       document.getElementById("taskProjectCreateFab").addEventListener("click", function(){
         flushPendingTaskEdits();
         if(window.AppKeyboard && window.AppKeyboard.cancelScrollGuards) window.AppKeyboard.cancelScrollGuards();
@@ -29718,7 +29731,6 @@
         var t = getTaskById(nid);
         t.c.nextForProjectId = projectId;
         saveTaskData(nid, t.c);
-        mode = "linked";
         render();
         // новая задача теперь в конце списка привязанных — прокручиваем к ней
         var projArea = document.getElementById("taskProjectArea");
@@ -29777,6 +29789,7 @@
           '<button type="button" class="task-icon-btn task-top-btn" title="В начало списка">' + ARROW_TOP_ICON_SVG + '</button>' +
           '<button type="button" class="task-icon-btn task-bottom-btn" title="В конец списка">' + ARROW_BOTTOM_ICON_SVG + '</button>' +
           '<button type="button" class="task-icon-btn task-copy-btn" title="Копировать">' + COPY_ICON_SVG + '</button>' +
+          taskLinkBtnHtml(task) +
           taskVideoBtnHtml(task) +
           '<button type="button" class="task-flag-dot' + flagClass + '" data-id="' + id + '" title="Приоритет"><span class="task-flag-dot-inner"></span></button>' +
           taskWorktasksBtnHtml(task, id) +
@@ -29814,6 +29827,7 @@
         moveBtn.addEventListener("mousedown", function(e){ e.preventDefault(); });
         moveBtn.addEventListener("click", function(){ openRowMovePicker(id, moveBtn); });
       }
+      bindTaskLinkBtn(body, id, render); // «Привязать к проекту»: сменить проект или отвязать (171.2)
       // "В начало"/"В конец списка" — та же идея, что и у обычных вкладок задач (см.
       // bindTaskRowActions), здесь render() и так сохраняет scrollTop контейнера (см.
       // preservedScrollTop выше), поэтому экран не прыгает ни в начало, ни в конец списка.
@@ -29923,6 +29937,7 @@
           '<button type="button" class="task-icon-btn task-top-btn" title="В начало списка">' + ARROW_TOP_ICON_SVG + '</button>' +
           '<button type="button" class="task-icon-btn task-bottom-btn" title="В конец списка">' + ARROW_BOTTOM_ICON_SVG + '</button>' +
           '<button type="button" class="task-icon-btn task-copy-btn" title="Копировать">' + COPY_ICON_SVG + '</button>' +
+          taskLinkBtnHtml(task) +
           '<button type="button" class="task-icon-btn task-attach-btn" title="Вставить картинку">' + PAPERCLIP_ICON_SVG + '</button>' +
           taskVideoBtnHtml(task) +
           '<button type="button" class="task-flag-dot' + flagClass + '" data-id="' + id + '" title="Приоритет"><span class="task-flag-dot-inner"></span></button>' +
