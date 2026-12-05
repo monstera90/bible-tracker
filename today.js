@@ -1,5 +1,6 @@
 /* ===========================================================================
    today.js
+   Версия: 3.2 (05.12) — карточка ИПКД: убрана цветная полоса слева; карточка на всю ширину экрана (одна на строку при любой ширине, пропорции как у свёрнутой задачи сохранены: высота = ширина / --tc-ratio); колонка календаря на сегодня начинается сразу под ней (карточка стоит в `.today-cards-tab` ПЕРЕД колонкой), карточки и блок «Автоматизации» по-прежнему обтекают колонку. Откат: today.js 3.1.
    Версия: 3.1 (05.12) — карточка ИПКД теперь в стиле свёрнутой задачи (тот же размер, рамка, цветная полоса слева, шрифт задач): стоит сразу под заголовком с датой, над карточками, без надписи «ИПКД»; показывает абзац, который идёт сразу за датой на том месте, куда открывается ИПКД (текст отдаёт my.js: `api.ipkdPreview`). Нажатие открывает ИПКД, как раньше. Нет публикации или текста — карточки нет совсем. Откат: today.js 3.0.
    Версия: 3.0 (05.12) — структурная правка: под карточками блок «Автоматизации» — что приложение делает само СЕГОДНЯ, по времени, одной строкой на событие: прошедшее — «Был отправлен «Привет» всем агентам», будущее (серым, как «предстоящее» на вкладке «События») — «Будет отправлен «Привет» всем агентам». Без технических подробностей (таймеры, ключи, повторы) — они остаются на вкладке «События». Сейчас два источника: «Привет» по расписанию (мост `claudeHelloSchedGet`: время на сегодня, поле `added` — когда время добавлено, `last`/`run` — итог) и задачи, отправляемые агентам по часам (`api.agentTasksToday`: запланированные, ждущие агента, отправленные). Нет ни одной строки — блока нет. Блок обновляется раз в 20 секунд и при возврате в приложение. Новый источник — функция в массиве `SOURCES`. Откат: today.js 2.1.
    Версия: 2.1 (05.12) — справа на экране «Сегодня» тонкая полоска календаря на сегодня — та же колонка дня, что в сегодняшней заметке (calendar.js `mountDayColumn`, стили `.cal-daycol` в components.css): float справа у края окна, карточки её обтекают, сетка пересчитывает колонки под оставшуюся ширину; нет ни одного нескрытого мероприятия — полоски нет, карточки на всю ширину. Откат: today.js 2.0.
@@ -50,17 +51,13 @@
     st.id = STYLE_ID;
     st.textContent =
       ".today-cards-tab .item-card:active{filter:brightness(.94);}" +
-      // карточка ИПКД — вид свёрнутой задачи (modals.css, блок «КАРТОЧКА ЗАДАЧИ»: те же переменные --tc-*, рамка, скругление, полоса слева цвета темы,
-      // шрифт задач); ширина — как у столбца карточек задач (1 / 2 / 3 / 4 столбца), высота — ширина / --tc-ratio (ставит fitIpkd: aspect-ratio есть не везде)
-      ".today-ipkd-row{overflow:hidden;padding:6px 0 0;}" +
+      // карточка ИПКД — вид свёрнутой задачи (modals.css, блок «КАРТОЧКА ЗАДАЧИ»: те же переменные --tc-*, рамка, скругление, шрифт задач), но без цветной
+      // полосы слева; ширина — вся строка (колонка календаря стоит под ней), высота — ширина / --tc-ratio (ставит fitIpkd: aspect-ratio есть не везде)
+      ".today-ipkd-row{overflow:hidden;padding:6px 0 6px;}" +
       ".today-ipkd-card{position:relative;box-sizing:border-box;width:100%;overflow:hidden;background:var(--parchment);border:2px solid var(--tc-line,#e9e0f1);border-radius:14px;cursor:pointer;-webkit-tap-highlight-color:transparent;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;font-family:\"Palatino Linotype\",Georgia,serif;font-size:var(--task-font-size,var(--mdeditor-font-size,14px));line-height:1.5;color:var(--ink);}" +
       ".today-ipkd-card:active{filter:brightness(.96);}" +
-      ".today-ipkd-strip{position:absolute;left:0;top:0;bottom:0;width:var(--tc-strip,10px);background:var(--wood);}" +
-      ".today-ipkd-text{box-sizing:border-box;margin:0;padding:5px var(--tc-pad-r,14px) 0 var(--tc-pad-l,23px);overflow:hidden;word-break:break-word;display:-webkit-box;-webkit-box-orient:vertical;}" +
-      "@media (min-width:788px){.today-ipkd-card{width:calc(50% - 1px);}}" +
-      "@media (min-width:1182px){.today-ipkd-card{width:calc(33.333% - 1px);}}" +
-      "@media (min-width:1576px){.today-ipkd-card{width:calc(25% - 1px);}}" +
-      ".today-cards-tab.today-has-ipkd .item-cards-grid{padding-top:8px;}" +
+      ".today-ipkd-text{box-sizing:border-box;margin:0;padding:5px var(--tc-pad-r,14px) 0 var(--tc-pad-r,14px);overflow:hidden;word-break:break-word;display:-webkit-box;-webkit-box-orient:vertical;}" +
+      ".today-cards-tab.today-has-ipkd .item-cards-grid{padding-top:2px;}" +
       ".today-cards-tab .item-cards-grid{padding-top:10px;}" +
       // блок «Автоматизации» под карточками: свой отступ вместо нижнего зазора сетки; без колонки дня зазор под нижний ряд кнопок — тут,
       // с колонкой его даёт ::after обёртки (components.css)
@@ -225,7 +222,7 @@
     text.style.webkitLineClamp = String(lines);
     text.style.maxHeight = (lines * lh + 5) + "px";
   }
-  // карточка ИПКД — отдельной строкой сразу под заголовком, выше сетки карточек (колонка календаря, если есть, плавает справа и строку сужает)
+  // карточка ИПКД — отдельной строкой на всю ширину сразу под заголовком, выше колонки календаря и сетки карточек
   function addIpkdRow(text, onTap){
     var g = grid();
     if(!g || !g.parentNode || !text) return;
@@ -234,10 +231,11 @@
     var row = document.createElement("div");
     row.className = "today-ipkd-row";
     row.id = IPKD_ID + "Row";
-    row.innerHTML = '<div class="today-ipkd-card" id="' + IPKD_ID + '"><div class="today-ipkd-strip"></div><div class="today-ipkd-text"></div></div>';
+    row.innerHTML = '<div class="today-ipkd-card" id="' + IPKD_ID + '"><div class="today-ipkd-text"></div></div>';
     row.querySelector(".today-ipkd-text").textContent = text;
     row.firstChild.addEventListener("click", guarded(onTap));
-    g.parentNode.insertBefore(row, g);
+    // первым в обёртке — выше колонки календаря (она float:right и вставлена первой), поэтому карточка на всю ширину, а колонка начинается под ней
+    g.parentNode.insertBefore(row, g.parentNode.firstChild);
     if(g.parentNode.className.indexOf("today-has-ipkd") < 0) g.parentNode.className += " today-has-ipkd";
     relayout();
   }
