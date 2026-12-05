@@ -1,6 +1,7 @@
 /* ===========================================================================
    my.js
    Основная логика приложения «График чтения Библии»
+    Версия: 170.0 (05.12)
     Версия: 169.9 (05.12) — красный крестик у агента («токены кончились», +N+): задача больше не пропадает из очереди. `onClaudeTaskStop` оставляет её «в работе» и ставит в очередь как запланированную на время, когда у агента N сбросятся токены (`claudeStopRetryAt`: `ClaudeTabMod.tokenWaitEnd`, иначе остановка + 5 ч 1 мин; `claudePlanSet`, срок `c.remindAt` — часы у задачи показывают это время), номер агента остаётся (`c.claudeN`), сундучок с цифрой N в очереди, подсказка «Ждёт агента N: уйдёт в ЧЧ:ММ» (`claudeTaskWaitAgent`). Пока агент N ждёт свою задачу, другим задачам он в авто-режиме не достаётся совсем (`claudeWaitingTabIds` в `claudePickFreeTab`; раньше его брали «в последнюю очередь»). В назначенное время `sendDueTaskToFreeClaude` отправляет задачу тому же агенту в тот же диалог — свежий архив репозитория и текст «Доделай работу…» (`queueTaskResume`); если токены к сроку не сбросились, срок сдвигается на настоящий. Откат: my.js 169.8, AgentRuns/ClaudeTabs без `autoRenew = false` при остановке.
     Версия: 169.8 (05.12) — отметка «агент выполнил задачу» (fix.zip закоммичен, белая окантовка сундучка с цифрой) видна на всех устройствах: на «Столе» и во вкладках задач. Причина: отметка лежала только в локальной записи `claudeTaskTabs_v1` (`done`) основного устройства и в синхронизируемую задачу не попадала, поэтому второе устройство рисовало сундучок без окантовки. Теперь `onClaudeTaskCommit` пишет в саму задачу `c.claudeDone` (время коммита), `claudePublishNumbers` дописывает её для уже закоммиченных задач, а `claudeTaskCommitted` читает и локальную запись, и `c.claudeDone`. Поле снимается там же, где снимается номер агента (`c.claudeN`): сброс сундучка, новая отправка, отказ/сбой, остановка по токенам. Стол перерисовывает карточку сам — `sig` уже включает `c` и `claudeTaskCommitted`. Откат: my.js 169.7.
     Версия: 169.7 (05.12) — задача с картинкой не уходит агенту, пока картинка не синхронизировалась на основное устройство (`claudeWaitTaskImages` в `sendTaskToClaude`): раньше недостающая картинка пропускалась со словами «не приложена», и агент получал задачу без информации, которая могла быть только на картинке. Теперь задача ждёт (проверка файла раз в 3 с, принудительная сверка реестра файлов раз в 15 с — личного, а у общей задачи ещё и группового, до 20 мин); не дождались или синхронизация файлов выключена — задача не отправляется, сундучок возвращается как был (`onClaudeTaskResult`), а прочитать приложенную картинку не удалось — тоже не отправляется. Сброс сундучка во время ожидания отменяет отправку. Работает и для задач, отданных со второго устройства, и для отправки по часам. Откат: my.js 169.6.
@@ -7674,10 +7675,12 @@
   // карточки (выполнено, удаление, перенос, приоритет…).
   function deskTasksChanged(){
     try{ if(typeof Desk !== "undefined" && Desk && Desk.tasksChanged) Desk.tasksChanged(); }catch(e){}
+    try{ if(window.TodayTab && window.TodayTab.tasksChanged) window.TodayTab.tasksChanged(); }catch(e2){} // карточки задач в блоке «Автоматизации» на экране «Сегодня»
   }
-  // у задачи изменилось то, что видно на карточке (статус агента, время, приоритет…): карточка на столе перерисовывается
+  // у задачи изменилось то, что видно на карточке (статус агента, время, приоритет…): карточка на столе и на экране «Сегодня» перерисовывается
   function deskTaskRefresh(id){
     try{ if(typeof Desk !== "undefined" && Desk && Desk.refreshTask) Desk.refreshTask(id); }catch(e){}
+    try{ if(window.TodayTab && window.TodayTab.refreshTask) window.TodayTab.refreshTask(id); }catch(e2){}
   }
   // изменился общий вид карточек задач (размер шрифта, размер значков, ширина окна, веб-шрифт): карточки на столе подгоняются заново
   function deskTasksRelayout(){
@@ -12837,7 +12840,12 @@
       ipkdPreview: ipkdTodayPreview,
       openIpkd: openIpkdFromBooks,
       applySize: function(el){ ic.applySizeTo(el); },
-      agentTasksToday: autoSendToday
+      agentTasksToday: autoSendToday,
+      // настоящая карточка задачи в блоке «Автоматизации»: та же строка (buildTaskRowHtml) и тот же renderTaskRowView, что на вкладках задач и на столе
+      taskAlive: deskTaskAlive,
+      taskRowHtml: function(id){ return buildTaskRowHtml({id: id}); },
+      taskMount: function(id, onAfter){ renderTaskRowView(id, "today", onAfter); },
+      taskSig: deskTasksApi.sig
     });
   }
   // ===== ВКЛАДКА «ПРОГРЕСС» (set2s_12) =====
@@ -26546,7 +26554,7 @@
       localStorage.setItem(AUTO_SEND_LOG_KEY, JSON.stringify(a));
     }catch(e){}
   }
-  // Задачи агентам «по часам» на сегодня: [{at, label, state, n}]. state: "planned" — срок впереди; "waiting" — срок наступил, задача ещё не ушла
+  // Задачи агентам «по часам» на сегодня: [{id, at, label, state, n}] (id — задача, по нему на экране «Сегодня» показывается её карточка). state: "planned" — срок впереди; "waiting" — срок наступил, задача ещё не ушла
   // (ждёт свободного агента); "sent" — отправлена агенту n; "skip" — отправлять не стали. Напоминания карточек (id «card:…») — не отправки, сюда не входят.
   function autoSendToday(){
     var out = [], now = Date.now(), d = new Date();
@@ -26554,7 +26562,7 @@
     var end = new Date(d.getFullYear(), d.getMonth(), d.getDate() + 1).getTime();
     autoSendLogRead().forEach(function(r){
       if(!r || !(r.at >= start && r.at < end)) return;
-      out.push({ at: r.at, label: r.label || "", state: r.ok ? "sent" : "skip", n: r.n || 0 });
+      out.push({ id: r.id || "", at: r.at, label: r.label || "", state: r.ok ? "sent" : "skip", n: r.n || 0 });
     });
     var tasks = [];
     try{ tasks = getRemindableTasks() || []; }catch(e){}
@@ -26562,7 +26570,7 @@
       if(!t || !t.c || String(t.id).indexOf("card:") === 0 || t.c.checked === true) return;
       var at = getTaskReminderAt(t);
       if(at == null || at < start || at >= end) return;
-      out.push({ at: at, label: autoSendShortText(t), state: at > now ? "planned" : "waiting", n: 0 });
+      out.push({ id: t.id, at: at, label: autoSendShortText(t), state: at > now ? "planned" : "waiting", n: 0 });
     });
     return out;
   }

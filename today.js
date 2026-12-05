@@ -1,5 +1,6 @@
 /* ===========================================================================
    today.js
+   Версия: 4.0 (05.12)
    Версия: 3.3 (05.12) — карточка ИПКД: размер шрифта берётся не от задач (`--task-font-size`), а от размера текста области чтения — общей переменной `--mdeditor-font-size` («Аа», как в ридере книг и в заметках; запасное значение 15.5px, как у них); текст карточки — курсивом. Число строк в карточке по-прежнему считает fitIpkd по фактической высоте строки, поэтому при другом размере шрифта обрезка пересчитывается сама (экран перерисовывается при каждом заходе на «Сегодня»). Откат: today.js 3.2.
    Версия: 3.2 (05.12) — карточка ИПКД: убрана цветная полоса слева; карточка на всю ширину экрана (одна на строку при любой ширине, пропорции как у свёрнутой задачи сохранены: высота = ширина / --tc-ratio); колонка календаря на сегодня начинается сразу под ней (карточка стоит в `.today-cards-tab` ПЕРЕД колонкой), карточки и блок «Автоматизации» по-прежнему обтекают колонку. Откат: today.js 3.1.
    Версия: 3.1 (05.12) — карточка ИПКД теперь в стиле свёрнутой задачи (тот же размер, рамка, цветная полоса слева, шрифт задач): стоит сразу под заголовком с датой, над карточками, без надписи «ИПКД»; показывает абзац, который идёт сразу за датой на том месте, куда открывается ИПКД (текст отдаёт my.js: `api.ipkdPreview`). Нажатие открывает ИПКД, как раньше. Нет публикации или текста — карточки нет совсем. Откат: today.js 3.0.
@@ -19,7 +20,10 @@
      cardNode() — лицо карточки «Мой дневник»; run() — нажатие на неё;
      ipkdPreview() — Promise<string>: текст карточки ИПКД; "" — публикации нет или текст не нашёлся (карточки нет); openIpkd() — открыть вкладку ИПКД;
      applySize(el) — выставить колонки и ширину карточки для сетки el.
-     agentTasksToday() — задачи агентам «по часам» на сегодня: [{at, label, state: "planned" | "waiting" | "sent" | "skip", n}] (необязательно).
+     agentTasksToday() — задачи агентам «по часам» на сегодня: [{id, at, label, state: "planned" | "waiting" | "sent" | "skip", n}] (необязательно).
+     taskAlive(id), taskRowHtml(id), taskMount(id, onAfter), taskSig(id) — (необязательно) настоящая карточка задачи под строкой автоматизации: та же задача, тот же код
+     и те же кнопки, что на вкладках задач и на столе (my.js: buildTaskRowHtml + renderTaskRowView); сделано здесь — делается везде. Без них строка называет задачу в кавычках.
+   Наружу: TodayTab.tasksChanged() — состав задач изменился (выполнена/удалена где угодно); TodayTab.refreshTask(id) — у задачи изменился вид карточки.
    Число в заголовке обновляется при смене суток (раз в минуту и при возврате в приложение).
    Стили вставляет сам модуль; без flex-gap и inset (старый WebView Android 5.0).
    =========================================================================== */
@@ -63,7 +67,12 @@
       // блок «Автоматизации» под карточками: свой отступ вместо нижнего зазора сетки; без колонки дня зазор под нижний ряд кнопок — тут,
       // с колонкой его даёт ::after обёртки (components.css)
       ".today-cards-tab.today-has-auto .item-cards-grid{padding-bottom:6px;}" +
-      ".today-auto{overflow:hidden;padding:0;}" +
+      // каждая строка блока — сама по себе блочный контекст (overflow:hidden), а не весь блок: рядом с колонкой календаря строка и карточка уже,
+      // а ниже её конца — на всю ширину экрана (карточка берёт ширину у места, где встала; высота = ширина / --tc-ratio, как на вкладках задач)
+      ".today-auto{overflow:visible;padding:0;}" +
+      ".today-auto > div{overflow:hidden;}" +
+      ".today-auto > .today-auto-task{padding:0;}" +
+      ".today-auto .today-auto-task .task-row.task-row-card{display:block;padding:2px 0 4px;border:0;}" +
       ".today-cards-tab:not(.daycal-on) .today-auto{padding-bottom:44px;}";
     document.head.appendChild(st);
   }
@@ -87,6 +96,8 @@
   // Каждый источник — функция (day, now) → [{at, text, up}]: at — время события (мс), text — фраза целиком, up — событие ещё впереди или не закончено
   // (серым). day = {y, mo, d, wd (ПН = 0), start, end}. Источник не должен кидать исключение; сбой одного не прячет остальные.
   var AUTO_ID = "todayAutoBox";
+  var autoSkel = "";   // разметка блока без самих карточек: пока она та же, DOM не трогаем (карточки живые, их нельзя пересоздавать каждые 20 секунд)
+  var autoSigs = {};   // id задачи → отпечаток вида её карточки (api.taskSig) на момент последней отрисовки
 
   function p2(n){ return (n < 10 ? "0" : "") + n; }
   function hhmm(ts){ var d = new Date(ts); return p2(d.getHours()) + ":" + p2(d.getMinutes()); }
@@ -138,18 +149,22 @@
     return out;
   }
 
-  // задачи, отправляемые агентам по часам (my.js, agentTasksToday)
+  // задачи, отправляемые агентам по часам (my.js, agentTasksToday). text — фраза с названием задачи в кавычках (когда карточку показать нельзя),
+  // textCard — та же фраза без названия: задача стоит под ней настоящей карточкой
   function taskItems(day, now){
     var out = [], arr = [];
     try{ arr = (api && typeof api.agentTasksToday === "function" && api.agentTasksToday()) || []; }catch(e){ arr = []; }
     arr.forEach(function(x){
       if(!x || !(Number(x.at) > 0)) return;
-      var q = "«" + (x.label || "без названия") + "»", text, up = false;
-      if(x.state === "planned"){ text = "Будет отправлена агенту задача " + q; up = true; }
-      else if(x.state === "waiting"){ text = "Задача " + q + " ждёт свободного агента"; up = true; }
-      else if(x.state === "sent"){ text = "Была отправлена агенту" + (x.n > 0 ? " Claude " + x.n : "") + " задача " + q; }
-      else text = "Задача " + q + " не была отправлена агенту";
-      out.push({ at: Number(x.at), text: text, up: up });
+      var q = "«" + (x.label || "без названия") + "»", text, textCard, up = false;
+      if(x.state === "planned"){ text = "Будет отправлена агенту задача " + q; textCard = "Будет отправлена агенту задача"; up = true; }
+      else if(x.state === "waiting"){ text = "Задача " + q + " ждёт свободного агента"; textCard = "Ждёт свободного агента задача"; up = true; }
+      else if(x.state === "sent"){
+        var who = "агенту" + (x.n > 0 ? " Claude " + x.n : "");
+        text = "Была отправлена " + who + " задача " + q; textCard = "Была отправлена " + who + " задача";
+      }
+      else{ text = "Задача " + q + " не была отправлена агенту"; textCard = "Не была отправлена агенту задача"; }
+      out.push({ at: Number(x.at), text: text, textCard: textCard, taskId: x.id ? String(x.id) : "", up: up });
     });
     return out;
   }
@@ -164,6 +179,70 @@
     all.sort(function(a, b){ return a.at - b.at; });
     return all;
   }
+  // ---- настоящие карточки задач под строками автоматизации
+  function taskAliveNow(id){
+    try{ return !!(id && api && typeof api.taskAlive === "function" && typeof api.taskRowHtml === "function" && typeof api.taskMount === "function" && api.taskAlive(id)); }catch(e){ return false; }
+  }
+  function taskSigNow(id){
+    try{ return api && typeof api.taskSig === "function" ? String(api.taskSig(id)) : ""; }catch(e){ return ""; }
+  }
+  function cardWraps(){
+    var box = document.getElementById(AUTO_ID);
+    return box ? Array.prototype.slice.call(box.querySelectorAll(".today-auto-task")) : [];
+  }
+  function cardWrap(id){
+    var list = cardWraps();
+    for(var i = 0; i < list.length; i++) if(list[i].getAttribute("data-tid") === id) return list[i];
+    return null;
+  }
+  // в карточке идёт правка текста (поле в фокусе): перерисовывать её нельзя — оборвётся ввод
+  function cardEditing(wrap){
+    var ae = document.activeElement;
+    return !!(wrap && ae && wrap.contains(ae) && ae.className && String(ae.className).indexOf("task-editable") !== -1);
+  }
+  function anyCardEditing(){
+    var list = cardWraps();
+    for(var i = 0; i < list.length; i++) if(cardEditing(list[i])) return true;
+    return false;
+  }
+  function mountCard(wrap){
+    var id = wrap.getAttribute("data-tid");
+    if(!id || !api) return;
+    wrap.innerHTML = api.taskRowHtml(id);
+    try{ api.taskMount(id, function(){ afterCard(id); }); }catch(e){}
+    autoSigs[id] = taskSigNow(id);
+  }
+  // действие в карточке (выполнена, удалена, перенесена, приоритет…): задачи больше нет — перестраиваем блок, иначе перерисовываем карточку
+  function afterCard(id){
+    if(!grid()) return;
+    if(!taskAliveNow(id)){ paintAuto(); return; }
+    var w = cardWrap(id);
+    if(w) mountCard(w);
+  }
+  // карточки, у которых вид задачи изменился где-то ещё (вкладка задач, стол, агент, другое устройство), перерисовываются; правка не прерывается
+  function syncCards(){
+    var list = cardWraps();
+    for(var i = 0; i < list.length; i++){
+      var id = list[i].getAttribute("data-tid");
+      if(id && autoSigs[id] !== taskSigNow(id) && !cardEditing(list[i])) mountCard(list[i]);
+    }
+  }
+  function refreshTask(id){
+    if(!api || !grid() || !id) return;
+    var w = cardWrap(String(id));
+    if(!w) return;
+    if(!taskAliveNow(String(id))){ paintAuto(); return; }
+    if(!cardEditing(w)) mountCard(w);
+  }
+  var tasksTimer = null;
+  function tasksChanged(){
+    if(tasksTimer) return;
+    tasksTimer = setTimeout(function(){
+      tasksTimer = null;
+      if(api && grid()) paintAuto();
+    }, 120);
+  }
+
   // блок под сеткой карточек; пусто — блока нет (как у карточки «ИПКД»: ни заголовка, ни пустого места)
   function paintAuto(){
     var g = grid();
@@ -174,13 +253,19 @@
       if(box && box.parentNode){
         box.parentNode.removeChild(box);
         host.className = host.className.replace(/\s*today-has-auto\b/g, "");
+        autoSkel = "";
         relayout();
       }
       return;
     }
+    // карточка — под последней строкой каждой задачи (одна задача — одна карточка); задачи нет или она выполнена — строка называет её в кавычках
+    var last = {};
+    items.forEach(function(it, i){ if(it.taskId && taskAliveNow(it.taskId)) last[it.taskId] = i; });
     var html = '<div class="event-day">Автоматизации</div>';
-    items.forEach(function(it){
-      html += '<div class="event-row' + (it.up ? ' event-row-upcoming' : '') + '"><span class="event-time">' + hhmm(it.at) + '</span> ' + esc(it.text) + '</div>';
+    items.forEach(function(it, i){
+      var withCard = !!(it.taskId && last[it.taskId] === i);
+      html += '<div class="event-row' + (it.up ? ' event-row-upcoming' : '') + '"><span class="event-time">' + hhmm(it.at) + '</span> ' + esc(withCard ? it.textCard : it.text) + '</div>';
+      if(withCard) html += '<div class="today-auto-task" data-tid="' + esc(it.taskId) + '"></div>';
     });
     var fresh = !box;
     if(fresh){
@@ -189,7 +274,14 @@
       box.className = "event-center today-auto";
       host.appendChild(box);
     }
-    if(box.innerHTML !== html) box.innerHTML = html;
+    if(fresh || html !== autoSkel){
+      if(!fresh && anyCardEditing()) return; // правка в карточке: блок перестроим при следующем обновлении
+      box.innerHTML = html;
+      autoSkel = html;
+      cardWraps().forEach(mountCard);
+    }else{
+      syncCards();
+    }
     if(host.className.indexOf("today-has-auto") < 0) host.className += " today-has-auto";
     if(fresh) relayout();
   }
@@ -304,5 +396,5 @@
 
   window.addEventListener("resize", function(){ relayout(); });
 
-  window.TodayTab = { render: render };
+  window.TodayTab = { render: render, tasksChanged: tasksChanged, refreshTask: refreshTask };
 })();
