@@ -1,5 +1,6 @@
 /* ===========================================================================
    claudetab.js
+   Версия: 3.10 (06.12) — боковой режим колонки агентов: (1) сиреневая полоса между страницей Claude и колонкой убрана — страница заканчивалась в 2 px от колонки («kr.left - 2»), а колонка снаружи окна не заходит на страницу, поэтому зазор теперь 2 px только когда колонка стоит внутри окна; (2) вкладки агентов стоят от самого низа, как у остальных рядов: две пустые ячейки снизу (`.claude-sub-gap`) в боковом режиме скрыты; (3) правый верхний угол страницы Claude скруглён оболочкой (ClaudeTab.kt 4.3). Откат: claudetab.js 3.9, ClaudeTab.kt 4.2.
    Версия: 3.9 (06.12) — вкладку Claude опустили в нижний ряд и боковой ряд закрыт: колонка вкладок агентов становится боковым рядом — стоит снаружи окна на месте обычных боковых вкладок (вид как у них, подложки нет), окно не растягивается (`claude-agents-side` на оверлее ставит my.js 171.7, `ClaudeTabMod.hasColumn`). Сами вкладки агентов в нижний ряд не переносятся. Если боковой ряд открыт — колонка стоит рядом с ним внутри окна, как раньше. Откат: claudetab.js 3.8.
    Версия: 3.8 (06.12) — «Привет» по расписанию: агентам без токенов он не пропадает — оболочка откладывает его и отправляет один раз сама, как только токены появятся (AgentHelloSchedule 1.5, поле `defer`). Под графиком к итогу добавляется строка: кому «Привет» уйдёт сам и не раньше какого времени. Откат: claudetab.js 3.7.
    Версия: 3.7 (06.12) — значок агента в ряду: удержание вдвое короче (0,5 с, с вибрацией) делает агента серым/доступным, прежнее удержание (1 с) снова показывает крестик закрытия вкладки (серый при этом не меняется). Откат: claudetab.js 3.6.
@@ -129,6 +130,7 @@
       // колонка как боковой ряд (вкладка Claude в нижнем ряду, боковой ряд закрыт): снаружи окна, вид обычных боковых вкладок, подложки нет
       ".settings-modal-overlay.claude-agents-side .claude-sub-backdrop{display:none !important;}" +
       ".settings-modal-overlay.claude-agents-side .claude-sub-tabs{inset-inline-end:-35px;}" +
+      ".settings-modal-overlay.claude-agents-side .claude-sub-gap{display:none;}" +
       ".settings-modal-overlay.claude-agents-side .claude-sub-tab{border-start-start-radius:0;border-end-start-radius:0;border-start-end-radius:14px;border-end-end-radius:14px;" +
         "box-shadow:calc(2px * var(--hand-sign, 1)) 2px 5px rgba(0,0,0,.3);}" +
       ".claude-sub-tabs .claude-sub-tab.waiting,.claude-sub-tabs .claude-sub-tab.off{opacity:.4;filter:grayscale(1);}" +
@@ -632,8 +634,9 @@
     if(sr){
       var kr = sr.getBoundingClientRect();
       if(kr.width > 0){
-        if(kr.left > (cr.left + cr.right) / 2) innerR = Math.min(innerR, kr.left - 2);
-        else innerL = Math.max(innerL, kr.right + 2);
+        // колонка снаружи окна (боковой режим): страница доходит до неё вплотную, зазор 2 px нужен только когда колонка стоит внутри окна
+        if(kr.left > (cr.left + cr.right) / 2) innerR = Math.min(innerR, kr.left - (kr.left >= cr.right - 0.5 ? 0 : 2));
+        else innerL = Math.max(innerL, kr.right + (kr.right <= cr.left + 0.5 ? 0 : 2));
       }
     }
     v.style.marginLeft = Math.round(innerL - baseL) + "px";

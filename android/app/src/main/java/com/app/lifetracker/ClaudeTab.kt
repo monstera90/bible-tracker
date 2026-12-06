@@ -1,4 +1,5 @@
 package com.app.lifetracker
+// Версия: 4.3 (06.12) — у страницы Claude скруглён правый верхний угол на 14 dp (как у вкладок-сайтов, `UserTabs.roundTopRight`): раньше угол страницы был прямым, и у окна без скругления сверху терялся вид «карточки». Откат: ClaudeTab.kt 4.2.
 // Версия: 4.2 (05.12)
 // Версия: 4.1 (02.12) — «доделать в том же диалоге»: задача может уйти не в новый чат, а в прежний (TaskJob.resumePath, /chat/…): страница агента открывается по адресу чата, архив и текст отправляются в него; готовность определяется по скрипту (send_task.js 1.5, `resume`), а не по адресу страницы. Адрес чата каждой отправленной задачи fix.zip запоминается ([ClaudeTaskChats.put]). Откат: ClaudeTab.kt 4.0.
 // Версия: 4.0 (01.12) — страницы Claude живут независимо от окна приложения (ТЗ «Привет по расписанию без открытого приложения», TASK_HEADLESS_AGENTS.md, 3.1–3.4). (1) Вместо ссылки на MainActivity вкладка берёт у процесса [ClaudeRuntime] (контекст приложения, поток интерфейса, assets, окно-насест), а возможности окна (показ, клавиатура, меню выделения, хоткеи, выбор файла, ссылки, скачивание) — у необязательного [ClaudeWindow]; без окна они пустые заглушки, ничего не падает. (2) WebView создаётся с контекстом приложения в теме приложения ([ClaudeRuntime.viewContext]); профили, cookies и скрипты assets работают без Activity. (3) [onWindowAdopted] / [onWindowReleased]: окно закрыли — WebView не уничтожается, а переезжает в окно-насест (если у агента есть работа) или остаётся отцепленным; окно открыли — те же WebView возвращаются на место, идущая отправка не теряется. (4) Окно-насест каждый раз в РАЗНОМ месте экрана ([PerchSpot]: случайная точка не ближе четверти меньшей стороны экрана к прежней, не повторяет недавние) и перемещается раз в 2–3 минуты ([perchMove], updateViewLayout, без перезагрузки страницы) — чтобы на AMOLED не «мучился» один пиксель; размер 1×1 px и alpha 0,01 прежние. (5) Страховка для погашенного экрана ([screenAssist]): если безоконная отправка стоит без движения 20 с при выключенном экране, экран на время отправки (не дольше 90 с) включается приглушённо; не застряла — экран не включается. Не проверено на телефоне. Откат: ClaudeTab.kt 3.9.
@@ -22,6 +23,7 @@ package com.app.lifetracker
 
 import android.annotation.SuppressLint
 import android.content.Context
+import android.graphics.Outline
 import android.graphics.PixelFormat
 import android.graphics.RectF
 import android.os.Build
@@ -33,6 +35,7 @@ import android.util.Base64
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
+import android.view.ViewOutlineProvider
 import android.view.WindowManager
 import android.webkit.CookieManager
 import android.webkit.RenderProcessGoneDetail
@@ -963,6 +966,22 @@ class ClaudeTab(private val appCtx: Context, val tabId: String = MAIN_ID) {
     private fun cfgJson(): String = JSONObject().put("enabled", autoEnabled()).put("text", autoText()).toString()
 
     @SuppressLint("SetJavaScriptEnabled")
+    /**
+     * Скругляет правый верхний угол страницы Claude на 14 dp (как у вкладок-сайтов и окна настроек). Без обрезки полей работает контур вида,
+     * с обрезкой (WebView шире видимой области на CROP_DP с каждой стороны) угол видимой области скругляется в SiteWebView.onDraw (cornerTR).
+     */
+    private fun roundTopRight(v: WebView) {
+        val r = 14f * appCtx.resources.displayMetrics.density
+        v.outlineProvider = object : ViewOutlineProvider() {
+            override fun getOutline(view: View, outline: Outline) {
+                outline.setRoundRect(-r.toInt(), 0, view.width, (view.height + r).toInt(), r)
+            }
+        }
+        v.clipToOutline = true
+        v.invalidateOutline()
+        (v as? SiteWebView)?.setCornerTopRight(r)
+    }
+
     private fun ensureView(): WebView {
         view?.let { return it }
         val v = SiteWebView(ClaudeRuntime.viewContext()) // контекст приложения в теме приложения: WebView не привязан к Activity
@@ -978,6 +997,7 @@ class ClaudeTab(private val appCtx: Context, val tabId: String = MAIN_ID) {
             } catch (e: Throwable) { false }
         }
         v.setHoles(holes, 8f * appCtx.resources.displayMetrics.density)
+        roundTopRight(v)
         v.selectionListener = window?.siteSelectionMenu // нет окна — нет и меню; подпишется при открытии окна (onWindowAdopted)
         v.hotkeyForwarder = { combo -> window?.forwardHotkey(combo) }
         v.setBackgroundColor(0xFFFFFFFF.toInt())
