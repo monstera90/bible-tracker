@@ -1,4 +1,5 @@
 package com.app.lifetracker
+// Версия: 3.4 (06.12) — причина «нет токенов» в [sendScheduledHello] берётся из [AgentHelloSchedule.WHY_NO_TOKENS]: по ней расписание откладывает «Привет» агенту без токенов. Откат: ClaudeTabs.kt 3.3.
 // Версия: 3.3 (05.12) — остановка «токены кончились» отключает автопродление запуска ([AgentRuns.Run.autoRenew]): задачу теперь ставит в очередь «ждёт агента N» страница (my.js 169.9) и в назначенное время отправляет в тот же диалог со свежим архивом; «Дальше» от автопродления в этот же момент мешало бы. Откат: ClaudeTabs.kt 3.2.
 // Версия: 3.2 (04.12) — нет интернета ([NetState]): [sendTask] задачу не принимает, «Привет» (всем и по расписанию) не отправляется — расписание повторит проход, когда сеть вернётся. Откат: ClaudeTabs.kt 3.1.
 // Версия: 2.10 (03.12)
@@ -251,7 +252,7 @@ class ClaudeTabs(private val appCtx: Context) {
             } else if (AgentHello.isPending(id, now)) {
                 wait[id] = "отправляется"
             } else if (AgentRuns.tokensOutUntil(id, now) > 0L) {
-                wait[id] = "нет токенов"
+                wait[id] = AgentHelloSchedule.WHY_NO_TOKENS
             } else if (AgentRuns.tabBusy(id, now)) {
                 wait[id] = "работает над задачей"
             } else if (inFlight >= HELLO_PARALLEL) {

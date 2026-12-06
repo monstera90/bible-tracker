@@ -1,4 +1,5 @@
 package com.app.lifetracker
+// Версия: 1.1 (06.12) — отложенный «Привет» агентам без токенов: хранение, просрочка (сутки), ближайшее время ([AgentHelloPlan.encodeDefer] / [decodeDefer] / [earliestDefer]). Откат: AgentHelloPlanTest.kt 1.0.
 // Версия: 1.0 (01.12) — тесты «Привета» по расписанию: ближайшее и пропущенное время ([AgentHelloPlan.nextDue] / [AgentHelloPlan.latestDue]) — сценарий «поставил через 5 минут, перезагрузил телефон, открыл приложение», догон пропущенного (не старше 2 часов), время, поставленное «задним числом», переход через полночь и неделю; хранение и слияние; принудительный «Привет» при идущем окне токенов ([AgentHello.begin] с force) не сдвигает начало окна, [AgentHello.okAt]. (Разбор JSON не проверяется: org.json в JVM-тестах недоступен.) Откат: удалить файл.
 
 import org.junit.Assert.assertEquals
@@ -166,5 +167,34 @@ class AgentHelloPlanTest {
         assertFalse(k.alive)
         assertFalse(k.hot)
         assertEquals(0L, k.wakeAt)
+    }
+
+    @Test fun deferredHelloRoundTripsAndPicksEarliest() {
+        val now = at(2026, 12, 7, 5, 0)
+        val m = LinkedHashMap<String, AgentHelloPlan.Defer>()
+        m["a1"] = AgentHelloPlan.Defer(now, now, now + 3 * 3_600_000L)
+        m["a10"] = AgentHelloPlan.Defer(now, now, now + 2 * 3_600_000L)
+        val back = AgentHelloPlan.decodeDefer(AgentHelloPlan.encodeDefer(m), now + 60_000L)
+        assertEquals(setOf("a1", "a10"), back.keys)
+        assertEquals(now + 3 * 3_600_000L, back["a1"]!!.notBefore)
+        assertEquals(now, back["a10"]!!.slot)
+        assertEquals(now + 2 * 3_600_000L, AgentHelloPlan.earliestDefer(back, now + 60_000L)) // раньше — у того, у кого токены вернутся раньше
+        assertEquals(0L, AgentHelloPlan.earliestDefer(emptyMap(), now))
+    }
+
+    @Test fun deferredHelloExpiresAfterADay() {
+        val now = at(2026, 12, 7, 5, 0)
+        val m = mapOf("a1" to AgentHelloPlan.Defer(now, now, now + 3_600_000L))
+        val raw = AgentHelloPlan.encodeDefer(m)
+        assertEquals(1, AgentHelloPlan.decodeDefer(raw, now + AgentHelloPlan.DEFER_MAX_MS - 1L).size)
+        assertTrue(AgentHelloPlan.decodeDefer(raw, now + AgentHelloPlan.DEFER_MAX_MS).isEmpty())
+        assertEquals(0L, AgentHelloPlan.earliestDefer(m, now + AgentHelloPlan.DEFER_MAX_MS)) // просроченное будильник не держит
+    }
+
+    @Test fun brokenDeferredLinesAreSkipped() {
+        val now = at(2026, 12, 7, 5, 0)
+        val raw = "a1\t" + now + "\t" + now + "\t" + (now + 1000L) + "\n\nбитая строка\nb2\tx\ty\tz\n\t1\t2\t3"
+        val back = AgentHelloPlan.decodeDefer(raw, now)
+        assertEquals(setOf("a1"), back.keys)
     }
 }

@@ -1,4 +1,5 @@
 package com.app.lifetracker
+// Версия: 1.5 (06.12) — агенту без токенов «Привет» по расписанию больше не пропадает: пока у остальных всё ушло, а у него «нет токенов», запуск заканчивается сразу, а «Привет» этому агенту откладывается ([deferred], хранится в SharedPreferences) и уходит один раз сам, как только токены появятся (время снятия лимита со страницы + минута; не раньше [AgentHelloPlan.Defer.notBefore]). Отложенное живёт не дольше суток ([AgentHelloPlan.DEFER_MAX_MS]); следующий «Привет» по расписанию подхватывает всех сам и отложенное сбрасывает. Служба и будильник учитывают отложенное ([keep], [rearm]). [stateJson]: поле `defer` — [{id, slot, at}]. Откат: AgentHelloSchedule.kt 1.4.
 // Версия: 1.4 (05.12) — [stateJson]: поле `added` — когда добавлено каждое время расписания (параллельно `days`), для блока «Автоматизации» на экране «Сегодня» (today.js 3.0). Откат: AgentHelloSchedule.kt 1.3.
 // Версия: 1.3 (05.12) — будильник на время расписания «Привета» ставится через [ReminderScheduler.setClockAlarm] (`setAlarmClock`): точный `setExactAndAllowWhileIdle` в Doze мог опоздать на минуты из-за общего лимита будильников приложения; короткий повтор на время запуска остаётся обычным. Откат: AgentHelloSchedule.kt 1.2.
 // Версия: 1.2 (03.12)
@@ -30,6 +31,43 @@ object AgentHelloPlan {
     class Slot(val minute: Int, val addedAt: Long)
 
     fun empty(): List<List<Slot>> = List(7) { emptyList<Slot>() }
+
+    /** Отложенный «Привет» агенту без токенов живёт не дольше этого с момента откладывания. */
+    const val DEFER_MAX_MS = 24L * 60L * 60_000L
+
+    /** [slot] — время расписания, которому «Привет» не достался; [since] — когда отложен; [notBefore] — не раньше этого момента пробовать снова. */
+    class Defer(val slot: Long, val since: Long, val notBefore: Long)
+
+    /** Хранение отложенного: строки `агент \t слот \t отложен \t не-раньше`. */
+    fun encodeDefer(m: Map<String, Defer>): String =
+        m.entries.joinToString("\n") { it.key + "\t" + it.value.slot + "\t" + it.value.since + "\t" + it.value.notBefore }
+
+    /** Разбор; просроченное ([DEFER_MAX_MS]) и битые строки отбрасываются. */
+    fun decodeDefer(raw: String?, now: Long): LinkedHashMap<String, Defer> {
+        val out = LinkedHashMap<String, Defer>()
+        for (line in (raw ?: "").split("\n")) {
+            val p = line.split("\t")
+            if (p.size < 4) continue
+            val id = p[0].trim()
+            if (id.isEmpty()) continue
+            val slot = p[1].toLongOrNull() ?: continue
+            val since = p[2].toLongOrNull() ?: continue
+            val nb = p[3].toLongOrNull() ?: continue
+            if (now - since >= DEFER_MAX_MS) continue
+            out[id] = Defer(slot, since, nb)
+        }
+        return out
+    }
+
+    /** Ближайшее время, когда отложенному «Привету» пора пробовать; 0 — отложенного нет. */
+    fun earliestDefer(m: Map<String, Defer>, now: Long): Long {
+        var best = 0L
+        for (d in m.values) {
+            if (now - d.since >= DEFER_MAX_MS) continue
+            if (best == 0L || d.notBefore < best) best = d.notBefore
+        }
+        return best
+    }
 
     private fun dayStart(ms: Long, offsetDays: Int): Calendar {
         val c = Calendar.getInstance()
@@ -132,6 +170,11 @@ class HelloPass(val started: List<String>, val wait: Map<String, String>)
 object AgentHelloSchedule {
     const val ACTION_DUE = "com.app.lifetracker.hellosched.DUE"
 
+    /** Причина ожидания «нет токенов»: её же пишет [ClaudeTabs.sendScheduledHello]. */
+    const val WHY_NO_TOKENS = "нет токенов"
+    /** Повторная попытка отложенного «Привета» не чаще, чем раз в столько. */
+    const val DEFER_RETRY_MS = 5L * 60_000L
+
     /** Пропущенное время (телефон был выключен, приложение закрыто) догоняется, если с него прошло не больше этого. */
     const val GRACE_MS = 2L * 60L * 60_000L
     /** Агент занят или без токенов — «Привет» повторяется не дольше этого после начала запуска. */
@@ -149,6 +192,7 @@ object AgentHelloSchedule {
     private const val KEY_CHECK = "last_check"
     private const val KEY_RUN = "run"
     private const val KEY_REPORT = "report"
+    private const val KEY_DEFER = "defer"
     private const val REQUEST_ALARM = 7422
     private const val NOTIFICATION_ID = 14
     private const val CHANNEL = "agent_hello_missed"
@@ -171,6 +215,8 @@ object AgentHelloSchedule {
     private var lastCheck = 0L
     private var job: Run? = null
     private var report: JSONObject? = null
+    /** Агенты без токенов, которым «Привет» уйдёт сам, когда токены появятся: id вкладки -> [AgentHelloPlan.Defer]. Под замком. */
+    private var deferred: LinkedHashMap<String, AgentHelloPlan.Defer> = LinkedHashMap()
     private var lastWait: Map<String, String> = emptyMap()
     private var lastIds: List<String> = emptyList()
     private val tried = HashMap<String, Long>()
@@ -204,6 +250,7 @@ object AgentHelloSchedule {
                 }
                 val rawRep = p.getString(KEY_REPORT, "") ?: ""
                 if (rawRep.isNotEmpty()) report = JSONObject(rawRep)
+                deferred = AgentHelloPlan.decodeDefer(p.getString(KEY_DEFER, ""), System.currentTimeMillis())
             } catch (e: Exception) { }
         }
     }
@@ -225,6 +272,16 @@ object AgentHelloSchedule {
             val r = job
             val ed = c.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
             if (r == null) ed.remove(KEY_RUN) else ed.putString(KEY_RUN, JSONObject().put("slot", r.slot).put("start", r.startedAt).put("dl", r.deadline).put("done", JSONArray(r.done.toList())).toString())
+            ed.apply()
+        } catch (e: Exception) { }
+    }
+
+    /** Под замком. */
+    private fun persistDefer() {
+        val c = ctx ?: return
+        try {
+            val ed = c.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+            if (deferred.isEmpty()) ed.remove(KEY_DEFER) else ed.putString(KEY_DEFER, AgentHelloPlan.encodeDefer(deferred))
             ed.apply()
         } catch (e: Exception) { }
     }
@@ -334,6 +391,9 @@ object AgentHelloSchedule {
             }
             val rep = report
             if (rep != null) o.put("last", rep)
+            val later = JSONArray()
+            for ((id, d) in deferred) later.put(JSONObject().put("id", id).put("slot", d.slot).put("at", d.notBefore))
+            o.put("defer", later)
         }
         val cc = c ?: ctx
         if (cc != null) {
@@ -382,14 +442,16 @@ object AgentHelloSchedule {
     /** Что нужно службе переднего плана: жить, пока в расписании есть время; быть «горячей» около срабатывания и первые минуты запуска. */
     fun keep(now: Long = System.currentTimeMillis()): Keep = synchronized(lock) {
         val next = AgentHelloPlan.nextDue(days, now)
+        val later = AgentHelloPlan.earliestDefer(deferred, now) // отложенный «Привет» агентам без токенов тоже держит службу и будит телефон
         val r = job
-        if (r == null && next == 0L) {
+        if (r == null && next == 0L && later == 0L) {
             Keep(false, false, 0L, 0L, false)
         } else if (r != null) {
             val hot = now - r.startedAt < HOT_AFTER_START_MS
             Keep(true, hot, if (hot) 0L else now + 60_000L, next, true)
         } else {
-            val lead = next - HOT_LEAD_MS
+            val target = if (next == 0L) later else if (later == 0L) next else minOf(next, later)
+            val lead = target - HOT_LEAD_MS
             if (now >= lead) Keep(true, true, 0L, next, false) else Keep(true, false, lead, next, false)
         }
     }
@@ -398,11 +460,15 @@ object AgentHelloSchedule {
 
     private fun checkNow(now: Long) {
         val c = ctx ?: return
+        // токены агентов смотрим вне замка (у AgentRuns свой замок)
+        val ids0 = synchronized(lock) { lastIds }
+        val tok = HashMap<String, Long>()
+        for (id in ids0) tok[id] = AgentRuns.tokensOutUntil(id, now)
         var active = false
         synchronized(lock) {
             if (lastCheck > now) { lastCheck = now; persistCheck() } // часы перевели назад
             val r0 = job
-            if (r0 != null && now > r0.deadline) finishRun(r0, now, true)
+            if (r0 != null && now > r0.deadline) finishRun(r0, now, true, tok)
             if (job == null) {
                 val due = AgentHelloPlan.latestDue(days, lastCheck, now, GRACE_MS)
                 if (due > 0L) {
@@ -411,35 +477,44 @@ object AgentHelloSchedule {
                     lastWait = emptyMap()
                     lastIds = emptyList()
                     persistRun()
+                    if (deferred.isNotEmpty()) { deferred.clear(); persistDefer() } // новый «Привет» подхватывает всех сам
                 }
                 if (lastCheck < now) { lastCheck = now; persistCheck() }
             }
             active = job != null
         }
-        if (active) advance(c, now)
+        if (active) advance(c, now) else processDeferred(c, now)
         rearm(c, force = false)
     }
 
-    private fun advance(c: Context, now: Long) {
-        val r = synchronized(lock) { job } ?: return
+    /**
+     * Вкладки, через которые можно отправлять «Привет» сейчас, или null (причина уже обработана: служба, запасное уведомление).
+     * [sinceMs] — с какого момента «Привет» ждёт отправки (для запасного уведомления).
+     */
+    private fun sendTabs(c: Context, now: Long, sinceMs: Long): ClaudeTabs? {
         var found: ClaudeTabs? = tabs ?: ClaudeRuntime.peek()
         if (found == null) {
             // Окна и вкладок нет. Создавать страницы безоконно можно, только когда процесс поднят службой или будильником (из виджета — нельзя).
             val allowed = AgentKeepAlive.serviceUp || now - alarmKickAt < HEADLESS_WINDOW_MS
             if (!allowed) {
                 try { AgentKeepAlive.ensure(c) } catch (e: Exception) { } // служба (а при отказе системы — будильник «через секунду») поднимет процесс по-настоящему
-                if (now - r.startedAt > MISSED_AFTER_MS) showMissedNotification(c, false)
-                return
+                if (now - sinceMs > MISSED_AFTER_MS) showMissedNotification(c, false)
+                return null
             }
             if (!ClaudeRuntime.canPerch(c)) {
                 noOverlay = true
                 showMissedNotification(c, true)
-                return
+                return null
             }
             found = ClaudeRuntime.get(c)
         }
         noOverlay = false
-        val t = found ?: return
+        return found
+    }
+
+    private fun advance(c: Context, now: Long) {
+        val r = synchronized(lock) { job } ?: return
+        val t = sendTabs(c, now, r.startedAt) ?: return
         val ids = t.helloAgentIds()
         val done = HashSet<String>(r.done)
         for (id in ids) if (AgentHello.okAt(id) >= r.startedAt) done.add(id)
@@ -454,22 +529,97 @@ object AgentHelloSchedule {
         val skip = HashSet<String>(done)
         synchronized(lock) { for ((id, at) in tried) if (now - at < RETRY_TAB_MS) skip.add(id) }
         val pass = t.sendScheduledHello(skip)
+        val tok = HashMap<String, Long>()
+        for (id in pass.wait.keys) tok[id] = AgentRuns.tokensOutUntil(id, now)
         synchronized(lock) {
             for (id in pass.started) tried[id] = now
             lastIds = ids
             lastWait = pass.wait
             val cur = job
             if (cur != null) {
-                job = Run(cur.slot, cur.startedAt, cur.deadline, done)
-                persistRun()
+                // всем, кому можно, «Привет» ушёл, остальным мешают только токены: не ждём до конца срока — откладываем, уйдёт сам, когда токены появятся
+                val rest = ids.filter { it !in done }
+                if (pass.started.isEmpty() && rest.isNotEmpty() && rest.all { pass.wait[it] == WHY_NO_TOKENS }) {
+                    finishRun(Run(cur.slot, cur.startedAt, cur.deadline, done), now, false, tok)
+                } else {
+                    job = Run(cur.slot, cur.startedAt, cur.deadline, done)
+                    persistRun()
+                }
             }
         }
     }
 
+    /**
+     * Отложенный «Привет» агентам, у которых не было токенов ([deferred]): пока идёт запуск по расписанию, им занимается он.
+     * Иначе: ушёл сам (в том числе вручную) — запись снимается, а итог последнего запуска исправляется; токены ещё нет — ждём время снятия лимита;
+     * подошло время — «Привет» уходит один раз (повторить не раньше чем через [DEFER_RETRY_MS]).
+     */
+    private fun processDeferred(c: Context, now: Long) {
+        val snap = synchronized(lock) { LinkedHashMap(deferred) }
+        if (snap.isEmpty()) return
+        val tok = HashMap<String, Long>()
+        for (id in snap.keys) tok[id] = AgentRuns.tokensOutUntil(id, now)
+        val due = ArrayList<String>()
+        var since = now
+        synchronized(lock) {
+            var changed = false
+            val iter = deferred.entries.iterator()
+            while (iter.hasNext()) {
+                val e = iter.next()
+                val id = e.key
+                val d = e.value
+                if (now - d.since >= AgentHelloPlan.DEFER_MAX_MS) { iter.remove(); changed = true; continue }
+                if (AgentHello.okAt(id) >= d.since) { iter.remove(); markLate(id, d.slot); changed = true; continue } // «Привет» уже ушёл
+                val tk = tok[id] ?: 0L
+                if (tk > now) { // токенов всё ещё нет — ждём время снятия лимита
+                    if (tk != d.notBefore) { e.setValue(AgentHelloPlan.Defer(d.slot, d.since, tk)); changed = true }
+                    continue
+                }
+                if (now >= d.notBefore) {
+                    due.add(id)
+                    if (d.since < since) since = d.since
+                    e.setValue(AgentHelloPlan.Defer(d.slot, d.since, now + DEFER_RETRY_MS)) // следующая попытка — не раньше
+                    changed = true
+                }
+            }
+            if (changed) persistDefer()
+        }
+        if (due.isEmpty()) return
+        val t = sendTabs(c, now, since) ?: return
+        val skip = HashSet<String>(t.helloAgentIds())
+        skip.removeAll(due.toSet())
+        t.sendScheduledHello(skip)
+    }
+
+    /** Под замком. Отложенный «Привет» ушёл: агент переезжает из «не отправлен» в «отправлен» в итоге запуска [slot]. */
+    private fun markLate(id: String, slot: Long) {
+        val rep = report ?: return
+        if (rep.optLong("slot", 0L) != slot) return
+        try {
+            val bad = rep.optJSONArray("bad") ?: JSONArray()
+            val nb = JSONArray()
+            for (i in 0 until bad.length()) {
+                val o = bad.optJSONObject(i)
+                if (o != null && o.optString("id", "") != id) nb.put(o)
+            }
+            val ok = rep.optJSONArray("ok") ?: JSONArray()
+            var has = false
+            for (i in 0 until ok.length()) if (ok.optString(i, "") == id) has = true
+            if (!has) ok.put(id)
+            rep.put("bad", nb).put("ok", ok)
+            persistReport()
+        } catch (e: Exception) { }
+    }
+
     /** Под замком. Запуск окончен: все получили «Привет» ([gaveUp] ложно) или время вышло ([gaveUp] истинно) — итог остаётся для страницы. */
-    private fun finishRun(r: Run, now: Long, gaveUp: Boolean) {
+    private fun finishRun(r: Run, now: Long, gaveUp: Boolean, tok: Map<String, Long> = emptyMap()) {
         val bad = JSONArray()
-        for (id in lastIds) if (id !in r.done) bad.put(JSONObject().put("id", id).put("why", lastWait[id] ?: AgentHello.lastError(id).ifEmpty { "не отправлен" }))
+        for (id in lastIds) if (id !in r.done) {
+            bad.put(JSONObject().put("id", id).put("why", lastWait[id] ?: AgentHello.lastError(id).ifEmpty { "не отправлен" }))
+            // нет токенов: «Привет» не теряется, а откладывается — уйдёт сам, когда токены появятся
+            val until = tok[id] ?: 0L
+            if (lastWait[id] == WHY_NO_TOKENS || until > now) deferred[id] = AgentHelloPlan.Defer(r.slot, now, if (until > now) until else now + DEFER_RETRY_MS)
+        }
         report = JSONObject()
             .put("slot", r.slot)
             .put("end", now)
@@ -481,6 +631,7 @@ object AgentHelloSchedule {
         lastWait = emptyMap()
         persistRun()
         persistReport()
+        persistDefer()
     }
 
     // ---------- будильник ----------
@@ -493,8 +644,15 @@ object AgentHelloSchedule {
     /** Точный будильник: на ближайшее время расписания, а пока запуск идёт — на повтор через [ALARM_RETRY_MS]. Один на приложение, новый заменяет прежний. */
     fun rearm(c: Context, force: Boolean = true) {
         val now = System.currentTimeMillis()
+        var clock = false // будильник на время расписания — «как у часов»; повтор и отложенный «Привет» — обычный
         val at: Long = synchronized(lock) {
-            if (job != null) now + ALARM_RETRY_MS else AgentHelloPlan.nextDue(days, now)
+            if (job != null) now + ALARM_RETRY_MS else {
+                val n = AgentHelloPlan.nextDue(days, now)
+                val d = AgentHelloPlan.earliestDefer(deferred, now)
+                val t = if (n == 0L) d else if (d == 0L) n else minOf(n, d)
+                clock = t != 0L && t == n
+                t
+            }
         }
         if (!force && at == armedAt) return // будильник уже стоит на это время
         armedAt = at
@@ -506,8 +664,7 @@ object AgentHelloSchedule {
                 return
             }
             // время расписания — «как у часов» (Doze и его лимит не задерживают); короткий повтор во время запуска остаётся обычным, чтобы не мигал значок будильника
-            val retry = synchronized(lock) { job != null }
-            if (retry) ReminderScheduler.setAlarm(app, pending, at) else ReminderScheduler.setClockAlarm(app, pending, at)
+            if (clock) ReminderScheduler.setClockAlarm(app, pending, at) else ReminderScheduler.setAlarm(app, pending, at)
         } catch (e: Exception) {
             // будильник — одна из опор: остальные (служба, опрос, догон) работают и без него
         }
@@ -559,6 +716,7 @@ object AgentHelloSchedule {
             job = null
             armedAt = 0L
             report = null
+            deferred = LinkedHashMap()
             lastWait = emptyMap()
             lastIds = emptyList()
             tried.clear()
