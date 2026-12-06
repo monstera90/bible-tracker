@@ -1,6 +1,7 @@
 /* ===========================================================================
    my.js
    Основная логика приложения «График чтения Библии»
+    Версия: 172.2 (06.12) — вкладка «Мои книги»: при заходе, когда нужно открыть последнюю читаемую книгу, больше не мелькает сетка книг на несколько секунд. Причина: `switchSettingsTab` (ветка set2s_7) сначала рисовала список (`renderSettingsTabBooks`), а книга открывалась асинхронно следом (`openBookReader`). Теперь вместо сетки — заглушка «Открываю книгу…» (`renderBooksOpeningShell`), книга открывается сразу; не открылась — `openBookReader(..., {listOnFail:true})` возвращает список с текстом ошибки. Откат: my.js 172.1.
     Версия: 172.1 (06.12) — боковой режим колонки агентов Claude: логика не менялась (claudetab.js 3.10: страница вплотную к колонке без сиреневой полосы, вкладки агентов от самого низа; ClaudeTab.kt 4.3: скруглён правый верхний угол страницы). Откат: my.js 172.0.
     Версия: 172.0 (06.12) — вкладки задач и комментариев: при правке задачи/комментария нижний ряд КНОПОК (не язычков) поднимается над экранной клавиатурой, а строка встаёт ещё выше — над этим рядом, кнопки строки с ним не пересекаются. В `initTaskKeyboardLift` новые `taskFabRowShown`/`fabRowSizes`/`setFabLift`/`clearFabLift`: `applyLift` считает подъём ряда (низ окна настроек минус верх клавиатуры) и пишет его в `--fab-kb-lift` на `#settingsModalBox` (modals.css 24.13), подложка и предел подъёма строки учитывают высоту ряда; ряд опускается, когда клавиатура ушла или правка закончилась. Полоса жеста `initFabRowSlider` едет вместе с поднятым рядом. Стол, «Сегодня» и заметки не затронуты. Откат: my.js 171.8.
     Версия: 171.8 (06.12) — задача, отданная агенту со второго устройства (чемоданчик, в т.ч. со «Стола»), доходит до основного устройства сразу, а не «при следующей синхронизации». Причины: (1) основное устройство забирало запрос `c.claudeReq` только после старого цикла `doCloudSync`, а задача приходила по каналу личных задач (`personalViewOnRemoteChange`) и запрос не замечался — теперь после приёма чужих записей сразу зовётся `claudeRemoteProcess`; (2) пока открыт не «Стол», облако по каналу личных задач никто не опрашивал — теперь открытое основное устройство раз в 5 с читает крошечную ветку `claudeInbox` (`claudeInboxPollTick`) и, увидев запись, тянет задачу и забирает запрос; (3) запись в ящик ждала конца старого цикла `doCloudSync` — теперь уходит и после успешной сверки канала личных задач; (4) убран текст тоста «при следующей синхронизации». Свёрнутое/заблокированное приложение — как раньше (опрос оболочки APK, AgentInbox.kt). Откат: my.js 171.7.
@@ -12671,8 +12672,11 @@
       booksTabVisitedThisSession = true;
       if(bookReaderState) renderBookReader();
       else if(isFirstBooksVisitThisSession && getLastOpenedBookName()){
-        renderSettingsTabBooks();
-        openBookReader(getLastOpenedBookName());
+        // Сетку книг НЕ рисуем: книга открывается асинхронно (чтение файла, хэш, разбор — секунды), и всё это
+        // время человек видел бы сетку, а потом его «перебрасывало» бы в книгу. Вместо неё — нейтральная заглушка;
+        // если книга не открылась, openBookReader сам вернёт список (opts.listOnFail).
+        renderBooksOpeningShell();
+        openBookReader(getLastOpenedBookName(), null, {listOnFail: true});
       }
       else renderSettingsTabBooks();
     }
@@ -15797,6 +15801,14 @@
     }
   }
 
+  // Заглушка вкладки «Мои книги» на время автооткрытия последней книги (см. switchSettingsTab, ветка set2s_7):
+  // пустой экран со строкой статуса вместо сетки. #booksStatus нужен разбору PDF (прогресс по страницам).
+  function renderBooksOpeningShell(){
+    var container = document.getElementById("settingsTabContent");
+    if(!container) return;
+    container.innerHTML = '<div class="mdeditor-tab books-list-tab"><div class="mdeditor-status" id="booksStatus">Открываю книгу\u2026</div></div>';
+  }
+
   function renderSettingsTabBooks(){
     // Лёгкая фоновая сверка реестра файлов при каждом заходе на вкладку — тем же приёмом, что и
     // syncNotesOnTabEnter у "Моих заметок"; не блокирует немедленный рендер ниже.
@@ -16916,6 +16928,14 @@
       _dbg("renderBookReader() вернул управление (innerHTML уже выставлен синхронно)");
     }).catch(function(e){
       bookTraceErr("openBookReader[" + name + "] (цепочка открытия книги, включая renderBookReader)", e);
+      // Автооткрытие последней книги (вместо списка стояла заглушка): не вышло — показываем список с причиной.
+      var failMsg = "Не удалось открыть книгу: " + (e && e.message ? e.message : e);
+      if(opts && opts.listOnFail && currentSettingsTab === startTab && bookReaderOwnerTab === startOwner && !bookReaderState){
+        renderSettingsTabBooks();
+        var failEl = document.getElementById("booksStatus");
+        if(failEl){ failEl.textContent = failMsg; failEl.classList.add("error"); }
+        return;
+      }
       var statusEl = document.getElementById("booksStatus");
       if(statusEl){
         statusEl.textContent = "Не удалось открыть книгу: " + (e && e.message ? e.message : e);
