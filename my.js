@@ -1,6 +1,7 @@
 /* ===========================================================================
    my.js
    Основная логика приложения «График чтения Библии»
+    Версия: 172.3 (07.12)
     Версия: 172.2 (06.12) — вкладка «Мои книги»: при заходе, когда нужно открыть последнюю читаемую книгу, больше не мелькает сетка книг на несколько секунд. Причина: `switchSettingsTab` (ветка set2s_7) сначала рисовала список (`renderSettingsTabBooks`), а книга открывалась асинхронно следом (`openBookReader`). Теперь вместо сетки — заглушка «Открываю книгу…» (`renderBooksOpeningShell`), книга открывается сразу; не открылась — `openBookReader(..., {listOnFail:true})` возвращает список с текстом ошибки. Откат: my.js 172.1.
     Версия: 172.1 (06.12) — боковой режим колонки агентов Claude: логика не менялась (claudetab.js 3.10: страница вплотную к колонке без сиреневой полосы, вкладки агентов от самого низа; ClaudeTab.kt 4.3: скруглён правый верхний угол страницы). Откат: my.js 172.0.
     Версия: 172.0 (06.12) — вкладки задач и комментариев: при правке задачи/комментария нижний ряд КНОПОК (не язычков) поднимается над экранной клавиатурой, а строка встаёт ещё выше — над этим рядом, кнопки строки с ним не пересекаются. В `initTaskKeyboardLift` новые `taskFabRowShown`/`fabRowSizes`/`setFabLift`/`clearFabLift`: `applyLift` считает подъём ряда (низ окна настроек минус верх клавиатуры) и пишет его в `--fab-kb-lift` на `#settingsModalBox` (modals.css 24.13), подложка и предел подъёма строки учитывают высоту ряда; ряд опускается, когда клавиатура ушла или правка закончилась. Полоса жеста `initFabRowSlider` едет вместе с поднятым рядом. Стол, «Сегодня» и заметки не затронуты. Откат: my.js 171.8.
@@ -12552,6 +12553,9 @@
         }
       }
       destroyBookReaderScrollListener();
+      // ленивая подгрузка текста книги уходит вместе с экраном: иначе её слушатель прокрутки на общем контейнере будит
+      // фоновую сборку отсоединённых сегментов при любой прокрутке следующей вкладки
+      if(bookReaderState.lazy && !bookReaderState.lazy.dead){ try{ bookReaderState.lazy.kill(); }catch(eLazy){} }
     }
     // запоминаем позицию только если это реальная вкладка одного из двух стеков (бокового или
     // нижнего, набор 1 или 2) — служебные экраны вроде "import"/"resetConfirm"
@@ -18166,7 +18170,7 @@
       var bgQueued = false;
       function bgTick(){
         bgQueued = false;
-        if(renderIsStale()){ ctl.kill(); return; }
+        if(renderIsStale() || !segEls.length || !segEls[0].isConnected){ ctl.kill(); return; }
         if(nHydrated >= plan.length) return;
         var t0 = performance.now(), c = viewportSegIndex(), more = true;
         do {
@@ -18181,7 +18185,7 @@
         bgQueued = true;
         requestAnimationFrame(bgTick);
       }
-      function onLazyScroll(){ bgSchedule(); }
+      function onLazyScroll(){ if(!segEls.length || !segEls[0].isConnected){ ctl.kill(); return; } bgSchedule(); }
       container.addEventListener("scroll", onLazyScroll, {passive: true});
       var ctl = {
         dead: false, plan: plan,
