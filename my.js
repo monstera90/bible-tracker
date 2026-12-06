@@ -31199,7 +31199,8 @@
     function isNoteEditable(el){
       return !!(el && el.classList && el.classList.contains("cm-content") && el.closest && el.closest(".mdeditor-editor-host"));
     }
-    function isLiftEditable(el){ return isTaskEditable(el) || isNoteEditable(el); }
+    function isDiaryEditable(el){ return !!(el && el.classList && el.classList.contains("today-diary-edit")); } // поле записи «Сегодняшней истории» (today.js)
+    function isLiftEditable(el){ return isTaskEditable(el) || isNoteEditable(el) || isDiaryEditable(el); }
     // Поле имени заметки (переименование, mdeditor.js): подъёма текста не нужно (поле вверху), но клавиатура
     // должна перекрывать страницу, а не сжимать WebView — иначе нижний ряд вкладок подпрыгивает над клавиатурой.
     // 70.0: сюда же поля имени в диалогах-карточках (.mdeditor-cleanup-input — «Имя новой заметки» и др.); поле запроса вкладки «Поиск» (.search-input) — тоже вверху, клавиатура перекрывает страницу, нижние вкладки на месте.
@@ -31322,7 +31323,7 @@
         if(needNote > 1) box.scrollTop += needNote;
         return;
       }
-      var row = el.closest(".task-row") || el;
+      var row = el.closest(".task-row, .today-auto-diary") || el;
       var rowRect = row.getBoundingClientRect();
       var limit = r.top - MARGIN_PX;
       var need = rowRect.bottom - limit;              // на сколько поднять

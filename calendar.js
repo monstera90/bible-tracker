@@ -1,5 +1,6 @@
 /* ===========================================================================
    calendar.js
+   Версия: 18.9 (06.12) — экран «Сегодня» (today.js 5.0): вместо тонкой колонки дня там теперь карточки сегодняшних мероприятий. `CalendarTab.dayCards(day)` отдаёт мероприятия и открытые задачи дня (те же куски, что рисует колонка дня: скрытые — как в календаре, прошедшие — со своим цветом) с классом цвета (`cal-c-personal|shared|task`, `cal-hid`), `CalendarTab.paintColors(el)` ставит на элемент цвета текста календаря (`--cal-*-fg`), `CalendarTab.openOver(id, at, onClose)` открывает форму именно этого мероприятия/задачи поверх окна (`extForm`, как из колонки дня в заметке; выход из формы — обратно на экран, `onClose` перерисовывает карточки). Откат: calendar.js 18.8.
    Версия: 18.8 (26.11) — мышь и тачпад: (1) перетаскивание блока в «Неделе» и «Двух неделях» теперь работает и мышью (левая кнопка удержана, блок идёт за курсором, отпускание кладёт на место, Esc отменяет; раньше `onLong` отсекал всё, кроме касания); (2) размер часа в неделе и в дневном виде меняется Ctrl+колесом мыши и щипком по тачпаду (событие wheel с ctrlKey), как щипок двумя пальцами. Откат: calendar.js 18.7.
    Версия: 18.7 (21.11) — (1) перетаскивание в «Неделе» и «Двух неделях»: долгое удержание мероприятия или задачи (`LTPress`, `DRAG_MS`), блок-копия идёт за пальцем, по отпусканию встаёт на день под пальцем и время со сдвигом в 5 минут (`DRAG_SNAP_MIN`); на другую неделю тянуть нельзя (рамка — видимые дни), у края экрана сетка сама прокручивается; у повторяющегося мероприятия спрашивает «Только это» / «Это и все последующие» (`applyOnlyThis` / `applyFollowing`), общее мероприятие читателя группы не двигается; (2) новый режим «Две недели» (`mode = "two"`, 14 колонок: текущая и следующая неделя, без стрелок и свайпа), показывается только если окно не уже `TWO_WEEK_MIN_W` (телефон в горизонтальном положении); в кругу кнопки режима: список → неделя → две недели → список; на узком экране режим «две недели» пропускается, а сохранённый выбор возвращается при повороте. Откат: calendar.js 18.6.
    Версия: 18.6 (19.11) — в нижнем ряду («Список» и «Неделя») слева от «домика» кнопка полноэкранного режима (`#calendarFullscreenBtn`, `window.LTFullscreen` из my.js). Откат: calendar.js 18.5.
@@ -2061,6 +2062,50 @@
     document.getElementById("calSetCancel").addEventListener("click", function(){ renderMain(); });
   }
 
+  // карточки сегодняшнего дня для экрана «Сегодня» (today.js): те же куски, что в колонке дня (`weekSegments(day, 1)`), без трекеров.
+  // [{id, at, end, title, cls (cal-c-… [cal-hid]), css (цвет прошедшего — как у блока календаря), past, task}] по возрастанию начала
+  function dayCardsList(dayTs){
+    try{ if(window.__ltEnsureCalendarStore) window.__ltEnsureCalendarStore(); }catch(e){}
+    importLegacy(); hiddenIds = null; loadColors(); applyUserColors();
+    var day = startOfDay(dayTs || Date.now()), now = Date.now(), out = [];
+    weekSegments(day, 1)[0].forEach(function(sg){
+      if(!sg.ev) return;
+      var hid = isHidden(sg.ev.id, sg.at), over = sg.at + sg.dur < now;
+      out.push({
+        id: String(sg.ev.id), at: sg.at, end: sg.at + sg.dur, title: String(sg.ev.title || ""), task: isTask(sg.ev),
+        cls: "cal-c-" + (isTask(sg.ev) ? "task" : calOf(sg.ev)) + (hid ? " cal-hid" : ""),
+        css: over && usePastColor(hid) ? pastBlockCss() : "", past: over
+      });
+    });
+    out.sort(function(a, b){ return a.at - b.at; });
+    return out;
+  }
+  // форма мероприятия/задачи `id` (повторение, начавшееся в `at`) поверх окна, как из колонки дня в заметке: экран под ней не перерисовывается,
+  // выход из формы возвращает на него, `onClose` зовётся после закрытия. false — формы не будет (уже открыта другая или записи нет)
+  function openOverWindow(id, at, onClose){
+    if(extForm) return false;
+    try{ if(window.__ltEnsureCalendarStore) window.__ltEnsureCalendarStore(); }catch(e){}
+    importLegacy(); hiddenIds = null; loadTrackersOn(); loadColors(); applyUserColors(); loadZoom();
+    var ev = findEvent(String(id || ""));
+    if(!ev) return false;
+    var box = null, n = document.getElementById("settingsTabContent");
+    while(n && n !== document.body){
+      if(n.classList && n.classList.contains("settings-modal-box")){ box = n; break; }
+      n = n.parentNode;
+    }
+    if(!box) return false;
+    var ov = document.createElement("div");
+    ov.className = "cal-dayform";
+    box.appendChild(ov);
+    extForm = { el: ov, prevScreen: screen, owner: null, onClose: function(){
+      dayCols.slice().forEach(function(c){ c.refresh(); });
+      if(typeof onClose === "function"){ try{ onClose(); }catch(e){} }
+    } };
+    at = +at;
+    try{ openForm(ev, ev.repeat && isFinite(at) && at > 0 ? at : ev.start); }catch(err){ closeExtForm(); return false; }
+    return true;
+  }
+
   window.CalendarTab = {
     // my.js отдаёт хранилище (см. шапку); зовётся до первого render
     setStore: function(store){ STORE = store || null; },
@@ -2136,6 +2181,10 @@
       openForm(found, found.start);
       return true;
     },
+    // экран «Сегодня» (today.js): карточки мероприятий дня, цвета текста календаря, форма конкретного мероприятия поверх окна (см. шапку 18.9)
+    dayCards: function(day){ return dayCardsList(day); },
+    paintColors: function(el){ applyCalColors(el); },
+    openOver: function(id, at, onClose){ return openOverWindow(id, at, onClose); },
     // для проверки/других модулей: мероприятия на отрезке [from, to) — [{id,title,at,dur,repeat}]
     occurrences: function(from, to){
       var out = [];
