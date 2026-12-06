@@ -1,5 +1,7 @@
 /* ===========================================================================
    tabreorder.js
+   Версия: 2.5 (06.12) — порядок и перенос язычков, пришедшие из облака посреди перетаскивания, больше не теряются: `applyAll` во время жеста запоминает вызов и повторяется после броска (раньше такой вызов просто пропускался до следующего слияния). Сохранение на этом устройстве (`__tabOrder:<зона>`, `__tabHome` → облако) проверено: уходят обе зоны, откуда и куда. Откат: tabreorder.js 2.4.
+   Версия: 2.4 (06.12) — пока язычок тащат через нижний ряд (или внутри него), остальные язычки ряда НЕ меняют ширину. Причина: у язычков нижнего ряда `flex:0 1 60px` с минимумом 34px (modals.css), и каждое появление/уход язычка или пустого места-подсказки заставляло ряд пересчитывать ширину всех язычков, чтобы всё поместилось — ряд «дышал» под пальцем, а язычки двигаются сами. Теперь на время жеста ширина язычков ряда замораживается в пикселях (`freezeRow`/`fitFrozen`: прибывшему язычку и пустому месту достаётся оставшееся место, не меньше 34px; `roomForMore` считает по настоящей занятой ширине), а после броска снимается (`unfreezeAll`). Откат: tabreorder.js 2.3.
    Версия: 2.3 (05.12) — перенос язычков между боковым и нижним рядом: язычок бокового ряда можно утащить вниз, в нижний ряд, и поставить между любыми нижними язычками; перенесённый вниз — обратно в любой открытый боковой ряд (не обязательно прежний). Родные нижние язычки («Задачи и активности», «Настройки и статистика», «Инструменты», «Интернет», «Заметки» и др.) в боковой ряд не уходят. Кому какой ряд разрешён, где «живёт» язычок и какой боковой ряд сейчас открыт — решает my.js (`deps.canMove`, `deps.sideZone`, `deps.moveTab`); при запуске и после слияния с облаком кнопки встают в контейнер своей зоны (`relocateZone`). Без этих deps перенос выключен. Откат: tabreorder.js 2.2.
    Версия: 2.2 (02.12) — в ряду, который листается, у открытого края можно создавать пустое место-подсказку и сверх числа вкладок, которое помещается в ряд (у ряда есть запас прокрутки до середины, tabscroll.js 1.2: прокрутите ряд вниз и бросьте язычок на пустое место); предел — MAX_SPACERS пустых мест на зону. Откат: tabreorder.js 2.1.
    Версия: 2.1 (30.11) — совместно с листанием боковых вкладок (tabscroll.js): если ряд листается, язычок нельзя утащить за видимую часть (`deps.bounds`), пустое место-подсказка на открытом краю не создаётся сверх числа вкладок, которое помещается в ряд (`deps.capacity`); `TabReorder.armed()` — язычок «поднят» (листание в этот момент не начинается). Без этих deps поведение прежнее. Откат: tabreorder.js 2.0.
@@ -61,6 +63,8 @@
   var GEAR_HOST = "settingsTabsGear";
 
   var deps = null;
+  var applyWaiting = false; // applyAll позвали во время перетаскивания (например, слияние с облаком): повторить после броска
+  var frozenHosts = [];     // горизонтальные ряды, у которых на время жеста заморожена ширина язычков (freezeRow)
   var st = null;            // состояние жеста: {el, g, name, host, axis, ...}
   var dragging = false;
   var lastTouchAt = 0;
@@ -172,6 +176,47 @@
     mem.forEach(function(el, i){ if(isSpacer(el) && (a < 0 || i < a || i > b)) removeEl(el); });
   }
   // показ пустышек: обычно — только между видимыми язычками зоны; у поднятого язычка (идёт перетаскивание) — ещё и свободное место на открытом краю
+  // ---- заморозка ширины язычков горизонтального ряда на время жеста ----
+  function shownNow(el){ return !!el && el.style.display !== "none" && el.offsetWidth > 0; }
+  function freezeEl(el){
+    var w = el.getBoundingClientRect().width;
+    if(!(w > 0)) return;
+    el.setAttribute("data-lt-fz", "1");
+    el.style.setProperty("flex", "0 0 " + w + "px");
+    el.style.setProperty("width", w + "px");
+    el.style.setProperty("min-width", w + "px");
+  }
+  // замораживает всех, кто сейчас виден; тот, кто появится позже (прибывший язычок, пустое место), замораживается в fitFrozen по той ширине, что ему досталась
+  function freezeRow(host){
+    if(!host || frozenHosts.indexOf(host) !== -1) return;
+    frozenHosts.push(host);
+    for(var i = 0; i < host.children.length; i++) if(shownNow(host.children[i])) freezeEl(host.children[i]);
+  }
+  function fitFrozen(){
+    frozenHosts.forEach(function(host){
+      // сначала снимаем заморозку с тех, кого уже спрятали, — иначе при показе они вернутся со старой шириной
+      for(var i = 0; i < host.children.length; i++){
+        var ch = host.children[i];
+        if(ch.style.display === "none" && ch.getAttribute("data-lt-fz")) unfreezeEl(ch);
+      }
+      for(var j = 0; j < host.children.length; j++){
+        var c = host.children[j];
+        if(!c.getAttribute("data-lt-fz") && shownNow(c)) freezeEl(c);
+      }
+    });
+  }
+  function unfreezeEl(el){
+    el.removeAttribute("data-lt-fz");
+    el.style.removeProperty("flex");
+    el.style.removeProperty("width");
+    el.style.removeProperty("min-width");
+  }
+  function unfreezeAll(){
+    frozenHosts.forEach(function(host){
+      for(var i = 0; i < host.children.length; i++) if(host.children[i].getAttribute("data-lt-fz")) unfreezeEl(host.children[i]);
+    });
+    frozenHosts = [];
+  }
   function layoutZone(z){
     var mem = membersOf(z);
     var first = -1, last = -1;
@@ -192,6 +237,7 @@
       var want = on ? "flex" : "none";
       if(el.style.display !== want){ el.style.display = want; changed = true; }
     });
+    if(changed && frozenHosts.length) fitFrozen();
     return changed;
   }
   function layoutAll(){
@@ -362,7 +408,8 @@
     return changed;
   }
   function applyAll(){
-    if(applying || dragging) return;
+    if(dragging){ applyWaiting = true; return; } // порядок пришёл из облака посреди жеста — применим сразу после броска (finish)
+    if(applying) return;
     applying = true;
     var changed = false;
     try{
@@ -479,10 +526,11 @@
       var pitch = (any ? any.offsetHeight : 60) + 1;
       return r.top - pitch >= 0; // следующее место не уйдёт выше верха экрана
     }
-    var n = 0;
-    for(var j = 0; j < host.children.length; j++){ if(shown(host.children[j])) n++; }
+    var n = 0, used = 0;
+    for(var j = 0; j < host.children.length; j++){ if(shown(host.children[j])){ n++; used += host.children[j].getBoundingClientRect().width + 1; } }
     var parent = host.offsetParent;
     var avail = (parent ? parent.clientWidth : (window.innerWidth || 0)) - 1;
+    if(frozenHosts.indexOf(host) !== -1) return used + 34 <= avail + 1; // ширина заморожена: считаем по занятому месту, а не по минимуму
     return (n + 1) * 35 - 1 <= avail; // язычки ряда сжимаются не меньше чем до 34px (.settings-tab-gear, modals.css)
   }
   // у открытого края всегда ровно одно свободное место (если есть куда расти); возвращает true, если DOM поменялся
@@ -592,10 +640,12 @@
     st.moved = true;
     st.el.classList.remove("lt-tab-ready");
     st.el.classList.add("lt-tab-dragging");
+    if(st.axis === "x") freezeRow(st.host); // нижний ряд: язычки не пересчитывают ширину, пока кто-то тащится
     convertLegacyGap(st.g);
     layoutZone(st.g);
     ensureLookahead();
     layoutZone(st.g);
+    fitFrozen();
   }
 
   function move(p, e){
@@ -645,7 +695,9 @@
     if(!host) return;
     clearSiblingMotion();
     convertLegacyGap(nz); // у новой зоны ещё нет своей раскладки — прежний промежуток между наборами станет обычным пустым местом
+    if(axisOfHost(nz.host) === "x") freezeRow(host); // нижний ряд принимает язычок: у остальных ширина не меняется
     if(el.parentNode) el.parentNode.removeChild(el);
+    if(el.getAttribute("data-lt-fz")) unfreezeEl(el); // у перенесённого язычка своя ширина — ему достанется свободное место нового ряда
     el.style.transform = "";
     el.style.transition = "";
     s.name = nz.name;
@@ -669,6 +721,7 @@
     layoutZone(s.g);
     ensureLookahead();
     layoutZone(s.g);
+    fitFrozen();
   }
 
   // положение поднятого язычка за пальцем + обмен местами с соседями (и с пустыми местами)
@@ -753,6 +806,8 @@
     document.documentElement.classList.remove("lt-tab-reordering");
     dragging = false;
     st = null;
+    unfreezeAll(); // жест закончен: ряд снова сам подбирает ширину язычков
+    if(applyWaiting){ applyWaiting = false; scheduleApply(); } // порядок/перенос язычков с другого устройства, пришедший во время жеста, не теряется
     if(wasDragging){
       clickGuardUntil = Date.now() + CLICK_GUARD_MS;
       var crossed = s.name !== s.srcName;                  // язычок бросили в другом ряду, не в том, откуда взяли
