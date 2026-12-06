@@ -1,5 +1,6 @@
 /* ===========================================================================
    desk.js
+   Версия: 13.7 (06.12) — новая задача, созданная на «Столе» (кнопка «Новая задача», окно добавления), встаёт ближе к центру видимой части стола (с учётом масштаба и сдвига), а не в левый верхний угол; видимая часть занята — ближайшее свободное место рядом, наложения на другие карточки нет (высоты занятых карточек берутся настоящие). Новая функция `findTaskSlot`. Нужен только desk.js (+ sw.js). Откат: desk.js 13.6.
    Версия: 13.6 (05.12) — мышь/тачпад на «Столе»: (1) нажатие левой кнопки на пустом месте карточки задачи и перетягивание двигает карточку (раньше мышью задачу не таскали вовсе); (2) перенос двойным кликом считается по самим нажатиям мыши, а не по событию click (оно терялось), работает и для картинок, и для пустого места задачи. Нужен только desk.js (+ sw.js). Откат: desk.js 13.5.
    Версия: 13.5 (05.12) — карточку задачи на столе можно двигать, пока она правится: палец, сдвинувшийся по полю правки (раньше долгого нажатия, 350 мс, и без выделенного текста), несёт карточку, как обычно; нажатие, долгое нажатие и выделение текста работают как раньше. Поле остаётся в фокусе, текст не теряется, после отпускания карточка стоит на новом месте (положение считается так же, как у любой карточки — по размеру уже занятой части окна стола). Откат: desk.js 13.4.
    Версия: 13.4 (05.12)
@@ -977,6 +978,44 @@ var MAX_ZOOM = 5;
     }
     return { x: 0.02, y: r4(bot + 0.02) };
   }
+  // Место для НОВОЙ задачи, созданной руками на открытом столе: ближе к центру того, что сейчас видно (с учётом масштаба и сдвига),
+  // и ни на чём не лежит (высоты занятых карточек — настоящие, с экрана). Видимая часть занята целиком — ближайшее свободное место рядом
+  // с ней (вокруг, за краем окна), а не поверх других карточек.
+  function findTaskSlot(pg, hr){
+    var sz = stageSize(), W = sz.w;
+    if(!(W > 0)) return findSlot(FIT_W, FIT_W * TASK_AR, hr, pg, true);
+    var w = FIT_W, h = w * TASK_AR, gap = 0.015, its = pg.items, rs = [], i;
+    for(i = 0; i < its.length; i++){
+      var r = null;
+      try{ r = rectOf(its[i], W, sz.h); }catch(e){ r = null; }
+      if(r && r.w > 0 && r.h > 0) rs.push({ x: r.x / W, y: r.y / W, w: r.w / W, h: r.h / W });
+      else rs.push({ x: its[i].x || 0, y: its[i].y || 0, w: its[i].w || 0, h: (its[i].w || 0) * (its[i].ar || 0) });
+    }
+    var vr = viewFr() || { x0: 0, y0: 0, x1: 1, y1: hr };
+    var vw = vr.x1 - vr.x0, vh = vr.y1 - vr.y0;
+    var tx = (vr.x0 + vr.x1) / 2 - w / 2, ty = (vr.y0 + vr.y1) / 2 - h / 2; // куда бы хотелось: ровно по центру
+    var xlo = 0.02, xhi = Math.max(xlo, 1 - w - 0.02);
+    var ylo = Math.max(-COORD_LIM + 0.5, vr.y0 - vh), yhi = Math.min(COORD_LIM - 0.5, vr.y1 + 2 * vh);
+    var best = null, bestS = 1e9, step = 0.02;
+    for(var y = ylo; y <= yhi; y += step){
+      for(var x = xlo; x <= xhi + 1e-9; x += step){
+        var free = true;
+        for(i = 0; i < rs.length; i++){
+          var o = rs[i];
+          if(x < o.x + o.w + gap && x + w + gap > o.x && y < o.y + o.h + gap && y + h + gap > o.y){ free = false; break; }
+        }
+        if(!free) continue;
+        var dx = x - tx, dy = y - ty;
+        var sc = Math.sqrt(dx * dx + dy * dy);
+        if(x < vr.x0 || x + w > vr.x1 || y < vr.y0 || y + h > vr.y1) sc += 100; // целиком в видимой части — всегда лучше, чем за её краем
+        if(sc < bestS){ bestS = sc; best = { x: r4(x), y: r4(y) }; }
+      }
+    }
+    if(best) return best;
+    var bot = 0.02;
+    for(i = 0; i < rs.length; i++){ var be = rs[i].y + rs[i].h; if(be > bot) bot = be; }
+    return { x: r4(Math.min(0.02, xhi)), y: r4(bot + 0.02) };
+  }
   // pgArg — страница, на которую класть (по умолчанию текущая); не текущая/стол закрыт — карточка просто записывается в раскладку.
   // auto — карточку кладёт сам стол (задача проекта пришла/создана вне стола): место по `autoSlot`, метка `u` = 1, то есть любая
   // карточка той же задачи, положенная руками на другом устройстве, главнее. id карточки задачи постоянный (`k<taskId>`): одна задача —
@@ -989,7 +1028,7 @@ var MAX_ZOOM = 5;
     var sz = cur ? stageSize() : offSize();
     var hr = sz.w > 0 ? sz.h / sz.w : 1.3;
     var nw = FIT_W;
-    var pos = auto ? autoSlot(pg, nw, nw * TASK_AR) : findSlot(nw, nw * TASK_AR, hr, pg, false);
+    var pos = auto ? autoSlot(pg, nw, nw * TASK_AR) : (cur ? findTaskSlot(pg, hr) : findSlot(nw, nw * TASK_AR, hr, pg, false));
     var it = { id: "k" + taskId, type: "task", taskId: taskId, x: pos.x, y: pos.y, w: nw, ar: TASK_AR, fit: true };
     var tb = pg.del ? pg.del["k" + taskId] : 0;
     if(tb) delete pg.del["k" + taskId];
