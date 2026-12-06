@@ -1,6 +1,7 @@
 /* ===========================================================================
    my.js
    Основная логика приложения «График чтения Библии»
+    Версия: 171.6 (06.12) — вкладка «Поиск»: новый блок «Книги» (поиск по названию и по тексту книг fb2/epub из «Мои книги»; PDF-книги — только по названию). Текст книг индексируется в фоне при первом поиске (`bookSearch*`, файлы `book_covers/<hash>.search.json`), нажатие на результат открывает книгу на найденном месте. Откат: my.js 171.5.
     Версия: 171.5 (06.12)
     Версия: 171.4 (05.12) — вкладки можно перетягивать между боковым рядом и нижним рядом (tabreorder.js 2.3). Вкладка бокового ряда («Настройки и статистика», «Задачи и активности», «Инструменты», «Интернет», в том числе «Claude» целиком) утаскивается вниз и встаёт в нижний ряд между любыми нижними язычками; перенесённую вниз можно потом утащить в любой открытый боковой ряд — не обязательно в прежний. Родные нижние язычки в боковые ряды не уходят (`tabMovableId`). «Где живёт» вкладка — карта `state["__tabHome"]` (кнопка → ряд: bottom/wheel/tasks/tools/claude; только отличия от прежнего места; едет в облако): `tabHomeLoad`/`tabHomeSave`/`tabMoveTo`. Вкладка в нижнем ряду ведёт себя как «Заметки»/«Календарь» (боковой ряд выключается, окно на всю область — `updateNotesWide`, подсветка — `computeBottomOwner`), вкладка в чужом боковом ряду — как вкладка этого ряда (режим ряда включается сам — `syncBottomAltModeForTab`; видимость — `applyTabHomeVisibility`; состав ряда — `stackGroupTabs`, прежний список — `stackGroupTabsBase`). Состав зон перестановки (`tabReorderGroups`) тоже учитывает «дом». Вкладки задач по-прежнему показываются только при галочке «Показать все мои задачи». Откат: my.js 171.3, tabreorder.js 2.2, modals.css 24.9.
     Версия: 171.3 (05.12) — отметка задачи («выполнено» и любая другая правка) со «Стола» доходит до другого устройства сразу. Причина: открытый стол опрашивал облако через канал личных задач (`personalShadowCloudSyncSoon`), но при выключенном флаге `biblePersonalCutover_v1` пришедшие записи оставались только в store, а карточки и списки читают `state`, который обновлял лишь старый цикл `doCloudSync` (он идёт по своей правке, при старте и при сети, но не по опросу) — отметка появлялась, когда что-нибудь запускало этот цикл. Теперь `personalViewOnRemoteChange` при выключенном флаге зовёт `personalStoreMirrorToState`: записи store новее записи в `state` переносятся в `state` (тот же last-write-wins по `t`) и списки со столом перерисовываются. Отправитель: `saveTaskData` после записи в store сразу просит сверку с облаком (`personalShadowCloudSyncSoon(300)`), а не ждёт отложенную сверку state→store (≈1,6 с). Откат: my.js 171.2.
@@ -8374,6 +8375,14 @@
     getSearchableNotes: MdEditor.getSearchableNotes,
     // режим «PDF» вкладки «Поиск»: индекс текста PDF из папки на устройстве (pdfindex.js)
     pdfIndex: window.PdfIndex,
+    // блок «Книги» вкладки «Поиск»: список книг библиотеки, индекс их текста и открытие на найденном месте
+    booksIndex: {
+      list: bookSearchList,
+      eachText: bookSearchEachText,
+      sync: bookSearchSync,
+      isSyncing: function(){ return bookSearchSyncing; }
+    },
+    openBook: bookSearchOpen,
     // архив (выполненные задачи) в поиске не участвует — по ТЗ
     getSearchableTasks: function(){
       var list = getAllTasks();
@@ -14829,7 +14838,7 @@
     }).then(function(){
       // Обложка (book_covers/, вне реестра синхронизации) не участвует в манифесте books/ — чистим
       // её отдельно, чтобы не копилась без дела после удаления книги, на которую она ссылалась.
-      return deleteBookCoverFile(hash).then(function(){ return deleteEpubCacheFile(hash); });
+      return deleteBookCoverFile(hash).then(function(){ return deleteEpubCacheFile(hash); }).then(function(){ return deleteBookSearchFile(hash); });
     });
   }
 
@@ -16536,6 +16545,135 @@
       return dir.removeEntry(epubCacheName(hash)).catch(function(){});
     }).catch(function(){});
   }
+
+  // ===== Индекс текста книг для вкладки «Поиск» (блок «Книги», search.js) =====
+  // Для каждой книги fb2/epub из «Мои книги» один раз разбирается текст и кладётся в book_covers/<hash>.search.json
+  // (локальный кэш, как .parsed.json: не синхронизируется и не экспортируется): {v, text, po, err?}. text — все абзацы и
+  // заголовки глав через "\n"; po — тройки [глава, блок, смещение в text] на каждый абзац (блок -1 — заголовок главы), по ним
+  // найденное слово переводится в позицию {ch, blk} для открытия книги. PDF-книги в индекс не входят (только поиск по названию).
+  var BOOK_SEARCH_V = 1;
+  var bookSearchSyncing = false;
+  function bookSearchIsText(name){ return /\.(fb2|epub)$/i.test(name || ""); }
+  function bookSearchFileName(hash){ return hash + ".search.json"; }
+  function deleteBookSearchFile(hash){
+    if(!hash) return Promise.resolve();
+    return getCoversDirHandle().then(function(dir){
+      return dir.removeEntry(bookSearchFileName(hash)).catch(function(){});
+    }).catch(function(){});
+  }
+  function bookSearchReadRecord(hash){
+    return getCoversDirHandle().then(function(dir){
+      return dir.getFileHandle(bookSearchFileName(hash), {create: false});
+    }).then(function(fh){ return fh.getFile(); }).then(function(f){ return f.text(); }).then(function(text){
+      var rec = JSON.parse(text);
+      if(!rec || rec.v !== BOOK_SEARCH_V || typeof rec.text !== "string") return null;
+      return rec;
+    }).catch(function(){ return null; });
+  }
+  function bookSearchWriteRecord(hash, rec){
+    return getCoversDirHandle().then(function(dir){
+      return dir.getFileHandle(bookSearchFileName(hash), {create: true}).then(function(fh){
+        return fh.createWritable();
+      }).then(function(w){ return w.write(JSON.stringify(rec)).then(function(){ return w.close(); }); });
+    });
+  }
+  function bookSearchBuildRecord(parsed){
+    var parts = [], po = [], pos = 0;
+    var add = function(ci, blk, txt){
+      txt = String(txt || "").replace(/\s+/g, " ").trim();
+      if(!txt) return;
+      po.push(ci, blk, pos);
+      parts.push(txt);
+      pos += txt.length + 1;
+    };
+    ((parsed && parsed.chapters) || []).forEach(function(ch, ci){
+      add(ci, -1, ch.title);
+      (ch.blocks || []).forEach(function(b, bi){
+        if(b && b.type === "paragraph" && b.runs) add(ci, bi, b.runs.map(function(r){ return r.text; }).join(""));
+      });
+    });
+    return {v: BOOK_SEARCH_V, text: parts.join("\n"), po: po};
+  }
+  // Список книг библиотеки для поиска: {id (хэш), name, title (без расширения), hash, text (есть ли что индексировать)}
+  function bookSearchList(){
+    return listBooksEntries().then(function(items){
+      return items.filter(function(it){ return !!it.hash; }).map(function(it){
+        return {id: it.hash, name: it.name, title: stripBookExt(it.name), hash: it.hash, text: bookSearchIsText(it.name)};
+      });
+    });
+  }
+  // По очереди (по одной книге в памяти) зовёт cb(entry, rec|null); cb вернул false — обход прекращается. rec — null, если у книги
+  // нет индекса (PDF или ещё не проиндексирована). Возвращает Promise<число книг fb2/epub без индекса>.
+  function bookSearchEachText(list, cb){
+    var missing = 0, i = 0;
+    return new Promise(function(resolve){
+      (function next(){
+        if(i >= list.length){ resolve(missing); return; }
+        var entry = list[i++];
+        var go = entry.text ? bookSearchReadRecord(entry.hash) : Promise.resolve(null);
+        go.then(function(rec){
+          if(entry.text && !rec) missing++;
+          var r;
+          try{ r = cb(entry, rec); }catch(e){ r = true; }
+          if(r === false){ resolve(missing); return; }
+          setTimeout(next, 0);
+        });
+      })();
+    });
+  }
+  function bookSearchIndexOne(entry){
+    return getBooksDirHandle().then(function(dir){
+      return dir.getFileHandle(entry.name, {create: false});
+    }).then(function(fh){ return fh.getFile(); }).then(function(f){ return f.arrayBuffer(); }).then(function(buf){
+      return parseBookBuffer(entry.name, buf, null, entry.hash);
+    }).then(function(parsed){
+      return bookSearchWriteRecord(entry.hash, bookSearchBuildRecord(parsed));
+    });
+  }
+  // Достраивает индекс для книг, у которых его нет. Книги разбираются по одной с паузой между ними, чтобы интерфейс не замирал.
+  // Книга, которую не удалось разобрать, получает пустую запись с err (чтобы не пытаться снова при каждом поиске).
+  function bookSearchSync(opts){
+    var onProgress = (opts && opts.onProgress) || function(){};
+    if(bookSearchSyncing) return Promise.resolve({added: 0, failed: []});
+    bookSearchSyncing = true;
+    var result = {added: 0, failed: []};
+    return bookSearchList().then(function(list){
+      var todo = [];
+      return list.reduce(function(chain, entry){
+        return chain.then(function(){
+          if(!entry.text) return null;
+          return bookSearchReadRecord(entry.hash).then(function(rec){ if(!rec) todo.push(entry); });
+        });
+      }, Promise.resolve()).then(function(){
+        return todo.reduce(function(chain, entry, idx){
+          return chain.then(function(){
+            onProgress({index: idx + 1, total: todo.length, name: entry.title});
+            return new Promise(function(r){ setTimeout(r, 40); }).then(function(){
+              return bookSearchIndexOne(entry);
+            }).then(function(){
+              result.added++;
+            }, function(e){
+              var msg = (e && e.message) ? e.message : String(e);
+              result.failed.push({name: entry.title, msg: msg});
+              return bookSearchWriteRecord(entry.hash, {v: BOOK_SEARCH_V, text: "", po: [], err: msg}).catch(function(){});
+            });
+          });
+        }, Promise.resolve());
+      });
+    }).then(function(){
+      bookSearchSyncing = false;
+      return result;
+    }, function(e){
+      bookSearchSyncing = false;
+      throw e;
+    });
+  }
+  // Открыть книгу из результата поиска: с позицией {ch, blk} — на найденном месте, без неё — как из виджета (закладка/последнее место)
+  function bookSearchOpen(hash, position){
+    if(position && typeof position.ch === "number") openBookAtMarginBookmark(hash, position);
+    else openBookMainOrLast(hash);
+  }
+
 
   function parseBookBuffer(name, buffer, onProgress, hash){
     var lowerName = (name || "").toLowerCase();

@@ -1,5 +1,6 @@
 /* ===========================================================================
    search.js
+   Версия: 5.2 (06.12) — в единую выдачу добавлен блок «Книги» (между «Заметками» и «PDF», на том же экране): ищет по названию и по тексту книг fb2/epub из «Мои книги» (PDF-книги — только по названию). Правила совпадения, ранжирование и вид карточек — как у заметок и PDF. Текст книг индексируется в фоне при первом поиске (my.js, deps.booksIndex; прогресс — строка в блоке). Нажатие на результат открывает книгу на найденном месте (deps.openBook). Откат: search.js 5.1 + my.js 171.5.
    Версия: 5.1 (02.12) — при входе на вкладку «Поиск» поле ввода получает фокус сам: клавиатура открывается, курсор стоит в поле. При возврате на вкладку с готовой выдачей (назад из заметки или PDF) фокуса по-прежнему нет. Откат: search.js 5.0.
    Версия: 5.0 (30.11) — ЕДИНЫЙ ПОИСК. Один запрос ищет сразу по задачам, заметкам и PDF; выдача — три
    отдельных блока («Задачи», «Заметки», «PDF»), у каждого шапка со счётчиком. Кнопок выбора режима внизу
@@ -73,6 +74,8 @@ window.initSearchModule = function(deps){
   var openNoteByIdExternally = deps.openNoteByIdExternally;
   var getSearchableNotes = deps.getSearchableNotes;
   var pdfIndex = deps.pdfIndex || window.PdfIndex || null;
+  var booksIndex = deps.booksIndex || null;      // список книг и индекс их текста (my.js)
+  var openBook = deps.openBook || function(){};  // (hash, {ch, blk}|null) — открыть книгу из результата поиска
   var openPdf = deps.openPdf || function(id, words){ openPdfViewer(id, words); }; // (id, queryWords) — открыть PDF из результата поиска
   // "Поиск по задачам" — из my.js. getSearchableTasks уже исключает архив
   // (выполненные задачи) — так попросили, архив в поиске не участвует.
@@ -265,24 +268,27 @@ window.initSearchModule = function(deps){
   // ---------------------------------------------------------------------
   var BASE_LIMIT = 3;      // сколько результатов видно в каждом блоке в свёрнутом виде
   var EXPANDED_CAP = 40;   // потолок в развёрнутом блоке
-  var KINDS = ["tasks", "notes", "pdf"];
-  var KIND_TITLE = { tasks: "Задачи", notes: "Заметки", pdf: "PDF" };
+  var KINDS = ["tasks", "notes", "books", "pdf"];
+  var KIND_TITLE = { tasks: "Задачи", notes: "Заметки", books: "Книги", pdf: "PDF" };
   var state = {
     tasks: { items: [], total: 0, msg: "", busy: false },
     notes: { items: [], total: 0, msg: "", busy: false },
+    books: { items: [], total: 0, msg: "", busy: false, note: "" },
     pdf:   { items: [], total: 0, msg: "", busy: false, folderSet: null }
   };
-  var expanded = { tasks: false, notes: false, pdf: false };
+  var expanded = { tasks: false, notes: false, books: false, pdf: false };
   var curWords = [];       // слова текущего запроса
   var lastWordsKey = "";   // чтобы сворачивать блоки только при НОВОМ запросе
   var lastQuery = "";      // последний запрос — переживает пересоздание вкладки (возврат из заметки/PDF)
   var pdfSearchSeq = 0;
+  var bookSearchSeq = 0;
+  var bookFailed = [];     // книги, текст которых не удалось разобрать (только название ищется)
   var pdfProgress = null;
   var pdfNote = "";
   var lastReport = null;   // итог последней сверки PDF (список не попавших в поиск) — показывается, пока запроса нет
 
   function kindIcon(kind){
-    return kind === "tasks" ? SEARCH_TASKS_ICON_SVG : (kind === "notes" ? SEARCH_NOTES_ICON_SVG : SEARCH_PDF_ICON_SVG);
+    return kind === "tasks" ? SEARCH_TASKS_ICON_SVG : (kind === "notes" ? SEARCH_NOTES_ICON_SVG : (kind === "books" ? SEARCH_BOOKS_ICON_SVG : SEARCH_PDF_ICON_SVG));
   }
 
   // Сколько строк показать в каждом блоке: у каждого BASE_LIMIT, а места пустых/коротких блоков отдаются тем,
@@ -331,7 +337,7 @@ window.initSearchModule = function(deps){
       html += '<div class="search-block-msg">Ищу…</div>';
       empty = true;
     } else if(!st.items.length){
-      html += '<div class="search-block-msg">Ничего не найдено.</div>';
+      html += '<div class="search-block-msg">' + escapeHtml(kind === "books" && st.note ? "Ничего не найдено. " + st.note : "Ничего не найдено.") + '</div>';
       empty = true;
     } else if(kind === "tasks"){
       html += shown.map(function(m){
@@ -344,6 +350,9 @@ window.initSearchModule = function(deps){
           (r.frag ? '<div class="search-result-fragment">' + r.frag + '</div>' : '') +
           '</div>';
       }).join("");
+    }
+    if(!empty && kind === "books" && st.note){
+      html += '<div class="search-block-msg">' + escapeHtml(st.note) + '</div>';
     }
     if(!empty){
       if(!expanded[kind] && st.items.length > lim){
@@ -388,7 +397,7 @@ window.initSearchModule = function(deps){
     blocks.hidden = noQuery;
     if(!noQuery) return;
     var txt = pdfProgress ? pdfProgressText()
-      : ((pdfNote ? pdfNote + " " : "") + "Введите слово — поиск идёт сразу по задачам, заметкам и PDF.");
+      : ((pdfNote ? pdfNote + " " : "") + "Введите слово — поиск идёт сразу по задачам, заметкам, книгам и PDF.");
     hint.innerHTML = '<div class="search-empty">' + escapeHtml(txt) + '</div>' + (pdfProgress ? "" : pdfFailedHtml(lastReport));
   }
 
@@ -439,6 +448,104 @@ window.initSearchModule = function(deps){
     st.items = found.slice(0, EXPANDED_CAP);
     st.msg = "";
     st.busy = false;
+  }
+
+  // Книги: название и текст книг fb2/epub из «Мои книги». Индекс текста строит my.js (booksIndex.sync); пока он не готов, книги
+  // без индекса находятся только по названию, а в блоке идёт строка прогресса. PDF-книги ищутся только по названию.
+  function bookNote(missing){
+    var parts = [];
+    if(booksIndex && booksIndex.isSyncing()) parts.push(bookSyncText || "Индексирую книги…");
+    else if(missing > 0) parts.push("Текст " + missing + " книг ещё не проиндексирован.");
+    if(bookFailed.length && !(booksIndex && booksIndex.isSyncing())){
+      parts.push("Текст не прочитан: " + bookFailed.slice(0, 3).map(function(f){ return f.name; }).join(", ") + (bookFailed.length > 3 ? " и ещё " + (bookFailed.length - 3) : "") + ".");
+    }
+    return parts.join(" ");
+  }
+  var bookSyncText = "";
+  function startBookSync(){
+    if(!booksIndex || booksIndex.isSyncing()) return;
+    bookSyncText = "Индексирую книги…";
+    state.books.note = bookSyncText;
+    booksIndex.sync({ onProgress: function(p){
+      bookSyncText = "Индексирую книги: " + p.index + " из " + p.total + " — " + p.name;
+      state.books.note = bookSyncText;
+      if(curWords.length) paintBlock("books");
+    } }).then(function(r){
+      bookSyncText = "";
+      bookFailed = (r && r.failed) || [];
+      state.books.note = bookNote(0);
+      if(curWords.length) runBooks(); else paintHint();
+    }, function(){
+      bookSyncText = "";
+      state.books.note = "Не удалось проиндексировать книги.";
+      if(curWords.length) paintBlock("books");
+    });
+  }
+
+  function bestOccFrom(occ, words){
+    var n = words.length;
+    if(n > 1){ var b = minSpan(occ, n); if(b) return occ[b.l].from; }
+    var pick = occ[0];
+    for(var i = 0; i < occ.length && i < 200; i++){
+      if(occ[i].text.toLowerCase() === words[occ[i].qIndex]){ pick = occ[i]; break; }
+    }
+    return pick.from;
+  }
+  // позиция {ch, blk} абзаца, в котором лежит символ с номером from (po — тройки [глава, блок, смещение])
+  function bookPosAt(po, from){
+    if(!po || po.length < 3) return null;
+    var lo = 0, hi = po.length / 3 - 1, ans = 0;
+    while(lo <= hi){
+      var mid = (lo + hi) >> 1;
+      if(po[mid * 3 + 2] <= from){ ans = mid; lo = mid + 1; } else hi = mid - 1;
+    }
+    return { ch: po[ans * 3], blk: po[ans * 3 + 1] };
+  }
+
+  function runBooks(){
+    var seq = ++bookSearchSeq, words = curWords, st = state.books;
+    var done = function(items, total, msg, missing){
+      if(seq !== bookSearchSeq) return;
+      st.items = items || []; st.total = total || 0; st.msg = msg || ""; st.busy = false;
+      st.note = bookNote(missing || 0);
+      paintAll();
+    };
+    if(!booksIndex){ done(null, 0, "Поиск по книгам недоступен."); return; }
+    st.busy = true; st.msg = "";
+    paintAll();
+    booksIndex.list().then(function(list){
+      if(seq !== bookSearchSeq) return null;
+      if(!list.length){ done(null, 0, "В «Мои книги» пока нет книг."); return null; }
+      var found = [];
+      return booksIndex.eachText(list, function(entry, rec){
+        if(seq !== bookSearchSeq) return false;
+        var name = entry.title, titleOk = titleMatchesQuery(name, words);
+        var text = rec ? rec.text : "", lower = text.toLowerCase();
+        var all = !!text;
+        for(var i = 0; all && i < words.length; i++){ if(lower.indexOf(words[i]) === -1) all = false; }
+        var tokens = null, occ = [], bodyOk = false;
+        if(all){
+          tokens = tokenize(text);
+          occ = findOccurrences(tokens, words);
+          bodyOk = coversAllQueryWords(occ, words.length);
+        }
+        if(!bodyOk && !titleOk) return true;
+        found.push({
+          id: entry.id, name: name,
+          frag: bodyOk ? bestFragmentHtml(text, tokens, occ, words) : "",
+          pos: bodyOk ? bookPosAt(rec.po, bestOccFrom(occ, words)) : null,
+          score: scoreMatch(bodyOk ? occ : [], words, name, text.length)
+        });
+        return true;
+      }).then(function(missing){
+        if(seq !== bookSearchSeq) return;
+        sortByScore(found);
+        done(found.slice(0, EXPANDED_CAP), found.length, "", missing);
+        if(missing > 0 && !booksIndex.isSyncing()) startBookSync();
+      });
+    }).then(null, function(e){
+      done(null, 0, "Не удалось выполнить поиск по книгам: " + ((e && e.message) ? e.message : e));
+    });
   }
 
   function runPdf(){
@@ -510,10 +617,11 @@ window.initSearchModule = function(deps){
     lastQuery = raw;
     curWords = splitQueryWords(raw);
     var key = curWords.join(" ");
-    if(!keepExpanded && key !== lastWordsKey){ expanded = { tasks: false, notes: false, pdf: false }; }
+    if(!keepExpanded && key !== lastWordsKey){ expanded = { tasks: false, notes: false, books: false, pdf: false }; }
     lastWordsKey = key;
     if(!curWords.length){
       pdfSearchSeq++; // отбрасываем ответ незаконченного PDF-поиска
+      bookSearchSeq++; // и книжного
       KINDS.forEach(function(k){ state[k].items = []; state[k].total = 0; state[k].msg = ""; state[k].busy = false; });
       paintHint();
       return;
@@ -521,6 +629,7 @@ window.initSearchModule = function(deps){
     runTasks();
     runNotes();
     paintHint();
+    runBooks();
     runPdf();       // сам перерисует все блоки (сразу — «Ищу…», потом итог)
   }
 
@@ -543,6 +652,7 @@ window.initSearchModule = function(deps){
           '<div id="searchBlocks" hidden>' +
             '<div class="search-block" id="searchBlock_tasks"></div>' +
             '<div class="search-block" id="searchBlock_notes"></div>' +
+            '<div class="search-block" id="searchBlock_books"></div>' +
             '<div class="search-block" id="searchBlock_pdf"></div>' +
           '</div>' +
         '</div>' +
@@ -625,6 +735,10 @@ window.initSearchModule = function(deps){
       if(card.getAttribute("data-kind") === "notes"){
         if(switchSettingsTab) switchSettingsTab("set2s_1");
         if(openNoteByIdExternally) openNoteByIdExternally(id, curWords);
+      } else if(card.getAttribute("data-kind") === "books"){
+        var bookItem = null;
+        state.books.items.forEach(function(b){ if(!bookItem && String(b.id) === id) bookItem = b; });
+        openBook(id, bookItem ? bookItem.pos : null);
       } else if(openPdf){
         openPdf(id, curWords);
       }
@@ -688,6 +802,15 @@ window.initSearchModule = function(deps){
     '<line x1="19.9" y1="20.9" x2="22.3" y2="23.3"></line>' +
     '</svg>';
 
+
+  // «Книги» — раскрытая книга и лупа.
+  var SEARCH_BOOKS_ICON_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">' +
+    '<path d="M3 4.5A1.5 1.5 0 0 1 4.5 3H14v12H4.5A1.5 1.5 0 0 0 3 16.5z"></path>' +
+    '<path d="M3 16.5A1.5 1.5 0 0 0 4.5 18H12"></path>' +
+    '<path d="M6.5 7h4.5"></path>' +
+    '<circle cx="17.6" cy="18.6" r="3.1"></circle>' +
+    '<line x1="19.9" y1="20.9" x2="22.3" y2="23.3"></line>' +
+    '</svg>';
 
   // "PDF" — тот же листок-бирка и лупа, что у "по заметкам", но на бирке мелкими буквами "pdf".
   var SEARCH_PDF_ICON_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">' +
