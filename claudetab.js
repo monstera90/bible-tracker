@@ -1,5 +1,6 @@
 /* ===========================================================================
    claudetab.js
+   Версия: 3.7 (06.12) — значок агента в ряду: удержание вдвое короче (0,5 с, с вибрацией) делает агента серым/доступным, прежнее удержание (1 с) снова показывает крестик закрытия вкладки (серый при этом не меняется). Откат: claudetab.js 3.6.
    Версия: 3.6 (06.12) — ручное «агент недоступен»: удержание значка агента в боковом ряду (раньше — закрытие вкладки) делает его серым и недоступным для задач (`isOff`/`toggleOff`, ключ `claudeTabOff_v1`), повторное удержание возвращает. Такого агента не берут `pickFreeTab`/«любой свободный», его кнопка в плашке сундучка не нажимается. С токенами это не связано: `tokenWaitEnd`, окна 5 ч 1 мин и «Привет» не меняются. Откат: claudetab.js 3.5.
    Версия: 3.5 (04.12) — нет интернета: `netOnline()` (мост `claudeNetOnline`, без метода — считается, что сеть есть); «Отправить всем «Привет»» без сети говорит об этом. Откат: claudetab.js 3.4.
    Версия: 3.4 (02.12) — остановка «токены кончились» передаёт в onTaskStop ещё и номер агента от оболочки (4-й аргумент). Откат: claudetab.js 3.3.
@@ -335,13 +336,19 @@
     }catch(e){}
   }
   function bindTab(bt, id){
-    var timer2 = null, longFired = false;
+    var timer2 = null, timer3 = null, longFired = false, toggled = false;
+    function buzz(){ try{ if(navigator.vibrate) navigator.vibrate(25); }catch(e){} }
     function start(){
-      longFired = false;
-      if(timer2){ clearTimeout(timer2); timer2 = null; }
-      timer2 = setTimeout(function(){ timer2 = null; longFired = true; toggleOff(id); paintRow(); }, LONG_MS);
+      longFired = false; toggled = false;
+      end();
+      // половина LONG_MS: серый/«недоступен» (с вибрацией); полное LONG_MS (как раньше): крестик закрытия вкладки — серый при этом откатывается
+      timer2 = setTimeout(function(){ timer2 = null; longFired = true; toggled = true; toggleOff(id); buzz(); paintRow(); }, LONG_MS / 2);
+      if(id !== MAIN) timer3 = setTimeout(function(){ timer3 = null; longFired = true; if(toggled){ toggleOff(id); toggled = false; } buzz(); arm(id); }, LONG_MS);
     }
-    function end(){ if(timer2){ clearTimeout(timer2); timer2 = null; } }
+    function end(){
+      if(timer2){ clearTimeout(timer2); timer2 = null; }
+      if(timer3){ clearTimeout(timer3); timer3 = null; }
+    }
     bt.addEventListener("touchstart", start, { passive: true });
     bt.addEventListener("touchend", end);
     bt.addEventListener("touchcancel", end);
