@@ -1,6 +1,7 @@
 /* ===========================================================================
    my.js
    Основная логика приложения «График чтения Библии»
+    Версия: 171.5 (06.12)
     Версия: 171.4 (05.12) — вкладки можно перетягивать между боковым рядом и нижним рядом (tabreorder.js 2.3). Вкладка бокового ряда («Настройки и статистика», «Задачи и активности», «Инструменты», «Интернет», в том числе «Claude» целиком) утаскивается вниз и встаёт в нижний ряд между любыми нижними язычками; перенесённую вниз можно потом утащить в любой открытый боковой ряд — не обязательно в прежний. Родные нижние язычки в боковые ряды не уходят (`tabMovableId`). «Где живёт» вкладка — карта `state["__tabHome"]` (кнопка → ряд: bottom/wheel/tasks/tools/claude; только отличия от прежнего места; едет в облако): `tabHomeLoad`/`tabHomeSave`/`tabMoveTo`. Вкладка в нижнем ряду ведёт себя как «Заметки»/«Календарь» (боковой ряд выключается, окно на всю область — `updateNotesWide`, подсветка — `computeBottomOwner`), вкладка в чужом боковом ряду — как вкладка этого ряда (режим ряда включается сам — `syncBottomAltModeForTab`; видимость — `applyTabHomeVisibility`; состав ряда — `stackGroupTabs`, прежний список — `stackGroupTabsBase`). Состав зон перестановки (`tabReorderGroups`) тоже учитывает «дом». Вкладки задач по-прежнему показываются только при галочке «Показать все мои задачи». Откат: my.js 171.3, tabreorder.js 2.2, modals.css 24.9.
     Версия: 171.3 (05.12) — отметка задачи («выполнено» и любая другая правка) со «Стола» доходит до другого устройства сразу. Причина: открытый стол опрашивал облако через канал личных задач (`personalShadowCloudSyncSoon`), но при выключенном флаге `biblePersonalCutover_v1` пришедшие записи оставались только в store, а карточки и списки читают `state`, который обновлял лишь старый цикл `doCloudSync` (он идёт по своей правке, при старте и при сети, но не по опросу) — отметка появлялась, когда что-нибудь запускало этот цикл. Теперь `personalViewOnRemoteChange` при выключенном флаге зовёт `personalStoreMirrorToState`: записи store новее записи в `state` переносятся в `state` (тот же last-write-wins по `t`) и списки со столом перерисовываются. Отправитель: `saveTaskData` после записи в store сразу просит сверку с облаком (`personalShadowCloudSyncSoon(300)`), а не ждёт отложенную сверку state→store (≈1,6 с). Откат: my.js 171.2.
     Версия: 171.2 (05.12) — привязка задач к проектам: на экране «Все задачи проекта» кнопка «Прикрепить существующую задачу» (звенья слева в нижнем ряду, длиннющий список всех задач) убрана вместе с режимом `attach` в `openTaskNextPicker`. Вместо неё у каждой задачи (кроме проектов и общих задач группы) есть кнопка-звено `.task-link-btn` — в обычном виде и при правке, на вкладках задач и в строках экрана проекта: тап открывает плашку со списком незакрытых проектов (`openTaskProjectPicker` → `openAppBubbleGrid` с `column`), выбор привязывает (`applyTaskProjectLink`: `nextForProjectId`, задача с другой вкладки переезжает во «Next», из «Inbox» остаётся), у привязанной задачи кнопка залита, а первым пунктом идёт «Без проекта» (отвязать). Обновлён экран «Кнопки задач». Нужны my.js 171.2 и modals.css 24.9. Откат: my.js 171.1 и modals.css 24.8.
@@ -2397,6 +2398,7 @@
     if(tagWrapEl) tagWrapEl.classList.toggle("visible", tagOn);
     var tagBoxEl = document.getElementById("settingsModalBox");
     if(tagBoxEl) tagBoxEl.classList.toggle("fab-tag-shift", tagOn);
+    if(tagBoxEl) tagBoxEl.classList.remove("fab-project-screen");
     var tagPopupEl = document.getElementById("taskTagPopup");
     if(tagPopupEl) tagPopupEl.classList.remove("open");
     if(infoWrap){
@@ -29904,6 +29906,8 @@
       if(tagWrapHide) tagWrapHide.classList.remove("visible");
       var tagBoxHide = document.getElementById("settingsModalBox");
       if(tagBoxHide) tagBoxHide.classList.remove("fab-tag-shift");
+      // на экране проекта нет кнопки тегов и скрепки (её место пустое) — ряд сдвигается влево без пропусков (modals.css, .fab-project-screen)
+      if(tagBoxHide) tagBoxHide.classList.add("fab-project-screen");
       // Кнопка режима чтения ("полноэкранный режим", right:241).
       // (241) → звенья (280) → "i" (319). syncTaskFabRowForTab здесь не вызывается (см. комментарий
       //   у globalFab выше), поэтому обе кнопки включаем явно — не полагаясь на то, что они
@@ -29915,7 +29919,7 @@
       var infoWrapShow = document.getElementById("taskInfoWrap");
       if(infoWrapShow){
         infoWrapShow.classList.add("visible");
-        infoWrapShow.classList.add("task-info-wrap-far");
+        infoWrapShow.classList.remove("task-info-wrap-far");
       }
 
       // Название проекта уже вставлено выше (projectNameHtml) — без кнопок управления (см.
