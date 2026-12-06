@@ -1,5 +1,6 @@
 /* ===========================================================================
    modals.css
+   Версия: 24.13 (06.12) — нижний ряд кнопок вкладок задач и комментариев поднимается над экранной клавиатурой при правке задачи/комментария: переменная `--fab-kb-lift` входит в `transform` обёрток ряда (и `.task-add-fab:active`) и в `bottom` ползунков `.fontsize-bar`/`.task-iconsize-popup` (my.js 172.0). Без клавиатуры переменной нет — ничего не меняется. Откат: modals.css 24.12.
    Версия: 24.12 (06.12)
    Версия: 24.11 (06.12)
    Версия: 24.10 (05.12) — значки вкладок задач в нижнем ряду (`#settingsTabsGear .task-tab svg`) того же размера, что в боковом: вкладку задач можно перетянуть из бокового ряда вниз (my.js 171.4, tabreorder.js 2.3). Откат: modals.css 24.9.
@@ -2303,7 +2304,7 @@
     z-index:6;
     box-sizing:border-box;
     inset-inline-end:var(--fab-gap, 8px);
-    bottom:calc(var(--fab-gap, 8px) * 2 + var(--fab-size, 30px));
+    bottom:calc(var(--fab-gap, 8px) * 2 + var(--fab-size, 30px) + var(--fab-kb-lift, 0px));
     width:calc(100% - var(--fab-gap, 8px) * 2);
     max-width:calc(var(--fab-size, 30px) * 9 + var(--fab-gap, 8px) * 8);
     height:var(--fab-size, 30px);
@@ -2362,7 +2363,7 @@
   .fontsize-bar-range::-moz-range-thumb{ width:20px; height:20px; border:none; border-radius:50%; background:var(--wood); }
   /* Ползунок шрифта стоит на второй «ступеньке» над рядом кнопок: на первой — кнопка переносов слов из попапа «Аа»
      (она на один зазор выше ряда). Подпись — размер в px, чуть шире подписи процентов. */
-  .fontsize-bar{ bottom:calc(3 * var(--fab-gap, 8px) + 2 * var(--fab-size, 30px)); }
+  .fontsize-bar{ bottom:calc(3 * var(--fab-gap, 8px) + 2 * var(--fab-size, 30px) + var(--fab-kb-lift, 0px)); }
   .fontsize-bar-val{ min-width:4.4em; }
   /* Плашка QR-кода заметки (кнопка QR в ряду редактора, mdeditor.js): квадрат на всю ширину окна (минус отступы по краям, как у
      ползунка), над рядом на расстоянии --fab-gap. Сторону (и ограничение по высоте на низком экране) выставляет mdeditor.js —
@@ -2654,7 +2655,7 @@
   @media (hover:hover) and (pointer:fine){
     .task-add-fab:hover{ background:var(--wood); color:var(--parchment); }
   }
-  .task-add-fab:active{ transform:translateX(var(--fab-slide, 0px)) scale(.95); }
+  .task-add-fab:active{ transform:translate(var(--fab-slide, 0px), calc(-1 * var(--fab-kb-lift, 0px))) scale(.95); }
 
   /* Экран-инструкция "Кнопки задач" (renderTaskInfoScreen в my.js, ТЗ
      пользователя от 15.09) — тем же приёмом, что и "Все задачи проекта"/
@@ -3024,6 +3025,9 @@ html.lefty .task-joint-menu-popup > *{ direction:ltr; }
    помещающиеся целиком в окно в текущем положении, получают .fab-slide-off
    (прозрачные и некликабельные) — половинки кнопок на краю не показываются.
    Раскладка левши зеркалится сама (inset-inline-*, знак сдвига считает JS).
+   Подъём над клавиатурой (06.12): пока правится задача/комментарий на вкладках задач, my.js (initTaskKeyboardLift) ставит на
+   .settings-modal-box переменную --fab-kb-lift (px) — на столько ряд поднимается над клавиатурой (вертикальная часть того же
+   transform); ползунки «Аа»/«Размер значков» (.fontsize-bar, .task-iconsize-popup) поднимаются вместе с рядом. Без клавиатуры 0.
    ========================================================================= */
 .task-add-fab,
 .task-fontsize-wrap,
@@ -3040,7 +3044,7 @@ html.lefty .task-joint-menu-popup > *{ direction:ltr; }
 .task-project-fab-link,
 .task-project-fab-home,
 .mdeditor-fab-row{
-  transform:translateX(var(--fab-slide, 0px));
+  transform:translate(var(--fab-slide, 0px), calc(-1 * var(--fab-kb-lift, 0px)));
   /* доезд после свайпа — «пружина»: длительность и кривую ставит initFabRowSlider (my.js) на время
      доезда, в остальное время — прежние .22s ease */
   transition:transform var(--fab-settle-dur, .22s) var(--fab-settle-ease, ease), opacity .18s ease;

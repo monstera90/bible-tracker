@@ -1,6 +1,7 @@
 /* ===========================================================================
    my.js
    Основная логика приложения «График чтения Библии»
+    Версия: 172.0 (06.12) — вкладки задач и комментариев: при правке задачи/комментария нижний ряд КНОПОК (не язычков) поднимается над экранной клавиатурой, а строка встаёт ещё выше — над этим рядом, кнопки строки с ним не пересекаются. В `initTaskKeyboardLift` новые `taskFabRowShown`/`fabRowSizes`/`setFabLift`/`clearFabLift`: `applyLift` считает подъём ряда (низ окна настроек минус верх клавиатуры) и пишет его в `--fab-kb-lift` на `#settingsModalBox` (modals.css 24.13), подложка и предел подъёма строки учитывают высоту ряда; ряд опускается, когда клавиатура ушла или правка закончилась. Полоса жеста `initFabRowSlider` едет вместе с поднятым рядом. Стол, «Сегодня» и заметки не затронуты. Откат: my.js 171.8.
     Версия: 171.8 (06.12) — задача, отданная агенту со второго устройства (чемоданчик, в т.ч. со «Стола»), доходит до основного устройства сразу, а не «при следующей синхронизации». Причины: (1) основное устройство забирало запрос `c.claudeReq` только после старого цикла `doCloudSync`, а задача приходила по каналу личных задач (`personalViewOnRemoteChange`) и запрос не замечался — теперь после приёма чужих записей сразу зовётся `claudeRemoteProcess`; (2) пока открыт не «Стол», облако по каналу личных задач никто не опрашивал — теперь открытое основное устройство раз в 5 с читает крошечную ветку `claudeInbox` (`claudeInboxPollTick`) и, увидев запись, тянет задачу и забирает запрос; (3) запись в ящик ждала конца старого цикла `doCloudSync` — теперь уходит и после успешной сверки канала личных задач; (4) убран текст тоста «при следующей синхронизации». Свёрнутое/заблокированное приложение — как раньше (опрос оболочки APK, AgentInbox.kt). Откат: my.js 171.7.
     Версия: 171.7 (06.12) — вкладка «Claude» в нижнем ряду при закрытом боковом ряде: колонка вкладок агентов становится боковым рядом — стоит снаружи окна на месте обычных боковых вкладок, окно не растягивается (`claudeAgentsSideOn`, класс `claude-agents-side` на оверлее, `updateNotesWide`; вид и положение — claudetab.js 3.9). Заплатка угла и градиент статус-бара учитывают колонку (`updateSettingsCornerPatchHeight`). Вкладки агентов в нижний ряд не переносятся (в `tabReorderGroups` их нет). Если боковой ряд открыт, всё как раньше. Откат: my.js 171.6, claudetab.js 3.8.
     Версия: 171.6 (06.12) — вкладка «Поиск»: новый блок «Книги» (поиск по названию и по тексту книг fb2/epub из «Мои книги»; PDF-книги — только по названию). Текст книг индексируется в фоне при первом поиске (`bookSearch*`, файлы `book_covers/<hash>.search.json`), нажатие на результат открывает книгу на найденном месте. Откат: my.js 171.5.
@@ -8760,7 +8761,8 @@
       if(e.touches.length !== 1) return;
       var t = e.touches[0];
       var br = box.getBoundingClientRect();
-      if(t.clientY < br.bottom - stripH() || t.clientY > br.bottom) return;
+      var kbLift = parseFloat(box.style.getPropertyValue("--fab-kb-lift")) || 0; // ряд поднят над клавиатурой (initTaskKeyboardLift)
+      if(t.clientY < br.bottom - kbLift - stripH() || t.clientY > br.bottom - kbLift) return;
       var items = getItems(), minL = Infinity, maxR = -Infinity;
       for(var i = 0; i < items.length; i++){
         if(items[i].classList.contains("fab-slide-off")) continue;
@@ -31195,6 +31197,34 @@
     var releaseTimer = null;
     var liftSpacer = null;
 
+    // 06.12: нижний ряд кнопок вкладок задач и комментариев (обёртки .task-*-wrap, «+», «домик») при правке задачи/комментария
+    // поднимается над клавиатурой вместе с ней, а сама строка встаёт ещё выше — над рядом. Подъём — переменная --fab-kb-lift (px)
+    // на #settingsModalBox (modals.css 24.13: входит в transform обёрток и в bottom ползунков «Аа»/«Размер значков»). Вкладки
+    // самого нижнего ряда (язычки) не двигаются — прячутся под клавиатурой, как раньше. Стол, «Сегодня» и заметки не затронуты.
+    var FAB_LIFT_VAR = "--fab-kb-lift";
+    function fabModalBox(){ return document.getElementById("settingsModalBox"); }
+    function taskFabRowShown(mb){
+      var els = mb.querySelectorAll("#taskFabHomeStub, .task-project-fab-home, #taskAddFab");
+      for(var i = 0; i < els.length; i++){
+        if(els[i].offsetWidth > 0 && els[i].offsetHeight > 0) return true;
+      }
+      return false;
+    }
+    function fabRowSizes(mb){
+      var cs = getComputedStyle(mb);
+      var g = parseFloat(cs.getPropertyValue("--fab-gap"));
+      var z = parseFloat(cs.getPropertyValue("--fab-size"));
+      return { gap: g > 0 ? g : 8, size: z > 0 ? z : 30 };
+    }
+    function setFabLift(mb, px){
+      var v = Math.max(0, Math.round(px)) + "px";
+      if(mb.style.getPropertyValue(FAB_LIFT_VAR) !== v) mb.style.setProperty(FAB_LIFT_VAR, v);
+    }
+    function clearFabLift(){
+      var mb = fabModalBox();
+      if(mb && mb.style.getPropertyValue(FAB_LIFT_VAR)) mb.style.removeProperty(FAB_LIFT_VAR);
+    }
+
     function isTaskEditable(el){ return !!(el && el.classList && el.classList.contains("task-editable")); }
     function isNoteEditable(el){
       return !!(el && el.classList && el.classList.contains("cm-content") && el.closest && el.closest(".mdeditor-editor-host"));
@@ -31291,6 +31321,7 @@
     }
     function release(){
       retireSpacer();
+      clearFabLift();
       clearDialogLift();
       activeEditable = null;
       try{ vk.overlaysContent = false; }catch(e){}
@@ -31304,6 +31335,7 @@
       if(!box) return;
       var r = kbRect();
       if(!r){
+        clearFabLift(); // клавиатуры нет — ряд кнопок на своё место (строка при этом стоит где стояла: см. startPin)
         if(Date.now() < releaseHoldUntil) return; // карточка ещё сворачивается: подложку снимет таймер выхода из правки
         retireSpacer();
         return;
@@ -31312,7 +31344,20 @@
       // сколько области чтения перекрыто клавиатурой (в режиме чтения низ окна у самого края экрана
       // — перекрытие больше, чем в обычном, где снизу 47px)
       var overlap = Math.max(0, boxRect.bottom - r.top);
-      setSpacer(box, overlap);
+      // нижний ряд кнопок задач/комментариев: поднимаем над клавиатурой; rowTop — верх поднятого ряда (для строки это новый «пол»)
+      var rowTop = null;
+      var mb = fabModalBox();
+      if(mb && isTaskEditable(el) && mb.contains(el) && !(el.closest && el.closest("#deskTabRoot")) && taskFabRowShown(mb)){
+        var fs = fabRowSizes(mb);
+        var mbBottom = mb.getBoundingClientRect().bottom;
+        var fabLift = Math.max(0, mbBottom - r.top);
+        setFabLift(mb, fabLift);
+        rowTop = mbBottom - fabLift - fs.gap - fs.size;
+      } else {
+        clearFabLift();
+      }
+      // подложка выше на высоту ряда, чтобы строку можно было прокрутить над ним
+      setSpacer(box, overlap + (rowTop !== null ? Math.max(0, r.top - rowTop) : 0));
       if(isNoteEditable(el)){
         // заметка: поднимаем область чтения так, чтобы строка с кареткой стояла над клавиатурой;
         // вкладки/кнопки при этом не двигаются, едет только текст (клавиатура перекрывает страницу
@@ -31326,6 +31371,7 @@
       var row = el.closest(".task-row, .today-auto-diary") || el;
       var rowRect = row.getBoundingClientRect();
       var limit = r.top - MARGIN_PX;
+      if(rowTop !== null) limit = Math.min(limit, rowTop - MARGIN_PX); // низ строки (с её кнопками) — над рядом кнопок, а не над самой клавиатурой
       var need = rowRect.bottom - limit;              // на сколько поднять
       var maxUp = rowRect.top - boxRect.top;          // верх строки не уводим за верх области
       if(need > maxUp){
