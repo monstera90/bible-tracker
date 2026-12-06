@@ -1,6 +1,7 @@
 /* ===========================================================================
    my.js
    Основная логика приложения «График чтения Библии»
+    Версия: 171.4 (05.12) — вкладки можно перетягивать между боковым рядом и нижним рядом (tabreorder.js 2.3). Вкладка бокового ряда («Настройки и статистика», «Задачи и активности», «Инструменты», «Интернет», в том числе «Claude» целиком) утаскивается вниз и встаёт в нижний ряд между любыми нижними язычками; перенесённую вниз можно потом утащить в любой открытый боковой ряд — не обязательно в прежний. Родные нижние язычки в боковые ряды не уходят (`tabMovableId`). «Где живёт» вкладка — карта `state["__tabHome"]` (кнопка → ряд: bottom/wheel/tasks/tools/claude; только отличия от прежнего места; едет в облако): `tabHomeLoad`/`tabHomeSave`/`tabMoveTo`. Вкладка в нижнем ряду ведёт себя как «Заметки»/«Календарь» (боковой ряд выключается, окно на всю область — `updateNotesWide`, подсветка — `computeBottomOwner`), вкладка в чужом боковом ряду — как вкладка этого ряда (режим ряда включается сам — `syncBottomAltModeForTab`; видимость — `applyTabHomeVisibility`; состав ряда — `stackGroupTabs`, прежний список — `stackGroupTabsBase`). Состав зон перестановки (`tabReorderGroups`) тоже учитывает «дом». Вкладки задач по-прежнему показываются только при галочке «Показать все мои задачи». Откат: my.js 171.3, tabreorder.js 2.2, modals.css 24.9.
     Версия: 171.3 (05.12) — отметка задачи («выполнено» и любая другая правка) со «Стола» доходит до другого устройства сразу. Причина: открытый стол опрашивал облако через канал личных задач (`personalShadowCloudSyncSoon`), но при выключенном флаге `biblePersonalCutover_v1` пришедшие записи оставались только в store, а карточки и списки читают `state`, который обновлял лишь старый цикл `doCloudSync` (он идёт по своей правке, при старте и при сети, но не по опросу) — отметка появлялась, когда что-нибудь запускало этот цикл. Теперь `personalViewOnRemoteChange` при выключенном флаге зовёт `personalStoreMirrorToState`: записи store новее записи в `state` переносятся в `state` (тот же last-write-wins по `t`) и списки со столом перерисовываются. Отправитель: `saveTaskData` после записи в store сразу просит сверку с облаком (`personalShadowCloudSyncSoon(300)`), а не ждёт отложенную сверку state→store (≈1,6 с). Откат: my.js 171.2.
     Версия: 171.2 (05.12) — привязка задач к проектам: на экране «Все задачи проекта» кнопка «Прикрепить существующую задачу» (звенья слева в нижнем ряду, длиннющий список всех задач) убрана вместе с режимом `attach` в `openTaskNextPicker`. Вместо неё у каждой задачи (кроме проектов и общих задач группы) есть кнопка-звено `.task-link-btn` — в обычном виде и при правке, на вкладках задач и в строках экрана проекта: тап открывает плашку со списком незакрытых проектов (`openTaskProjectPicker` → `openAppBubbleGrid` с `column`), выбор привязывает (`applyTaskProjectLink`: `nextForProjectId`, задача с другой вкладки переезжает во «Next», из «Inbox» остаётся), у привязанной задачи кнопка залита, а первым пунктом идёт «Без проекта» (отвязать). Обновлён экран «Кнопки задач». Нужны my.js 171.2 и modals.css 24.9. Откат: my.js 171.1 и modals.css 24.8.
     Версия: 171.1 (05.12) — вкладки «Помодоро» (`set2s_16`, кнопка `settingsTabSet2Btn16`) больше нет: убраны из `ACTIVITIES_STACK_TABS`, `ACTIVITIES_STACK_BTN_IDS`, `SET2_TAB_IDS`, `ISLAND_OPEN_TABS`, ветка `switchSettingsTab` и `renderSettingsTabPomodoro`. Помодоро — карточка в «QR-кодах» (itemcards.js 56.0, pomodoro.js 3.0). Нажатие на раскрытую карточку помодоро в острове (оболочка по-прежнему шлёт ключ `set2s_16`) → `__ltOpenTab` открывает «QR-коды» и окно идущей сессии (`PomodoroTab.openSession`). Хранилище отрезков `pomo:*` и забор отрезков (`ensurePomodoroStore`, `drain`) без изменений. Откат: my.js 171.0.
@@ -2167,7 +2168,120 @@
   // «Заметки» (settingsTabSet2Btn1, пиктограмма заметок) и «Книги» (settingsTabSet2Btn7, пиктограмма раскрытой книги) — ДВА отдельных нижних язычка рядом:
   // заметки слева, книги справа от них. Переключателя «Заметки | Книги» вверху экрана нет; ключи вкладок прежние (set2s_1, set2s_7).
   // вкладка набора 1 из «своих» (боковые ряды «Статистика», «Инструменты», «Задачи и активности» (набор активностей), «Интернет» и нижние «Мои заметки», «Мои книги») — набор 2 их не показывает
-  function isOwnStackTab(tab){ return isInfoStackTab(tab) || isToolsStackTab(tab) || isActivitiesStackTab(tab) || isClaudeStackTab(tab) || isStandaloneBottomTab(tab); }
+  function isOwnStackTab(tab){ return isInfoStackTab(tab) || isToolsStackTab(tab) || isActivitiesStackTab(tab) || isClaudeStackTab(tab) || isStandaloneBottomTab(tab) || !!tabHomeGroupOf(tab); }
+  // ===== ПЕРЕНОС ВКЛАДОК МЕЖДУ БОКОВЫМИ РЯДАМИ И НИЖНИМ РЯДОМ (05.12, tabreorder.js 2.3) =====
+  // Каждая вкладка бокового ряда по умолчанию «живёт» в своём ряду (группы: wheel — «Настройки и статистика», tasks — «Задачи и активности», tools — «Инструменты»,
+  // claude — «Интернет»). Перетянули вкладку в нижний ряд — она «живёт» внизу (bottom); перетянули из нижнего ряда в открытый боковой — в этом ряду (любом, не обязательно прежнем).
+  // Хранится только отличие от прежнего места: state["__tabHome"] = {c: "v1:<id кнопки>=<ряд>,…", t} (едет в облако, слияние по последнему t). Родные нижние язычки
+  // (переключатели рядов, «Заметки», «Книги», «QR-коды», «Календарь», «Сегодня») в боковые ряды не уходят — их в карте нет и быть не может (`tabMovableId`).
+  // Ключи вкладок (`set2s_3`, `inbox`…) ↔ id кнопок: `tabBtnIdOfKey` / `tabKeyOfBtn`. Здесь же, а не ниже по файлу, потому что refreshSettingsTabsVisibility зовётся при запуске.
+  var TAB_HOME_STATE_KEY = "__tabHome";
+  var TAB_HOME_VALUE_PREFIX = "v1:";
+  var TAB_HOME_GROUPS = ["bottom", "wheel", "tasks", "tools", "claude"];
+  var TAB_ZONE_GROUP = { bottom: "bottom", statset: "wheel", tasksact: "tasks", tools: "tools", internet: "claude" }; // зона перестановки (tabreorder.js) → ряд
+  var TAB_GROUP_ZONE = { bottom: "bottom", wheel: "statset", tasks: "tasksact", tools: "tools", claude: "internet" }; // и обратно
+  function tabHomeLoad(){
+    var rec = state[TAB_HOME_STATE_KEY], res = {};
+    if(!rec || typeof rec.c !== "string" || rec.c.indexOf(TAB_HOME_VALUE_PREFIX) !== 0) return res;
+    rec.c.slice(TAB_HOME_VALUE_PREFIX.length).split(",").forEach(function(pair){
+      var i = pair.indexOf("=");
+      if(i <= 0) return;
+      var id = pair.slice(0, i), g = pair.slice(i + 1);
+      if(/^[A-Za-z0-9_]{1,80}$/.test(id) && TAB_HOME_GROUPS.indexOf(g) !== -1) res[id] = g;
+    });
+    return res;
+  }
+  function tabHomeSave(homes){
+    var parts = Object.keys(homes).sort().map(function(id){ return id + "=" + homes[id]; });
+    state[TAB_HOME_STATE_KEY] = {c: TAB_HOME_VALUE_PREFIX + parts.join(","), t: Date.now()};
+    saveLocalStateNow();
+    scheduleCloudPush();
+  }
+  // id кнопки вкладки по ключу (у вкладок колеса «Система», «Сохранение загрузок», «Автоматизация» в stackTabButtonId записей нет)
+  function tabBtnIdOfKey(key){
+    if(key === WHEEL_SYSTEM_TAB_KEY) return WHEEL_SYSTEM_TAB_BTN_ID;
+    if(key === DLFOLDERS_TAB_KEY) return DLFOLDERS_TAB_BTN_ID;
+    if(key === AUTOMATION_TAB_KEY) return AUTOMATION_TAB_BTN_ID;
+    return stackTabButtonId(key);
+  }
+  function tabKeyOfBtn(id){
+    var names = ["wheel", "tasks", "tools", "claude"];
+    for(var gi = 0; gi < names.length; gi++){
+      var list = stackGroupTabsBase(names[gi]);
+      for(var i = 0; i < list.length; i++) if(tabBtnIdOfKey(list[i]) === id) return list[i];
+    }
+    return null;
+  }
+  // куда вкладку перенесли: имя ряда или null, если она на прежнем месте
+  function tabHomeGroupOf(tab){
+    var id = tabBtnIdOfKey(tab);
+    if(!id) return null;
+    return tabHomeLoad()[id] || null;
+  }
+  function isMovedBottomTab(tab){ return tabHomeGroupOf(tab) === "bottom"; }
+  // кнопки боковых рядов по умолчанию (без переносов): зона перестановки → id кнопок
+  function tabBaseSideIds(){
+    function vals(o){ return Object.keys(o).map(function(k){ return o[k]; }); }
+    var ut = window.UserTabsMod;
+    return {
+      statset: vals(INFO_STACK_BTN_IDS).concat(vals(BOTTOM_ALT_TAB_IDS), [WHEEL_SYSTEM_TAB_BTN_ID, DLFOLDERS_TAB_BTN_ID, AUTOMATION_TAB_BTN_ID, EVENTS_TAB_BTN_ID]),
+      tasksact: vals(ACTIVITIES_STACK_BTN_IDS).concat(vals(TASK_TAB_IDS), [EXTRA_TAB_IDS.extra2]),
+      tools: vals(TOOLS_STACK_BTN_IDS),
+      internet: vals(CLAUDE_STACK_BTN_IDS).concat(ut ? ut.keys().map(function(k){ return ut.buttonId(k); }) : [])
+    };
+  }
+  // можно ли переносить эту кнопку между рядами: только вкладки боковых рядов (родные нижние язычки — нельзя)
+  function tabMovableId(id){
+    var base = tabBaseSideIds();
+    for(var z in base) if(Object.prototype.hasOwnProperty.call(base, z) && base[z].indexOf(id) !== -1) return true;
+    return false;
+  }
+  function tabDefaultGroupOfBtn(id){
+    var base = tabBaseSideIds();
+    for(var z in base) if(Object.prototype.hasOwnProperty.call(base, z) && base[z].indexOf(id) !== -1) return TAB_ZONE_GROUP[z];
+    return null;
+  }
+  // вкладка стала «жить» в ряду zoneName (имя зоны перестановки, в том числе «bottom»): запоминаем и обновляем вид
+  function tabMoveTo(id, zoneName){
+    var g = TAB_ZONE_GROUP[zoneName];
+    if(!g || !tabMovableId(id)) return;
+    var homes = tabHomeLoad();
+    if(g === tabDefaultGroupOfBtn(id)) delete homes[id];
+    else homes[id] = g;
+    tabHomeSave(homes);
+    applyTabHomePresentation();
+  }
+  // вид кнопок: у язычков нижнего ряда класс settings-tab-gear (лежачий язычок), у боковых его нет; потом видимость, подсветка, ширина окна
+  function applyTabHomePresentation(){
+    var base = tabBaseSideIds();
+    Object.keys(base).forEach(function(z){
+      base[z].forEach(function(id){
+        var b = document.getElementById(id);
+        if(b && b.parentNode) b.classList.toggle("settings-tab-gear", b.parentNode.id === "settingsTabsGear");
+      });
+    });
+    refreshSettingsTabsVisibility();
+    updateBottomGearButtons();
+    updateNotesWide();
+  }
+  // видимость перенесённых кнопок: внизу — всегда; в боковом ряду — пока этот ряд открыт; вкладки задач — только при галочке «Показать все мои задачи» (как везде).
+  // Зовётся в конце расчёта видимости (refreshSettingsTabsVisibility) и перекрывает то, что там выставлено по прежнему месту кнопки.
+  function applyTabHomeVisibility(){
+    var homes = tabHomeLoad();
+    var ids = Object.keys(homes);
+    if(!ids.length) return;
+    var taskIds = Object.keys(TASK_TAB_IDS).map(function(k){ return TASK_TAB_IDS[k]; }).concat([EXTRA_TAB_IDS.extra2]);
+    var showTasks = getShowAllTasksEnabled();
+    ids.forEach(function(id){
+      var btn = document.getElementById(id);
+      if(!btn) return;
+      var g = homes[id];
+      var on = g === "bottom" || (g === "wheel" && bottomAltMode) || (g === "tasks" && tasksStackMode) || (g === "tools" && toolsStackMode) || (g === "claude" && claudeStackMode);
+      if(taskIds.indexOf(id) !== -1 && !showTasks) on = false;
+      setTabDecor(btn, false);
+      btn.style.display = on ? (g === "bottom" ? "" : "flex") : "none";
+    });
+  }
   // Вкладка «Тренировки» (workouts.js): верхняя в боковом ряду «Активности» (ACTIVITIES_STACK_TABS). В SETTINGS_BOTTOM_ORDER_1 НЕ входит
   // (иначе сдвинется соответствие позиций с нижним рядом набора 2) — запоминание последней вкладки и «набор» учитывают её отдельно.
   var WORKOUTS_TAB_KEY = "workouts";
@@ -11374,6 +11488,7 @@
     var claudeBtn = document.getElementById(CLAUDE_STACK_BTN_ID);
     // «+» и вкладки-сайты ряда «Интернет» (usertabs.js)
     if(window.UserTabsMod) window.UserTabsMod.applyVisibility(claudeStackMode);
+    applyTabHomeVisibility(); // перенесённые вкладки (вниз или в другой боковой ряд): видимость по новому месту, поверх расчёта выше
     try{ if(window.TabReorder && window.TabReorder.layout) window.TabReorder.layout(); }catch(e){} // пустые места между язычками: показ зависит от того, какие язычки видны
     updateBottomGearButtons();
     updateNotesWide();
@@ -11384,7 +11499,7 @@
   // «Мой блокнот», «Книги» (с ИПКД), «QR-коды» и «Календарь» без открытого бокового ряда: колонки язычков нет, окно растягивается на её ширину (класс notes-wide на оверлее, modals.css)
   function updateNotesWide(){
     if(!settingsModalOverlay) return;
-    var on = (currentSettingsTab === NOTES_TAB_KEY || isBooksBottomTab(currentSettingsTab) || isItemCardsBottomTab(currentSettingsTab) || isCalendarBottomTab(currentSettingsTab) || isTodayBottomTab(currentSettingsTab) || isBookmarksScreenTab(currentSettingsTab)) && !bottomAltMode && !tasksStackMode && !toolsStackMode && !claudeStackMode;
+    var on = (currentSettingsTab === NOTES_TAB_KEY || isBooksBottomTab(currentSettingsTab) || isItemCardsBottomTab(currentSettingsTab) || isCalendarBottomTab(currentSettingsTab) || isTodayBottomTab(currentSettingsTab) || isBookmarksScreenTab(currentSettingsTab) || isMovedBottomTab(currentSettingsTab)) && !bottomAltMode && !tasksStackMode && !toolsStackMode && !claudeStackMode;
     if(on === settingsModalOverlay.classList.contains("notes-wide")) return;
     settingsModalOverlay.classList.toggle("notes-wide", on);
     if(settingsModalOverlay.classList.contains("open")){
@@ -21491,7 +21606,8 @@
       var shownMap = window.MapsNav.shown();
       if(shownMap && shownMap !== tab){ window.MapsNav.open(tab); return; }
     }
-    if(bottomAltMode && !BOTTOM_ALT_TAB_IDS.hasOwnProperty(tab) && tab !== WHEEL_SYSTEM_TAB_KEY && tab !== DLFOLDERS_TAB_KEY && tab !== AUTOMATION_TAB_KEY && tab !== EVENTS_TAB_KEY && !isInfoStackTab(tab) && BOTTOM_ROW_TABS.indexOf(tab) === -1) return; // нижний ряд в режиме колеса остаётся рабочим (его вкладка выключает режим колеса)
+    if(isMovedBottomTab(tab)) setAllStackModesOff(); // вкладка, перетянутая в нижний ряд, — как «Заметки»: боковой ряд убирается (особые повторные нажатия ниже работают как раньше)
+    if(!tabHomeGroupOf(tab) && bottomAltMode && !BOTTOM_ALT_TAB_IDS.hasOwnProperty(tab) && tab !== WHEEL_SYSTEM_TAB_KEY && tab !== DLFOLDERS_TAB_KEY && tab !== AUTOMATION_TAB_KEY && tab !== EVENTS_TAB_KEY && !isInfoStackTab(tab) && BOTTOM_ROW_TABS.indexOf(tab) === -1) return; // нижний ряд в режиме колеса остаётся рабочим (его вкладка выключает режим колеса)
     if(tab === "set2s_10" && tab === currentSettingsTab){ // повторное нажатие на «Claude»: второй экран с кнопкой «Привет» всем агентам
       try{ if(window.ClaudeTabMod && typeof window.ClaudeTabMod.toggleAgents === "function") window.ClaudeTabMod.toggleAgents(); }catch(e){}
       return;
@@ -21743,6 +21859,16 @@
   function syncBottomAltModeForTab(tab){
     // «своя» вкладка набора 1 открыта, а на экране ряд набора 2 (пустой) — возвращаем набор 1
     if(isOwnStackTab(tab) && settingsActiveTabSet !== 1){ settingsActiveTabSet = 1; applySettingsTabSetVisibility(); }
+    // вкладку перенесли (вниз или в другой боковой ряд): ряд определяется её новым местом, а не прежним
+    var movedHome = tabHomeGroupOf(tab);
+    if(movedHome){
+      if(movedHome === "bottom") setAllStackModesOff();
+      else if(movedHome === "wheel") setBottomAltMode(true);
+      else if(movedHome === "tasks") setTasksStackMode(true);
+      else if(movedHome === "tools") setToolsStackMode(true);
+      else if(movedHome === "claude") setClaudeStackMode(true);
+      return;
+    }
     if(BOTTOM_ALT_TAB_IDS.hasOwnProperty(tab) || tab === WHEEL_SYSTEM_TAB_KEY || tab === DLFOLDERS_TAB_KEY || tab === AUTOMATION_TAB_KEY || tab === EVENTS_TAB_KEY || isInfoStackTab(tab)) setBottomAltMode(true);
     else if(isToolsStackTab(tab)) setToolsStackMode(true);
     else if(isActivitiesStackTab(tab)) setTasksStackMode(true); // набор активностей живёт в ряду «Задачи и активности»
@@ -21998,6 +22124,7 @@
   // после слияния с облаком (rerenderAllFromState): язычки встают в порядок, пришедший с другого устройства
   function refreshTabOrderFromState(){
     try{ if(window.TabReorder) window.TabReorder.apply(); }catch(e){}
+    try{ applyTabHomePresentation(); }catch(e){} // с другого устройства могли прийти переносы вкладок между рядами (`__tabHome`): вид и видимость кнопок
     updateTasksGapVisibility(); // у зоны могла появиться (или пропасть) своя раскладка с другого устройства
   }
   // Перестановка язычков (tabreorder.js): язычки переставляются внутри ЗОНЫ — одной стороны, зоны не смешиваются. Зоны: нижний ряд (bottom); боковой ряд
@@ -22005,19 +22132,31 @@
   // (tasksact); «Инструменты» (tools); «Интернет» — Claude и вкладки-сайты (internet). Между язычками можно оставлять пустые места. «+» ряда «Интернет»
   // в зоны не входит — он стоит на месте. Порядок — порядок кнопок в DOM (`state["__tabOrder:<зона>"]`, пустое место — «_»). До 157.7 порядок хранился по
   // группам (stats, settings, activities, tasks) — `legacy`: их читаем, пока у зоны нет своей раскладки. `gap` — прежний единственный промежуток между наборами.
+  // С 169.9 вкладку можно перенести между боковым и нижним рядом (карта `__tabHome`, `tabMoveTo`): состав зон считается с учётом переносов — язычок числится в той зоне,
+  // где «живёт» (перенесённый вниз — в зоне «bottom», перенесённый в другой боковой ряд — в зоне того ряда); родные нижние язычки остаются в «bottom» навсегда.
   function tabReorderGroups(){
     function vals(o){ return Object.keys(o).map(function(k){ return o[k]; }); }
-    var ut = window.UserTabsMod;
+    var homes = tabHomeLoad();
+    var base = tabBaseSideIds();
     var stats = vals(INFO_STACK_BTN_IDS);
     var settings = vals(BOTTOM_ALT_TAB_IDS).concat([WHEEL_SYSTEM_TAB_BTN_ID, DLFOLDERS_TAB_BTN_ID, AUTOMATION_TAB_BTN_ID, EVENTS_TAB_BTN_ID]);
     var activities = vals(ACTIVITIES_STACK_BTN_IDS);
     var tasks = vals(TASK_TAB_IDS).concat([EXTRA_TAB_IDS.extra2]);
+    // состав боковой зоны с учётом переносов: свои язычки, которых не утащили в другой ряд, и язычки, перенесённые сюда
+    function sideIds(zone){
+      var g = TAB_ZONE_GROUP[zone];
+      var res = base[zone].filter(function(id){ return !homes[id] || homes[id] === g; });
+      Object.keys(homes).forEach(function(id){ if(homes[id] === g && res.indexOf(id) === -1 && tabMovableId(id)) res.push(id); });
+      return res;
+    }
+    var bottomIds = [INFO_STACK_BTN_ID, TODAY_TAB_BTN_ID, CLAUDE_STACK_BTN_ID, TOOLS_STACK_BTN_ID, SET2_TAB_IDS[NOTES_TAB_KEY], SET2_TAB_IDS[BOOKS_TAB_KEY], SET2_TAB_IDS[ITEM_CARDS_TAB_KEY], TASKS_STACK_BTN_ID, CALENDAR_TAB_BTN_ID];
+    Object.keys(homes).forEach(function(id){ if(homes[id] === "bottom" && bottomIds.indexOf(id) === -1 && tabMovableId(id)) bottomIds.push(id); });
     return {
-      bottom: { host: "settingsTabsGear", ids: [INFO_STACK_BTN_ID, TODAY_TAB_BTN_ID, CLAUDE_STACK_BTN_ID, TOOLS_STACK_BTN_ID, SET2_TAB_IDS[NOTES_TAB_KEY], SET2_TAB_IDS[BOOKS_TAB_KEY], SET2_TAB_IDS[ITEM_CARDS_TAB_KEY], TASKS_STACK_BTN_ID, CALENDAR_TAB_BTN_ID] },
-      statset: { host: "settingsTabs", ids: stats.concat(settings), gap: TASKS_GAP_BTN_ID, legacy: [{ key: "stats", ids: stats }, { key: "settings", ids: settings }] },
-      tasksact: { host: "settingsTabs", ids: activities.concat(tasks), gap: TASKS_GAP_BTN_ID, legacy: [{ key: "activities", ids: activities }, { key: "tasks", ids: tasks }] },
-      tools: { host: "settingsTabs", ids: vals(TOOLS_STACK_BTN_IDS) },
-      internet: { host: "settingsTabs", ids: vals(CLAUDE_STACK_BTN_IDS).concat(ut ? ut.keys().map(function(k){ return ut.buttonId(k); }) : []) }
+      bottom: { host: "settingsTabsGear", ids: bottomIds },
+      statset: { host: "settingsTabs", ids: sideIds("statset"), gap: TASKS_GAP_BTN_ID, legacy: [{ key: "stats", ids: stats }, { key: "settings", ids: settings }] },
+      tasksact: { host: "settingsTabs", ids: sideIds("tasksact"), gap: TASKS_GAP_BTN_ID, legacy: [{ key: "activities", ids: activities }, { key: "tasks", ids: tasks }] },
+      tools: { host: "settingsTabs", ids: sideIds("tools") },
+      internet: { host: "settingsTabs", ids: sideIds("internet") }
     };
   }
   // «+» и вкладки-сайты ряда «Интернет»: кнопки строит сам модуль (после initBottomAltTabs — режимы рядов уже объявлены)
@@ -22034,6 +22173,15 @@
   try{
     if(window.TabReorder) window.TabReorder.init({
       getGroups: tabReorderGroups,
+      canMove: tabMovableId,   // можно ли утащить этот язычок в другой ряд (только вкладки боковых рядов)
+      sideZone: function(){    // зона открытого сейчас бокового ряда (null — боковой ряд не открыт, переносить некуда)
+        if(claudeStackMode) return "internet";
+        if(toolsStackMode) return "tools";
+        if(tasksStackMode) return "tasksact";
+        if(bottomAltMode) return "statset";
+        return null;
+      },
+      moveTab: tabMoveTo,      // язычок бросили в другом ряду: запомнить, где он теперь «живёт»
       loadOrder: tabOrderLoad,
       saveOrder: tabOrderSave,
       hasOrder: tabOrderHas,
@@ -22043,6 +22191,7 @@
       onChange: function(){ updateTasksGapVisibility(); updateSettingsCornerPatchHeight(); } // самый верхний язычок мог смениться — пересчёт заплаток углов; прежний промежуток между наборами — по наличию раскладки зоны
     });
   }catch(e){}
+  try{ applyTabHomePresentation(); }catch(e){} // перенесённые между рядами вкладки уже встали по местам (TabReorder.init → apply): вид и видимость их кнопок
 
   // Листание боковых вкладок (tabscroll.js): все ряды набора 1 — «Интернет», «Инструменты», «Задачи и активности», «Настройки и статистика» (колесо);
   // `row` возвращает имя включённого ряда (по нему запоминается положение прокрутки), режимы рядов взаимоисключающие
@@ -22100,7 +22249,9 @@
     try{ if(window.TabScroll) window.TabScroll.reveal(); }catch(e){} // выбранная вкладка листаемого ряда не на экране — докручиваем до неё
   }
   function bottomHighlightIds(){
-    return ["settingsTabGearBtnSet2", TASKS_STACK_BTN_ID, CALENDAR_TAB_BTN_ID, TODAY_TAB_BTN_ID, INFO_STACK_BTN_ID, TOOLS_STACK_BTN_ID, CLAUDE_STACK_BTN_ID, SET2_TAB_IDS[NOTES_TAB_KEY], SET2_TAB_IDS[BOOKS_TAB_KEY], SET2_TAB_IDS[ITEM_CARDS_TAB_KEY]];
+    var homes = tabHomeLoad();
+    var movedIds = Object.keys(homes).filter(function(id){ return homes[id] === "bottom"; }); // вкладки, перетянутые в нижний ряд
+    return movedIds.concat(["settingsTabGearBtnSet2", TASKS_STACK_BTN_ID, CALENDAR_TAB_BTN_ID, TODAY_TAB_BTN_ID, INFO_STACK_BTN_ID, TOOLS_STACK_BTN_ID, CLAUDE_STACK_BTN_ID, SET2_TAB_IDS[NOTES_TAB_KEY], SET2_TAB_IDS[BOOKS_TAB_KEY], SET2_TAB_IDS[ITEM_CARDS_TAB_KEY]]);
   }
   // Внизу выделен ровно один язычок: «Заметки», «Книги» или «Календарь» (бокового ряда у них нет), иначе язычок включённого бокового ряда
   // (колесо, «Задачи и активности», «Статистика», «Инструменты», «Интернет»); второе выделение — вкладка в боковом ряду (applySideActive)
@@ -22110,6 +22261,7 @@
     if(isNotesBottomTab(t)){ nbLastOwnerKey = NOTES_TAB_KEY; return SET2_TAB_IDS[NOTES_TAB_KEY]; }
     if(isCalendarBottomTab(t)) return CALENDAR_TAB_BTN_ID; // «Календарь» — свой нижний язычок без бокового ряда
     if(isTodayBottomTab(t)) return TODAY_TAB_BTN_ID; // «Сегодня» — свой нижний язычок без бокового ряда
+    if(isMovedBottomTab(t)) return tabBtnIdOfKey(t); // вкладка, перетянутая в нижний ряд, — свой нижний язычок
     if(isItemCardsBottomTab(t)) return SET2_TAB_IDS[ITEM_CARDS_TAB_KEY]; // «QR-коды» — свой нижний язычок без бокового ряда
     if(isBooksBottomTab(t)){ nbLastOwnerKey = BOOKS_TAB_KEY; return SET2_TAB_IDS[BOOKS_TAB_KEY]; } // «Книги» (и ИПКД) — свой нижний язычок
     if(isBookmarksScreenTab(t)) return SET2_TAB_IDS[nbLastOwnerKey]; // экран «Закладки» открывается из «Заметок» или «Книг» — подсвечен язычок, откуда зашли
@@ -22121,12 +22273,30 @@
   }
   // ---- боковые ряды: какой вкладкой открывать ряд ----
   var STACK_LAST_TAB_KEY = "bibleStackLastTab_v1";
-  function stackGroupTabs(g){
+  // прежний (без переносов) состав боковых рядов
+  function stackGroupTabsBase(g){
     if(g === "wheel") return Object.keys(BOTTOM_ALT_TAB_IDS).concat([WHEEL_SYSTEM_TAB_KEY, DLFOLDERS_TAB_KEY, AUTOMATION_TAB_KEY, EVENTS_TAB_KEY], INFO_STACK_TABS); // «Настройки и статистика»: два набора вкладок в одном ряду
     if(g === "tasks") return Object.keys(TASK_TAB_IDS).concat(["extra2"], ACTIVITIES_STACK_TABS); // «Задачи и активности»: два набора вкладок в одном ряду
     if(g === "tools") return TOOLS_STACK_TABS;
     if(g === "claude") return CLAUDE_STACK_TABS.concat(window.UserTabsMod ? window.UserTabsMod.keys() : []);
     return [];
+  }
+  // состав ряда с учётом переносов: вкладки, которые утащили в другой ряд или вниз, из прежнего ряда уходят, а перенесённые сюда — добавляются
+  function stackGroupTabs(g){
+    var base = stackGroupTabsBase(g);
+    var homes = tabHomeLoad();
+    var ids = Object.keys(homes);
+    if(!ids.length) return base;
+    var res = base.filter(function(key){
+      var id = tabBtnIdOfKey(key);
+      return !(id && homes[id] && homes[id] !== g);
+    });
+    ids.forEach(function(id){
+      if(homes[id] !== g) return;
+      var key = tabKeyOfBtn(id);
+      if(key && res.indexOf(key) === -1) res.push(key);
+    });
+    return res;
   }
   var STACK_GROUP_NAMES = ["wheel", "tasks", "tools", "claude"];
   function isStackGroupTab(g, tab){ return stackGroupTabs(g).indexOf(tab) !== -1; }
@@ -22154,7 +22324,7 @@
   // вкладку ряда можно открыть: она не скрыта пользователем, у неё есть язычок и (для задач) включён показ задач
   function stackTabUsable(g, tab){
     if(!isStackGroupTab(g, tab)) return false;
-    if(g === "tasks" && !isActivitiesStackTab(tab) && !getShowAllTasksEnabled()) return false; // вкладки задач — только при галочке «Показать все мои задачи», активности — всегда
+    if((TASK_TAB_IDS.hasOwnProperty(tab) || tab === "extra2") && !getShowAllTasksEnabled()) return false; // вкладки задач (в каком бы ряду ни стояли) — только при галочке «Показать все мои задачи», активности — всегда
     var id = stackTabButtonId(tab);
     var btn = id ? document.getElementById(id) : null;
     return !!btn && !btn.classList.contains("settings-tab-user-hidden");

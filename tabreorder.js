@@ -1,5 +1,6 @@
 /* ===========================================================================
    tabreorder.js
+   Версия: 2.3 (05.12) — перенос язычков между боковым и нижним рядом: язычок бокового ряда можно утащить вниз, в нижний ряд, и поставить между любыми нижними язычками; перенесённый вниз — обратно в любой открытый боковой ряд (не обязательно прежний). Родные нижние язычки («Задачи и активности», «Настройки и статистика», «Инструменты», «Интернет», «Заметки» и др.) в боковой ряд не уходят. Кому какой ряд разрешён, где «живёт» язычок и какой боковой ряд сейчас открыт — решает my.js (`deps.canMove`, `deps.sideZone`, `deps.moveTab`); при запуске и после слияния с облаком кнопки встают в контейнер своей зоны (`relocateZone`). Без этих deps перенос выключен. Откат: tabreorder.js 2.2.
    Версия: 2.2 (02.12) — в ряду, который листается, у открытого края можно создавать пустое место-подсказку и сверх числа вкладок, которое помещается в ряд (у ряда есть запас прокрутки до середины, tabscroll.js 1.2: прокрутите ряд вниз и бросьте язычок на пустое место); предел — MAX_SPACERS пустых мест на зону. Откат: tabreorder.js 2.1.
    Версия: 2.1 (30.11) — совместно с листанием боковых вкладок (tabscroll.js): если ряд листается, язычок нельзя утащить за видимую часть (`deps.bounds`), пустое место-подсказка на открытом краю не создаётся сверх числа вкладок, которое помещается в ряд (`deps.capacity`); `TabReorder.armed()` — язычок «поднят» (листание в этот момент не начинается). Без этих deps поведение прежнее. Откат: tabreorder.js 2.0.
    Версия: 2.0 (30.11) — перетаскивание между наборами одной стороны + пустые места между язычками.
@@ -14,6 +15,13 @@
    (`TabReorder.init({getGroups})`, функция `tabReorderGroups`):
      { имя зоны: {host: id контейнера, ids: [id кнопок], legacy: [{key, ids}], gap: id старого общего промежутка} }
    `legacy` — прежние группы зоны (до 2.0 порядок хранился по ним), `gap` — прежний единственный невидимый промежуток между наборами.
+
+   МЕЖДУ РЯДАМИ (2.3). Язычок, который `deps.canMove(id)` разрешает переносить, можно утащить из бокового ряда вниз, на нижний ряд, и обратно. Какой ряд под пальцем,
+   определяет `zoneAt`: палец опустился ниже верхней кромки нижнего ряда (с запасом `CROSS_PAD`) — это нижний ряд (зона «bottom»); палец вышел из нижнего ряда вверх
+   и стоит над колонкой боковых язычков — это открытый сейчас боковой ряд (`deps.sideZone()` — имя его зоны; если боковой ряд не открыт, в боковой ряд перенести нельзя).
+   При смене ряда кнопка переезжает в контейнер новой зоны (у открытого края), меняет вид (класс `settings-tab-gear` — у нижних язычков) и дальше ставится на место
+   тем же кодом перестановки. Бросили в другом ряду — `deps.moveTab(id, имя зоны)` запоминает «дом» язычка, затем сохраняются порядки обеих зон (откуда и куда).
+   Состав зон (`getGroups`) теперь зависит от того, где «живут» перенесённые язычки, поэтому берётся заново при каждом обращении.
 
    ПУСТЫЕ МЕСТА. Между язычками можно оставлять пустое место — отсутствующий язычок (сколько угодно, пока хватает места на экране).
    Пустое место — кнопка-пустышка `.settings-tab-spacer` (класс `.settings-tab-gap` у неё тоже есть, поэтому горячие клавиши, список
@@ -48,6 +56,9 @@
   var HOLD_SLOP = 10;       // сдвиг до подъёма, после которого жест считается прокруткой/обычным нажатием
   var DRAG_SLOP = 6;        // сдвиг после подъёма, с которого начинается перетаскивание
   var CLICK_GUARD_MS = 250; // сколько после перетаскивания гасим click
+  var CROSS_PAD = 8;        // запас (px) у верхней кромки нижнего ряда: палец должен зайти в другой ряд заметно, а не касанием кромки
+  var SIDE_HOST = "settingsTabs";
+  var GEAR_HOST = "settingsTabsGear";
 
   var deps = null;
   var st = null;            // состояние жеста: {el, g, name, host, axis, ...}
@@ -103,6 +114,16 @@
   }
   // открытый край зоны (там, куда ряд может расти): у бокового ряда — конец DOM (верх), у нижнего — начало DOM (слева); угол — противоположный край
   function openAtDomEnd(z){ return axisOfHost(z.host) === "y"; }
+  // копия зоны с добавленным (addId) язычком: пока язычок тащат в другой ряд, в составе этой зоны его ещё нет — my.js узнаёт о переносе только при броске
+  function cloneZone(z, addId){
+    var c = {};
+    for(var k in z) if(Object.prototype.hasOwnProperty.call(z, k)) c[k] = z[k];
+    c.ids = z.ids.slice();
+    if(addId && c.ids.indexOf(addId) === -1) c.ids.push(addId);
+    return c;
+  }
+  // вид кнопки: у язычков нижнего ряда класс settings-tab-gear (лежачий язычок, modals.css), у боковых его нет
+  function setGearLook(el, on){ try{ el.classList.toggle("settings-tab-gear", !!on); }catch(e){} }
 
   // кнопки зоны в порядке DOM: её язычки и её пустышки (только прямые потомки контейнера)
   function membersOf(z){
@@ -302,6 +323,29 @@
     });
     return true;
   }
+  // кнопка зоны стоит не в контейнере зоны (вкладку перенесли в другой ряд — на этом или другом устройстве): переставляем её к открытому краю контейнера зоны
+  // (дальше её ставит на место сохранённый порядок зоны). Кнопки других наборов (не из #settingsTabs / #settingsTabsGear) не трогаем.
+  function relocateZone(z){
+    var host = byId(z.host);
+    if(!host) return false;
+    var changed = false;
+    z.ids.forEach(function(id){
+      var el = byId(id);
+      if(!el || !el.parentNode || el.parentNode === host) return;
+      var pid = el.parentNode.id;
+      if(pid !== SIDE_HOST && pid !== GEAR_HOST) return;
+      var mem = membersOf(z).filter(function(m){ return m !== el; });
+      if(mem.length){
+        if(openAtDomEnd(z)) mem[mem.length - 1].parentNode.insertBefore(el, mem[mem.length - 1].nextSibling);
+        else mem[0].parentNode.insertBefore(el, mem[0]);
+      } else {
+        host.appendChild(el);
+      }
+      setGearLook(el, axisOfHost(z.host) === "x");
+      changed = true;
+    });
+    return changed;
+  }
   // раскладки зоны ещё нет — прежние порядки по группам
   function applyLegacy(z, saved, ids){
     var cur = membersByIds(z.host, ids);
@@ -323,6 +367,10 @@
     var changed = false;
     try{
       var gs = groups(), store = readStore();
+      for(var rn in gs){
+        if(!Object.prototype.hasOwnProperty.call(gs, rn)) continue;
+        if(relocateZone(gs[rn])) changed = true; // сначала язычки встают в контейнеры своих зон, потом — по порядку
+      }
       for(var name in gs){
         if(!Object.prototype.hasOwnProperty.call(gs, name)) continue;
         if(applyZone(gs[name], store)) changed = true;
@@ -357,10 +405,18 @@
     var r = st.host.getBoundingClientRect();
     return axis === "y" ? (p.clientY - r.top - (st.host.clientTop || 0)) : (p.clientX - r.left - (st.host.clientLeft || 0));
   }
-  function setTranslate(el, axis, d){
-    el.style.transform = (axis === "y" ? "translateY(" : "translateX(") + d + "px) scale(1.08)";
+  // d — смещение вдоль ряда, c — поперёк (нужно только язычку, который можно перенести в другой ряд: он «плывёт» за пальцем и поперёк ряда)
+  function setTranslate(el, axis, d, c){
+    c = c || 0;
+    el.style.transform = (axis === "y" ? ("translate(" + c + "px," + d + "px)") : ("translate(" + d + "px," + c + "px)")) + " scale(1.08)";
   }
 
+  // смещение поперёк ряда: где палец относительно центра язычка в его слоте (offset* не зависит от transform)
+  function crossOffset(p, axis){
+    var r = st.host.getBoundingClientRect();
+    if(axis === "y") return p.clientX - (r.left + (st.host.clientLeft || 0) + st.el.offsetLeft + st.el.offsetWidth / 2);
+    return p.clientY - (r.top + (st.host.clientTop || 0) + st.el.offsetTop + st.el.offsetHeight / 2);
+  }
   function clearSiblingMotion(){
     if(!st) return;
     membersOf(st.g).forEach(function(el){
@@ -468,6 +524,10 @@
     if(st.timer){ clearTimeout(st.timer); st.timer = null; }
     st.el.classList.remove("lt-tab-ready");
   }
+  // перенос между рядами разрешён, только если my.js умеет его принять (canMove + moveTab) и разрешил именно этот язычок
+  function canCross(el){
+    try{ return !!(deps && deps.canMove && deps.moveTab && deps.canMove(el.id)); }catch(err){ return false; }
+  }
   function begin(e, isTouch){
     if(st || !deps) return;
     if(isTouch && e.touches && e.touches.length !== 1) return;
@@ -479,13 +539,20 @@
     var host = el.parentNode;
     if(!host || host.id !== gs[name].host) return;
     var vis = tabsOf(gs[name]).filter(visible);
-    if(vis.length < 2 || vis.indexOf(el) === -1) return;
+    var cross = canCross(el);
+    if(vis.indexOf(el) === -1) return;
+    if(vis.length < 2 && !cross) return;
     var p = pointOf(e);
     st = {
       el: el, name: name, g: gs[name], host: host,
       axis: axisOfHost(host.id),
-      sx: p.clientX, sy: p.clientY, ready: false, grab: 0, isTouch: isTouch, moved: false, changed: false, convSpacer: null
+      sx: p.clientX, sy: p.clientY, ready: false, grab: 0, isTouch: isTouch, moved: false, changed: false,
+      cross: cross,            // язычок можно перенести в другой ряд (deps.canMove)
+      srcName: name,           // зона, откуда язычок взяли
+      touched: {},             // зоны, которых коснулась перестановка (их порядок сохраняем при броске)
+      convs: {}                // зона → пустышка, которая заменила прежний общий промежуток на время перетаскивания
     };
+    st.touched[name] = true;
     st.timer = setTimeout(function(){
       if(!st || dragging) return;
       st.ready = true;
@@ -508,14 +575,14 @@
     if(deps && deps.onChange){ try{ deps.onChange(); }catch(err){} }
   }
   // у зоны ещё нет своей раскладки: прежний общий промежуток между наборами заменяется обычным пустым местом зоны
-  function convertLegacyGap(){
-    var z = st.g;
-    if(!z.gap || hasLayout(z.name)) return;
+  function convertLegacyGap(z){
+    if(!z.gap || hasLayout(z.name) || st.convs[z.name]) return;
+    var host = byId(z.host);
     var gap = byId(z.gap);
-    if(!gap || gap.parentNode !== st.host) return;
+    if(!gap || !host || gap.parentNode !== host) return;
     var sp = makeSpacer(z);
     gap.parentNode.insertBefore(sp, gap);
-    st.convSpacer = sp;
+    st.convs[z.name] = sp;
     pending[z.name] = true;
     notifyChange(); // my.js прячет прежний промежуток
   }
@@ -525,7 +592,7 @@
     st.moved = true;
     st.el.classList.remove("lt-tab-ready");
     st.el.classList.add("lt-tab-dragging");
-    convertLegacyGap();
+    convertLegacyGap(st.g);
     layoutZone(st.g);
     ensureLookahead();
     layoutZone(st.g);
@@ -544,7 +611,64 @@
       startDrag();
     }
     if(e && e.cancelable) e.preventDefault();
+    if(st.cross){
+      var nz = zoneAt(p);
+      if(nz && nz.name !== st.name) switchZone(nz);
+    }
     update(p);
+  }
+
+  // ---- перенос язычка в другой ряд (2.3) ----
+  // какой ряд сейчас под пальцем: зона нижнего ряда, зона открытого бокового ряда или null (остаёмся в своём ряду).
+  // Из бокового ряда в нижний — палец зашёл в нижний ряд; из нижнего в боковой — вышел вверх над колонку боковых язычков (запас CROSS_PAD с каждой стороны, чтобы не дёргало на границе).
+  function zoneAt(p){
+    var gearEl = byId(GEAR_HOST), sideEl = byId(SIDE_HOST);
+    var gr = gearEl ? gearEl.getBoundingClientRect() : null;
+    var sr = sideEl ? sideEl.getBoundingClientRect() : null;
+    var gOk = !!gr && gr.width > 0 && gr.height > 0;
+    var sOk = !!sr && sr.width > 0 && sr.height > 0;
+    var gs = groups();
+    if(st.name !== "bottom"){
+      if(gOk && gs.bottom && p.clientY >= gr.top + CROSS_PAD) return gs.bottom;
+      return null;
+    }
+    var sn = null;
+    try{ sn = deps.sideZone ? deps.sideZone() : null; }catch(err){ sn = null; }
+    if(gOk && sOk && sn && gs[sn] && p.clientY < gr.top - CROSS_PAD && p.clientX >= sr.left - CROSS_PAD && p.clientX <= sr.right + CROSS_PAD) return gs[sn];
+    return null;
+  }
+  // язычок уходит из своего ряда в зону nz: кнопка переезжает в контейнер новой зоны (к открытому краю), старая зона убирает подсказки,
+  // дальше язычок ставится на место обычной перестановкой (update)
+  function switchZone(nz){
+    var s = st, el = s.el, oldZ = s.g;
+    var host = byId(nz.host);
+    if(!host) return;
+    clearSiblingMotion();
+    convertLegacyGap(nz); // у новой зоны ещё нет своей раскладки — прежний промежуток между наборами станет обычным пустым местом
+    if(el.parentNode) el.parentNode.removeChild(el);
+    el.style.transform = "";
+    el.style.transition = "";
+    s.name = nz.name;
+    s.g = cloneZone(nz, el.id);
+    s.host = host;
+    s.axis = axisOfHost(nz.host);
+    s.grab = 0;
+    s.touched[oldZ.name] = true;
+    s.touched[nz.name] = true;
+    s.changed = true;
+    trimExtremes(oldZ);
+    layoutZone(oldZ);
+    var mem = membersOf(s.g).filter(function(m){ return m !== el; });
+    if(mem.length){
+      if(openAtDomEnd(s.g)) mem[mem.length - 1].parentNode.insertBefore(el, mem[mem.length - 1].nextSibling);
+      else mem[0].parentNode.insertBefore(el, mem[0]);
+    } else {
+      host.appendChild(el);
+    }
+    setGearLook(el, s.axis === "x");
+    layoutZone(s.g);
+    ensureLookahead();
+    layoutZone(s.g);
   }
 
   // положение поднятого язычка за пальцем + обмен местами с соседями (и с пустыми местами)
@@ -554,7 +678,7 @@
     for(var guard = 0; guard < 4; guard++){
       var members = membersOf(st.g);
       var vis = members.filter(visible);
-      if(vis.length < 2) return;
+      if(vis.length < 2 && !st.cross) return;
       // границы зоны (видимые члены, включая пустые места): язычок за них не выходит
       var lo = Infinity, hi = -Infinity;
       vis.forEach(function(m){ lo = Math.min(lo, startOf(m, axis)); hi = Math.max(hi, startOf(m, axis) + sizeOf(m, axis)); });
@@ -563,8 +687,8 @@
       try{ bnd = (axis === "y" && deps.bounds) ? deps.bounds(st.host.id) : null; }catch(err){ bnd = null; }
       if(bnd){ lo = Math.max(lo, bnd.lo); hi = Math.min(hi, bnd.hi); }
       var half = sizeOf(el, axis) / 2;
-      var v = pointerLocal(p, axis) - st.grab;                // где должен быть центр язычка
-      v = Math.max(lo + half, Math.min(hi - half, v));
+      var vRaw = pointerLocal(p, axis) - st.grab;             // где должен быть центр язычка
+      var v = Math.max(lo + half, Math.min(hi - half, vRaw));
       var cd = centerOf(el, axis);                            // центр его слота в раскладке
       // кого мы «перешагнули» (центр соседа пройден) — берём самого дальнего
       var target = null;
@@ -602,7 +726,12 @@
         }
       }
       if(moved) continue; // раскладка поменялась — меряем заново
-      setTranslate(el, axis, v - cd);
+      if(st.cross){
+        // язычок, который можно перенести в другой ряд, «плывёт» за пальцем и за пределами своего ряда (и поперёк него)
+        setTranslate(el, axis, vRaw - cd, crossOffset(p, axis));
+      } else {
+        setTranslate(el, axis, v - cd);
+      }
       return;
     }
   }
@@ -626,12 +755,24 @@
     st = null;
     if(wasDragging){
       clickGuardUntil = Date.now() + CLICK_GUARD_MS;
-      var keep = (drop !== false) && s.changed;
-      if(!keep && s.convSpacer){ removeEl(s.convSpacer); s.convSpacer = null; } // ничего не поменяли — прежний промежуток остаётся
-      trimExtremes(s.g);               // свободное место у края не сохраняем
-      if(keep) saveZone(s.g);
-      pending[s.name] = false;
-      layoutZone(s.g);
+      var crossed = s.name !== s.srcName;                  // язычок бросили в другом ряду, не в том, откуда взяли
+      var keep = (drop !== false) && (s.changed || crossed);
+      s.touched[s.name] = true;
+      if(keep && crossed){
+        try{ deps.moveTab(s.el.id, s.name); }catch(err){}  // my.js запоминает, где теперь «живёт» язычок (и после этого меняется состав зон)
+      }
+      var gs2 = groups(), saved = {};
+      Object.keys(s.touched).forEach(function(nm){
+        var z = gs2[nm];
+        if(!z) return;
+        trimExtremes(z);                                   // свободное место у края не сохраняем
+        if(keep){ saveZone(z); saved[nm] = true; }
+      });
+      Object.keys(s.convs).forEach(function(nm){
+        if(!saved[nm]) removeEl(s.convs[nm]);              // ничего не поменяли — прежний промежуток остаётся
+        pending[nm] = false;
+      });
+      Object.keys(s.touched).forEach(function(nm){ pending[nm] = false; if(gs2[nm]) layoutZone(gs2[nm]); });
       notifyChange();                  // заплатки углов и т.п. пересчитываются по новым местам; my.js заново решает про прежний промежуток
     }
   }
