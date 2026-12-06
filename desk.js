@@ -1,5 +1,6 @@
 /* ===========================================================================
    desk.js
+   Версия: 14.0 (06.12) — три доработки «Стола». (1) Ctrl+N на «Столе» — новая задача (нажимает `deskNewTaskBtn`; сам вход — hotkeys.js 1.5). (2) Кнопка «Собрать задачи проекта» (`deskGatherBtn`, нижний ряд; видна, пока у проекта страницы есть задачи, которых нет на столе): нажимаем кнопку, затем нажимаем на стол — все такие задачи (добавленные через вкладки задач, привязанные к проекту, в том числе когда-то убранные со стола) встают вокруг этой точки как можно ближе к ней и не друг на друге; режим выбора точки — `placeMode` (`startPlace`/`endPlace`/`finishPlace`/`placeMouseDown`), выход — повторное нажатие кнопки, Esc, смена страницы. Новые функции `missingProjectTasks`, `itemRects`, `nearSlot`, `unhideTask`, `gatherProjectTasks`; `addTaskItem` получил 4-й параметр `near`. (3) Правка карточки задачи на столе больше не закрывается при изменении масштаба: щипок двумя пальцами, колесо мыши, значок «NN %» и растяжение карточки за угловую точку правку не снимают; касание мимо карточки (одним пальцем / мышью) закрывает её, как раньше — теперь после того, как станет ясно, что это не начало щипка (`outsideBlur`: на сдвиге пальца или при отпускании). Нужен только desk.js (+ hotkeys.js 1.5, sw.js). Откат: desk.js 13.7 и hotkeys.js 1.4.
    Версия: 13.7 (06.12) — новая задача, созданная на «Столе» (кнопка «Новая задача», окно добавления), встаёт ближе к центру видимой части стола (с учётом масштаба и сдвига), а не в левый верхний угол; видимая часть занята — ближайшее свободное место рядом, наложения на другие карточки нет (высоты занятых карточек берутся настоящие). Новая функция `findTaskSlot`. Нужен только desk.js (+ sw.js). Откат: desk.js 13.6.
    Версия: 13.6 (05.12) — мышь/тачпад на «Столе»: (1) нажатие левой кнопки на пустом месте карточки задачи и перетягивание двигает карточку (раньше мышью задачу не таскали вовсе); (2) перенос двойным кликом считается по самим нажатиям мыши, а не по событию click (оно терялось), работает и для картинок, и для пустого места задачи. Нужен только desk.js (+ sw.js). Откат: desk.js 13.5.
    Версия: 13.5 (05.12) — карточку задачи на столе можно двигать, пока она правится: палец, сдвинувшийся по полю правки (раньше долгого нажатия, 350 мс, и без выделенного текста), несёт карточку, как обычно; нажатие, долгое нажатие и выделение текста работают как раньше. Поле остаётся в фокусе, текст не теряется, после отпускания карточка стоит на новом месте (положение считается так же, как у любой карточки — по размеру уже занятой части окна стола). Откат: desk.js 13.4.
@@ -145,6 +146,7 @@ var MAX_ZOOM = 5;
 
   ICON.addTask = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M9 3h6v3H9z"></path><path d="M8 5H6a1 1 0 0 0-1 1v14a1 1 0 0 0 1 1h6"></path><path d="M16 5h2a1 1 0 0 1 1 1v5"></path><path d="M8 11h6M8 15h3"></path><path d="M18 14.5v6M15 17.5h6"></path></svg>';
   ICON.newTask = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="3.5" width="17" height="17" rx="3"></rect><path d="M12 8v8M8 12h8"></path></svg>';
+  ICON.gather = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="2.4"></circle><rect x="3" y="3" width="5.2" height="5.2" rx="1.2"></rect><rect x="15.8" y="3" width="5.2" height="5.2" rx="1.2"></rect><rect x="3" y="15.8" width="5.2" height="5.2" rx="1.2"></rect><rect x="15.8" y="15.8" width="5.2" height="5.2" rx="1.2"></rect></svg>';
   ICON.addCard = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="2.5" y="4" width="13" height="13.5" rx="2.2"></rect><path d="M2.5 15h13" stroke-opacity=".5"></path><path d="M19 15v6M16 18h6"></path></svg>';
   ICON.draw = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="9" r="5"></circle><rect x="11" y="11" width="10" height="10" rx="1.5"></rect></svg>';
   ICON.pen = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20l1-4L16.5 4.5a1.8 1.8 0 0 1 2.5 0l.5.5a1.8 1.8 0 0 1 0 2.5L8 19z"></path><path d="M14.5 6.5l3 3"></path></svg>';
@@ -179,6 +181,10 @@ var MAX_ZOOM = 5;
   var lastTouchAt = 0;
   var taskTouch = null;       // палец лёг на карточку задачи: сдвинется дальше DRAG_START_PX — карточка поедет за пальцем; не сдвинется — это нажатие, карточка живёт своими жестами
   var noClickUntil = 0;       // до этого момента нажатия на карточки гасим: палец только что таскал карточку, а не нажимал в ней
+  var outsideBlur = null;     // палец лёг на стол мимо карточки при открытой правке: { rx, ry }. Правка закроется, когда станет ясно, что это не щипок (палец сдвинулся или поднялся); второй палец — отмена
+  var placeMode = false;      // «Собрать задачи проекта»: ждём нажатия на стол — там встанут задачи проекта, которых на столе нет
+  var placePress = null;      // нажатие на стол в режиме выбора места: { pt, target } (точка в координатах стола); поднялось без сдвига — это и есть выбранное место
+  var keyBound = false;
   var carry = null;           // перенос двойным кликом мышью: { id, r0 } — предмет едет за курсором, клик ставит его, Esc возвращает
   var carrySwallowUntil = 0;  // до этого момента гасим клики после того, как предмет поставлен (иначе клик попадёт в карточку)
   var saveTimer = null;
@@ -978,19 +984,65 @@ var MAX_ZOOM = 5;
     }
     return { x: 0.02, y: r4(bot + 0.02) };
   }
+  // Занятые места страницы в долях ширины листа: настоящие размеры с экрана (высоты карточек задач — как они сейчас выглядят), а нет размера — записанные.
+  function itemRects(pg, sz){
+    var W = sz.w, its = pg.items, rs = [];
+    for(var i = 0; i < its.length; i++){
+      var r = null;
+      try{ r = rectOf(its[i], W, sz.h); }catch(e){ r = null; }
+      if(r && r.w > 0 && r.h > 0) rs.push({ x: r.x / W, y: r.y / W, w: r.w / W, h: r.h / W });
+      else rs.push({ x: its[i].x || 0, y: its[i].y || 0, w: its[i].w || 0, h: (its[i].w || 0) * (its[i].ar || 0) });
+    }
+    return rs;
+  }
+  // Ближайшее к точке (cx, cy) свободное место для новой карточки задачи (cx, cy — где должна быть СЕРЕДИНА карточки; доли ширины листа).
+  // Сначала сама точка, дальше — по расстоянию от середины карточки до точки; по горизонтали оно считается в ширинах карточки, по вертикали — в высотах,
+  // поэтому вокруг точки карточки ложатся плотным «облаком» (сверху, снизу, слева, справа, потом по углам), а не одной колонкой. Ничего не лежит поверх
+  // другого. Лист не ограничивает: стол — бесконечная плоскость (в пределах ±COORD_LIM), место ищется и за краем листа.
+  function nearSlot(pg, cx, cy){
+    var sz = stageSize();
+    if(!(sz.w > 0)) return findTaskSlot(pg, 1.3);
+    var w = FIT_W, h = w * TASK_AR, gap = 0.012, step = 0.01, rs = itemRects(pg, sz), i;
+    var lim = COORD_LIM - 0.5, tx = cx - w / 2, ty = cy - h / 2;
+    function free(x, y){
+      for(var j = 0; j < rs.length; j++){
+        var o = rs[j];
+        if(x < o.x + o.w + gap && x + w + gap > o.x && y < o.y + o.h + gap && y + h + gap > o.y) return false;
+      }
+      return true;
+    }
+    if(tx >= -lim && tx + w <= lim && ty >= -lim && ty + h <= lim && free(tx, ty)) return { x: r4(tx), y: r4(ty) };
+    var best = null, bestS = 1e9, R = 0.6;
+    for(var pass = 0; pass < 5; pass++){
+      var kmax = Math.ceil(R / step);
+      for(var m = -kmax; m <= kmax; m++){
+        var y = ty + m * step;
+        if(y < -lim || y + h > lim) continue;
+        for(var k = -kmax; k <= kmax; k++){
+          var x = tx + k * step;
+          if(x < -lim || x + w > lim) continue;
+          var dx = (x - tx) / w, dy = (y - ty) / h;
+          var sc = Math.sqrt(dx * dx + dy * dy) + (k < 0 ? 0.0005 : 0) + (m < 0 ? 0.00025 : 0); // при равных — правее и ниже (порядок чтения)
+          if(sc >= bestS || !free(x, y)) continue;
+          bestS = sc; best = { x: x, y: y };
+        }
+      }
+      // всё, что ближе R (в долях ширины листа), точно просмотрено: нашли такое — это ближайшее; нашли дальше — расширяем окно до него и смотрим ещё раз
+      if(best && bestS * Math.max(w, h) <= R) break;
+      R = best ? bestS * Math.max(w, h) + step : R * 2;
+    }
+    if(best) return { x: r4(best.x), y: r4(best.y) };
+    var bot = 0.02;
+    for(i = 0; i < rs.length; i++){ var be = rs[i].y + rs[i].h; if(be > bot) bot = be; }
+    return { x: r4(Math.min(0.02, tx)), y: r4(bot + 0.02) };
+  }
   // Место для НОВОЙ задачи, созданной руками на открытом столе: ближе к центру того, что сейчас видно (с учётом масштаба и сдвига),
   // и ни на чём не лежит (высоты занятых карточек — настоящие, с экрана). Видимая часть занята целиком — ближайшее свободное место рядом
   // с ней (вокруг, за краем окна), а не поверх других карточек.
   function findTaskSlot(pg, hr){
     var sz = stageSize(), W = sz.w;
     if(!(W > 0)) return findSlot(FIT_W, FIT_W * TASK_AR, hr, pg, true);
-    var w = FIT_W, h = w * TASK_AR, gap = 0.015, its = pg.items, rs = [], i;
-    for(i = 0; i < its.length; i++){
-      var r = null;
-      try{ r = rectOf(its[i], W, sz.h); }catch(e){ r = null; }
-      if(r && r.w > 0 && r.h > 0) rs.push({ x: r.x / W, y: r.y / W, w: r.w / W, h: r.h / W });
-      else rs.push({ x: its[i].x || 0, y: its[i].y || 0, w: its[i].w || 0, h: (its[i].w || 0) * (its[i].ar || 0) });
-    }
+    var w = FIT_W, h = w * TASK_AR, gap = 0.015, rs = itemRects(pg, sz), i;
     var vr = viewFr() || { x0: 0, y0: 0, x1: 1, y1: hr };
     var vw = vr.x1 - vr.x0, vh = vr.y1 - vr.y0;
     var tx = (vr.x0 + vr.x1) / 2 - w / 2, ty = (vr.y0 + vr.y1) / 2 - h / 2; // куда бы хотелось: ровно по центру
@@ -1020,7 +1072,8 @@ var MAX_ZOOM = 5;
   // auto — карточку кладёт сам стол (задача проекта пришла/создана вне стола): место по `autoSlot`, метка `u` = 1, то есть любая
   // карточка той же задачи, положенная руками на другом устройстве, главнее. id карточки задачи постоянный (`k<taskId>`): одна задача —
   // одна карточка на всех устройствах.
-  function addTaskItem(taskId, pgArg, auto){
+  // near — { x, y } (доли ширины листа): поставить карточку ближайшим свободным местом к этой точке (середина карточки), см. nearSlot; только на открытом столе
+  function addTaskItem(taskId, pgArg, auto, near){
     var pg = pgArg || page(), cur = (pg === page()) && !!rootEl();
     if(!tasksApi || !tasksApi.alive(taskId)){ if(cur) toast("Эта задача уже недоступна."); return; }
     if(onDeskTaskIds()[taskId]) return;
@@ -1028,7 +1081,7 @@ var MAX_ZOOM = 5;
     var sz = cur ? stageSize() : offSize();
     var hr = sz.w > 0 ? sz.h / sz.w : 1.3;
     var nw = FIT_W;
-    var pos = auto ? autoSlot(pg, nw, nw * TASK_AR) : (cur ? findTaskSlot(pg, hr) : findSlot(nw, nw * TASK_AR, hr, pg, false));
+    var pos = (near && cur) ? nearSlot(pg, near.x, near.y) : auto ? autoSlot(pg, nw, nw * TASK_AR) : (cur ? findTaskSlot(pg, hr) : findSlot(nw, nw * TASK_AR, hr, pg, false));
     var it = { id: "k" + taskId, type: "task", taskId: taskId, x: pos.x, y: pos.y, w: nw, ar: TASK_AR, fit: true };
     var tb = pg.del ? pg.del["k" + taskId] : 0;
     if(tb) delete pg.del["k" + taskId];
@@ -1429,6 +1482,7 @@ var MAX_ZOOM = 5;
       "#deskTabRoot .desk-tools{display:flex;flex:0 0 auto;align-items:center;gap:var(--fab-gap,8px);}" +
       "#deskTabRoot .desk-stage{position:relative;flex:1 1 auto;min-height:200px;overflow:hidden;background:rgba(127,127,127,.13);" +
         "-ms-touch-action:none;touch-action:none;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;-webkit-tap-highlight-color:transparent;}" +
+      "#deskTabRoot .desk-stage.placing{cursor:crosshair;}" +
       "#deskTabRoot .desk-zoom{position:absolute;left:0;top:0;right:0;bottom:0;-webkit-transform-origin:0 0;transform-origin:0 0;}" +
       "#deskTabRoot .desk-zoom-badge{position:absolute;top:8px;right:8px;z-index:7;display:none;padding:5px 10px;border-radius:14px;font-size:13px;font-weight:700;background:rgba(0,0,0,.65);color:#fff;-webkit-tap-highlight-color:transparent;}" +
       "#deskTabRoot .desk-sheet{position:absolute;left:0;top:0;right:0;bottom:0;}" +
@@ -1580,6 +1634,7 @@ var MAX_ZOOM = 5;
             '<button type="button" class="desk-ib" id="deskDrawBtn" title="Рисование">' + ICON.draw + '</button>' +
             '<button type="button" class="desk-ib" id="deskNewTaskBtn" title="Новая задача (в проект этого стола)">' + ICON.newTask + '</button>' +
             '<button type="button" class="desk-ib" id="deskAddTaskBtn" title="Добавить задачу на стол" style="display:none;">' + ICON.addTask + '</button>' +
+            '<button type="button" class="desk-ib" id="deskGatherBtn" title="Собрать задачи проекта вокруг указанного места" style="display:none;">' + ICON.gather + '</button>' +
             '<button type="button" class="desk-ib" id="deskAddImgBtn" title="Добавить картинки">' + ICON.addImg + '</button>' +
             '<button type="button" class="desk-ib" id="deskAddCardBtn" title="Добавить карточку, книгу или заметку">' + ICON.addCard + '</button>' +
             '<button type="button" class="desk-ib" id="deskAddPageBtn" title="Новая страница">' + ICON.addPage + '</button>' +
@@ -1880,6 +1935,13 @@ var MAX_ZOOM = 5;
     if(em) em.style.display = (page().items.length || page().marks.length) ? "none" : "";
     var tb = q("deskAddTaskBtn");
     if(tb) tb.style.display = availableTasks().length ? "" : "none";
+    var gb = q("deskGatherBtn");
+    if(gb){ // «Собрать задачи проекта»: видна, пока у проекта страницы есть задачи, которых нет на столе
+      var gn = missingProjectTasks(page()).length;
+      gb.style.display = gn ? "" : "none";
+      gb.title = "Собрать задачи проекта вокруг указанного места (" + gn + ")";
+      if(!gn && placeMode) endPlace();
+    }
     // проект этой страницы: плашка слева вверху листа; красная, пока на странице нет ни одной задачи
     var pl = q("deskProjLbl");
     if(pl){
@@ -1958,6 +2020,7 @@ var MAX_ZOOM = 5;
   function gotoPage(n, dir){
     if(n < 0 || n >= data.pages.length || n === data.cur) return;
     saveViewNow(); // вид страницы, которую покидаем
+    endPlace();
     data.cur = n;
     selId = null; selMark = null;
     saveSoon();
@@ -1966,6 +2029,7 @@ var MAX_ZOOM = 5;
   }
   function addPage(){
     if(data.pages.length >= MAX_PAGES){ toast("Больше " + MAX_PAGES + " страниц не поместится."); return; }
+    endPlace();
     data.pages.splice(data.cur + 1, 0, { id: uid(), items: [], marks: [], t: Date.now() }); // метка — чтобы пустую новую страницу не приняли за заглушку
     data.cur++;
     selId = null; selMark = null;
@@ -1975,6 +2039,7 @@ var MAX_ZOOM = 5;
   }
   function deletePage(){
     var pg = page(), pid = pg.projectId, onlyOne = data.pages.length === 1;
+    endPlace();
     removePageAt(data.cur);
     if(onlyOne){ // единственная страница очищается и остаётся со своим проектом; его задачи на неё сами не возвращаются
       delete pg.hidden;
@@ -2787,6 +2852,95 @@ var MAX_ZOOM = 5;
     selectMark(nm.id);
   }
 
+  // ---------------------------------------------------------------- «Собрать задачи проекта» вокруг указанного места
+  // Задачи проекта страницы (те же, что на экране «Все задачи проекта»: добавлены через вкладки задач, привязаны к проекту), которых нет на столе
+  // ни на одной странице. Сюда входят и те, что когда-то убрали со стола (`hidden`): нажав кнопку, их просят вернуть. Пустые (текст ещё не написан) не берём.
+  function missingProjectTasks(pg){
+    var out = [];
+    try{
+      if(!data || !pg || !pg.projectId || !projReady() || !tasksApi.projectTasks || !tasksApi.projectAlive(pg.projectId)) return out;
+      var on = onDeskTaskIds(), list = tasksApi.projectTasks(pg.projectId);
+      for(var i = 0; i < list.length; i++) if(list[i].has && !on[list[i].id]) out.push(list[i]);
+    }catch(e){ out = []; }
+    return out;
+  }
+  function unhideTask(pg, taskId){
+    if(!pg.hidden) return;
+    var i = pg.hidden.indexOf(taskId);
+    if(i >= 0) pg.hidden.splice(i, 1);
+    if(!pg.hidden.length) delete pg.hidden;
+  }
+  // px, py — точка на столе (доли ширины листа). Задачи встают одна за другой: каждая — ближайшим к точке свободным местом (nearSlot), уже
+  // поставленные считаются занятыми, поэтому наложения нет.
+  function gatherProjectTasks(px, py){
+    var pg = page();
+    var list = missingProjectTasks(pg);
+    if(!list.length){ toast(pg.projectId ? "Все задачи проекта уже на столе." : "У этого стола нет проекта."); return 0; }
+    var n = 0;
+    for(var i = 0; i < list.length; i++){
+      if(pg.items.length >= MAX_ITEMS) break;
+      unhideTask(pg, list[i].id);
+      if(addTaskItem(list[i].id, pg, false, { x: px, y: py })) n++;
+    }
+    updateBar();
+    if(n < list.length) toast("Поставлено задач: " + n + " из " + list.length + " (на странице не больше " + MAX_ITEMS + " элементов).", 4200);
+    else toast("Задач проекта на столе: " + n, 2800);
+    return n;
+  }
+  function startPlace(){
+    if(placeMode) return;
+    var n = missingProjectTasks(page()).length;
+    if(!n){ toast(page().projectId ? "Все задачи проекта уже на столе." : "У этого стола нет проекта."); return; }
+    if(page().items.length >= MAX_ITEMS){ toast("На странице уже " + MAX_ITEMS + " элементов."); return; }
+    if(tool){ tool = ""; syncDrawUi(); } // выбранный инструмент рисования не должен ловить это нажатие
+    placeMode = true;
+    placePress = null;
+    var b = q("deskGatherBtn"), st = stageEl();
+    if(b) b.className = "desk-ib on";
+    if(st) st.className = "desk-stage placing";
+    toast("Нажмите на стол: вокруг этого места встанут задачи проекта (" + n + "). Повторное нажатие кнопки — отмена.", 600000);
+  }
+  function endPlace(){
+    if(!placeMode && !placePress) return;
+    var was = placeMode;
+    placeMode = false;
+    placePress = null;
+    var b = q("deskGatherBtn"), st = stageEl(), t = q("deskToast");
+    if(b) b.className = "desk-ib";
+    if(st) st.className = "desk-stage";
+    if(was && t){ if(toastTimer){ clearTimeout(toastTimer); toastTimer = null; } t.className = "desk-toast"; }
+  }
+  // место выбрано: pt — точка на столе (px листа, с учётом масштаба и сдвига)
+  function finishPlace(pt){
+    if(!placeMode) return;
+    var sz = stageSize();
+    endPlace();
+    if(!pt || !(sz.w > 0)) return;
+    noClickUntil = Date.now() + 500; // «клик» от этого нажатия не должен попасть в карточку под пальцем
+    gatherProjectTasks(pt.x / sz.w, pt.y / sz.w);
+  }
+  // мышь в режиме выбора места: нажали и отпустили без сдвига — это и есть место; сдвинули — обычный жест (двигать стол, листать)
+  function placeMouseDown(e){
+    var pp = { pt: localPoint(e), target: e.target }, started = false;
+    function mm(ev){
+      var cur = localPoint(ev);
+      if(!started){
+        if(Math.abs(cur.rx - pp.pt.rx) <= DRAG_START_PX && Math.abs(cur.ry - pp.pt.ry) <= DRAG_START_PX) return;
+        started = true;
+        beginGesture([pp.pt], pp.target);
+      }
+      moveGesture([cur]);
+    }
+    function mu(){
+      document.removeEventListener("mousemove", mm, false);
+      document.removeEventListener("mouseup", mu, false);
+      if(started){ endGesture(); return; }
+      finishPlace(pp.pt);
+    }
+    document.addEventListener("mousemove", mm, false);
+    document.addEventListener("mouseup", mu, false);
+  }
+
   // --- панель инструментов и палитра
   function swatchHtml(c){ return '<span class="desk-dot" style="background:' + c + ';"></span>'; }
   function syncColorBtns(){
@@ -3320,8 +3474,19 @@ var MAX_ZOOM = 5;
     }
     st.addEventListener("touchstart", function(e){
       lastTouchAt = Date.now();
-      if(e.touches.length > 2) return;
+      if(e.touches.length > 2){ outsideBlur = null; placePress = null; return; }
       if(paletteOpen) setPalette(false);
+      if(placeMode && e.touches.length === 1){ // выбор места для задач проекта: нажатие на стол (в том числе на карточку) — это и есть место
+        if(e.cancelable) e.preventDefault();
+        gesture = null;
+        taskTouch = null;
+        outsideBlur = null;
+        blurTaskEditorOutside();
+        if(e.target && e.target.id === "deskZoomBadge"){ placePress = null; resetZoom(); return; }
+        placePress = { pt: localPoint(e.touches[0]), target: e.target };
+        return;
+      }
+      placePress = null;
       if(e.touches.length === 1 && isTaskContent(e.target)){ // карточка задачи: касания не перехватываем, иначе не придут клики
         gesture = null;
         taskTouch = null;
@@ -3341,7 +3506,10 @@ var MAX_ZOOM = 5;
         return;
       }
       taskTouch = null;
-      blurTaskEditorOutside();
+      // Правка карточки закрывается касанием мимо неё, но не изменением масштаба: щипок (второй палец), значок «NN %» и растяжение карточки за угловую точку её не закрывают.
+      // Одиночное касание мимо карточки ещё может оказаться началом щипка, поэтому правка закроется позже: когда палец сдвинется или поднимется (touchmove / touchDone).
+      if(e.touches.length >= 2 || isHandle(e.target) || (e.target && e.target.id === "deskZoomBadge")) outsideBlur = null;
+      else { var obp = localPoint(e.touches[0]); outsideBlur = { rx: obp.rx, ry: obp.ry }; }
       if(e.cancelable) e.preventDefault();
       if(e.target && e.target.id === "deskZoomBadge"){ gesture = null; resetZoom(); return; }
       var pts = pointsOf(e);
@@ -3356,6 +3524,23 @@ var MAX_ZOOM = 5;
     }, { passive: false });
     st.addEventListener("touchmove", function(e){
       lastTouchAt = Date.now();
+      if(outsideBlur){ // касание мимо карточки при открытой правке: сдвинулся один палец — это не щипок, правка закрывается (до того, как жест, например листание страницы, перерисует стол)
+        if(e.touches.length !== 1) outsideBlur = null;
+        else {
+          var om = localPoint(e.touches[0]);
+          if(Math.abs(om.rx - outsideBlur.rx) > DRAG_START_PX || Math.abs(om.ry - outsideBlur.ry) > DRAG_START_PX){ outsideBlur = null; blurTaskEditorOutside(); }
+        }
+      }
+      if(placePress && !gesture){ // выбор места: палец сдвинулся — это не «указать место», а обычный жест (двигать стол, листать, таскать карточку)
+        if(e.touches.length !== 1) placePress = null;
+        else {
+          var pm = localPoint(e.touches[0]);
+          if(Math.abs(pm.rx - placePress.pt.rx) <= DRAG_START_PX && Math.abs(pm.ry - placePress.pt.ry) <= DRAG_START_PX){ if(e.cancelable) e.preventDefault(); return; }
+          var ppr = placePress;
+          placePress = null;
+          beginGesture([ppr.pt], ppr.target);
+        }
+      }
       if(!gesture && taskTouch){
         if(e.touches.length !== 1){ taskTouch = null; return; }
         var tm = localPoint(e.touches[0]);
@@ -3379,6 +3564,10 @@ var MAX_ZOOM = 5;
     }, { passive: false });
     function touchDone(e){
       lastTouchAt = Date.now();
+      if(!e.touches || e.touches.length === 0){
+        if(outsideBlur){ outsideBlur = null; blurTaskEditorOutside(); } // одиночное касание мимо карточки закончилось, второго пальца не было — это не щипок
+        if(placePress){ var ppd = placePress; placePress = null; gesture = null; finishPlace(ppd.pt); return; }
+      }
       if(!e.touches || e.touches.length === 0){
         if(gesture && gesture.type === "move" && gesture.moved && findItem(gesture.id) && findItem(gesture.id).type === "task") noClickUntil = Date.now() + 400; // «клик» после отпускания пальца — не нажатие в карточке
         taskTouch = null;
@@ -3416,6 +3605,8 @@ var MAX_ZOOM = 5;
     st.addEventListener("touchcancel", function(){
       lastTouchAt = Date.now();
       taskTouch = null;
+      outsideBlur = null;
+      placePress = null;
       var gc = gesture;
       gesture = null;
       if(!gc) return;
@@ -3444,8 +3635,9 @@ var MAX_ZOOM = 5;
     // мышь (браузер на компьютере); после касания эмулированные события мыши игнорируем
     st.addEventListener("mousedown", function(e){
       if(Date.now() - lastTouchAt < 700 || e.button !== 0) return;
+      if(placeMode && !(e.target && e.target.id === "deskZoomBadge")){ e.preventDefault(); blurTaskEditorOutside(); placeMouseDown(e); return; } // выбор места для задач проекта
       if(isTaskContent(e.target)){ mouseTaskDown(e, hitItem(e.target)); return; }
-      blurTaskEditorOutside();
+      if(!isHandle(e.target) && !(e.target && e.target.id === "deskZoomBadge")) blurTaskEditorOutside(); // значок «NN %» и угловая точка карточки — это масштаб, правку не закрывают
       e.preventDefault();
       if(e.target && e.target.id === "deskZoomBadge"){ resetZoom(); return; }
       var elDown = hitItem(e.target), onHandle = isHandle(e.target);
@@ -3475,6 +3667,11 @@ var MAX_ZOOM = 5;
     q("deskAddPageBtn").addEventListener("click", addPage);
     q("deskAddTaskBtn").addEventListener("click", openTaskPick);
     q("deskNewTaskBtn").addEventListener("click", openNewTask);
+    q("deskGatherBtn").addEventListener("click", function(){ if(placeMode) endPlace(); else startPlace(); });
+    if(!keyBound){
+      keyBound = true;
+      document.addEventListener("keydown", function(e){ if(placeMode && e.key === "Escape"){ e.preventDefault(); endPlace(); } }, true); // Esc — отмена выбора места
+    }
     q("deskTaskPick").addEventListener("click", function(e){
       var n = e.target;
       if(n && n.id === "deskTaskPick"){ closeTaskPick(); return; }
@@ -3554,6 +3751,9 @@ var MAX_ZOOM = 5;
     drawOpen = false;
     paletteOpen = false;
     dlgState = null;
+    placeMode = false;
+    placePress = null;
+    outsideBlur = null;
     try{ var sc = localStorage.getItem(COLOR_KEY); if(sc && /^#[0-9a-f]{6}$/i.test(sc)) curColor = sc; }catch(e){}
     dropDeadPages();
     pruneTasks();
