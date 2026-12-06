@@ -1,5 +1,6 @@
 /* ===========================================================================
    tabscroll.js
+   Версия: 1.3 (07.12) — нижний ряд («Интернет», «Инструменты» и др. стоят в нём как язычки): уходящие за край язычки исчезают так же, как у боковых рядов, — не обрезаются, а сжимаются к краю окна (заливка и тень гаснут, вокруг значка остаётся ореол цвета фона); входящие растут от края. После жеста листания ряд докручивается до ближайшего язычка (200 мс), чтобы сжатого язычка не оставалось в покое. Нажатие на язычок ряд больше не листает. Ряд листается обычной прокруткой (modals.css `lt-gear-scroll`, my.js `updateGearRowScroll`), здесь — только вид краёв и докрутка: `gearUpdate()`. Откат: tabscroll.js 1.2.
    Версия: 1.2 (02.12) — запас прокрутки «вниз до середины»: когда ряд листается, его можно прокрутить дальше последней вкладки (у «Интернет» — кнопки «+»), пока она не опустится до середины видимой части; над ней остаются пустые невидимые места (заглушки) на всю длину запаса — там можно оставлять пустые места между вкладками при перестановке (`canGrow()`, tabreorder.js 2.2). Заплатка угла следует за верхней вкладкой (`viewTop()` учитывает запас, `deps.onView`). Откат: tabscroll.js 1.1.
    Версия: 1.1 (01.12) — (1) в ряд помещается на одну вкладку больше: раньше сверху резервировалось место под закругление угла окна (14px), из-за чего вкладка,
    которой хватало места, пряталась, а над рядом оставалась пустота; теперь верхняя вкладка может стоять вплотную к верхней кромке окна, а угол, как и до листания,
@@ -159,12 +160,12 @@ var inView = false;       // защита от повторного входа d
     el.style.removeProperty("opacity");
   }
   // k — масштаб (0…1), ty — смещение, origin — точка, к которой вкладка сжимается
-  function applyFx(el, k, ty, origin){
+  function applyFx(el, k, ty, origin, tx){
     var body = clamp((k - BODY_FROM) / (1 - BODY_FROM), 0, 1);
     var base = baseColor(el);
     el.__tsFx = true;
     el.style.setProperty("transform-origin", origin);
-    el.style.setProperty("transform", "translateY(" + ty + "px) scale(" + k + ")");
+    el.style.setProperty("transform", (tx ? "translate(" + tx + "px," + ty + "px)" : "translateY(" + ty + "px)") + " scale(" + k + ")");
     if(base){
       el.style.setProperty("background-color", rgba(base, base.a * body), "important");
       el.style.setProperty("box-shadow", body >= 1 ? "calc(2px * var(--hand-sign, 1)) 2px 5px rgba(0,0,0,.3)" : "calc(2px * var(--hand-sign, 1)) 2px 5px rgba(0,0,0," + (0.3 * body) + ")", "important");
@@ -271,6 +272,7 @@ var inView = false;       // защита от повторного входа d
   // ---- пересчёт ----
   function update(){
     if(!deps) return;
+    gearUpdate();
     if(reorderBusy()) return; // идёт перестановка: раскладка стоит
     host = host || byId(HOST_ID);
     box = box || byId(BOX_ID);
@@ -422,9 +424,99 @@ var inView = false;       // защита от повторного входа d
     }
   }
 
+  // ---- нижний ряд (1.3) ----
+  // Ряд листается обычной прокруткой (overflow-x, класс lt-gear-scroll ставит my.js). Здесь — вид краёв: язычок, который заходит за край ряда, не обрезается,
+  // а остаётся у края и сжимается (масштаб = видимая доля), с той же потерей заливки/тени и ореолом, что у боковых рядов (applyFx); и докрутка до язычка после жеста.
+  var GEAR_ID = "settingsTabsGear";
+  var gear = null;
+  var gearTouch = false;
+  var gearAnim = null;
+  var gearTimer = null;
+  function gearOn(){ return !!(gear && gear.classList.contains("lt-gear-scroll") && gear.offsetWidth > 0); }
+  function gearTabs(){
+    var res = [];
+    if(!gear) return res;
+    for(var i = 0; i < gear.children.length; i++){
+      var ch = gear.children[i];
+      if(ch.classList && ch.classList.contains("settings-tab") && ch.offsetWidth > 0) res.push(ch);
+    }
+    return res;
+  }
+  function gearClear(){
+    if(!gear) return;
+    for(var i = 0; i < gear.children.length; i++){
+      var el = gear.children[i];
+      if(el.__tsFx) clearFx(el);
+    }
+  }
+  function gearFx(){
+    if(!gear) return;
+    if(!gearOn() || reorderBusy()){ gearClear(); return; }
+    var sl = gear.scrollLeft, W = gear.clientWidth, list = gearTabs();
+    for(var i = 0; i < list.length; i++){
+      var el = list[i], w = el.offsetWidth;
+      var left = el.offsetLeft - sl; // положение язычка от левой кромки ряда (по экрану; transform его не меняет)
+      if(left < -0.5){
+        var c = -left;
+        if(c >= w - 1){ clearFx(el); continue; }
+        applyFx(el, (w - c) / w, 0, "0% 0%", c);
+      } else if(left + w > W + 0.5){
+        var c2 = left + w - W;
+        if(c2 >= w - 1){ clearFx(el); continue; }
+        applyFx(el, (w - c2) / w, 0, "100% 0%", -c2);
+      } else if(el.__tsFx){
+        clearFx(el);
+      }
+    }
+  }
+  function gearStopAnim(){ if(gearAnim){ caf(gearAnim.id); gearAnim = null; } }
+  function gearSnap(){
+    gearTimer = null;
+    if(!gearOn() || gearTouch || gearAnim || reorderBusy()) return;
+    var sl = gear.scrollLeft, list = gearTabs(), best = null;
+    for(var i = 0; i < list.length; i++){
+      var left = list[i].offsetLeft - sl;
+      if(best === null || Math.abs(left) < Math.abs(best)) best = left;
+    }
+    if(best === null || Math.abs(best) < 0.5) return;
+    var from = sl, target = sl + best, t0 = now();
+    var a = gearAnim = { id: 0 };
+    function step(){
+      if(gearAnim !== a) return;
+      var k = clamp((now() - t0) / SNAP_MS, 0, 1);
+      var ease = 1 - Math.pow(1 - k, 3);
+      gear.scrollLeft = from + (target - from) * ease;
+      if(k >= 1){ gearAnim = null; gearFx(); return; }
+      a.id = raf(step);
+    }
+    a.id = raf(step);
+  }
+  function onGearScroll(){
+    gearFx();
+    if(gearTouch || gearAnim) return;
+    if(gearTimer) clearTimeout(gearTimer);
+    gearTimer = setTimeout(gearSnap, 140); // прокрутка (в т.ч. по инерции) утихла — докручиваем до ближайшего язычка; без прокрутки (просто нажатие) ряд не двигается
+  }
+  function gearUpdate(){
+    if(!gear) gear = byId(GEAR_ID);
+    if(!gear) return;
+    gearFx();
+  }
+  function initGear(){
+    gear = byId(GEAR_ID);
+    if(!gear) return;
+    gear.addEventListener("scroll", onGearScroll);
+    gear.addEventListener("touchstart", function(){ gearTouch = true; gearStopAnim(); if(gearTimer){ clearTimeout(gearTimer); gearTimer = null; } }, true);
+    var up = function(){ gearTouch = false; };
+    gear.addEventListener("touchend", up, true);
+    gear.addEventListener("touchcancel", up, true);
+    gearFx();
+  }
+
   function init(d){
     if(deps) return;
     deps = d || {};
+    try{ initGear(); }catch(e){}
     host = byId(HOST_ID);
     box = byId(BOX_ID);
     if(!host || !box) return;
@@ -445,6 +537,7 @@ var inView = false;       // защита от повторного входа d
     update: update,
     reveal: reveal,
     isOn: function(){ return on; },
+    gearUpdate: gearUpdate, // нижний ряд: пересчитать вид краёв (my.js зовёт из updateGearRowScroll)
     viewTop: function(){ return on && viewTopY !== null ? viewTopY + overshoot() * pitch : null; },
     capacity: function(){ return rowName && cap > 0 ? cap : null; },
     canGrow: function(){ return !!(on && head > 0); }, // ряд листается и есть запас прокрутки: у открытого края можно оставлять новые пустые места
