@@ -5,6 +5,7 @@
     Версия: 171.3 (05.12) — отметка задачи («выполнено» и любая другая правка) со «Стола» доходит до другого устройства сразу. Причина: открытый стол опрашивал облако через канал личных задач (`personalShadowCloudSyncSoon`), но при выключенном флаге `biblePersonalCutover_v1` пришедшие записи оставались только в store, а карточки и списки читают `state`, который обновлял лишь старый цикл `doCloudSync` (он идёт по своей правке, при старте и при сети, но не по опросу) — отметка появлялась, когда что-нибудь запускало этот цикл. Теперь `personalViewOnRemoteChange` при выключенном флаге зовёт `personalStoreMirrorToState`: записи store новее записи в `state` переносятся в `state` (тот же last-write-wins по `t`) и списки со столом перерисовываются. Отправитель: `saveTaskData` после записи в store сразу просит сверку с облаком (`personalShadowCloudSyncSoon(300)`), а не ждёт отложенную сверку state→store (≈1,6 с). Откат: my.js 171.2.
     Версия: 171.2 (05.12) — привязка задач к проектам: на экране «Все задачи проекта» кнопка «Прикрепить существующую задачу» (звенья слева в нижнем ряду, длиннющий список всех задач) убрана вместе с режимом `attach` в `openTaskNextPicker`. Вместо неё у каждой задачи (кроме проектов и общих задач группы) есть кнопка-звено `.task-link-btn` — в обычном виде и при правке, на вкладках задач и в строках экрана проекта: тап открывает плашку со списком незакрытых проектов (`openTaskProjectPicker` → `openAppBubbleGrid` с `column`), выбор привязывает (`applyTaskProjectLink`: `nextForProjectId`, задача с другой вкладки переезжает во «Next», из «Inbox» остаётся), у привязанной задачи кнопка залита, а первым пунктом идёт «Без проекта» (отвязать). Обновлён экран «Кнопки задач». Нужны my.js 171.2 и modals.css 24.9. Откат: my.js 171.1 и modals.css 24.8.
     Версия: 171.1 (05.12) — вкладки «Помодоро» (`set2s_16`, кнопка `settingsTabSet2Btn16`) больше нет: убраны из `ACTIVITIES_STACK_TABS`, `ACTIVITIES_STACK_BTN_IDS`, `SET2_TAB_IDS`, `ISLAND_OPEN_TABS`, ветка `switchSettingsTab` и `renderSettingsTabPomodoro`. Помодоро — карточка в «QR-кодах» (itemcards.js 56.0, pomodoro.js 3.0). Нажатие на раскрытую карточку помодоро в острове (оболочка по-прежнему шлёт ключ `set2s_16`) → `__ltOpenTab` открывает «QR-коды» и окно идущей сессии (`PomodoroTab.openSession`). Хранилище отрезков `pomo:*` и забор отрезков (`ensurePomodoroStore`, `drain`) без изменений. Откат: my.js 171.0.
+    Версия: 171.1 (06.12) — (1) «Стол»: удержание неактивного чемоданчика сразу после правки задачи ничего не делало, пока не нажмёшь на него один раз. Причина: плашка выбора режима (`openClaudeTaskModePicker`) не подключала стили `.claude-pick-*` (они лежат в claudetab.js и ставятся его `ensureStyle`, который звала только обычная плашка агентов), поэтому открытая удержанием плашка рисовалась без оформления и не была видна; после первого нажатия стили уже стояли. Теперь `ensureStyle` зовётся и здесь. (2) Агент, которого пользователь отключил удержанием значка в боковом ряду (`ClaudeTabMod.isOff`), в плашке сундучка серый и не нажимается (подсказка), «любому свободному» его не выбирают; ожидание токенов не затронуто. Откат: my.js 171.0, claudetab.js 3.5.
     Версия: 171.0 (05.12) — структурная правка: «ящик запросов агенту» (`claudeInboxNotify`/`claudeInboxFlush`/`claudeInboxWatchPush`/`claudeInboxSweep`/`claudeInboxClear`, `window.__ltAgentInboxWake`; ветка облака `claudeInbox` в `CLOUD_RESERVED_SUBTREES`). Задача, отданная агенту со второго устройства, доходила до основного только когда на нём открывали приложение: в свёрнутом/заблокированном приложении страница спит и в облако не ходит. Теперь второе устройство после того, как задача с запросом `c.claudeReq` долетела в облако, кладёт туда запись `/syncs/<код>/claudeInbox/<id задачи>` = {t, n}; основное устройство сообщает оболочке APK, где искать ящик (`LTNotify.setAgentInboxWatch`), а оболочка (AgentInbox.kt) раз в ~10 минут в уже работающем фоновом опросе читает только эту ветку и, увидев запись, будит страницу: она синхронизируется, забирает запрос (`claudeRemoteProcess`) и убирает запись. Запись старше суток не обрабатывается. Ключ `claudeInboxPending_v1` (записи, ещё не ушедшие в облако) добавлен в `EXPORT_REGISTRY.exclude`. Откат: my.js 170.0, native-shell.js 1.2.
     Версия: 170.0 (05.12)
     Версия: 169.9 (05.12) — красный крестик у агента («токены кончились», +N+): задача больше не пропадает из очереди. `onClaudeTaskStop` оставляет её «в работе» и ставит в очередь как запланированную на время, когда у агента N сбросятся токены (`claudeStopRetryAt`: `ClaudeTabMod.tokenWaitEnd`, иначе остановка + 5 ч 1 мин; `claudePlanSet`, срок `c.remindAt` — часы у задачи показывают это время), номер агента остаётся (`c.claudeN`), сундучок с цифрой N в очереди, подсказка «Ждёт агента N: уйдёт в ЧЧ:ММ» (`claudeTaskWaitAgent`). Пока агент N ждёт свою задачу, другим задачам он в авто-режиме не достаётся совсем (`claudeWaitingTabIds` в `claudePickFreeTab`; раньше его брали «в последнюю очередь»). В назначенное время `sendDueTaskToFreeClaude` отправляет задачу тому же агенту в тот же диалог — свежий архив репозитория и текст «Доделай работу…» (`queueTaskResume`); если токены к сроку не сбросились, срок сдвигается на настоящий. Откат: my.js 169.8, AgentRuns/ClaudeTabs без `autoRenew = false` при остановке.
@@ -26150,7 +26151,7 @@
     function noFree(){
       var at = typeof mod.nextFreeAt === "function" ? mod.nextFreeAt() : 0, d = at ? new Date(at) : null;
       var hhmm = d ? ("0" + d.getHours()).slice(-2) + ":" + ("0" + d.getMinutes()).slice(-2) : "";
-      showShortToast("Свободных агентов нет: каждому давали задачу за последние 5 ч 1 мин" + (hhmm ? ". Ближайший освободится в " + hhmm : ""), 6000);
+      showShortToast("Свободных агентов нет: каждому давали задачу за последние 5 ч 1 мин (или агент отключён)" + (hhmm ? ". Ближайший освободится в " + hhmm : ""), 6000);
     }
     // у недоделанной задачи (+N+) агент уже определён — свободный ей не нужен (sendTaskToClaude отправит её агенту N в тот же диалог)
     var mk = claudeTaskMarkTarget(getTaskById(id));
@@ -26236,8 +26237,15 @@
           bt.title = "Claude " + (i + 1) + ": токены обновятся в " + wt;
           bt.setAttribute("aria-label", bt.title);
         }
+        var tabOff = (!remote && typeof mod.isOff === "function") ? mod.isOff(tid) : false; // отключён вручную (удержание значка в боковом ряду)
+        if(tabOff){
+          bt.classList.add("off");
+          bt.title = "Claude " + (i + 1) + ": отключён (удержите значок в боковом ряду, чтобы вернуть)";
+          bt.setAttribute("aria-label", bt.title);
+        }
         bt.addEventListener("click", function(e){
           e.stopPropagation();
+          if(tabOff){ showShortToast(bt.title, 4000); return; }
           openClaudeTaskModePicker(function(mode){ onPick(tid, mode); });
         });
         row.appendChild(bt);
@@ -26253,6 +26261,9 @@
   // «Обычная задача» — текст и картинки как есть, без репозитория и автокоммита. onPick(mode) после выбора
   function openClaudeTaskModePicker(onPick, opts){
     closeClaudeTaskPicker();
+    // стили плашки (.claude-pick-*) живут в claudetab.js и подключаются только им: без этого вызова плашка, открытая удержанием чемоданчика
+    // раньше, чем кто-то открыл вкладку Claude или обычную плашку агентов, рисовалась без оформления (невидимой) — «ничего не происходит»
+    try{ var smod = window.ClaudeTabMod; if(smod && typeof smod.ensureStyle === "function") smod.ensureStyle(); }catch(e){}
     var openedAt = Date.now();
     var ov = document.createElement("div");
     ov.id = "claudePickOverlay";

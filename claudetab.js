@@ -1,5 +1,6 @@
 /* ===========================================================================
    claudetab.js
+   Версия: 3.6 (06.12) — ручное «агент недоступен»: удержание значка агента в боковом ряду (раньше — закрытие вкладки) делает его серым и недоступным для задач (`isOff`/`toggleOff`, ключ `claudeTabOff_v1`), повторное удержание возвращает. Такого агента не берут `pickFreeTab`/«любой свободный», его кнопка в плашке сундучка не нажимается. С токенами это не связано: `tokenWaitEnd`, окна 5 ч 1 мин и «Привет» не меняются. Откат: claudetab.js 3.5.
    Версия: 3.5 (04.12) — нет интернета: `netOnline()` (мост `claudeNetOnline`, без метода — считается, что сеть есть); «Отправить всем «Привет»» без сети говорит об этом. Откат: claudetab.js 3.4.
    Версия: 3.4 (02.12) — остановка «токены кончились» передаёт в onTaskStop ещё и номер агента от оболочки (4-й аргумент). Откат: claudetab.js 3.3.
    Версия: 3.3 (02.12) — подложка под вкладками агентов 1–99 (`#claudeSubBackdrop`): верхний внешний угол скруглён на 14 px (`border-radius`, как у страницы вкладок-сайтов в usertabs.js), на странице Claude и на экранах «i» / «Агенты». Откат: claudetab.js 3.2.
@@ -122,14 +123,14 @@
       ".claude-sub-tab .claude-sub-num{position:absolute;bottom:3px;inset-inline-start:5px;font-size:10px;line-height:1;font-weight:700;}" +
       ".claude-sub-tab.armed{background:#b23b3b;color:#fff;}" +
       // агент, которому задачу сейчас отправить нельзя (токены не обновились): значок в боковом ряду блёклый, как в плашке сундучка
-      ".claude-sub-tabs .claude-sub-tab.waiting{opacity:.4;filter:grayscale(1);}" +
+      ".claude-sub-tabs .claude-sub-tab.waiting,.claude-sub-tabs .claude-sub-tab.off{opacity:.4;filter:grayscale(1);}" +
       // то же серое, что у кнопки в плашке сундучка, но непрозрачное: при opacity значок в ряду просвечивал и красился фоном за ним
       "@supports (background:color-mix(in srgb,red 40%,blue)){" +
-        ".claude-sub-tabs .claude-sub-tab.waiting{opacity:1;filter:grayscale(1);" +
+        ".claude-sub-tabs .claude-sub-tab.waiting,.claude-sub-tabs .claude-sub-tab.off{opacity:1;filter:grayscale(1);" +
           "background:color-mix(in srgb,var(--tab-bg,var(--parchment)) 40%,var(--parchment));" +
           "color:color-mix(in srgb,var(--wood) 40%,var(--parchment));" +
           "box-shadow:0 0 0 1px var(--claude-tab-edge,rgba(0,0,0,.28));}" +
-        ".claude-sub-tabs .claude-sub-tab.waiting.active{background:color-mix(in srgb,var(--wood) 40%,var(--parchment));color:var(--parchment);}" +
+        ".claude-sub-tabs .claude-sub-tab.waiting.active,.claude-sub-tabs .claude-sub-tab.off.active{background:color-mix(in srgb,var(--wood) 40%,var(--parchment));color:var(--parchment);}" +
       "}" +
       // плашка выбора вкладки Claude для задачи (сундучок): те же кнопки, что в ряду вкладок, но россыпью
       ".claude-pick-overlay{position:fixed;inset:0;z-index:1700;display:flex;align-items:center;justify-content:center;background:rgba(0,0,0,.35);padding:16px;box-sizing:border-box;}" +
@@ -140,6 +141,7 @@
       ".claude-pick-row .claude-sub-tab{width:44px;height:56px;flex:0 0 44px;border-radius:12px;border:1px solid var(--wood,#5b4a8a);box-shadow:1px 2px 5px rgba(0,0,0,.3);}" +
       // агент, у которого ещё не сбросилось ожидание токенов: кнопка недоступна
       ".claude-pick-row .claude-sub-tab.waiting{opacity:.4;filter:grayscale(1);cursor:not-allowed;}" +
+      ".claude-pick-row .claude-sub-tab.off{opacity:.4;filter:grayscale(1);cursor:not-allowed;}" +
       // вторая плашка: режим отправки (fix.zip / обычная задача)
       ".claude-pick-modes{display:flex;flex-direction:column;gap:8px;min-width:200px;}" +
       ".claude-pick-mode{display:block;width:100%;box-sizing:border-box;padding:12px 14px;border-radius:12px;border:1px solid var(--wood,#5b4a8a);background:var(--tab-bg,var(--parchment,#f4f0f8));color:var(--wood,#5b4a8a);font:inherit;font-size:15px;line-height:1.2;text-align:center;box-shadow:1px 2px 5px rgba(0,0,0,.3);cursor:pointer;-webkit-appearance:none;appearance:none;-webkit-tap-highlight-color:transparent;}" +
@@ -302,7 +304,7 @@
       bt.type = "button";
       bt.className = "claude-sub-tab" + (id === curId ? " active" : "") + (id === armedId ? " armed" : "");
       bt.setAttribute("data-claude-tab", id);
-      var t = id === armedId ? "Нажмите ещё раз, чтобы закрыть вкладку вместе с входом" : "Claude " + (i + 1);
+      var t = id === armedId ? "Нажмите ещё раз, чтобы закрыть вкладку вместе с входом" : "Claude " + (i + 1) + (isOff(id) ? " — недоступен для задач (удержите, чтобы вернуть)" : "");
       bt.title = t; bt.setAttribute("aria-label", t);
       bt.innerHTML = (id === armedId ? ICON_CROSS : ICON_CLAUDE + '<span class="claude-sub-num">' + (i + 1) + '</span>');
       bindTab(bt, id);
@@ -327,6 +329,8 @@
       for(var i = 0; i < list.length; i++){
         var w = tokenWaitEnd(list[i].getAttribute("data-claude-tab")) > now;
         if(list[i].classList.contains("waiting") !== w) list[i].classList.toggle("waiting", w);
+        var of = isOff(list[i].getAttribute("data-claude-tab")); // ручное «недоступен» — отдельно от токенов
+        if(list[i].classList.contains("off") !== of) list[i].classList.toggle("off", of);
       }
     }catch(e){}
   }
@@ -335,8 +339,7 @@
     function start(){
       longFired = false;
       if(timer2){ clearTimeout(timer2); timer2 = null; }
-      if(id === MAIN) return; // первую вкладку закрыть нельзя
-      timer2 = setTimeout(function(){ timer2 = null; longFired = true; arm(id); }, LONG_MS);
+      timer2 = setTimeout(function(){ timer2 = null; longFired = true; toggleOff(id); paintRow(); }, LONG_MS);
     }
     function end(){ if(timer2){ clearTimeout(timer2); timer2 = null; } }
     bt.addEventListener("touchstart", start, { passive: true });
@@ -380,6 +383,7 @@
     armedId = null;
     if(armTimer){ clearTimeout(armTimer); armTimer = null; }
     extra = extra.filter(function(x){ return x !== id; });
+    try{ var oo = offLoad(); if(oo[id]){ delete oo[id]; localStorage.setItem(OFF_KEY, JSON.stringify(oo)); } }catch(e){}
     if(b){ try{ b.claudeRemove(id); }catch(e){} }
     if(curId === id){
       hideNative();
@@ -1201,10 +1205,24 @@
   function lastSave(m){ try{ localStorage.setItem(LAST_KEY, JSON.stringify(m)); }catch(e){} }
   function lastOf(m, id){ var v = m[id]; return (typeof v === "number" && isFinite(v) && v > 0) ? v : 0; }
   // свободная вкладка (id) или null; из нескольких — та, что простаивает дольше всех (при равенстве — первая в ряду)
+  // ручное «агент недоступен» (удержание значка в ряду): только это устройство; к токенам отношения не имеет
+  var OFF_KEY = "claudeTabOff_v1";
+  function offLoad(){
+    try{ var o = JSON.parse(localStorage.getItem(OFF_KEY) || "{}"); return (o && typeof o === "object" && !Array.isArray(o)) ? o : {}; }catch(e){ return {}; }
+  }
+  function isOff(id){ return !!offLoad()[String(id || MAIN)]; }
+  function toggleOff(id){
+    id = String(id || MAIN);
+    var o = offLoad();
+    if(o[id]) delete o[id]; else o[id] = 1;
+    try{ localStorage.setItem(OFF_KEY, JSON.stringify(o)); }catch(e){}
+    return !!o[id];
+  }
   function pickFreeTab(skip){
     var m = lastLoad(), now = Date.now(), best = null, bestT = Infinity;
     tabIds().forEach(function(id){
       if(skip && skip.indexOf(id) >= 0) return;
+      if(isOff(id)) return;
       var t = lastOf(m, id);
       if(now - t > FREE_MS && t < bestT && !tokOf(id, now)){ best = id; bestT = t; }
     });
@@ -1214,6 +1232,7 @@
   function nextFreeAt(){
     var m = lastLoad(), now = Date.now(), min = Infinity, ids = tabIds();
     for(var i = 0; i < ids.length; i++){
+      if(isOff(ids[i])) continue;
       var at = Math.max(lastOf(m, ids[i]) + FREE_MS, tokOf(ids[i], now));
       if(at < now) return 0;
       if(at < min) min = at;
@@ -1366,6 +1385,6 @@
   }
 
   var api = { focusTab: focusTab, render: render, toggleAgents: toggleAgents, onSwitch: onSwitch, hide: hide,
-    tabIds: tabIds, pickFreeTab: pickFreeTab, nextFreeAt: nextFreeAt, tokenWaitEnd: tokenWaitEnd, canSendTask: canSendTask, netOnline: netOnline, canSendImages: canSendImages, canSendPlain: canSendPlain, sendTask: sendTask, canQueue: canQueue, canResume: canResume, queueTask: queueTask, queueTaskResume: queueTaskResume, queueState: queueState, queueCancel: queueCancel, queueRelease: queueRelease, restState: restState, pollResults: pollResults, ensureStyle: ensureStyle, tabIconHtml: tabIconHtml, onTaskResult: null, onTaskCommit: null, onTaskStop: null };
+    tabIds: tabIds, pickFreeTab: pickFreeTab, nextFreeAt: nextFreeAt, tokenWaitEnd: tokenWaitEnd, isOff: isOff, toggleOff: toggleOff, canSendTask: canSendTask, netOnline: netOnline, canSendImages: canSendImages, canSendPlain: canSendPlain, sendTask: sendTask, canQueue: canQueue, canResume: canResume, queueTask: queueTask, queueTaskResume: queueTaskResume, queueState: queueState, queueCancel: queueCancel, queueRelease: queueRelease, restState: restState, pollResults: pollResults, ensureStyle: ensureStyle, tabIconHtml: tabIconHtml, onTaskResult: null, onTaskCommit: null, onTaskStop: null };
   window.ClaudeTabMod = api;
 })();
