@@ -1,5 +1,6 @@
 /* ===========================================================================
    claudetab.js
+   Версия: 3.9 (06.12) — вкладку Claude опустили в нижний ряд и боковой ряд закрыт: колонка вкладок агентов становится боковым рядом — стоит снаружи окна на месте обычных боковых вкладок (вид как у них, подложки нет), окно не растягивается (`claude-agents-side` на оверлее ставит my.js 171.7, `ClaudeTabMod.hasColumn`). Сами вкладки агентов в нижний ряд не переносятся. Если боковой ряд открыт — колонка стоит рядом с ним внутри окна, как раньше. Откат: claudetab.js 3.8.
    Версия: 3.8 (06.12) — «Привет» по расписанию: агентам без токенов он не пропадает — оболочка откладывает его и отправляет один раз сама, как только токены появятся (AgentHelloSchedule 1.5, поле `defer`). Под графиком к итогу добавляется строка: кому «Привет» уйдёт сам и не раньше какого времени. Откат: claudetab.js 3.7.
    Версия: 3.7 (06.12) — значок агента в ряду: удержание вдвое короче (0,5 с, с вибрацией) делает агента серым/доступным, прежнее удержание (1 с) снова показывает крестик закрытия вкладки (серый при этом не меняется). Откат: claudetab.js 3.6.
    Версия: 3.6 (06.12) — ручное «агент недоступен»: удержание значка агента в боковом ряду (раньше — закрытие вкладки) делает его серым и недоступным для задач (`isOff`/`toggleOff`, ключ `claudeTabOff_v1`), повторное удержание возвращает. Такого агента не берут `pickFreeTab`/«любой свободный», его кнопка в плашке сундучка не нажимается. С токенами это не связано: `tokenWaitEnd`, окна 5 ч 1 мин и «Привет» не меняются. Откат: claudetab.js 3.5.
@@ -125,6 +126,11 @@
       ".claude-sub-tab .claude-sub-num{position:absolute;bottom:3px;inset-inline-start:5px;font-size:10px;line-height:1;font-weight:700;}" +
       ".claude-sub-tab.armed{background:#b23b3b;color:#fff;}" +
       // агент, которому задачу сейчас отправить нельзя (токены не обновились): значок в боковом ряду блёклый, как в плашке сундучка
+      // колонка как боковой ряд (вкладка Claude в нижнем ряду, боковой ряд закрыт): снаружи окна, вид обычных боковых вкладок, подложки нет
+      ".settings-modal-overlay.claude-agents-side .claude-sub-backdrop{display:none !important;}" +
+      ".settings-modal-overlay.claude-agents-side .claude-sub-tabs{inset-inline-end:-35px;}" +
+      ".settings-modal-overlay.claude-agents-side .claude-sub-tab{border-start-start-radius:0;border-end-start-radius:0;border-start-end-radius:14px;border-end-end-radius:14px;" +
+        "box-shadow:calc(2px * var(--hand-sign, 1)) 2px 5px rgba(0,0,0,.3);}" +
       ".claude-sub-tabs .claude-sub-tab.waiting,.claude-sub-tabs .claude-sub-tab.off{opacity:.4;filter:grayscale(1);}" +
       // то же серое, что у кнопки в плашке сундучка, но непрозрачное: при opacity значок в ряду просвечивал и красился фоном за ним
       "@supports (background:color-mix(in srgb,red 40%,blue)){" +
@@ -133,6 +139,7 @@
           "color:color-mix(in srgb,var(--wood) 40%,var(--parchment));" +
           "box-shadow:0 0 0 1px var(--claude-tab-edge,rgba(0,0,0,.28));}" +
         ".claude-sub-tabs .claude-sub-tab.waiting.active,.claude-sub-tabs .claude-sub-tab.off.active{background:color-mix(in srgb,var(--wood) 40%,var(--parchment));color:var(--parchment);}" +
+        ".settings-modal-overlay.claude-agents-side .claude-sub-tabs .claude-sub-tab.waiting,.settings-modal-overlay.claude-agents-side .claude-sub-tabs .claude-sub-tab.off{box-shadow:calc(2px * var(--hand-sign, 1)) 2px 5px rgba(0,0,0,.3);}" +
       "}" +
       // плашка выбора вкладки Claude для задачи (сундучок): те же кнопки, что в ряду вкладок, но россыпью
       ".claude-pick-overlay{position:fixed;inset:0;z-index:1700;display:flex;align-items:center;justify-content:center;background:rgba(0,0,0,.35);padding:16px;box-sizing:border-box;}" +
@@ -256,6 +263,10 @@
   var ICON_CROSS = svg('<path d="M6 6l12 12M18 6L6 18"/>');
 
   function subRow(){ return document.getElementById("claudeSubTabs"); }
+  // колонка агентов появилась / исчезла / перерисовалась: my.js пересчитывает окно (боковой ряд или расширенное окно) и заплатку угла
+  function rowChanged(){ try{ if(typeof api.onRowChange === "function") api.onRowChange(); }catch(e){} }
+  // есть ли вообще колонка агентов (оболочка умеет несколько вкладок); my.js решает по этому, ставить ли её на место бокового ряда
+  function hasColumn(){ var b = bridge(); return !!(b && multiOk(b)); }
   function unmountRow(){
     var r = subRow();
     if(r && r.parentNode) r.parentNode.removeChild(r);
@@ -263,6 +274,7 @@
     if(bd && bd.parentNode) bd.parentNode.removeChild(bd);
     armedId = null;
     if(armTimer){ clearTimeout(armTimer); armTimer = null; }
+    rowChanged();
   }
   // колонка стоит в рамке окна (там же, где боковой ряд), прижата к низу; первая ячейка — пустая: напротив нижней вкладки бокового ряда ничего нет
   function mountRow(){
@@ -322,6 +334,7 @@
     r.appendChild(add);
     markWaiting();
     lastRect = ""; // колонка могла сдвинуться — пересчитать область claude.ai
+    rowChanged();
   }
   // значки агентов, у которых не сбросилось ожидание токенов (tokenWaitEnd), — блёклые; зовётся при перерисовке ряда и по таймеру
   function markWaiting(){
@@ -1397,7 +1410,7 @@
     saveTabs();
   }
 
-  var api = { focusTab: focusTab, render: render, toggleAgents: toggleAgents, onSwitch: onSwitch, hide: hide,
+  var api = { hasColumn: hasColumn, onRowChange: null, focusTab: focusTab, render: render, toggleAgents: toggleAgents, onSwitch: onSwitch, hide: hide,
     tabIds: tabIds, pickFreeTab: pickFreeTab, nextFreeAt: nextFreeAt, tokenWaitEnd: tokenWaitEnd, isOff: isOff, toggleOff: toggleOff, canSendTask: canSendTask, netOnline: netOnline, canSendImages: canSendImages, canSendPlain: canSendPlain, sendTask: sendTask, canQueue: canQueue, canResume: canResume, queueTask: queueTask, queueTaskResume: queueTaskResume, queueState: queueState, queueCancel: queueCancel, queueRelease: queueRelease, restState: restState, pollResults: pollResults, ensureStyle: ensureStyle, tabIconHtml: tabIconHtml, onTaskResult: null, onTaskCommit: null, onTaskStop: null };
   window.ClaudeTabMod = api;
 })();

@@ -1,6 +1,7 @@
 /* ===========================================================================
    my.js
    Основная логика приложения «График чтения Библии»
+    Версия: 171.7 (06.12) — вкладка «Claude» в нижнем ряду при закрытом боковом ряде: колонка вкладок агентов становится боковым рядом — стоит снаружи окна на месте обычных боковых вкладок, окно не растягивается (`claudeAgentsSideOn`, класс `claude-agents-side` на оверлее, `updateNotesWide`; вид и положение — claudetab.js 3.9). Заплатка угла и градиент статус-бара учитывают колонку (`updateSettingsCornerPatchHeight`). Вкладки агентов в нижний ряд не переносятся (в `tabReorderGroups` их нет). Если боковой ряд открыт, всё как раньше. Откат: my.js 171.6, claudetab.js 3.8.
     Версия: 171.6 (06.12) — вкладка «Поиск»: новый блок «Книги» (поиск по названию и по тексту книг fb2/epub из «Мои книги»; PDF-книги — только по названию). Текст книг индексируется в фоне при первом поиске (`bookSearch*`, файлы `book_covers/<hash>.search.json`), нажатие на результат открывает книгу на найденном месте. Откат: my.js 171.5.
     Версия: 171.5 (06.12)
     Версия: 171.4 (05.12) — вкладки можно перетягивать между боковым рядом и нижним рядом (tabreorder.js 2.3). Вкладка бокового ряда («Настройки и статистика», «Задачи и активности», «Инструменты», «Интернет», в том числе «Claude» целиком) утаскивается вниз и встаёт в нижний ряд между любыми нижними язычками; перенесённую вниз можно потом утащить в любой открытый боковой ряд — не обязательно в прежний. Родные нижние язычки в боковые ряды не уходят (`tabMovableId`). «Где живёт» вкладка — карта `state["__tabHome"]` (кнопка → ряд: bottom/wheel/tasks/tools/claude; только отличия от прежнего места; едет в облако): `tabHomeLoad`/`tabHomeSave`/`tabMoveTo`. Вкладка в нижнем ряду ведёт себя как «Заметки»/«Календарь» (боковой ряд выключается, окно на всю область — `updateNotesWide`, подсветка — `computeBottomOwner`), вкладка в чужом боковом ряду — как вкладка этого ряда (режим ряда включается сам — `syncBottomAltModeForTab`; видимость — `applyTabHomeVisibility`; состав ряда — `stackGroupTabs`, прежний список — `stackGroupTabsBase`). Состав зон перестановки (`tabReorderGroups`) тоже учитывает «дом». Вкладки задач по-прежнему показываются только при галочке «Показать все мои задачи». Откат: my.js 171.3, tabreorder.js 2.2, modals.css 24.9.
@@ -11092,7 +11093,8 @@
     var gradLefty = document.documentElement.classList.contains("lefty");
     var gradX0 = gradLefty ? 0 : gradVw - SETTINGS_OV_GRAD_W;
     var gradX1 = gradLefty ? SETTINGS_OV_GRAD_W : gradVw;
-    [document.getElementById("settingsTabs"), document.getElementById("settingsTabsSet2")].forEach(function(el){
+    var agentsSide = !!(settingsModalOverlay && settingsModalOverlay.classList.contains("claude-agents-side"));
+    [document.getElementById("settingsTabs"), document.getElementById("settingsTabsSet2"), agentsSide ? document.getElementById("claudeSubTabs") : null].forEach(function(el){
       if(!el) return;
       var r = el.getBoundingClientRect();
       if(r.width <= 0 || r.height <= 0) return;
@@ -11101,7 +11103,7 @@
       var rTop = scrollTop !== null ? scrollTop : r.top;
       if(top === null || rTop < top) top = rTop;
       // самый верхний ВИДИМЫЙ язычок этого стека (скрытые — display:none, а также скрытые прокруткой — пропускаем)
-      Array.prototype.forEach.call(el.querySelectorAll(".settings-tab"), function(tab){
+      Array.prototype.forEach.call(el.querySelectorAll(".settings-tab, .claude-sub-tab"), function(tab){
         if(tab.classList.contains("lt-ts-off")) return;
         var tr = tab.getBoundingClientRect();
         if(tr.width <= 0 || tr.height <= 0) return;
@@ -11119,7 +11121,7 @@
     Array.prototype.forEach.call(document.querySelectorAll(".settings-tab.tab-flush-top"), function(tab){
       if(tab !== topTab || !glued) tab.classList.remove("tab-flush-top");
     });
-    if(glued && topTab) topTab.classList.add("tab-flush-top");
+    if(glued && topTab && topTab.classList.contains("settings-tab")) topTab.classList.add("tab-flush-top");
     updateSettingsCornerPatchBottomHeight();
   }
 
@@ -11509,15 +11511,28 @@
     updateSettingsCornerPatchHeight();
   }
   // «Мой блокнот», «Книги» (с ИПКД), «QR-коды» и «Календарь» без открытого бокового ряда: колонки язычков нет, окно растягивается на её ширину (класс notes-wide на оверлее, modals.css)
+  // «Claude» в нижнем ряду, боковой ряд закрыт, оболочка умеет вкладки агентов: колонка агентов сама становится боковым рядом (снаружи окна), окно не растягиваем
+  function claudeAgentsSideOn(){
+    if(currentSettingsTab !== "set2s_10" || !isMovedBottomTab("set2s_10")) return false;
+    if(bottomAltMode || tasksStackMode || toolsStackMode || claudeStackMode) return false;
+    var cm = window.ClaudeTabMod;
+    try{ return !!(cm && typeof cm.hasColumn === "function" && cm.hasColumn()); }catch(e){ return false; }
+  }
   function updateNotesWide(){
     if(!settingsModalOverlay) return;
-    var on = (currentSettingsTab === NOTES_TAB_KEY || isBooksBottomTab(currentSettingsTab) || isItemCardsBottomTab(currentSettingsTab) || isCalendarBottomTab(currentSettingsTab) || isTodayBottomTab(currentSettingsTab) || isBookmarksScreenTab(currentSettingsTab) || isMovedBottomTab(currentSettingsTab)) && !bottomAltMode && !tasksStackMode && !toolsStackMode && !claudeStackMode;
-    if(on === settingsModalOverlay.classList.contains("notes-wide")) return;
-    settingsModalOverlay.classList.toggle("notes-wide", on);
+    var side = claudeAgentsSideOn();
+    var on = (currentSettingsTab === NOTES_TAB_KEY || isBooksBottomTab(currentSettingsTab) || isItemCardsBottomTab(currentSettingsTab) || isCalendarBottomTab(currentSettingsTab) || isTodayBottomTab(currentSettingsTab) || isBookmarksScreenTab(currentSettingsTab) || isMovedBottomTab(currentSettingsTab)) && !bottomAltMode && !tasksStackMode && !toolsStackMode && !claudeStackMode && !side;
+    var changed = false;
+    if(on !== settingsModalOverlay.classList.contains("notes-wide")){ settingsModalOverlay.classList.toggle("notes-wide", on); changed = true; }
+    if(side !== settingsModalOverlay.classList.contains("claude-agents-side")){ settingsModalOverlay.classList.toggle("claude-agents-side", side); changed = true; }
+    if(!changed) return;
     if(settingsModalOverlay.classList.contains("open")){
       try{ window.dispatchEvent(new Event("resize")); }catch(e){}
     }
+    if(side || !on){ try{ updateSettingsCornerPatchHeight(); }catch(e){} }
   }
+  // колонка агентов появилась / ушла / перерисовалась — пересчёт окна и заплатки угла (claudetab.js 3.9)
+  try{ if(window.ClaudeTabMod) window.ClaudeTabMod.onRowChange = function(){ updateNotesWide(); updateSettingsCornerPatchHeight(); }; }catch(e){}
   // Окно настроек всегда одного размера (см. .settings-modal-box в modals.css) — высота фиксирована
   // и не зависит от вкладки, поэтому верхний край окна не "прыгает" при переключении вкладок. Если
   // содержимое вкладки не помещается, прокручивается #settingsTabContent (без видимого индикатора
