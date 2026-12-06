@@ -1,5 +1,6 @@
 /* ===========================================================================
    today.js
+   Версия: 6.0 (07.12) — (1) заголовок «Сегодняшняя история» убран. (2) Карточки мероприятий календаря стали частью единой ленты дня: больше не отдельный блок под кнопкой «дневник» и не два ряда, а строка на всю ширину, как карточка задачи, высотой вдвое меньше свёрнутой задачи (ширина / `--tc-ratio` / 2); вид тот же (заливка и цвет текста — как в календаре, время и название, нажатие открывает мероприятие). Лента сортируется по времени: мероприятия, записи дневника, строки автоматизаций и карточки задач агентам встают друг между другом (10:00 мероприятие — 12:00 запись — 13:00 мероприятие); новые виды карточек добавляются как источник в `SOURCES` (функция (day, now) → [{at, …}]). Мероприятие, начавшееся вчера, стоит в начале дня. Откат: today.js 5.0.
    Версия: 5.0 (06.12) — (1) тонкая колонка календаря справа убрана; вместо неё под кнопкой «дневник» карточки сегодняшних мероприятий (`CalendarTab.dayCards`): то же соотношение сторон, что у свёрнутой задачи (`--tc-ratio`, высота = ширина / --tc-ratio), заливка — цвет мероприятия в календаре (личное / общее / задача / скрытое / прошедшее — как блок в календаре), цвет текста — как в календаре (`--cal-*-fg`); в карточке время и название; нажатие открывает именно это мероприятие поверх экрана (`CalendarTab.openOver`), выход из формы — обратно на «Сегодня»; блок виден, только если на сегодня есть нескрытые мероприятия, обновляется раз в 20 секунд, при возврате в приложение и после закрытия формы. (2) Крестик «удалить» у карточки записи стоит ровно там же, где часы у карточки задачи (тот же ряд кнопок `.task-actions-r`, те же размеры, поле 12px снизу и справа `--tc-pad-r`) — в обычном и развёрнутом виде. (3) Поле записи при вводе поднимается над клавиатурой тем же механизмом, что задачи (my.js `initTaskKeyboardLift`, `.today-diary-edit`): клавиатура перекрывает страницу, нижний ряд вкладок остаётся на месте; фокус без собственной прокрутки браузера (`focusNoScroll`), у новой записи подъём пересчитывается `AppKeyboard.settleNewRow`. Откат: today.js 4.3.
    Версия: 4.3 (06.12)
    Версия: 4.2 (06.12) — «Привет» по расписанию: если не ушёл только агентам без токенов, строка истории так и говорит («уйдёт сам, когда появятся токены»), а не «не был отправлен» (AgentHelloSchedule 1.5, поле `defer`). Откат: today.js 4.1.
@@ -48,8 +49,6 @@
   var watching = false;
   var renderToken = 0; // ответ проверки ИПКД от устаревшей отрисовки игнорируется
   var diaryActiveId = ""; // запись, которая сейчас правится (пустая запись без правки не показывается и стирается)
-  var EV_ID = "todayEventsBox"; // карточки сегодняшних мероприятий (calendar.js dayCards)
-  var evSig = "";               // отпечаток уже нарисованных карточек: пока он тот же, DOM не трогаем
 
   function dayKey(){
     var d = new Date();
@@ -97,11 +96,10 @@
       ".today-auto > .today-auto-task{padding:0;}" +
       ".today-auto .today-auto-task .task-row.task-row-card{display:block;padding:2px 0 4px;border:0;}" +
       ".today-auto{padding-bottom:44px;}" +
-      // карточки сегодняшних мероприятий: вид свёрнутой задачи (рамка, скругление, шрифт задач), заливка и цвет текста — как у блока в календаре
-      ".today-cards-tab.today-has-events .item-cards-grid{padding-bottom:4px;}" +
-      ".today-ev-box{display:flex;flex-wrap:wrap;padding:2px 0 6px;}" +
-      ".today-cards-tab.today-has-events:not(.today-has-auto) .today-ev-box{padding-bottom:44px;}" +
-      ".today-ev-card{position:relative;box-sizing:border-box;flex:0 0 auto;overflow:hidden;margin:1px;padding:8px 12px 6px;border:2px solid var(--tc-line,#e9e0f1);border-radius:14px;background:var(--cal-color,var(--wood));color:var(--cal-fg,var(--parchment));cursor:pointer;-webkit-tap-highlight-color:transparent;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;font-family:\"Palatino Linotype\",Georgia,serif;font-size:var(--task-font-size,var(--mdeditor-font-size,14px));line-height:1.35;}" +
+      // карточки мероприятий календаря — часть общей ленты дня: ширина как у карточки задачи (вся строка), высота вдвое меньше (ставит fitEvents),
+      // вид свёрнутой задачи (рамка, скругление, шрифт задач), заливка и цвет текста — как у блока в календаре
+      ".today-auto > .today-auto-ev{padding:2px 0 4px;}" +
+      ".today-ev-card{position:relative;box-sizing:border-box;display:block;width:100%;overflow:hidden;margin:0;padding:6px 12px 4px;border:2px solid var(--tc-line,#e9e0f1);border-radius:14px;background:var(--cal-color,var(--wood));color:var(--cal-fg,var(--parchment));cursor:pointer;-webkit-tap-highlight-color:transparent;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;font-family:\"Palatino Linotype\",Georgia,serif;font-size:var(--task-font-size,var(--mdeditor-font-size,14px));line-height:1.35;}" +
       ".today-ev-card.cal-hid{background:var(--cal-hid,var(--cal-color,var(--wood))) !important;color:var(--cal-hid-fg,var(--cal-fg,var(--parchment))) !important;}" +
       ".today-ev-card:active{filter:brightness(.94);}" +
       ".today-ev-time{font-size:.8em;font-weight:bold;opacity:.85;font-variant-numeric:tabular-nums;}" +
@@ -230,7 +228,20 @@
     return out;
   }
 
-  var SOURCES = [helloItems, taskItems, diaryItems];
+  // мероприятия календаря на сегодня (calendar.js dayCards): карточки в той же ленте, что записи и задачи; начавшееся вчера встаёт в начало дня
+  function eventItems(day, now){
+    var out = [], CT = window.CalendarTab;
+    if(!CT || typeof CT.dayCards !== "function") return out;
+    var list = [];
+    try{ list = CT.dayCards(now) || []; }catch(e){ list = []; }
+    list.forEach(function(c){
+      if(!c) return;
+      out.push({ at: Math.max(Number(c.at) || 0, day.start), text: "", ev: c, up: false });
+    });
+    return out;
+  }
+
+  var SOURCES = [helloItems, taskItems, diaryItems, eventItems];
 
   function collectAuto(){
     var day = dayInfo(), now = Date.now(), all = [];
@@ -446,14 +457,8 @@
     if(w) diaryOpen(w.querySelector(".task-body"), e.id, true);
   }
 
-  // ---------------------------------------------------------------- карточки сегодняшних мероприятий (calendar.js dayCards)
-  var EV_MIN_W = 150;
+  // ---------------------------------------------------------------- карточки мероприятий календаря в ленте
   var evItems = [];
-  function evList(){
-    var CT = window.CalendarTab;
-    if(!CT || typeof CT.dayCards !== "function") return [];
-    try{ return CT.dayCards(Date.now()) || []; }catch(e){ return []; }
-  }
   function evTimeText(c){
     var day = dayInfo();
     if(c.task || !(c.end > c.at)) return hhmm(c.at);
@@ -461,24 +466,22 @@
     if(c.end >= day.end) return "с " + hhmm(c.at);
     return hhmm(c.at) + "–" + hhmm(c.end);
   }
+  // ширина — вся строка ленты (как у карточки задачи), высота — вдвое меньше свёрнутой задачи: ширина / --tc-ratio / 2
   function fitEvents(){
-    var box = document.getElementById(EV_ID);
+    var box = document.getElementById(AUTO_ID);
     if(!box) return;
-    var W = box.clientWidth;
-    if(!(W > 0)) return;
-    var cols = Math.max(1, Math.floor(W / EV_MIN_W));
-    var w = Math.floor((W - cols * 2) / cols);
     var ratio = parseFloat(window.getComputedStyle(document.documentElement).getPropertyValue("--tc-ratio")) || 2.113;
-    var h = Math.round(w / ratio);
     var cards = box.querySelectorAll(".today-ev-card");
     for(var i = 0; i < cards.length; i++){
-      var card = cards[i], title = card.querySelector(".today-ev-title"), time = card.querySelector(".today-ev-time");
-      card.style.width = w + "px";
+      var card = cards[i], wrap = card.parentNode, W = wrap ? wrap.clientWidth : 0;
+      if(!(W > 0)) continue;
+      var h = Math.round(W / ratio / 2);
       card.style.height = h + "px";
+      var title = card.querySelector(".today-ev-title"), time = card.querySelector(".today-ev-time");
       if(!title) continue;
       var cs = window.getComputedStyle(title), lh = parseFloat(cs.lineHeight);
       if(!(lh > 0)) lh = (parseFloat(cs.fontSize) || 14) * 1.35;
-      var avail = card.clientHeight - 8 - 6 - (time ? time.offsetHeight : 0);
+      var avail = card.clientHeight - 6 - 4 - (time ? time.offsetHeight : 0);
       var lines = Math.max(1, Math.floor(avail / lh));
       title.style.webkitLineClamp = String(lines);
       title.style.maxHeight = Math.round(lines * lh) + "px";
@@ -488,42 +491,8 @@
     var CT = window.CalendarTab;
     if(!c || !CT || typeof CT.openOver !== "function") return;
     var ok = false;
-    try{ ok = CT.openOver(c.id, c.at, function(){ evSig = ""; paintEvents(); }); }catch(e){ ok = false; }
-    if(!ok){ evSig = ""; paintEvents(); }
-  }
-  function paintEvents(){
-    var g = grid();
-    if(!g || !g.parentNode) return;
-    var host = g.parentNode, box = document.getElementById(EV_ID), list = evList();
-    if(!list.length){
-      if(box && box.parentNode) box.parentNode.removeChild(box);
-      host.className = host.className.replace(/\s*today-has-events\b/g, "");
-      evSig = "";
-      return;
-    }
-    var sig = JSON.stringify(list.map(function(c){ return [c.id, c.at, c.end, c.title, c.cls, c.css]; }));
-    if(box && sig === evSig) return;
-    if(!box){
-      box = document.createElement("div");
-      box.id = EV_ID;
-      box.className = "today-ev-box";
-      box.addEventListener("click", function(e){
-        var card = e.target && e.target.closest ? e.target.closest(".today-ev-card") : null;
-        if(card) openEv(evItems[+card.getAttribute("data-i")]);
-      });
-      host.insertBefore(box, g.nextSibling);
-    }
-    var html = "";
-    list.forEach(function(c, i){
-      html += '<div class="today-ev-card ' + esc(c.cls) + '" data-i="' + i + '"' + (c.css ? ' style="' + esc(c.css) + '"' : '') + '>' +
-        '<div class="today-ev-time">' + esc(evTimeText(c)) + '</div><div class="today-ev-title">' + esc(c.title || "Без названия") + '</div></div>';
-    });
-    box.innerHTML = html;
-    evItems = list;
-    evSig = sig;
-    try{ window.CalendarTab.paintColors(box); }catch(e){}
-    if(host.className.indexOf("today-has-events") < 0) host.className += " today-has-events";
-    fitEvents();
+    try{ ok = CT.openOver(c.id, c.at, function(){ paintAuto(); }); }catch(e){ ok = false; }
+    if(!ok) paintAuto();
   }
 
   // блок под сеткой карточек; пусто — блока нет (как у карточки «ИПКД»: ни заголовка, ни пустого места)
@@ -544,8 +513,16 @@
     // карточка — под последней строкой каждой задачи (одна задача — одна карточка); задачи нет или она выполнена — строка называет её в кавычках
     var last = {};
     items.forEach(function(it, i){ if(it.taskId && taskAliveNow(it.taskId)) last[it.taskId] = i; });
-    var html = '<div class="event-day">Сегодняшняя история</div>';
+    var html = '';
+    var evNew = []; // индексы data-i относятся к этому списку; evItems подменяем только когда DOM реально перестроен
     items.forEach(function(it, i){
+      if(it.ev){
+        var c = it.ev;
+        html += '<div class="today-auto-ev"><div class="today-ev-card ' + esc(c.cls) + '" data-i="' + evNew.length + '"' + (c.css ? ' style="' + esc(c.css) + '"' : '') + '>' +
+          '<div class="today-ev-time">' + esc(evTimeText(c)) + '</div><div class="today-ev-title">' + esc(c.title || "Без названия") + '</div></div></div>';
+        evNew.push(c);
+        return;
+      }
       if(it.diaryId){
         html += '<div class="event-row"><span class="event-time">' + hhmm(it.at) + '</span></div><div class="today-auto-diary" data-did="' + esc(it.diaryId) + '"></div>';
         return;
@@ -559,20 +536,26 @@
       box = document.createElement("div");
       box.id = AUTO_ID;
       box.className = "event-center today-auto";
+      box.addEventListener("click", function(e){
+        var card = e.target && e.target.closest ? e.target.closest(".today-ev-card") : null;
+        if(card) openEv(evItems[+card.getAttribute("data-i")]);
+      });
       host.appendChild(box);
     }
     if(fresh || html !== autoSkel){
       if(!fresh && anyCardEditing()) return; // правка в карточке: блок перестроим при следующем обновлении
       box.innerHTML = html;
       autoSkel = html;
+      evItems = evNew;
       cardWraps().forEach(mountCard);
       diaryWraps().forEach(mountDiary);
+      try{ window.CalendarTab.paintColors(box); }catch(e){}
     }else{
       syncCards();
     }
     if(host.className.indexOf("today-has-auto") < 0) host.className += " today-has-auto";
     if(fresh) relayout();
-    else diaryFitAll();
+    else{ diaryFitAll(); fitEvents(); }
   }
 
   // нажатие на карточку; двойное нажатие не должно дважды открывать заметку/вкладку
@@ -667,9 +650,9 @@
     if(watching) return;
     watching = true;
     // раз в 20 секунд: смена суток (число в заголовке) и блок «Автоматизации» (будущее становится прошедшим)
-    setInterval(function(){ checkDay(); paintEvents(); paintAuto(); }, 20000);
+    setInterval(function(){ checkDay(); paintAuto(); }, 20000);
     document.addEventListener("visibilitychange", function(){
-      if(document.visibilityState === "visible"){ checkDay(); paintEvents(); paintAuto(); }
+      if(document.visibilityState === "visible"){ checkDay(); paintAuto(); }
     });
   }
 
@@ -705,8 +688,6 @@
         addIpkdRow(String(text), function(){ api.openIpkd(); });
       }, function(){});
     }
-    evSig = "";
-    paintEvents();
     paintAuto();
     // окно в первом кадре после смены вкладки может быть ещё без размера: пересчитываем колонки ещё раз, когда оно получит ширину
     if(window.requestAnimationFrame) requestAnimationFrame(relayout);
