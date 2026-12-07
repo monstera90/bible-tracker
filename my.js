@@ -1,9 +1,7 @@
 /* ===========================================================================
    my.js
    Основная логика приложения «График чтения Библии»
-    Версия: 173.0 (07.12) — структурная правка: плавающие часы (галочка «Отображать плавающие часы») и их стиль передаются по синхронизации: выбор лежит в `state["__floatingClock"]` ({c: "v1:<0|1>:<стиль>", t}) и ездит через облако и архив, как `__hiddenTabs`; на других устройствах (в APK) часы включаются/выключаются и меняют стиль после слияния с облаком (`applyFloatingClockFromState` из `rerenderAllFromState` и при запуске), без окна разрешения; запись пишут галочка и выбор стиля (`saveFloatingClockToState`). Фиксация плавающего таймера осталась настройкой устройства. Если записи в облаке ещё нет, а часы на этом устройстве уже настроены, настройка публикуется с t=1 (любой настоящий выбор на другом устройстве новее). На вкладке «Дополнительные возможности» при включённых часах без разрешения «Поверх других приложений» показывается пояснение. Откат: my.js 172.4.
-    Версия: 169.8 (07.12) — убрана подсветка язычков «не заходил»: вкладки «ИПКД» (язычок «Книги»), «Настроение», «Red» и «График чтения» больше не меняют цвет (удалены tabSeen*, заливка в updateIpkdTabIcon, updateMoodTabIcon/updateRedTabIcon/updateReadingTabMark и их вызовы; число на значке ИПКД осталось). Подсветка «Тренировок» (идёт запись / ждёт оценки) не тронута. Откат: my.js 169.7.
-   Версия: 172.4 (07.12) — нижний ряд вкладок: (1) язычки, уходящие за край, исчезают как в ряду «Интернет» — сжимаются к краю, а не обрезаются (tabscroll.js 1.3, `TabScroll.gearUpdate()` из `updateGearRowScroll`); (2) ряд больше не прокручивается сам при переключении вкладки: убрана автодокрутка до выбранного язычка (`revealActiveGearTab` звали при каждом `updateBottomGearButtons` и при каждом пересчёте раскладки — ряд уезжал к выбранному язычку, даже если его только что отлистали). Откат: my.js 172.3, tabscroll.js 1.2.
+    Версия: 172.4 (07.12) — нижний ряд вкладок: (1) язычки, уходящие за край, исчезают как в ряду «Интернет» — сжимаются к краю, а не обрезаются (tabscroll.js 1.3, `TabScroll.gearUpdate()` из `updateGearRowScroll`); (2) ряд больше не прокручивается сам при переключении вкладки: убрана автодокрутка до выбранного язычка (`revealActiveGearTab` звали при каждом `updateBottomGearButtons` и при каждом пересчёте раскладки — ряд уезжал к выбранному язычку, даже если его только что отлистали). Откат: my.js 172.3, tabscroll.js 1.2.
     Версия: 172.3 (07.12)
     Версия: 172.2 (06.12) — вкладка «Мои книги»: при заходе, когда нужно открыть последнюю читаемую книгу, больше не мелькает сетка книг на несколько секунд. Причина: `switchSettingsTab` (ветка set2s_7) сначала рисовала список (`renderSettingsTabBooks`), а книга открывалась асинхронно следом (`openBookReader`). Теперь вместо сетки — заглушка «Открываю книгу…» (`renderBooksOpeningShell`), книга открывается сразу; не открылась — `openBookReader(..., {listOnFail:true})` возвращает список с текстом ошибки. Откат: my.js 172.1.
     Версия: 172.1 (06.12) — боковой режим колонки агентов Claude: логика не менялась (claudetab.js 3.10: страница вплотную к колонке без сиреневой полосы, вкладки агентов от самого низа; ClaudeTab.kt 4.3: скруглён правый верхний угол страницы). Откат: my.js 172.0.
@@ -2993,6 +2991,7 @@
   }
 
   function updateMissedBanner(){
+    updateReadingTabMark(); // подсветка вкладки «График чтения» зависит от тех же отметок — обновляется всюду, где пересчитывается баннер
     var wrap = document.getElementById("missedWrap"), textEl = document.getElementById("missedText");
     if(!wrap || !textEl) return;
     var lastReadTs = computeEffectiveLastRead();
@@ -3740,9 +3739,14 @@
   // число строк — а значит и реальная высота — может измениться. Пересчитываем кэш и, если какая-то
   // книга сейчас раскрыта, сразу обновляем её видимую высоту, чтобы контент не обрезался.
   var chapterGridResizeTimer = null;
+  var chapterGridLastVP = "";
   window.addEventListener("resize", function(){
     clearTimeout(chapterGridResizeTimer);
     chapterGridResizeTimer = setTimeout(function(){
+      // синтетический resize от updateNotesWide (сменилась ширина окна настроек) размер окна браузера не меняет — сетка глав главной страницы прежняя
+      var vp = window.innerWidth + "x" + window.innerHeight;
+      if(vp === chapterGridLastVP) return;
+      chapterGridLastVP = vp;
       cacheAllChapterGridHeights();
       refreshAllBookNameFits();
       Object.keys(bookMeta).forEach(function(bookName){
@@ -3906,8 +3910,8 @@
     claudeAfterMerge(); // «основное устройство» для агентов: запросы с других устройств и число агентов
     deskTasksChanged(); // карточки задач на «Столе» после слияния с облаком: номер агента, галочка и т. п. пришли с другого устройства
     refreshBooksViewModeFromState(); // режим показа списка книг — тоже из облака
-    applyFloatingClockFromState(); // плавающие часы и их стиль — тоже из облака (в APK)
     refreshTabOrderFromState(); // порядок язычков тоже приходит из облака вместе с state
+    refreshTabMarksFromState(); // «заходил сегодня» на ИПКД / настроение / Red — тоже из облака
     // Если сейчас открыта одна из вкладок задач
     // (red/inbox/next/projects/waiting/read/someday/archive) — её тоже нужно перерисовать из
     // свежего state: rerenderAllFromState вызывается только после слияния с облаком (см.
@@ -5071,7 +5075,7 @@
   document.addEventListener("visibilitychange", function(){
     if(window.Debug) window.Debug.log("visibilitychange -> " + document.visibilityState);
     if(document.visibilityState === "hidden") flushPendingSyncNow();
-    else { updateIpkdTabIcon(); } // вернулись в приложение — могли наступить новые сутки (число на кнопке ИПКД)
+    else { updateReadingTabMark(); updateIpkdTabIcon(); } // вернулись в приложение — могли наступить новые сутки (число на кнопке ИПКД, заливка язычка «Книги»)
   });
   window.addEventListener("pagehide", function(){
     if(window.Debug) window.Debug.log("pagehide");
@@ -11625,6 +11629,7 @@
   // Карточка «Как настроение?» в виджете (мост ≥37): отметки, нажатые на ней, вносятся в журнал настроения
   function drainWidgetMood(){
     if(Mood && Mood.drainWidgetMood) Mood.drainWidgetMood();
+    updateMoodTabIcon(); // отметка из виджета снимает подсветку вкладки «Настроение»
   }
   function renderSettingsTabWidgets(){
     var container = document.getElementById("settingsTabContent");
@@ -12265,7 +12270,10 @@
       });
       if(!changed) return;
       state[TAB_SCROLL_STATE_REC] = {c: next, t: Date.now()};
-      saveLocalStateNow();
+      // Раньше здесь был saveLocalStateNow(): синхронная запись ВСЕГО state (JSON основной части + запись всех заметок в IndexedDB) прямо в
+      // момент ухода с вкладки — именно на переключении вкладок это и давало паузу. Позиции прокрутки не критичны (первичная копия уже
+      // записана в localStorage строкой выше), поэтому — обычное отложенное сохранение (300 мс), как у остальных редких правок настроек.
+      saveLocalState();
       scheduleCloudPush();
     }catch(e){}
   }
@@ -12496,6 +12504,9 @@
     try{ if(window.ClaudeTabMod) window.ClaudeTabMod.onSwitch(tab); }catch(e){} // уход с «Claude»: нативный WebView убирается
     try{ if(window.UserTabsMod) window.UserTabsMod.onSwitch(tab); }catch(e){} // то же для вкладок-сайтов (кнопка «+»)
     updateIpkdTabIcon();
+    updateMoodTabIcon();
+    updateRedTabIcon();
+    updateReadingTabMark();
     var settingsWasOpen = typeof settingsModalOverlay !== "undefined" && settingsModalOverlay &&
       settingsModalOverlay.classList.contains("open");
     var prevTab = currentSettingsTab;
@@ -12590,12 +12601,13 @@
     // отдельной строкой, а не внутри какой-то ветки рендера.
     if(tab === "worktasks" && sharedGroup && isGroupTasksActive()) refreshJointTasksData();
     if(tab === "red"){
+      markRedOpenedToday();
       // общие задачи с отметкой показываются и здесь — освежаем их из облака при заходе, как и на
       // самой «Общие задачи» (там это делает renderTaskTabList; здесь — только при настоящем
       // переключении вкладки, не при каждой перерисовке после тапа по кружку)
       if(sharedGroup && isGroupTasksActive()) refreshJointTasksData();
     }
-    if(tab === "mood"){ if(Mood.resetMoodTabView) Mood.resetMoodTabView(); renderSettingsTabMood(); }
+    if(tab === "mood"){ markMoodOpenedToday(); if(Mood.resetMoodTabView) Mood.resetMoodTabView(); renderSettingsTabMood(); }
     else if(tab === "year") renderSettingsTabYear();
     else if(tab === WORKOUTS_TAB_KEY) renderSettingsTabWorkouts();
     else if(tab === "jointArchive") renderTaskArchiveTab(true);
@@ -12846,74 +12858,6 @@
   function hasFloatingClockLockBridge(){
     return !!(window.LifeTrackerNative && typeof window.LifeTrackerNative.floatingClockSetLocked === "function");
   }
-  // ----- Плавающие часы и их стиль — по синхронизации (07.12) -----
-  // «Отображать плавающие часы» и номер стиля плашки лежат в state (`__floatingClock` = {c: "v1:<0|1>:<стиль>", t}) и ездят через
-  // облако и архив, как `__hiddenTabs`: включили часы или выбрали стиль на одном устройстве — на других (в APK) они включаются/
-  // выключаются и меняют стиль после слияния с облаком (applyFloatingClockFromState, зовётся из rerenderAllFromState и при запуске).
-  // Фиксация плавающего таймера (locked) остаётся настройкой устройства. Значение — строка, а не объект: как и у остальных
-  // настроек в state, Firebase не теряет «0» и «выключено», а слияние идёт по последнему t.
-  var FLOATING_CLOCK_STATE_KEY = "__floatingClock";
-  var FLOATING_CLOCK_PREFIX = "v1:";
-  function parseFloatingClockRecord(rec){
-    if(!rec || typeof rec.c !== "string" || rec.c.indexOf(FLOATING_CLOCK_PREFIX) !== 0) return null;
-    var parts = rec.c.slice(FLOATING_CLOCK_PREFIX.length).split(":");
-    if(parts.length < 2) return null;
-    var style = parseInt(parts[1], 10);
-    if(!(style >= 0 && style <= 99)) return null;
-    return {on: parts[0] === "1", style: style};
-  }
-  // Записывает выбор этого устройства в state и в облако: у кого t позже, тот и побеждает при слиянии.
-  function saveFloatingClockToState(on, style, t){
-    var v = FLOATING_CLOCK_PREFIX + (on ? "1" : "0") + ":" + ((style | 0));
-    var cur = state[FLOATING_CLOCK_STATE_KEY];
-    if(cur && cur.c === v) return;
-    state[FLOATING_CLOCK_STATE_KEY] = {c: v, t: t == null ? Date.now() : t};
-    saveLocalStateNow();
-    scheduleCloudPush();
-  }
-  // Приводит оболочку этого устройства к записи в state (пришла из облака). Окно разрешения не открывает: без «Поверх других
-  // приложений» настройка запоминается, а часы появятся, как только разрешение выдано и приложение открыто (FloatingClock.sync).
-  function applyFloatingClockFromState(){
-    try{
-      if(!hasFloatingClockBridge()) return;
-      var st = floatingClockState();
-      var want = parseFloatingClockRecord(state[FLOATING_CLOCK_STATE_KEY]);
-      if(!want){
-        // записи ещё нет: если часы на этом устройстве уже настроены — публикуем настройку (t=1: любой настоящий выбор новее)
-        if(st.on || (typeof st.style === "number" && st.style > 0)){
-          saveFloatingClockToState(!!st.on, typeof st.style === "number" ? st.style : 0, 1);
-        }
-        return;
-      }
-      var changed = false;
-      if(typeof st.on === "boolean" && st.on !== want.on){
-        window.LifeTrackerNative.floatingClockSet(want.on);
-        changed = true;
-      }
-      if(hasFloatingClockStylesBridge() && typeof st.style === "number"){
-        var maxStyle = (Array.isArray(st.names) && st.names.length) ? st.names.length - 1 : want.style;
-        var wantStyle = Math.min(want.style, maxStyle);
-        if(st.style !== wantStyle){
-          window.LifeTrackerNative.floatingClockSetStyle(wantStyle);
-          changed = true;
-        }
-      }
-      if(changed) refreshFloatingClockSettingsUi();
-    }catch(e){}
-  }
-  // Открытая вкладка «Дополнительные возможности»: галочка и список стилей — по новому состоянию оболочки.
-  function refreshFloatingClockSettingsUi(){
-    var cb = document.getElementById("settingsFloatingClockCb");
-    if(!cb) return;
-    var st = floatingClockState();
-    var on = !!st.on;
-    if(cb.checked !== on) cb.checked = on;
-    var box = document.getElementById("settingsFloatingClockStyles");
-    if(box){
-      if(on){ fillFloatingClockStyles(box); box.style.display = ""; }
-      else { box.style.display = "none"; box.innerHTML = ""; }
-    }
-  }
   function fillFloatingClockStyles(box){
     if(!box) return;
     var st = floatingClockState();
@@ -12960,7 +12904,6 @@
         try{ res = JSON.parse(String(window.LifeTrackerNative.floatingClockSetStyle(i) || "{}")) || {}; }catch(e){ res = {}; }
         cur = typeof res.style === "number" ? res.style : i;
         mark();
-        if(typeof res.style === "number") saveFloatingClockToState(typeof res.on === "boolean" ? res.on : true, res.style); // стиль — на другие устройства
       });
       rows.push(row);
       box.appendChild(row);
@@ -14619,7 +14562,10 @@
     // t — всегда время именно этого сохранения, та же причина, что и у saveTaskData выше
     // (last-write-wins при слиянии между устройствами).
     state[bookStateKey(hash)] = {c: data, t: Date.now()};
-    saveLocalStateNow();
+    // Отложенное сохранение (300 мс) вместо saveLocalStateNow(): синхронная запись всего state и всех заметок в IndexedDB
+    // тормозила уход с вкладки «Книги» (позиция + закладка = две записи подряд). При сворачивании приложения
+    // flushPendingSyncNow дописывает недосохранённое сразу.
+    saveLocalState();
     scheduleCloudPush();
   }
   function setBookPosition(hash, position){
@@ -19895,6 +19841,7 @@
   // (registerBookInRegistry) сюда сознательно не подключается, публикация каждый раз добавляется на
   // устройство вручную.
   var IPKD_BOOK_NAME = ".ipkd.epub";
+  var IPKD_LAST_OPENED_KEY = "ipkdLastOpenedDate_v1";
 
   // bookReaderOwnerTab — куда должен вернуться общий экран чтения (openBookReader выше, снимок
   // AppNav при реальном "назад" — см. правку там же) при выходе из книги: "set2s_7" (общая
@@ -19928,8 +19875,41 @@
     function p2(n){ return (n < 10 ? "0" : "") + n; }
     return d.getFullYear() + "-" + p2(d.getMonth() + 1) + "-" + p2(d.getDate());
   }
+  // День последнего захода на вкладки «ИПКД» / «Настроение» / «Red» лежит в state (`__tabSeen:<имя>` = {c: "ГГГГ-ММ-ДД", t}) и уезжает в облако:
+  // зашли на одном устройстве — подсветка снимается и на других. Передаётся сам день, а не «подсветка выключена»: так на другом устройстве
+  // подсветка сама вернётся в новые сутки (у Red — через 3 суток). Значение из localStorage (старое хранилище этого устройства) читается как запасное.
+  var TAB_SEEN_PREFIX = "__tabSeen:";
+  function tabSeenGet(name, legacyKey){
+    var rec = state[TAB_SEEN_PREFIX + name];
+    var v = (rec && typeof rec.c === "string") ? rec.c : "";
+    var l = "";
+    try{ l = localStorage.getItem(legacyKey) || ""; }catch(e){}
+    return l > v ? l : v; // ключи «ГГГГ-ММ-ДД» сравниваются как строки
+  }
+  function tabSeenSet(name, day){
+    var key = TAB_SEEN_PREFIX + name, rec = state[key];
+    if(rec && rec.c === day) return; // уже отмечено сегодня — лишний раз в облако не шлём
+    state[key] = {c: day, t: Date.now()};
+    saveLocalStateNow();
+    scheduleCloudPush();
+  }
+  // после слияния с облаком (rerenderAllFromState): подсветка вкладок могла измениться по данным другого устройства
+  function refreshTabMarksFromState(){
+    updateIpkdTabIcon();
+    updateMoodTabIcon();
+    updateRedTabIcon();
+    updateReadingTabMark();
+  }
+  function isIpkdOpenedToday(){
+    return tabSeenGet("ipkd", IPKD_LAST_OPENED_KEY) === ipkdTodayDateKey();
+  }
+  function markIpkdOpenedToday(){
+    tabSeenSet("ipkd", ipkdTodayDateKey());
+    updateIpkdTabIcon();
+  }
   // ИПКД — не язычок, а кнопка в нижнем ряду «Книг» (список книг и ридер): квадрат с сегодняшним числом месяца, как у календаря
-  // (.ipkd-tab-icon, modals.css).
+  // (.ipkd-tab-icon, modals.css). Заливка «не открывали сегодня» (.ipkd-tab-unread, modals.css, цвет var(--gold-light) — тот же пастельный
+  // акцент темы, что у подчёркиваний книги) стоит на язычке «Книги», а не на самой кнопке, и не мешает заливке открытой вкладки.
   function ipkdFabBtnHtml(){
     return '<button type="button" class="mdeditor-fab-btn ipkd-fab-btn" id="ipkdFabBtn" title="ИПКД">' +
       '<span class="ipkd-tab-icon"><span class="ipkd-day-num">' + String(new Date().getDate()) + '</span></span></button>';
@@ -19956,12 +19936,89 @@
     setAllStackModesOff();
     if(currentSettingsTab !== BOOKS_TAB_KEY) switchSettingsTab(BOOKS_TAB_KEY);
   }
-  // число на кнопке ИПКД — вызывается при каждом переключении вкладок, после возврата в приложение и при открытии ИПКД
+  // число на кнопке и заливка язычка «Книги» («ИПКД сегодня не открывали») — вызывается при каждом переключении вкладок, после слияния с облаком и при открытии ИПКД
   function updateIpkdTabIcon(){
     var day = String(new Date().getDate());
     Array.prototype.forEach.call(document.querySelectorAll(".ipkd-day-num"), function(el){
       if(el.textContent !== day) el.textContent = day;
     });
+    var booksBtn = document.getElementById(SET2_TAB_IDS[BOOKS_TAB_KEY]); // заливка «ИПКД не открывали сегодня» — на язычке «Книги»
+    if(booksBtn) booksBtn.classList.toggle("ipkd-tab-unread", !isIpkdOpenedToday());
+    stripDecorClasses();
+  }
+
+  // ===== ПОДСВЕТКА ВКЛАДОК "MOOD"/"RED" =====
+  // Тот же приём, что у ИПКД выше (дата последнего захода в localStorage + класс-заливка на язычке,
+  // см. .mood-tab-unread/.red-tab-unread в modals.css — цвет тот же var(--gold-light)), но с разным
+  // порогом: mood — "не открыта СЕГОДНЯ" (как ИПКД), red — "не открыта уже 3 суток" (сравнение
+  // календарных дат, границы суток 00:00-00:00, время внутри дня не участвует — переиспользуем
+  // ipkdTodayDateKey выше).
+  var MOOD_LAST_OPENED_KEY = "moodLastOpenedDate_v1";
+  var RED_LAST_OPENED_KEY = "redLastOpenedDate_v1";
+  var RED_UNOPENED_DAYS = 3;
+  function isMoodOpenedToday(){
+    return tabSeenGet("mood", MOOD_LAST_OPENED_KEY) === ipkdTodayDateKey();
+  }
+  function markMoodOpenedToday(){
+    tabSeenSet("mood", ipkdTodayDateKey());
+    updateMoodTabIcon();
+  }
+  function updateMoodTabIcon(){
+    var btn = document.getElementById("settingsTabMoodBtn");
+    if(!btn) return;
+    var moodMarked = false;
+    try{ moodMarked = !!(Mood && Mood.hasMoodMarkToday && Mood.hasMoodMarkToday()); }catch(e){}
+    btn.classList.toggle("mood-tab-unread", !isMoodOpenedToday() && !moodMarked);
+    stripDecorClasses();
+  }
+  // Разница в календарных днях между двумя ключами вида "YYYY-MM-DD" (см. ipkdTodayDateKey) — обе
+  // даты уже локальные календарные, часовой пояс повторно не участвует.
+  function dateKeyDayDiff(fromKey, toKey){
+    var pf = fromKey.split("-"), pt = toKey.split("-");
+    var df = new Date(Number(pf[0]), Number(pf[1]) - 1, Number(pf[2]));
+    var dt = new Date(Number(pt[0]), Number(pt[1]) - 1, Number(pt[2]));
+    return Math.round((dt - df) / 86400000);
+  }
+  function isRedStale(){
+    var v = tabSeenGet("red", RED_LAST_OPENED_KEY);
+    if(!v) return true; // ни разу не открывали — подсвечиваем
+    return dateKeyDayDiff(v, ipkdTodayDateKey()) >= RED_UNOPENED_DAYS;
+  }
+  function markRedOpenedToday(){
+    tabSeenSet("red", ipkdTodayDateKey());
+    updateRedTabIcon();
+  }
+  function updateRedTabIcon(){
+    var btn = document.getElementById("settingsTabRedBtn");
+    if(!btn) return;
+    btn.classList.toggle("red-tab-unread", isRedStale());
+    stripDecorClasses();
+  }
+
+  // ===== ПОДСВЕТКА ВКЛАДКИ «ГРАФИК ЧТЕНИЯ» (set2s_13, кнопка settingsTabSet2Btn13) =====
+  // Заливка (.reading-tab-unread в modals.css, тот же var(--gold-light), что у ИПКД) стоит, пока сегодня в графике не поставлено
+  // ни одной отметки. В отличие от ИПКД снимается не заходом на вкладку, а самой отметкой, и считается прямо по state: есть глава с
+  // c === true и временем изменения t в сегодняшних сутках. Отметки глав синхронизируются между устройствами, поэтому отметка на
+  // любом из них снимает подсветку и на остальных (после слияния с облаком — refreshTabMarksFromState). Снятая отметка подсветку
+  // возвращает. «Сожжённые» перепроверки (addTodayExcludedKey) здесь не исключаются: повторная отметка главы — тоже отметка.
+  function isReadingMarkedToday(){
+    var dayStart = startOfDay(Date.now());
+    var keys = Object.keys(state);
+    for(var i = 0; i < keys.length; i++){
+      var k = keys[i];
+      if(k.charAt(0) === "_") continue;
+      var rec = state[k];
+      // сначала дешёвые проверки записи, регулярка по ключу — только для подходящих по значению (раньше она шла для каждого ключа state
+      // на каждом переключении вкладки)
+      if(!(rec && rec.c === true && typeof rec.t === "number" && rec.t >= dayStart)) continue;
+      if(/\|\d+$/.test(k)) return true; // ключ главы: «Книга|номер»
+    }
+    return false;
+  }
+  function updateReadingTabMark(){
+    var btn = document.getElementById("settingsTabSet2Btn13");
+    if(!btn) return;
+    btn.classList.toggle("reading-tab-unread", !isReadingMarkedToday());
     stripDecorClasses();
   }
 
@@ -20137,6 +20194,8 @@
       }).then(function(){
         bookReaderOwnerTab = "set2s_8";
         return openBookReader(IPKD_BOOK_NAME, ipkdTodayPosition);
+      }).then(function(){
+        markIpkdOpenedToday();
       }).catch(function(e){
         setStatus("Не удалось сохранить файл: " + (e && e.message ? e.message : e), true);
       });
@@ -20173,6 +20232,7 @@
   // наличия файла.
   function renderSettingsTabIpkd(){
     bookReaderOwnerTab = "set2s_8";
+    markIpkdOpenedToday();
     var container = document.getElementById("settingsTabContent");
     if(!container) return;
     if(bookReaderState && bookReaderState.name === IPKD_BOOK_NAME){
@@ -21290,21 +21350,11 @@
         else { floatingClockStyles.style.display = "none"; floatingClockStyles.innerHTML = ""; }
       }
       syncFloatingClockStyles(!!floatingClockCb.checked);
-      // часы могли включиться с другого устройства: если разрешения «Поверх других приложений» нет — объясняем, почему их не видно
-      (function(){
-        var st0 = floatingClockState();
-        if(floatingClockNote && st0.on && st0.overlay === false){
-          floatingClockNote.className = "modal-note";
-          floatingClockNote.textContent = "Часы включены, но приложению не выдано «Поверх других приложений». Включите галочку заново — открою настройку; когда выдадите разрешение и вернётесь в приложение, часы появятся сами.";
-          floatingClockNote.style.display = "";
-        }
-      })();
       floatingClockCb.addEventListener("change", function(){
         var on = this.checked;
         syncFloatingClockStyles(on);
         var st = {};
         try{ st = JSON.parse(String(window.LifeTrackerNative.floatingClockSet(on) || "{}")); }catch(e){ st = {}; }
-        if(typeof st.on === "boolean") saveFloatingClockToState(st.on, typeof st.style === "number" ? st.style : 0); // включено/выключено — на другие устройства
         if(on && st.overlay === false){
           if(floatingClockNote){
             floatingClockNote.className = "modal-note";
@@ -21883,7 +21933,7 @@
     var btn = document.createElement(orig.tagName.toLowerCase());
     if(btn.tagName === "BUTTON") btn.type = "button";
     btn.id = id;
-    btn.className = orig.className.replace(/\b(active|stack-group-unread|workouts-tab-unread|settings-tab-user-hidden)\b/g, "").replace(/\s+/g, " ").trim();
+    btn.className = orig.className.replace(/\b(active|stack-group-unread|mood-tab-unread|red-tab-unread|ipkd-tab-unread|workouts-tab-unread|reading-tab-unread|settings-tab-user-hidden)\b/g, "").replace(/\s+/g, " ").trim();
     btn.title = BOTTOM_ALT_TAB_TITLES[key];
     btn.setAttribute("aria-label", BOTTOM_ALT_TAB_TITLES[key]);
     btn.innerHTML = BOTTOM_ALT_ICONS[key];
@@ -21892,7 +21942,7 @@
     orig.parentNode.insertBefore(btn, orig.nextSibling);
   }
   // декоративные язычки режима колеса: пустые и некликабельные (стиль — ensureTabDecorStyle)
-  var TAB_DECOR_STRIP = ["active", "stack-group-unread", "workouts-tab-unread"];
+  var TAB_DECOR_STRIP = ["active", "stack-group-unread", "mood-tab-unread", "red-tab-unread", "ipkd-tab-unread", "workouts-tab-unread", "reading-tab-unread"];
   function ensureTabDecorStyle(){
     if(document.getElementById("tabDecorStyle")) return;
     var st = document.createElement("style");
@@ -24948,7 +24998,19 @@
   // задача во вкладке "projects" считается "без next", если для неё нет ни одной незакрытой (не
   // отмеченной) задачи во вкладке "next", ссылающейся на неё через nextForProjectId — как только
   // такая next-задача отмечена и уходит в архив, проект автоматически снова подсвечивается красным
+  // Пока рисуется список проектов (renderTaskTabList), сюда кладётся готовое множество «id проектов, у которых есть активная задача» —
+  // иначе для КАЖДОГО проекта getAllTasks() заново собирал и сортировал вообще все задачи (проекты × задачи).
+  var projectNextSetCache = null;
+  function buildProjectNextSet(){
+    var set = {};
+    getAllTasks().forEach(function(t){
+      var pid = t.c.nextForProjectId;
+      if((t.c.tab === "next" || t.c.tab === "inbox") && t.c.checked !== true && typeof pid === "string") set[pid] = true;
+    });
+    return set;
+  }
   function projectHasActiveNext(projectId){
+    if(projectNextSetCache) return typeof projectId === "string" && projectNextSetCache.hasOwnProperty(projectId);
     // задачи, созданные со стола, лежат в Inbox с привязкой к проекту — это такие же задачи проекта, как next-действия
     return getAllTasks().some(function(t){
       return (t.c.tab === "next" || t.c.tab === "inbox") && t.c.checked !== true && t.c.nextForProjectId === projectId;
@@ -25917,11 +25979,17 @@
   // (ClaudeTabMod.sendTask → мост claudeSendTask). Какая вкладка выбрана, помнит только это устройство (localStorage `claudeTaskTabs_v1`:
   // {id задачи: {tab: id вкладки Claude, prev: прежнее состояние сундучка, t}}) — вкладки Claude на устройствах свои, в облако это не идёт.
   var CLAUDE_TASK_MAP_KEY = "claudeTaskTabs_v1";
-  function claudeTaskMapLoad(){
+  // claudeTaskMapMemo — карта, прочитанная один раз на время отрисовки списка (renderTaskTabList): на вкладке «Задачи в работе» каждая
+  // кнопка-сундучок читала и разбирала её заново по нескольку раз. Вне отрисовки (null) читается как раньше; в отрисовке записей нет.
+  var claudeTaskMapMemo = null;
+  function claudeTaskMapLoadRaw(){
     try{
       var o = JSON.parse(localStorage.getItem(CLAUDE_TASK_MAP_KEY) || "{}");
       return (o && typeof o === "object" && !Array.isArray(o)) ? o : {};
     }catch(e){ return {}; }
+  }
+  function claudeTaskMapLoad(){
+    return claudeTaskMapMemo || claudeTaskMapLoadRaw();
   }
   function claudeTaskMapSave(m){
     var keys = Object.keys(m);
@@ -28686,7 +28754,27 @@
       jointReadOnlyHintHtml +
       listHtml +
       (tasks.length === 0 ? '<div class="task-empty">Здесь пока нет задач.</div>' : '');
-    tasks.forEach(function(t){ bindTaskRow(t.id, tabKey); });
+    // Все строки — одним пакетом: подгонка карточек (замеры раскладки) выполняется разом после того, как построены все строки
+    // (taskFitBatchRun), а не по одной на каждую; тело строки берём из самого списка, а не поиском по всему документу
+    // (раньше document.querySelector на каждую строку — квадратичное время на длинных списках).
+    var prevProjectNextSet = projectNextSetCache;
+    if(tabKey === "projects") projectNextSetCache = buildProjectNextSet(); // «у проекта есть next?» — один проход по задачам, а не по проходу на каждый проект
+    var prevClaudeMapMemo = claudeTaskMapMemo;
+    claudeTaskMapMemo = claudeTaskMapLoadRaw(); // карта «задача → вкладка Claude» читается из localStorage один раз на список, а не по разу на каждую кнопку-сундучок
+    try{
+      taskFitBatchRun(function(){
+        var bodyById = {};
+        var bodyEls = container.querySelectorAll(".task-body[data-id]");
+        for(var bi = 0; bi < bodyEls.length; bi++){
+          var bid = bodyEls[bi].getAttribute("data-id");
+          if(!bodyById.hasOwnProperty(bid)) bodyById[bid] = bodyEls[bi];
+        }
+        tasks.forEach(function(t){ renderTaskRowView(t.id, tabKey, undefined, bodyById.hasOwnProperty(t.id) ? bodyById[t.id] : null); });
+      });
+    }finally{
+      projectNextSetCache = prevProjectNextSet;
+      claudeTaskMapMemo = prevClaudeMapMemo;
+    }
     if(queueParts){
       Array.prototype.forEach.call(container.querySelectorAll(".task-queue-sep"), function(sep){
         var kind = sep.getAttribute("data-queue") === "fix" ? "fix" : "plain";
@@ -28790,14 +28878,50 @@
   function setStyleIfChanged(el, prop, val){
     if(el.style[prop] !== val) el.style[prop] = val;
   }
+  // ПАКЕТНАЯ ПОДГОНКА (перф: вкладка задач долго открывалась). Раньше каждая строка при отрисовке списка сама мерила раскладку
+  // (offsetWidth / getComputedStyle / clientHeight) сразу после того, как её же разметку записали, — то есть по одному
+  // принудительному пересчёту раскладки на КАЖДУЮ строку, а потом ещё раз на каждую строку от общей перепроверки
+  // (MutationObserver → refitAllVisibleTaskBodies): у списка из сотен карточек это секунды, и время росло квадратично.
+  // Теперь запись и чтение разведены по фазам: сначала у ВСЕХ строк пишем, потом у ВСЕХ читаем, потом у ВСЕХ пишем результат —
+  // два пересчёта раскладки на весь список, сколько бы в нём ни было строк. Результат для каждой строки тот же.
+  // Пока taskFitDefer не null, идёт пакетная отрисовка списка: fitTaskActions только запоминает строку (подгонка — разом в конце,
+  // taskFitBatchRun); вне пакета fitTaskActions(body) работает как раньше (одна строка — тот же код в пакете из одной).
+  var taskFitDefer = null;
+  function taskFitBatchRun(fn){
+    if(taskFitDefer) return fn(); // уже внутри пакета — подгонку выполнит внешний
+    taskFitDefer = [];
+    try{ return fn(); }
+    finally{
+      var queued = taskFitDefer;
+      taskFitDefer = null;
+      fitTaskBodies(queued);
+    }
+  }
   function fitTaskActions(body){
     if(!body) return;
-    var actions = body.querySelector(".task-actions");
-    var textEl = body.querySelector(".task-text-view") || body.querySelector(".task-editable");
-    if(!actions || !textEl) return;
-    watchTaskBodyFit(body, actions);
-    if(taskCardize(body, actions)){ fitTaskCard(body, actions, textEl); return; }
-    fitTaskActionsNow(body, actions, textEl);
+    if(taskFitDefer){
+      if(!body.__fitQueued){ body.__fitQueued = true; taskFitDefer.push(body); }
+      return;
+    }
+    fitTaskBodies([body]);
+  }
+  function fitTaskBodies(bodies){
+    var cards = [], plain = [], i;
+    // фаза 0 (запись): наблюдатели и превращение строк в карточки
+    for(i = 0; i < bodies.length; i++){
+      var body = bodies[i];
+      if(!body) continue;
+      body.__fitQueued = false;
+      var actions = body.querySelector(".task-actions");
+      var textEl = body.querySelector(".task-text-view") || body.querySelector(".task-editable");
+      if(!actions || !textEl) continue;
+      watchTaskBodyFit(body, actions);
+      if(taskCardize(body, actions)) cards.push({body: body, actions: actions, textEl: textEl});
+      else plain.push({body: body, actions: actions, textEl: textEl});
+    }
+    if(cards.length) fitTaskCardsBatch(cards);
+    // строки не в виде карточки (редкий случай) — прежним путём, по одной
+    for(i = 0; i < plain.length; i++) fitTaskActionsNow(plain[i].body, plain[i].actions, plain[i].textEl);
   }
   // ---------------------------------------------------------------------
   // КАРТОЧКА ЗАДАЧИ (ТЗ 21.11). Любая строка с кнопкой приоритета (.task-flag-dot) — вкладки задач, «Все задачи
@@ -28844,36 +28968,66 @@
   // которое реально помещается (от размера шрифта и числа строк высота карточки не зависит). Развёрнутая (редактирование
   // — в строке .task-editable): высота по тексту, но не меньше свёрнутой.
   function fitTaskCard(body, actions, textEl){
-    // «развёрнута» — правка (поле .task-editable) или карточка архива комментариев, раскрытая тапом (comment-card-expanded)
-    var open = textEl.classList.contains("task-editable") || body.classList.contains("comment-card-expanded") || body.classList.contains("task-archive-expanded");
-    body.classList.toggle("task-card-open", open);
-    // следы прежней подгонки кнопок под последнюю строку (если строка раньше была обычной)
-    setStyleIfChanged(body, "paddingBottom", "");
-    setStyleIfChanged(actions, "top", "");
-    var w = body.offsetWidth;
-    var h = w ? w / (TASK_CARD_RATIO || 2.113) : 0;
-    if(open){ // редактирование: карточка растёт по тексту, но не ниже свёрнутой
-      setStyleIfChanged(body, "height", "");
-      setStyleIfChanged(body, "minHeight", h ? (Math.round(h * 10) / 10) + "px" : "");
-      setStyleIfChanged(textEl, "maxHeight", "");
-      textEl.style.removeProperty("-webkit-line-clamp");
-      return;
+    fitTaskCardsBatch([{body: body, actions: actions, textEl: textEl}]);
+  }
+  // Тот же расчёт, что был в fitTaskCard для одной карточки, но по списку: запись у всех → чтение у всех → запись у всех.
+  function fitTaskCardsBatch(items){
+    var i, it;
+    // фаза 1 (запись): сброс следов прежней подгонки
+    for(i = 0; i < items.length; i++){
+      it = items[i];
+      // «развёрнута» — правка (поле .task-editable) или карточка архива комментариев, раскрытая тапом (comment-card-expanded)
+      it.open = it.textEl.classList.contains("task-editable") || it.body.classList.contains("comment-card-expanded") || it.body.classList.contains("task-archive-expanded");
+      it.body.classList.toggle("task-card-open", it.open);
+      // следы прежней подгонки кнопок под последнюю строку (если строка раньше была обычной)
+      setStyleIfChanged(it.body, "paddingBottom", "");
+      setStyleIfChanged(it.actions, "top", "");
     }
-    setStyleIfChanged(body, "minHeight", "");
-    if(TASK_CARD_ASPECT_OK === false) setStyleIfChanged(body, "height", h ? (Math.round(h * 10) / 10) + "px" : "");
-    // сначала снимаем свой прошлый предел, иначе измерение свободного места упрётся в него же
-    textEl.style.maxHeight = "";
-    textEl.style.removeProperty("-webkit-line-clamp");
-    var cs = window.getComputedStyle(textEl);
-    var fs = parseFloat(cs.fontSize) || 14;
-    var lh = parseFloat(cs.lineHeight);
-    if(!isFinite(lh) || lh <= 0) lh = fs * 1.5;
-    var padV = (parseFloat(cs.paddingTop) || 0) + (parseFloat(cs.paddingBottom) || 0);
-    var avail = textEl.clientHeight - padV;
-    if(avail <= 0) return;
-    var lines = Math.max(1, Math.floor((avail + 1) / lh));
-    textEl.style.maxHeight = (lines * lh + padV) + "px";
-    textEl.style.setProperty("-webkit-line-clamp", String(lines));
+    // фаза 2 (чтение): ширина карточки — один пересчёт раскладки на весь список
+    for(i = 0; i < items.length; i++){
+      it = items[i];
+      var w = it.body.offsetWidth;
+      it.h = w ? w / (TASK_CARD_RATIO || 2.113) : 0;
+    }
+    // фаза 3 (запись): высота/предел текста
+    for(i = 0; i < items.length; i++){
+      it = items[i];
+      if(it.open){ // редактирование: карточка растёт по тексту, но не ниже свёрнутой
+        setStyleIfChanged(it.body, "height", "");
+        setStyleIfChanged(it.body, "minHeight", it.h ? (Math.round(it.h * 10) / 10) + "px" : "");
+        setStyleIfChanged(it.textEl, "maxHeight", "");
+        it.textEl.style.removeProperty("-webkit-line-clamp");
+        continue;
+      }
+      setStyleIfChanged(it.body, "minHeight", "");
+      if(TASK_CARD_ASPECT_OK === false) setStyleIfChanged(it.body, "height", it.h ? (Math.round(it.h * 10) / 10) + "px" : "");
+      // сначала снимаем свой прошлый предел, иначе измерение свободного места упрётся в него же
+      if(it.textEl.style.maxHeight) it.textEl.style.maxHeight = "";
+      it.textEl.style.removeProperty("-webkit-line-clamp");
+    }
+    // фаза 4 (чтение): сколько строк реально помещается — второй (и последний) пересчёт раскладки
+    for(i = 0; i < items.length; i++){
+      it = items[i];
+      it.lines = 0;
+      if(it.open) continue;
+      var cs = window.getComputedStyle(it.textEl);
+      var fs = parseFloat(cs.fontSize) || 14;
+      var lh = parseFloat(cs.lineHeight);
+      if(!isFinite(lh) || lh <= 0) lh = fs * 1.5;
+      var padV = (parseFloat(cs.paddingTop) || 0) + (parseFloat(cs.paddingBottom) || 0);
+      var avail = it.textEl.clientHeight - padV;
+      if(avail <= 0) continue;
+      it.lines = Math.max(1, Math.floor((avail + 1) / lh));
+      it.lh = lh;
+      it.padV = padV;
+    }
+    // фаза 5 (запись): предел текста по числу строк
+    for(i = 0; i < items.length; i++){
+      it = items[i];
+      if(!it.lines) continue;
+      it.textEl.style.maxHeight = (it.lines * it.lh + it.padV) + "px";
+      it.textEl.style.setProperty("-webkit-line-clamp", String(it.lines));
+    }
   }
   // Подгонка считается по раскладке строк на момент вызова, а раскладка потом может поменяться сама, без события resize и без
   // нашего вызова: подгрузился шрифт или словарь переносов (строк стало больше/меньше), поменялись поля окна, ширина значков,
@@ -28887,9 +29041,11 @@
     taskFitRaf = 0;
     var list = taskFitQueue || [];
     taskFitQueue = [];
+    var alive = [];
     for(var i = 0; i < list.length; i++){
-      if(document.body.contains(list[i])) fitTaskActions(list[i]);
+      if(document.body.contains(list[i])) alive.push(list[i]);
     }
+    if(alive.length) fitTaskBodies(alive);
   }
   function onTaskFitResize(entries){
     for(var i = 0; i < entries.length; i++){
@@ -28972,6 +29128,7 @@
   // открыта не вкладка задач — querySelectorAll просто ничего не найдёт, безвредно.
   function refitAllVisibleTaskBodies(){
     var bodies = document.querySelectorAll(".task-body");
+    var all = [];
     for(var i = 0; i < bodies.length; i++){
       var body = bodies[i];
       // ширина строки могла измениться (ресайз/смена размера шрифта) — а значит и то, сколько строк
@@ -28984,8 +29141,9 @@
         var expandedMap = body.closest("#commentListWrap") ? expandedCommentIds : expandedTaskIds;
         updateTaskExpandBtn(body, id, expandedMap);
       }
-      fitTaskActions(body);
+      all.push(body);
     }
+    if(all.length) fitTaskBodies(all);
     deskTasksRelayout(); // карточки на столе: высота после подгонки могла измениться
   }
   window.addEventListener("resize", refitAllVisibleTaskBodies);
@@ -29139,8 +29297,8 @@
     btn.addEventListener("click", function(){ openTaskProjectPicker(id, btn, after); });
   }
 
-  function renderTaskRowView(id, tabKey, onAfterAction){
-    var body = document.querySelector('.task-body[data-id="' + id + '"]');
+  function renderTaskRowView(id, tabKey, onAfterAction, bodyEl){
+    var body = bodyEl || document.querySelector('.task-body[data-id="' + id + '"]');
     var task = getTaskById(id);
     if(!body || !task) return;
     var isProjectsTab = task.c.tab === "projects";
@@ -31880,7 +32038,6 @@
   checkForSharedFile();
   try{ pullNativeQuickTasks(); }catch(e){ if(window.Debug) window.Debug.log("Быстрая задача: " + (e && e.message ? e.message : e)); }
   try{ pushQuickTaskTheme(); }catch(e){}
-  try{ applyFloatingClockFromState(); }catch(e){} // плавающие часы и стиль: запись из state (пришла раньше) → оболочка; нет записи — публикуем настройку устройства
   try{ ensureItemCards().drainPendingTasks(true); }catch(e){ if(window.Debug) window.Debug.log("Очередь QR-задач: " + (e && e.message ? e.message : e)); }
   try{ drainWidgetTasks(); }catch(e){} // задачи, отмеченные двойным нажатием в виджете, пока приложение было закрыто
   try{ drainWidgetNotes(); }catch(e){} // заметки, снятые с виджета двойным нажатием, пока приложение было закрыто
