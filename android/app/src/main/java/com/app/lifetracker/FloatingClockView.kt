@@ -1,6 +1,7 @@
 package com.app.lifetracker
 // Версия: 2.0 (07.12)
 // Версия: 1.2 (03.12) — стиль «Остров»: сторона слияния с капсулой острова (`setMerge`, плавно за 160 мс): обращённый к острову край капсулы становится прямым ([IslandMerge]). Откат: FloatingClockView.kt 1.1.
+// Версия: 1.2 (07.12) — на планшете опорная высота часов (100 %) не больше строки состояния за вычетом полей по 2 dp, часы по её середине (islandMetrics). Откат: FloatingClockView.kt 1.1.
 // Версия: 1.1 (02.12) — 11-й стиль «Остров»: чёрная пилюля с белыми цифрами, высота и отступ сверху — как у плавающего острова ([InAppIsland]); размеры острова считает [islandMetrics]. Откат: FloatingClockView.kt 1.0.
 // Версия: 1.0 (01.12) — 10 стилей плавающих часов: Классика, Неон, LCD, Терминал, Стикер, Флип-табло, Кольцо секунд, Пиксель, Тонкая линия, Циферблат. Одна и та же отрисовка — и в окне поверх приложений, и в превью на странице настроек.
 
@@ -53,7 +54,29 @@ class FloatingClockView(ctx: Context) : View(ctx) {
             val base = InAppIsland.designWidthPx(ctx)
             val h = (base * 0.0878f).roundToInt().coerceAtLeast(1)
             val top = max((2f * dm.density).roundToInt(), (base * 0.0077f).roundToInt())
+            // планшет: капсула острова (до 440 dp шириной) выше строки состояния, и часы вылезали за неё вниз. Опорную высоту
+            // (100 % бегунка) ограничиваем строкой состояния с полем по 2 dp сверху и снизу и ставим по её середине
+            val large = try {
+                ctx.resources.configuration.smallestScreenWidthDp >= 600
+            } catch (e: Exception) {
+                false
+            }
+            val sb = statusBarHeightPx(ctx)
+            if (large && sb > 0) {
+                val pad = (2f * dm.density).roundToInt()
+                val fit = (sb - 2 * pad).coerceAtLeast(1)
+                if (h > fit) return Point(fit, pad)
+            }
             return Point(h, top)
+        }
+
+        /** Высота строки состояния, px (0 — не удалось узнать). */
+        private fun statusBarHeightPx(ctx: Context): Int = try {
+            val r = ctx.resources
+            val id = r.getIdentifier("status_bar_height", "dimen", "android")
+            if (id > 0) r.getDimensionPixelSize(id) else 0
+        } catch (e: Exception) {
+            0
         }
 
         /** Наименьший размер плавающих часов, %: высота окна равна высоте плавающего острова. Он же размер по умолчанию. */
