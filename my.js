@@ -1,6 +1,7 @@
 /* ===========================================================================
    my.js
    Основная логика приложения «График чтения Библии»
+    Версия: 176.0 (07.12) — «Карта дней года»: нажатие на день открывает не статистику за день, а экран дня — такой же, как «Сегодня», с карточками (today.js 7.0, `TodayTab.renderDay`). `renderYearDayDetail` теперь только зовёт его; данные для карточек — `dayActivityItems` (чтение, доп. счётчик, задачи целей, выполненные задачи, новые заметки, настроение, с временем отметки), комментарий дня и комментарии карты — `dayExtras`/`dayExtrasMount` (те же `renderYearDayNoteView` и `renderYearCustomCommentsSection`). Пока открыт экран дня, `refreshYearGridIfOpen` карту не перерисовывает (иначе вышибала бы из дня). Откат: my.js 175.0.
     Версия: 175.0 (07.12)
     Версия: 174.3 (07.12) — плавающие часы (галочка, стиль, размер, фиксация) больше не передаются по синхронизации между устройствами одного аккаунта: убрана запись `state["__floatingClock"]` и её применение на других устройствах (`saveFloatingClockToState`, `applyFloatingClockFromState`); настройки живут только в оболочке этого устройства. «Зафиксировать плавающий таймер» из кнопки стала галочкой «Зафиксировать положение часов». Откат: my.js 174.2.
     Версия: 174.2 (07.12) — «Стол»: при правке карточки задачи `applyLift` больше не прокручивает окно за кареткой (на столе подъём над клавиатурой не нужен, стол двигается только жестами); вместе с desk.js 14.2. Откат: my.js 174.1.
@@ -13170,7 +13171,11 @@
   function renderSettingsTabToday(){
     var ic = ensureItemCards();
     if(!window.TodayTab || !ic || typeof ic.todayCardNode !== "function") return;
-    window.TodayTab.render({
+    window.TodayTab.render(todayApiObject(ic));
+  }
+  // всё, что экрану «Сегодня» (today.js) отдаёт приложение; тот же объект получает и экран дня «Карты дней года» (renderYearDayDetail)
+  function todayApiObject(ic){
+    return {
       cardNode: function(){ return ic.todayCardNode(); },
       run: function(){ ic.todayRun(); },
       ipkdPreview: ipkdTodayPreview,
@@ -13181,8 +13186,22 @@
       taskAlive: deskTaskAlive,
       taskRowHtml: function(id){ return buildTaskRowHtml({id: id}); },
       taskMount: function(id, onAfter){ renderTaskRowView(id, "today", onAfter); },
-      taskSig: deskTasksApi.sig
-    });
+      taskSig: deskTasksApi.sig,
+      // экран дня «Карты дней года»: что отмечено в день, комментарий дня, открытие заметки
+      dayItems: dayActivityItems,
+      dayExtras: function(dayTs){
+        migrateHourNotesToNotes();
+        return { note: !!(isHourNotesEnabled() || getHourNoteForDay(dayTs)), comments: getYearCommentsForDay(dayTs).length > 0 };
+      },
+      dayExtrasMount: function(dayTs){
+        if(document.getElementById("yearDayNoteSection")) renderYearDayNoteView(dayTs, getHourNoteForDay(dayTs));
+        if(document.getElementById("yearCustomCommentsSection")) renderYearCustomCommentsSection(dayTs);
+      },
+      openNote: function(name){
+        switchSettingsTab("set2s_1");
+        if(MdEditor && MdEditor.openNoteExternally) MdEditor.openNoteExternally(name);
+      }
+    };
   }
   // ===== ВКЛАДКА «ПРОГРЕСС» (set2s_12) =====
   // Прогресс-бары и счётчики (общий прогресс, часы за месяц/год, личные цели, «пропущено дней») раньше стояли в шапке над
@@ -24016,94 +24035,81 @@
     }
     renderYearDayDetail(dayTs);
   }
+  // Экран дня — тот же экран, что «Сегодня» (today.js), только за выбранный день: заголовок с датой, комментарий дня и карточки по времени
+  // (мероприятия, записи дневника и всё, что отмечено в этот день — dayActivityItems). Сегодняшняя клетка открывает полный экран «Сегодня».
   function renderYearDayDetail(dayTs){
     var container = document.getElementById("settingsTabContent");
     if(!container) return;
-
-    var readingByDay = getReadingCountsByDay();
-    var serviceByDay = getServiceMinutesByDay();
-    var moodsByDay = getMoodsByDay();
-    var goalsByDay = getGoalCompletionsByDay();
-    var tasksByDay = getTaskCompletionsByDay();
-
-    var chapters = readingByDay[dayTs] || 0;
-    var minutes = serviceByDay[dayTs] || 0;
-    var moods = moodsByDay[dayTs] || [];
-    var goalsDone = goalsByDay[dayTs] || [];
-    var tasksDone = tasksByDay[dayTs] || [];
-    // новые заметки "Моих заметок", созданные в этот день.
-    var notesCreated = getNoteCreationsForDay(dayTs);
-
-    var d = new Date(dayTs);
-    var weekdayLabel = WEEKDAY_NAMES_FULL[d.getDay()];
-    var rows = "";
-
-    if(chapters > 0){
-      rows += '<div class="year-day-stat-row"><span class="year-day-stat-icon">📖</span><span>' +
-        chapters + " " + pluralRu(chapters, ["глава","главы","глав"]) + " прочитано</span></div>";
+    var ic = ensureItemCards();
+    if(window.TodayTab && window.TodayTab.renderDay && ic && typeof ic.todayCardNode === "function"){
+      window.TodayTab.renderDay(todayApiObject(ic), dayTs);
+    } else {
+      container.innerHTML = '<div class="year-day-empty">Экран дня сейчас недоступен.</div>';
     }
-    if(minutes > 0){
-      rows += '<div class="year-day-stat-row"><span class="year-day-stat-icon">🕓</span><span>Дополнительный счётчик: ' +
-        formatHHMM(minutes) + '</span></div>';
-    }
-    if(goalsDone.length){
-      var goalsHtml = goalsDone.map(function(g){
-        return '<div class="year-day-goal-item">' + escapeHtml(g.taskText || "Без названия") +
-          ' <span class="year-day-goal-source">— ' + escapeHtml(g.goalTitle || "Без названия") + '</span></div>';
-      }).join("");
-      rows += '<div class="year-day-stat-row"><span class="year-day-stat-icon">🎯</span><span>Выполненные задачи целей:' + goalsHtml + '</span></div>';
-    }
-    if(tasksDone.length){
-      // ТЗ пользователя от 13.09: в этом списке показываем только первые три строки текста задачи
-      // (сама задача при этом никак не укорачивается — здесь просто визуальная обрезка через
-      // .year-day-task-item, см. components.css, тем же приёмом line-clamp, что нигде в проекте
-      // раньше не применялся, поэтому свой отдельный класс, а не общий .year-day-goal-item — тот
-      // делят с "целями" и "заметками" выше/ниже, которые обрезать не просили).
-      var tasksHtml = tasksDone.map(function(t){
-        return '<div class="year-day-goal-item year-day-task-item">' + escapeHtml(t.text || "Без названия") +
-          ' <span class="year-day-goal-source">— ' + escapeHtml(TASK_TAB_TITLES[t.tab] || t.tab || "") + '</span></div>';
-      }).join("");
-      rows += '<div class="year-day-stat-row"><span class="year-day-stat-icon">✅</span><span>Выполненные задачи:' + tasksHtml + '</span></div>';
-    }
-    if(notesCreated.length){
-      // formatInline — тот же формат "[[ссылка]]", что и везде в приложении (см. formatInline
-      // выше): клик по ней уже подхватывается общим делегированным обработчиком на
-      // #settingsTabContent (переключает на "Мои заметки" и открывает нужную заметку, создавая её
-      // заново, если она была с тех пор удалена/переименована — как и у любой другой [[ссылки]] в
-      // приложении).
-      var notesHtml = notesCreated.map(function(n){
-        return '<div class="year-day-goal-item">' + formatInline("[[" + n.name + "]]") + '</div>';
-      }).join("");
-      rows += '<div class="year-day-stat-row"><span class="year-day-stat-icon">📝</span><span>Новые заметки:' + notesHtml + '</span></div>';
-    }
-    if(moods.length){
-      var moodHtml = moods.map(function(m){ return m.emoji + " " + escapeHtml(m.label); }).join(", ");
-      rows += '<div class="year-day-stat-row"><span class="year-day-stat-icon">🙂</span><span>Настроение: ' + moodHtml + '</span></div>';
-    }
-    if(!rows){
-      rows = '<div class="year-day-empty">В этот день активность не отмечена.</div>';
-    }
-
-    // блок с комментарием этого дня: показываем, если функция сейчас включена в настройках.
-    migrateHourNotesToNotes(); // старые комментарии, если ещё не перенесены, — в заметки (ничего не делает, если переносить нечего)
-    var existingNote = getHourNoteForDay(dayTs);
-    var showNotes = isHourNotesEnabled() || existingNote;
-
-    // личные комментарии из шапки, скопированные на этот день (см. createYearCommentCopy) —
-    // независимый от вкладки "комментарии" список, показывается всегда, если для этого дня есть
-    // хоть одна такая запись.
-    var yearComments = getYearCommentsForDay(dayTs);
-
-    container.innerHTML =
-      '<div class="year-grid-tab-title">' + escapeHtml(weekdayLabel.charAt(0).toUpperCase() + weekdayLabel.slice(1)) + '</div>' +
-      '<div class="year-day-modal-title">' + escapeHtml(formatDayFull(dayTs)) + '</div>' +
-      rows +
-      (showNotes ? '<div class="year-day-note-section" id="yearDayNoteSection"></div>' : '') +
-      (yearComments.length ? '<div class="year-day-note-section" id="yearCustomCommentsSection"></div>' : '');
     container.scrollTop = 0;
-
-    if(showNotes) renderYearDayNoteView(dayTs, existingNote);
-    if(yearComments.length) renderYearCustomCommentsSection(dayTs);
+  }
+  // Что отмечено в день dayTs (начало дня): [{at (мс; 0 — время неизвестно), kind, icon, title, sub?, note?}]. Те же виды активности, что красят клетку карты
+  // (чтение, доп. счётчик, задачи целей, выполненные задачи) плюс новые заметки и настроение; у каждой записи — время отметки, чтобы карточки встали в ленту дня по времени.
+  function dayActivityItems(dayTs){
+    var out = [];
+    var chapters = 0, chapT = 0;
+    Object.keys(state).forEach(function(k){
+      if(k.indexOf("|") === -1) return;
+      var rec = state[k];
+      if(!rec || rec.c !== true || startOfDay(rec.t) !== dayTs) return;
+      chapters++;
+      if(rec.t > chapT) chapT = rec.t;
+    });
+    if(chapters > 0) out.push({at: chapT, kind: "read", icon: "📖", title: chapters + " " + pluralRu(chapters, ["глава","главы","глав"]) + " прочитано"});
+    var minutes = 0, minT = 0;
+    Object.keys(state).forEach(function(k){
+      var rec = state[k];
+      if(k.indexOf("hourlog:") === 0){
+        if(!rec || typeof rec.c !== "number" || startOfDay(rec.t) !== dayTs) return;
+        minutes += rec.c;
+        if(rec.t > minT) minT = rec.t;
+      } else if(k === "hourday:" + dayTs){
+        if(rec && typeof rec.c === "number") minutes += rec.c; // итог за старый день: времени отметки нет
+      }
+    });
+    if(minutes > 0) out.push({at: minT, kind: "service", icon: "🕓", title: "Дополнительный счётчик: " + formatHHMM(minutes)});
+    Object.keys(state).forEach(function(k){
+      if(k.indexOf("goalcompletion:") !== 0) return;
+      var rec = state[k];
+      if(!rec || !rec.c || startOfDay(rec.t) !== dayTs) return;
+      out.push({at: rec.t, kind: "goal", icon: "🎯", title: rec.c.taskText || "Без названия", sub: rec.c.goalTitle || "Без названия"});
+    });
+    Object.keys(state).forEach(function(k){
+      if(k.indexOf("taskcompletion:") !== 0) return;
+      var rec = state[k];
+      if(!rec || !rec.c) return;
+      // день и время выполнения — из ключа "taskcompletion:<ts>-<rand>" (t записи меняется при правке текста, см. getTaskCompletionsByDay)
+      var keyTs = Number((k.slice("taskcompletion:".length).split("-")[0]));
+      var at = keyTs > 0 ? keyTs : rec.t;
+      if(startOfDay(at) !== dayTs) return;
+      out.push({at: at, kind: "task", icon: "✅", title: rec.c.text || "Без названия", sub: TASK_TAB_TITLES[rec.c.tab] || rec.c.tab || ""});
+    });
+    try{
+      getGroupArchivedTasksClosedByMe().forEach(function(t){
+        if(!t.c.checkedAt || startOfDay(t.c.checkedAt) !== dayTs) return;
+        out.push({at: t.c.checkedAt, kind: "task", icon: "✅", title: t.c.text || "Без названия", sub: TASK_TAB_TITLES.jointtasks || ""});
+      });
+    }catch(e){}
+    getNoteCreationsForDay(dayTs).forEach(function(n){
+      out.push({at: n.t, kind: "note", icon: "📝", title: "Новая заметка: " + n.name, note: n.name});
+    });
+    try{
+      var floor = Mood.getMoodDataResetAt(), byKey = {};
+      Mood.moodCategoriesResolved().forEach(function(c){ byKey[c.key] = c; });
+      Object.keys(state).forEach(function(k){
+        if(k.indexOf("moodlog:") !== 0) return;
+        var rec = state[k];
+        if(!rec || typeof rec.c !== "string" || rec.t < floor || startOfDay(rec.t) !== dayTs) return;
+        var cat = byKey[rec.c];
+        if(cat) out.push({at: rec.t, kind: "mood", icon: cat.emoji, title: cat.label});
+      });
+    }catch(e2){}
+    return out;
   }
 
   var PENCIL_ICON_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"></path><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"></path></svg>';
@@ -24435,6 +24441,7 @@
     // на вкладке «Карта дней года» сейчас может быть карта привычки/настроений (список в заголовке, mapsnav.js) — её не затираем
     var shownMap = window.MapsNav ? window.MapsNav.shown() : "";
     if(shownMap && shownMap !== "year") return;
+    if(yearDayDetailOpen) return; // на экране день (комментарий, карточки): карту под ним не перерисовываем, при «назад» она строится заново
     if(yearBtn && yearBtn.classList.contains("active")) renderSettingsTabYear();
   }
 

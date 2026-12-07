@@ -1,5 +1,6 @@
 /* ===========================================================================
    today.js
+   Версия: 7.0 (07.12) — экран дня «Карты дней года»: нажатие на день карты открывает не статистику, а такой же экран, как «Сегодня», только за выбранный день (`TodayTab.renderDay(api, dayTs)`). Заголовок — «Вторник, 3 ноября 2026» (за сегодня — «Сегодня, 7 декабря» и весь экран «Сегодня»: «Привет» агентам, задачи агентам, ИПКД, кнопка записи). Лента дня — карточки по времени: мероприятия календаря, записи дневника и то, что отмечено в этот день: прочитанные главы, доп. счётчик, задачи целей, выполненные задачи, новые заметки (нажатие открывает заметку), настроение (источник `activityItems`, данные — `api.dayItems(dayTs)`). Над лентой — комментарий дня и комментарии карты (`api.dayExtras` / `api.dayExtrasMount`). Нет ничего — «В этот день ничего не отмечено». Откат: today.js 6.0.
    Версия: 6.0 (07.12) — (1) заголовок «Сегодняшняя история» убран. (2) Карточки мероприятий календаря стали частью единой ленты дня: больше не отдельный блок под кнопкой «дневник» и не два ряда, а строка на всю ширину, как карточка задачи, высотой вдвое меньше свёрнутой задачи (ширина / `--tc-ratio` / 2); вид тот же (заливка и цвет текста — как в календаре, время и название, нажатие открывает мероприятие). Лента сортируется по времени: мероприятия, записи дневника, строки автоматизаций и карточки задач агентам встают друг между другом (10:00 мероприятие — 12:00 запись — 13:00 мероприятие); новые виды карточек добавляются как источник в `SOURCES` (функция (day, now) → [{at, …}]). Мероприятие, начавшееся вчера, стоит в начале дня. Откат: today.js 5.0.
    Версия: 5.0 (06.12) — (1) тонкая колонка календаря справа убрана; вместо неё под кнопкой «дневник» карточки сегодняшних мероприятий (`CalendarTab.dayCards`): то же соотношение сторон, что у свёрнутой задачи (`--tc-ratio`, высота = ширина / --tc-ratio), заливка — цвет мероприятия в календаре (личное / общее / задача / скрытое / прошедшее — как блок в календаре), цвет текста — как в календаре (`--cal-*-fg`); в карточке время и название; нажатие открывает именно это мероприятие поверх экрана (`CalendarTab.openOver`), выход из формы — обратно на «Сегодня»; блок виден, только если на сегодня есть нескрытые мероприятия, обновляется раз в 20 секунд, при возврате в приложение и после закрытия формы. (2) Крестик «удалить» у карточки записи стоит ровно там же, где часы у карточки задачи (тот же ряд кнопок `.task-actions-r`, те же размеры, поле 12px снизу и справа `--tc-pad-r`) — в обычном и развёрнутом виде. (3) Поле записи при вводе поднимается над клавиатурой тем же механизмом, что задачи (my.js `initTaskKeyboardLift`, `.today-diary-edit`): клавиатура перекрывает страницу, нижний ряд вкладок остаётся на месте; фокус без собственной прокрутки браузера (`focusNoScroll`), у новой записи подъём пересчитывается `AppKeyboard.settleNewRow`. Откат: today.js 4.3.
    Версия: 4.3 (06.12)
@@ -28,6 +29,8 @@
      agentTasksToday() — задачи агентам «по часам» на сегодня: [{id, at, label, state: "planned" | "waiting" | "sent" | "skip", n}] (необязательно).
      taskAlive(id), taskRowHtml(id), taskMount(id, onAfter), taskSig(id) — (необязательно) настоящая карточка задачи под строкой автоматизации: та же задача, тот же код
      и те же кнопки, что на вкладках задач и на столе (my.js: buildTaskRowHtml + renderTaskRowView); сделано здесь — делается везде. Без них строка называет задачу в кавычках.
+   Экран дня «Карты дней года»: TodayTab.renderDay(api, dayTs) — тот же api плюс dayItems(dayTs) → [{at (0 — время неизвестно), kind: read|service|goal|task|note|mood, icon, title, sub?, note?}] (что отмечено в день),
+      dayExtras(dayTs) → {note, comments} и dayExtrasMount(dayTs) (комментарий дня и комментарии карты над лентой), openNote(имя) (нажатие на карточку новой заметки). Все необязательные.
    Наружу: TodayTab.tasksChanged() — состав задач изменился (выполнена/удалена где угодно); TodayTab.refreshTask(id) — у задачи изменился вид карточки.
    Число в заголовке обновляется при смене суток (раз в минуту и при возврате в приложение).
    Стили вставляет сам модуль; без flex-gap и inset (старый WebView Android 5.0).
@@ -49,12 +52,20 @@
   var watching = false;
   var renderToken = 0; // ответ проверки ИПКД от устаревшей отрисовки игнорируется
   var diaryActiveId = ""; // запись, которая сейчас правится (пустая запись без правки не показывается и стирается)
+  var dayMode = false;   // экран открыт с карты дней года (renderDay), а не вкладкой «Сегодня»
+  var viewTs = 0;        // начало показанного дня (мс); 0 — сегодня
+  var hasExtras = false; // над лентой есть комментарий дня / комментарии карты
 
   function dayKey(){
     var d = new Date();
     return d.getFullYear() + "-" + d.getMonth() + "-" + d.getDate();
   }
+  var WEEKDAYS = ["Воскресенье", "Понедельник", "Вторник", "Среда", "Четверг", "Пятница", "Суббота"];
   function titleText(){
+    if(viewTs){
+      var v = new Date(viewTs);
+      return WEEKDAYS[v.getDay()] + ", " + v.getDate() + " " + MONTHS[v.getMonth()] + " " + v.getFullYear();
+    }
     var d = new Date();
     return "Сегодня, " + d.getDate() + " " + MONTHS[d.getMonth()];
   }
@@ -103,7 +114,19 @@
       ".today-ev-card.cal-hid{background:var(--cal-hid,var(--cal-color,var(--wood))) !important;color:var(--cal-hid-fg,var(--cal-fg,var(--parchment))) !important;}" +
       ".today-ev-card:active{filter:brightness(.94);}" +
       ".today-ev-time{font-size:.8em;font-weight:bold;opacity:.85;font-variant-numeric:tabular-nums;}" +
-      ".today-ev-title{overflow:hidden;word-break:break-word;display:-webkit-box;-webkit-box-orient:vertical;}";
+      ".today-ev-title{overflow:hidden;word-break:break-word;display:-webkit-box;-webkit-box-orient:vertical;}" +
+      // экран дня: пустая сетка (кнопки записи нет) не занимает места; карточки того, что отмечено в день, — вид свёрнутой задачи с цветным корешком слева
+      ".today-cards-tab .item-cards-grid:empty{display:none;}" +
+      ".today-auto > .today-auto-stat{padding:2px 0 4px;}" +
+      ".today-stat-card{position:relative;box-sizing:border-box;display:block;width:100%;overflow:hidden;margin:0;padding:6px 12px 6px 20px;border:2px solid var(--tc-line,#e9e0f1);border-radius:14px;background:var(--parchment);color:var(--ink);}" +
+      ".today-stat-card::before{content:\"\";position:absolute;left:0;top:0;bottom:0;width:7px;background:#9cdb4e;}" +
+      ".today-stat-read::before{background:#40d5b5;}.today-stat-service::before{background:#ffd23f;}.today-stat-goal::before{background:#ff9f43;}" +
+      ".today-stat-task::before{background:#9cdb4e;}.today-stat-note::before{background:#8d78df;}.today-stat-mood::before{background:#ff6fb5;}" +
+      ".today-stat-card[data-note]{cursor:pointer;-webkit-tap-highlight-color:transparent;}.today-stat-card[data-note]:active{filter:brightness(.94);}" +
+      ".today-stat-time{font-size:.8em;font-weight:bold;opacity:.85;font-variant-numeric:tabular-nums;}" +
+      ".today-stat-text{word-break:break-word;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;overflow:hidden;}" +
+      ".today-stat-sub{font-size:.85em;opacity:.7;word-break:break-word;}" +
+      "#todayDayExtras{padding:2px 0 6px;}";
     document.head.appendChild(st);
   }
   function grid(){ return document.getElementById(GRID_ID); }
@@ -118,7 +141,7 @@
   function p2(n){ return (n < 10 ? "0" : "") + n; }
   function hhmm(ts){ var d = new Date(ts); return p2(d.getHours()) + ":" + p2(d.getMinutes()); }
   function dayInfo(){
-    var d = new Date();
+    var d = viewTs ? new Date(viewTs) : new Date();
     return {
       y: d.getFullYear(), mo: d.getMonth(), d: d.getDate(), wd: (d.getDay() + 6) % 7,
       start: new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime(),
@@ -233,7 +256,7 @@
     var out = [], CT = window.CalendarTab;
     if(!CT || typeof CT.dayCards !== "function") return out;
     var list = [];
-    try{ list = CT.dayCards(now) || []; }catch(e){ list = []; }
+    try{ list = CT.dayCards(viewTs || now) || []; }catch(e){ list = []; }
     list.forEach(function(c){
       if(!c) return;
       out.push({ at: Math.max(Number(c.at) || 0, day.start), text: "", ev: c, up: false });
@@ -241,11 +264,26 @@
     return out;
   }
 
-  var SOURCES = [helloItems, taskItems, diaryItems, eventItems];
+  // то, что отмечено в этот день (чтение, доп. счётчик, задачи, заметки, настроение): данные отдаёт api.dayItems(начало дня); только на экране дня
+  function activityItems(day, now){
+    var out = [], arr = [];
+    if(!dayMode) return out;
+    try{ arr = (api && typeof api.dayItems === "function" && api.dayItems(day.start)) || []; }catch(e){ arr = []; }
+    arr.forEach(function(x){
+      if(!x || !x.title) return;
+      var known = Number(x.at) > 0;
+      out.push({ at: known ? Number(x.at) : day.start, noTime: !known, text: "", stat: x, up: false });
+    });
+    return out;
+  }
+  // за прошлый день ни «Привета» агентам, ни задач агентам по часам нет — только то, что было
+  function sources(){
+    return viewTs ? [diaryItems, eventItems, activityItems] : [helloItems, taskItems, diaryItems, eventItems, activityItems];
+  }
 
   function collectAuto(){
     var day = dayInfo(), now = Date.now(), all = [];
-    SOURCES.forEach(function(src){
+    sources().forEach(function(src){
       try{ all = all.concat(src(day, now) || []); }catch(e){}
     });
     all.sort(function(a, b){ return a.at - b.at; });
@@ -495,12 +533,46 @@
     if(!ok) paintAuto();
   }
 
+  // экран дня без единой карточки и без комментария: одна строка вместо пустого места
+  function setEmpty(on){
+    var g = grid();
+    if(!g || !g.parentNode) return;
+    var el = document.getElementById("todayDayEmpty");
+    on = !!(on && dayMode && !hasExtras);
+    if(on && !el){
+      el = document.createElement("div");
+      el.id = "todayDayEmpty";
+      el.className = "mood-diagram-empty";
+      el.textContent = viewTs ? "В этот день ничего не отмечено." : "Сегодня пока ничего не отмечено.";
+      g.parentNode.appendChild(el);
+    }else if(!on && el && el.parentNode){
+      el.parentNode.removeChild(el);
+    }
+  }
+  // комментарий дня и комментарии карты над лентой (разметку и правку отдаёт my.js: api.dayExtras / api.dayExtrasMount)
+  function mountExtras(){
+    hasExtras = false;
+    var g = grid();
+    if(!dayMode || !g || !g.parentNode || !api || typeof api.dayExtras !== "function") return;
+    var ts = viewTs || dayInfo().start, x = null;
+    try{ x = api.dayExtras(ts); }catch(e){ x = null; }
+    if(!x || (!x.note && !x.comments)) return;
+    var box = document.createElement("div");
+    box.id = "todayDayExtras";
+    box.innerHTML = (x.note ? '<div class="year-day-note-section" id="yearDayNoteSection"></div>' : '') +
+      (x.comments ? '<div class="year-day-note-section" id="yearCustomCommentsSection"></div>' : '');
+    g.parentNode.insertBefore(box, g.nextSibling);
+    hasExtras = true;
+    try{ if(typeof api.dayExtrasMount === "function") api.dayExtrasMount(ts); }catch(e2){}
+  }
+
   // блок под сеткой карточек; пусто — блока нет (как у карточки «ИПКД»: ни заголовка, ни пустого места)
   function paintAuto(){
     var g = grid();
     if(!g || !g.parentNode) return;
     var host = g.parentNode, box = document.getElementById(AUTO_ID);
     var items = collectAuto();
+    setEmpty(!items.length);
     if(!items.length){
       if(box && box.parentNode){
         box.parentNode.removeChild(box);
@@ -523,6 +595,14 @@
         evNew.push(c);
         return;
       }
+      if(it.stat){
+        var s = it.stat;
+        html += '<div class="today-auto-stat"><div class="today-stat-card today-stat-' + esc(s.kind || "") + '"' + (s.note ? ' data-note="' + esc(s.note) + '"' : '') + '>' +
+          (it.noTime ? '' : '<div class="today-stat-time">' + hhmm(it.at) + '</div>') +
+          '<div class="today-stat-text">' + (s.icon ? esc(s.icon) + ' ' : '') + esc(s.title) + '</div>' +
+          (s.sub ? '<div class="today-stat-sub">' + esc(s.sub) + '</div>' : '') + '</div></div>';
+        return;
+      }
       if(it.diaryId){
         html += '<div class="event-row"><span class="event-time">' + hhmm(it.at) + '</span></div><div class="today-auto-diary" data-did="' + esc(it.diaryId) + '"></div>';
         return;
@@ -539,6 +619,9 @@
       box.addEventListener("click", function(e){
         var card = e.target && e.target.closest ? e.target.closest(".today-ev-card") : null;
         if(card) openEv(evItems[+card.getAttribute("data-i")]);
+        var sc = e.target && e.target.closest ? e.target.closest(".today-stat-card") : null;
+        var nm = sc ? sc.getAttribute("data-note") : "";
+        if(nm && api && typeof api.openNote === "function") guarded(function(){ api.openNote(nm); })();
       });
       host.appendChild(box);
     }
@@ -643,7 +726,7 @@
 
   // смена суток при открытом экране: число в заголовке и текст карточки ИПКД (блок «Автоматизации» перерисовывается в watch)
   function checkDay(){
-    if(!api || !grid() || dayKey() === shownDay) return;
+    if(!api || !grid() || dayMode || dayKey() === shownDay) return;
     render(api);
   }
   function watch(){
@@ -657,6 +740,19 @@
   }
 
   function render(a){
+    dayMode = false;
+    viewTs = 0;
+    build(a);
+  }
+  // экран дня с карты дней года: сегодня — тот же полный экран «Сегодня», другой день — его лента карточек
+  function renderDay(a, ts){
+    var n = new Date(), today = new Date(n.getFullYear(), n.getMonth(), n.getDate()).getTime();
+    var d = new Date(Number(ts) || today), s = new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+    dayMode = true;
+    viewTs = (s === today) ? 0 : s;
+    build(a);
+  }
+  function build(a){
     var c = document.getElementById("settingsTabContent");
     if(!c) return;
     if(a) api = a;
@@ -677,17 +773,18 @@
 
     diaryActiveId = "";
     diaryPurgeEmpty();
-    addDiaryBtn();
+    if(!viewTs) addDiaryBtn(); // новая запись — только в сегодняшний день
 
-    // ИПКД — только если публикация загружена и текст нашёлся; до ответа на экране ничего про неё нет
+    // ИПКД — только если публикация загружена и текст нашёлся; до ответа на экране ничего про неё нет (за прошлый день её нет вовсе)
     var p = null;
-    try{ p = api.ipkdPreview && api.ipkdPreview(); }catch(e){ p = null; }
+    try{ p = viewTs ? null : (api.ipkdPreview && api.ipkdPreview()); }catch(e){ p = null; }
     if(p && typeof p.then === "function"){
       p.then(function(text){
         if(token !== renderToken || !text || !grid()) return;
         addIpkdRow(String(text), function(){ api.openIpkd(); });
       }, function(){});
     }
+    mountExtras();
     paintAuto();
     // окно в первом кадре после смены вкладки может быть ещё без размера: пересчитываем колонки ещё раз, когда оно получит ширину
     if(window.requestAnimationFrame) requestAnimationFrame(relayout);
@@ -697,5 +794,5 @@
 
   window.addEventListener("resize", function(){ relayout(); });
 
-  window.TodayTab = { render: render, tasksChanged: tasksChanged, refreshTask: refreshTask };
+  window.TodayTab = { render: render, renderDay: renderDay, tasksChanged: tasksChanged, refreshTask: refreshTask };
 })();
