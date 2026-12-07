@@ -1,5 +1,6 @@
 /* ===========================================================================
    components.css
+   Версия: 28.2 (07.12) — карточка погоды (itemcards.js 57.0, today.js 7.3): `.wx-card` и `.wx-*` — размер и вид как у карточки задачи (рамка, скругление, пергамент, корешок слева, высота = ширина / --tc-ratio, шрифт от ширины); заменили прежние `.scan-weather-*`. Откат: components.css 28.1.
    Версия: 28.1 (07.12)
    Версия: 28.0 (05.12) — карточка «Помодоро» (itemcards.js 56.0): лицо как у таймера (`.item-card-pomodoro .item-card-front`, `.item-card-timer-svg`, подпись `.tf-cap`), строки формы «−/+» (`.item-pomo-*`). Откат: components.css 27.9.
    Версия: 27.9 (05.12) — экран «Сегодня» (today.js): под колонкой дня (`.cal-daycol`) в `.today-cards-tab.daycal-on` — зазор под нижний ряд кнопок и `clear:both`, чтобы колонка не уходила под кнопки. Откат: components.css 27.8.
@@ -5119,47 +5120,56 @@ body::after{
 .scan-task-del-btn{ margin-top:4px; }
 .scan-task-ico{ width:44px; height:44px; }
 .scan-task-ico svg{ width:100%; height:100%; }
-/* «Погода»: слой после скана — город, температура, ветер/влажность/УФ/воздух, осадки (если есть) и три мини-карточки дней.
-   Без flex-gap и grid (на Android 5 не работают): отступы — margin, колонки — проценты и flex:1 */
-.scan-weather-card{
+/* «Погода»: карточка размером с карточку задачи (modals.css, `.task-body.task-card`: рамка 2px, скругление 14px, пергамент, корешок слева, соотношение --tc-ratio).
+   Слой после скана (itemcards.js `showWeatherOverlay`) и лента экрана «Сегодня» (today.js) рисуют одну и ту же карточку. Высоту и размер шрифта ставит JS (`wxFit`:
+   высота = ширина / --tc-ratio, шрифт = ширина / 25), всё внутри — в em, поэтому карточка масштабируется целиком. Без gap, grid и aspect-ratio (Android 5). */
+.wx-card{
+  position:relative;
   box-sizing:border-box;
-  width:min(92vw, 420px);
-  max-height:88vh;
-  overflow-y:auto;
-  -webkit-overflow-scrolling:touch;
-  padding:18px 16px 16px;
-  background:var(--bg-mid, #fbf4e2);
+  width:100%;
+  overflow:hidden;
+  background:var(--parchment, #fbf4e2);
   color:var(--ink, #000);
-  border:2px solid var(--ink, #000);
+  border:2px solid var(--tc-line, #e9e0f1);
   border-radius:14px;
-  text-align:center;
-  animation:scanCardPop .2s ease-out;
+  font-size:14px;
+  line-height:1.2;
+  text-align:left;
+  -webkit-user-select:none;
+  user-select:none;
 }
-.scan-weather-city{ font-size:20px; font-weight:700; line-height:1.25; overflow-wrap:anywhere; }
-.scan-weather-status{ font-size:14px; padding:14px 0 6px; color:var(--ink-soft, inherit); }
-.scan-weather-now{ display:flex; align-items:center; justify-content:center; margin:8px 0 2px; }
-.scan-weather-ico{ display:block; width:46px; height:46px; margin-right:10px; flex:0 0 auto; }
-.scan-weather-ico svg, .scan-weather-day-ico svg{ display:block; width:100%; height:100%; }
-.scan-weather-temp{ font-size:52px; font-weight:300; line-height:1; }
-.scan-weather-desc{ font-size:14px; color:var(--ink-soft, inherit); margin-bottom:12px; }
-.scan-weather-stats{ display:flex; flex-wrap:wrap; text-align:left; }
-.scan-weather-stat{ box-sizing:border-box; width:50%; padding:5px 4px; }
-.scan-weather-k{ display:block; font-size:12px; color:var(--ink-soft, inherit); }
-.scan-weather-v{ display:block; font-size:15px; font-weight:600; }
-.scan-weather-precip{ margin-top:6px; font-size:14px; font-weight:600; }
-.scan-weather-days{ display:flex; margin:14px -3px 0; }
-.scan-weather-day{ box-sizing:border-box; flex:1 1 0; min-width:0; margin:0 3px; padding:8px 4px; border:1px solid rgba(0,0,0,.25); border-radius:10px; }
-.scan-weather-day-name{ font-size:13px; font-weight:700; letter-spacing:.04em; }
-.scan-weather-day-ico{ width:26px; height:26px; margin:4px auto; }
-.scan-weather-day-t{ font-size:17px; font-weight:600; line-height:1.2; }
-.scan-weather-day-min{ font-size:12px; color:var(--ink-soft, inherit); }
-.scan-weather-day-p{ font-size:11px; line-height:1.25; margin-top:4px; color:var(--ink-soft, inherit); }
-.scan-weather-note{ margin-top:10px; font-size:12px; color:var(--ink-soft, inherit); }
+.scan-card-overlay .wx-card{ animation:scanCardPop .2s ease-out; box-shadow:0 6px 24px rgba(0,0,0,.35); }
+.wx-strip{ position:absolute; left:0; top:0; bottom:0; width:.95em; background:var(--tc-flag-cyan, #2ec4f1); }
+.wx-body{ box-sizing:border-box; height:100%; padding:.5em .75em .45em 1.7em; display:-webkit-box; display:-ms-flexbox; display:flex; -webkit-box-orient:vertical; -webkit-box-direction:normal; -ms-flex-direction:column; flex-direction:column; }
+.wx-head{ display:-webkit-box; display:-ms-flexbox; display:flex; -webkit-box-align:baseline; -ms-flex-align:baseline; align-items:baseline; -ms-flex:0 0 auto; flex:0 0 auto; }
+.wx-city{ -webkit-box-flex:1; -ms-flex:1 1 auto; flex:1 1 auto; min-width:0; font-size:1.1em; font-weight:700; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.wx-time{ -ms-flex:0 0 auto; flex:0 0 auto; margin-left:.6em; font-size:.8em; font-weight:700; opacity:.7; font-variant-numeric:tabular-nums; }
+.wx-status{ font-size:.9em; padding:1em 0; color:var(--ink-soft, inherit); }
+.wx-top{ display:-webkit-box; display:-ms-flexbox; display:flex; -ms-flex:1 1 auto; flex:1 1 auto; min-height:0; }
+.wx-main{ -webkit-box-flex:1; -ms-flex:1 1 0; flex:1 1 0; min-width:0; }
+.wx-now{ display:-webkit-box; display:-ms-flexbox; display:flex; -webkit-box-align:center; -ms-flex-align:center; align-items:center; margin-top:.1em; }
+.wx-ico{ display:block; -ms-flex:0 0 auto; flex:0 0 auto; width:2.1em; height:2.1em; margin-right:.4em; }
+.wx-ico svg, .wx-di svg{ display:block; width:100%; height:100%; }
+.wx-temp{ font-size:2.3em; font-weight:300; line-height:1; white-space:nowrap; }
+.wx-desc{ font-size:.78em; color:var(--ink-soft, inherit); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.wx-stats{ display:-webkit-box; display:-ms-flexbox; display:flex; -ms-flex-wrap:wrap; flex-wrap:wrap; -ms-flex-line-pack:start; align-content:flex-start; -ms-flex:0 0 48%; flex:0 0 48%; }
+.wx-stat{ box-sizing:border-box; width:50%; min-width:0; padding:.12em .2em .12em .3em; }
+.wx-k{ display:block; font-size:.62em; color:var(--ink-soft, inherit); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.wx-v{ display:block; font-size:.8em; font-weight:600; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.wx-days{ display:-webkit-box; display:-ms-flexbox; display:flex; -ms-flex:0 0 auto; flex:0 0 auto; margin-top:.3em; }
+.wx-day{ box-sizing:border-box; -webkit-box-flex:1; -ms-flex:1 1 0; flex:1 1 0; min-width:0; margin-left:.35em; padding:.2em .3em .15em; border:1px solid rgba(0,0,0,.22); border-radius:.6em; text-align:center; }
+.wx-day:first-child{ margin-left:0; }
+.wx-day-top{ white-space:nowrap; }
+.wx-dn{ font-size:.7em; font-weight:700; letter-spacing:.04em; }
+.wx-di{ display:inline-block; width:1.25em; height:1.25em; margin:0 .2em; vertical-align:middle; }
+.wx-dt{ font-size:.82em; font-weight:600; }
+.wx-dm{ font-size:.65em; margin-left:.25em; color:var(--ink-soft, inherit); }
+.wx-dp{ font-size:.58em; line-height:1.2; color:var(--ink-soft, inherit); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 @keyframes scanCardFade{ from{ opacity:0; } to{ opacity:1; } }
 @keyframes scanCardPop{ from{ transform:scale(.92); opacity:0; } to{ transform:scale(1); opacity:1; } }
 /* Android 5 и «уменьшить анимацию»: без анимации появления */
 @media (prefers-reduced-motion: reduce){
-  .scan-card-overlay, .scan-card, .scan-reminder-card, .scan-task-card, .scan-weather-card{ animation:none; }
+  .scan-card-overlay, .scan-card, .scan-reminder-card, .scan-task-card, .scan-card-overlay .wx-card{ animation:none; }
 }
 
 /* таймеры карточек: цифры идущего таймера выделены, приостановленного — приглушены (кнопки «Стоп» нет: повторное нажатие на карточку останавливает таймер) */

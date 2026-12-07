@@ -1,5 +1,6 @@
 /* ===========================================================================
    today.js
+   Версия: 7.3 (07.12) — карточка погоды в ленте дня: каждый просмотр погоды (скан QR, нажатие на карточку во вкладке «Карточки предметов» или в виджете, кнопка «Показать») появляется на экране «Сегодня» отдельной карточкой по времени просмотра, с погодой на тот момент (значения сохраняются, свежие просмотры не перезаписывают старые). Размер и вид — как у карточки задачи (`.wx-card`, components.css 28.2; ширина строки, высота = ширина / --tc-ratio, `fitWeather`). Источник `weatherItems` (данные — `api.weatherMarks(dayTs)` и `api.weatherFit`, my.js 177.3 / itemcards.js 57.0); работает и на экране дня «Карты дней года». Откат: today.js 7.2.
    Версия: 7.2 (07.12) — карточка отметки привычки в ленте дня: если за день отмечена привычка (любым способом — скан, нажатие, карта дней, виджет), в ленте стоит её карточка по времени отметки (отметка задним числом или без времени — в начале дня). Заливка — цвет, выбранный у привычки (без цвета — сиреневый по умолчанию), значок календаря с галочкой и название — как на карточке привычки, надписи белые; ширина — вся строка, высота вдвое меньше карточки мероприятия календаря (ширина / --tc-ratio / 4). Источник `habitItems` (данные — `api.habitMarks(dayTs)`, my.js 177.2 / itemcards.js 56.1). Откат: today.js 7.1.
    Версия: 7.1 (07.12) — крестик «удалить» у карточки записи дневника снова стоит там же, где часы у карточки задачи (справа внизу, поле 12px): карточке больше не достаётся `padding-bottom`/`top` от общей подгонки кнопок задач (my.js 177.1) + страховка в CSS и сброс в `diaryFit`. Откат: today.js 7.0.
    Версия: 7.0 (07.12) — экран дня «Карты дней года»: нажатие на день карты открывает не статистику, а такой же экран, как «Сегодня», только за выбранный день (`TodayTab.renderDay(api, dayTs)`). Заголовок — «Вторник, 3 ноября 2026» (за сегодня — «Сегодня, 7 декабря» и весь экран «Сегодня»: «Привет» агентам, задачи агентам, ИПКД, кнопка записи). Лента дня — карточки по времени: мероприятия календаря, записи дневника и то, что отмечено в этот день: прочитанные главы, доп. счётчик, задачи целей, выполненные задачи, новые заметки (нажатие открывает заметку), настроение (источник `activityItems`, данные — `api.dayItems(dayTs)`). Над лентой — комментарий дня и комментарии карты (`api.dayExtras` / `api.dayExtrasMount`). Нет ничего — «В этот день ничего не отмечено». Откат: today.js 6.0.
@@ -120,6 +121,8 @@
       ".today-ev-time{font-size:.8em;font-weight:bold;opacity:.85;font-variant-numeric:tabular-nums;}" +
       ".today-ev-title{overflow:hidden;word-break:break-word;display:-webkit-box;-webkit-box-orient:vertical;}" +
       // карточка отметки привычки — лицо карточки привычки (значок и название, белым на цвете привычки) строкой на всю ширину; высота — вдвое меньше карточки мероприятия (ставит fitHabits)
+      ".today-auto > .today-auto-wx{padding:2px 0 4px;}" +
+      ".today-auto-wx .wx-card{display:block;}" +
       ".today-auto > .today-auto-habit{padding:2px 0 5px;}" +
       ".today-habit-card{position:relative;box-sizing:border-box;display:-webkit-box;display:-ms-flexbox;display:flex;-webkit-box-align:center;-ms-flex-align:center;align-items:center;width:100%;overflow:hidden;margin:0;padding:0 12px;border:0;border-radius:14px;background:#b9a1ff;color:#fff;box-shadow:0 3px 0 var(--card-shade,#8d78df);-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;}" +
       ".today-habit-icon{-webkit-box-flex:0;-ms-flex:0 0 auto;flex:0 0 auto;width:20px;height:20px;margin-right:10px;}" +
@@ -297,9 +300,19 @@
     });
     return out;
   }
+  // просмотры погоды за день (itemcards.js weatherMarks): по карточке на каждый просмотр, в ленте — по времени просмотра
+  function weatherItems(day, now){
+    var out = [], arr = [];
+    try{ arr = (api && typeof api.weatherMarks === "function" && api.weatherMarks(day.start)) || []; }catch(e){ arr = []; }
+    arr.forEach(function(w){
+      if(!w || !w.id || !w.html) return;
+      out.push({ at: Number(w.at) || day.start, text: "", wx: w, up: false });
+    });
+    return out;
+  }
   // за прошлый день ни «Привета» агентам, ни задач агентам по часам нет — только то, что было
   function sources(){
-    return viewTs ? [diaryItems, eventItems, habitItems, activityItems] : [helloItems, taskItems, diaryItems, eventItems, habitItems, activityItems];
+    return viewTs ? [diaryItems, eventItems, habitItems, weatherItems, activityItems] : [helloItems, taskItems, diaryItems, eventItems, habitItems, weatherItems, activityItems];
   }
 
   function collectAuto(){
@@ -564,6 +577,16 @@
       if(ic){ var sz = Math.max(12, Math.round(h * 0.6)); ic.style.width = sz + "px"; ic.style.height = sz + "px"; }
     }
   }
+  // карточка погоды — как карточка задачи: ширина — вся строка ленты, высота = ширина / --tc-ratio, шрифт от ширины (api.weatherFit)
+  function fitWeather(){
+    var box = document.getElementById(AUTO_ID);
+    if(!box || !api || typeof api.weatherFit !== "function") return;
+    var cards = box.querySelectorAll(".today-auto-wx .wx-card");
+    for(var i = 0; i < cards.length; i++){
+      var wrap = cards[i].parentNode, W = wrap ? wrap.clientWidth : 0;
+      if(W > 0) api.weatherFit(cards[i], W);
+    }
+  }
   function openEv(c){
     var CT = window.CalendarTab;
     if(!c || !CT || typeof CT.openOver !== "function") return;
@@ -640,6 +663,10 @@
           '<span class="today-habit-icon">' + (hb.svg || "") + '</span><span class="today-habit-title">' + esc(hb.title || "Привычка") + '</span></div></div>';
         return;
       }
+      if(it.wx){ // карточка погоды: размер и вид как у карточки задачи (ставит fitWeather), снимок погоды на момент просмотра
+        html += '<div class="today-auto-wx">' + it.wx.html + '</div>';
+        return;
+      }
       if(it.stat){
         var s = it.stat;
         html += '<div class="today-auto-stat"><div class="today-stat-card today-stat-' + esc(s.kind || "") + '"' + (s.note ? ' data-note="' + esc(s.note) + '"' : '') + '>' +
@@ -683,7 +710,7 @@
     }
     if(host.className.indexOf("today-has-auto") < 0) host.className += " today-has-auto";
     if(fresh) relayout();
-    else{ diaryFitAll(); fitEvents(); fitHabits(); }
+    else{ diaryFitAll(); fitEvents(); fitHabits(); fitWeather(); }
   }
 
   // нажатие на карточку; двойное нажатие не должно дважды открывать заметку/вкладку
@@ -701,6 +728,7 @@
     sizeDiaryBtn();
     fitEvents();
     fitHabits();
+    fitWeather();
     fitIpkd();
     diaryFitAll();
   }

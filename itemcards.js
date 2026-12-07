@@ -1,5 +1,6 @@
 /* ===========================================================================
    itemcards.js
+   Версия: 57.0 (07.12) — карточка погоды: слой погоды после скана/нажатия — карточка размером с карточку задачи (ширина экрана, высота = ширина / `--tc-ratio`, корешок слева; `weatherInner`/`wxFit`, стили `.wx-*` в components.css 28.2) вместо прежнего окна. Каждый просмотр погоды (скан QR, нажатие на карточку во вкладке и в виджете, кнопка «Показать») пишется в журнал `itemCardsWeatherLog_v1` (время просмотра + снимок погоды на этот момент, до 250 записей / 120 дней, `wxLogAdd`/`wxLogSet`, запись без снимка стирается); `weatherMarks(dayTs)` отдаёт их ленте экрана «Сегодня» (today.js 7.3) — по карточке на каждый просмотр. Kotlin не менялся. Откат: itemcards.js 56.1.
    Версия: 56.1 (07.12) — экран «Сегодня»: `habitMarks(dayTs)` отдаёт отметки привычек за день (название, цвет карточки, значок, время отметки) — today.js рисует по ним карточку отметки в ленте дня. Откат: itemcards.js 56.0.
    Версия: 56.0 (05.12) — структурная правка: новый тип карточки «Помодоро» (`pomodoro`, пункт «Помодоро» в меню «+» после «Общего таймера», «Помодоро» в воронке). Вкладки «Помодоро» (set2s_16) больше нет — интервалы живут в карточке: поля `pomoWork` (работа, мин), `pomoShort` (короткий перерыв), `pomoLong` (длинный), `pomoCycles` (циклов до длинного) ходят через облако (`cloudShape`); название карточки — название сессии. Форма — название, четыре строки «−/+» (`pomoRowHtml`, пределы `POMO_LIMITS` те же, что в pomodoro.js) и цвет. Лицо — как у таймера (`timerFaceHtml`, ветка `pomoFaceState`): пока сессия карточки идёт, в кольце минуты до конца фазы, подпись «работа 2/4» / «перерыв» / «пауза» (`.tf-cap`); нажатие (`pomodoroTap`) запускает сессию через `PomodoroTab.start` и открывает её окно, у идущей сессии (этой или другой карточки) — просто открывает окно (кнопки «Пауза», «+5 минут», «Пропустить», «Завершить» — там). Скан кода карточки (`lt://v1/card/<id>`) делает то же; из окна ярлыка — `openInApp(id, "note")` → `openCardFromNative`. Нужен pomodoro.js 3.0. Откат: itemcards.js 55.3.
    Версия: 55.3 (05.12) — убрана карточка «ИПКД» экрана «Сегодня» (`ipkdCardNode`, `IPKD_TITLE`, `IPKD_CARD_COLOR`): теперь это карточка-абзац в стиле задачи, её рисует today.js 3.1. Остальной код не менялся. Откат: itemcards.js 55.2.
@@ -2022,7 +2023,7 @@ var PENDING_CLIMB_KEY = "pendingScanClimb_v1"; // очередь «окно яр
       html += '<div class="item-form-hint">Метры зашиты в код. Нажатие на карточку или скан её кода добавляет эти метры к набору высоты в последней сегодняшней тренировке и в общий счётчик высоты. Если сегодня тренировки не было, метры просто попадают в общий счётчик. Такие метры на вкладке «Тренировки» помечаются как «внесено вручную». Повторное нажатие добавляет метры ещё раз.</div>';
     }
     if(type === "weather"){
-      html += '<div class="item-form-hint">Город зашит в код. Кто его отсканирует, увидит погоду за окном: сейчас (температура, ветер, влажность, УФ-индекс, время рассвета и заката, осадки) и прогноз на три дня вперёд. Карточка на другом устройстве не нужна. Нужен интернет (данные Open-Meteo).</div>';
+      html += '<div class="item-form-hint">Город зашит в код. Кто его отсканирует, увидит погоду за окном (карточкой размером с карточку задачи; каждый просмотр — скан, нажатие на карточку, в виджете или «Показать» — ещё и появляется отдельной карточкой на экране «Сегодня» на время просмотра): сейчас (температура, ветер, влажность, УФ-индекс, время рассвета и заката, осадки) и прогноз на три дня вперёд. Карточка на другом устройстве не нужна. Нужен интернет (данные Open-Meteo).</div>';
     }
     if(type === "habit"){
       html += '<div class="item-form-hint">Каждое сканирование кода отмечает сегодняшний день на карте привычки. В один день засчитывается одно сканирование — повторные в тот же день ничего не меняют. Название (до 40 знаков) зашито в код: если кто-то отсканирует его на другом устройстве, там появится такая же привычка (цвет каждый выбирает себе сам) и отметки пойдут уже у него.</div>';
@@ -2953,58 +2954,121 @@ var PENDING_CLIMB_KEY = "pendingScanClimb_v1"; // очередь «окно яр
     var w = wxPrecipWord(d.weather_code ? d.weather_code[i] : 0) || "осадки";
     return w + (pr != null ? " " + Math.round(pr) + "%" : "");
   }
-  function weatherHtml(title, res){
-    var cur = res.f.current || {}, d = res.f.daily || {}, air = (res.a && res.a.current) || {};
-    var html = '<div class="scan-weather-city">' + escapeHtml(title || "Погода") + '</div>' +
-      '<div class="scan-weather-now"><span class="scan-weather-ico">' + wxIconSvg(wxKind(cur.weather_code)) + '</span>' +
-        '<span class="scan-weather-temp">' + wxTemp(cur.temperature_2m) + '</span></div>' +
-      '<div class="scan-weather-desc">' + escapeHtml(wxDesc(cur.weather_code)) + '</div>';
-    function stat(k, v){ return '<div class="scan-weather-stat"><span class="scan-weather-k">' + k + '</span><span class="scan-weather-v">' + escapeHtml(v) + '</span></div>'; }
-    html += '<div class="scan-weather-stats">' +
-      stat("Ветер", cur.wind_speed_10m != null ? wxNum(cur.wind_speed_10m, 1) + " м/с" : "—") +
-      stat("Влажность", cur.relative_humidity_2m != null ? Math.round(cur.relative_humidity_2m) + "%" : "—") +
-      stat("УФ-индекс", wxUv(air.uv_index)) +
-      stat("Рассвет / закат", (d.sunrise || d.sunset) ? wxTime(d.sunrise && d.sunrise[0]) + " \u00B7 " + wxTime(d.sunset && d.sunset[0]) : "—") +
-    '</div>';
-    var pw = wxPrecipWord(cur.weather_code), mm = Number(cur.precipitation) || 0;
-    if(pw || mm > 0){ // осадки показываются, только если они есть
-      html += '<div class="scan-weather-precip">Осадки: ' + escapeHtml(pw || "есть") + (mm > 0 ? ", " + wxNum(mm, 1) + " мм" : "") + '</div>';
-    }
-    html += '<div class="scan-weather-days">';
-    for(var i = 1; i <= 3 && d.time && i < d.time.length; i++){
-      html += '<div class="scan-weather-day">' +
-        '<div class="scan-weather-day-name">' + wxDayName(d.time[i]) + '</div>' +
-        '<div class="scan-weather-day-ico">' + wxIconSvg(wxKind(d.weather_code ? d.weather_code[i] : 3)) + '</div>' +
-        '<div class="scan-weather-day-t">' + wxTemp(d.temperature_2m_max ? d.temperature_2m_max[i] : null) + '</div>' +
-        '<div class="scan-weather-day-min">' + wxTemp(d.temperature_2m_min ? d.temperature_2m_min[i] : null) + '</div>' +
-        '<div class="scan-weather-day-p">' + escapeHtml(wxDayPrecip(d, i)) + '</div>' +
-      '</div>';
-    }
-    html += '</div>';
-    if(res.stale){
-      var t = new Date(res.ts || 0);
-      html += '<div class="scan-weather-note">Нет связи — данные от ' + pad2(t.getDate()) + '.' + pad2(t.getMonth() + 1) + ' ' + pad2(t.getHours()) + ':' + pad2(t.getMinutes()) + '</div>';
-    }
-    return html;
+  // ---------- карточка погоды (размер и вид — как у карточки задачи) и журнал просмотров ----------
+  // Каждый просмотр погоды (скан кода, нажатие на карточку во вкладке и в виджете, кнопка «Показать») пишется в журнал `itemCardsWeatherLog_v1`
+  // со временем просмотра и снимком погоды на этот момент; экран «Сегодня» (today.js) показывает по записи отдельную карточку на то время.
+  var WX_LOG_KEY = "itemCardsWeatherLog_v1"; // [{id, at, title, lat, lon, s}] — s: снимок погоды (res из loadWeather, урезанный до 4 дней)
+  var WX_LOG_MAX = 250, WX_LOG_DAYS = 120, WX_LOG_PENDING_MS = 180000; // запись без снимка (погода не загрузилась) через 3 минуты стирается
+  var WX_RATIO = 2.113; // ширина / высота карточки задачи (modals.css --tc-ratio)
+  function wxLogRaw(){
+    try{ var a = JSON.parse(localStorage.getItem(WX_LOG_KEY) || "[]"); return Array.isArray(a) ? a : []; }catch(e){ return []; }
   }
-  // слой после скана: сразу название города и «Загружаю…», потом сама погода (если слой к тому времени не закрыли)
+  function wxLogSave(a){
+    var now = Date.now(), cut = now - WX_LOG_DAYS * 86400000;
+    a = a.filter(function(r){ return r && typeof r.id === "string" && Number(r.at) > cut && (r.s || now - Number(r.at) < WX_LOG_PENDING_MS); });
+    a.sort(function(x, y){ return x.at - y.at; });
+    if(a.length > WX_LOG_MAX) a = a.slice(a.length - WX_LOG_MAX);
+    try{ localStorage.setItem(WX_LOG_KEY, JSON.stringify(a)); }
+    catch(e){ try{ localStorage.setItem(WX_LOG_KEY, JSON.stringify(a.slice(Math.floor(a.length / 2)))); }catch(e2){} } // нет места — оставляем свежую половину
+  }
+  // снимок ответа loadWeather для журнала: только то, что рисует карточка
+  function wxSnap(res){
+    var f = res.f || {}, d = f.daily || {}, nd = {}, cur = f.current || {};
+    Object.keys(d).forEach(function(k){ nd[k] = Array.isArray(d[k]) ? d[k].slice(0, 4) : d[k]; });
+    return {
+      f: { current: { temperature_2m: cur.temperature_2m, relative_humidity_2m: cur.relative_humidity_2m, precipitation: cur.precipitation, weather_code: cur.weather_code, wind_speed_10m: cur.wind_speed_10m }, daily: nd },
+      a: { current: { uv_index: (res.a && res.a.current) ? res.a.current.uv_index : null } },
+      ts: res.ts || Date.now(), stale: !!res.stale
+    };
+  }
+  function wxLogAdd(title, lat, lon){
+    var at = Date.now(), id = "wx" + at.toString(36) + Math.floor(Math.random() * 1e6).toString(36);
+    var a = wxLogRaw();
+    a.push({ id: id, at: at, title: title, lat: Number(lat), lon: Number(lon) });
+    wxLogSave(a);
+    return id;
+  }
+  function wxLogSet(id, res){
+    var a = wxLogRaw();
+    for(var i = 0; i < a.length; i++) if(a[i] && a[i].id === id){ a[i].s = wxSnap(res); break; }
+    wxLogSave(a);
+  }
+  function wxLogDrop(id){
+    wxLogSave(wxLogRaw().filter(function(r){ return r && r.id !== id; }));
+  }
+  // содержимое карточки: корешок, шапка (город и время просмотра), текущая погода, 4 показателя, три следующих дня; status — вместо погоды (загрузка, ошибка)
+  function weatherInner(title, res, at, status){
+    var tm = new Date(at || Date.now());
+    var html = '<div class="wx-strip"></div><div class="wx-body"><div class="wx-head"><span class="wx-city">' + escapeHtml(title || "Погода") + '</span>' +
+      '<span class="wx-time">' + pad2(tm.getHours()) + ':' + pad2(tm.getMinutes()) + '</span></div>';
+    if(!res || !res.f){ return html + '<div class="wx-status">' + escapeHtml(status || "") + '</div></div>'; }
+    var cur = res.f.current || {}, d = res.f.daily || {}, air = (res.a && res.a.current) || {};
+    var desc = wxDesc(cur.weather_code), mm = Number(cur.precipitation) || 0;
+    if(mm > 0) desc += (desc ? ", " : "") + wxNum(mm, 1) + " мм";
+    if(res.stale){ var st = new Date(res.ts || 0); desc = "нет связи, данные от " + pad2(st.getDate()) + "." + pad2(st.getMonth() + 1) + " " + pad2(st.getHours()) + ":" + pad2(st.getMinutes()); }
+    function stat(k, v){ return '<div class="wx-stat"><span class="wx-k">' + k + '</span><span class="wx-v">' + escapeHtml(v) + '</span></div>'; }
+    html += '<div class="wx-top"><div class="wx-main">' +
+        '<div class="wx-now"><span class="wx-ico">' + wxIconSvg(wxKind(cur.weather_code)) + '</span><span class="wx-temp">' + wxTemp(cur.temperature_2m) + '</span></div>' +
+        '<div class="wx-desc">' + escapeHtml(desc) + '</div></div>' +
+      '<div class="wx-stats">' +
+        stat("Ветер", cur.wind_speed_10m != null ? wxNum(cur.wind_speed_10m, 1) + " м/с" : "—") +
+        stat("Влажность", cur.relative_humidity_2m != null ? Math.round(cur.relative_humidity_2m) + "%" : "—") +
+        stat("УФ-индекс", wxUv(air.uv_index)) +
+        stat("Рассвет / закат", (d.sunrise || d.sunset) ? wxTime(d.sunrise && d.sunrise[0]) + "\u2013" + wxTime(d.sunset && d.sunset[0]) : "—") +
+      '</div></div><div class="wx-days">';
+    for(var i = 1; i <= 3 && d.time && i < d.time.length; i++){
+      html += '<div class="wx-day"><div class="wx-day-top"><span class="wx-dn">' + wxDayName(d.time[i]) + '</span>' +
+        '<span class="wx-di">' + wxIconSvg(wxKind(d.weather_code ? d.weather_code[i] : 3)) + '</span>' +
+        '<span class="wx-dt">' + wxTemp(d.temperature_2m_max ? d.temperature_2m_max[i] : null) + '</span>' +
+        '<span class="wx-dm">' + wxTemp(d.temperature_2m_min ? d.temperature_2m_min[i] : null) + '</span></div>' +
+        '<div class="wx-dp">' + escapeHtml(wxDayPrecip(d, i)) + '</div></div>';
+    }
+    return html + '</div></div>';
+  }
+  function weatherCardHtml(title, res, at){ return '<div class="wx-card">' + weatherInner(title, res, at) + '</div>'; }
+  // размер карточки: высота = ширина / --tc-ratio (как у свёрнутой задачи), шрифт — от ширины (всё внутри в em); w — ширина, если известна
+  function wxFit(card, w){
+    if(!card) return;
+    var W = Number(w) || card.offsetWidth || 0;
+    if(!(W > 0)) return;
+    var ratio = parseFloat(window.getComputedStyle(document.documentElement).getPropertyValue("--tc-ratio")) || WX_RATIO;
+    card.style.height = Math.round(W / ratio) + "px";
+    card.style.fontSize = (Math.round(W / 25 * 10) / 10) + "px";
+  }
+  // карточки погоды, просмотренной в день dayTs (начало дня, мс), для ленты «Сегодня» (today.js): [{id, at, html}] — по времени просмотра
+  function weatherMarks(dayTs){
+    var d = new Date(Number(dayTs) || Date.now()), out = [];
+    var start = new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime(), end = new Date(d.getFullYear(), d.getMonth(), d.getDate() + 1).getTime();
+    wxLogRaw().forEach(function(r){
+      if(!r || !r.s || !r.s.f || !r.s.f.current) return;
+      var at = Number(r.at) || 0;
+      if(at < start || at >= end) return;
+      out.push({ id: String(r.id), at: at, html: weatherCardHtml(r.title, r.s, at) });
+    });
+    out.sort(function(x, y){ return x.at - y.at; });
+    return out;
+  }
+  // слой после скана: карточка размером с карточку задачи — сразу город и «Загружаю…», потом сама погода (если слой к тому времени не закрыли);
+  // просмотр сразу пишется в журнал (время — момент просмотра), снимок погоды дописывается, когда она загрузилась
   function showWeatherOverlay(c, fromScan){
     var title = String(c.title || "").slice(0, 80);
     if(fromScan) evLog("Была показана погода" + (title ? " для города " + title : "")); // кнопка «Показать» на карточке в историю не пишется
+    var at = Date.now();
+    var recId = wxLogAdd(title, c.lat, c.lon); // скан, нажатие в сетке, в виджете, «Показать» — любой просмотр = своя карточка на экране «Сегодня»
     var o = newOverlay();
     var card = document.createElement("div");
-    card.className = "scan-weather-card";
+    card.className = "wx-card";
+    var W = Math.max(240, Math.min((window.innerWidth || 360) - 16, 520));
+    card.style.width = W + "px";
     card.addEventListener("click", function(e){ e.stopPropagation(); });
-    card.innerHTML = '<div class="scan-weather-city">' + escapeHtml(title || "Погода") + '</div><div class="scan-weather-status">Загружаю погоду…</div>';
+    card.innerHTML = weatherInner(title, null, at, "Загружаю погоду…");
     o.appendChild(card);
+    wxFit(card, W);
     if(isLegacyAnim()){ o.style.animation = "none"; card.style.animation = "none"; } // Android 5: без анимации
     loadWeather(c.lat, c.lon, function(res){
+      if(res) wxLogSet(recId, res); else wxLogDrop(recId); // погоды нет — карточку в «Сегодня» не заводим
       if(overlayEl !== o) return; // слой уже закрыли
-      if(!res){
-        card.innerHTML = '<div class="scan-weather-city">' + escapeHtml(title || "Погода") + '</div><div class="scan-weather-status">Не удалось получить погоду. Проверьте интернет.</div>';
-        return;
-      }
-      card.innerHTML = weatherHtml(title, res);
+      card.innerHTML = res ? weatherInner(title, res, at) : weatherInner(title, null, at, "Не удалось получить погоду. Проверьте интернет.");
     });
   }
 
@@ -4795,6 +4859,8 @@ var PENDING_CLIMB_KEY = "pendingScanClimb_v1"; // очередь «окно яр
     widgetAlarms: widgetAlarmList,
     widgetHabits: widgetHabitList,
     habitMarks: habitMarks,
+    weatherMarks: weatherMarks, // карточки просмотренной погоды за день — лента «Сегодня»
+    weatherFit: wxFit,
     widgetTimers: widgetTimerList,
     // выбор цвета для виджета (карточка «Заряд», widgets.js): та же палитра и те же запомненные цвета, что в форме карточки
     colorPalette: function(type, domId){ ensureHabitStyles(); return colorPaletteHtml(type || "battery", domId); },
