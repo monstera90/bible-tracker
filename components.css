@@ -5246,7 +5246,7 @@ body::after{
 .cal-wk-two .cal-wk-et{ font-size:8px; }
 .cal-scope-ov{ position:fixed; left:0; right:0; top:0; bottom:0; z-index:100000; display:flex; align-items:center; justify-content:center; background:rgba(0,0,0,.4); }
 .cal-scope-box{ display:flex; flex-direction:column; gap:8px; width:min(86%, 340px); padding:14px; background:var(--parchment); color:var(--ink); border:1px solid var(--groove-shadow); border-radius:10px; box-shadow:0 6px 24px rgba(0,0,0,.4); }
-.cal-wk-now{ position:absolute; left:0; right:0; height:0; border-top:2px solid #d33; z-index:2; pointer-events:none; }
+.cal-wk-now{ position:absolute; left:0; right:0; height:0; margin-top:-1px; border-top:4px solid #d33; z-index:2; pointer-events:none; }
 .cal-field{ display:flex; flex-direction:column; gap:4px; }
 .cal-dt{ display:flex; gap:8px; }
 .cal-dt .mdeditor-cleanup-input{ flex:1 1 0; min-width:0; margin-bottom:0; }

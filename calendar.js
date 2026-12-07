@@ -1,5 +1,6 @@
 /* ===========================================================================
    calendar.js
+   Версия: 19.0 (07.12) — «Неделя»: (1) после последнего действия пользователя во вкладке (касание, прокрутка, клавиша) тихо идёт таймер на 5 минут (на экране не показывается); истёк — если показана не текущая неделя, происходит то же, что по кнопке «Сегодня» (`idleCheck`, `lastActAt`); открытая форма и листание таймер не трогают; (2) красная линия «сейчас» вдвое толще (4px, components.css). Откат: calendar.js 18.9.
    Версия: 18.9 (06.12) — экран «Сегодня» (today.js 5.0): вместо тонкой колонки дня там теперь карточки сегодняшних мероприятий. `CalendarTab.dayCards(day)` отдаёт мероприятия и открытые задачи дня (те же куски, что рисует колонка дня: скрытые — как в календаре, прошедшие — со своим цветом) с классом цвета (`cal-c-personal|shared|task`, `cal-hid`), `CalendarTab.paintColors(el)` ставит на элемент цвета текста календаря (`--cal-*-fg`), `CalendarTab.openOver(id, at, onClose)` открывает форму именно этого мероприятия/задачи поверх окна (`extForm`, как из колонки дня в заметке; выход из формы — обратно на экран, `onClose` перерисовывает карточки). Откат: calendar.js 18.8.
    Версия: 18.8 (26.11) — мышь и тачпад: (1) перетаскивание блока в «Неделе» и «Двух неделях» теперь работает и мышью (левая кнопка удержана, блок идёт за курсором, отпускание кладёт на место, Esc отменяет; раньше `onLong` отсекал всё, кроме касания); (2) размер часа в неделе и в дневном виде меняется Ctrl+колесом мыши и щипком по тачпаду (событие wheel с ctrlKey), как щипок двумя пальцами. Откат: calendar.js 18.7.
    Версия: 18.7 (21.11) — (1) перетаскивание в «Неделе» и «Двух неделях»: долгое удержание мероприятия или задачи (`LTPress`, `DRAG_MS`), блок-копия идёт за пальцем, по отпусканию встаёт на день под пальцем и время со сдвигом в 5 минут (`DRAG_SNAP_MIN`); на другую неделю тянуть нельзя (рамка — видимые дни), у края экрана сетка сама прокручивается; у повторяющегося мероприятия спрашивает «Только это» / «Это и все последующие» (`applyOnlyThis` / `applyFollowing`), общее мероприятие читателя группы не двигается; (2) новый режим «Две недели» (`mode = "two"`, 14 колонок: текущая и следующая неделя, без стрелок и свайпа), показывается только если окно не уже `TWO_WEEK_MIN_W` (телефон в горизонтальном положении); в кругу кнопки режима: список → неделя → две недели → список; на узком экране режим «две недели» пропускается, а сохранённый выбор возвращается при повороте. Откат: calendar.js 18.6.
@@ -980,6 +981,29 @@
     }
   }
   setInterval(weekNowTick, 30000);
+  // Возврат на текущую неделю после 5 минут без действий пользователя (таймер не показывается).
+  // Действие = касание, клавиша, колесо, прокрутка внутри вкладки (захват на document, пока на экране неделя).
+  var IDLE_HOME_MS = 5 * 60 * 1000;
+  var lastActAt = Date.now();
+  function idleBump(){ lastActAt = Date.now(); }
+  ["pointerdown", "touchstart", "mousedown", "keydown", "wheel", "scroll", "input"].forEach(function(t){
+    document.addEventListener(t, idleBump, { capture: true, passive: true });
+  });
+  function idleCheck(){
+    if(Date.now() - lastActAt < IDLE_HOME_MS) return;
+    if(screen !== "week" || !weekLike() || dragOn || extForm) return;
+    var c = container(), wk = document.getElementById("calWeek");
+    if(!c || !wk || wk.querySelector(".cal-wk-clone") || !wk.offsetParent) return; // не на экране или идёт листание
+    if(document.querySelector(".cal-scope-ov")) return; // открыт диалог «только это / все последующие»
+    if(weekStart === null || weekStart === mondayOf(Date.now())) return; // уже текущая неделя
+    weekStart = null; weekScrollKeep = null; weekScrollToNow = true;
+    renderWeek();
+    lastActAt = Date.now();
+  }
+  setInterval(idleCheck, 10000);
+  document.addEventListener("visibilitychange", function(){ if(!document.hidden) idleCheck(); });
+  window.addEventListener("focus", idleCheck);
+  window.addEventListener("pageshow", idleCheck);
   document.addEventListener("visibilitychange", function(){ if(!document.hidden) weekNowTick(); });
   window.addEventListener("focus", weekNowTick);
   window.addEventListener("pageshow", weekNowTick);
@@ -2117,7 +2141,7 @@
     // данные могли измениться снаружи (пришли чужие правки группы): перерисовать текущий экран, если список изменился.
     // Открытую форму не трогаем; прокрутка сохраняется. my.js зовёт только когда вкладка «Календарь» на экране.
     // возврат в приложение (оболочка зовёт из my.js `__ltOnAppResume`): красная линия и прошедшие события — по текущему времени
-    tick: function(){ weekNowTick(); dayCols.slice().forEach(function(c){ c.tick(); }); },
+    tick: function(){ idleCheck(); weekNowTick(); dayCols.slice().forEach(function(c){ c.tick(); }); },
     // данные календаря пришли с другого устройства (my.js после слияния с облаком): перерисовать колонки дня в заметках, если что-то изменилось
     refreshDayCols: function(){
       if(!dayCols.length || extForm) return;
