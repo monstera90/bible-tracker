@@ -1,4 +1,5 @@
 package com.app.lifetracker
+// Версия: 29.0 (07.12) — структурная правка: остров показывается на планшетах и других больших экранах (наименьшая сторона ≥ 600 dp), где нет выреза камеры сверху: раньше без выреза `refresh` прятал остров, а строка состояния там есть. Теперь вместо выреза берётся «виртуальный» — точка по центру верха экрана (`isLargeScreen`, `virtualCutout`); капсула считается как на телефоне (`designW`: ширина не больше 440 dp, а не от ширины планшета), середина под камеру узкая (камеры нет). На телефонах поведение прежнее. Откат: InAppIsland.kt 28.0.
 // Версия: +слияние (03.12) — свёрнутая капсула сообщает своё место в [IslandMerge]; когда к ней вплотную стоят плавающие часы (стиль «Остров»), обращённый к ним край капсулы плавно становится прямым (`setMerge`, `applyPillCorners`). Откат: убрать вызовы IslandMerge/publishMerge и вернуть `pill.background = GradientDrawable().apply { setColor(Color.BLACK); cornerRadius = h / 2f }`.
 // Версия: 28.0 (02.12) — умная очередь острова ([IslandQueue]): порядок по приоритету (сигналы «Открыть»/звенящий таймер → ждущий человека агент → помодоро → таймеры → тренировка → секундомер → играющие музыка и видео → агент → загрузки → пауза); при ключевых событиях (агент стартовал / закоммитил, файл скачан, фаза помодоро) занятие выходит в капсулу на 3–4 с и возвращается; ручной выбор (смахивание, кружок, карточка) возврата не вызывает. Убраны `frontKey` и `orderItems`, сортировка в `collectItems`. Откат: InAppIsland.kt 27.0.
 // Версия: 27.0 (01.12) — остров не нажимался при открытом приложении, хотя рисовался и обновлялся: его окно «поверх всех» переставало получать касания, и они доставались окну приложения под ним (свёрнутое приложение — работало, окна под островом нет). Логика острова (`trackTap`, `healCollapsed`) тут ни при чём, поэтому прежние правки не помогали. Теперь: (1) `onActivityTouch` — касание по плашке, дошедшее до окна приложения, обрабатывает сам остров (то же нажатие и смахивание, что в `trackTap`); (2) после него окно острова пересоздаётся (`recreateWindow`) и встаёт выше остальных; (3) окно острова принимает разделённые касания (FLAG_SPLIT_TOUCH): второй палец не глушит остров; (4) в журнал «bg» — строка «касание дошло до окна приложения». Откат: InAppIsland.kt 26.6.
@@ -266,6 +267,8 @@ class InAppIsland private constructor(private val appCtx: Context) {
     private var expanded = false
     private var expandedAt = 0L
     private var builtFor: Rect? = null
+    private var virtualCut = false // в этом обновлении вырез не настоящий, а виртуальный (большой экран без выреза камеры)
+    private var builtVirtual = false // для какого выреза (настоящего или виртуального) собрана раскладка
     private var scrW = 0
     private var btnStep = 0 // ширина кнопки карточки с промежутком (px): на столько уже текст, когда есть кнопка «+5»
     private var cardPlus = false // в карточке показана кнопка «+5»
@@ -1637,6 +1640,28 @@ class InAppIsland private constructor(private val appCtx: Context) {
         return Rect(cx - half, base.top, cx - half + base.width(), base.bottom)
     }
 
+    /** Большой экран (планшет, развёрнутый складной): наименьшая сторона не меньше 600 dp. Там выреза камеры сверху обычно нет. */
+    private fun isLargeScreen(): Boolean = try {
+        appCtx.resources.configuration.smallestScreenWidthDp >= 600
+    } catch (e: Exception) {
+        false
+    }
+
+    /**
+     * Виртуальный вырез для большого экрана без камеры сверху: небольшая рамка по центру верхнего края текущей ориентации.
+     * Раскладка берёт из неё только середину ([layoutFor]: `r.centerX()`), поэтому важна лишь горизонтальная середина экрана.
+     * На телефоне — null: там без выреза остров не показывается (в альбомной ориентации вырез уходит вбок).
+     */
+    private fun virtualCutout(): Rect? {
+        if (!isLargeScreen()) return null
+        val cx = appCtx.resources.displayMetrics.widthPixels / 2
+        val half = dp(12f)
+        return Rect(cx - half, 0, cx + half, dp(24f))
+    }
+
+    /** Опорная ширина экрана для размеров капсулы и карточки: на большом экране без выреза — как у телефона, а не от ширины планшета. */
+    private fun designW(): Int = if (virtualCut) min(baseW(), dp(440f)) else baseW()
+
     private fun refresh() {
         val fs = (activity as? MainActivity)?.isSiteFullscreen == true
         var r = if (activity != null) cutout else if (isUpright()) loadCutout() else null
@@ -1645,6 +1670,15 @@ class InAppIsland private constructor(private val appCtx: Context) {
         needsAttn = attn.isNotEmpty()
         // Агент ждёт человека — остров не прячется ни в полноэкранном видео, ни в альбомной ориентации (вырез там пропадает).
         if (needsAttn && (fs || !isUpright())) r = landscapeCutout() ?: r
+        // Планшет: выреза камеры нет, но строка состояния есть — остров рисуется по центру сверху, как будто вырез там.
+        virtualCut = false
+        if (r == null) {
+            val v = virtualCutout()
+            if (v != null) {
+                r = v
+                virtualCut = true
+            }
+        }
         if (fs && !needsAttn) { // полноэкранное видео сайта: поверх него плашка не нужна
             hide()
             return
@@ -1898,10 +1932,11 @@ class InAppIsland private constructor(private val appCtx: Context) {
 
     /** Размеры и места плашки и карточки считаются от выреза; пересчёт — только когда вырез поменялся. */
     private fun layoutFor(r: Rect) {
-        if (builtFor == r) return
+        if (builtFor == r && builtVirtual == virtualCut) return
         builtFor = Rect(r)
+        builtVirtual = virtualCut
         if (attached) detach() // геометрия поменялась: окно с картинкой создаётся заново уже нужного размера
-        val screenW = baseW()
+        val screenW = designW()
         scrW = screenW
         // Рамка выреза у Xiaomi — размером со всю строку состояния, по ней плашка выходит огромной. Размеры берём
         // от ширины экрана, как у настоящего острова (замер на Poco X6 Pro: 500 × 105 px при ширине 1220, отступ сверху 13 px).
@@ -1920,7 +1955,7 @@ class InAppIsland private constructor(private val appCtx: Context) {
         pillTime.strokePx = screenW * 0.0021f
         gapPx = (screenW * 0.0087f).roundToInt()
         val iconSize = (h * 0.57f).roundToInt()
-        camGap = (screenW * 0.066f).roundToInt()
+        camGap = if (virtualCut) dp(6f) else (screenW * 0.066f).roundToInt() // виртуальный вырез: камеры нет, чёрная середина узкая
         // Левая половина (значок, название) и правая (время) — каждая своей ширины (setPillWidth), чёрная середина — под камеру:
         // капсула сдвигается (pillShift) так, чтобы середина оставалась точно против выреза, а название не уходило под камеру.
         val leftBox = LinearLayout(appCtx).apply {

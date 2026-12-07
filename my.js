@@ -1,6 +1,7 @@
 /* ===========================================================================
    my.js
    Основная логика приложения «График чтения Библии»
+    Версия: 173.0 (07.12) — структурная правка: плавающие часы (галочка «Отображать плавающие часы») и их стиль передаются по синхронизации: выбор лежит в `state["__floatingClock"]` ({c: "v1:<0|1>:<стиль>", t}) и ездит через облако и архив, как `__hiddenTabs`; на других устройствах (в APK) часы включаются/выключаются и меняют стиль после слияния с облаком (`applyFloatingClockFromState` из `rerenderAllFromState` и при запуске), без окна разрешения; запись пишут галочка и выбор стиля (`saveFloatingClockToState`). Фиксация плавающего таймера осталась настройкой устройства. Если записи в облаке ещё нет, а часы на этом устройстве уже настроены, настройка публикуется с t=1 (любой настоящий выбор на другом устройстве новее). На вкладке «Дополнительные возможности» при включённых часах без разрешения «Поверх других приложений» показывается пояснение. Откат: my.js 172.4.
     Версия: 169.8 (07.12) — убрана подсветка язычков «не заходил»: вкладки «ИПКД» (язычок «Книги»), «Настроение», «Red» и «График чтения» больше не меняют цвет (удалены tabSeen*, заливка в updateIpkdTabIcon, updateMoodTabIcon/updateRedTabIcon/updateReadingTabMark и их вызовы; число на значке ИПКД осталось). Подсветка «Тренировок» (идёт запись / ждёт оценки) не тронута. Откат: my.js 169.7.
    Версия: 172.4 (07.12) — нижний ряд вкладок: (1) язычки, уходящие за край, исчезают как в ряду «Интернет» — сжимаются к краю, а не обрезаются (tabscroll.js 1.3, `TabScroll.gearUpdate()` из `updateGearRowScroll`); (2) ряд больше не прокручивается сам при переключении вкладки: убрана автодокрутка до выбранного язычка (`revealActiveGearTab` звали при каждом `updateBottomGearButtons` и при каждом пересчёте раскладки — ряд уезжал к выбранному язычку, даже если его только что отлистали). Откат: my.js 172.3, tabscroll.js 1.2.
     Версия: 172.3 (07.12)
@@ -3905,6 +3906,7 @@
     claudeAfterMerge(); // «основное устройство» для агентов: запросы с других устройств и число агентов
     deskTasksChanged(); // карточки задач на «Столе» после слияния с облаком: номер агента, галочка и т. п. пришли с другого устройства
     refreshBooksViewModeFromState(); // режим показа списка книг — тоже из облака
+    applyFloatingClockFromState(); // плавающие часы и их стиль — тоже из облака (в APK)
     refreshTabOrderFromState(); // порядок язычков тоже приходит из облака вместе с state
     // Если сейчас открыта одна из вкладок задач
     // (red/inbox/next/projects/waiting/read/someday/archive) — её тоже нужно перерисовать из
@@ -12844,6 +12846,74 @@
   function hasFloatingClockLockBridge(){
     return !!(window.LifeTrackerNative && typeof window.LifeTrackerNative.floatingClockSetLocked === "function");
   }
+  // ----- Плавающие часы и их стиль — по синхронизации (07.12) -----
+  // «Отображать плавающие часы» и номер стиля плашки лежат в state (`__floatingClock` = {c: "v1:<0|1>:<стиль>", t}) и ездят через
+  // облако и архив, как `__hiddenTabs`: включили часы или выбрали стиль на одном устройстве — на других (в APK) они включаются/
+  // выключаются и меняют стиль после слияния с облаком (applyFloatingClockFromState, зовётся из rerenderAllFromState и при запуске).
+  // Фиксация плавающего таймера (locked) остаётся настройкой устройства. Значение — строка, а не объект: как и у остальных
+  // настроек в state, Firebase не теряет «0» и «выключено», а слияние идёт по последнему t.
+  var FLOATING_CLOCK_STATE_KEY = "__floatingClock";
+  var FLOATING_CLOCK_PREFIX = "v1:";
+  function parseFloatingClockRecord(rec){
+    if(!rec || typeof rec.c !== "string" || rec.c.indexOf(FLOATING_CLOCK_PREFIX) !== 0) return null;
+    var parts = rec.c.slice(FLOATING_CLOCK_PREFIX.length).split(":");
+    if(parts.length < 2) return null;
+    var style = parseInt(parts[1], 10);
+    if(!(style >= 0 && style <= 99)) return null;
+    return {on: parts[0] === "1", style: style};
+  }
+  // Записывает выбор этого устройства в state и в облако: у кого t позже, тот и побеждает при слиянии.
+  function saveFloatingClockToState(on, style, t){
+    var v = FLOATING_CLOCK_PREFIX + (on ? "1" : "0") + ":" + ((style | 0));
+    var cur = state[FLOATING_CLOCK_STATE_KEY];
+    if(cur && cur.c === v) return;
+    state[FLOATING_CLOCK_STATE_KEY] = {c: v, t: t == null ? Date.now() : t};
+    saveLocalStateNow();
+    scheduleCloudPush();
+  }
+  // Приводит оболочку этого устройства к записи в state (пришла из облака). Окно разрешения не открывает: без «Поверх других
+  // приложений» настройка запоминается, а часы появятся, как только разрешение выдано и приложение открыто (FloatingClock.sync).
+  function applyFloatingClockFromState(){
+    try{
+      if(!hasFloatingClockBridge()) return;
+      var st = floatingClockState();
+      var want = parseFloatingClockRecord(state[FLOATING_CLOCK_STATE_KEY]);
+      if(!want){
+        // записи ещё нет: если часы на этом устройстве уже настроены — публикуем настройку (t=1: любой настоящий выбор новее)
+        if(st.on || (typeof st.style === "number" && st.style > 0)){
+          saveFloatingClockToState(!!st.on, typeof st.style === "number" ? st.style : 0, 1);
+        }
+        return;
+      }
+      var changed = false;
+      if(typeof st.on === "boolean" && st.on !== want.on){
+        window.LifeTrackerNative.floatingClockSet(want.on);
+        changed = true;
+      }
+      if(hasFloatingClockStylesBridge() && typeof st.style === "number"){
+        var maxStyle = (Array.isArray(st.names) && st.names.length) ? st.names.length - 1 : want.style;
+        var wantStyle = Math.min(want.style, maxStyle);
+        if(st.style !== wantStyle){
+          window.LifeTrackerNative.floatingClockSetStyle(wantStyle);
+          changed = true;
+        }
+      }
+      if(changed) refreshFloatingClockSettingsUi();
+    }catch(e){}
+  }
+  // Открытая вкладка «Дополнительные возможности»: галочка и список стилей — по новому состоянию оболочки.
+  function refreshFloatingClockSettingsUi(){
+    var cb = document.getElementById("settingsFloatingClockCb");
+    if(!cb) return;
+    var st = floatingClockState();
+    var on = !!st.on;
+    if(cb.checked !== on) cb.checked = on;
+    var box = document.getElementById("settingsFloatingClockStyles");
+    if(box){
+      if(on){ fillFloatingClockStyles(box); box.style.display = ""; }
+      else { box.style.display = "none"; box.innerHTML = ""; }
+    }
+  }
   function fillFloatingClockStyles(box){
     if(!box) return;
     var st = floatingClockState();
@@ -12890,6 +12960,7 @@
         try{ res = JSON.parse(String(window.LifeTrackerNative.floatingClockSetStyle(i) || "{}")) || {}; }catch(e){ res = {}; }
         cur = typeof res.style === "number" ? res.style : i;
         mark();
+        if(typeof res.style === "number") saveFloatingClockToState(typeof res.on === "boolean" ? res.on : true, res.style); // стиль — на другие устройства
       });
       rows.push(row);
       box.appendChild(row);
@@ -21219,11 +21290,21 @@
         else { floatingClockStyles.style.display = "none"; floatingClockStyles.innerHTML = ""; }
       }
       syncFloatingClockStyles(!!floatingClockCb.checked);
+      // часы могли включиться с другого устройства: если разрешения «Поверх других приложений» нет — объясняем, почему их не видно
+      (function(){
+        var st0 = floatingClockState();
+        if(floatingClockNote && st0.on && st0.overlay === false){
+          floatingClockNote.className = "modal-note";
+          floatingClockNote.textContent = "Часы включены, но приложению не выдано «Поверх других приложений». Включите галочку заново — открою настройку; когда выдадите разрешение и вернётесь в приложение, часы появятся сами.";
+          floatingClockNote.style.display = "";
+        }
+      })();
       floatingClockCb.addEventListener("change", function(){
         var on = this.checked;
         syncFloatingClockStyles(on);
         var st = {};
         try{ st = JSON.parse(String(window.LifeTrackerNative.floatingClockSet(on) || "{}")); }catch(e){ st = {}; }
+        if(typeof st.on === "boolean") saveFloatingClockToState(st.on, typeof st.style === "number" ? st.style : 0); // включено/выключено — на другие устройства
         if(on && st.overlay === false){
           if(floatingClockNote){
             floatingClockNote.className = "modal-note";
@@ -31799,6 +31880,7 @@
   checkForSharedFile();
   try{ pullNativeQuickTasks(); }catch(e){ if(window.Debug) window.Debug.log("Быстрая задача: " + (e && e.message ? e.message : e)); }
   try{ pushQuickTaskTheme(); }catch(e){}
+  try{ applyFloatingClockFromState(); }catch(e){} // плавающие часы и стиль: запись из state (пришла раньше) → оболочка; нет записи — публикуем настройку устройства
   try{ ensureItemCards().drainPendingTasks(true); }catch(e){ if(window.Debug) window.Debug.log("Очередь QR-задач: " + (e && e.message ? e.message : e)); }
   try{ drainWidgetTasks(); }catch(e){} // задачи, отмеченные двойным нажатием в виджете, пока приложение было закрыто
   try{ drainWidgetNotes(); }catch(e){} // заметки, снятые с виджета двойным нажатием, пока приложение было закрыто
