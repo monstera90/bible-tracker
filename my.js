@@ -1,6 +1,7 @@
 /* ===========================================================================
    my.js
    Основная логика приложения «График чтения Библии»
+    Версия: 177.4 (07.12) — «Без проекта» (и смена проекта) у задачи убирает её карточку со страницы стола прежнего проекта (`applyTaskProjectLink` → `Desk.releaseTask`, desk.js 14.5). Откат: my.js 177.3.
     Версия: 177.3 (07.12) — экран «Сегодня»: в `todayApiObject` добавлены `weatherMarks(dayTs)` и `weatherFit(el, w)` (просмотры погоды за день, itemcards.js 57.0) — today.js 7.3 рисует по ним карточки погоды в ленте дня. Откат: my.js 177.2.
      Версия: 177.2 (07.12) — экран «Сегодня»: в `todayApiObject` добавлен `habitMarks(dayTs)` (отметки привычек за день, itemcards.js 56.1) — today.js рисует по ним карточки отметок. Откат: my.js 177.1.
     Версия: 177.1 (07.12) — правка: `fitTaskActions` не трогает карточку записи дневника (`.today-auto-diary`, экран «Сегодня»): раньше общая подгонка (`refitAllVisibleTaskBodies`) ставила ей `padding-bottom`, и крестик «удалить» поднимался выше места часов у карточки задачи. Откат: my.js 177.0.
@@ -29270,6 +29271,7 @@
     flushPendingTaskEdits();
     var t = getTaskById(id);
     if(!t) return;
+    var prevProjectId = t.c.nextForProjectId || null;
     if(projectId){
       if(t.c.tab !== "next" && t.c.tab !== "inbox") moveTaskToTab(id, "next");
       t = getTaskById(id);
@@ -29279,6 +29281,10 @@
       t.c.nextForProjectId = null;
     }
     saveTaskData(id, t.c);
+    // карточка на странице стола прежнего проекта держала бы задачу в проекте (getProjectLinkedTasks) — убираем её
+    if(prevProjectId && prevProjectId !== projectId){
+      try{ if(typeof Desk !== "undefined" && Desk && Desk.releaseTask) Desk.releaseTask(id, prevProjectId); }catch(eRel){}
+    }
   }
   function openTaskProjectPicker(id, anchorEl, after){
     var task = getTaskById(id);
