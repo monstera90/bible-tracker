@@ -1,4 +1,5 @@
 package com.app.lifetracker
+// Версия: 3.0 (07.12)
 // Версия: 2.0 (03.12) — [hasEnabled]: есть ли хотя бы одна включённая карточка (нужна ли вообще служба доступности; по этому условию [AutomationSchedule] повторно просит включить отозванную службу). Откат: AutomationCustom.kt 1.1.
 // Версия: 1.1 (03.12) — значок хранит действие и два цвета ([AutomationTiles.Tile]); [setTileAction], [setTileColor]; в состояние для страницы добавлены `action`, `hasOn`, `hasOff`. Откат: AutomationCustom.kt 1.0.
 // Версия: 1.0 (03.12) — собственные карточки вкладки «Автоматизация» (кнопка «+»): заглавие, событие («по расписанию» / «начало тренировки» / «окончание тренировки») и список значков шторки быстрых настроек, на которые нужно нажать по очереди (через доли секунды, [AutomationAccessibilityService]). Карточка не привязана к режиму полёта или точке доступа: что нажимать, пользователь показывает сам («Добавить значок» → касание иконки в открытой шторке). Расписание карточки — те же правила, что у режима полёта ([AutomationPlan]), но только «нажать в ЧЧ:ММ». Триггеры тренировки зовутся из [WorkoutTracker]/[NativeBridge]/[MainActivity] через [onTrigger]. Хранится на этом телефоне в SharedPreferences. Откат: удалить файл и вызовы из AutomationSchedule.kt / AutomationAccessibilityService.kt / NativeBridge.kt / WorkoutTracker.kt / MainActivity.kt.
@@ -248,6 +249,81 @@ object AutomationCustom {
     /** Запомнить цвет значка: [on] — во включённом состоянии, иначе в выключенном. */
     fun setTileColor(c: Context, key: String, index: Int, on: Boolean, color: Int): Boolean =
         updateTile(c, key, index) { if (on) it.with(onColor = color) else it.with(offColor = color) }
+
+    // ---------- профиль устройства (для облака) ----------
+
+    /**
+     * Профиль автоматизаций для облака: JSON-массив `[{id, title, trigger, enabled, rules:[{on, days}], tiles:[{nx, ny, id, desc, text, cls, act}]}]`.
+     * Только сами автоматизации. Цвета значков шторки (общие и у значков) и разрешения (служба доступности и прочее) в профиль не входят —
+     * на каждом устройстве они настраиваются отдельно.
+     */
+    fun profileJson(c: Context): String {
+        ensureLoaded(c)
+        val arr = JSONArray()
+        synchronized(lock) {
+            for (cd in cards) {
+                val rules = JSONArray()
+                for (r in cd.feature.rules) rules.put(JSONObject().put("on", r.onMin).put("days", r.days))
+                val tiles = JSONArray()
+                for (t in cd.tiles) {
+                    tiles.put(JSONObject().put("nx", t.nx.toDouble()).put("ny", t.ny.toDouble()).put("id", t.id).put("desc", t.desc).put("text", t.text).put("cls", t.cls).put("act", t.action))
+                }
+                arr.put(JSONObject().put("id", cd.id).put("title", cd.title).put("trigger", cd.trigger).put("enabled", cd.feature.enabled).put("rules", rules).put("tiles", tiles))
+            }
+        }
+        return arr.toString()
+    }
+
+    /**
+     * Применить профиль [json] (формат [profileJson]) к этому устройству: список карточек заменяется целиком. Цвета значков и разрешения не трогаются
+     * (цвета значков самих карточек остаются «не запомнены»: служба берёт общие цвета этого устройства). false — формат не годится, ничего не менялось.
+     */
+    fun applyProfile(c: Context, json: String?): Boolean {
+        if (json == null) return false
+        val next = ArrayList<Card>()
+        val now = System.currentTimeMillis()
+        try {
+            val arr = JSONArray(json)
+            if (arr.length() > MAX_CARDS) return false
+            val seen = HashSet<String>()
+            for (i in 0 until arr.length()) {
+                val o = arr.optJSONObject(i) ?: return false
+                val id = o.optString("id", "")
+                if (!ID_RE.matches(id) || !seen.add(id)) return false
+                val trigger = o.optString("trigger", TRIGGER_SCHEDULE).let { if (it in TRIGGERS) it else TRIGGER_SCHEDULE }
+                val ra = o.optJSONArray("rules") ?: JSONArray()
+                if (ra.length() > AutomationPlan.MAX_RULES) return false
+                val rules = ArrayList<IntArray>()
+                for (k in 0 until ra.length()) {
+                    val ro = ra.optJSONObject(k) ?: return false
+                    val on = ro.optInt("on", -1)
+                    val days = ro.optInt("days", 0) and AutomationPlan.ALL_DAYS
+                    if (on < 0 || on > 1439 || days == 0) return false
+                    rules.add(intArrayOf(on, -1, days))
+                }
+                val tiles = ArrayList<AutomationTiles.Tile>()
+                val ta = o.optJSONArray("tiles") ?: JSONArray()
+                for (k in 0 until ta.length()) {
+                    val to = ta.optJSONObject(k) ?: return false
+                    val act = to.optString("act", AutomationTiles.ACTION_TOGGLE).let { if (it == AutomationTiles.ACTION_ON || it == AutomationTiles.ACTION_OFF) it else AutomationTiles.ACTION_TOGGLE }
+                    val t = AutomationTiles.Tile(to.optDouble("nx", -1.0).toFloat(), to.optDouble("ny", -1.0).toFloat(), to.optString("id", ""), to.optString("desc", ""), to.optString("text", ""), to.optString("cls", ""), act)
+                    if (t.nx !in 0f..1f || t.ny !in 0f..1f) return false
+                    tiles.add(t)
+                }
+                val feature = AutomationPlan.merge(AutomationPlan.emptyFeature(), o.optBoolean("enabled", false), rules, now)
+                next.add(Card(id, o.optString("title", "").trim().take(MAX_TITLE), trigger, feature, tiles.take(MAX_TILES)))
+            }
+        } catch (e: Exception) {
+            return false
+        }
+        ensureLoaded(c)
+        synchronized(lock) {
+            cards = next
+            persist(c)
+        }
+        AutomationSchedule.afterCustomChange(c)
+        return true
+    }
 
     // ---------- события ----------
 

@@ -1,6 +1,7 @@
 /* ===========================================================================
    my.js
    Основная логика приложения «График чтения Библии»
+    Версия: 175.0 (07.12)
     Версия: 174.3 (07.12) — плавающие часы (галочка, стиль, размер, фиксация) больше не передаются по синхронизации между устройствами одного аккаунта: убрана запись `state["__floatingClock"]` и её применение на других устройствах (`saveFloatingClockToState`, `applyFloatingClockFromState`); настройки живут только в оболочке этого устройства. «Зафиксировать плавающий таймер» из кнопки стала галочкой «Зафиксировать положение часов». Откат: my.js 174.2.
     Версия: 174.2 (07.12) — «Стол»: при правке карточки задачи `applyLift` больше не прокручивает окно за кареткой (на столе подъём над клавиатурой не нужен, стол двигается только жестами); вместе с desk.js 14.2. Откат: my.js 174.1.
     Версия: 174.1 (07.12) — «доделать в том же диалоге» (+N+): сбой отправки больше не бросает задачу. `onClaudeTaskResult`: если не удалась именно «доделка» (сбой сети при скачивании репозитория, страница не успела собраться и т.п.), задача остаётся «в работе» и снова встаёт в очередь «ждёт агента N» на 10 минут вперёд (`claudeResumeRetryNext`, до 6 попыток, счётчик в localStorage `claudeResumeRetry_v1`, только на этом устройстве). Раньше после одного сбоя план и срок снимались, остров показывал красный «!» на шаге «Репозиторий», а агент так и не получал ни архива, ни просьбы закончить. Откат: my.js 174.0, send_task.js 1.5, ClaudeTask.kt 1.4.
@@ -4562,6 +4563,8 @@
     "claudeInbox": true,                    // 05.12: «ящик запросов агенту» (раздел «ЯЩИК ЗАПРОСОВ АГЕНТУ» рядом с claudeRemoteHandle),
                                              // /syncs/<syncId>/claudeInbox/<id задачи> = {t, n} — крошечные записи, которые основное устройство
                                              // читает отдельно (в том числе оболочка APK без страницы); в общий state НЕ подмешиваются
+    "automationProfiles": true,             // 07.12: профили автоматизаций устройств (вкладка «Автоматизация», раздел «АВТОМАТИЗАЦИЯ: ПРОФИЛИ В ОБЛАКЕ»),
+                                             // /syncs/<syncId>/automationProfiles/<id устройства> = {v, t, b} (b — зашифрованный JSON); в общий state НЕ подмешивается
     "state_meta": true                      // 27.09 (см. CLOUD_STATE_MARKER_KEY выше) — маячок самого
                                              // doCloudSync/fetchCloudBlob пути (task:*/book:*/goal:*/…),
                                              // тот же приём и по той же причине, что и три ветки-маячка
@@ -8205,6 +8208,68 @@
     if(window.AutomationTabMod) window.AutomationTabMod.render();
   }
 
+  // ---------------------------------------------------------------------------
+  // АВТОМАТИЗАЦИЯ: ПРОФИЛИ В ОБЛАКЕ (automation.js: экран «Восстановление профилей автоматизации»).
+  // Профиль = автоматизации одного устройства под названием, которое человек ввёл при первом входе на вкладку. Хранится в облаке
+  // /syncs/<код синхронизации>/automationProfiles/<id устройства> = {v:1, t:<мс>, b:<base64 от AES-GCM(JSON {name, cards})>} — ключ тот же, что у файлов
+  // (SHA-256 от кода синхронизации), облако не видит ни названия, ни содержимого. В профиль входят только карточки автоматизаций; разрешения
+  // (служба доступности и прочее) и цвета значков шторки не входят — они настраиваются на каждом устройстве отдельно. Название устройства лежит
+  // только на этом устройстве (ключ automationDeviceName_v1, в экспорт не входит) и при применении чужого профиля не меняется.
+  // ---------------------------------------------------------------------------
+  var AUTOMATION_PROFILES_BRANCH = "automationProfiles";
+  var AUTOMATION_DEVICE_NAME_KEY = "automationDeviceName_v1";
+  function automationProfilesUrl(devId){
+    return cloudNodeUrl(syncId, "/" + AUTOMATION_PROFILES_BRANCH + (devId ? "/" + encodeURIComponent(devId) : ""));
+  }
+  window.__ltAutomationCloud = {
+    // есть ли код синхронизации (без него профили негде хранить)
+    ready: function(){ return !!syncId; },
+    deviceId: function(){ return getDeviceId(); },
+    getName: function(){
+      try{ return (localStorage.getItem(AUTOMATION_DEVICE_NAME_KEY) || "").trim(); }catch(e){ return ""; }
+    },
+    setName: function(name){
+      var n = String(name == null ? "" : name).trim().slice(0, 40);
+      if(!n) return false;
+      try{ localStorage.setItem(AUTOMATION_DEVICE_NAME_KEY, n); return true; }catch(e){ return false; }
+    },
+    // отправить профиль этого устройства: {name, cards}
+    put: function(profile){
+      if(!syncId) return Promise.reject(new Error("no_sync"));
+      var bytes = new TextEncoder().encode(JSON.stringify({ name: profile.name, cards: profile.cards }));
+      return encryptFileBytes(bytes).then(function(enc){
+        return fetchWithTimeout(automationProfilesUrl(getDeviceId()) + "?print=silent", {
+          method: "PUT", headers: {"Content-Type": "application/json"},
+          body: JSON.stringify({ v: 1, t: Date.now(), b: bytesToBase64(enc) })
+        }, 10000);
+      }).then(function(res){
+        if(!res.ok) throw new Error("put_failed_" + res.status);
+        return true;
+      });
+    },
+    // все профили (в том числе этого устройства): [{id, name, t, cards}], новые сверху; то, что не расшифровалось, пропускается
+    list: function(){
+      if(!syncId) return Promise.reject(new Error("no_sync"));
+      return fetchWithTimeout(automationProfilesUrl(""), {method: "GET"}, 10000).then(function(res){
+        if(!res.ok) throw new Error("fetch_failed_" + res.status);
+        return res.json();
+      }).then(function(map){
+        if(!map || typeof map !== "object") return [];
+        return Promise.all(Object.keys(map).map(function(id){
+          var rec = map[id];
+          if(!rec || typeof rec.b !== "string") return null;
+          return decryptFileBytes(base64ToBytes(rec.b)).then(function(buf){
+            var o = JSON.parse(new TextDecoder().decode(buf));
+            if(!o || !Array.isArray(o.cards)) return null;
+            return { id: id, name: String(o.name || "").slice(0, 40) || "Без названия", t: parseInt(rec.t, 10) || 0, cards: o.cards };
+          }).catch(function(){ return null; });
+        })).then(function(list){
+          return list.filter(function(x){ return !!x; }).sort(function(a, b){ return b.t - a.t; });
+        });
+      });
+    }
+  };
+
   // Реестр адаптеров синхронизации файлов (books/images) по kind. Должен существовать ДО
   // инициализации MdEditor ниже — тот регистрирует свой адаптер ("images") синхронно во время
   // initMdEditorModule.
@@ -9401,6 +9466,7 @@
         "bibleDeviceId_v1": "id устройства, у каждого устройства свой",
         "claudeResumeRetry_v1": "счётчик повторов «доделки» задачи в прежнем диалоге агента (my.js claudeResumeRetryNext): только на этом устройстве",
         "todayAutoSentLog_v1": "журнал отправок задач агентам по часам для блока «Автоматизации» на экране «Сегодня» (my.js autoSendLogAdd): только на этом устройстве",
+        "automationDeviceName_v1": "название этого устройства в профилях автоматизации (у каждого устройства своё)",
         "claudeInboxPending_v1": "записи «ящика запросов агенту», ещё не ушедшие в облако (my.js claudeInboxNotify): только на этом устройстве",
         "bibleDebugMode_v1": "технический режим отладки",
         "bibleDebugPersistLog_v1": "журнал отладки"

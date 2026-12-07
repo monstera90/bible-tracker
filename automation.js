@@ -1,5 +1,6 @@
 /* ===========================================================================
    automation.js
+   Версия: 4.0 (07.12)
    Версия: 3.1 (05.12)
    3.1 (05.12): экран «i»: описание сокращено в несколько раз и стоит под блоками «Проверка» и «Журнал» (они подняты наверх). Откат: automation.js 3.0.
 
@@ -43,6 +44,15 @@
   var statusCls = "";
   var refreshTimers = [];
   var infoScreen = false; // открыт экран описания («i»)
+  var profScreen = false; // открыт экран «Восстановление профилей автоматизации»
+  var profList = null;    // профили из облака (после загрузки): [{id, name, t, cards}]
+  var profState = "";     // "" — ещё не грузили, "loading", "ok", "nosync", "err"
+  var profArmId = "";
+  var profArmAt = 0;
+  var nameDraft = null;   // что человек уже ввёл в поле названия устройства (чтобы не потерять при перерисовке)
+  var lastPushedFp = "";  // отпечаток профиля, уже отправленного в облако за эту сессию
+  var pushTimer = 0, pushBusy = false;
+  var RESTORE_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 12a8.5 8.5 0 1 0 2.6-6.1"></path><path d="M3.5 4.5v4h4"></path><path d="M12 8v4.5l3 1.8"></path></svg>';
   var PLUS_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14"></path><path d="M5 12h14"></path></svg>';
   var INFO_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"></circle><path d="M12 11v5.5"></path><circle cx="12" cy="7.6" r="0.6" fill="currentColor"></circle></svg>';
   var HOME_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 11.5L12 4l8 7.5"></path><path d="M6 10v9a1 1 0 0 0 1 1h10a1 1 0 0 0 1-1v-9"></path><path d="M10 20v-5h4v5"></path></svg>';
@@ -59,6 +69,43 @@
   function customBridge(b){
     return !!(b && typeof b.automationCustomSave === "function" && typeof b.automationCustomRun === "function" && typeof b.automationCustomTileDel === "function");
   }
+  // профили в облаке: нужны новая оболочка (мосты профиля) и страница с облачным API (my.js)
+  function cloud(){ return window.__ltAutomationCloud || null; }
+  function profileBridge(b){
+    return !!(b && typeof b.automationProfileGet === "function" && typeof b.automationProfileApply === "function" && cloud());
+  }
+  function needName(b){
+    var c = cloud();
+    return profileBridge(b) && !c.getName();
+  }
+  function hashStr(str){
+    var h = 5381;
+    for(var i = 0; i < str.length; i++) h = ((h << 5) + h + str.charCodeAt(i)) | 0;
+    return String(h);
+  }
+  // Отправить профиль этого устройства (только карточки автоматизаций; разрешения и цвета значков шторки в профиль не входят).
+  // Не чаще, чем нужно: если с прошлой отправки ничего не изменилось, в облако не ходим.
+  function pushProfile(){
+    var c = cloud(), b = bridge();
+    if(!c || !b || !profileBridge(b) || !c.ready()) return null;
+    var name = c.getName();
+    if(!name) return null;
+    var json = "";
+    try{ json = b.automationProfileGet() || ""; }catch(e){ return null; }
+    var cards;
+    try{ cards = JSON.parse(json); }catch(e){ return null; }
+    if(!Array.isArray(cards)) return null;
+    var fp = hashStr(name + "|" + json);
+    if(fp === lastPushedFp) return null;
+    if(pushBusy){ schedulePush(); return null; }
+    pushBusy = true;
+    return c.put({ name: name, cards: cards }).then(function(){ lastPushedFp = fp; return true; }).catch(function(){ return false; }).then(function(ok){ pushBusy = false; return ok; });
+  }
+  function schedulePush(){
+    if(pushTimer) clearTimeout(pushTimer);
+    pushTimer = setTimeout(function(){ pushTimer = 0; pushProfile(); }, 1200);
+  }
+
   function esc(s){
     return String(s == null ? "" : s).replace(/[&<>"']/g, function(c){
       return { "&":"&amp;", "<":"&lt;", ">":"&gt;", '"':"&quot;", "'":"&#39;" }[c];
@@ -180,6 +227,7 @@
     h += '<p><b>Что это.</b> Карточки сами нажимают на значки шторки быстрых настроек по расписанию или событию: приложение будит экран, открывает шторку, нажимает значки и закрывает её.</p>';
     h += '<p><b>Служба доступности.</b> Включите один раз: ' + ((st && st.sdk >= 33) ? '«Данные о приложении» → ⋮ → «Разрешить ограниченные настройки», затем ' : '') + 'настройки доступности → «LifeTracker: автоматизация».</p>';
     h += '<p><b>«+» и значки.</b> Заглавие, событие (расписание, начало или окончание тренировки) и значки: «Добавить значок» → коснитесь иконки в шторке. Действие значка: «Переключить», «Включить» или «Выключить» (нужны запомненные цвета).</p>';
+    if(profileBridge(bridge())) h += '<p><b>Профили.</b> Автоматизации этого устройства сами сохраняются в облаке под названием, которое вы указали. Кнопка со стрелкой внизу открывает профили всех устройств: «Применить к этому устройству» заменяет здешние автоматизации. Разрешения и цвета значков шторки в профили не входят — они настраиваются на каждом устройстве отдельно.</p>';
     h += '<p><b>Если не нажимается.</b> Проверьте режим в кармане и блокировку экрана, затем «Что видит служба» и журнал выше.</p>';
     return h;
   }
@@ -394,6 +442,114 @@
     return h;
   }
 
+  // ---------- название устройства (первый вход на вкладку) ----------
+
+  function nameScreenHtml(b){
+    var hint = "";
+    if(nameDraft == null){
+      try{ if(typeof b.automationDeviceHint === "function") hint = String(b.automationDeviceHint() || ""); }catch(e){}
+    }
+    var val = nameDraft != null ? nameDraft : hint;
+    return '<div id="' + ROOT_ID + '">' +
+      '<h3 class="common-tab-title">Автоматизация</h3>' +
+      '<div class="aut-card">' +
+        '<div class="aut-name">Название устройства</div>' +
+        '<div class="aut-hint" style="margin:6px 0 8px;">Введите название этого устройства для сохранения в профилях</div>' +
+        '<input type="text" class="aut-ctitle aut-devname" style="width:100%;box-sizing:border-box;" maxlength="40" placeholder="Например: Poco X6 Pro" value="' + esc(val) + '">' +
+        '<div class="aut-btns"><button type="button" class="aut-btn main" data-act="name-save">Сохранить</button></div>' +
+        '<div class="aut-status ' + statusCls + '" id="autStatus">' + esc(statusText) + '</div>' +
+      '</div>' +
+    '</div>';
+  }
+
+  // ---------- «Восстановление профилей автоматизации» ----------
+
+  function profSummary(p){
+    var n = (p.cards || []).length;
+    var titles = (p.cards || []).slice(0, 3).map(function(cd){ return (String(cd && cd.title || "").trim()) || "Без названия"; });
+    var s = (p.t ? fmtTime(p.t) + " · " : "") + "автоматизаций: " + (n || "нет");
+    if(n) s += " — " + titles.join(", ") + (n > 3 ? "…" : "");
+    return s;
+  }
+  function profListHtml(){
+    if(profState === "nosync"){
+      return '<div class="mood-diagram-empty">Профили хранятся в облаке по коду синхронизации. Сначала настройте синхронизацию на вкладке «Синхронизация».</div>';
+    }
+    if(profState === "loading" || profState === ""){
+      return '<div class="aut-hint">Загружаю профили…</div>';
+    }
+    if(profState === "err"){
+      return '<div class="aut-svc bad">✗ Не удалось получить профили (нет сети?)</div>' +
+        '<div class="aut-btns"><button type="button" class="aut-btn main" data-act="prof-reload">Повторить</button></div>';
+    }
+    var list = profList || [];
+    if(!list.length) return '<div class="aut-hint">Профилей пока нет.</div>';
+    var me = cloud() ? cloud().deviceId() : "";
+    var h = "";
+    for(var i = 0; i < list.length; i++){
+      var p = list[i];
+      h += '<div class="aut-card" data-p="' + i + '">' +
+        '<div class="aut-name">' + esc(p.name) + (p.id === me ? ' <span class="aut-sum" style="display:inline;">· это устройство</span>' : '') + '</div>' +
+        '<div class="aut-sum">' + esc(profSummary(p)) + '</div>' +
+        '<div class="aut-btns"><button type="button" class="aut-btn main" data-act="prof-apply" data-i="' + i + '">Применить к этому устройству</button></div>' +
+      '</div>';
+    }
+    return h;
+  }
+  function profScreenHtml(){
+    return '<div id="' + ROOT_ID + '">' +
+      '<h3 class="common-tab-title">Восстановление профилей автоматизации</h3>' +
+      '<div id="autProfList">' + profListHtml() + '</div>' +
+      '<div class="aut-status ' + statusCls + '" id="autStatus">' + esc(statusText) + '</div>' +
+      '<div class="aut-pad"></div>' +
+      '<div class="mdeditor-fab-row"><button type="button" class="mdeditor-fab-btn" data-act="home" title="Назад к автоматизации" aria-label="Назад к автоматизации">' + HOME_SVG + '</button></div>' +
+    '</div>';
+  }
+  function loadProfiles(quiet){
+    var c = cloud();
+    if(!c || !c.ready()){ profState = "nosync"; profList = null; refreshProfList(); return; }
+    if(!quiet){
+      profState = "loading";
+      refreshProfList();
+    }
+    c.list().then(function(list){
+      profList = list; profState = "ok";
+    }).catch(function(){
+      profList = null; profState = "err";
+    }).then(function(){
+      if(profScreen) refreshProfList();
+    });
+  }
+  function refreshProfList(){
+    var box = document.getElementById("autProfList");
+    if(box) box.innerHTML = profListHtml();
+  }
+  function applyProfileClick(b, t){
+    var i = parseInt(t.getAttribute("data-i"), 10);
+    var p = profList && profList[i];
+    if(!p) return;
+    var now = Date.now();
+    if(profArmId !== p.id || now - profArmAt > 3000){
+      profArmId = p.id; profArmAt = now;
+      t.textContent = "Точно применить?";
+      setStatus("Нажмите ещё раз: автоматизации этого устройства будут заменены автоматизациями профиля «" + p.name + "». Разрешения и цвета значков не изменятся.", "");
+      return;
+    }
+    profArmId = "";
+    var ok = false;
+    try{ ok = !!b.automationProfileApply(JSON.stringify(p.cards)); }catch(e){}
+    if(!ok){ setStatus("Не удалось применить профиль «" + p.name + "».", "err"); t.textContent = "Применить к этому устройству"; return; }
+    openCardId = "";
+    lastPushedFp = ""; // профиль этого устройства теперь другой — уйдёт в облако (название устройства при этом не меняется)
+    var pushed = pushProfile();
+    if(pushed) pushed.then(function(){ if(profScreen) loadProfiles(true); });
+    var st = readState();
+    var msg = "Профиль «" + p.name + "» применён: автоматизации этого устройства заменены. Разрешения и цвета значков не менялись. Значки запомнены по положению в шторке — проверьте их кнопкой «Проверить» (экран «i»).";
+    if(st && st.service && !st.service.enabled) msg += " Служба доступности на этом устройстве не включена — включите её на вкладке, иначе автоматизации не сработают.";
+    setStatus(msg, "ok");
+    t.textContent = "Применить к этому устройству";
+  }
+
   function render(){
     var c = document.getElementById("settingsTabContent");
     if(!c) return;
@@ -410,6 +566,17 @@
       c.innerHTML = '<h3 class="common-tab-title">Автоматизация</h3><div class="mood-diagram-empty">Не удалось получить настройки.</div>';
       return;
     }
+    if(needName(b)){
+      c.innerHTML = nameScreenHtml(b);
+      bind();
+      return;
+    }
+    if(profScreen && profileBridge(b)){
+      c.innerHTML = profScreenHtml();
+      bind();
+      return;
+    }
+    profScreen = false;
     if(infoScreen){
       c.innerHTML =
         '<div id="' + ROOT_ID + '">' +
@@ -440,11 +607,13 @@
         '<div class="aut-pad"></div>' +
         '<div class="mdeditor-fab-row">' +
           '<button type="button" class="mdeditor-fab-btn" data-act="info" title="Описание" aria-label="Описание">' + INFO_SVG + '</button>' +
+          (profileBridge(b) ? '<button type="button" class="mdeditor-fab-btn" data-act="profiles" title="Восстановление профилей автоматизации" aria-label="Восстановление профилей автоматизации">' + RESTORE_SVG + '</button>' : '') +
           (canCustom ? '<button type="button" class="mdeditor-fab-btn" data-act="cadd" title="Новая карточка" aria-label="Новая карточка">' + PLUS_SVG + '</button>' : '') +
           '<button type="button" class="mdeditor-fab-btn" data-act="home-stub" title="Автоматизация" aria-label="Автоматизация">' + HOME_SVG + '</button>' +
         '</div>' +
       '</div>';
     bind();
+    schedulePush(); // профиль этого устройства (только автоматизации) — в облако, если изменился
   }
 
   // обновить только журнал и «ближайшее действие» (чтобы не сбрасывать прокрутку и открытые окна выбора времени)
@@ -627,6 +796,26 @@
     var t = up(ev.target, "data-act");
     if(!t) return;
     var act = t.getAttribute("data-act");
+    if(act === "name-save"){
+      var inp = document.querySelector('#' + ROOT_ID + ' .aut-devname');
+      var nm = inp ? String(inp.value || "").trim() : "";
+      if(!nm){ setStatus("Введите название устройства.", "err"); return; }
+      if(!cloud() || !cloud().setName(nm)){ setStatus("Не удалось сохранить название.", "err"); return; }
+      nameDraft = null;
+      statusText = ""; statusCls = "";
+      lastPushedFp = "";
+      render();
+      return;
+    }
+    if(act === "profiles"){
+      profScreen = true; infoScreen = false; openCardId = "";
+      profArmId = ""; statusText = ""; statusCls = "";
+      render();
+      loadProfiles();
+      return;
+    }
+    if(act === "prof-reload"){ loadProfiles(); return; }
+    if(act === "prof-apply"){ applyProfileClick(b, t); return; }
     if(act === "open-acc"){ try{ b.automationOpenAccessibility(); }catch(e){} return; }
     if(act === "open-display"){ try{ b.automationOpenDisplaySettings(); }catch(e){} return; }
     if(act === "color-learn"){
@@ -649,7 +838,7 @@
     if(act === "open-info"){ try{ b.automationOpenAppInfo(); }catch(e){} return; }
     if(act === "clear-log"){ try{ b.automationClearLog(); }catch(e){} setStatus("Журнал очищен.", ""); render(); return; }
     if(act === "info"){ infoScreen = true; render(); return; }
-    if(act === "home"){ infoScreen = false; render(); return; }
+    if(act === "home"){ infoScreen = false; profScreen = false; statusText = ""; statusCls = ""; render(); return; }
     if(act === "cadd"){
       var s0 = readState(); if(!s0) return;
       var list0 = collectCustom(s0);
@@ -695,12 +884,24 @@
     if(!root) return;
     root.addEventListener("click", onClick);
     root.addEventListener("change", onChange);
+    root.addEventListener("input", function(ev){
+      var t = ev.target;
+      if(t && t.classList && t.classList.contains("aut-devname")) nameDraft = String(t.value || "");
+    });
+    root.addEventListener("keydown", function(ev){
+      var t = ev.target;
+      if(ev.key === "Enter" && t && t.classList && t.classList.contains("aut-devname")){
+        ev.preventDefault();
+        var btn = root.querySelector('[data-act="name-save"]');
+        if(btn) btn.click();
+      }
+    });
   }
 
   // Касание мимо развёрнутой карточки (на другой карточке, на пустом месте вокруг) сворачивает её.
   // Если касание само перерисовало вкладку (кнопка «+», шапка другой карточки), нажатый элемент уже убран из страницы — тогда не трогаем.
   document.addEventListener("click", function(ev){
-    if(!openCardId || infoScreen) return;
+    if(!openCardId || infoScreen || profScreen) return;
     var root = document.getElementById(ROOT_ID);
     if(!root) return;
     var t = ev.target;
@@ -718,5 +919,9 @@
   });
 
   // вход на вкладку из my.js: все карточки свёрнуты (внутренние перерисовки открытую карточку сохраняют)
-  window.AutomationTabMod = { render: function(){ openCardId = ""; render(); } };
+  window.AutomationTabMod = { render: function(){
+    openCardId = ""; profScreen = false; // экран профилей при входе не помним: список надо загрузить заново
+    lastPushedFp = ""; // при входе на вкладку профиль этого устройства отправляется в облако (дальше — только когда автоматизации изменились)
+    render();
+  } };
 })();

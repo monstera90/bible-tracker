@@ -1,4 +1,5 @@
 package com.app.lifetracker
+// Версия: 33.1 (07.12)
 // Версия: 33.0 (07.12)
 // Версия: 32.0 (05.12) — структурная правка: `setAgentInboxWatch(json)` — страница основного устройства сообщает оболочке {db, syncId, deviceId}, чтобы раз в ~10 минут в уже работающем опросе по будильнику ([GroupWatcher]/[NotifyReceiver]) заглядывать в «ящик запросов агенту» облака ([AgentInbox]) и будить страницу, когда второе устройство отдало задачу агенту. Версию моста не меняет — страница проверяет наличие метода. Откат: NativeBridge.kt 31.14.
 // Версия: 31.14 (04.12) — `taskSendWakeSet(at)` (TaskSendWake): страница сообщает ближайший срок отправки задачи агенту по часам, оболочка ставит на него точный будильник и будит страницу в свёрнутом приложении. Версию моста не меняет — страница проверяет наличие метода. Откат: NativeBridge.kt 31.13.
@@ -1220,6 +1221,35 @@ class NativeBridge(private val activity: MainActivity) {
     fun automationClearLog(): Boolean {
         if (!activity.pageTrusted) return false
         return try { AutomationSchedule.clearLog(activity.applicationContext); true } catch (e: Exception) { false }
+    }
+
+    /** Профиль автоматизаций этого устройства для облака (только карточки; цвета значков и разрешения не входят): JSON-массив, см. AutomationCustom.profileJson. */
+    @JavascriptInterface
+    fun automationProfileGet(): String {
+        if (!activity.pageTrusted) return "[]"
+        return try { AutomationCustom.profileJson(activity.applicationContext) } catch (e: Exception) { "[]" }
+    }
+
+    /** «Применить к этому устройству»: заменить карточки профилем [json] (см. AutomationCustom.applyProfile). Цвета значков и разрешения не меняются. true — применено. */
+    @JavascriptInterface
+    fun automationProfileApply(json: String?): Boolean {
+        if (!activity.pageTrusted) return false
+        return try { AutomationCustom.applyProfile(activity.applicationContext, json) } catch (e: Exception) { false }
+    }
+
+    /** Подсказка для названия устройства: имя, которое владелец задал телефону (если система его отдаёт), иначе производитель и модель. */
+    @JavascriptInterface
+    fun automationDeviceHint(): String {
+        if (!activity.pageTrusted) return ""
+        var name = ""
+        try { name = (android.provider.Settings.Global.getString(activity.applicationContext.contentResolver, "device_name") ?: "").trim() } catch (e: Exception) { }
+        if (name.isEmpty()) {
+            val man = Build.MANUFACTURER ?: ""
+            val model = Build.MODEL ?: ""
+            name = if (model.lowercase().startsWith(man.lowercase())) model else (man + " " + model)
+            name = name.trim().replaceFirstChar { it.uppercase() }
+        }
+        return name.take(40)
     }
 
     /** Открыть системные настройки доступности (там включается «LifeTracker: автоматизация»). */
