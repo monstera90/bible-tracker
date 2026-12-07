@@ -1,4 +1,5 @@
 package com.app.lifetracker
+// Версия: 2.0 (07.12)
 // Версия: 1.2 (02.12) — «Зафиксировать плавающий таймер» (`locked` / `setLocked`, поле `locked` в `stateJson`): окно не принимает нажатия и не двигается, стоит в левом верхнем углу над системными часами; 11-й стиль «Остров» (диапазон стилей 0..10). Откат: FloatingClock.kt 1.1.
 // Версия: 1.1 (01.12) — выбор из 10 стилей (`style` / `setStyle`, поле `style` и список `names` в `stateJson`), превью плашек картинками (`previewsJson`). Откат: FloatingClock.kt 1.0.
 // Версия: 1.0 (30.11) — плавающие часы: настройка «Отображать плавающие часы» (вкладка «Дополнительные возможности», мост `floatingClockGet` / `floatingClockSet`), запуск и остановка службы [FloatingClockService].
@@ -26,6 +27,7 @@ object FloatingClock {
     private const val KEY_ON = "on"
     private const val KEY_STYLE = "style"
     private const val KEY_LOCKED = "locked"
+    private const val KEY_SIZE = "size"
 
     fun enabled(ctx: Context): Boolean =
         ctx.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean(KEY_ON, false)
@@ -42,6 +44,23 @@ object FloatingClock {
     fun setStyle(ctx: Context, style: Int) {
         val app = ctx.applicationContext
         app.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putInt(KEY_STYLE, FloatingClockView.clampStyle(style)).apply()
+        if (FloatingClockService.running) FloatingClockService.refresh(app)
+    }
+
+    /**
+     * Размер плавающих часов, %: 100 — наименьший (по умолчанию), высота окна равна высоте плавающего острова на этом экране;
+     * дальше пропорционально, до [FloatingClockView.maxPercent] — пока плашка помещается по ширине экрана.
+     */
+    fun size(ctx: Context): Int {
+        val raw = ctx.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getInt(KEY_SIZE, FloatingClockView.SIZE_MIN)
+        return raw.coerceIn(FloatingClockView.SIZE_MIN, FloatingClockView.maxPercent(ctx.applicationContext, style(ctx)))
+    }
+
+    /** Запоминает размер; если окно уже на экране — оно тут же перерисовывается в новом размере. */
+    fun setSize(ctx: Context, percent: Int) {
+        val app = ctx.applicationContext
+        val p = percent.coerceIn(FloatingClockView.SIZE_MIN, FloatingClockView.SIZE_CAP)
+        app.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putInt(KEY_SIZE, p).apply()
         if (FloatingClockService.running) FloatingClockService.refresh(app)
     }
 
@@ -62,7 +81,10 @@ object FloatingClock {
         false
     }
 
-    /** JSON: {"on":…,"overlay":…,"running":…,"style":0..10,"locked":…,"names":["Классика",…]}; running — окно с часами сейчас на экране. */
+    /**
+     * JSON: {"on":…,"overlay":…,"running":…,"style":0..10,"locked":…,"size":%,"sizeMin":100,"sizeMax":%,"names":["Классика",…]};
+     * running — окно с часами сейчас на экране; sizeMax зависит от стиля и ширины экрана.
+     */
     fun stateJson(ctx: Context): String = try {
         JSONObject()
             .put("on", enabled(ctx))
@@ -70,6 +92,9 @@ object FloatingClock {
             .put("running", FloatingClockService.running)
             .put("style", style(ctx))
             .put("locked", locked(ctx))
+            .put("size", size(ctx))
+            .put("sizeMin", FloatingClockView.SIZE_MIN)
+            .put("sizeMax", FloatingClockView.maxPercent(ctx.applicationContext, style(ctx)))
             .put("names", JSONArray(FloatingClockView.NAMES.toList()))
             .toString()
     } catch (e: Exception) {
@@ -79,6 +104,12 @@ object FloatingClock {
     /** Из страницы: зафиксировать / освободить плавающий таймер; возвращает состояние, как [stateJson]. */
     fun setLockedState(ctx: Context, on: Boolean): String {
         setLocked(ctx, on)
+        return stateJson(ctx)
+    }
+
+    /** Из страницы: размер плавающих часов, % (100 — наименьший); возвращает состояние, как [stateJson]. */
+    fun setSizeState(ctx: Context, percent: Int): String {
+        setSize(ctx, percent)
         return stateJson(ctx)
     }
 

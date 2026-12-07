@@ -1,4 +1,5 @@
 package com.app.lifetracker
+// Версия: 30.0 (07.12)
 // Версия: 29.0 (07.12) — структурная правка: остров показывается на планшетах и других больших экранах (наименьшая сторона ≥ 600 dp), где нет выреза камеры сверху: раньше без выреза `refresh` прятал остров, а строка состояния там есть. Теперь вместо выреза берётся «виртуальный» — точка по центру верха экрана (`isLargeScreen`, `virtualCutout`); капсула считается как на телефоне (`designW`: ширина не больше 440 dp, а не от ширины планшета), середина под камеру узкая (камеры нет). На телефонах поведение прежнее. Откат: InAppIsland.kt 28.0.
 // Версия: +слияние (03.12) — свёрнутая капсула сообщает своё место в [IslandMerge]; когда к ней вплотную стоят плавающие часы (стиль «Остров»), обращённый к ним край капсулы плавно становится прямым (`setMerge`, `applyPillCorners`). Откат: убрать вызовы IslandMerge/publishMerge и вернуть `pill.background = GradientDrawable().apply { setColor(Color.BLACK); cornerRadius = h / 2f }`.
 // Версия: 28.0 (02.12) — умная очередь острова ([IslandQueue]): порядок по приоритету (сигналы «Открыть»/звенящий таймер → ждущий человека агент → помодоро → таймеры → тренировка → секундомер → играющие музыка и видео → агент → загрузки → пауза); при ключевых событиях (агент стартовал / закоммитил, файл скачан, фаза помодоро) занятие выходит в капсулу на 3–4 с и возвращается; ручной выбор (смахивание, кружок, карточка) возврата не вызывает. Убраны `frontKey` и `orderItems`, сортировка в `collectItems`. Откат: InAppIsland.kt 27.0.
@@ -115,6 +116,25 @@ class InAppIsland private constructor(private val appCtx: Context) {
 
         @Volatile
         private var instance: InAppIsland? = null
+
+        /**
+         * Опорная ширина, от которой остров считает свою высоту и отступ сверху ([layoutFor]: высота = 0,0878 · ширина,
+         * отступ = max(2 dp, 0,0077 · ширина)). Если остров уже раскладывался — берётся ровно та ширина, по которой он нарисован;
+         * иначе считается так же: наименьшая сторона экрана, а на большом экране без выреза (планшет) — не больше 440 dp.
+         * Плавающие часы берут её, чтобы их высота совпадала с высотой острова на любом экране.
+         */
+        fun designWidthPx(ctx: Context): Int {
+            val w = instance?.scrW ?: 0
+            if (w > 0) return w
+            val dm = ctx.applicationContext.resources.displayMetrics
+            val base = min(dm.widthPixels, dm.heightPixels)
+            val large = try {
+                ctx.applicationContext.resources.configuration.smallestScreenWidthDp >= 600
+            } catch (e: Exception) {
+                false
+            }
+            return if (large) min(base, (440f * dm.density).roundToInt()) else base
+        }
 
         /** Единственная плашка процесса. Зовётся только из главного потока (создаёт View). */
         fun get(ctx: Context): InAppIsland {

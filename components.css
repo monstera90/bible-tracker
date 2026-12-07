@@ -1,5 +1,6 @@
 /* ===========================================================================
    components.css
+   Версия: 28.1 (07.12)
    Версия: 28.0 (05.12) — карточка «Помодоро» (itemcards.js 56.0): лицо как у таймера (`.item-card-pomodoro .item-card-front`, `.item-card-timer-svg`, подпись `.tf-cap`), строки формы «−/+» (`.item-pomo-*`). Откат: components.css 27.9.
    Версия: 27.9 (05.12) — экран «Сегодня» (today.js): под колонкой дня (`.cal-daycol`) в `.today-cards-tab.daycal-on` — зазор под нижний ряд кнопок и `clear:both`, чтобы колонка не уходила под кнопки. Откат: components.css 27.8.
    Версия: 27.8 (02.12) — содержание книги в ридере: `.book-chapters-cell.is-read` — квадратик главы Библии, отмеченной прочитанной (как галочка главы в графике). Откат: components.css 27.7.
@@ -5573,6 +5574,30 @@ html[data-theme="14"] .pdf-hl{
   flex:1 1 auto;
   min-width:0;
   font-size:var(--mdeditor-font-size, 15.5px);
+}
+.fclock-size{
+  display:flex;
+  flex-direction:column;
+  gap:6px;
+  padding:10px 4px 4px;
+}
+.fclock-size-head{
+  display:flex;
+  justify-content:space-between;
+  align-items:baseline;
+  gap:10px;
+  font-size:var(--mdeditor-font-size, 15.5px);
+  color:var(--ink);
+}
+.fclock-size-val{
+  font-size:12.5px;
+  color:var(--ink-soft);
+  white-space:nowrap;
+}
+.fclock-size-range{
+  width:100%;
+  margin:2px 0;
+  accent-color:var(--wood);
 }
 .fclock-lock-btn{
   width:100%;

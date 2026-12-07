@@ -1,4 +1,5 @@
 package com.app.lifetracker
+// Версия: 33.0 (07.12)
 // Версия: 32.0 (05.12) — структурная правка: `setAgentInboxWatch(json)` — страница основного устройства сообщает оболочке {db, syncId, deviceId}, чтобы раз в ~10 минут в уже работающем опросе по будильнику ([GroupWatcher]/[NotifyReceiver]) заглядывать в «ящик запросов агенту» облака ([AgentInbox]) и будить страницу, когда второе устройство отдало задачу агенту. Версию моста не меняет — страница проверяет наличие метода. Откат: NativeBridge.kt 31.14.
 // Версия: 31.14 (04.12) — `taskSendWakeSet(at)` (TaskSendWake): страница сообщает ближайший срок отправки задачи агенту по часам, оболочка ставит на него точный будильник и будит страницу в свёрнутом приложении. Версию моста не меняет — страница проверяет наличие метода. Откат: NativeBridge.kt 31.13.
 // Версия: 31.13 (04.12) — `claudeNetOnline()`: есть ли сейчас интернет (NetState); страница по нему не отправляет задачи агентам без сети. Версию моста не меняет — страница проверяет наличие метода. Откат: NativeBridge.kt 31.12.
@@ -1726,6 +1727,13 @@ class NativeBridge(private val activity: MainActivity) {
     fun floatingClockSetStyle(style: Int): String {
         if (!activity.pageTrusted) return "{}"
         return FloatingClock.setStyleState(activity.applicationContext, style)
+    }
+
+    /** Размер плавающих часов, % (100 — наименьший: высота окна равна высоте плавающего острова); возвращает состояние, как [floatingClockGet]. */
+    @JavascriptInterface
+    fun floatingClockSetSize(percent: Int): String {
+        if (!activity.pageTrusted) return "{}"
+        return FloatingClock.setSizeState(activity.applicationContext, percent)
     }
 
     /** JSON-массив из 11 картинок `data:image/png;base64,…` — превью стилей плавающих часов (рисуются на главном потоке). */

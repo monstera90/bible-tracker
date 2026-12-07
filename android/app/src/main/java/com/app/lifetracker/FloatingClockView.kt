@@ -1,4 +1,5 @@
 package com.app.lifetracker
+// Версия: 2.0 (07.12)
 // Версия: 1.2 (03.12) — стиль «Остров»: сторона слияния с капсулой острова (`setMerge`, плавно за 160 мс): обращённый к острову край капсулы становится прямым ([IslandMerge]). Откат: FloatingClockView.kt 1.1.
 // Версия: 1.1 (02.12) — 11-й стиль «Остров»: чёрная пилюля с белыми цифрами, высота и отступ сверху — как у плавающего острова ([InAppIsland]); размеры острова считает [islandMetrics]. Откат: FloatingClockView.kt 1.0.
 // Версия: 1.0 (01.12) — 10 стилей плавающих часов: Классика, Неон, LCD, Терминал, Стикер, Флип-табло, Кольцо секунд, Пиксель, Тонкая линия, Циферблат. Одна и та же отрисовка — и в окне поверх приложений, и в превью на странице настроек.
@@ -41,16 +42,93 @@ class FloatingClockView(ctx: Context) : View(ctx) {
         )
 
         /**
-         * Размеры свёрнутой капсулы плавающего острова ([InAppIsland.layoutFor]): высота = 0,0878 · меньшая сторона экрана,
-         * отступ сверху = max(2 dp, 0,0077 · меньшая сторона). Возвращает (высота, отступ сверху) в пикселях. Окно часов
-         * ставится на этот отступ сверху экрана (то же начало координат, что у окна острова), поэтому высоты и места совпадают.
+         * Размеры свёрнутой капсулы плавающего острова ([InAppIsland.layoutFor]): высота = 0,0878 · опорная ширина,
+         * отступ сверху = max(2 dp, 0,0077 · опорная ширина). Опорную ширину отдаёт сам остров ([InAppIsland.designWidthPx]) —
+         * та же, по которой нарисована капсула (на планшете без выреза она ограничена 440 dp), поэтому часы совпадают с островом
+         * на любом экране. Возвращает (высота, отступ сверху) в пикселях. Окно часов ставится на этот отступ сверху экрана
+         * (то же начало координат, что у окна острова), поэтому высоты и места совпадают.
          */
         fun islandMetrics(ctx: Context): Point {
             val dm = ctx.resources.displayMetrics
-            val base = minOf(dm.widthPixels, dm.heightPixels)
+            val base = InAppIsland.designWidthPx(ctx)
             val h = (base * 0.0878f).roundToInt().coerceAtLeast(1)
             val top = max((2f * dm.density).roundToInt(), (base * 0.0077f).roundToInt())
             return Point(h, top)
+        }
+
+        /** Наименьший размер плавающих часов, %: высота окна равна высоте плавающего острова. Он же размер по умолчанию. */
+        const val SIZE_MIN = 100
+        /** Верхняя граница бегунка, %; на узком экране он ещё урезается так, чтобы плашка помещалась по ширине ([maxPercent]). */
+        const val SIZE_CAP = 500
+
+        /** Мост зовёт из своего потока, а View создаются на главном: считаем там и ждём результат (как превью стилей). */
+        private fun <T> onMain(default: T, block: () -> T): T {
+            if (android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) return block()
+            var out = default
+            val latch = java.util.concurrent.CountDownLatch(1)
+            android.os.Handler(android.os.Looper.getMainLooper()).post {
+                try {
+                    out = block()
+                } catch (e: Exception) {
+                    // остаётся значение по умолчанию
+                }
+                latch.countDown()
+            }
+            latch.await(3, java.util.concurrent.TimeUnit.SECONDS)
+            return out
+        }
+
+        /** Во сколько раз окно стиля выше базовой высоты ([desiredSize]). */
+        private fun heightFactor(s: Int): Float = when (s) {
+            4 -> 1.12f
+            5 -> 1.18f
+            9 -> 1.08f
+            else -> 1f
+        }
+
+        /** Самая широкая плашка, которая ещё помещается на экране: ширина экрана без полей по 4 dp. */
+        private fun fitWidth(ctx: Context, narrowest: Boolean): Int {
+            val dm = ctx.resources.displayMetrics
+            val w = if (narrowest) minOf(dm.widthPixels, dm.heightPixels) else dm.widthPixels
+            return (w - (8f * dm.density).roundToInt()).coerceAtLeast(1)
+        }
+
+        /**
+         * Базовая высота плашки ([desiredSize]) для размера [percent] %: 100 % — окно стиля ровно высотой с остров, дальше
+         * пропорционально. Если плашка не помещается по ширине экрана, высота урезается. [narrowest] — считать по узкой стороне
+         * экрана (для бегунка: выбор должен помещаться в портрете).
+         */
+        fun baseHeightFor(ctx: Context, style: Int, percent: Int, narrowest: Boolean = false): Int {
+            val st = clampStyle(style)
+            val p = percent.coerceIn(SIZE_MIN, SIZE_CAP)
+            val want = islandMetrics(ctx).x * p / 100f / heightFactor(st)
+            val first = want.roundToInt().coerceAtLeast(1)
+            return onMain(first) {
+                var base = first
+                val v = FloatingClockView(ctx)
+                v.setStyle(st, false)
+                val maxW = fitWidth(ctx, narrowest)
+                var i = 0
+                while (v.desiredSize(base).x > maxW && base > 1 && i < 40) {
+                    val w = v.desiredSize(base).x.toFloat()
+                    base = minOf(base - 1, (base * maxW / w).toInt()).coerceAtLeast(1)
+                    i++
+                }
+                base
+            }
+        }
+
+        /** Наибольший размер бегунка для стиля [style], %: плашка вплотную по ширине экрана, но не больше [SIZE_CAP]. */
+        fun maxPercent(ctx: Context, style: Int): Int {
+            val st = clampStyle(style)
+            val islandH = islandMetrics(ctx).x.toFloat()
+            return onMain(SIZE_MIN) {
+                val v = FloatingClockView(ctx)
+                v.setStyle(st, false)
+                val sz = v.desiredSize(200)
+                val maxH = fitWidth(ctx, true).toFloat() * sz.y / sz.x.coerceAtLeast(1)
+                (maxH / islandH * 100f).toInt().coerceIn(SIZE_MIN, SIZE_CAP)
+            }
         }
 
         fun clampStyle(s: Int): Int = if (s in 0 until COUNT) s else 0
@@ -147,12 +225,7 @@ class FloatingClockView(ctx: Context) : View(ctx) {
         return Point(widthFor(style, h), h)
     }
 
-    private fun heightFor(s: Int, base: Int): Int = when (s) {
-        4 -> (base * 1.12f).roundToInt()
-        5 -> (base * 1.18f).roundToInt()
-        9 -> (base * 1.08f).roundToInt()
-        else -> base
-    }
+    private fun heightFor(s: Int, base: Int): Int = (base * heightFactor(s)).roundToInt()
 
     /** Ширина ячейки цифры: самая широкая цифра шрифта. */
     private fun digitW(p: Paint): Float {
