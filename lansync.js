@@ -1,0 +1,355 @@
+// lansync.js
+// Версия: 1.0 (07.12) — синхронизация устройств одного аккаунта по Wi-Fi или точке доступа, без интернета (шаг 1: общий state и хранилища движка).
+//
+// Зачем. Два устройства одного аккаунта оказались в одной Wi-Fi сети или одно раздаёт другому точку доступа — а интернета нет (мобильные данные
+// кончились или выключены). Облако недоступно, но телефоны рядом: они сверяются напрямую. Включается одной галочкой «Использовать вай-фай
+// соединение или точку доступа для синхронизации устройств в рамках этого аккаунта» (вкладка «Дополнительные возможности»); сама галочка
+// ездит между устройствами через state (`__lanSync`), как плавающие часы.
+//
+// Как устроено (по принципу Syncthing).
+//  * Поиск устройств — оболочка APK (LanSync.kt): маячки по UDP в подсети и на шлюз (хозяин точки доступа), плюс адреса, которые устройства
+//    заранее выложили в облако, пока интернет был (`devices/<id>/lan`, см. publishHint ниже). Mac-адреса не нужны (с Android 6 их не отдают).
+//  * Доверие — общий код синхронизации аккаунта: рукопожатие и шифрование (LanWire.java) строятся на нём. Чужое устройство в той же сети
+//    ничего не получит и ничего не подложит.
+//  * Обмен — по «каналам»: канал = имя + `export()` (что у меня) + `ingest(данные)` (принять чужое и слить). Инициатор шлёт свои данные
+//    на `/lan/<канал>`, другая сторона сливает их у себя и в том же ответе возвращает своё уже после слияния; инициатор сливает ответ.
+//    За раз сходятся оба. Слияние везде своё, уже существующее (mergeStates, mergeIncoming по метке времени), поэтому повторы безопасны.
+//  * Запуск — только пока приложение на экране (в фоне страница спит и ответить не может).
+//
+// Этот файл ничего не знает ни про state, ни про движок: каналы и мост ему передаёт my.js (create(deps)). Проверяется отдельно: lansync_test.js.
+
+(function (root, factory) {
+  if (typeof module === 'object' && module.exports) {
+    module.exports = factory();
+  } else {
+    root.LanSyncCore = factory();
+  }
+})(typeof self !== 'undefined' ? self : this, function () {
+  'use strict';
+
+  var POLL_MS = 5000;             // как часто спрашивать у оболочки список найденных устройств
+  var RESYNC_MS = 60000;          // как часто сверяться с устройством, с которым всё и так сошлось
+  var RETRY_AFTER_FAIL_MS = 15000;
+  var YIELD_TO_PEER_MS = 8000;    // «младшему» устройству даём время: старший сам придёт первым
+  var REQUEST_TIMEOUT_MS = 120000;
+  var HINTS_EVERY_MS = 90000;
+  var HINT_REPUBLISH_MS = 5 * 60000;
+  var LOCAL_CHANGE_DELAY_MS = 1500;
+
+  function errText(e) { return e && e.message ? e.message : String(e); }
+
+  function create(deps) {
+    deps = deps || {};
+    var log = typeof deps.log === 'function' ? deps.log : function () {};
+    var now = typeof deps.now === 'function' ? deps.now : Date.now;
+    var setT = typeof deps.setTimeout === 'function' ? deps.setTimeout : setTimeout;
+    var clearT = typeof deps.clearTimeout === 'function' ? deps.clearTimeout : clearTimeout;
+    var setI = typeof deps.setInterval === 'function' ? deps.setInterval : setInterval;
+    var clearI = typeof deps.clearInterval === 'function' ? deps.clearInterval : clearInterval;
+    var channels = Array.isArray(deps.channels) ? deps.channels : [];
+    var readBody = typeof deps.readBody === 'function' ? deps.readBody : function (url) {
+      return fetch(url, { cache: 'no-store' }).then(function (r) {
+        if (!r.ok) throw new Error('HTTP ' + r.status);
+        return r.text();
+      });
+    };
+
+    var running = false;
+    var seq = 0;
+    var pending = {};
+    var pollTimer = null;
+    var hintsTimer = null;
+    var syncTimer = null;
+    var applying = 0;               // >0, пока идёт приём чужих данных: собственные «изменилось» от него не запускают обмен заново
+    var busy = {};                  // id устройства → идёт обмен
+    var firstSeen = {};             // id → когда увидели в этом запуске
+    var lastOk = {};                // id → когда обмен удался (в любую сторону)
+    var lastFail = {};              // id → когда не удался
+    var lastPeers = [];
+    var lastError = '';
+    var lastHintKey = '';
+    var lastHintAt = 0;
+    var status = { running: false, peers: 0, lastOkAt: 0, lastError: '' };
+
+    function nat() {
+      var n = typeof deps.native === 'function' ? deps.native() : null;
+      return n && typeof n.lanStart === 'function' && typeof n.lanRequest === 'function' ? n : null;
+    }
+
+    function wantRun() {
+      return !!(deps.isEnabled && deps.isEnabled() && deps.getSyncId && deps.getSyncId() && deps.getDeviceId && deps.getDeviceId() &&
+        (typeof deps.isVisible === 'function' ? deps.isVisible() : true) && nat());
+    }
+
+    function emitStatus() {
+      status = { running: running, peers: lastPeers.length, lastOkAt: Math.max.apply(null, [0].concat(Object.keys(lastOk).map(function (k) { return lastOk[k]; }))), lastError: lastError };
+      if (typeof deps.onStatus === 'function') { try { deps.onStatus(status); } catch (e) { /* ignore */ } }
+    }
+
+    // ---------- запуск / остановка по состоянию (галочка, аккаунт, экран) ----------
+
+    function refresh() {
+      if (wantRun()) { if (!running) start(); }
+      else if (running) stop();
+    }
+
+    function start() {
+      var n = nat();
+      if (!n) return;
+      var st = null;
+      try { st = JSON.parse(String(n.lanStart(deps.getSyncId(), deps.getDeviceId()) || '{}')); } catch (e) { st = null; }
+      if (!st || !st.running) {
+        lastError = 'не удалось запустить приём по Wi-Fi';
+        log('LAN: ' + lastError);
+        emitStatus();
+        return;
+      }
+      running = true;
+      lastError = '';
+      log('LAN: запущено, порт ' + st.port + ', адреса ' + (st.ips || []).join(', '));
+      firstSeen = {};
+      pollTimer = setI(poll, POLL_MS);
+      hintsTimer = setI(pullHints, HINTS_EVERY_MS);
+      setT(poll, 1200);
+      setT(pullHints, 300);
+      publishHint(st);
+      emitStatus();
+    }
+
+    function stop() {
+      var n = nat();
+      if (pollTimer) { clearI(pollTimer); pollTimer = null; }
+      if (hintsTimer) { clearI(hintsTimer); hintsTimer = null; }
+      if (syncTimer) { clearT(syncTimer); syncTimer = null; }
+      Object.keys(pending).forEach(function (id) {
+        var p = pending[id];
+        delete pending[id];
+        clearT(p.timer);
+        p.rej(new Error('stopped'));
+      });
+      if (running && n) { try { n.lanStop(); } catch (e) { /* ignore */ } }
+      if (running) log('LAN: остановлено');
+      running = false;
+      busy = {};
+      lastPeers = [];
+      emitStatus();
+    }
+
+    // ---------- адреса-подсказки через облако (пока интернет есть) ----------
+
+    function publishHint(st) {
+      if (typeof deps.publishHint !== 'function' || !st) return;
+      var ips = (st.ips || []).slice().sort();
+      var key = ips.join(',') + ':' + st.port;
+      if (key === lastHintKey && now() - lastHintAt < HINT_REPUBLISH_MS) return;
+      lastHintKey = key;
+      lastHintAt = now();
+      try {
+        Promise.resolve(deps.publishHint({ ips: ips, port: st.port, t: now() })).catch(function () { /* нет интернета — не страшно */ });
+      } catch (e) { /* ignore */ }
+    }
+
+    function pullHints() {
+      if (!running || typeof deps.fetchHints !== 'function') return;
+      var n = nat();
+      Promise.resolve(deps.fetchHints()).then(function (list) {
+        if (!running || !n || !Array.isArray(list)) return;
+        var me = deps.getDeviceId();
+        var ips = [];
+        var port = 0;
+        list.forEach(function (h) {
+          if (!h || h.id === me || !Array.isArray(h.ips)) return;
+          h.ips.forEach(function (ip) { if (typeof ip === 'string' && ips.indexOf(ip) < 0) ips.push(ip); });
+          if (h.port) port = h.port;
+        });
+        if (typeof n.lanHint === 'function') n.lanHint(JSON.stringify({ ips: ips, port: port }));
+      }).catch(function () { /* нет интернета — работаем по маячкам */ });
+    }
+
+    // ---------- список найденных устройств и решение «кому сверяться» ----------
+
+    function poll() {
+      if (!running) return;
+      var n = nat();
+      if (!n) return;
+      var st = null;
+      try { st = JSON.parse(String(n.lanGet() || '{}')); } catch (e) { st = null; }
+      if (!st || !st.running) {
+        // оболочка перезапустилась (Activity пересоздана) — поднимаем заново
+        running = false;
+        start();
+        return;
+      }
+      publishHint(st);
+      var peers = Array.isArray(st.peers) ? st.peers : [];
+      var seen = {};
+      peers.forEach(function (p) { seen[p.id] = true; if (!firstSeen[p.id]) firstSeen[p.id] = now(); });
+      Object.keys(firstSeen).forEach(function (id) { if (!seen[id]) delete firstSeen[id]; });
+      lastPeers = peers;
+      emitStatus();
+      var me = deps.getDeviceId();
+      peers.forEach(function (p) {
+        if (busy[p.id]) return;
+        var t = now();
+        if (lastFail[p.id] && t - lastFail[p.id] < RETRY_AFTER_FAIL_MS) return;
+        var due = !lastOk[p.id] || t - lastOk[p.id] > RESYNC_MS;
+        if (!due) return;
+        // два устройства видят друг друга одновременно: первым идёт то, у которого id «меньше»; второе ждёт и, если к нему не пришли, идёт само
+        if (me > p.id && t - firstSeen[p.id] < YIELD_TO_PEER_MS && !lastOk[p.id]) return;
+        syncWith(p);
+      });
+    }
+
+    // Что-то изменилось на этом устройстве — сверить со всеми найденными (с небольшой задержкой, чтобы собрать серию правок).
+    function scheduleSync(delayMs) {
+      if (!running || applying > 0) return;
+      if (syncTimer) clearT(syncTimer);
+      syncTimer = setT(function () {
+        syncTimer = null;
+        syncAll();
+      }, delayMs === undefined ? LOCAL_CHANGE_DELAY_MS : delayMs);
+    }
+
+    function syncAll() {
+      if (!running) return Promise.resolve();
+      return Promise.all(lastPeers.map(function (p) { return busy[p.id] ? null : syncWith(p); }));
+    }
+
+    function syncWith(peer) {
+      if (!running || busy[peer.id]) return Promise.resolve();
+      busy[peer.id] = true;
+      var t0 = now();
+      var failed = null;
+      var chain = Promise.resolve();
+      channels.forEach(function (ch) {
+        chain = chain.then(function () { return exchangeChannel(peer, ch); }).catch(function (e) {
+          failed = failed || e;
+          log('LAN: канал «' + ch.name + '» с ' + peer.id + ' — ' + errText(e));
+        });
+      });
+      return chain.then(function () {
+        busy[peer.id] = false;
+        if (failed) {
+          lastFail[peer.id] = now();
+          lastError = errText(failed);
+          tailNativeLog();
+        } else {
+          delete lastFail[peer.id];
+          lastOk[peer.id] = now();
+          lastError = '';
+          log('LAN: сверка с ' + peer.id + ' (' + peer.ip + ') прошла за ' + (now() - t0) + ' мс');
+        }
+        emitStatus();
+      });
+    }
+
+    function exchangeChannel(peer, ch) {
+      return Promise.resolve(ch.export()).then(function (mine) {
+        return request(peer.id, '/lan/' + ch.name, JSON.stringify({ v: 1, from: deps.getDeviceId(), data: mine }));
+      }).then(function (text) {
+        var msg = JSON.parse(text);
+        if (!msg || msg.v !== 1) throw new Error('непонятный ответ');
+        if (msg.data === undefined) return null;
+        return ingest(ch, msg.data);
+      });
+    }
+
+    function ingest(ch, data) {
+      applying++;
+      return Promise.resolve().then(function () { return ch.ingest(data); }).then(function (r) {
+        applying--;
+        return r;
+      }, function (e) {
+        applying--;
+        throw e;
+      });
+    }
+
+    function tailNativeLog() {
+      var n = nat();
+      if (!n || typeof n.lanLog !== 'function') return;
+      try {
+        var lines = JSON.parse(String(n.lanLog() || '[]'));
+        if (lines.length) log('LAN (оболочка): ' + lines.slice(-4).join(' | '));
+      } catch (e) { /* ignore */ }
+    }
+
+    // ---------- запросы через оболочку ----------
+
+    function request(peerId, path, bodyStr) {
+      return new Promise(function (resolve, reject) {
+        var n = nat();
+        if (!n || !running) { reject(new Error('приём по Wi-Fi не запущен')); return; }
+        var id = ++seq;
+        var timer = setT(function () {
+          delete pending[id];
+          reject(new Error('нет ответа'));
+        }, REQUEST_TIMEOUT_MS);
+        pending[id] = { res: resolve, rej: reject, timer: timer };
+        try { n.lanRequest(id, peerId, path, bodyStr); }
+        catch (e) { delete pending[id]; clearT(timer); reject(e); }
+      });
+    }
+
+    // Зовётся оболочкой: ответ на наш запрос готов (status 0 — не дошли).
+    function onResponse(id, status) {
+      var p = pending[id];
+      if (!p) return;
+      delete pending[id];
+      clearT(p.timer);
+      if (status !== 200) { p.rej(new Error(status ? 'ответ ' + status : 'устройство недоступно')); return; }
+      readBody('/__lan/out/' + id).then(function (text) {
+        var n = nat();
+        if (n && typeof n.lanRelease === 'function') { try { n.lanRelease(id); } catch (e) { /* ignore */ } }
+        p.res(text);
+      }, function (e) { p.rej(e); });
+    }
+
+    // Зовётся оболочкой: пришёл запрос от другого устройства. true — берём, ответим через lanRespond.
+    function onRequest(id, peerId, path) {
+      var n = nat();
+      if (!n || !running || !(deps.isEnabled && deps.isEnabled())) return false;
+      handle(id, peerId, path).catch(function (e) {
+        log('LAN: входящий ' + path + ' от ' + peerId + ' — ' + errText(e));
+        respond(id, 500, '');
+      });
+      return true;
+    }
+
+    function respond(id, status, body) {
+      var n = nat();
+      if (n && typeof n.lanRespond === 'function') { try { n.lanRespond(id, status, body); } catch (e) { /* ignore */ } }
+    }
+
+    function handle(id, peerId, path) {
+      var m = /^\/lan\/([A-Za-z0-9_-]+)$/.exec(path || '');
+      var ch = null;
+      if (m) channels.forEach(function (c) { if (c.name === m[1]) ch = c; });
+      if (!ch) { respond(id, 404, ''); return Promise.resolve(); }
+      return readBody('/__lan/in/' + id).then(function (text) {
+        var msg = JSON.parse(text);
+        if (!msg || msg.v !== 1) throw new Error('непонятный запрос');
+        return ingest(ch, msg.data).then(function () { return ch.export(); });
+      }).then(function (mine) {
+        // раз к нам пришли и мы сошлись — повторную сверку «от себя» в ближайшую минуту можно не затевать
+        lastOk[peerId] = now();
+        respond(id, 200, JSON.stringify({ v: 1, data: mine }));
+        emitStatus();
+      });
+    }
+
+    return {
+      refresh: refresh,
+      scheduleSync: scheduleSync,
+      syncAll: syncAll,
+      onRequest: onRequest,
+      onResponse: onResponse,
+      onPeers: function () { setT(poll, 0); },
+      isRunning: function () { return running; },
+      getStatus: function () { return status; },
+      _poll: poll
+    };
+  }
+
+  return { create: create };
+});

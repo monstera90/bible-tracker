@@ -1,6 +1,7 @@
 /* ===========================================================================
    my.js
    Основная логика приложения «График чтения Библии»
+    Версия: 177.0 (07.12) — структурная правка: синхронизация устройств одного аккаунта по Wi-Fi или точке доступа без интернета (раздел «СИНХРОНИЗАЦИЯ ПО WI-FI» в конце файла, lansync.js, оболочка LanSync.kt). Одна галочка «Использовать вай-фай соединение или точку доступа для синхронизации устройств в рамках этого аккаунта» (вкладка «Дополнительные возможности», только в приложении): выбор лежит в `state["__lanSync"]` ({c: "v1:<0|1>", t}) и ездит через облако и по Wi-Fi, как `__hiddenTabs`; включается и выключается на всех устройствах аккаунта (`applyLanSyncFromState` из `rerenderAllFromState` и при запуске). Устройства выкладывают свои адреса в облако (`devices/<id>/lan`), находят друг друга маячками и обмениваются каналами «state» (mergeStates) и «tasks» / «settings» / «goals» / «desk» (записи хранилищ движка) напрямую; принятое по воздуху уходит в облако обычным циклом с того устройства, у которого есть интернет. Работает, пока приложение на экране. `scheduleCloudPush` теперь зовёт `lanSyncSoon`. Откат: my.js 176.1, lansync.js и LanSync.kt удалить.
     Версия: 176.1 (07.12) — часы у задач, ждущих агента (токены кончились, +N+ «ждёт агента N», свободных агентов нет), показывают время, когда агент РЕАЛЬНО начнёт работать: если момент сброса токенов попадает в перерыв «Агенты не должны работать», на часах — конец перерыва (`claudeAfterRest` → `ClaudeTabMod.afterRest`, claudetab.js 3.12; перерывы встык и через полночь учтены). Применено в `claudePlanSet`, `onClaudeTaskStop` (подсказка «ждёт его до …»), `deferToFree`, задаче с другого устройства, повторе «доделки» и в `sendDueTaskToFreeClaude` (срок наступил в перерыв — часы переставляются на его конец). Обычные задачи (plain) перерывом не ограничены, их время не сдвигается. Откат: my.js 176.0.
     Версия: 176.0 (07.12) — «Карта дней года»: нажатие на день открывает не статистику за день, а экран дня — такой же, как «Сегодня», с карточками (today.js 7.0, `TodayTab.renderDay`). `renderYearDayDetail` теперь только зовёт его; данные для карточек — `dayActivityItems` (чтение, доп. счётчик, задачи целей, выполненные задачи, новые заметки, настроение, с временем отметки), комментарий дня и комментарии карты — `dayExtras`/`dayExtrasMount` (те же `renderYearDayNoteView` и `renderYearCustomCommentsSection`). Пока открыт экран дня, `refreshYearGridIfOpen` карту не перерисовывает (иначе вышибала бы из дня). Откат: my.js 175.0.
     Версия: 175.0 (07.12)
@@ -3910,6 +3911,7 @@
     // mdeditor.js).
     if(MdEditor && MdEditor.refreshBookmarksFromState) MdEditor.refreshBookmarksFromState();
     refreshHiddenTabsFromState(); // скрытые вкладки приходят из облака вместе с state
+    applyLanSyncFromState(); // галочка «синхронизация по Wi-Fi» тоже приходит вместе с state: включаем/выключаем приём на этом устройстве
     claudeAfterMerge(); // «основное устройство» для агентов: запросы с других устройств и число агентов
     deskTasksChanged(); // карточки задач на «Столе» после слияния с облаком: номер агента, галочка и т. п. пришли с другого устройства
     refreshBooksViewModeFromState(); // режим показа списка книг — тоже из облака
@@ -4822,6 +4824,7 @@
   // очередное изменение.
   var pendingPushAfterSync = false;
   function scheduleCloudPush(){
+    lanSyncSoon(); // сверка с устройствами рядом по Wi-Fi (если включена галочка); сама проверит, нужно ли
     if(!syncId) return;
     clearTimeout(syncRetryTimer);
     syncRetryCount = 0;
@@ -5078,6 +5081,7 @@
   }
   document.addEventListener("visibilitychange", function(){
     if(window.Debug) window.Debug.log("visibilitychange -> " + document.visibilityState);
+    lanSyncRefreshSoon();
     if(document.visibilityState === "hidden") flushPendingSyncNow();
     else { updateIpkdTabIcon(); } // вернулись в приложение — могли наступить новые сутки (число на кнопке ИПКД)
   });
@@ -5094,6 +5098,7 @@
   window.__ltOnAppPause = function(){
     if(window.Debug) window.Debug.log("__ltOnAppPause");
     try{ if(window.ScreenTime) window.ScreenTime.setAppActive(false); }catch(e){}
+    lanSyncSetPaused(true); // в фоне страница спит и отвечать другим устройствам не может — приём по Wi-Fi останавливаем
     flushPendingSyncNow();
     // заметка: запомнить прокрутку и сохранить курсор ДО паузы WebView (visibilitychange на Android 16 может не прийти)
     try{ if(window.MdEditor && MdEditor.onAppPause) MdEditor.onAppPause(); }catch(e){}
@@ -5104,6 +5109,7 @@
   window.__ltOnAppResume = function(){
     if(window.Debug) window.Debug.log("__ltOnAppResume");
     try{ if(window.ScreenTime) window.ScreenTime.setAppActive(true); }catch(e){}
+    lanSyncSetPaused(false);
     try{ ensureWorkoutsStore(); if(window.WorkoutsTab) window.WorkoutsTab.drain(); }catch(e){} // тренировки, законченные при закрытом приложении
     try{ if(window.MdEditor && MdEditor.onAppResume) MdEditor.onAppResume(); }catch(e){}
     try{ if(window.CalendarTab && window.CalendarTab.tick) window.CalendarTab.tick(); }catch(e){} // красная линия недели календаря — по текущему времени
@@ -21311,6 +21317,11 @@
       '<div class="settings-row"><span>Добавить дополнительный счётчик</span><input type="checkbox" id="settingsHourCb"' + (hourOn ? " checked" : "") + '></div>' +
       '<div class="settings-row" id="settingsHourNotesRow" style="' + (hourOn ? "" : "display:none;") + '"><span>Добавить комментарий в дополнительный счётчик</span><input type="checkbox" id="settingsHourNotesCb"' + (hourNotesOn ? " checked" : "") + '></div>' +
       '<div class="settings-row"><span>Показать все мои задачи</span><input type="checkbox" id="settingsShowAllTasksCb"' + (showAllTasksOn ? " checked" : "") + '></div>' +
+      // синхронизация по Wi-Fi / точке доступа: сокеты и поиск устройств умеет только оболочка (NativeBridge: lanStart / lanRequest …)
+      (hasLanSyncBridge() ?
+        '<div class="settings-row"><span>Использовать вай-фай соединение или точку доступа для синхронизации устройств в рамках этого аккаунта</span><input type="checkbox" id="settingsLanSyncCb"' + (isLanSyncEnabled() ? " checked" : "") + '></div>' +
+        '<div class="modal-note" id="settingsLanSyncNote" style="display:none;"></div>'
+        : '') +
       // плавающие часы: окно поверх всех приложений умеет показывать только оболочка (NativeBridge: floatingClockGet / floatingClockSet)
       (hasFloatingClockBridge() ?
         '<div class="settings-row"><span>Отображать плавающие часы</span><input type="checkbox" id="settingsFloatingClockCb"' + (floatingClockState().on ? " checked" : "") + '></div>' +
@@ -21354,6 +21365,22 @@
       setShowAllTasksEnabled(this.checked);
       refreshSettingsTabsVisibility();
     });
+
+    // «Использовать вай-фай соединение или точку доступа…»: выбор записывается в state и уезжает на остальные устройства аккаунта
+    var lanSyncCb = document.getElementById("settingsLanSyncCb");
+    if(lanSyncCb){
+      lanSyncCb.addEventListener("change", function(){
+        if(!syncId){
+          this.checked = false;
+          lanSyncShowNote("Сначала подключите синхронизацию устройств (код аккаунта): по Wi-Fi устройства узнают друг друга по нему.", true);
+          return;
+        }
+        saveLanSyncToState(!!this.checked);
+        lanSyncRefreshSoon();
+        lanSyncShowNote(null);
+      });
+      lanSyncShowNote(null);
+    }
 
     document.getElementById("settingsDebugModeCb").addEventListener("change", function(){
       // Логика режима отладки (localStorage-флаг + панель логов) живёт в debug.js, здесь только
@@ -32034,5 +32061,178 @@
   initPersonalTasksShadow();
   initSettingsShadow(); // Шаг 9
   initGoalsShadow(); // Шаг 9
+  try{ applyLanSyncFromState(); }catch(e){} // синхронизация по Wi-Fi: запись в state (пришла раньше) → запуск приёма на этом устройстве
+
+
+  // ===================== СИНХРОНИЗАЦИЯ ПО WI-FI / ТОЧКЕ ДОСТУПА (177.0, 07.12) =====================
+  // Два устройства одного аккаунта в одной Wi-Fi сети (или одно раздаёт другому точку доступа) сверяются напрямую, без интернета.
+  // Страничная часть — lansync.js (когда и с кем сверяться), оболочка APK — LanSync.kt (сокеты, поиск устройств, шифрование LanWire.java).
+  //
+  // Галочка одна, на весь аккаунт: `state["__lanSync"]` = {c: "v1:<0|1>", t} — ездит через облако и по самому Wi-Fi, как остальные настройки в
+  // state. Пока на устройстве интернет был, оно выложило в облако свои адреса (`devices/<id>/lan` = {ips, port, t}) — «подсказки» другим;
+  // без интернета устройства находят друг друга маячками (в подсети и на шлюз — это хозяин точки доступа).
+  //
+  // Каналы обмена (каждый — export() моё / ingest(чужое)):
+  //  * state — общий state целиком, слияние тем же mergeStates, что и с облаком; изменения, пришедшие по воздуху, потом уходят в облако
+  //    обычным doCloudSync с того устройства, у которого интернет есть (так устройство без интернета «через соседа» доходит до облака);
+  //  * tasks / settings / goals / desk — записи личных хранилищ движка (binding.exportRecords / ingestRecords): побеждает большая метка.
+  // Не входит (следующие шаги): тексты заметок «Моего блокнота» и байты файлов (книги, картинки) — они пока ходят только через облако.
+  var lanSyncCtl = null;
+  var lanSyncPaused = false;
+  var lanSyncRefreshTimer = null;
+
+  function hasLanSyncBridge(){
+    return !!(window.LifeTrackerNative && typeof window.LifeTrackerNative.lanStart === "function" && typeof window.LifeTrackerNative.lanRequest === "function");
+  }
+  function parseLanSyncRecord(rec){
+    if(!rec || typeof rec.c !== "string" || rec.c.indexOf("v1:") !== 0) return null;
+    return rec.c.slice(3) === "1";
+  }
+  function isLanSyncEnabled(){
+    return parseLanSyncRecord(state["__lanSync"]) === true;
+  }
+  // Записывает выбор в state и в облако: у кого t позже, тот и побеждает при слиянии.
+  function saveLanSyncToState(on){
+    var v = "v1:" + (on ? "1" : "0");
+    var cur = state["__lanSync"];
+    if(cur && cur.c === v) return;
+    state["__lanSync"] = {c: v, t: Date.now()};
+    saveLocalStateNow();
+    scheduleCloudPush();
+  }
+  // Приводит приём по Wi-Fi на этом устройстве к записи в state (она могла прийти с другого устройства).
+  function applyLanSyncFromState(){
+    try{
+      if(!hasLanSyncBridge()) return;
+      var c = getLanSync();
+      if(c) c.refresh();
+      var cb = document.getElementById("settingsLanSyncCb");
+      if(cb && cb.checked !== isLanSyncEnabled()) cb.checked = isLanSyncEnabled();
+    }catch(e){ syncEngineLog("LAN: " + (e && e.message ? e.message : e)); }
+  }
+  function lanSyncRefreshSoon(){
+    if(!hasLanSyncBridge()) return;
+    clearTimeout(lanSyncRefreshTimer);
+    lanSyncRefreshTimer = setTimeout(applyLanSyncFromState, 200);
+  }
+  function lanSyncSetPaused(p){
+    lanSyncPaused = !!p;
+    lanSyncRefreshSoon();
+  }
+  // Изменение на этом устройстве (вызывается из scheduleCloudPush): пора сверить с устройствами рядом.
+  function lanSyncSoon(){
+    if(!lanSyncCtl) return;
+    try{ lanSyncCtl.scheduleSync(); }catch(e){}
+  }
+
+  // Принять state другого устройства: то же слияние и та же перерисовка, что после ответа облака в doCloudSync.
+  function lanIngestState(remote){
+    if(!remote || typeof remote !== "object" || Array.isArray(remote)) return Promise.resolve(false);
+    remote = stripCloudReservedSubtrees(remote, "lanSync");
+    var merged = mergeStates(state, remote);
+    if(statesEqual(merged, state)) return Promise.resolve(false);
+    state = merged;
+    personalViewAbsorbState(false);
+    saveLocalState();
+    setNoTransitions(true);
+    rerenderAllFromState();
+    setTimeout(function(){ setNoTransitions(false); }, 50);
+    scheduleCloudPush(); // пришло по воздуху — с этого устройства (если у него есть интернет) уйдёт в облако
+    return Promise.resolve(true);
+  }
+
+  // Канал по записям личного хранилища движка. ready() — хранилище уже запущено; иначе канал пуст и ничего не принимает.
+  function lanStoreChannel(name, ready, getBinding){
+    return {
+      name: name,
+      export: function(){
+        if(!ready()) return Promise.resolve({records: []});
+        return getBinding().exportRecords().then(function(r){
+          if(!r || !r.ok) throw (r && r.error) || new Error("export");
+          return {records: r.value};
+        });
+      },
+      ingest: function(data){
+        if(!ready() || !data || !Array.isArray(data.records)) return Promise.resolve(null);
+        return getBinding().ingestRecords(data.records).then(function(r){
+          if(!r || !r.ok) throw (r && r.error) || new Error("ingest");
+          return r.value;
+        });
+      }
+    };
+  }
+  function lanSyncChannels(){
+    return [
+      {
+        name: "state",
+        export: function(){ return Promise.resolve(stripCloudReservedSubtrees(state, "lanSync")); },
+        ingest: lanIngestState
+      },
+      lanStoreChannel("tasks", function(){ return personalShadowReady; }, getPersonalTasksBinding),
+      lanStoreChannel("settings", function(){ return settingsShadowReady; }, getSettingsBinding),
+      lanStoreChannel("goals", function(){ return goalsShadowReady; }, getGoalsBinding),
+      lanStoreChannel("desk", function(){ return true; }, getDeskBinding)
+    ];
+  }
+
+  function lanSyncHintsFromCloud(devices){
+    var out = [];
+    if(!devices || typeof devices !== "object") return out;
+    Object.keys(devices).forEach(function(id){
+      var d = devices[id], lan = d && d.lan;
+      if(!lan || typeof lan !== "object") return;
+      var ips = lan.ips && typeof lan.ips === "object" ? Object.keys(lan.ips).map(function(k){ return lan.ips[k]; }) : [];
+      ips = ips.filter(function(ip){ return typeof ip === "string"; });
+      if(ips.length) out.push({id: id, ips: ips, port: lan.port | 0, t: lan.t | 0});
+    });
+    return out;
+  }
+
+  function getLanSync(){
+    if(lanSyncCtl) return lanSyncCtl;
+    if(!window.LanSyncCore) return null;
+    lanSyncCtl = window.LanSyncCore.create({
+      native: function(){ return window.LifeTrackerNative || null; },
+      getSyncId: function(){ return syncId; },
+      getDeviceId: getDeviceId,
+      isEnabled: isLanSyncEnabled,
+      isVisible: function(){ return !lanSyncPaused && document.visibilityState !== "hidden"; },
+      channels: lanSyncChannels(),
+      log: syncEngineLog,
+      publishHint: function(h){
+        if(!syncId || !isNetworkAvailable()) return Promise.resolve();
+        var patch = {};
+        patch["devices/" + getDeviceId() + "/lan"] = {ips: h.ips, port: h.port, t: h.t};
+        return patchNotesCloud(patch);
+      },
+      fetchHints: function(){
+        if(!syncId || !isNetworkAvailable()) return Promise.resolve([]);
+        return fetchNotesCloudPath("devices").then(lanSyncHintsFromCloud);
+      },
+      onStatus: lanSyncStatusChanged
+    });
+    window.LanSync = lanSyncCtl; // сюда звонит оболочка: onRequest / onResponse / onPeers
+    return lanSyncCtl;
+  }
+
+  // Строка под галочкой: сколько устройств рядом и чем закончилась последняя сверка (если вкладка открыта).
+  function lanSyncShowNote(text, isError){
+    var note = document.getElementById("settingsLanSyncNote");
+    if(!note) return;
+    if(text === null || text === undefined){
+      var st = lanSyncCtl ? lanSyncCtl.getStatus() : null;
+      if(!isLanSyncEnabled() || !st || !st.running){
+        note.style.display = "none";
+        return;
+      }
+      var d = st.lastOkAt ? new Date(st.lastOkAt) : null;
+      text = "Устройств рядом: " + st.peers + (d ? ". Последняя сверка в " + ("0" + d.getHours()).slice(-2) + ":" + ("0" + d.getMinutes()).slice(-2) + "." : ". Ищу устройства этого аккаунта в сети.") +
+        (st.lastError ? " Последняя ошибка: " + st.lastError + "." : "");
+    }
+    note.className = "modal-note" + (isError ? " error" : "");
+    note.textContent = text;
+    note.style.display = "";
+  }
+  function lanSyncStatusChanged(){ lanSyncShowNote(null); }
 
 })();

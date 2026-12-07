@@ -1,4 +1,5 @@
 // syncengine_personalbinding.js
+// Версия: 3.2 (07.12) — `exportRecords()` / `ingestRecords(records)`: обмен записями store с другим устройством напрямую (по Wi-Fi, lansync.js), без облака. Приём идёт тем же mergeIncoming (побеждает запись с большей меткой), затем запускается обычная сверка с облаком — запись, пришедшая «по воздуху», уходит в облако с этого устройства. Остальное без изменений. Откат: syncengine_personalbinding.js 3.1.
 // Версия: 3.1 (22.09) — TASK_UNIFIED_SYNC.md, Шаг 10 (перенос между store одним вызовом
 // движка): добавлены `ensureStoreId()` (привязать store к текущей области и отдать storeId —
 // нужен вызывающей стороне moveTo) и `moveTo(targetBinding, id, data, {toRecordId, t})` —
@@ -1208,6 +1209,47 @@
       });
     }
 
+    // ---- обмен записями с другим устройством без облака (lansync.js) -------------------
+    // exportRecords: все записи store, включая тумбстоуны — [{id, data, deleted, updatedAt}] (копии). Результат — {ok, value}, как у остальных операций.
+    function exportRecords() {
+      return safe('exportRecords', async function () {
+        var att = ensure();
+        var list = await engine.listRecords(att.storeId, { includeDeleted: true });
+        return list.map(function (r) {
+          return { id: r.id, data: r.deleted ? null : cloneJson(r.data), deleted: !!r.deleted, updatedAt: r.updatedAt };
+        });
+      });
+    }
+
+    // ingestRecords: приём записей другого устройства. Некорректные пропускаются. Новее локальной — применяется (mergeIncoming), затем
+    // scheduleCloudSync: синхронизация сама отправит в облако всё, что новее облака. onRemoteChange зовётся, как после pull с облака.
+    function ingestRecords(records, iopts) {
+      iopts = iopts || {};
+      var incoming = [];
+      (Array.isArray(records) ? records : []).forEach(function (r) {
+        if (!r || !isValidRecordId(r.id) || typeof r.updatedAt !== 'number' || !isFinite(r.updatedAt) || r.updatedAt < 0) return;
+        var dead = !!r.deleted;
+        var data = null;
+        if (!dead) {
+          if (r.data === undefined || r.data === null) return;
+          try { data = cloneJson(r.data); } catch (e) { return; }
+        }
+        incoming.push({ id: r.id, data: data, deleted: dead, updatedAt: r.updatedAt });
+      });
+      return safe('ingestRecords', async function () {
+        var att = ensure();
+        if (!incoming.length) return { applied: 0, skipped: 0, ids: [] };
+        var merge = await engine.mergeIncoming(att.storeId, incoming);
+        var ids = merge.applied.map(function (r) { return r.id; });
+        if (merge.applied.length) {
+          log(tag + ': по локальной сети применено ' + merge.applied.length + ' зап., уже актуальны ' + merge.skipped.length);
+          scheduleCloudSync(iopts.cloudDelayMs);
+          try { onRemoteChange({ storeId: att.storeId, applied: merge.applied.length, source: 'lan' }); } catch (err) { log(tag + ' onRemoteChange: ' + errMessage(err)); }
+        }
+        return { applied: merge.applied.length, skipped: merge.skipped.length, ids: ids };
+      });
+    }
+
     function whenIdle() {
       var q = queue;
       return q.then(function () { return queue === q ? undefined : whenIdle(); });
@@ -1236,6 +1278,8 @@
       diagnose: diagnose,
       parity: parity,
       snapshot: snapshot,
+      exportRecords: exportRecords,
+      ingestRecords: ingestRecords,
       whenIdle: whenIdle,
       detach: detach,
       destroy: destroy,

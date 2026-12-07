@@ -1,0 +1,593 @@
+package com.app.lifetracker
+// Версия: 1.0 (07.12) — синхронизация устройств одного аккаунта по Wi-Fi или точке доступа, без интернета (шаг 1: транспорт и поиск устройств).
+//
+// Что делает оболочка. Страница (lansync.js) решает, ЧТО обменивать (общий state, хранилища движка), а оболочка только:
+//  * слушает TCP-порт и принимает запросы от других устройств этого же аккаунта (протокол и шифрование — [LanWire]);
+//  * ищет эти устройства: маячки по UDP (широковещательно в каждой подсети, на шлюз — это хозяин точки доступа, на адреса-подсказки из облака),
+//    плюс ответный маячок тому, кто нас нашёл (хватает, чтобы один из двух слышал другого);
+//  * по запросу страницы отправляет запрос выбранному устройству и возвращает ответ.
+// Сами тела запросов и ответов страница читает и пишет обычным fetch на `https://localhost/__lan/in/<id>` и `__lan/out/<id>` ([WebAssetServer]):
+// мегабайты состояния не гоняются через мост строками.
+//
+// Mac-адреса не используются: с Android 6 система отдаёт приложению заглушку, с Android 10 адрес ещё и случайный для каждой сети.
+// Устройство однозначно определяет его deviceId (тот же, что у реестра устройств в облаке), адрес — IP из маячка или из облака.
+//
+// Работает, пока страница на экране: в фоне WebView спит и ответить не может. Страница вызывает lanStart при показе и lanStop при скрытии
+// (маячки не будят Wi-Fi в кармане). Запрос, на который страница не успела ответить, получает 503 — другая сторона повторит позже.
+//
+// Откат: удалить файл, LanWire.java, вызовы LanSync из NativeBridge.kt / MainActivity.kt / WebAssetServer.kt и строку CHANGE_WIFI_MULTICAST_STATE в манифесте.
+
+import android.content.Context
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.wifi.WifiManager
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.IOException
+import java.net.DatagramPacket
+import java.net.DatagramSocket
+import java.net.Inet4Address
+import java.net.InetAddress
+import java.net.InetSocketAddress
+import java.net.NetworkInterface
+import java.net.ServerSocket
+import java.net.Socket
+import java.net.SocketTimeoutException
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.ExecutorService
+import java.util.concurrent.Executors
+import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
+
+/** Правила без Android — проверяются JVM-тестами ([LanSyncTest]). */
+object LanLogic {
+    /** Широковещательный адрес подсети: адрес с единицами во всех битах за пределами префикса. */
+    fun broadcastOf(ip: ByteArray, prefix: Int): ByteArray {
+        val out = ip.copyOf()
+        val p = prefix.coerceIn(0, 32)
+        for (i in out.indices) {
+            val bitsInByte = (p - i * 8).coerceIn(0, 8)
+            val hostMask = 0xFF shr bitsInByte
+            out[i] = (out[i].toInt() or hostMask).toByte()
+        }
+        return out
+    }
+
+    /** Два адреса в одной подсети с данным префиксом. */
+    fun sameSubnet(a: ByteArray, b: ByteArray, prefix: Int): Boolean {
+        if (a.size != b.size) return false
+        val p = prefix.coerceIn(0, a.size * 8)
+        for (i in a.indices) {
+            val bitsInByte = (p - i * 8).coerceIn(0, 8)
+            val mask = (0xFF shl (8 - bitsInByte)) and 0xFF
+            if ((a[i].toInt() and mask) != (b[i].toInt() and mask)) return false
+        }
+        return true
+    }
+
+    /** Адрес из DhcpInfo.gateway (целое, младший байт — первый октет) в текст; 0 — нет шлюза. */
+    fun gatewayText(g: Int): String? {
+        if (g == 0) return null
+        return "" + (g and 0xFF) + "." + ((g shr 8) and 0xFF) + "." + ((g shr 16) and 0xFF) + "." + ((g shr 24) and 0xFF)
+    }
+
+    /** Подходит ли адрес для связи по локальной сети: не пустой IPv4 и не «сам на себя». */
+    fun usableLocalV4(ip: ByteArray): Boolean {
+        if (ip.size != 4) return false
+        val b0 = ip[0].toInt() and 0xFF
+        val b1 = ip[1].toInt() and 0xFF
+        if (b0 == 0 || b0 == 127) return false
+        if (b0 == 169 && b1 == 254) return false // link-local без DHCP
+        return true
+    }
+}
+
+object LanSync {
+
+    const val UDP_PORT = 47820
+    const val TCP_PORT_BASE = 47821
+    private const val TCP_PORT_COUNT = 10
+    private const val BEACON_EVERY_MS = 4000L
+    private const val PEER_FRESH_MS = 15000L
+    private const val PEER_FORGET_MS = 120000L
+    private const val RESPOND_TIMEOUT_MS = 40000L
+    private const val ACK_TIMEOUT_MS = 6000L
+    private const val LOG_MAX = 60
+
+    class Peer(val id: String, @Volatile var ip: String, @Volatile var port: Int, @Volatile var seen: Long)
+
+    private class LocalAddr(val ip: Inet4Address, val prefix: Int)
+
+    private val lock = Any()
+    @Volatile private var running = false
+    @Volatile private var gen = 0
+    private var appCtx: Context? = null
+    private var syncId = ""
+    private var deviceId = ""
+    private var key = ByteArray(0)
+    private var server: ServerSocket? = null
+    private var udpRx: DatagramSocket? = null
+    @Volatile private var tcpPort = 0
+    private var multicastLock: WifiManager.MulticastLock? = null
+    private val pool: ExecutorService = Executors.newCachedThreadPool()
+
+    private val peers = ConcurrentHashMap<String, Peer>()
+    private val lastReply = ConcurrentHashMap<String, Long>()
+    @Volatile private var hintIps: List<String> = emptyList()
+    @Volatile private var hintPort = 0
+
+    private val inBodies = ConcurrentHashMap<Int, ByteArray>()
+    private val outBodies = ConcurrentHashMap<Int, ByteArray>()
+    private val waiters = ConcurrentHashMap<Int, LinkedBlockingQueue<Pair<Int, ByteArray>>>()
+    private val localReqId = AtomicInteger(1)
+    private val wireReqId = AtomicInteger(1)
+    private val logLines = ArrayDeque<String>()
+
+    // ---------- запуск и остановка ----------
+
+    /** Запускает приём и поиск. Повторный вызов с теми же данными ничего не меняет. false — не удалось занять порт. */
+    fun start(ctx: Context, syncId: String, deviceId: String): Boolean {
+        if (syncId.isEmpty() || deviceId.isEmpty() || deviceId.toByteArray(Charsets.UTF_8).size > LanWire.MAX_ID_LEN) return false
+        return synchronized(lock) { startLocked(ctx, syncId, deviceId) }
+    }
+
+    private fun startLocked(ctx: Context, syncId: String, deviceId: String): Boolean {
+        if (running && syncId == this.syncId && deviceId == this.deviceId) return true
+        stopLocked()
+        appCtx = ctx.applicationContext
+        this.syncId = syncId
+        this.deviceId = deviceId
+        key = LanWire.accountKey(syncId)
+        val ss = openServer()
+        if (ss == null) {
+            log("не удалось занять порт ${TCP_PORT_BASE}..${TCP_PORT_BASE + TCP_PORT_COUNT - 1}")
+            return false
+        }
+        server = ss
+        tcpPort = ss.localPort
+        val rx: DatagramSocket? = try {
+            val d = DatagramSocket(null)
+            d.reuseAddress = true
+            d.broadcast = true
+            d.bind(InetSocketAddress(UDP_PORT))
+            d.soTimeout = 2000
+            d
+        } catch (e: Exception) {
+            log("UDP-приём не запущен: ${e.message} (поиск только по подсказкам и шлюзу)")
+            null
+        }
+        udpRx = rx
+        try {
+            val wm = ctx.applicationContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager
+            val ml = wm?.createMulticastLock("lifetracker-lan")
+            ml?.setReferenceCounted(false)
+            ml?.acquire()
+            multicastLock = ml
+        } catch (e: Exception) {
+            log("MulticastLock: ${e.message}")
+        }
+        running = true
+        gen++
+        val g = gen
+        Thread({ acceptLoop(g, ss) }, "lan-accept").apply { isDaemon = true }.start()
+        if (rx != null) Thread({ udpLoop(g, rx) }, "lan-udp").apply { isDaemon = true }.start()
+        Thread({ beaconLoop(g) }, "lan-beacon").apply { isDaemon = true }.start()
+        log("запущено: порт $tcpPort, устройство $deviceId")
+        return true
+    }
+
+    fun stop() {
+        synchronized(lock) { stopLocked() }
+    }
+
+    private fun stopLocked() {
+        if (!running && server == null && udpRx == null) return
+        running = false
+        gen++
+        try { server?.close() } catch (e: Exception) { }
+        try { udpRx?.close() } catch (e: Exception) { }
+        server = null
+        udpRx = null
+        try { multicastLock?.release() } catch (e: Exception) { }
+        multicastLock = null
+        peers.clear()
+        lastReply.clear()
+        for (q in waiters.values) q.offer(Pair(503, ByteArray(0)))
+        waiters.clear()
+        inBodies.clear()
+        outBodies.clear()
+        log("остановлено")
+    }
+
+    private fun openServer(): ServerSocket? {
+        for (i in 0 until TCP_PORT_COUNT) {
+            try {
+                val ss = ServerSocket()
+                ss.reuseAddress = true
+                ss.bind(InetSocketAddress(TCP_PORT_BASE + i))
+                return ss
+            } catch (e: IOException) {
+                // порт занят — следующий
+            }
+        }
+        return null
+    }
+
+    // ---------- приём запросов от других устройств ----------
+
+    private fun acceptLoop(g: Int, ss: ServerSocket) {
+        while (g == gen && !ss.isClosed) {
+            val s = try { ss.accept() } catch (e: IOException) { break }
+            pool.execute { serve(g, s) }
+        }
+    }
+
+    private fun serve(g: Int, s: Socket) {
+        try {
+            s.soTimeout = 15000
+            s.tcpNoDelay = true
+            val ses = LanWire.serverHandshake(s, key, deviceId)
+            s.soTimeout = 30000
+            val rq = LanWire.unpackRequest(ses.recv())
+            val wireId = rq[0] as Int
+            val rawPath = rq[1] as String
+            val body = rq[2] as ByteArray
+            // «путь \t порт»: клиент сообщает свой порт приёма, чтобы мы могли ответить ему первыми, даже если его маячков не слышим
+            val tab = rawPath.indexOf('\t')
+            val path = if (tab >= 0) rawPath.substring(0, tab) else rawPath
+            val peerPort = if (tab >= 0) rawPath.substring(tab + 1).toIntOrNull() ?: 0 else 0
+            val remote = s.inetAddress?.hostAddress
+            if (remote != null && peerPort in 1..65535) noteSeen(ses.peerId, remote, peerPort)
+
+            val id = localReqId.getAndIncrement()
+            inBodies[id] = body
+            val q = LinkedBlockingQueue<Pair<Int, ByteArray>>(1)
+            waiters[id] = q
+            val ack = LinkedBlockingQueue<String>(1)
+            val sent = runJs(
+                "window.LanSync&&window.LanSync.onRequest&&window.LanSync.onRequest($id,${JSONObject.quote(ses.peerId)},${JSONObject.quote(path)})"
+            ) { r -> ack.offer(r ?: "null") }
+            var res: Pair<Int, ByteArray>? = null
+            if (sent && g == gen) {
+                val a = ack.poll(ACK_TIMEOUT_MS, TimeUnit.MILLISECONDS)
+                if (a == "true") res = q.poll(RESPOND_TIMEOUT_MS, TimeUnit.MILLISECONDS)
+            }
+            inBodies.remove(id)
+            waiters.remove(id)
+            val status = res?.first ?: 503
+            ses.send(LanWire.packResponse(wireId, status, res?.second ?: ByteArray(0)))
+        } catch (e: Exception) {
+            // чужой, оборванный или не прошедший проверку — молча закрываем
+        } finally {
+            try { s.close() } catch (e: Exception) { }
+        }
+    }
+
+    // ---------- исходящие запросы по просьбе страницы ----------
+
+    /** Запрос устройству [peerId]; ответ (статус 0 — не дошли) страница заберёт на `__lan/out/<reqId>` после вызова onResponse. */
+    fun requestAsync(reqId: Int, peerId: String, path: String, body: ByteArray) {
+        val g = gen
+        pool.execute {
+            var status = 0
+            try {
+                val peer = peers[peerId] ?: throw IOException("устройство не найдено в сети")
+                val r = call(peer, path, body)
+                status = r.first
+                if (g == gen) outBodies[reqId] = r.second
+            } catch (e: Exception) {
+                log("запрос $path к $peerId: ${e.message ?: e.javaClass.simpleName}")
+            }
+            if (g == gen) runJs("window.LanSync&&window.LanSync.onResponse&&window.LanSync.onResponse($reqId,$status)", null)
+        }
+    }
+
+    private fun call(peer: Peer, path: String, body: ByteArray): Pair<Int, ByteArray> {
+        val s = connect(peer.ip, peer.port, 3000)
+        try {
+            s.soTimeout = 15000
+            s.tcpNoDelay = true
+            val ses = LanWire.clientHandshake(s, key, deviceId)
+            if (ses.peerId != peer.id) throw IOException("по этому адресу уже другое устройство")
+            s.soTimeout = 90000
+            val id = 1 + (wireReqId.incrementAndGet() and 0x3fffffff)
+            val r = LanWire.clientCall(ses, id, path + "\t" + tcpPort, body)
+            return Pair(r[0] as Int, r[1] as ByteArray)
+        } finally {
+            try { s.close() } catch (e: Exception) { }
+        }
+    }
+
+    private fun connect(ip: String, port: Int, timeoutMs: Int): Socket {
+        val s = Socket()
+        try {
+            bindToNetworkFor(s, ip)
+            s.connect(InetSocketAddress(ip, port), timeoutMs)
+            return s
+        } catch (e: IOException) {
+            try { s.close() } catch (e2: Exception) { }
+            throw e
+        }
+    }
+
+    /**
+     * Если у Wi-Fi нет интернета (чужая точка доступа без мобильных данных), система может считать главной сетью мобильную, и обращение
+     * к 192.168.x.x уйдёт мимо Wi-Fi. Поэтому сокет привязывается к той сети, в подсети которой лежит адрес. Не вышло — как есть.
+     */
+    @Suppress("DEPRECATION")
+    private fun networkFor(ip: ByteArray): Network? {
+        val ctx = appCtx ?: return null
+        return try {
+            val cm = ctx.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+            for (n in cm.allNetworks) {
+                val lp = cm.getLinkProperties(n) ?: continue
+                for (la in lp.linkAddresses) {
+                    val a = la.address
+                    if (a is Inet4Address && LanLogic.sameSubnet(a.address, ip, la.prefixLength)) return n
+                }
+            }
+            null
+        } catch (e: Exception) {
+            null
+        }
+    }
+
+    private fun bindToNetworkFor(s: Socket, ip: String) {
+        try {
+            val addr = InetAddress.getByName(ip)
+            val n = networkFor(addr.address) ?: return
+            n.bindSocket(s)
+        } catch (e: Exception) {
+            // не критично: пойдёт по маршруту системы
+        }
+    }
+
+    // ---------- поиск устройств ----------
+
+    private fun noteSeen(id: String, ip: String, port: Int) {
+        if (id == deviceId) return
+        val now = System.currentTimeMillis()
+        val old = peers[id]
+        if (old == null) {
+            peers[id] = Peer(id, ip, port, now)
+            log("найдено устройство $id по адресу $ip:$port")
+            notifyPeers()
+        } else {
+            val changed = old.ip != ip || old.port != port
+            old.ip = ip
+            old.port = port
+            val wasStale = now - old.seen > PEER_FRESH_MS
+            old.seen = now
+            if (changed || wasStale) notifyPeers()
+        }
+    }
+
+    private fun notifyPeers() {
+        runJs("window.LanSync&&window.LanSync.onPeers&&window.LanSync.onPeers()", null)
+    }
+
+    private fun udpLoop(g: Int, rx: DatagramSocket) {
+        val buf = ByteArray(512)
+        while (g == gen && !rx.isClosed) {
+            try {
+                val pkt = DatagramPacket(buf, buf.size)
+                rx.receive(pkt)
+                val text = String(pkt.data, 0, pkt.length, Charsets.UTF_8)
+                val parsed = LanWire.parseBeacon(key, text) ?: continue
+                val id = parsed[0] as String
+                val port = parsed[1] as Int
+                if (id == deviceId) continue
+                val ip = pkt.address?.hostAddress ?: continue
+                noteSeen(id, ip, port)
+                // ответный маячок тому, кто нас нашёл (не чаще раза в 3 с): если наши широковещательные до него не доходят, он узнает о нас отсюда
+                val now = System.currentTimeMillis()
+                val last = lastReply[id] ?: 0L
+                if (now - last > 3000) {
+                    lastReply[id] = now
+                    sendUnicast(ip, beaconBytes())
+                }
+            } catch (e: SocketTimeoutException) {
+                // тихо ждём дальше
+            } catch (e: Exception) {
+                if (g != gen) break
+            }
+        }
+    }
+
+    private fun beaconBytes(): ByteArray = LanWire.beaconText(key, deviceId, tcpPort).toByteArray(Charsets.UTF_8)
+
+    private fun beaconLoop(g: Int) {
+        var round = 0
+        while (g == gen) {
+            try {
+                val bytes = beaconBytes()
+                val locals = localAddrs()
+                for (la in locals) {
+                    val bc = LanLogic.broadcastOf(la.ip.address, la.prefix)
+                    sendFrom(la, InetAddress.getByAddress(bc), bytes)
+                }
+                // шлюз: если мы клиент чужой точки доступа, шлюз — это её хозяин
+                val gw = gatewayIp()
+                if (gw != null) sendUnicast(gw, bytes)
+                // адреса-подсказки из облака и последние известные адреса устройств
+                for (ip in hintIps) sendUnicast(ip, bytes)
+                for (p in peers.values) sendUnicast(p.ip, bytes)
+                // где UDP закрыт, а TCP пускает: пробуем рукопожатием по шлюзу и подсказкам (раз в несколько кругов, пока никого свежего)
+                if (round % 3 == 0 && !anyFresh()) {
+                    if (gw != null) for (i in 0 until 3) probeTcp(gw, TCP_PORT_BASE + i)
+                    if (hintPort > 0) for (ip in hintIps) probeTcp(ip, hintPort)
+                }
+                val now = System.currentTimeMillis()
+                for (p in peers.values) if (now - p.seen > PEER_FORGET_MS) peers.remove(p.id)
+            } catch (e: Exception) {
+                log("маячок: ${e.message ?: e.javaClass.simpleName}")
+            }
+            round++
+            var waited = 0L
+            while (g == gen && waited < BEACON_EVERY_MS) {
+                try { Thread.sleep(250) } catch (e: InterruptedException) { return }
+                waited += 250
+            }
+        }
+    }
+
+    private fun anyFresh(): Boolean {
+        val now = System.currentTimeMillis()
+        for (p in peers.values) if (now - p.seen <= PEER_FRESH_MS) return true
+        return false
+    }
+
+    /** Пробное рукопожатие по TCP: настоящее устройство аккаунта назовёт свой id — запоминаем его адрес. */
+    private fun probeTcp(ip: String, port: Int) {
+        if (port !in 1..65535) return
+        val g = gen
+        pool.execute {
+            var s: Socket? = null
+            try {
+                s = connect(ip, port, 900)
+                s.soTimeout = 3000
+                val ses = LanWire.clientHandshake(s, key, deviceId)
+                if (g == gen) noteSeen(ses.peerId, ip, port)
+            } catch (e: Exception) {
+                // нет такого устройства по этому адресу
+            } finally {
+                try { s?.close() } catch (e: Exception) { }
+            }
+        }
+    }
+
+    private fun sendUnicast(ip: String, bytes: ByteArray) {
+        try {
+            val addr = InetAddress.getByName(ip)
+            if (addr !is Inet4Address) return
+            val n = networkFor(addr.address)
+            val ds = DatagramSocket()
+            try {
+                if (n != null) { try { n.bindSocket(ds) } catch (e: Exception) { } }
+                ds.send(DatagramPacket(bytes, bytes.size, addr, UDP_PORT))
+            } finally {
+                ds.close()
+            }
+        } catch (e: Exception) {
+            // адрес недоступен — не страшно
+        }
+    }
+
+    private fun sendFrom(la: LocalAddr, to: InetAddress, bytes: ByteArray) {
+        try {
+            val n = networkFor(la.ip.address)
+            val ds: DatagramSocket
+            if (n != null) {
+                ds = DatagramSocket()
+                try { n.bindSocket(ds) } catch (e: Exception) { }
+            } else {
+                // интерфейс без «сети» в ConnectivityManager (раздаваемая нами точка доступа): привязка к своему адресу
+                ds = DatagramSocket(InetSocketAddress(la.ip, 0))
+            }
+            try {
+                ds.broadcast = true
+                ds.send(DatagramPacket(bytes, bytes.size, to, UDP_PORT))
+            } finally {
+                ds.close()
+            }
+        } catch (e: Exception) {
+            // интерфейс пропал между перечислением и отправкой
+        }
+    }
+
+    private fun localAddrs(): List<LocalAddr> {
+        val out = ArrayList<LocalAddr>()
+        try {
+            val en = NetworkInterface.getNetworkInterfaces() ?: return out
+            while (en.hasMoreElements()) {
+                val ni = en.nextElement()
+                if (!ni.isUp || ni.isLoopback || ni.isVirtual) continue
+                for (ia in ni.interfaceAddresses) {
+                    val a = ia.address
+                    if (a is Inet4Address && LanLogic.usableLocalV4(a.address)) {
+                        val prefix = ia.networkPrefixLength.toInt()
+                        if (prefix in 8..30) out.add(LocalAddr(a, prefix))
+                    }
+                }
+            }
+        } catch (e: Exception) {
+            // пустой список — останутся шлюз и подсказки
+        }
+        return out
+    }
+
+    @Suppress("DEPRECATION")
+    private fun gatewayIp(): String? {
+        val ctx = appCtx ?: return null
+        return try {
+            val wm = ctx.applicationContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager ?: return null
+            LanLogic.gatewayText(wm.dhcpInfo?.gateway ?: 0)
+        } catch (e: Exception) {
+            null
+        }
+    }
+
+    // ---------- что видит страница ----------
+
+    /** Адреса подсказок из облака (чужие устройства) — для маячков и пробных рукопожатий. */
+    fun setHints(ips: List<String>, port: Int) {
+        hintIps = ips.filter { it.isNotEmpty() && it.length <= 45 }.take(24)
+        hintPort = port
+    }
+
+    fun stateJson(): String {
+        val o = JSONObject()
+        o.put("running", running)
+        o.put("port", tcpPort)
+        val ips = JSONArray()
+        for (la in localAddrs()) ips.put(la.ip.hostAddress)
+        o.put("ips", ips)
+        val now = System.currentTimeMillis()
+        val arr = JSONArray()
+        for (p in peers.values) {
+            if (now - p.seen > PEER_FRESH_MS) continue
+            val po = JSONObject()
+            po.put("id", p.id)
+            po.put("ip", p.ip)
+            po.put("port", p.port)
+            po.put("ageMs", now - p.seen)
+            arr.put(po)
+        }
+        o.put("peers", arr)
+        return o.toString()
+    }
+
+    fun inBody(id: Int): ByteArray? = inBodies[id]
+    fun outBody(id: Int): ByteArray? = outBodies[id]
+    fun release(id: Int) { outBodies.remove(id) }
+
+    /** Ответ страницы на входящий запрос [id]. */
+    fun respond(id: Int, status: Int, body: ByteArray) {
+        waiters[id]?.offer(Pair(status, body))
+    }
+
+    fun logJson(): String {
+        val arr = JSONArray()
+        synchronized(logLines) { for (l in logLines) arr.put(l) }
+        return arr.toString()
+    }
+
+    private fun log(text: String) {
+        synchronized(logLines) {
+            logLines.addLast(text)
+            while (logLines.size > LOG_MAX) logLines.removeFirst()
+        }
+    }
+
+    /** Выполнить скрипт на странице; false — страницы нет. Результат скрипта приходит в [cb]. */
+    private fun runJs(js: String, cb: ((String?) -> Unit)?): Boolean {
+        val a = MainActivity.instance
+        if (a == null) {
+            cb?.invoke(null)
+            return false
+        }
+        a.runPageJs(js, cb)
+        return true
+    }
+}

@@ -20,6 +20,8 @@
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <!-- Чтение состояния Wi-Fi для вкладки «Автоматизация» (AutomationSystemState): обычное разрешение, пользователю не показывается. -->
     <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
+    <!-- Обмен между устройствами аккаунта по Wi-Fi/точке доступа без интернета (LanSync): приём маячков поиска устройств. -->
+    <uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE" />
     <!-- Ссылки на видео (VideoLinks): вкладка «Система» показывает установленные приложения, которые умеют открывать такие адреса. -->
     <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES" />
     <!-- Обновление самого APK из GitHub Releases (ApkUpdater): запуск системного установщика скачанного файла. -->

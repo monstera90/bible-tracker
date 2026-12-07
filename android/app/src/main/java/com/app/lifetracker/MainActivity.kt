@@ -1,4 +1,5 @@
 package com.app.lifetracker
+// Версия: 20.6 (07.12) — [runPageJs]: выполнить скрипт на странице и получить его результат (приём запросов других устройств по Wi-Fi, [LanSync]); onDestroy останавливает [LanSync]. Откат: MainActivity.kt 20.5.
 // Версия: 20.5 (05.12) — [wakePageForSend] принимает js для страницы (по умолчанию прежний `__ltSendWake`): им же основное устройство будит страницу, когда в облаке ждёт запрос агенту со второго устройства ([AgentInbox], `__ltAgentInboxWake`). Откат: MainActivity.kt 20.4.
 // Версия: 20.4 (04.12) — отправка задачи агенту по часам при свёрнутом приложении ([TaskSendWake]): [wakePageForSend] будит страницу точным будильником (WebView.onResume + вызов window.__ltSendWake), onStop не паузит WebView, пока страница удерживается; закрытое приложение будильник открывает сам (EXTRA_WAKE) — после отправки окно уходит назад, если пользователь его не трогал. Откат: MainActivity.kt 20.3.
 // Версия: 20.3 (03.12) — onResume: [AutomationSchedule.promptIfRevoked] — если служба доступности «Автоматизации» была включена, а её отключили, и есть включённые карточки, предлагает открыть настройки доступности (не чаще раза в 6 часов). Откат: MainActivity.kt 20.2.
@@ -216,6 +217,21 @@ class MainActivity : ComponentActivity() {
             handler.removeCallbacks(sendHoldEnd)
             handler.postDelayed(sendHoldEnd, TaskSendWake.HOLD_MS)
             try { AgentKeepAlive.ensure(applicationContext, fromAlarm = true) } catch (e: Exception) { }
+        }
+    }
+
+    /** Выполняет [js] на странице приложения (главный поток); результат скрипта — в [cb] (null — страницы нет). Нужен [LanSync]. */
+    fun runPageJs(js: String, cb: ((String?) -> Unit)?) {
+        runOnUiThread {
+            if (isDestroyed || !::webView.isInitialized || !pageTrusted) {
+                cb?.invoke(null)
+                return@runOnUiThread
+            }
+            try {
+                webView.evaluateJavascript(js) { r -> cb?.invoke(r) }
+            } catch (e: Exception) {
+                cb?.invoke(null)
+            }
         }
     }
 
@@ -910,6 +926,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onDestroy() {
         if (instance === this) instance = null
+        try { LanSync.stop() } catch (e: Exception) { }
         NotifyStore.appForeground = false
         inAppIsland.onActivityPaused(this) // страховка: Activity уходит насовсем, плашка не должна держать на неё ссылку
         handler.removeCallbacks(trialWatchdog)

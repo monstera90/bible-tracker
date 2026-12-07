@@ -1,4 +1,5 @@
 package com.app.lifetracker
+// Версия: 1.2 (07.12) — `./__lan/in/<id>` и `./__lan/out/<id>`: тела запросов других устройств и ответов им ([LanSync], обмен по Wi-Fi). Откат: WebAssetServer.kt 1.1.
 // Версия: 1.1 (22.11) — этап 2 (Flibusta): `./__dl/<id>` отдаёт готовый файл скачивания, запрошенного страницей (PageHandoff). Откат: WebAssetServer.kt 1.0.
 // Версия: 1.0 (31.10)
 
@@ -66,6 +67,9 @@ class WebAssetServer(private val context: Context, private val bundleDir: File?)
             // Готовая книга Flibusta, скачанная движком по запросу страницы (PageHandoff): ./__dl/<id>.
             if (rel.startsWith("__dl/")) return handoffFile(rel.removePrefix("__dl/"))
 
+            // Обмен с другими устройствами по Wi-Fi (LanSync): ./__lan/in/<id> — тело входящего запроса, ./__lan/out/<id> — ответ на наш.
+            if (rel.startsWith("__lan/")) return lanBody(rel.removePrefix("__lan/"))
+
             // PDF из выбранной папки поиска по PDF (PdfLibrary): ./__pdflib/<docId>.
             if (rel.startsWith("__pdflib/")) return pdfLibFile(rel.removePrefix("__pdflib/"))
 
@@ -114,6 +118,16 @@ class WebAssetServer(private val context: Context, private val bundleDir: File?)
         } catch (e: IOException) {
             notFound()
         }
+    }
+
+    /** Тело обмена по Wi-Fi: `in/<id>` или `out/<id>`; чужие и уже убранные id дают 404. */
+    private fun lanBody(spec: String): WebResourceResponse {
+        val parts = spec.split('/')
+        if (parts.size != 2) return notFound()
+        val id = parts[1].toIntOrNull() ?: return notFound()
+        val bytes = (if (parts[0] == "in") LanSync.inBody(id) else if (parts[0] == "out") LanSync.outBody(id) else null) ?: return notFound()
+        val headers = mapOf("Content-Length" to bytes.size.toString(), "Cache-Control" to "no-store")
+        return WebResourceResponse("application/octet-stream", null, 200, "OK", headers, ByteArrayInputStream(bytes))
     }
 
     /** Отдаёт PDF из выбранной папки поиска по PDF странице приложения (тот же origin). Чужие id и снятое право дают 404. */

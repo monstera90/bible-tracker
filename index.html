@@ -1,6 +1,7 @@
 <!DOCTYPE html>
 <html lang="ru">
 <!-- index.html
+   Версия: 44.3 (07.12) — подключён lansync.js (синхронизация устройств по Wi-Fi / точке доступа, до my.js). Откат: index.html 44.2.
    Версия: 44.2 (05.12) — только комментарий у кнопки «Сегодня»: на экране теперь карточки «Мой дневник» и (если загружена публикация) «ИПКД», карта дней перенесена в единый экран карт. Разметка не менялась. Откат: index.html 44.1.
    Версия: 44.1 (05.12) — вкладка «Сегодня» (`settingsTabSet2Btn20`) перенесена из бокового ряда «Активности» в нижний ряд: второй слева, сразу после «Настройки и статистика» (самостоятельный нижний язычок, класс `settings-tab-gear`, без `display:none`). Откат: index.html 44.0.
    Версия: 44.0 (04.12) — структурная правка: кнопка вкладки «Сегодня» `settingsTabSet2Btn20` (set2s_20, боковой ряд «Активности», самая верхняя; после «Тренировок») и подключён `today.js`. Откат: index.html 43.4.
@@ -1135,6 +1136,7 @@ window.addEventListener("error", function(e){
 <script src="syncengine_notesbinding.js"></script>
 <script src="syncengine_personalcrypto.js"></script>
 <script src="syncengine_personalbinding.js"></script>
+<script src="lansync.js"></script>
 <script src="my.js"></script>
 
 </body>

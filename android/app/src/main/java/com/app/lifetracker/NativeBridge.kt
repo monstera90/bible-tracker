@@ -1,4 +1,5 @@
 package com.app.lifetracker
+// Версия: 34.0 (07.12) — структурная правка: обмен между устройствами аккаунта по Wi-Fi / точке доступа без интернета ([LanSync], [LanWire]): `lanStart(syncId, deviceId)` / `lanStop()` / `lanGet()` / `lanHint(json)` / `lanRequest(reqId, peerId, path, body)` / `lanRespond(id, status, body)` / `lanRelease(id)` / `lanLog()`. Версию моста не меняет — страница проверяет наличие методов. Откат: NativeBridge.kt 33.1.
 // Версия: 33.1 (07.12)
 // Версия: 33.0 (07.12)
 // Версия: 32.0 (05.12) — структурная правка: `setAgentInboxWatch(json)` — страница основного устройства сообщает оболочке {db, syncId, deviceId}, чтобы раз в ~10 минут в уже работающем опросе по будильнику ([GroupWatcher]/[NotifyReceiver]) заглядывать в «ящик запросов агенту» облака ([AgentInbox]) и будить страницу, когда второе устройство отдало задачу агенту. Версию моста не меняет — страница проверяет наличие метода. Откат: NativeBridge.kt 31.14.
@@ -1782,6 +1783,72 @@ class NativeBridge(private val activity: MainActivity) {
         }
         latch.await(5, java.util.concurrent.TimeUnit.SECONDS)
         return out
+    }
+
+    // ---------- обмен с другими устройствами аккаунта по Wi-Fi / точке доступа (LanSync; методы проверяются страницей) ----------
+
+    /** Запускает приём и поиск устройств этого аккаунта в локальной сети. JSON состояния, как [lanGet]; {"running":false}, если не вышло. */
+    @JavascriptInterface
+    fun lanStart(syncId: String?, deviceId: String?): String {
+        if (!activity.pageTrusted) return "{\"running\":false}"
+        return try {
+            LanSync.start(activity.applicationContext, syncId ?: "", deviceId ?: "")
+            LanSync.stateJson()
+        } catch (e: Exception) { "{\"running\":false}" }
+    }
+
+    @JavascriptInterface
+    fun lanStop() {
+        if (!activity.pageTrusted) return
+        try { LanSync.stop() } catch (e: Exception) { }
+    }
+
+    /** JSON: {running, port, ips:[свои адреса], peers:[{id, ip, port, ageMs}]}. */
+    @JavascriptInterface
+    fun lanGet(): String {
+        if (!activity.pageTrusted) return "{\"running\":false}"
+        return try { LanSync.stateJson() } catch (e: Exception) { "{\"running\":false}" }
+    }
+
+    /** Адреса других устройств из облака: JSON {"ips":["192.168.1.5",…], "port":47821}. Нужны для маячков и пробных подключений. */
+    @JavascriptInterface
+    fun lanHint(json: String?) {
+        if (!activity.pageTrusted) return
+        try {
+            val o = org.json.JSONObject(json ?: "{}")
+            val arr = o.optJSONArray("ips")
+            val ips = ArrayList<String>()
+            if (arr != null) for (i in 0 until arr.length()) ips.add(arr.optString(i, ""))
+            LanSync.setHints(ips, o.optInt("port", 0))
+        } catch (e: Exception) { }
+    }
+
+    /** Запрос устройству [peerId]; когда ответ готов, страница получает `LanSync.onResponse(reqId, статус)` (0 — не дошли) и читает тело на `__lan/out/<reqId>`. */
+    @JavascriptInterface
+    fun lanRequest(reqId: Int, peerId: String?, path: String?, body: String?) {
+        if (!activity.pageTrusted) return
+        LanSync.requestAsync(reqId, peerId ?: "", path ?: "", (body ?: "").toByteArray(Charsets.UTF_8))
+    }
+
+    /** Ответ страницы на входящий запрос [id] (`LanSync.onRequest`). */
+    @JavascriptInterface
+    fun lanRespond(id: Int, status: Int, body: String?) {
+        if (!activity.pageTrusted) return
+        LanSync.respond(id, status, (body ?: "").toByteArray(Charsets.UTF_8))
+    }
+
+    /** Освободить тело ответа [id] после того, как страница его прочитала. */
+    @JavascriptInterface
+    fun lanRelease(id: Int) {
+        if (!activity.pageTrusted) return
+        LanSync.release(id)
+    }
+
+    /** JSON-массив последних строк журнала обмена по Wi-Fi (для панели отладки). */
+    @JavascriptInterface
+    fun lanLog(): String {
+        if (!activity.pageTrusted) return "[]"
+        return try { LanSync.logJson() } catch (e: Exception) { "[]" }
     }
 
     // ---------- скачивание файлов (мост ≥42) ----------
