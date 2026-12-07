@@ -1,7 +1,8 @@
 /* ===========================================================================
    my.js
    Основная логика приложения «График чтения Библии»
-    Версия: 172.4 (07.12) — нижний ряд вкладок: (1) язычки, уходящие за край, исчезают как в ряду «Интернет» — сжимаются к краю, а не обрезаются (tabscroll.js 1.3, `TabScroll.gearUpdate()` из `updateGearRowScroll`); (2) ряд больше не прокручивается сам при переключении вкладки: убрана автодокрутка до выбранного язычка (`revealActiveGearTab` звали при каждом `updateBottomGearButtons` и при каждом пересчёте раскладки — ряд уезжал к выбранному язычку, даже если его только что отлистали). Откат: my.js 172.3, tabscroll.js 1.2.
+    Версия: 169.8 (07.12) — убрана подсветка язычков «не заходил»: вкладки «ИПКД» (язычок «Книги»), «Настроение», «Red» и «График чтения» больше не меняют цвет (удалены tabSeen*, заливка в updateIpkdTabIcon, updateMoodTabIcon/updateRedTabIcon/updateReadingTabMark и их вызовы; число на значке ИПКД осталось). Подсветка «Тренировок» (идёт запись / ждёт оценки) не тронута. Откат: my.js 169.7.
+   Версия: 172.4 (07.12) — нижний ряд вкладок: (1) язычки, уходящие за край, исчезают как в ряду «Интернет» — сжимаются к краю, а не обрезаются (tabscroll.js 1.3, `TabScroll.gearUpdate()` из `updateGearRowScroll`); (2) ряд больше не прокручивается сам при переключении вкладки: убрана автодокрутка до выбранного язычка (`revealActiveGearTab` звали при каждом `updateBottomGearButtons` и при каждом пересчёте раскладки — ряд уезжал к выбранному язычку, даже если его только что отлистали). Откат: my.js 172.3, tabscroll.js 1.2.
     Версия: 172.3 (07.12)
     Версия: 172.2 (06.12) — вкладка «Мои книги»: при заходе, когда нужно открыть последнюю читаемую книгу, больше не мелькает сетка книг на несколько секунд. Причина: `switchSettingsTab` (ветка set2s_7) сначала рисовала список (`renderSettingsTabBooks`), а книга открывалась асинхронно следом (`openBookReader`). Теперь вместо сетки — заглушка «Открываю книгу…» (`renderBooksOpeningShell`), книга открывается сразу; не открылась — `openBookReader(..., {listOnFail:true})` возвращает список с текстом ошибки. Откат: my.js 172.1.
     Версия: 172.1 (06.12) — боковой режим колонки агентов Claude: логика не менялась (claudetab.js 3.10: страница вплотную к колонке без сиреневой полосы, вкладки агентов от самого низа; ClaudeTab.kt 4.3: скруглён правый верхний угол страницы). Откат: my.js 172.0.
@@ -2991,7 +2992,6 @@
   }
 
   function updateMissedBanner(){
-    updateReadingTabMark(); // подсветка вкладки «График чтения» зависит от тех же отметок — обновляется всюду, где пересчитывается баннер
     var wrap = document.getElementById("missedWrap"), textEl = document.getElementById("missedText");
     if(!wrap || !textEl) return;
     var lastReadTs = computeEffectiveLastRead();
@@ -3906,7 +3906,6 @@
     deskTasksChanged(); // карточки задач на «Столе» после слияния с облаком: номер агента, галочка и т. п. пришли с другого устройства
     refreshBooksViewModeFromState(); // режим показа списка книг — тоже из облака
     refreshTabOrderFromState(); // порядок язычков тоже приходит из облака вместе с state
-    refreshTabMarksFromState(); // «заходил сегодня» на ИПКД / настроение / Red — тоже из облака
     // Если сейчас открыта одна из вкладок задач
     // (red/inbox/next/projects/waiting/read/someday/archive) — её тоже нужно перерисовать из
     // свежего state: rerenderAllFromState вызывается только после слияния с облаком (см.
@@ -5070,7 +5069,7 @@
   document.addEventListener("visibilitychange", function(){
     if(window.Debug) window.Debug.log("visibilitychange -> " + document.visibilityState);
     if(document.visibilityState === "hidden") flushPendingSyncNow();
-    else { updateReadingTabMark(); updateIpkdTabIcon(); } // вернулись в приложение — могли наступить новые сутки (число на кнопке ИПКД, заливка язычка «Книги»)
+    else { updateIpkdTabIcon(); } // вернулись в приложение — могли наступить новые сутки (число на кнопке ИПКД)
   });
   window.addEventListener("pagehide", function(){
     if(window.Debug) window.Debug.log("pagehide");
@@ -11624,7 +11623,6 @@
   // Карточка «Как настроение?» в виджете (мост ≥37): отметки, нажатые на ней, вносятся в журнал настроения
   function drainWidgetMood(){
     if(Mood && Mood.drainWidgetMood) Mood.drainWidgetMood();
-    updateMoodTabIcon(); // отметка из виджета снимает подсветку вкладки «Настроение»
   }
   function renderSettingsTabWidgets(){
     var container = document.getElementById("settingsTabContent");
@@ -12496,9 +12494,6 @@
     try{ if(window.ClaudeTabMod) window.ClaudeTabMod.onSwitch(tab); }catch(e){} // уход с «Claude»: нативный WebView убирается
     try{ if(window.UserTabsMod) window.UserTabsMod.onSwitch(tab); }catch(e){} // то же для вкладок-сайтов (кнопка «+»)
     updateIpkdTabIcon();
-    updateMoodTabIcon();
-    updateRedTabIcon();
-    updateReadingTabMark();
     var settingsWasOpen = typeof settingsModalOverlay !== "undefined" && settingsModalOverlay &&
       settingsModalOverlay.classList.contains("open");
     var prevTab = currentSettingsTab;
@@ -12593,13 +12588,12 @@
     // отдельной строкой, а не внутри какой-то ветки рендера.
     if(tab === "worktasks" && sharedGroup && isGroupTasksActive()) refreshJointTasksData();
     if(tab === "red"){
-      markRedOpenedToday();
       // общие задачи с отметкой показываются и здесь — освежаем их из облака при заходе, как и на
       // самой «Общие задачи» (там это делает renderTaskTabList; здесь — только при настоящем
       // переключении вкладки, не при каждой перерисовке после тапа по кружку)
       if(sharedGroup && isGroupTasksActive()) refreshJointTasksData();
     }
-    if(tab === "mood"){ markMoodOpenedToday(); if(Mood.resetMoodTabView) Mood.resetMoodTabView(); renderSettingsTabMood(); }
+    if(tab === "mood"){ if(Mood.resetMoodTabView) Mood.resetMoodTabView(); renderSettingsTabMood(); }
     else if(tab === "year") renderSettingsTabYear();
     else if(tab === WORKOUTS_TAB_KEY) renderSettingsTabWorkouts();
     else if(tab === "jointArchive") renderTaskArchiveTab(true);
@@ -19830,7 +19824,6 @@
   // (registerBookInRegistry) сюда сознательно не подключается, публикация каждый раз добавляется на
   // устройство вручную.
   var IPKD_BOOK_NAME = ".ipkd.epub";
-  var IPKD_LAST_OPENED_KEY = "ipkdLastOpenedDate_v1";
 
   // bookReaderOwnerTab — куда должен вернуться общий экран чтения (openBookReader выше, снимок
   // AppNav при реальном "назад" — см. правку там же) при выходе из книги: "set2s_7" (общая
@@ -19864,41 +19857,8 @@
     function p2(n){ return (n < 10 ? "0" : "") + n; }
     return d.getFullYear() + "-" + p2(d.getMonth() + 1) + "-" + p2(d.getDate());
   }
-  // День последнего захода на вкладки «ИПКД» / «Настроение» / «Red» лежит в state (`__tabSeen:<имя>` = {c: "ГГГГ-ММ-ДД", t}) и уезжает в облако:
-  // зашли на одном устройстве — подсветка снимается и на других. Передаётся сам день, а не «подсветка выключена»: так на другом устройстве
-  // подсветка сама вернётся в новые сутки (у Red — через 3 суток). Значение из localStorage (старое хранилище этого устройства) читается как запасное.
-  var TAB_SEEN_PREFIX = "__tabSeen:";
-  function tabSeenGet(name, legacyKey){
-    var rec = state[TAB_SEEN_PREFIX + name];
-    var v = (rec && typeof rec.c === "string") ? rec.c : "";
-    var l = "";
-    try{ l = localStorage.getItem(legacyKey) || ""; }catch(e){}
-    return l > v ? l : v; // ключи «ГГГГ-ММ-ДД» сравниваются как строки
-  }
-  function tabSeenSet(name, day){
-    var key = TAB_SEEN_PREFIX + name, rec = state[key];
-    if(rec && rec.c === day) return; // уже отмечено сегодня — лишний раз в облако не шлём
-    state[key] = {c: day, t: Date.now()};
-    saveLocalStateNow();
-    scheduleCloudPush();
-  }
-  // после слияния с облаком (rerenderAllFromState): подсветка вкладок могла измениться по данным другого устройства
-  function refreshTabMarksFromState(){
-    updateIpkdTabIcon();
-    updateMoodTabIcon();
-    updateRedTabIcon();
-    updateReadingTabMark();
-  }
-  function isIpkdOpenedToday(){
-    return tabSeenGet("ipkd", IPKD_LAST_OPENED_KEY) === ipkdTodayDateKey();
-  }
-  function markIpkdOpenedToday(){
-    tabSeenSet("ipkd", ipkdTodayDateKey());
-    updateIpkdTabIcon();
-  }
   // ИПКД — не язычок, а кнопка в нижнем ряду «Книг» (список книг и ридер): квадрат с сегодняшним числом месяца, как у календаря
-  // (.ipkd-tab-icon, modals.css). Заливка «не открывали сегодня» (.ipkd-tab-unread, modals.css, цвет var(--gold-light) — тот же пастельный
-  // акцент темы, что у подчёркиваний книги) стоит на язычке «Книги», а не на самой кнопке, и не мешает заливке открытой вкладки.
+  // (.ipkd-tab-icon, modals.css).
   function ipkdFabBtnHtml(){
     return '<button type="button" class="mdeditor-fab-btn ipkd-fab-btn" id="ipkdFabBtn" title="ИПКД">' +
       '<span class="ipkd-tab-icon"><span class="ipkd-day-num">' + String(new Date().getDate()) + '</span></span></button>';
@@ -19925,86 +19885,12 @@
     setAllStackModesOff();
     if(currentSettingsTab !== BOOKS_TAB_KEY) switchSettingsTab(BOOKS_TAB_KEY);
   }
-  // число на кнопке и заливка язычка «Книги» («ИПКД сегодня не открывали») — вызывается при каждом переключении вкладок, после слияния с облаком и при открытии ИПКД
+  // число на кнопке ИПКД — вызывается при каждом переключении вкладок, после возврата в приложение и при открытии ИПКД
   function updateIpkdTabIcon(){
     var day = String(new Date().getDate());
     Array.prototype.forEach.call(document.querySelectorAll(".ipkd-day-num"), function(el){
       if(el.textContent !== day) el.textContent = day;
     });
-    var booksBtn = document.getElementById(SET2_TAB_IDS[BOOKS_TAB_KEY]); // заливка «ИПКД не открывали сегодня» — на язычке «Книги»
-    if(booksBtn) booksBtn.classList.toggle("ipkd-tab-unread", !isIpkdOpenedToday());
-    stripDecorClasses();
-  }
-
-  // ===== ПОДСВЕТКА ВКЛАДОК "MOOD"/"RED" =====
-  // Тот же приём, что у ИПКД выше (дата последнего захода в localStorage + класс-заливка на язычке,
-  // см. .mood-tab-unread/.red-tab-unread в modals.css — цвет тот же var(--gold-light)), но с разным
-  // порогом: mood — "не открыта СЕГОДНЯ" (как ИПКД), red — "не открыта уже 3 суток" (сравнение
-  // календарных дат, границы суток 00:00-00:00, время внутри дня не участвует — переиспользуем
-  // ipkdTodayDateKey выше).
-  var MOOD_LAST_OPENED_KEY = "moodLastOpenedDate_v1";
-  var RED_LAST_OPENED_KEY = "redLastOpenedDate_v1";
-  var RED_UNOPENED_DAYS = 3;
-  function isMoodOpenedToday(){
-    return tabSeenGet("mood", MOOD_LAST_OPENED_KEY) === ipkdTodayDateKey();
-  }
-  function markMoodOpenedToday(){
-    tabSeenSet("mood", ipkdTodayDateKey());
-    updateMoodTabIcon();
-  }
-  function updateMoodTabIcon(){
-    var btn = document.getElementById("settingsTabMoodBtn");
-    if(!btn) return;
-    var moodMarked = false;
-    try{ moodMarked = !!(Mood && Mood.hasMoodMarkToday && Mood.hasMoodMarkToday()); }catch(e){}
-    btn.classList.toggle("mood-tab-unread", !isMoodOpenedToday() && !moodMarked);
-    stripDecorClasses();
-  }
-  // Разница в календарных днях между двумя ключами вида "YYYY-MM-DD" (см. ipkdTodayDateKey) — обе
-  // даты уже локальные календарные, часовой пояс повторно не участвует.
-  function dateKeyDayDiff(fromKey, toKey){
-    var pf = fromKey.split("-"), pt = toKey.split("-");
-    var df = new Date(Number(pf[0]), Number(pf[1]) - 1, Number(pf[2]));
-    var dt = new Date(Number(pt[0]), Number(pt[1]) - 1, Number(pt[2]));
-    return Math.round((dt - df) / 86400000);
-  }
-  function isRedStale(){
-    var v = tabSeenGet("red", RED_LAST_OPENED_KEY);
-    if(!v) return true; // ни разу не открывали — подсвечиваем
-    return dateKeyDayDiff(v, ipkdTodayDateKey()) >= RED_UNOPENED_DAYS;
-  }
-  function markRedOpenedToday(){
-    tabSeenSet("red", ipkdTodayDateKey());
-    updateRedTabIcon();
-  }
-  function updateRedTabIcon(){
-    var btn = document.getElementById("settingsTabRedBtn");
-    if(!btn) return;
-    btn.classList.toggle("red-tab-unread", isRedStale());
-    stripDecorClasses();
-  }
-
-  // ===== ПОДСВЕТКА ВКЛАДКИ «ГРАФИК ЧТЕНИЯ» (set2s_13, кнопка settingsTabSet2Btn13) =====
-  // Заливка (.reading-tab-unread в modals.css, тот же var(--gold-light), что у ИПКД) стоит, пока сегодня в графике не поставлено
-  // ни одной отметки. В отличие от ИПКД снимается не заходом на вкладку, а самой отметкой, и считается прямо по state: есть глава с
-  // c === true и временем изменения t в сегодняшних сутках. Отметки глав синхронизируются между устройствами, поэтому отметка на
-  // любом из них снимает подсветку и на остальных (после слияния с облаком — refreshTabMarksFromState). Снятая отметка подсветку
-  // возвращает. «Сожжённые» перепроверки (addTodayExcludedKey) здесь не исключаются: повторная отметка главы — тоже отметка.
-  function isReadingMarkedToday(){
-    var dayStart = startOfDay(Date.now());
-    var keys = Object.keys(state);
-    for(var i = 0; i < keys.length; i++){
-      var k = keys[i];
-      if(k.charAt(0) === "_" || !/\|\d+$/.test(k)) continue; // ключ главы: «Книга|номер»
-      var rec = state[k];
-      if(rec && rec.c === true && typeof rec.t === "number" && rec.t >= dayStart) return true;
-    }
-    return false;
-  }
-  function updateReadingTabMark(){
-    var btn = document.getElementById("settingsTabSet2Btn13");
-    if(!btn) return;
-    btn.classList.toggle("reading-tab-unread", !isReadingMarkedToday());
     stripDecorClasses();
   }
 
@@ -20180,8 +20066,6 @@
       }).then(function(){
         bookReaderOwnerTab = "set2s_8";
         return openBookReader(IPKD_BOOK_NAME, ipkdTodayPosition);
-      }).then(function(){
-        markIpkdOpenedToday();
       }).catch(function(e){
         setStatus("Не удалось сохранить файл: " + (e && e.message ? e.message : e), true);
       });
@@ -20218,7 +20102,6 @@
   // наличия файла.
   function renderSettingsTabIpkd(){
     bookReaderOwnerTab = "set2s_8";
-    markIpkdOpenedToday();
     var container = document.getElementById("settingsTabContent");
     if(!container) return;
     if(bookReaderState && bookReaderState.name === IPKD_BOOK_NAME){
@@ -21919,7 +21802,7 @@
     var btn = document.createElement(orig.tagName.toLowerCase());
     if(btn.tagName === "BUTTON") btn.type = "button";
     btn.id = id;
-    btn.className = orig.className.replace(/\b(active|stack-group-unread|mood-tab-unread|red-tab-unread|ipkd-tab-unread|workouts-tab-unread|reading-tab-unread|settings-tab-user-hidden)\b/g, "").replace(/\s+/g, " ").trim();
+    btn.className = orig.className.replace(/\b(active|stack-group-unread|workouts-tab-unread|settings-tab-user-hidden)\b/g, "").replace(/\s+/g, " ").trim();
     btn.title = BOTTOM_ALT_TAB_TITLES[key];
     btn.setAttribute("aria-label", BOTTOM_ALT_TAB_TITLES[key]);
     btn.innerHTML = BOTTOM_ALT_ICONS[key];
@@ -21928,7 +21811,7 @@
     orig.parentNode.insertBefore(btn, orig.nextSibling);
   }
   // декоративные язычки режима колеса: пустые и некликабельные (стиль — ensureTabDecorStyle)
-  var TAB_DECOR_STRIP = ["active", "stack-group-unread", "mood-tab-unread", "red-tab-unread", "ipkd-tab-unread", "workouts-tab-unread", "reading-tab-unread"];
+  var TAB_DECOR_STRIP = ["active", "stack-group-unread", "workouts-tab-unread"];
   function ensureTabDecorStyle(){
     if(document.getElementById("tabDecorStyle")) return;
     var st = document.createElement("style");

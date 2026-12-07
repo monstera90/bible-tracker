@@ -1,5 +1,6 @@
 /* ===========================================================================
    modals.css
+   Версия: 24.8 (07.12) — убраны заливки «не заходил»: .ipkd-tab-unread, .mood-tab-unread, .red-tab-unread, .reading-tab-unread. Остались .workouts-tab-unread и .stack-group-unread. Откат: modals.css 24.7.
    Версия: 24.13 (06.12) — нижний ряд кнопок вкладок задач и комментариев поднимается над экранной клавиатурой при правке задачи/комментария: переменная `--fab-kb-lift` входит в `transform` обёрток ряда (и `.task-add-fab:active`) и в `bottom` ползунков `.fontsize-bar`/`.task-iconsize-popup` (my.js 172.0). Без клавиатуры переменной нет — ничего не меняется. Откат: modals.css 24.12.
    Версия: 24.12 (06.12)
    Версия: 24.11 (06.12)
@@ -878,41 +879,9 @@
     color:var(--parchment);
     --icon-halo:var(--wood);
   }
-  /* Заливка вкладки "ИПКД" (settingsTabSet2GearBtn5, "set2b_5", my.js,
-     renderSettingsTabIpkd/updateIpkdTabIcon, ТЗ пользователя от 21.09), пока
-     сегодня её ни разу не открывали — var(--gold-light), тот же пастельный
-     акцент темы, что уже красит подчёркивания книги
-     (.book-reader-underline, components.css), а НЕ свой отдельный цвет:
-     наследуется вместе с темой при смене data-theme, поэтому не всегда
-     буквально сиреневый. Снимается (класс убирается) в updateIpkdTabIcon
-     при заходе на вкладку — .active в реальности с этим классом не
-     пересекается (вкладка активна = уже открыта сегодня), но правило
-     специально стоит ПОСЛЕ .settings-tab.active, чтобы при равной
-     специфичности побеждало на случай гонки классов. */
-  .settings-tab.ipkd-tab-unread:not(.active){
-    background:var(--gold-light);
-    --icon-halo:var(--gold-light);
-  }
-  /* Та же подсветка — для "Диаграммы настроения" (settingsTabMoodBtn, "не
-     открыта сегодня") и "Red" (settingsTabRedBtn, боковой стек, "не
-     открыта уже 3 суток подряд") — ТЗ пользователя от 26.09, my.js
-     updateMoodTabIcon/updateRedTabIcon. Тот же класс-приём и тот же цвет,
-     что и у ИПКД выше, просто свой класс-модификатор для каждой вкладки
-     (значения условий разные, см. my.js). */
-  .settings-tab.mood-tab-unread,
-  .settings-tab.red-tab-unread{
-    background:var(--gold-light);
-    --icon-halo:var(--gold-light);
-  }
   /* «Тренировки»: идёт запись или тренировка ждёт оценки 1…10 (workouts.js refreshTabMark) — тот же цвет; на открытой вкладке
      остаётся обычная заливка .active */
   .settings-tab.workouts-tab-unread:not(.active){
-    background:var(--gold-light);
-    --icon-halo:var(--gold-light);
-  }
-  /* «График чтения» (settingsTabSet2Btn13, my.js updateReadingTabMark): пока сегодня в графике не поставлено ни одной отметки — тот же цвет;
-     на открытой вкладке остаётся обычная заливка .active */
-  .settings-tab.reading-tab-unread:not(.active){
     background:var(--gold-light);
     --icon-halo:var(--gold-light);
   }
