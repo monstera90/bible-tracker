@@ -1,5 +1,6 @@
 /* ===========================================================================
    itemcards.js
+   Версия: 56.1 (07.12) — экран «Сегодня»: `habitMarks(dayTs)` отдаёт отметки привычек за день (название, цвет карточки, значок, время отметки) — today.js рисует по ним карточку отметки в ленте дня. Откат: itemcards.js 56.0.
    Версия: 56.0 (05.12) — структурная правка: новый тип карточки «Помодоро» (`pomodoro`, пункт «Помодоро» в меню «+» после «Общего таймера», «Помодоро» в воронке). Вкладки «Помодоро» (set2s_16) больше нет — интервалы живут в карточке: поля `pomoWork` (работа, мин), `pomoShort` (короткий перерыв), `pomoLong` (длинный), `pomoCycles` (циклов до длинного) ходят через облако (`cloudShape`); название карточки — название сессии. Форма — название, четыре строки «−/+» (`pomoRowHtml`, пределы `POMO_LIMITS` те же, что в pomodoro.js) и цвет. Лицо — как у таймера (`timerFaceHtml`, ветка `pomoFaceState`): пока сессия карточки идёт, в кольце минуты до конца фазы, подпись «работа 2/4» / «перерыв» / «пауза» (`.tf-cap`); нажатие (`pomodoroTap`) запускает сессию через `PomodoroTab.start` и открывает её окно, у идущей сессии (этой или другой карточки) — просто открывает окно (кнопки «Пауза», «+5 минут», «Пропустить», «Завершить» — там). Скан кода карточки (`lt://v1/card/<id>`) делает то же; из окна ярлыка — `openInApp(id, "note")` → `openCardFromNative`. Нужен pomodoro.js 3.0. Откат: itemcards.js 55.3.
    Версия: 55.3 (05.12) — убрана карточка «ИПКД» экрана «Сегодня» (`ipkdCardNode`, `IPKD_TITLE`, `IPKD_CARD_COLOR`): теперь это карточка-абзац в стиле задачи, её рисует today.js 3.1. Остальной код не менялся. Откат: itemcards.js 55.2.
    Версия: 55.2 (05.12) — экран «Сегодня» без карты дней, карта «Мой дневник» ушла в единый экран карт (mapsnav.js): `openDatedNotesMap` теперь с выпадающим списком в заголовке (ключ `diary`, название «Мой дневник»), работает и без карточки «Мой дневник» (`openDiaryMap`, отдана наружу); для «Сегодня» отданы `ipkdCardNode` (лицо карточки «ИПКД» — тот же `.item-card`) и `applySizeTo` (колонки и ширина карточки — те же, что в сетке вкладки). `todayMapBuild` оставлен для совместимости, но экран «Сегодня» его больше не зовёт. Откат: itemcards.js 55.1.
@@ -3906,6 +3907,21 @@ var PENDING_CLIMB_KEY = "pendingScanClimb_v1"; // очередь «окно яр
     return loadCards().filter(function(c){ return c.type === "timer" && (c.seconds | 0) > 0; }).map(widgetFace);
   }
 
+  // Отметки привычек за день dayTs (начало дня, мс) для ленты экрана «Сегодня» (today.js): [{id, title, color, shade, svg, at}] — по одной на привычку,
+  // отмеченную в этот день (любым способом: скан, нажатие, карта дней, виджет). Скрытые привычки не показываются. at — время отметки (`ons`), 0 — неизвестно
+  // или отмечено не в этот день (отметка задним числом): тогда карточка стоит в начале дня.
+  function habitMarks(dayTs){
+    var d = new Date(Number(dayTs) || Date.now()), out = [];
+    var start = new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime(), end = new Date(d.getFullYear(), d.getMonth(), d.getDate() + 1).getTime();
+    var iso = d.getFullYear() + "-" + pad2(d.getMonth() + 1) + "-" + pad2(d.getDate());
+    reloadCards().forEach(function(c){
+      if(!c || c.type !== "habit" || c.hidden) return;
+      if(habitDays(c).indexOf(iso) < 0) return;
+      var at = Number(habitOns(c)[iso]) || 0, hex = effColor(c);
+      out.push({ id: c.id, title: cardTitle(c), color: hex, shade: cardShade(hex), svg: iconSvg("habit"), at: (at >= start && at < end) ? at : 0 });
+    });
+    return out;
+  }
   // Все привычки пользователя (лица для карточек «Привычки» в виджете) — в порядке сетки карточек
   function widgetHabitList(){
     reloadCards();
@@ -4778,6 +4794,7 @@ var PENDING_CLIMB_KEY = "pendingScanClimb_v1"; // очередь «окно яр
     widgetFilters: widgetFilterList,
     widgetAlarms: widgetAlarmList,
     widgetHabits: widgetHabitList,
+    habitMarks: habitMarks,
     widgetTimers: widgetTimerList,
     // выбор цвета для виджета (карточка «Заряд», widgets.js): та же палитра и те же запомненные цвета, что в форме карточки
     colorPalette: function(type, domId){ ensureHabitStyles(); return colorPaletteHtml(type || "battery", domId); },

@@ -1,5 +1,6 @@
 /* ===========================================================================
    today.js
+   Версия: 7.2 (07.12) — карточка отметки привычки в ленте дня: если за день отмечена привычка (любым способом — скан, нажатие, карта дней, виджет), в ленте стоит её карточка по времени отметки (отметка задним числом или без времени — в начале дня). Заливка — цвет, выбранный у привычки (без цвета — сиреневый по умолчанию), значок календаря с галочкой и название — как на карточке привычки, надписи белые; ширина — вся строка, высота вдвое меньше карточки мероприятия календаря (ширина / --tc-ratio / 4). Источник `habitItems` (данные — `api.habitMarks(dayTs)`, my.js 177.2 / itemcards.js 56.1). Откат: today.js 7.1.
    Версия: 7.1 (07.12) — крестик «удалить» у карточки записи дневника снова стоит там же, где часы у карточки задачи (справа внизу, поле 12px): карточке больше не достаётся `padding-bottom`/`top` от общей подгонки кнопок задач (my.js 177.1) + страховка в CSS и сброс в `diaryFit`. Откат: today.js 7.0.
    Версия: 7.0 (07.12) — экран дня «Карты дней года»: нажатие на день карты открывает не статистику, а такой же экран, как «Сегодня», только за выбранный день (`TodayTab.renderDay(api, dayTs)`). Заголовок — «Вторник, 3 ноября 2026» (за сегодня — «Сегодня, 7 декабря» и весь экран «Сегодня»: «Привет» агентам, задачи агентам, ИПКД, кнопка записи). Лента дня — карточки по времени: мероприятия календаря, записи дневника и то, что отмечено в этот день: прочитанные главы, доп. счётчик, задачи целей, выполненные задачи, новые заметки (нажатие открывает заметку), настроение (источник `activityItems`, данные — `api.dayItems(dayTs)`). Над лентой — комментарий дня и комментарии карты (`api.dayExtras` / `api.dayExtrasMount`). Нет ничего — «В этот день ничего не отмечено». Откат: today.js 6.0.
    Версия: 6.0 (07.12) — (1) заголовок «Сегодняшняя история» убран. (2) Карточки мероприятий календаря стали частью единой ленты дня: больше не отдельный блок под кнопкой «дневник» и не два ряда, а строка на всю ширину, как карточка задачи, высотой вдвое меньше свёрнутой задачи (ширина / `--tc-ratio` / 2); вид тот же (заливка и цвет текста — как в календаре, время и название, нажатие открывает мероприятие). Лента сортируется по времени: мероприятия, записи дневника, строки автоматизаций и карточки задач агентам встают друг между другом (10:00 мероприятие — 12:00 запись — 13:00 мероприятие); новые виды карточек добавляются как источник в `SOURCES` (функция (day, now) → [{at, …}]). Мероприятие, начавшееся вчера, стоит в начале дня. Откат: today.js 5.0.
@@ -118,6 +119,12 @@
       ".today-ev-card:active{filter:brightness(.94);}" +
       ".today-ev-time{font-size:.8em;font-weight:bold;opacity:.85;font-variant-numeric:tabular-nums;}" +
       ".today-ev-title{overflow:hidden;word-break:break-word;display:-webkit-box;-webkit-box-orient:vertical;}" +
+      // карточка отметки привычки — лицо карточки привычки (значок и название, белым на цвете привычки) строкой на всю ширину; высота — вдвое меньше карточки мероприятия (ставит fitHabits)
+      ".today-auto > .today-auto-habit{padding:2px 0 5px;}" +
+      ".today-habit-card{position:relative;box-sizing:border-box;display:-webkit-box;display:-ms-flexbox;display:flex;-webkit-box-align:center;-ms-flex-align:center;align-items:center;width:100%;overflow:hidden;margin:0;padding:0 12px;border:0;border-radius:14px;background:#b9a1ff;color:#fff;box-shadow:0 3px 0 var(--card-shade,#8d78df);-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;}" +
+      ".today-habit-icon{-webkit-box-flex:0;-ms-flex:0 0 auto;flex:0 0 auto;width:20px;height:20px;margin-right:10px;}" +
+      ".today-habit-icon svg{display:block;width:100%;height:100%;}" +
+      ".today-habit-title{-webkit-box-flex:1;-ms-flex:1 1 auto;flex:1 1 auto;min-width:0;font-family:\"Palatino Linotype\",Georgia,serif;font-size:var(--task-font-size,var(--mdeditor-font-size,14px));line-height:1.25;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}" +
       // экран дня: пустая сетка (кнопки записи нет) не занимает места; карточки того, что отмечено в день, — вид свёрнутой задачи с цветным корешком слева
       ".today-cards-tab .item-cards-grid:empty{display:none;}" +
       ".today-auto > .today-auto-stat{padding:2px 0 4px;}" +
@@ -279,9 +286,20 @@
     });
     return out;
   }
+  // отметки привычек за день (itemcards.js habitMarks): карточка встаёт по времени отметки; нет времени — в начало дня
+  function habitItems(day, now){
+    var out = [], arr = [];
+    try{ arr = (api && typeof api.habitMarks === "function" && api.habitMarks(day.start)) || []; }catch(e){ arr = []; }
+    arr.forEach(function(h){
+      if(!h || !h.id) return;
+      var known = Number(h.at) >= day.start && Number(h.at) < day.end;
+      out.push({ at: known ? Number(h.at) : day.start, text: "", habit: h, up: false });
+    });
+    return out;
+  }
   // за прошлый день ни «Привета» агентам, ни задач агентам по часам нет — только то, что было
   function sources(){
-    return viewTs ? [diaryItems, eventItems, activityItems] : [helloItems, taskItems, diaryItems, eventItems, activityItems];
+    return viewTs ? [diaryItems, eventItems, habitItems, activityItems] : [helloItems, taskItems, diaryItems, eventItems, habitItems, activityItems];
   }
 
   function collectAuto(){
@@ -531,6 +549,21 @@
       title.style.maxHeight = Math.round(lines * lh) + "px";
     }
   }
+  // карточка отметки привычки: ширина — вся строка, высота — вдвое меньше карточки мероприятия (ширина / --tc-ratio / 4); значок по высоте
+  function fitHabits(){
+    var box = document.getElementById(AUTO_ID);
+    if(!box) return;
+    var ratio = parseFloat(window.getComputedStyle(document.documentElement).getPropertyValue("--tc-ratio")) || 2.113;
+    var cards = box.querySelectorAll(".today-habit-card");
+    for(var i = 0; i < cards.length; i++){
+      var card = cards[i], wrap = card.parentNode, W = wrap ? wrap.clientWidth : 0;
+      if(!(W > 0)) continue;
+      var h = Math.round(W / ratio / 4);
+      card.style.height = h + "px";
+      var ic = card.querySelector(".today-habit-icon");
+      if(ic){ var sz = Math.max(12, Math.round(h * 0.6)); ic.style.width = sz + "px"; ic.style.height = sz + "px"; }
+    }
+  }
   function openEv(c){
     var CT = window.CalendarTab;
     if(!c || !CT || typeof CT.openOver !== "function") return;
@@ -601,6 +634,12 @@
         evNew.push(c);
         return;
       }
+      if(it.habit){
+        var hb = it.habit;
+        html += '<div class="today-auto-habit"><div class="today-habit-card" style="background:' + esc(hb.color || "#b9a1ff") + ';--card-shade:' + esc(hb.shade || "#8d78df") + ';">' +
+          '<span class="today-habit-icon">' + (hb.svg || "") + '</span><span class="today-habit-title">' + esc(hb.title || "Привычка") + '</span></div></div>';
+        return;
+      }
       if(it.stat){
         var s = it.stat;
         html += '<div class="today-auto-stat"><div class="today-stat-card today-stat-' + esc(s.kind || "") + '"' + (s.note ? ' data-note="' + esc(s.note) + '"' : '') + '>' +
@@ -644,7 +683,7 @@
     }
     if(host.className.indexOf("today-has-auto") < 0) host.className += " today-has-auto";
     if(fresh) relayout();
-    else{ diaryFitAll(); fitEvents(); }
+    else{ diaryFitAll(); fitEvents(); fitHabits(); }
   }
 
   // нажатие на карточку; двойное нажатие не должно дважды открывать заметку/вкладку
@@ -661,6 +700,7 @@
     if(g && api && api.applySize) api.applySize(g);
     sizeDiaryBtn();
     fitEvents();
+    fitHabits();
     fitIpkd();
     diaryFitAll();
   }
