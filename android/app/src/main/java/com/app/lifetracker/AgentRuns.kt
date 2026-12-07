@@ -1,4 +1,5 @@
 package com.app.lifetracker
+// Версия: 4.1 (07.12) — красный крестик «токены кончились» сам закрывается через [TOKEN_STOP_CLOSE_MS] (10 с): уходит из острова и перестаёт держать очередь fix.zip ([fixBusy]) — следующая задача сразу идёт другому агенту, решения человека ждать не нужно. Сам агент остаётся занятым ([tabBusy]) до времени снятия лимита: его задачу (+N+) страница доделает ему же в тот же диалог, автопродление работает как раньше. Откат: AgentRuns.kt 4.0.
 // Версия: 4.0 (05.12)
 // Версия: 3.6 (04.12) — [keepState]: пока страница бодрствует в фоне ради отправки задачи по часам ([TaskSendWake.holding]), служба и процессор нужны — иначе система замораживала свёрнутое приложение, не дав странице отдать задачу. Откат: AgentRuns.kt 3.5.
 // Версия: 3.5 (02.12) — «+N+» не ставилось при красном крестике: остановка «токены кончились» цеплялась к САМОМУ ДАВНЕМУ запуску вкладки, который стоял на «Claude думает» (старый, завис, без задачи), а не к последней отправленной задаче; теперь берётся последний запуск fix.zip с задачей. Плюс страховка: остановка, о которой не удалось сообщить (обработчика ещё не было), отдаётся при следующем опросе страницы ([Run.stopSent]). Откат: AgentRuns.kt 3.4.
@@ -52,6 +53,7 @@ object AgentRuns {
     const val DONE_HOLD_MS = 8_000L // «готово» висит в острове столько, потом исчезает
     const val ERROR_HOLD_MS = 10L * 60_000L // ошибка висит, пока её не закроют, но не дольше
     const val STALE_MS = 45L * 60_000L // идёт без движения дольше — считаем, что ответа не будет
+    const val TOKEN_STOP_CLOSE_MS = 10_000L // красный крестик «токены кончились» висит в острове столько и закрывается сам; очередь fix.zip после этого свободна
     const val STOP_HOLD_MS = 6L * 3_600_000L // плашка, которая ждёт человека (токены / «Далее»), висит, пока её не закроют, но не дольше
     const val RESUME_GRACE_MS = 12_000L // после «Далее» страница ещё несколько секунд показывает прежнее состояние — ему не верим
     const val FIX_SETTLE_MS = 8_000L // после коммита архив ветки на GitHub обновляется не мгновенно: следующая задача fix.zip скачивает репозиторий не раньше
@@ -525,7 +527,7 @@ object AgentRuns {
             !it.hidden && when (it.state) {
                 ST_RUN -> true
                 ST_ERROR -> uncommitted(it, now) || now - it.finishedAt < ERROR_HOLD_MS // fix.zip мог остаться не закоммиченным — плашка висит, пока её не закроют
-                ST_NO_TOKENS -> now - maxOf(it.finishedAt, it.resumeAt) < STOP_HOLD_MS // ждущий времени запуска висит и после него
+                ST_NO_TOKENS -> !tokenStopClosed(it, now) && now - maxOf(it.finishedAt, it.resumeAt) < STOP_HOLD_MS // крестик закрывается сам через TOKEN_STOP_CLOSE_MS
                 ST_NEXT, ST_ASK -> now - it.finishedAt < STOP_HOLD_MS
                 else -> now - it.finishedAt < DONE_HOLD_MS
             }
@@ -533,6 +535,14 @@ object AgentRuns {
     }
 
     // ---------- очередь задач (ClaudeQueue) ----------
+
+    /**
+     * Красный крестик «токены кончились» отработал свои [TOKEN_STOP_CLOSE_MS]: плашка из острова уходит сама, а очередь fix.zip не ждёт человека.
+     * Это не закрытие вручную ([Run.hidden]): запуск остаётся остановленным, агент занят ([tabBusy]) до снятия лимита, автопродление идёт,
+     * а если запуск снова пошёл (Claude пишет ответ) — плашка возвращается в остров.
+     */
+    private fun tokenStopClosed(r: Run, now: Long): Boolean =
+        r.state == ST_NO_TOKENS && now - r.finishedAt >= TOKEN_STOP_CLOSE_MS
 
     /** Запуск ещё занимает агента (идёт или остановлен и ждёт человека) и держит очередь. Остановленный висит, пока его не закроют крестиком или не пройдёт [STOP_HOLD_MS]. */
     private fun holds(r: Run, now: Long): Boolean {
@@ -584,7 +594,7 @@ object AgentRuns {
             if (it.plain) return@any false
             when {
                 it.state == ST_RUN && (it.step == STEP_DOWNLOAD || it.step == STEP_COMMIT) -> true
-                holds(it, now) || uncommitted(it, now) -> true
+                holds(it, now) && !tokenStopClosed(it, now) || uncommitted(it, now) -> true // токены кончились и крестик закрылся сам — очередь идёт к другим агентам
                 it.state == ST_DONE -> now - it.finishedAt < FIX_SETTLE_MS
                 else -> false
             }

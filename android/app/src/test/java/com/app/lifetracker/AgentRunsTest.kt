@@ -1,4 +1,5 @@
 package com.app.lifetracker
+// Версия: 2.2 (07.12) — тесты автозакрытия красного крестика «токены кончились» через 10 с: плашка уходит из острова, очередь fix.zip свободна, агент занят до снятия лимита, плашка возвращается, когда Claude снова пишет. Откат: AgentRunsTest.kt 2.1.
 // Версия: 2.1 (05.12)
 // Версия: 2.0 (02.12) — тесты «доделать в том же диалоге»: остановка по токенам сообщает onTokenStop (только у задачи fix.zip), supersede снимает остановленный запуск задачи (агент и очередь свободны, автопродление выключено), идущие запуски и «Обычная задача» не трогаются. Откат: AgentRunsTest.kt 1.9.
 // Версия: 1.9 (01.12) — тесты пустого «Далее» (fruitless): если после «Далее» ответ не пошёл, а страница снова просит «Далее», само больше не нажимаем; если ответ шёл — снова можно. Откат: AgentRunsTest.kt 1.8.
@@ -189,10 +190,10 @@ class AgentRunsTest {
         val b = thinking("x1", "t10")
         AgentRuns.pageState("main", "tokens", false, 1000L)
         AgentRuns.pageState("x1", "tools", false, 1000L)
-        assertEquals(2, AgentRuns.visible(1000L + AgentRuns.ERROR_HOLD_MS + 5L).size)
-        // «Далее» (b) висит до STOP_HOLD_MS, «токены» (a) — ещё и до времени запуска + STOP_HOLD_MS
-        assertEquals(listOf(a.id), AgentRuns.visible(1000L + AgentRuns.STOP_HOLD_MS + 1L).map { it.id })
-        assertTrue(AgentRuns.visible(1000L + AgentRuns.RENEW_FALLBACK_MS + AgentRuns.RENEW_AFTER_MS + AgentRuns.STOP_HOLD_MS + 1L).isEmpty())
+        assertEquals(2, AgentRuns.visible(1000L + AgentRuns.TOKEN_STOP_CLOSE_MS - 1L).size)
+        // «токены» (a) закрывается сам через TOKEN_STOP_CLOSE_MS, «Далее» (b) висит до STOP_HOLD_MS
+        assertEquals(listOf(b.id), AgentRuns.visible(1000L + AgentRuns.ERROR_HOLD_MS + 5L).map { it.id })
+        assertTrue(AgentRuns.visible(1000L + AgentRuns.STOP_HOLD_MS + 1L).isEmpty())
         AgentRuns.dismiss(a.id)
         assertEquals(1, AgentRuns.visible(2000L).size)
         assertEquals(AgentRuns.ST_NEXT, b.state)
@@ -461,19 +462,33 @@ class AgentRunsTest {
         assertFalse(AgentRuns.autoNextDue("main", 200L + AgentRuns.AUTO_NEXT_DELAY_MS * 3))
     }
 
-    @Test fun stoppedByTokensStaysVisibleUntilAfterResumeTime() {
+    @Test fun tokenStopClosesItselfAfterTenSeconds() {
         val r = tokensRun("main", "r11", 0L, 1_000L)
-        assertTrue(AgentRuns.visible(r.resumeAt).any { it.id == r.id })
+        assertTrue(AgentRuns.visible(1_000L).any { it.id == r.id })
+        assertTrue(AgentRuns.visible(1_000L + AgentRuns.TOKEN_STOP_CLOSE_MS - 1L).any { it.id == r.id })
+        assertFalse(AgentRuns.visible(1_000L + AgentRuns.TOKEN_STOP_CLOSE_MS).any { it.id == r.id })
+        assertEquals(AgentRuns.ST_NO_TOKENS, r.state) // остановка не снимается: автопродление и +N+ работают
+        assertTrue(r.autoRenew)
     }
 
-    @Test fun longLimitWaitKeepsFixQueueBusyUntilResumeTime() {
-        // лимит снимется через 20 ч: очередь fix.zip и агент заняты и спустя 6 ч после остановки (раньше отпускались)
+    @Test fun autoClosedTokenStopReturnsWhenClaudeWritesAgain() {
+        val r = tokensRun("main", "r11b", 0L, 1_000L)
+        assertFalse(AgentRuns.visible(1_000L + AgentRuns.TOKEN_STOP_CLOSE_MS + 1L).any { it.id == r.id })
+        AgentRuns.pageState("main", "", true, 50_000L)
+        assertEquals(AgentRuns.ST_RUN, r.state)
+        assertTrue(AgentRuns.visible(50_001L).any { it.id == r.id })
+    }
+
+    @Test fun longLimitWaitKeepsAgentBusyUntilResumeTimeButNotTheFixQueue() {
+        // лимит снимется через 20 ч: агент занят и спустя 6 ч после остановки; очередь fix.zip после автозакрытия крестика идёт к другим агентам
         val h = 3_600_000L
         val r = tokensRun("main", "r12", 20 * h, 1_000L) // лимит снимется через 20 ч (resetAt), остановка — в 1 с
-        assertTrue(AgentRuns.fixBusy(8 * h))
+        assertTrue(AgentRuns.fixBusy(1_000L + AgentRuns.TOKEN_STOP_CLOSE_MS - 1L)) // крестик ещё показан
+        assertFalse(AgentRuns.fixBusy(1_000L + AgentRuns.TOKEN_STOP_CLOSE_MS))
+        assertFalse(AgentRuns.fixBusy(8 * h))
         assertTrue(AgentRuns.tabBusy("main", 8 * h))
-        assertTrue(AgentRuns.fixBusy(r.resumeAt))
-        assertFalse(AgentRuns.fixBusy(r.resumeAt + AgentRuns.STOP_HOLD_MS + 1))
+        assertTrue(AgentRuns.tabBusy("main", r.resumeAt))
+        assertFalse(AgentRuns.tabBusy("main", r.resumeAt + AgentRuns.STOP_HOLD_MS + 1))
     }
 
     @Test fun askStopsRunAndHoldsAgentAndQueue() {

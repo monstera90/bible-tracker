@@ -1,4 +1,5 @@
 package com.app.lifetracker
+// Версия: 1.3 (07.12) — тест: крестик «токены кончились» закрывается сам через 10 с — очередь fix.zip свободна, агент без токенов остаётся занятым. Откат: ClaudeQueueTest.kt 1.2.
 // Версия: 1.2 (30.11) — тесты перерыва «Агенты не должны работать»: fix.zip не уходят и агента не занимают, обычные задачи идут. Откат: ClaudeQueueTest.kt 1.1.
 // Версия: 1.1 (29.11) — тесты «не закоммиченный fix.zip держит очередь fix.zip» (ответ не пришёл, сбой коммита, перезапуск приложения). Откат: ClaudeQueueTest.kt 1.0.
 // Версия: 1.0 (28.11) — тесты очереди задач: правила отправки (ClaudeQueueLogic.pickReady) и занятость агента / очереди fix.zip (AgentRuns.tabBusy / fixBusy / releaseWaiting).
@@ -123,6 +124,16 @@ class ClaudeQueueTest {
         AgentRuns.dismiss(r.id) // крестик на остановленной плашке
         assertFalse(AgentRuns.fixBusy(4L))
         assertFalse(AgentRuns.tabBusy("main", 4L))
+    }
+
+    @Test fun noTokensFreesFixQueueByItselfAfterCrossCloses() {
+        val r = AgentRuns.start("main", "r1", 0L)
+        AgentRuns.taskResult("r1", true, "", 1L)
+        AgentRuns.pageState("main", "tokens", false, 2L)
+        assertEquals(AgentRuns.ST_NO_TOKENS, r.state)
+        assertTrue(AgentRuns.fixBusy(2L + AgentRuns.TOKEN_STOP_CLOSE_MS - 1L)) // крестик ещё в острове
+        assertFalse(AgentRuns.fixBusy(2L + AgentRuns.TOKEN_STOP_CLOSE_MS)) // закрылся сам — следующий агент берёт задачу
+        assertTrue(AgentRuns.tabBusy("main", 2L + AgentRuns.TOKEN_STOP_CLOSE_MS)) // этот агент без токенов остаётся занятым
     }
 
     @Test fun toolsLimitHoldsUntilNextPressed() {
