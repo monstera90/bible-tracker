@@ -1,5 +1,6 @@
 /* ===========================================================================
    today.js
+   Версия: 8.0 (07.12) — структурная правка: задача агенту по часам не исчезает после выполнения. (1) Надпись «10:01 Была отправлена агенту Claude 8 задача» — теперь язычок, выглядывающий из-за карточки задачи (не выше 1/5 её высоты, не больше 1/4; без цветной полосы слева; весь текст внутри карточек, вне их текста нет): `fitTaskTabs`, `.today-task-tab`. (2) Когда агент закоммитил fix.zip, язычок меняется на «12:02 Агент Claude 9 выполнил задачу», а карточка переходит на время выполнения (копии на времени отправки нет): время даёт журнал отправок (`api.agentTasksToday`: поле `done`, номер агента `dn`, my.js 178.0). (3) Когда задачу отметили выполненной (она ушла в архив), карточка остаётся на месте, но серая — её архивная версия (`api.taskKind` / `taskArchiveHtml` / `taskArchiveMount`, та же разметка, что на вкладке «Архив»); серым становится и язычок. Время не меняется: выполнена в 12:02 — там и стоит, даже если отмечена позже. Откат: today.js 7.3 и my.js 177.4.
    Версия: 7.3 (07.12) — карточка погоды в ленте дня: каждый просмотр погоды (скан QR, нажатие на карточку во вкладке «Карточки предметов» или в виджете, кнопка «Показать») появляется на экране «Сегодня» отдельной карточкой по времени просмотра, с погодой на тот момент (значения сохраняются, свежие просмотры не перезаписывают старые). Размер и вид — как у карточки задачи (`.wx-card`, components.css 28.2; ширина строки, высота = ширина / --tc-ratio, `fitWeather`). Источник `weatherItems` (данные — `api.weatherMarks(dayTs)` и `api.weatherFit`, my.js 177.3 / itemcards.js 57.0); работает и на экране дня «Карты дней года». Откат: today.js 7.2.
    Версия: 7.2 (07.12) — карточка отметки привычки в ленте дня: если за день отмечена привычка (любым способом — скан, нажатие, карта дней, виджет), в ленте стоит её карточка по времени отметки (отметка задним числом или без времени — в начале дня). Заливка — цвет, выбранный у привычки (без цвета — сиреневый по умолчанию), значок календаря с галочкой и название — как на карточке привычки, надписи белые; ширина — вся строка, высота вдвое меньше карточки мероприятия календаря (ширина / --tc-ratio / 4). Источник `habitItems` (данные — `api.habitMarks(dayTs)`, my.js 177.2 / itemcards.js 56.1). Откат: today.js 7.1.
    Версия: 7.1 (07.12) — крестик «удалить» у карточки записи дневника снова стоит там же, где часы у карточки задачи (справа внизу, поле 12px): карточке больше не достаётся `padding-bottom`/`top` от общей подгонки кнопок задач (my.js 177.1) + страховка в CSS и сброс в `diaryFit`. Откат: today.js 7.0.
@@ -30,8 +31,10 @@
      ipkdPreview() — Promise<string>: текст карточки ИПКД; "" — публикации нет или текст не нашёлся (карточки нет); openIpkd() — открыть вкладку ИПКД;
      applySize(el) — выставить колонки и ширину карточки для сетки el.
      agentTasksToday() — задачи агентам «по часам» на сегодня: [{id, at, label, state: "planned" | "waiting" | "sent" | "skip", n}] (необязательно).
-     taskAlive(id), taskRowHtml(id), taskMount(id, onAfter), taskSig(id) — (необязательно) настоящая карточка задачи под строкой автоматизации: та же задача, тот же код
+     taskAlive(id), taskRowHtml(id), taskMount(id, onAfter), taskSig(id) — (необязательно) настоящая карточка задачи под язычком-надписью: та же задача, тот же код
      и те же кнопки, что на вкладках задач и на столе (my.js: buildTaskRowHtml + renderTaskRowView); сделано здесь — делается везде. Без них строка называет задачу в кавычках.
+     taskKind(id) → "live" | "done" | "gone", taskArchiveHtml(id), taskArchiveMount(id, onAfter) — (необязательно) выполненная задача остаётся серой архивной карточкой; без них она, как раньше, исчезает.
+     agentTasksToday() у отправленной записи может нести done (мс — когда агент выполнил) и dn (номер агента): запись стоит в ленте на время done.
    Экран дня «Карты дней года»: TodayTab.renderDay(api, dayTs) — тот же api плюс dayItems(dayTs) → [{at (0 — время неизвестно), kind: read|service|goal|task|note|mood, icon, title, sub?, note?}] (что отмечено в день),
       dayExtras(dayTs) → {note, comments} и dayExtrasMount(dayTs) (комментарий дня и комментарии карты над лентой), openNote(имя) (нажатие на карточку новой заметки). Все необязательные.
    Наружу: TodayTab.tasksChanged() — состав задач изменился (выполнена/удалена где угодно); TodayTab.refreshTask(id) — у задачи изменился вид карточки.
@@ -110,7 +113,17 @@
       ".today-auto{overflow:visible;padding:0;}" +
       ".today-auto > div{overflow:hidden;}" +
       ".today-auto > .today-auto-task{padding:0;}" +
-      ".today-auto .today-auto-task .task-row.task-row-card{display:block;padding:2px 0 4px;border:0;}" +
+      ".today-auto .today-auto-task .task-row.task-row-card{display:block;padding:0 0 4px;border:0;}" +
+      // надпись про задачу — язычок, выглядывающий из-за её карточки: те же рамка и фон, что у карточки, без цветной полосы слева; карточка (слот) лежит выше и закрывает низ язычка;
+      // видимую высоту и размер шрифта ставит fitTaskTabs (не выше 1/4 высоты карточки)
+      ".today-task-slot{position:relative;z-index:1;}" +
+      ".today-task-tab{position:relative;z-index:0;box-sizing:border-box;margin:0 10px -14px;padding:0 12px 14px;border:2px solid var(--tc-line,#e9e0f1);border-bottom:0;border-radius:12px 12px 0 0;background:var(--parchment);color:var(--ink);font-family:\"Palatino Linotype\",Georgia,serif;font-size:12px;overflow:hidden;}" +
+      ".today-task-tab-in{display:block;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;line-height:18px;height:18px;}" +
+      ".today-auto-task.is-up .today-task-tab-in{color:var(--ink-soft,var(--ink));}" +
+      // выполненная и отмеченная задача: серая карточка (архивная версия) и серый язычок над ней
+      ".today-auto-task.is-done .today-task-tab,.today-auto-task.is-done .task-body.task-card{background-color:var(--parchment);background-image:linear-gradient(rgba(128,128,128,.3),rgba(128,128,128,.3));border-color:rgba(128,128,128,.55);}" +
+      ".today-auto-task.is-done .today-task-tab-in{color:var(--ink-soft,var(--ink));}" +
+      ".today-auto-task.is-done .task-body.task-card > .task-flag-dot{background:#9a9aa2 !important;}" +
       ".today-auto{padding-bottom:44px;}" +
       // карточки мероприятий календаря — часть общей ленты дня: ширина как у карточки задачи (вся строка), высота вдвое меньше (ставит fitEvents),
       // вид свёрнутой задачи (рамка, скругление, шрифт задач), заливка и цвет текста — как у блока в календаре
@@ -210,15 +223,20 @@
     try{ arr = (api && typeof api.agentTasksToday === "function" && api.agentTasksToday()) || []; }catch(e){ arr = []; }
     arr.forEach(function(x){
       if(!x || !(Number(x.at) > 0)) return;
-      var q = "«" + (x.label || "без названия") + "»", text, textCard, up = false;
+      var q = "«" + (x.label || "без названия") + "»", text, textCard, up = false, at = Number(x.at);
       if(x.state === "planned"){ text = "Будет отправлена агенту задача " + q; textCard = "Будет отправлена агенту задача"; up = true; }
       else if(x.state === "waiting"){ text = "Задача " + q + " ждёт свободного агента"; textCard = "Ждёт свободного агента задача"; up = true; }
+      else if(x.state === "sent" && Number(x.done) > 0){ // агент выполнил (закоммитил fix.zip): запись стоит на время выполнения, времени отправки в ленте нет
+        var by = "Агент" + (x.dn > 0 || x.n > 0 ? " Claude " + (x.dn > 0 ? x.dn : x.n) : "");
+        text = by + " выполнил задачу " + q; textCard = by + " выполнил задачу";
+        at = Number(x.done);
+      }
       else if(x.state === "sent"){
         var who = "агенту" + (x.n > 0 ? " Claude " + x.n : "");
         text = "Была отправлена " + who + " задача " + q; textCard = "Была отправлена " + who + " задача";
       }
       else{ text = "Задача " + q + " не была отправлена агенту"; textCard = "Не была отправлена агенту задача"; }
-      out.push({ at: Number(x.at), text: text, textCard: textCard, taskId: x.id ? String(x.id) : "", up: up });
+      out.push({ at: at, text: text, textCard: textCard, taskId: x.id ? String(x.id) : "", up: up });
     });
     return out;
   }
@@ -327,6 +345,19 @@
   function taskAliveNow(id){
     try{ return !!(id && api && typeof api.taskAlive === "function" && typeof api.taskRowHtml === "function" && typeof api.taskMount === "function" && api.taskAlive(id)); }catch(e){ return false; }
   }
+  // что с задачей сейчас: "live" — в работе (карточка с кнопками), "done" — отмечена выполненной, лежит в архиве (серая архивная карточка), "gone" — удалена
+  function taskKindNow(id){
+    if(!id || !api) return "gone";
+    try{
+      if(typeof api.taskKind === "function"){
+        var k = api.taskKind(id);
+        if(k === "live") return taskAliveNow(id) ? "live" : "gone";
+        if(k === "done" && typeof api.taskArchiveHtml === "function" && typeof api.taskArchiveMount === "function") return "done";
+        return "gone";
+      }
+    }catch(e){}
+    return taskAliveNow(id) ? "live" : "gone";
+  }
   function taskSigNow(id){
     try{ return api && typeof api.taskSig === "function" ? String(api.taskSig(id)) : ""; }catch(e){ return ""; }
   }
@@ -354,19 +385,28 @@
     for(var i = 0; i < list.length; i++) if(cardEditing(list[i])) return true;
     return false;
   }
+  // карточка лежит в слоте под язычком (язычок — в разметке блока, его перерисовка карточки не трогает); выполненная — архивная карточка
   function mountCard(wrap){
     var id = wrap.getAttribute("data-tid");
-    if(!id || !api) return;
-    wrap.innerHTML = api.taskRowHtml(id);
-    try{ api.taskMount(id, function(){ afterCard(id); }); }catch(e){}
+    var slot = wrap.querySelector(".today-task-slot");
+    if(!id || !api || !slot) return;
+    if(wrap.getAttribute("data-kind") === "done"){
+      slot.innerHTML = api.taskArchiveHtml(id);
+      try{ api.taskArchiveMount(id, function(){ afterCard(id); }); }catch(e0){}
+    }else{
+      slot.innerHTML = api.taskRowHtml(id);
+      try{ api.taskMount(id, function(){ afterCard(id); }); }catch(e){}
+    }
     autoSigs[id] = taskSigNow(id);
+    fitTaskTabs();
   }
-  // действие в карточке (выполнена, удалена, перенесена, приоритет…): задачи больше нет — перестраиваем блок, иначе перерисовываем карточку
+  // действие в карточке (выполнена, возвращена из архива, удалена, перенесена, приоритет…): состояние задачи сменилось (в работе / серая / нет) — перестраиваем блок,
+  // иначе перерисовываем карточку
   function afterCard(id){
     if(!grid()) return;
-    if(!taskAliveNow(id)){ paintAuto(); return; }
     var w = cardWrap(id);
-    if(w) mountCard(w);
+    if(!w || w.getAttribute("data-kind") !== taskKindNow(id)){ paintAuto(); return; }
+    mountCard(w);
   }
   // карточки, у которых вид задачи изменился где-то ещё (вкладка задач, стол, агент, другое устройство), перерисовываются; правка не прерывается
   function syncCards(){
@@ -380,7 +420,7 @@
     if(!api || !grid() || !id) return;
     var w = cardWrap(String(id));
     if(!w) return;
-    if(!taskAliveNow(String(id))){ paintAuto(); return; }
+    if(w.getAttribute("data-kind") !== taskKindNow(String(id))){ paintAuto(); return; }
     if(!cardEditing(w)) mountCard(w);
   }
   var tasksTimer = null;
@@ -587,6 +627,31 @@
       if(W > 0) api.weatherFit(cards[i], W);
     }
   }
+  // язычок над карточкой задачи: выглядывает не выше 1/5 высоты свёрнутой карточки (ширина / --tc-ratio), но не больше 1/4; текст в одну строку целиком внутри язычка
+  // (шрифт уменьшается, если место тесное). Низ язычка спрятан за карточкой (отрицательный отступ в CSS), поэтому высота = видимая часть + 14px под карточкой
+  function fitTaskTabs(){
+    var box = document.getElementById(AUTO_ID);
+    if(!box) return;
+    var ratio = parseFloat(window.getComputedStyle(document.documentElement).getPropertyValue("--tc-ratio")) || 2.113;
+    var wraps = box.querySelectorAll(".today-auto-task");
+    for(var i = 0; i < wraps.length; i++){
+      var wrap = wraps[i], tab = wrap.querySelector(".today-task-tab"), inner = wrap.querySelector(".today-task-tab-in"), slot = wrap.querySelector(".today-task-slot");
+      if(!tab || !inner || !slot) continue;
+      var W = wrap.clientWidth;
+      if(!(W > 0)) continue;
+      var h = W / ratio;
+      var base = parseFloat(window.getComputedStyle(slot).fontSize) || 14;
+      var fs = Math.max(9, Math.min(base * 0.85, 13));
+      var vis = Math.round(Math.min(h / 5, fs * 2.4));
+      vis = Math.max(vis, Math.round(fs * 1.7));
+      vis = Math.min(vis, Math.floor(h / 4));
+      if(vis < fs * 1.5) fs = Math.max(8, Math.floor(vis / 1.5));
+      tab.style.height = (vis + 14) + "px";
+      tab.style.fontSize = fs + "px";
+      inner.style.height = (vis - 2) + "px";
+      inner.style.lineHeight = (vis - 2) + "px";
+    }
+  }
   function openEv(c){
     var CT = window.CalendarTab;
     if(!c || !CT || typeof CT.openOver !== "function") return;
@@ -644,9 +709,14 @@
       }
       return;
     }
-    // карточка — под последней строкой каждой задачи (одна задача — одна карточка); задачи нет или она выполнена — строка называет её в кавычках
-    var last = {};
-    items.forEach(function(it, i){ if(it.taskId && taskAliveNow(it.taskId)) last[it.taskId] = i; });
+    // карточка — под последней строкой каждой задачи (одна задача — одна карточка), надпись стоит язычком над ней; выполненная и отмеченная задача остаётся серой
+    // архивной карточкой; задачи нет (удалена) — строка называет её в кавычках
+    var last = {}, kinds = {};
+    items.forEach(function(it, i){
+      if(!it.taskId) return;
+      if(!(it.taskId in kinds)) kinds[it.taskId] = taskKindNow(it.taskId);
+      if(kinds[it.taskId] !== "gone") last[it.taskId] = i;
+    });
     var html = '';
     var evNew = []; // индексы data-i относятся к этому списку; evItems подменяем только когда DOM реально перестроен
     items.forEach(function(it, i){
@@ -680,8 +750,14 @@
         return;
       }
       var withCard = !!(it.taskId && last[it.taskId] === i);
-      html += '<div class="event-row' + (it.up ? ' event-row-upcoming' : '') + '"><span class="event-time">' + hhmm(it.at) + '</span> ' + esc(withCard ? it.textCard : it.text) + '</div>';
-      if(withCard) html += '<div class="today-auto-task" data-tid="' + esc(it.taskId) + '"></div>';
+      if(withCard){
+        var kd = kinds[it.taskId];
+        html += '<div class="today-auto-task' + (kd === "done" ? ' is-done' : '') + (it.up ? ' is-up' : '') + '" data-tid="' + esc(it.taskId) + '" data-kind="' + kd + '">' +
+          '<div class="today-task-tab"><span class="today-task-tab-in"><span class="event-time">' + hhmm(it.at) + '</span> ' + esc(it.textCard) + '</span></div>' +
+          '<div class="today-task-slot"></div></div>';
+        return;
+      }
+      html += '<div class="event-row' + (it.up ? ' event-row-upcoming' : '') + '"><span class="event-time">' + hhmm(it.at) + '</span> ' + esc(it.text) + '</div>';
     });
     var fresh = !box;
     if(fresh){
@@ -710,7 +786,7 @@
     }
     if(host.className.indexOf("today-has-auto") < 0) host.className += " today-has-auto";
     if(fresh) relayout();
-    else{ diaryFitAll(); fitEvents(); fitHabits(); fitWeather(); }
+    else{ diaryFitAll(); fitEvents(); fitHabits(); fitWeather(); fitTaskTabs(); }
   }
 
   // нажатие на карточку; двойное нажатие не должно дважды открывать заметку/вкладку
@@ -729,6 +805,7 @@
     fitEvents();
     fitHabits();
     fitWeather();
+    fitTaskTabs();
     fitIpkd();
     diaryFitAll();
   }

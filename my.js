@@ -1,6 +1,7 @@
 /* ===========================================================================
    my.js
    Основная логика приложения «График чтения Библии»
+    Версия: 178.0 (07.12) — структурная правка: экран «Сегодня» — задача агенту по часам не исчезает после выполнения. (1) Журнал отправок (`todayAutoSentLog_v1`) помнит ещё и время, когда агент закоммитил fix.zip (`done`), и номер агента (`dn`): новая `autoSendLogDone`, её зовут `onClaudeTaskCommit` и `claudeFinishMarkedTask`; `autoSendToday` отдаёт `done`/`dn` и считает запись «сегодняшней» по времени выполнения, если оно есть. (2) В `todayApiObject` добавлены `taskKind(id)` (live / done / gone), `taskArchiveHtml(id)` и `taskArchiveMount(id, onAfter)` — архивная карточка задачи (та же разметка, что на вкладке «Архив»: вынесена в `archivedTaskRowHtml`, `renderTaskArchiveTab` зовёт её) для серой карточки выполненной задачи в ленте. Откат: my.js 177.4 и today.js 7.3.
     Версия: 177.4 (07.12) — «Без проекта» (и смена проекта) у задачи убирает её карточку со страницы стола прежнего проекта (`applyTaskProjectLink` → `Desk.releaseTask`, desk.js 14.5). Откат: my.js 177.3.
     Версия: 177.3 (07.12) — экран «Сегодня»: в `todayApiObject` добавлены `weatherMarks(dayTs)` и `weatherFit(el, w)` (просмотры погоды за день, itemcards.js 57.0) — today.js 7.3 рисует по ним карточки погоды в ленте дня. Откат: my.js 177.2.
      Версия: 177.2 (07.12) — экран «Сегодня»: в `todayApiObject` добавлен `habitMarks(dayTs)` (отметки привычек за день, itemcards.js 56.1) — today.js рисует по ним карточки отметок. Откат: my.js 177.1.
@@ -13184,6 +13185,29 @@
     if(!window.TodayTab || !ic || typeof ic.todayCardNode !== "function") return;
     window.TodayTab.render(todayApiObject(ic));
   }
+  // архивная карточка на экране «Сегодня»: тап раскрывает/сворачивает текст (как на вкладке «Архив»), «Извлечь из архива» возвращает задачу в работу
+  // и просит экран перерисовать карточку (onAfter); удалять отсюда нельзя
+  function todayArchiveMount(id, onAfter){
+    var body = document.querySelector('.task-archive-body[data-id="' + id + '"]');
+    if(!body) return;
+    var isGroup = isGroupTaskId(id);
+    bindTaskRowGestures(body, id, {
+      onTap: function(){
+        if(expandedTaskIds[id]) delete expandedTaskIds[id];
+        else expandedTaskIds[id] = true;
+        var textEl = body.querySelector(".task-archive-text");
+        if(textEl) textEl.classList.toggle("task-text-clamped", !expandedTaskIds[id]);
+        body.classList.toggle("task-archive-expanded", !!expandedTaskIds[id]);
+        fitTaskActions(body);
+      }
+    });
+    fitTaskActions(body);
+    var btn = body.querySelector(".task-restore-btn");
+    if(btn) btn.addEventListener("click", function(){
+      if(isGroup) restoreGroupTaskFromArchive(id); else restoreTaskFromArchive(id);
+      if(typeof onAfter === "function") onAfter();
+    });
+  }
   // всё, что экрану «Сегодня» (today.js) отдаёт приложение; тот же объект получает и экран дня «Карты дней года» (renderYearDayDetail)
   function todayApiObject(ic){
     return {
@@ -13201,6 +13225,19 @@
       taskRowHtml: function(id){ return buildTaskRowHtml({id: id}); },
       taskMount: function(id, onAfter){ renderTaskRowView(id, "today", onAfter); },
       taskSig: deskTasksApi.sig,
+      // выполненная задача (в архиве) остаётся на экране серой архивной карточкой: taskKind — "live" (в работе), "done" (в архиве), "gone" (удалена / записи нет)
+      taskKind: function(id){
+        var t = null;
+        try{ t = getAnyTaskById(id); }catch(e){ t = null; }
+        if(!t || !t.c) return "gone";
+        return t.c.checked === true ? "done" : "live";
+      },
+      taskArchiveHtml: function(id){
+        var t = null;
+        try{ t = getAnyTaskById(id); }catch(e){ t = null; }
+        return (t && t.c) ? archivedTaskRowHtml(t) : "";
+      },
+      taskArchiveMount: todayArchiveMount,
       // экран дня «Карты дней года»: что отмечено в день, комментарий дня, открытие заметки
       dayItems: dayActivityItems,
       dayExtras: function(dayTs){
@@ -26215,6 +26252,10 @@
     delete m[id].q; // fix.zip уже закоммичен — задача давно у агента, метка «в очереди» устарела
     claudeTaskMapSave(m);
     try{
+      var cmod = window.ClaudeTabMod, ctabs = (cmod && typeof cmod.tabIds === "function") ? cmod.tabIds() : [];
+      autoSendLogDone(id, m[id].done, ctabs.indexOf(m[id].tab) + 1); // «Сегодня»: время выполнения и номер агента (если задача ушла по часам)
+    }catch(e){}
+    try{
       var task = getTaskById(id);
       if(task && getTaskWorkState(task) !== "off"){
         // 169.8: отметка «выполнено агентом» едет вместе с задачей — другие устройства (планшет) рисуют ту же окантовку на столе и в списках
@@ -26377,6 +26418,7 @@
       delete task.c.claudeReq; delete task.c.claudeN; delete task.c.claudeDone;
       claudeTaskMapDel(id);
       saveTaskData(id, task.c);
+      autoSendLogDone(id, Date.now(), n); // «Сегодня»: задача по часам выполнена агентом в это время
       checkTaskDone(id);
       showShortToast("Агент " + n + " доделал задачу, fix.zip закоммичен — задача выполнена", 5000);
       claudeTasksRerender(id);
@@ -27310,15 +27352,32 @@
       localStorage.setItem(AUTO_SEND_LOG_KEY, JSON.stringify(a));
     }catch(e){}
   }
+  // Агент закоммитил fix.zip этой задачи: в её (последнюю не выполненную) запись журнала ложится время выполнения `done` и номер агента `dn`.
+  // Срок и номер в журнале остаются как были — запись «отправлена»; экран «Сегодня» (today.js) по `done` переносит карточку на время выполнения.
+  function autoSendLogDone(id, doneAt, n){
+    try{
+      var a = autoSendLogRead(), hit = null, i;
+      for(i = a.length - 1; i >= 0; i--){
+        if(a[i] && a[i].id === id && a[i].ok && !(a[i].done > 0)){ hit = a[i]; break; }
+      }
+      if(!hit) return;
+      hit.done = doneAt;
+      if(n > 0) hit.dn = n;
+      localStorage.setItem(AUTO_SEND_LOG_KEY, JSON.stringify(a));
+    }catch(e){}
+  }
   // Задачи агентам «по часам» на сегодня: [{id, at, label, state, n}] (id — задача, по нему на экране «Сегодня» показывается её карточка). state: "planned" — срок впереди; "waiting" — срок наступил, задача ещё не ушла
-  // (ждёт свободного агента); "sent" — отправлена агенту n; "skip" — отправлять не стали. Напоминания карточек (id «card:…») — не отправки, сюда не входят.
+  // (ждёт свободного агента); "sent" — отправлена агенту n (done — время, когда агент dn выполнил её, иначе 0); "skip" — отправлять не стали. Напоминания карточек (id «card:…») — не отправки, сюда не входят.
   function autoSendToday(){
     var out = [], now = Date.now(), d = new Date();
     var start = new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
     var end = new Date(d.getFullYear(), d.getMonth(), d.getDate() + 1).getTime();
     autoSendLogRead().forEach(function(r){
-      if(!r || !(r.at >= start && r.at < end)) return;
-      out.push({ id: r.id || "", at: r.at, label: r.label || "", state: r.ok ? "sent" : "skip", n: r.n || 0 });
+      if(!r) return;
+      var done = (r.ok && r.done > 0) ? r.done : 0; // агент выполнил: запись стоит на сегодня по времени выполнения, а не отправки
+      var shownAt = done || r.at;
+      if(!(shownAt >= start && shownAt < end)) return;
+      out.push({ id: r.id || "", at: r.at, label: r.label || "", state: r.ok ? "sent" : "skip", n: r.n || 0, done: done, dn: done ? (r.dn || 0) : 0 });
     });
     var tasks = [];
     try{ tasks = getRemindableTasks() || []; }catch(e){}
@@ -30680,6 +30739,26 @@
   // renderSettingsTabTask("archive") (личный архив, свой постоянный язычок), либо как
   // renderTaskArchiveTab(true) из switchSettingsTab (tab==="jointArchive", служебный экран без
   // своего язычка, см. там же и openGroupJointArchiveTab). ----------
+  // разметка карточки архивной задачи: та же на вкладке «Архив» и на экране «Сегодня» (серая карточка выполненной задачи агенту, today.js)
+  function archivedTaskRowHtml(t){
+    var labelInner = t.c.text ? taskTextInner(t.c.text, escapeHtml) : null; // картинки — слева от текста (ТЗ 05.10)
+    var label = labelInner ? labelInner.html : "Без названия";
+    var isExpanded = !!expandedTaskIds[t.id];
+    // isGroup: та же подпись "Создал: … · Выполнил: …", что и на активной вкладке; у личного
+    // архива createdBy нет вовсе, buildTaskJointSignatureHtml сама вернёт "" — отдельно проверять
+    // isGroup здесь не нужно.
+    var archiveJointSignatureHtml = buildTaskJointSignatureHtml(t.c, t.id);
+    return '<div class="task-row task-row-card" data-id="' + t.id + '">' +
+      '<div class="task-body task-card task-archive-body' + (isExpanded ? ' task-archive-expanded' : '') + '" data-id="' + t.id + '">' +
+        '<span class="task-flag-dot' + taskFlagClass(t.c.flag) + '" style="pointer-events:none;"><span class="task-flag-dot-inner"></span></span>' +
+        archiveJointSignatureHtml +
+        '<span class="task-text-view task-archive-text' + (labelInner && labelInner.hasImg ? ' task-has-img' : '') + (isExpanded ? '' : ' task-text-clamped') + '">' + label + '</span>' +
+        '<span class="task-actions"><span class="task-actions-l"></span><span class="task-actions-r">' +
+          '<button type="button" class="task-icon-btn task-restore-btn" data-id="' + t.id + '" title="Извлечь из архива">' + RESTORE_ICON_SVG + '</button>' +
+        '</span></span>' +
+      '</div>' +
+    '</div>';
+  }
   function renderTaskArchiveTab(isGroup){
     var container = document.getElementById("settingsTabContent");
     if(!container) return;
@@ -30692,25 +30771,7 @@
     // (из fitTaskActions). Полоса слева — цвет приоритета задачи, но не кнопка (нажать нельзя). Из кнопок — только «Извлечь из
     // архива» (справа внизу, как раньше стояла справа в строке). Править нельзя: тап раскрывает/сворачивает карточку, чтобы
     // прочитать полный текст. Развёрнутость — та же карта expandedTaskIds, что у невыполненных задач.
-    var rowsHtml = shown.map(function(t){
-      var labelInner = t.c.text ? taskTextInner(t.c.text, escapeHtml) : null; // картинки — слева от текста (ТЗ 05.10)
-      var label = labelInner ? labelInner.html : "Без названия";
-      var isExpanded = !!expandedTaskIds[t.id];
-      // isGroup: та же подпись "Создал: … · Выполнил: …", что и на активной вкладке; у личного
-      // архива createdBy нет вовсе, buildTaskJointSignatureHtml сама вернёт "" — отдельно проверять
-      // isGroup здесь не нужно.
-      var archiveJointSignatureHtml = buildTaskJointSignatureHtml(t.c, t.id);
-      return '<div class="task-row task-row-card" data-id="' + t.id + '">' +
-        '<div class="task-body task-card task-archive-body' + (isExpanded ? ' task-archive-expanded' : '') + '" data-id="' + t.id + '">' +
-          '<span class="task-flag-dot' + taskFlagClass(t.c.flag) + '" style="pointer-events:none;"><span class="task-flag-dot-inner"></span></span>' +
-          archiveJointSignatureHtml +
-          '<span class="task-text-view task-archive-text' + (labelInner && labelInner.hasImg ? ' task-has-img' : '') + (isExpanded ? '' : ' task-text-clamped') + '">' + label + '</span>' +
-          '<span class="task-actions"><span class="task-actions-l"></span><span class="task-actions-r">' +
-            '<button type="button" class="task-icon-btn task-restore-btn" data-id="' + t.id + '" title="Извлечь из архива">' + RESTORE_ICON_SVG + '</button>' +
-          '</span></span>' +
-        '</div>' +
-      '</div>';
-    }).join("");
+    var rowsHtml = shown.map(archivedTaskRowHtml).join("");
     // Надпись «АРХИВНЫЕ ЗАДАЧИ» и пояснение — и перед списком, и после него (вне .task-list, чтобы не сбивать счёт карточек
     // в сетке). Архив показывает только последние TASK_ARCHIVE_MAX_SHOWN выполненных задач (старые из показа выпадают).
     var headTitle = isGroup ? 'АРХИВНЫЕ ОБЩИЕ ЗАДАЧИ' : 'АРХИВНЫЕ ЗАДАЧИ';
