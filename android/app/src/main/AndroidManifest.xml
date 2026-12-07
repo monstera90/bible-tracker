@@ -71,6 +71,8 @@
          по нажатию «Запись»; фоновое разрешение (ACCESS_BACKGROUND_LOCATION) не нужно — служба стартует из открытого приложения. -->
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
+    <!-- «Автоматизация»: имя Wi-Fi сети (события подключения / отключения) из фона на Android 10+ -->
+    <uses-permission android:name="android.permission.ACCESS_BACKGROUND_LOCATION" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_LOCATION" />
 
     <uses-feature android:name="android.hardware.location.gps" android:required="false" />

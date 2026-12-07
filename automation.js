@@ -1,5 +1,7 @@
 /* ===========================================================================
    automation.js
+   Версия: 4.1 (07.12)
+   4.1 (07.12): у собственных карточек два новых события — «Подключение к сети Wi-Fi» и «Отключение от сети Wi-Fi»: под выбором события появляется список сетей («Сеть»; мост automationWifiList — текущая, виденные ранее, найденные поиском), подсказки про доступ к геолокации (без неё Android не называет сети; мост automationWifiRequestPermission, итог window.__ltOnWifiPermission) и кнопка «Обновить список». Выбранная сеть хранится в карточке (поле ssid), карточку без сети включить нельзя. Откат: automation.js 4.0.
    Версия: 4.0 (07.12)
    Версия: 3.1 (05.12)
    3.1 (05.12): экран «i»: описание сокращено в несколько раз и стоит под блоками «Проверка» и «Журнал» (они подняты наверх). Откат: automation.js 3.0.
@@ -34,8 +36,12 @@
   var TRIGGERS = [
     { key: "schedule", title: "По расписанию" },
     { key: "workout_start", title: "Начало тренировки" },
-    { key: "workout_end", title: "Окончание тренировки" }
+    { key: "workout_end", title: "Окончание тренировки" },
+    { key: "wifi_connect", title: "Подключение к сети Wi-Fi" },
+    { key: "wifi_disconnect", title: "Отключение от сети Wi-Fi" }
   ];
+  function isWifiTrig(k){ return k === "wifi_connect" || k === "wifi_disconnect"; }
+  var wifiInfo = null, wifiAt = 0; // список сетей от оболочки (кэш на пару секунд, чтобы не дёргать систему при каждой перерисовке)
   var DAY_NAMES = ["ПН", "ВТ", "СР", "ЧТ", "ПТ", "СБ", "ВС"];
   var MAX_RULES = 8;
   var MAX_CUSTOM = 20;
@@ -347,6 +353,9 @@
     var name = cd.trigger;
     for(var k = 0; k < TRIGGERS.length; k++) if(TRIGGERS[k].key === cd.trigger) name = TRIGGERS[k].title;
     var parts = [name];
+    if(isWifiTrig(cd.trigger)){
+      parts[0] = name + (cd.ssid ? ": " + cd.ssid : " (сеть не выбрана)");
+    }
     if(cd.trigger === "schedule"){
       var times = (cd.rules || []).map(function(r){ return minToStr(r.on >= 0 ? r.on : DEFAULT_CUSTOM_RULE.on); });
       if(times.length) parts.push(times.join(", "));
@@ -354,6 +363,53 @@
     var n = (cd.tiles || []).length;
     parts.push("значков: " + (n || "нет"));
     return parts.join(" · ");
+  }
+
+  function wifiGet(force){
+    var now = Date.now();
+    if(!force && wifiInfo && now - wifiAt < 2000) return wifiInfo;
+    var info = null;
+    try{
+      var b = window.LifeTrackerNative;
+      if(b && typeof b.automationWifiList === "function") info = JSON.parse(b.automationWifiList() || "{}");
+    }catch(e){ info = null; }
+    wifiInfo = info || {};
+    wifiAt = now;
+    return wifiInfo;
+  }
+
+  // выбор сети для событий Wi-Fi
+  function wifiBlock(cd){
+    var b = window.LifeTrackerNative;
+    if(!b || typeof b.automationWifiList !== "function"){
+      return '<div class="aut-hint">Чтобы выбрать сеть, обновите приложение (APK).</div>';
+    }
+    var info = wifiGet(false);
+    var names = Array.isArray(info.ssids) ? info.ssids.slice() : [];
+    if(cd.ssid && names.indexOf(cd.ssid) < 0) names.push(cd.ssid);
+    var opts = '<option value=""' + (cd.ssid ? "" : " selected") + '>— выберите сеть —</option>';
+    for(var i = 0; i < names.length; i++){
+      opts += '<option value="' + esc(names[i]) + '"' + (cd.ssid === names[i] ? " selected" : "") + '>' + esc(names[i]) + (info.current === names[i] ? " (сейчас)" : "") + '</option>';
+    }
+    var h = '<label class="aut-line"><span class="lbl">Сеть</span><select class="aut-cssid">' + opts + '</select></label>';
+    var perm = info.perm || "none";
+    if(perm === "none"){
+      h += '<div class="aut-hint" style="margin:0 0 6px;">Чтобы называть сети Wi-Fi, Android требует доступ к геолокации. Приложение использует его только для имени сети.</div>' +
+        '<div class="aut-btns"><button type="button" class="aut-btn main" data-act="wifi-perm">Разрешить геолокацию</button></div>';
+    } else {
+      if(info.locOn === false){
+        h += '<div class="aut-hint" style="margin:0 0 6px;">Геолокация телефона выключена — без неё Android не называет сети. Включите её в шторке.</div>';
+      }
+      if(perm === "fg"){
+        h += '<div class="aut-hint" style="margin:0 0 6px;">Чтобы сеть узнавалась, когда приложение закрыто, откройте «Данные о приложении» → «Разрешения» → «Геопозиция» и выберите «Разрешить всегда».</div>' +
+          '<div class="aut-btns"><button type="button" class="aut-btn" data-act="open-info">Данные о приложении</button></div>';
+      }
+      if(!names.length){
+        h += '<div class="aut-hint" style="margin:0 0 6px;">Список пуст: подключитесь к нужной сети или нажмите «Обновить список».</div>';
+      }
+      h += '<div class="aut-btns"><button type="button" class="aut-btn" data-act="wifi-refresh">Обновить список</button></div>';
+    }
+    return h;
   }
 
   function customBlock(cd, st){
@@ -376,6 +432,7 @@
     var h = '<div class="aut-card' + (cd.enabled ? "" : " off") + '" data-c="' + esc(cd.id) + '">' +
       '<div class="aut-top">' + chev + '<input type="text" class="aut-ctitle" maxlength="60" placeholder="Заглавие" value="' + esc(cd.title) + '">' + sw + '</div>' +
       '<label class="aut-line"><span class="lbl">Событие</span><select class="aut-ctrig">' + opts + '</select></label>';
+    if(isWifiTrig(cd.trigger)) h += wifiBlock(cd);
     if(sched){
       for(var i = 0; i < rules.length; i++) h += customRuleHtml(cd, rules[i], i);
       if(rules.length < MAX_RULES) h += '<div class="aut-btns"><button type="button" class="aut-btn main" data-act="crule-add">+ Время</button></div>';
@@ -666,7 +723,7 @@
   function collectCustom(st){
     return (st.custom || []).map(function(c){
       return {
-        id: c.id, title: c.title || "", trigger: c.trigger || "schedule", enabled: !!c.enabled,
+        id: c.id, title: c.title || "", trigger: c.trigger || "schedule", enabled: !!c.enabled, ssid: c.ssid || "",
         rules: (c.rules || []).map(function(r){ return { on: r.on, off: -1, days: r.days }; })
       };
     });
@@ -760,7 +817,18 @@
       saveCustom(list, "Сохранено.", true); // без перерисовки, чтобы не потерять нажатие на соседнюю кнопку
       return;
     }
+    if(t.classList.contains("aut-cssid")){
+      cd.ssid = String(t.value || "");
+      wifiAt = 0;
+      saveCustom(list, cd.ssid ? "Сеть выбрана: " + cd.ssid + "." : "Сеть не выбрана.");
+      return;
+    }
     if(t.classList.contains("aut-cmaster")){
+      if(t.checked && isWifiTrig(cd.trigger) && !cd.ssid){
+        setStatus("Сначала выберите сеть Wi-Fi.", "err");
+        render();
+        return;
+      }
       cd.enabled = !!t.checked;
       var sv = st.service || {};
       saveCustom(list, t.checked ? (sv.enabled ? "Карточка включена." : "Карточка включена, но служба доступности не включена — без неё ничего не нажмётся.") : "Карточка выключена.");
@@ -775,6 +843,9 @@
     }
     if(t.classList.contains("aut-ctrig")){
       cd.trigger = t.value;
+      if(isWifiTrig(cd.trigger)) wifiAt = 0;
+      else cd.ssid = "";
+      if(isWifiTrig(cd.trigger) && !cd.ssid) cd.enabled = false;
       if(cd.trigger === "schedule" && !cd.rules.length) cd.rules.push({ on: DEFAULT_CUSTOM_RULE.on, off: -1, days: DEFAULT_CUSTOM_RULE.days });
       saveCustom(list, "Событие изменено.");
       return;
@@ -833,6 +904,18 @@
       render();
       var ce2 = document.querySelector('#' + ROOT_ID + ' [data-c="' + cid + '"]');
       if(ce2 && openCardId === cid && ce2.scrollIntoView){ try{ ce2.scrollIntoView({ block: "nearest" }); }catch(e){} }
+      return;
+    }
+    if(act === "wifi-perm"){
+      var okp = false;
+      try{ okp = typeof b.automationWifiRequestPermission === "function" && !!b.automationWifiRequestPermission(); }catch(e){}
+      if(!okp) setStatus("Не удалось запросить разрешение.", "err");
+      return;
+    }
+    if(act === "wifi-refresh"){
+      wifiGet(true);
+      setStatus("Список обновлён. Новые сети появляются с задержкой — нажмите ещё раз через несколько секунд.", "");
+      render();
       return;
     }
     if(act === "open-info"){ try{ b.automationOpenAppInfo(); }catch(e){} return; }
@@ -917,6 +1000,14 @@
   document.addEventListener("visibilitychange", function(){
     if(!document.hidden && document.getElementById(ROOT_ID)) render();
   });
+
+  // итог системного запроса геолокации (MainActivity.wifiPermissionLauncher)
+  window.__ltOnWifiPermission = function(granted){
+    wifiAt = 0;
+    if(granted) setStatus("Доступ выдан. Выберите сеть.", "ok");
+    else setStatus("Без геолокации Android не называет сети Wi-Fi.", "err");
+    if(document.getElementById(ROOT_ID)) render();
+  };
 
   // вход на вкладку из my.js: все карточки свёрнуты (внутренние перерисовки открытую карточку сохраняют)
   window.AutomationTabMod = { render: function(){

@@ -5,6 +5,7 @@ package com.app.lifetracker
 // Версия: 32.0 (05.12) — структурная правка: `setAgentInboxWatch(json)` — страница основного устройства сообщает оболочке {db, syncId, deviceId}, чтобы раз в ~10 минут в уже работающем опросе по будильнику ([GroupWatcher]/[NotifyReceiver]) заглядывать в «ящик запросов агенту» облака ([AgentInbox]) и будить страницу, когда второе устройство отдало задачу агенту. Версию моста не меняет — страница проверяет наличие метода. Откат: NativeBridge.kt 31.14.
 // Версия: 31.14 (04.12) — `taskSendWakeSet(at)` (TaskSendWake): страница сообщает ближайший срок отправки задачи агенту по часам, оболочка ставит на него точный будильник и будит страницу в свёрнутом приложении. Версию моста не меняет — страница проверяет наличие метода. Откат: NativeBridge.kt 31.13.
 // Версия: 31.13 (04.12) — `claudeNetOnline()`: есть ли сейчас интернет (NetState); страница по нему не отправляет задачи агентам без сети. Версию моста не меняет — страница проверяет наличие метода. Откат: NativeBridge.kt 31.12.
+// Версия: 31.13 (07.12) — `automationWifiList()` / `automationWifiRequestPermission()`: события «Подключение к сети Wi-Fi» / «Отключение от сети Wi-Fi» вкладки «Автоматизация» (список сетей и запрос геолокации; [AutomationWifi]). Версию моста не меняет — страница проверяет наличие методов. Откат: NativeBridge.kt 31.12.
 // Версия: 31.12 (03.12) — `automationOpenDisplaySettings()` на Xiaomi / Redmi / Poco открывает настройки блокировки экрана (где «Режим в кармане»), у остальных — настройки экрана (логика в PocketMode.openSettings). Версию моста не меняет. Откат: NativeBridge.kt 31.11.
 // Версия: 31.11 (03.12) — `automationColorLearn(on)` вместо `automationTileLearn(id, index, on)`: цвета значков «включён» / «выключен» запоминаются один раз для всей вкладки (шторка откроется, пользователь коснётся значка в нужном состоянии). Версию моста не меняет — страница проверяет наличие метода. Откат: NativeBridge.kt 31.10.
 // Версия: 31.10 (03.12) — `automationTileSetAction(id, index, action)` («toggle» / «on» / «off») и `automationTileLearn(id, index, on)` («запомнить цвет значка» в состоянии включён / выключен) — действия значков «Включить» / «Выключить» вкладки «Автоматизация». Версию моста не меняет — страница проверяет наличие методов. Откат: NativeBridge.kt 31.9.
@@ -1159,6 +1160,20 @@ class NativeBridge(private val activity: MainActivity) {
         return try { AutomationSchedule.stateJson(activity.applicationContext) } catch (e: Exception) { "{}" }
     }
 
+    /** Сети Wi-Fi для выбора в событиях «Подключение к сети Wi-Fi» / «Отключение от сети Wi-Fi»: JSON `{perm: "none"|"fg"|"all", locOn, connected, current, ssids: []}` (см. AutomationWifi.listJson). */
+    @JavascriptInterface
+    fun automationWifiList(): String {
+        if (!activity.pageTrusted) return "{}"
+        return try { AutomationWifi.listJson(activity.applicationContext) } catch (e: Exception) { "{}" }
+    }
+
+    /** Системный запрос геолокации (без неё Android не называет Wi-Fi сети). Итог — window.__ltOnWifiPermission(true|false). */
+    @JavascriptInterface
+    fun automationWifiRequestPermission(): Boolean {
+        if (!activity.pageTrusted) return false
+        return try { activity.runOnUiThread { activity.requestLocationForWifi() }; true } catch (e: Exception) { false }
+    }
+
     /** «Что видит служба»: открыть шторку и записать в журнал надписи, которые в ней видны (для подбора названий плиток на этой прошивке). */
     @JavascriptInterface
     fun automationDiag(): Boolean {
@@ -1174,7 +1189,7 @@ class NativeBridge(private val activity: MainActivity) {
     }
 
     /**
-     * Сохранить собственные карточки вкладки «Автоматизация» (кнопка «+»): JSON-массив `[{id, title, trigger: "schedule"|"workout_start"|"workout_end", enabled, rules:[{on, days}]}]` —
+     * Сохранить собственные карточки вкладки «Автоматизация» (кнопка «+»): JSON-массив `[{id, title, trigger: "schedule"|"workout_start"|"workout_end"|"wifi_connect"|"wifi_disconnect", ssid (для событий Wi-Fi), enabled, rules:[{on, days}]}]` —
      * весь список целиком (чего нет, то удалено); значки карточек хранит оболочка. true — сохранено.
      */
     @JavascriptInterface

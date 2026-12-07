@@ -1,4 +1,5 @@
 package com.app.lifetracker
+// Версия: 4.0 (07.12) — события «Подключение к сети Wi-Fi» / «Отключение от сети Wi-Fi» ([TRIGGER_WIFI_CONNECT] / [TRIGGER_WIFI_DISCONNECT]): у карточки появилось поле `ssid` — имя выбранной сети; карточка срабатывает, только когда подключились к этой сети / отключились от неё ([AutomationWifi] зовёт [onTrigger] с именем сети). Откат: AutomationCustom.kt 3.0 (вместе с AutomationWifi.kt и вызовами из NativeBridge.kt / MainActivity.kt / BootRestore.kt).
 // Версия: 3.0 (07.12)
 // Версия: 2.0 (03.12) — [hasEnabled]: есть ли хотя бы одна включённая карточка (нужна ли вообще служба доступности; по этому условию [AutomationSchedule] повторно просит включить отозванную службу). Откат: AutomationCustom.kt 1.1.
 // Версия: 1.1 (03.12) — значок хранит действие и два цвета ([AutomationTiles.Tile]); [setTileAction], [setTileColor]; в состояние для страницы добавлены `action`, `hasOn`, `hasOff`. Откат: AutomationCustom.kt 1.0.
@@ -14,12 +15,17 @@ object AutomationCustom {
     const val TRIGGER_SCHEDULE = "schedule"
     const val TRIGGER_WORKOUT_START = "workout_start"
     const val TRIGGER_WORKOUT_END = "workout_end"
-    val TRIGGERS: List<String> = listOf(TRIGGER_SCHEDULE, TRIGGER_WORKOUT_START, TRIGGER_WORKOUT_END)
+    const val TRIGGER_WIFI_CONNECT = "wifi_connect"
+    const val TRIGGER_WIFI_DISCONNECT = "wifi_disconnect"
+    val TRIGGERS: List<String> = listOf(TRIGGER_SCHEDULE, TRIGGER_WORKOUT_START, TRIGGER_WORKOUT_END, TRIGGER_WIFI_CONNECT, TRIGGER_WIFI_DISCONNECT)
+
+    fun isWifi(trigger: String): Boolean = trigger == TRIGGER_WIFI_CONNECT || trigger == TRIGGER_WIFI_DISCONNECT
 
     const val SOURCE_EVENT = "по событию"
     const val MAX_CARDS = 20
     const val MAX_TILES = 12
     const val MAX_TITLE = 60
+    const val MAX_SSID = 64
 
     /** Пауза перед нажатиями по событию: дать приложению и экрану успокоиться после нажатия на кнопку тренировки. */
     const val EVENT_DELAY_MS = 1200L
@@ -29,9 +35,9 @@ object AutomationCustom {
     private val ID_RE = Regex("^[a-z0-9]{1,24}$")
 
     /** [feature]: enabled — карточка включена; rules — расписание (используется только при событии «по расписанию»). */
-    class Card(val id: String, val title: String, val trigger: String, val feature: AutomationPlan.Feature, val tiles: List<AutomationTiles.Tile>)
+    class Card(val id: String, val title: String, val trigger: String, val feature: AutomationPlan.Feature, val tiles: List<AutomationTiles.Tile>, val ssid: String = "")
 
-    private class Parsed(val id: String, val title: String, val trigger: String, val enabled: Boolean, val rules: List<IntArray>)
+    private class Parsed(val id: String, val title: String, val trigger: String, val enabled: Boolean, val rules: List<IntArray>, val ssid: String)
 
     private val lock = Any()
     private var loaded = false
@@ -74,7 +80,7 @@ object AutomationCustom {
                         val t = tileFromJson(ta.optJSONObject(k) ?: continue) ?: continue
                         tiles.add(t)
                     }
-                    list.add(Card(id, o.optString("title", ""), trigger, AutomationPlan.decode(o.optString("sched", "")), tiles.take(MAX_TILES)))
+                    list.add(Card(id, o.optString("title", ""), trigger, AutomationPlan.decode(o.optString("sched", "")), tiles.take(MAX_TILES), o.optString("ssid", "").take(MAX_SSID)))
                 }
                 cards = list.take(MAX_CARDS)
             } catch (e: Exception) { }
@@ -88,7 +94,7 @@ object AutomationCustom {
             for (cd in cards) {
                 val tiles = JSONArray()
                 for (t in cd.tiles) tiles.put(tileToJson(t))
-                arr.put(JSONObject().put("id", cd.id).put("title", cd.title).put("trigger", cd.trigger).put("sched", AutomationPlan.encode(cd.feature)).put("tiles", tiles))
+                arr.put(JSONObject().put("id", cd.id).put("title", cd.title).put("trigger", cd.trigger).put("sched", AutomationPlan.encode(cd.feature)).put("tiles", tiles).put("ssid", cd.ssid))
             }
             c.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString(KEY, arr.toString()).apply()
         } catch (e: Exception) { }
@@ -138,7 +144,7 @@ object AutomationCustom {
                     val label = if (t.desc.isNotEmpty()) t.desc else t.text
                     tiles.put(JSONObject().put("action", t.action).put("hasOn", t.onColor != AutomationTiles.NO_COLOR).put("hasOff", t.offColor != AutomationTiles.NO_COLOR).put("x", Math.round(t.nx * 100f)).put("y", Math.round(t.ny * 100f)).put("label", label.take(40)))
                 }
-                arr.put(JSONObject().put("id", cd.id).put("title", cd.title).put("trigger", cd.trigger).put("enabled", cd.feature.enabled).put("rules", rules).put("tiles", tiles))
+                arr.put(JSONObject().put("id", cd.id).put("title", cd.title).put("trigger", cd.trigger).put("enabled", cd.feature.enabled).put("rules", rules).put("tiles", tiles).put("ssid", cd.ssid))
             }
         }
         return arr
@@ -173,7 +179,7 @@ object AutomationCustom {
                     if (on < 0 || on > 1439 || days == 0) return false
                     rules.add(intArrayOf(on, -1, days)) // у карточки только «нажать в»
                 }
-                parsed.add(Parsed(id, o.optString("title", "").trim().take(MAX_TITLE), trigger, o.optBoolean("enabled", false), rules))
+                parsed.add(Parsed(id, o.optString("title", "").trim().take(MAX_TITLE), trigger, o.optBoolean("enabled", false), rules, if (isWifi(trigger)) o.optString("ssid", "").trim().take(MAX_SSID) else ""))
             }
         } catch (e: Exception) {
             return false
@@ -186,7 +192,7 @@ object AutomationCustom {
             for (p in parsed) {
                 val prev = old[p.id]
                 val feature = AutomationPlan.merge(prev?.feature ?: AutomationPlan.emptyFeature(), p.enabled, p.rules, now)
-                next.add(Card(p.id, p.title, p.trigger, feature, prev?.tiles ?: emptyList()))
+                next.add(Card(p.id, p.title, p.trigger, feature, prev?.tiles ?: emptyList(), p.ssid))
             }
             cards = next
             persist(c)
@@ -204,7 +210,7 @@ object AutomationCustom {
             val cd = cards.firstOrNull { it.id == id } ?: return 0
             if (cd.tiles.size >= MAX_TILES) return 0
             val tiles = cd.tiles + t
-            cards = cards.map { if (it.id == id) Card(it.id, it.title, it.trigger, it.feature, tiles) else it }
+            cards = cards.map { if (it.id == id) Card(it.id, it.title, it.trigger, it.feature, tiles, it.ssid) else it }
             persist(c)
             return tiles.size
         }
@@ -219,7 +225,7 @@ object AutomationCustom {
             val cd = cards.firstOrNull { it.id == id } ?: return false
             if (index < 0 || index >= cd.tiles.size) return false
             val tiles = cd.tiles.filterIndexed { i, _ -> i != index }
-            cards = cards.map { if (it.id == id) Card(it.id, it.title, it.trigger, it.feature, tiles) else it }
+            cards = cards.map { if (it.id == id) Card(it.id, it.title, it.trigger, it.feature, tiles, it.ssid) else it }
             persist(c)
             return true
         }
@@ -234,7 +240,7 @@ object AutomationCustom {
             val cd = cards.firstOrNull { it.id == id } ?: return false
             if (index < 0 || index >= cd.tiles.size) return false
             val tiles = cd.tiles.mapIndexed { i, t -> if (i == index) f(t) else t }
-            cards = cards.map { if (it.id == id) Card(it.id, it.title, it.trigger, it.feature, tiles) else it }
+            cards = cards.map { if (it.id == id) Card(it.id, it.title, it.trigger, it.feature, tiles, it.ssid) else it }
             persist(c)
             return true
         }
@@ -268,7 +274,7 @@ object AutomationCustom {
                 for (t in cd.tiles) {
                     tiles.put(JSONObject().put("nx", t.nx.toDouble()).put("ny", t.ny.toDouble()).put("id", t.id).put("desc", t.desc).put("text", t.text).put("cls", t.cls).put("act", t.action))
                 }
-                arr.put(JSONObject().put("id", cd.id).put("title", cd.title).put("trigger", cd.trigger).put("enabled", cd.feature.enabled).put("rules", rules).put("tiles", tiles))
+                arr.put(JSONObject().put("id", cd.id).put("title", cd.title).put("trigger", cd.trigger).put("enabled", cd.feature.enabled).put("rules", rules).put("tiles", tiles).put("ssid", cd.ssid))
             }
         }
         return arr.toString()
@@ -311,7 +317,7 @@ object AutomationCustom {
                     tiles.add(t)
                 }
                 val feature = AutomationPlan.merge(AutomationPlan.emptyFeature(), o.optBoolean("enabled", false), rules, now)
-                next.add(Card(id, o.optString("title", "").trim().take(MAX_TITLE), trigger, feature, tiles.take(MAX_TILES)))
+                next.add(Card(id, o.optString("title", "").trim().take(MAX_TITLE), trigger, feature, tiles.take(MAX_TILES), if (isWifi(trigger)) o.optString("ssid", "").trim().take(MAX_SSID) else ""))
             }
         } catch (e: Exception) {
             return false
@@ -327,12 +333,17 @@ object AutomationCustom {
 
     // ---------- события ----------
 
-    /** Наступило событие [trigger] (начало / окончание тренировки): выполнить все включённые карточки с таким событием. Не бросает исключений. */
-    fun onTrigger(c: Context, trigger: String) {
+    /**
+     * Наступило событие [trigger] (начало / окончание тренировки, подключение к Wi-Fi / отключение от него): выполнить все включённые карточки с таким событием.
+     * Для событий Wi-Fi [ssid] — имя сети: срабатывают только карточки, у которых выбрана именно она. Не бросает исключений.
+     */
+    fun onTrigger(c: Context, trigger: String, ssid: String? = null) {
         try {
             val app = c.applicationContext
             ensureLoaded(app)
-            val ids = synchronized(lock) { cards.filter { it.trigger == trigger && it.feature.enabled }.map { it.id } }
+            val wifi = isWifi(trigger)
+            if (wifi && ssid.isNullOrEmpty()) return
+            val ids = synchronized(lock) { cards.filter { it.trigger == trigger && it.feature.enabled && (!wifi || it.ssid == ssid) }.map { it.id } }
             for (id in ids) AutomationRunner.requestCustom(app, id, SOURCE_EVENT)
         } catch (e: Exception) { }
     }

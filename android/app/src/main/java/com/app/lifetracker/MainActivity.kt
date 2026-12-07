@@ -384,6 +384,27 @@ class MainActivity : ComponentActivity() {
             }
         }
 
+    // Вкладка «Автоматизация», события Wi-Fi: геолокация нужна, чтобы система называла сети (запись тренировки при этом не начинается).
+    private val wifiPermissionLauncher =
+        registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { result ->
+            val granted = result[Manifest.permission.ACCESS_FINE_LOCATION] == true
+            if (granted) AutomationWifi.start(applicationContext)
+            runOnUiThread {
+                if (!isDestroyed && pageTrusted) {
+                    webView.evaluateJavascript("window.__ltOnWifiPermission && window.__ltOnWifiPermission($granted)", null)
+                }
+            }
+        }
+
+    /** Вызывается мостом в главном потоке: системный запрос геолокации для имён Wi-Fi сетей. */
+    fun requestLocationForWifi() {
+        try {
+            wifiPermissionLauncher.launch(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION))
+        } catch (e: Exception) {
+            toast("Не удалось запросить разрешение на геолокацию")
+        }
+    }
+
     /** Вызывается мостом в главном потоке: системный запрос разрешения на точную геолокацию. */
     fun requestLocationForWorkout() {
         try {
@@ -729,6 +750,7 @@ class MainActivity : ComponentActivity() {
         inAppIsland.start()
         // «Автоматизация»: службу доступности отключили (разрешение отозвано) — предложить включить снова.
         AutomationSchedule.promptIfRevoked(this)
+        try { AutomationWifi.start(applicationContext) } catch (e: Exception) { /* события Wi-Fi начнутся при следующем входе */ }
         // Подстраховка: будильники пропадают после «Остановить» в настройках, ставим заново из сохранённых данных.
         try {
             ReminderScheduler.scheduleNext(applicationContext)
