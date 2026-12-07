@@ -1,4 +1,5 @@
 package com.app.lifetracker
+// Версия: 2.1 (07.12) — плашка встаёт ровно над системными часами планшета: их место берётся у системы через службу доступности ([AutomationAccessibilityService.findSystemClockRect]) и запоминается ([systemClockRect], ключ `sc_*`); плашка центруется по ним по обеим осям (без службы доступности — по последнему запомненному месту, а если его ещё не было — как раньше). Откат: FloatingClockService.kt 2.0.
 // Версия: 2.0 (07.12)
 // Версия: 1.3 (03.12) — слияние с островом: стиль «Остров» сообщает свой прямоугольник в [IslandMerge] (при показе, смене стиля, перетаскивании), и когда капсула острова касается плашки, обращённые края становятся прямыми. Откат: FloatingClockService.kt 1.2.
 // Версия: 1.2 (02.12) — стиль «Остров» (11-й): высота плашки и отступ от верха экрана — как у плавающего острова (FloatingClockView.islandMetrics), по вертикали не двигается, по горизонтали перетаскивается (своё сохранённое положение `xi_*`, чтобы координаты других стилей его не сдвигали); «Зафиксировать плавающий таймер» (FloatingClock.locked): окно не двигается и не реагирует на нажатия, стоит в левом верхнем углу над системными часами (положение по умолчанию, сохранённое при этом не трогается и возвращается при снятии фиксации). Окно по-прежнему без FLAG_NOT_TOUCHABLE — иначе с Android 12 система сделала бы его полупрозрачным (до 80 %): нажатия в зафиксированном состоянии просто гасятся. Откат: FloatingClockService.kt 1.1.
@@ -132,6 +133,7 @@ class FloatingClockService : Service() {
     private var lp: WindowManager.LayoutParams? = null
     private var attached = false
     private var ticking = false
+    private var probing = false
 
     private var downRawX = 0f
     private var downRawY = 0f
@@ -151,7 +153,7 @@ class FloatingClockService : Service() {
         override fun onReceive(c: Context?, intent: Intent?) {
             when (intent?.action) {
                 Intent.ACTION_SCREEN_OFF -> stopTicking() // экран погашен: секунды никому не нужны
-                Intent.ACTION_SCREEN_ON, Intent.ACTION_USER_PRESENT -> startTicking()
+                Intent.ACTION_SCREEN_ON, Intent.ACTION_USER_PRESENT -> { startTicking(); probeSystemClock(500L) }
             }
         }
     }
@@ -196,6 +198,7 @@ class FloatingClockService : Service() {
         }
         registerScreenReceiver()
         if (isInteractive()) startTicking() else updateText()
+        probeSystemClock(700L)
         return START_STICKY // система убила процесс — службу поднимет заново
     }
 
@@ -209,6 +212,7 @@ class FloatingClockService : Service() {
             } catch (e: Exception) {
                 // следующая смена конфигурации поправит
             }
+            probeSystemClock(900L) // строка состояния перестраивается не сразу
         }
     }
 
@@ -399,9 +403,15 @@ class FloatingClockService : Service() {
         val island = FloatingClock.style(applicationContext) == FloatingClockView.STYLE_ISLAND
         // положение по умолчанию: слева, где в строке состояния системные часы; по высоте — по центру капсулы острова,
         // а у «Острова» — на отступе сверху, как у капсулы острова (тот же верх экрана, что у окна острова)
-        val defX = (10f * d).roundToInt()
+        var defX = (10f * d).roundToInt()
         val im = FloatingClockView.islandMetrics(this)
-        val defY = if (island) im.y else max(0, im.y + (im.x - h) / 2) // середина по вертикали — середина острова
+        var defY = if (island) im.y else max(0, im.y + (im.x - h) / 2) // середина по вертикали — середина острова
+        // место системных часов, измеренное системой (служба доступности), точнее расчёта по острову: плашка центруется по ним
+        val sc = if (island) null else systemClockRect()
+        if (sc != null) {
+            defX = sc.centerX() - w / 2
+            defY = sc.centerY() - h / 2
+        }
         var x = defX
         var y = defY
         if (!FloatingClock.locked(applicationContext)) { // зафиксирован — всегда в углу над часами, сохранённое положение ждёт снятия фиксации
@@ -425,6 +435,53 @@ class FloatingClockService : Service() {
             }
         }
         if (attached) publishMerge()
+    }
+
+    // ---------- место системных часов ----------
+
+    private fun clockKey(): String = "sc_" + portraitKey()
+
+    /** Запомненный прямоугольник системных часов для текущей ориентации (null — не измеряли или экран другого размера). */
+    private fun systemClockRect(): android.graphics.Rect? {
+        val raw = prefs().getString(clockKey(), null) ?: return null
+        return try {
+            val a = raw.split(',').map { it.toInt() }
+            val s = screenSize()
+            if (a.size != 6 || a[4] != s.x || a[5] != s.y) null else android.graphics.Rect(a[0], a[1], a[2], a[3])
+        } catch (e: Exception) {
+            null
+        }
+    }
+
+    /**
+     * Просит у службы доступности место системных часов (в фоне) и, если оно изменилось, сохраняет и переставляет плашку.
+     * Службы нет или часы не найдены — остаётся запомненное место.
+     */
+    private fun probeSystemClock(delayMs: Long) {
+        handler.postDelayed({
+            val svc = AutomationAccessibilityService.instance ?: return@postDelayed
+            if (probing || !attached) return@postDelayed
+            probing = true
+            val key = clockKey()
+            val s = screenSize()
+            Thread {
+                val r = try { svc.findSystemClockRect() } catch (e: Exception) { null }
+                handler.post {
+                    probing = false
+                    if (r != null && attached) {
+                        val now = "${r.left},${r.top},${r.right},${r.bottom},${s.x},${s.y}"
+                        if (prefs().getString(key, null) != now) {
+                            prefs().edit().putString(key, now).apply()
+                            try {
+                                applyGeometry(true)
+                            } catch (e: Exception) {
+                                // следующая смена конфигурации поправит
+                            }
+                        }
+                    }
+                }
+            }.start()
+        }, delayMs)
     }
 
     private fun onDrag(e: MotionEvent): Boolean {
