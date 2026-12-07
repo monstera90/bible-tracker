@@ -22,7 +22,11 @@
    вкладке — то же самое значение, что и на вкладке "Заполнение бланков S-89"
    (общий ключ localStorage s89StartYear, одно на всё приложение); год каждой
    встречи считается по хронологии документов, см. workbookparse.js.
-   Документы поэтому нужно указывать в слотах в хронологическом порядке.
+   Документы поэтому нужно указывать в слотах в хронологическом порядке:
+   верхний слот - начало года начала отсчёта, дальше год растёт, когда месяц
+   "откатывается" назад. Слоты идут в один столбец, у каждого есть кнопки
+   ↑/↓ - порядок можно поменять, не вводя ссылки заново (переставляются
+   ссылка и закэшированное имя вместе).
    =========================================================================== */
 
 (function(global){
@@ -298,8 +302,14 @@
     // Один слот: скрепка (переключает видимость поля ссылки) + статус
     // текст/поле ввода + строка результата разбора.
     function linkSlotHtml(idx, link, name){
+      var upDis = idx === 0 ? ' disabled' : '';
+      var downDis = idx === LINKS_COUNT - 1 ? ' disabled' : '';
       return '' +
         '<div class="workbooks-file-slot">' +
+          '<div class="workbooks-move-col">' +
+            '<button type="button" class="workbooks-move-btn" id="workbooksUpBtn' + idx + '" title="Выше" aria-label="Выше"' + upDis + '>▲</button>' +
+            '<button type="button" class="workbooks-move-btn" id="workbooksDownBtn' + idx + '" title="Ниже" aria-label="Ниже"' + downDis + '>▼</button>' +
+          '</div>' +
           '<div class="workbooks-file-slot-body">' +
             '<span id="workbooksLinkText' + idx + '" class="task-import-file-name">' +
               escapeHtml(displayLabel(idx, link, name)) +
@@ -310,6 +320,22 @@
           '</div>' +
           '<button type="button" class="mdeditor-fab-btn" id="workbooksAttachBtn' + idx + '" title="Ссылка на документ">' + PAPERCLIP_ICON_SVG + '</button>' +
         '</div>';
+    }
+
+    // Меняет местами слоты idx и idx+delta (ссылку и кэш имени - вместе) и
+    // перерисовывает вкладку. Перед этим читаем актуальные значения из
+    // localStorage: поле ссылки к этому моменту уже сохранено по blur.
+    function moveSlot(idx, delta){
+      var to = idx + delta;
+      if(to < 0 || to >= LINKS_COUNT) return;
+      var links = loadLinks();
+      var names = loadNames();
+      var tl = links[idx]; links[idx] = links[to]; links[to] = tl;
+      var tn = names[idx]; names[idx] = names[to]; names[to] = tn;
+      saveLinks(links);
+      saveNames(names);
+      lastXlsxBlob = null; // порядок поменялся - прежний результат уже не соответствует слотам
+      renderSettingsTabWorkbooks();
     }
 
     // Вкладка рисуется прямо в общую рабочую область окна настроек, как и
@@ -335,7 +361,7 @@
             '<label for="workbooksYearInput">Год начала отсчёта:</label>' +
             '<input type="number" id="workbooksYearInput" class="s89-year-input" value="' + loadStartYear() + '">' +
           '</div>' +
-          '<div class="workbooks-files-grid">' + slotsHtml + '</div>' +
+          '<div class="workbooks-files-grid workbooks-files-list">' + slotsHtml + '</div>' +
           '<div id="workbooksRunSummary" class="workbooks-run-summary"></div>' +
           '<div class="workbooks-actions-row">' +
             '<button type="button" id="workbooksRunBtn" class="workbooks-run-btn">Начать</button>' +
@@ -354,6 +380,10 @@
           var textEl = document.getElementById("workbooksLinkText" + idx);
           var input = document.getElementById("workbooksLinkInput" + idx);
           var attachBtn = document.getElementById("workbooksAttachBtn" + idx);
+          var upBtn = document.getElementById("workbooksUpBtn" + idx);
+          var downBtn = document.getElementById("workbooksDownBtn" + idx);
+          if(upBtn) upBtn.addEventListener("click", function(){ moveSlot(idx, -1); });
+          if(downBtn) downBtn.addEventListener("click", function(){ moveSlot(idx, 1); });
 
           attachBtn.addEventListener("click", function(){
             var showingInput = input.style.display !== "none";
