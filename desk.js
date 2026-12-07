@@ -1,5 +1,6 @@
 /* ===========================================================================
    desk.js
+   Версия: 14.2 (07.12) — стол больше не «уезжает» сам за кареткой при правке длинного текста задачи: как только текст перестаёт помещаться на экране, браузер прокручивал всё, что можно (окно стола, обрезающие контейнеры в карточке, родителей стола, страницу), и стол оказывался сдвинут к концу задачи. Теперь окно стола не прокручивается вообще (`overflow:clip` вдобавок к `hidden`), а `bindScrollGuard` ловит прокрутку любого такого элемента в фазе перехвата и сразу возвращает её на место; первые 6 случаев пишутся в журнал («правка карточки: браузер прокрутил …») — по ним видно, кто именно двигал, если что-то останется. Прокручиваемые списки (окна выбора, сама строка правки) не затрагиваются. Нужен desk.js (+ my.js 174.2, sw.js). Откат: desk.js 14.1.
    Версия: 14.1 (06.12) — новая задача на столе встаёт серединой в середину ВИДИМОЙ части (с учётом масштаба и сдвига стола; нижний ряд кнопок не считается), а если там занято — на ближайшее свободное место (`findTaskSlot` теперь опирается на `nearSlot`, который не ограничен листом: раньше место искалось только в пределах листа, поэтому при приближении/сдвиге карточка вставала далеко от центра экрана). Ctrl+N: см. hotkeys.js 1.6 (русская раскладка). Откат: desk.js 14.0.
    Версия: 14.0 (06.12) — три доработки «Стола». (1) Ctrl+N на «Столе» — новая задача (нажимает `deskNewTaskBtn`; сам вход — hotkeys.js 1.5). (2) Кнопка «Собрать задачи проекта» (`deskGatherBtn`, нижний ряд; видна, пока у проекта страницы есть задачи, которых нет на столе): нажимаем кнопку, затем нажимаем на стол — все такие задачи (добавленные через вкладки задач, привязанные к проекту, в том числе когда-то убранные со стола) встают вокруг этой точки как можно ближе к ней и не друг на друге; режим выбора точки — `placeMode` (`startPlace`/`endPlace`/`finishPlace`/`placeMouseDown`), выход — повторное нажатие кнопки, Esc, смена страницы. Новые функции `missingProjectTasks`, `itemRects`, `nearSlot`, `unhideTask`, `gatherProjectTasks`; `addTaskItem` получил 4-й параметр `near`. (3) Правка карточки задачи на столе больше не закрывается при изменении масштаба: щипок двумя пальцами, колесо мыши, значок «NN %» и растяжение карточки за угловую точку правку не снимают; касание мимо карточки (одним пальцем / мышью) закрывает её, как раньше — теперь после того, как станет ясно, что это не начало щипка (`outsideBlur`: на сдвиге пальца или при отпускании). Нужен только desk.js (+ hotkeys.js 1.5, sw.js). Откат: desk.js 13.7 и hotkeys.js 1.4.
    Версия: 13.7 (06.12) — новая задача, созданная на «Столе» (кнопка «Новая задача», окно добавления), встаёт ближе к центру видимой части стола (с учётом масштаба и сдвига), а не в левый верхний угол; видимая часть занята — ближайшее свободное место рядом, наложения на другие карточки нет (высоты занятых карточек берутся настоящие). Новая функция `findTaskSlot`. Нужен только desk.js (+ sw.js). Откат: desk.js 13.6.
@@ -1489,7 +1490,7 @@ var MAX_ZOOM = 5;
       "#deskTabRoot .desk-proj.empty{color:#ff4d52;border-color:#ff4d52;}" +
       "#deskTabRoot .desk-sp{flex:1 1 auto;min-width:0;}" +
       "#deskTabRoot .desk-tools{display:flex;flex:0 0 auto;align-items:center;gap:var(--fab-gap,8px);}" +
-      "#deskTabRoot .desk-stage{position:relative;flex:1 1 auto;min-height:200px;overflow:hidden;background:rgba(127,127,127,.13);" +
+      "#deskTabRoot .desk-stage{position:relative;flex:1 1 auto;min-height:200px;overflow:hidden;overflow:clip;background:rgba(127,127,127,.13);" +
         "-ms-touch-action:none;touch-action:none;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;-webkit-tap-highlight-color:transparent;}" +
       "#deskTabRoot .desk-stage.placing{cursor:crosshair;}" +
       "#deskTabRoot .desk-zoom{position:absolute;left:0;top:0;right:0;bottom:0;-webkit-transform-origin:0 0;transform-origin:0 0;}" +
@@ -3472,10 +3473,53 @@ var MAX_ZOOM = 5;
     if(st) st.style.cursor = "";
   }
 
+  // Пока в карточке задачи на столе идёт правка, браузер, показывая каретку (текст перестал помещаться на экране), прокручивает
+  // всё, что можно: окно стола, обрезающие контейнеры внутри карточки, родителей стола и страницу — и стол «уезжает» к концу
+  // текста. Стол двигается только жестами (transform), поэтому любая такая прокрутка тут же возвращается на место (слушатель в
+  // фазе перехвата ловит прокрутку любого элемента, в том числе родителей стола и самой страницы). Прокручиваемые списки
+  // (окна выбора, сама строка правки) не трогаем: сбрасываются только те, у кого прокрутки пальцем быть не может.
+  var scrollGuardBound = false, scrollGuardLogged = 0;
+  function scrollGuardDescr(el){
+    try{
+      if(!el || el.nodeType !== 1) return "страница";
+      return el.tagName.toLowerCase() + (el.id ? "#" + el.id : "") + (el.className && typeof el.className === "string" ? "." + el.className.split(" ")[0] : "");
+    }catch(e){ return "?"; }
+  }
+  function bindScrollGuard(){
+    if(scrollGuardBound) return;
+    scrollGuardBound = true;
+    window.addEventListener("scroll", function(e){
+      var root = rootEl();
+      if(!root) return;
+      var t = e.target, se = document.scrollingElement || document.documentElement;
+      var el = (!t || t.nodeType === 9) ? se : t;
+      if(el.nodeType !== 1 || !(el.scrollTop || el.scrollLeft)) return;
+      var ae = document.activeElement, st = stageEl();
+      var editing = !!(ae && root.contains(ae) && ae.closest && ae.closest(".desk-item"));
+      var reset = false;
+      if(el === st) reset = true;
+      else if(editing && root.getClientRects().length){
+        if(el === se || el.contains(root)) reset = true;                       // страница и родители стола: стол сам не прокручивается
+        else if(root.contains(el) && el !== ae && el.closest(".desk-item")){   // обрезающие контейнеры внутри карточки
+          var ov = "";
+          try{ ov = window.getComputedStyle(el).overflowY; }catch(er){}
+          if(ov === "hidden" || ov === "clip") reset = true;
+        } else if(el === root || (root.contains(el) && (el.className + "").indexOf("desk-zoom") !== -1)) reset = true;
+      }
+      if(!reset) return;
+      if(scrollGuardLogged < 6){
+        scrollGuardLogged++;
+        dlog("правка карточки: браузер прокрутил " + scrollGuardDescr(el) + " (scrollTop=" + Math.round(el.scrollTop) + ", scrollLeft=" + Math.round(el.scrollLeft) + ") — возвращено на место");
+      }
+      el.scrollTop = 0; el.scrollLeft = 0;
+    }, true);
+  }
+
   function bindStage(){
     var st = stageEl();
     // окно стола двигается только жестами (transform): браузер, показывая поле ввода в карточке, прокрутить его не должен
     st.addEventListener("scroll", function(){ if(st.scrollTop || st.scrollLeft){ st.scrollTop = 0; st.scrollLeft = 0; } });
+    bindScrollGuard();
     function pointsOf(e){
       var out = [];
       for(var i = 0; i < e.touches.length; i++) out.push(localPoint(e.touches[i]));
