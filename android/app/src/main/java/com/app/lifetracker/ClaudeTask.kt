@@ -1,4 +1,5 @@
 package com.app.lifetracker
+// Версия: 1.5 (07.12) — [ClaudeTaskZip.downloadRetrying]: скачивание архива репозитория повторяется (4 раза с паузами 4/12/30/60 с). Раньше один сбой связи (телефон долго простоял в Doze, GitHub ответил 5xx/429) сразу давал красный «!» в острове на шаге «Репозиторий», а задача «доделать в том же диалоге» терялась. Откат: ClaudeTask.kt 1.4.
 // Версия: 1.4 (29.11) — итог отправки «Привета» ([AgentHello]) в [ClaudeTaskResults.add] идёт в [AgentHello.onResult], а не странице и не плашке агента: «Привет» агента не занимает. Откат: ClaudeTask.kt 1.3.
 // Версия: 1.3 (27.11) — [ClaudeTaskResults.begin/end]: задача, которая уже отправляется, второй раз не принимается (повторный вызов моста с тем же id не ставит вторую отправку в очередь). Откат: ClaudeTask.kt 1.2.
 // Версия: 1.2 (25.11) — [ClaudeTaskImages]: картинки задачи (JSON от страницы: имя, тип, base64) складываются в кэш и уходят в чат вместе с архивом. Откат: ClaudeTask.kt 1.1.
@@ -73,6 +74,28 @@ object ClaudeTaskZip {
             conn?.disconnect()
         }
     }
+}
+
+/** Пауз между попытками скачивания архива (мс): после первой неудачи ждём и пробуем снова. */
+private val ZIP_RETRY_DELAYS_MS = longArrayOf(4_000L, 12_000L, 30_000L, 60_000L)
+
+/**
+ * Скачивает архив с повторами: связь после долгого простоя телефона (Doze) поднимается не сразу, GitHub изредка отвечает 429/5xx.
+ * Не повторяются только ошибки, которые от повтора не уйдут (архив слишком большой). Блокирует поток (до ~2 минут) — не из потока интерфейса.
+ */
+@Throws(IOException::class)
+fun ClaudeTaskZip.downloadRetrying(cache: File, reqId: String, delaysMs: LongArray = ZIP_RETRY_DELAYS_MS): File {
+    var last: IOException? = null
+    for (i in 0..delaysMs.size) {
+        try {
+            return download(cache, reqId)
+        } catch (e: IOException) {
+            last = e
+            if ((e.message ?: "").contains("слишком большой") || i >= delaysMs.size) break
+            try { Thread.sleep(delaysMs[i]) } catch (x: InterruptedException) { Thread.currentThread().interrupt(); break }
+        }
+    }
+    throw last ?: IOException("не удалось скачать архив")
 }
 
 /** Картинка задачи, которая прикрепляется в чате рядом с архивом. */

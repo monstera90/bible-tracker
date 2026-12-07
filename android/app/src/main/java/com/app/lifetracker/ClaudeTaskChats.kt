@@ -1,4 +1,5 @@
 package com.app.lifetracker
+// Версия: 2.1 (07.12) — [forget]: оболочка забывает чат задачи, если claude.ai его больше не открывает (удалён): следующая «доделка» уйдёт в новый диалог, а не будет биться в закрытую дверь. Откат: ClaudeTaskChats.kt 2.0.
 // Версия: 2.0 (05.12)
 // Версия: 1.1 (02.12) — остановка несёт номер агента (`n`, как в острове): страница ставит +N+ по нему, если сама не нашла вкладку в своём списке. Откат: ClaudeTaskChats.kt 1.0.
 // Версия: 1.0 (02.12) — «Доделать задачу в том же диалоге» (+N+ у задачи, сундучок): (а) запоминаем, в каком чате (/chat/…) какого агента ушла каждая задача fix.zip ([put] / [get]);
@@ -53,6 +54,17 @@ object ClaudeTaskChats {
             }
         }
         return null
+    }
+
+    /** Чат задачи [reqId] больше недоступен (удалён): забываем его, дальше задача уйдёт в новый диалог. */
+    fun forget(ctx: Context, reqId: String) {
+        val rid = clean(reqId)
+        if (rid.isEmpty()) return
+        synchronized(lock) {
+            val prefs = sp(ctx)
+            val lines = (prefs.getString(K_CHATS, "") ?: "").split("\n").filter { it.isNotBlank() && !it.startsWith(rid + "\t") }
+            prefs.edit().putString(K_CHATS, lines.joinToString("\n")).apply()
+        }
     }
 
     /** Какая задача ушла агенту [tabId] в чат [path] (последняя); пусто — чат не опознан (не из задач fix.zip или адреса нет). */

@@ -1,6 +1,7 @@
 /* ===========================================================================
    my.js
    Основная логика приложения «График чтения Библии»
+    Версия: 174.1 (07.12) — «доделать в том же диалоге» (+N+): сбой отправки больше не бросает задачу. `onClaudeTaskResult`: если не удалась именно «доделка» (сбой сети при скачивании репозитория, страница не успела собраться и т.п.), задача остаётся «в работе» и снова встаёт в очередь «ждёт агента N» на 10 минут вперёд (`claudeResumeRetryNext`, до 6 попыток, счётчик в localStorage `claudeResumeRetry_v1`, только на этом устройстве). Раньше после одного сбоя план и срок снимались, остров показывал красный «!» на шаге «Репозиторий», а агент так и не получал ни архива, ни просьбы закончить. Откат: my.js 174.0, send_task.js 1.5, ClaudeTask.kt 1.4.
     Версия: 174.0 (07.12)
     Версия: 173.0 (07.12) — структурная правка: плавающие часы (галочка «Отображать плавающие часы») и их стиль передаются по синхронизации: выбор лежит в `state["__floatingClock"]` ({c: "v1:<0|1>:<стиль>", t}) и ездит через облако и архив, как `__hiddenTabs`; на других устройствах (в APK) часы включаются/выключаются и меняют стиль после слияния с облаком (`applyFloatingClockFromState` из `rerenderAllFromState` и при запуске), без окна разрешения; запись пишут галочка и выбор стиля (`saveFloatingClockToState`). Фиксация плавающего таймера осталась настройкой устройства. Если записи в облаке ещё нет, а часы на этом устройстве уже настроены, настройка публикуется с t=1 (любой настоящий выбор на другом устройстве новее). На вкладке «Дополнительные возможности» при включённых часах без разрешения «Поверх других приложений» показывается пояснение. Откат: my.js 172.4.
     Версия: 169.8 (07.12) — убрана подсветка язычков «не заходил»: вкладки «ИПКД» (язычок «Книги»), «Настроение», «Red» и «График чтения» больше не меняют цвет (удалены tabSeen*, заливка в updateIpkdTabIcon, updateMoodTabIcon/updateRedTabIcon/updateReadingTabMark и их вызовы; число на значке ИПКД осталось). Подсветка «Тренировок» (идёт запись / ждёт оценки) не тронута. Откат: my.js 169.7.
@@ -9397,6 +9398,7 @@
         "s89TemplateFile": "решение заказчика: подложка приходит через облако",
         "bibleOfflineMode_v1": "решение заказчика: не переносить",
         "bibleDeviceId_v1": "id устройства, у каждого устройства свой",
+        "claudeResumeRetry_v1": "счётчик повторов «доделки» задачи в прежнем диалоге агента (my.js claudeResumeRetryNext): только на этом устройстве",
         "todayAutoSentLog_v1": "журнал отправок задач агентам по часам для блока «Автоматизации» на экране «Сегодня» (my.js autoSendLogAdd): только на этом устройстве",
         "claudeInboxPending_v1": "записи «ящика запросов агенту», ещё не ушедшие в облако (my.js claudeInboxNotify): только на этом устройстве",
         "bibleDebugMode_v1": "технический режим отладки",
@@ -27158,14 +27160,49 @@
     return out;
   }
   // итог фоновой отправки (claudetab.js опрашивает оболочку): успех — короткое сообщение; сбой — возвращаем сундучок в прежнее состояние
+  // повторы «доделки»: счётчик неудач по задаче (только на этом устройстве)
+  var CLAUDE_RESUME_RETRY_KEY = "claudeResumeRetry_v1";
+  var CLAUDE_RESUME_RETRY_MAX = 6;
+  var CLAUDE_RESUME_RETRY_MS = 10 * 60 * 1000;
+  function claudeResumeRetryMap(){
+    try{ var m = JSON.parse(localStorage.getItem(CLAUDE_RESUME_RETRY_KEY) || "{}"); return (m && typeof m === "object") ? m : {}; }catch(e){ return {}; }
+  }
+  function claudeResumeRetrySave(m){ try{ localStorage.setItem(CLAUDE_RESUME_RETRY_KEY, JSON.stringify(m)); }catch(e){} }
+  // true — ещё можно повторить (счётчик увеличен); false — попытки кончились (счётчик сброшен)
+  function claudeResumeRetryNext(id){
+    var m = claudeResumeRetryMap(), n = (parseInt(m[id], 10) || 0) + 1;
+    if(n > CLAUDE_RESUME_RETRY_MAX){ delete m[id]; claudeResumeRetrySave(m); return false; }
+    m[id] = n; claudeResumeRetrySave(m);
+    return true;
+  }
+  function claudeResumeRetryClear(id){
+    var m = claudeResumeRetryMap();
+    if(m[id] === undefined) return;
+    delete m[id]; claudeResumeRetrySave(m);
+  }
   function onClaudeTaskResult(taskId, ok, msg){
     var rec = claudeTaskMapLoad()[taskId], mod = window.ClaudeTabMod;
     var n = (rec && mod && typeof mod.tabIds === "function") ? mod.tabIds().indexOf(rec.tab) + 1 : 0;
     var label = "Claude" + (n ? " " + n : "");
-    if(ok){ showShortToast("Задача отправлена в " + label + (msg ? " — " + msg : ""), msg ? 6000 : 2600); return; }
+    if(ok){ claudeResumeRetryClear(taskId); showShortToast("Задача отправлена в " + label + (msg ? " — " + msg : ""), msg ? 6000 : 2600); return; }
     showShortToast("Не отправлено в " + label + (msg ? ": " + msg : ""), 6000);
     if(!rec) return;
     var task = getTaskById(taskId);
+    // «доделка» в прежнем диалоге не удалась: задачу не бросаем — ставим «ждёт агента N» ещё раз (а после 6 неудач возвращаем как раньше)
+    if(rec.resume && task && task.c.checked !== true && claudeMarkOf(task.c.text) > 0 && !(isGroupTaskId(taskId) && isGroupTasksReadOnly()) && claudeResumeRetryNext(taskId)){
+      var retryAt = Date.now() + CLAUDE_RESUME_RETRY_MS;
+      claudeTaskMapDel(taskId);
+      delete task.c.claudeReq; delete task.c.claudeDone;
+      if(n > 0) task.c.claudeN = n;
+      task.c.inWork = rec.prev || false; // claudePlanSet запомнит прежнее состояние и снова поставит «в работе»
+      saveTaskData(taskId, task.c);
+      if(claudePlanSet(taskId, "fix", retryAt)){
+        try{ Notifications.schedule(); }catch(e){}
+        showShortToast("Повторю отправку в прежний диалог в " + claudeClockText(retryAt), 6000);
+        taskUiRefresh(taskId, true);
+        return;
+      }
+    }
     if(task && !(isGroupTaskId(taskId) && isGroupTasksReadOnly()) && getTaskWorkState(task) !== "off"){
       task.c.inWork = rec.prev || false;
       delete task.c.claudeReq; delete task.c.claudeN; delete task.c.claudeDone; // отправка не удалась — на других устройствах чемоданчик тоже возвращается

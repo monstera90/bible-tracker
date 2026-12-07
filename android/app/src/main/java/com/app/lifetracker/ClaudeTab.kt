@@ -1,4 +1,5 @@
 package com.app.lifetracker
+// Версия: 4.4 (07.12) — «доделать в том же диалоге»: если claude.ai уводит с адреса прежнего чата на /new (чат удалён), оболочка забывает этот чат ([ClaudeTaskChats.forget]) — повтор задачи уйдёт в новый диалог. Откат: ClaudeTab.kt 4.3.
 // Версия: 4.3 (06.12) — у страницы Claude скруглён правый верхний угол на 14 dp (как у вкладок-сайтов, `UserTabs.roundTopRight`): раньше угол страницы был прямым, и у окна без скругления сверху терялся вид «карточки». Откат: ClaudeTab.kt 4.2.
 // Версия: 4.2 (05.12)
 // Версия: 4.1 (02.12) — «доделать в том же диалоге»: задача может уйти не в новый чат, а в прежний (TaskJob.resumePath, /chat/…): страница агента открывается по адресу чата, архив и текст отправляются в него; готовность определяется по скрипту (send_task.js 1.5, `resume`), а не по адресу страницы. Адрес чата каждой отправленной задачи fix.zip запоминается ([ClaudeTaskChats.put]). Откат: ClaudeTab.kt 4.0.
@@ -799,7 +800,10 @@ class ClaudeTab(private val appCtx: Context, val tabId: String = MAIN_ID) {
         val resume = j.resumePath
         if (resume != null) {
             if (path.trimEnd('/') == resume) { if (!j.sentSeen) startUpload(v, j) }
-            else if (path == "/new" || path == "/" || path.isEmpty()) finishJob(j, false, "прежний диалог агента не найден (возможно, удалён)")
+            else if (path == "/new" || path == "/" || path.isEmpty()) {
+                try { ClaudeTaskChats.forget(appCtx, j.reqId) } catch (e: Exception) { }
+                finishJob(j, false, "прежний диалог агента не найден (возможно, удалён)")
+            }
             return
         }
         // Страница ушла в чат: сообщение отправлено (скрипт остался в прежней странице). Заново не отправляем.

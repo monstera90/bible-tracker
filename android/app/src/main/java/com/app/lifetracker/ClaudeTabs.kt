@@ -1,4 +1,5 @@
 package com.app.lifetracker
+// Версия: 3.5 (07.12) — [sendTask]: архив репозитория скачивается с повторами ([downloadRetrying]); один сбой связи больше не убивает отправку «доделать в том же диалоге». Откат: ClaudeTabs.kt 3.4.
 // Версия: 3.4 (06.12) — причина «нет токенов» в [sendScheduledHello] берётся из [AgentHelloSchedule.WHY_NO_TOKENS]: по ней расписание откладывает «Привет» агенту без токенов. Откат: ClaudeTabs.kt 3.3.
 // Версия: 3.3 (05.12) — остановка «токены кончились» отключает автопродление запуска ([AgentRuns.Run.autoRenew]): задачу теперь ставит в очередь «ждёт агента N» страница (my.js 169.9) и в назначенное время отправляет в тот же диалог со свежим архивом; «Дальше» от автопродления в этот же момент мешало бы. Откат: ClaudeTabs.kt 3.2.
 // Версия: 3.2 (04.12) — нет интернета ([NetState]): [sendTask] задачу не принимает, «Привет» (всем и по расписанию) не отправляется — расписание повторит проход, когда сеть вернётся. Откат: ClaudeTabs.kt 3.1.
@@ -175,7 +176,7 @@ class ClaudeTabs(private val appCtx: Context) {
                     return@Thread
                 }
                 val zip: File? = if (plain) null else try {
-                    ClaudeTaskZip.download(appCtx.cacheDir, rid)
+                    ClaudeTaskZip.downloadRetrying(appCtx.cacheDir, rid)
                 } catch (e: Exception) {
                     images.forEach { try { it.file.delete() } catch (x: Exception) { } }
                     ClaudeTaskResults.add(rid, false, "не удалось скачать репозиторий: " + (e.message ?: "нет сети"))
