@@ -4,9 +4,13 @@
    один в один, включая все 14 вкладок, разделы, историю дат с метками
    У/Н. Работает поверх DocxParse.parseTables (см. docxparse.js).
 
-   Экспортирует WorkbookParse.buildWorkbook(xmlStrings) -> { name: rows[] }
+   Экспортирует WorkbookParse.buildWorkbook(xmlStrings, startYear) -> { sheets, order }
    xmlStrings - массив строк word/document.xml (по одной на каждый
-   загруженный документ), rows включают заголовок первой строкой.
+   загруженный документ, в хронологическом порядке), rows включают заголовок
+   первой строкой. startYear - год начала отсчёта (тот же, что в «Заполнении
+   бланков S-89», ключ s89StartYear): год каждой встречи определяется по
+   хронологии таблиц (при переходе, например, с декабря на январь год растёт),
+   дата в готовой таблице выглядит как 10.01.2026, а ключ сортировки включает год.
    =========================================================================== */
 
 (function (global) {
@@ -18,6 +22,7 @@
     "СЕНТЯБРЯ": 9, "ОКТЯБРЯ": 10, "НОЯБРЯ": 11, "ДЕКАБРЯ": 12,
   };
   const DATE_HEADER_RE = /^\s*(\d{1,2})\s+([А-ЯЁ]+)/;
+  const DEFAULT_START_YEAR = 2026;
 
   function clean(s) {
     if (s === null || s === undefined) return "";
@@ -35,8 +40,23 @@
     return [day, month];
   }
 
-  function formatDate(day, month) {
-    return String(day).padStart(2, "0") + "." + String(month).padStart(2, "0");
+  function formatDate(day, month, year) {
+    return String(day).padStart(2, "0") + "." + String(month).padStart(2, "0") + "." + String(year);
+  }
+
+  // Год по хронологии (тот же алгоритм, что YearTracker в s89tasks.js): документы идут
+  // подряд, и если дата встречи оказалась раньше предыдущей (декабрь -> январь) - год растёт.
+  function createYearTracker(startYear) {
+    let year = startYear;
+    let prev = null;
+    return {
+      getYear(month, day) {
+        const current = month * 100 + day;
+        if (prev !== null && current < prev) year++;
+        prev = current;
+        return year;
+      },
+    };
   }
 
   function stripTaskLabel(text) {
@@ -105,7 +125,7 @@
   // Разбор одной таблицы (одна встреча/неделя)
   // ---------------------------------------------------------------------
 
-  function parseMeetingTable(table, results) {
+  function parseMeetingTable(table, results, yearTracker) {
     if (!table.length) return;
 
     let dateParts = null;
@@ -121,8 +141,9 @@
     if (dateParts === null) return;
 
     const [day, month] = dateParts;
-    const dateStr = formatDate(day, month);
-    const sortKey = month * 100 + day; // (month, day) как одно сравнимое число
+    const year = yearTracker.getYear(month, day);
+    const dateStr = formatDate(day, month, year);
+    const sortKey = year * 10000 + month * 100 + day; // (год, месяц, день) как одно сравнимое число
 
     let section = null;
     let seenPrayerRows = 0;
@@ -325,7 +346,7 @@
     "Пункты": ["Дата", "Выступающий"],
   };
 
-  function collectResults(xmlStrings) {
+  function collectResults(xmlStrings, startYear) {
     const results = {
       "Председатель": [],
       "Дополнительный класс": [],
@@ -341,10 +362,12 @@
       _prayersTmp: {},
     };
 
+    // один трекер на все документы: год продолжает расти от документа к документу
+    const yearTracker = createYearTracker(startYear || DEFAULT_START_YEAR);
     for (const xml of xmlStrings) {
       const tables = global.DocxParse.parseTables(xml);
       for (const table of tables) {
-        parseMeetingTable(table, results);
+        parseMeetingTable(table, results, yearTracker);
       }
     }
 
@@ -393,10 +416,16 @@
     return results;
   }
 
+  // "10.01.2026" -> { date: [2026, 1, 10] } (MiniXlsx пишет это как дату с форматом ДД.ММ.ГГГГ)
+  function dateCell(dateStr) {
+    const m = /^(\d{2})\.(\d{2})\.(\d{4})$/.exec(dateStr);
+    return m ? { date: [parseInt(m[3], 10), parseInt(m[2], 10), parseInt(m[1], 10)] } : dateStr;
+  }
+
   // Возвращает { sheetName: rows[][] } готовое для сборки .xlsx
   // (каждый rows включает строку заголовка первой).
-  function buildWorkbook(xmlStrings) {
-    const results = collectResults(xmlStrings);
+  function buildWorkbook(xmlStrings, startYear) {
+    const results = collectResults(xmlStrings, startYear);
     const sheets = {};
 
     for (const sheetName of SHEET_ORDER) {
@@ -407,7 +436,11 @@
 
       const outRows = [headers];
       for (const row of rowsSorted) {
-        outRows.push(row.slice(1)); // без sortKey
+        const out = row.slice(1); // без sortKey
+        // первая колонка - дата: кладём настоящей датой (ячейка Excel с форматом ДД.ММ.ГГГГ), а не
+        // текстом - иначе ручная сортировка колонки в Excel/Таблицах идёт по строке и путает годы
+        out[0] = dateCell(out[0]);
+        outRows.push(out);
       }
       sheets[sheetName] = outRows;
     }

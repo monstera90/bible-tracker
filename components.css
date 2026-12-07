@@ -374,7 +374,8 @@
 
   /* ---------- заполнение бланков S-89 (вкладка settingsTabSet2GearBtn2,
      "set2b_2") — поле "год начала отсчёта" (аналог год_начала.txt из
-     python-скрипта task-jpg-script.py) ---------- */
+     python-скрипта task-jpg-script.py); то же поле стоит и на вкладке
+     "Извлечение информации из графиков" (workbooks.js) ---------- */
   .s89-year-row{
     display:flex;
     align-items:center;

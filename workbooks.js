@@ -17,6 +17,12 @@
    итоговый .xlsx через MiniXlsx (minixlsx.js). Кнопка "Скачать" рядом -
    обычная загрузка в Downloads, активна (залита фиолетовым, класс
    "ready") только когда .xlsx готов.
+
+   Год в датах готовых таблиц (10.01.2026): поле "Год начала отсчёта" на этой
+   вкладке — то же самое значение, что и на вкладке "Заполнение бланков S-89"
+   (общий ключ localStorage s89StartYear, одно на всё приложение); год каждой
+   встречи считается по хронологии документов, см. workbookparse.js.
+   Документы поэтому нужно указывать в слотах в хронологическом порядке.
    =========================================================================== */
 
 (function(global){
@@ -30,6 +36,26 @@
     var LINKS_COUNT = 8;
     var LINKS_KEY = "workbooksLinks";
     var NAMES_KEY = "workbooksLinkNames"; // имена файлов из docProps/core.xml документа, кэш
+
+    // Год начала отсчёта - общий с вкладкой "Заполнение бланков S-89" (s89fill.js, тот же ключ и
+    // то же значение по умолчанию): одно значение на всё приложение. Вкладки перерисовываются
+    // при каждом входе и читают значение из localStorage, так что расхождения между ними нет.
+    var YEAR_KEY = "s89StartYear";
+    var DEFAULT_START_YEAR = 2026;
+
+    function loadStartYear(){
+      try{
+        var raw = localStorage.getItem(YEAR_KEY);
+        var n = raw ? parseInt(raw, 10) : NaN;
+        return isFinite(n) && n > 2000 ? n : DEFAULT_START_YEAR;
+      }catch(e){
+        return DEFAULT_START_YEAR;
+      }
+    }
+
+    function saveStartYear(year){
+      try{ localStorage.setItem(YEAR_KEY, String(year)); }catch(e){}
+    }
 
     var lastXlsxBlob = null;
     var lastXlsxFilename = "Сводная_таблица.xlsx";
@@ -236,7 +262,7 @@
           return;
         }
         try{
-          var wb = WorkbookParse.buildWorkbook(okXmls);
+          var wb = WorkbookParse.buildWorkbook(okXmls, loadStartYear());
           var sheets = wb.order.map(function(name){
             return { name: name, rows: wb.sheets[name] };
           });
@@ -305,6 +331,10 @@
       container.innerHTML =
         '<div class="workbooks-tab settings-content-bottom">' +
           '<h3 class="common-tab-title">Извлечение информации из графиков</h3>' +
+          '<div class="s89-year-row">' +
+            '<label for="workbooksYearInput">Год начала отсчёта:</label>' +
+            '<input type="number" id="workbooksYearInput" class="s89-year-input" value="' + loadStartYear() + '">' +
+          '</div>' +
           '<div class="workbooks-files-grid">' + slotsHtml + '</div>' +
           '<div id="workbooksRunSummary" class="workbooks-run-summary"></div>' +
           '<div class="workbooks-actions-row">' +
@@ -312,6 +342,12 @@
             '<button type="button" id="workbooksDownloadBtn" class="workbooks-result-btn workbooks-download-btn" disabled>Скачать</button>' +
           '</div>' +
         '</div>';
+
+      var yearInput = document.getElementById("workbooksYearInput");
+      if(yearInput) yearInput.addEventListener("change", function(){
+        var n = parseInt(yearInput.value, 10);
+        if(isFinite(n) && n > 2000) saveStartYear(n);
+      });
 
       for(var j = 0; j < LINKS_COUNT; j++){
         (function(idx){

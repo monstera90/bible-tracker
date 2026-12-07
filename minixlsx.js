@@ -47,12 +47,40 @@
     return s || "Sheet";
   }
 
-  // rows: массив строк, каждая строка - массив значений (string | number).
+  // Значение-дата: { date: [год, месяц, день] } -> серийный номер даты Excel (1900-й
+  // календарь; 25569 - смещение 01.01.1970 относительно 30.12.1899).
+  function isDateValue(value) {
+    return value !== null && typeof value === "object" && Array.isArray(value.date) && value.date.length === 3;
+  }
+
+  function dateSerial(parts) {
+    return Math.round(Date.UTC(parts[0], parts[1] - 1, parts[2]) / 86400000) + 25569;
+  }
+
+  // rows: массив строк, каждая строка - массив значений (string | number | { date: [г, м, д] }).
   // Первая строка считается заголовком (жирный шрифт).
   function buildSheetXml(rows) {
     let xml = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n';
     xml +=
       '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">';
+
+    // Колонкам с датами задаём ширину: числовая ячейка, не влезшая в колонку, показывается
+    // как "#####" (текст бы просто переполнил соседнюю), а колонка по умолчанию узковата для ДД.ММ.ГГГГ.
+    const dateCols = [];
+    rows.forEach(function (row) {
+      row.forEach(function (value, c) {
+        if (isDateValue(value) && dateCols.indexOf(c) === -1) dateCols.push(c);
+      });
+    });
+    if (dateCols.length) {
+      dateCols.sort(function (a, b) { return a - b; });
+      xml += "<cols>";
+      dateCols.forEach(function (c) {
+        xml += '<col min="' + (c + 1) + '" max="' + (c + 1) + '" width="12.7" customWidth="1"/>';
+      });
+      xml += "</cols>";
+    }
+
     xml += "<sheetData>";
 
     for (let r = 0; r < rows.length; r++) {
@@ -65,6 +93,8 @@
         const styleAttr = r === 0 ? ' s="1"' : "";
         if (value === null || value === undefined || value === "") {
           xml += '<c r="' + cellRef + '"' + styleAttr + "/>";
+        } else if (isDateValue(value)) {
+          xml += '<c r="' + cellRef + '" s="2"><v>' + dateSerial(value.date) + "</v></c>";
         } else if (isNumber) {
           xml += '<c r="' + cellRef + '"' + styleAttr + "><v>" + value + "</v></c>";
         } else {
@@ -153,10 +183,12 @@
   }
 
   // Простейшие стили: индекс 0 - обычный текст, индекс 1 - жирный
-  // (используется для заголовков листов, см. styleAttr в buildSheetXml).
+  // (используется для заголовков листов, см. styleAttr в buildSheetXml),
+  // индекс 2 - дата в формате ДД.ММ.ГГГГ.
   function buildStylesXml() {
     let xml = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n';
     xml += '<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">';
+    xml += '<numFmts count="1"><numFmt numFmtId="164" formatCode="dd\\.mm\\.yyyy"/></numFmts>';
     xml += '<fonts count="2">';
     xml += "<font><sz val=\"11\"/><name val=\"Calibri\"/></font>";
     xml += "<font><b/><sz val=\"11\"/><name val=\"Calibri\"/></font>";
@@ -164,9 +196,10 @@
     xml += '<fills count="1"><fill><patternFill patternType="none"/></fill></fills>';
     xml += '<borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders>';
     xml += '<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>';
-    xml += '<cellXfs count="2">';
+    xml += '<cellXfs count="3">';
     xml += '<xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>';
     xml += '<xf numFmtId="0" fontId="1" fillId="0" borderId="0" xfId="0" applyFont="1"/>';
+    xml += '<xf numFmtId="164" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/>';
     xml += "</cellXfs>";
     xml += '<cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>';
     xml += "</styleSheet>";
