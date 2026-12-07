@@ -1,4 +1,5 @@
 package com.app.lifetracker
+// Версия: 2.2 (07.12) — после успешного коммита (и «нечего коммитить») красные плашки «!» вкладки закрываются ([AgentRuns.resolveUncommitted]); ручной коммит закрывает все. Откат: AutoCommit.kt 2.1.
 // Версия: 2.1 (05.12)
 // Версия: 2.0 (01.12) — ручной коммит: [commitFromDownloads] берёт самый свежий fix.zip из папки «Загрузки» и коммитит его той же цепочкой (кнопка «Закоммитить fix.zip» на экране «Агенты»; мост commitFixZip / commitFixZipState). [process] принимает run = null (без плашки в острове). Откат: AutoCommit.kt 1.5.
 // Версия: 1.5 (01.12) — [intercept] / [process] / [toast] / [fail] принимают Context вместо MainActivity: страницы Claude живут без окна приложения (ТЗ «Привет без открытого приложения», 3.1), и fix.zip, пришедший при закрытом окне, скачивается и коммитится как обычно; сообщение (тост) показывается через главный поток без Activity. Откат: AutoCommit.kt 1.4.
@@ -301,6 +302,7 @@ object AutoCommit {
         when (val r = GitHubCommit.commit(GitHubCommit.Config(tk, owner, repo, branch), content.entries, message) { d, t -> if (run != null) AgentRuns.progress(run, d.toFloat() / t) }) {
             is GitHubCommit.Result.Committed -> {
                 val skip = if (content.skipped.isEmpty()) "" else "; пропущено небезопасных путей: ${content.skipped.size}"
+                AgentRuns.resolveUncommitted(run?.tabId, run?.id ?: -1L) // архив в репозитории — старые плашки «!» не нужны
                 if (run != null) {
                     AgentRuns.done(run, "${r.files} файлов, ${r.sha.take(7)}")
                     try { noteTaskCommit(activity, run.reqId, run.tabId) } catch (e: Exception) { }
@@ -309,6 +311,7 @@ object AutoCommit {
                 toast(activity, "Закоммичено: ${r.files} файлов" + (if (content.skipped.isEmpty()) "" else "\nПропущено небезопасных путей: ${content.skipped.size}"))
             }
             is GitHubCommit.Result.NothingToCommit -> {
+                AgentRuns.resolveUncommitted(run?.tabId, run?.id ?: -1L)
                 if (run != null) AgentRuns.nothing(run)
                 record(activity, "nothing", "Нечего коммитить")
                 toast(activity, "Нечего коммитить")

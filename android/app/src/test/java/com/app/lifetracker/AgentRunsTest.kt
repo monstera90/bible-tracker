@@ -1,4 +1,5 @@
 package com.app.lifetracker
+// Версия: 2.2 (07.12) — тест [AgentRuns.resolveUncommitted]: после успешного коммита красная плашка «!» той же вкладки закрывается и не держит очередь, чужая вкладка и идущие запуски не трогаются. Откат: AgentRunsTest.kt 2.1.
 // Версия: 2.2 (07.12) — тесты автозакрытия красного крестика «токены кончились» через 10 с: плашка уходит из острова, очередь fix.zip свободна, агент занят до снятия лимита, плашка возвращается, когда Claude снова пишет. Откат: AgentRunsTest.kt 2.1.
 // Версия: 2.1 (05.12)
 // Версия: 2.0 (02.12) — тесты «доделать в том же диалоге»: остановка по токенам сообщает onTokenStop (только у задачи fix.zip), supersede снимает остановленный запуск задачи (агент и очередь свободны, автопродление выключено), идущие запуски и «Обычная задача» не трогаются. Откат: AgentRunsTest.kt 1.9.
@@ -740,5 +741,24 @@ class AgentRunsTest {
         AgentRuns.setStep(r, AgentRuns.STEP_COMMIT, 0f, 30L)
         AgentRuns.taskResult("rm", true, "", 40L)
         assertEquals(AgentRuns.STEP_COMMIT, r.step)
+    }
+
+    @Test
+    fun resolveUncommittedClosesErrorPlatesOfTab() {
+        AgentRuns.clear()
+        val bad = AgentRuns.start("main", "r1", 0L)
+        AgentRuns.setStep(bad, AgentRuns.STEP_THINK, -1f, 1L)
+        AgentRuns.fail(bad, "ответ не пришёл", 2L)
+        val other = AgentRuns.start("t2", "r2", 3L)
+        AgentRuns.setStep(other, AgentRuns.STEP_THINK, -1f, 4L)
+        AgentRuns.fail(other, "ответ не пришёл", 5L)
+        val live = AgentRuns.start("main", "r3", 6L)
+        assertTrue(AgentRuns.fixBusy(10L))
+        assertEquals(1, AgentRuns.resolveUncommitted("main", live.id))
+        assertTrue(AgentRuns.visible(10L).none { it === bad })
+        assertTrue(AgentRuns.visible(10L).any { it === other }) // чужая вкладка осталась
+        assertTrue(AgentRuns.visible(10L).any { it === live }) // идущий запуск не тронут
+        assertEquals(1, AgentRuns.resolveUncommitted(null)) // ручной коммит закрывает все
+        assertTrue(AgentRuns.visible(10L).none { it === other })
     }
 }
