@@ -1,5 +1,6 @@
 /* ===========================================================================
    claudetab.js
+   Версия: 3.12 (07.12) — график «Агенты не должны работать»: `ClaudeTabMod.restEndAt(t)` / `afterRest(t)` — конец перерыва, в который попадает ЛЮБОЙ момент t (не только «сейчас»; перерывы встык и через полночь учтены, как в AgentSchedule.kt). По ним my.js ставит на часы у задач время, когда агент реально начнёт работать (после перерыва), а не момент сброса токенов. Откат: claudetab.js 3.11.
    Версия: 3.11 (07.12) — удержание значка агента: серый/доступен переключается через 0,5 с (как раньше), крестик закрытия теперь через 2,5 с (было 1 с). Раньше на 1 с переключение серого откатывалось обратно, поэтому серого агента при обычном удержании не удавалось вернуть: теперь до 2,5 с можно спокойно отпустить палец после вибрации. Откат: claudetab.js 3.10.
    Версия: 3.10 (06.12) — боковой режим колонки агентов: (1) сиреневая полоса между страницей Claude и колонкой убрана — страница заканчивалась в 2 px от колонки («kr.left - 2»), а колонка снаружи окна не заходит на страницу, поэтому зазор теперь 2 px только когда колонка стоит внутри окна; (2) вкладки агентов стоят от самого низа, как у остальных рядов: две пустые ячейки снизу (`.claude-sub-gap`) в боковом режиме скрыты; (3) правый верхний угол страницы Claude скруглён оболочкой (ClaudeTab.kt 4.3). Откат: claudetab.js 3.9, ClaudeTab.kt 4.2.
    Версия: 3.9 (06.12) — вкладку Claude опустили в нижний ряд и боковой ряд закрыт: колонка вкладок агентов становится боковым рядом — стоит снаружи окна на месте обычных боковых вкладок (вид как у них, подложки нет), окно не растягивается (`claude-agents-side` на оверлее ставит my.js 171.7, `ClaudeTabMod.hasColumn`). Сами вкладки агентов в нижний ряд не переносятся. Если боковой ряд открыт — колонка стоит рядом с ним внутри окна, как раньше. Откат: claudetab.js 3.8.
@@ -849,6 +850,49 @@
     var o = restRead();
     return o ? { rest: !!o.rest, end: Number(o.end) || 0 } : { rest: false, end: 0 };
   }
+  // Перерывы вокруг момента now (от вчерашних, заходящих за полночь, до недели вперёд): [[начало, конец)] в мс. Зеркало AgentSchedule.intervals (AgentSchedule.kt).
+  function restIntervals(days, now){
+    var out = [];
+    for(var off = -9; off <= 9; off++){
+      var base = new Date(now);
+      base.setHours(0, 0, 0, 0);
+      base.setDate(base.getDate() + off);
+      var d = days[(base.getDay() + 6) % 7]; // ПН = 0 … ВС = 6
+      if(!d || !d.on || d.s === d.e) continue;
+      var st = new Date(base.getTime());
+      st.setHours(Math.floor(d.s / 60), d.s % 60, 0, 0);
+      var en = new Date(base.getTime());
+      if(d.e < d.s) en.setDate(en.getDate() + 1);
+      en.setHours(Math.floor(d.e / 60), d.e % 60, 0, 0);
+      out.push([st.getTime(), en.getTime()]);
+    }
+    return out;
+  }
+  // Когда кончится перерыв, в котором находится момент t (с учётом перерывов встык); 0 — в момент t перерыва нет. Зеркало AgentSchedule.restEnd.
+  function restEndFrom(days, t){
+    var iv = restIntervals(days, t), cur = 0, i;
+    for(i = 0; i < iv.length; i++) if(iv[i][0] <= t && t < iv[i][1] && iv[i][1] > cur) cur = iv[i][1];
+    if(!cur) return 0;
+    for(var g = 0; g < 20; g++){
+      var next = cur;
+      for(i = 0; i < iv.length; i++) if(iv[i][0] <= cur && cur < iv[i][1] && iv[i][1] > next) next = iv[i][1];
+      if(next === cur) break;
+      cur = next;
+    }
+    return cur;
+  }
+  // Конец перерыва для момента t (мс) по графику из оболочки; 0 — перерыва нет (или график недоступен: без моста перерыва нет)
+  function restEndAt(t){
+    t = Number(t) || 0;
+    if(!(t > 0)) return 0;
+    var o = restRead();
+    return o ? restEndFrom(o.days, t) : 0;
+  }
+  // Когда агент реально сможет начать задачу fix.zip, если «хочет» в момент t: t, если перерыва нет, иначе конец перерыва
+  function afterRest(t){
+    var e = restEndAt(t);
+    return e > t ? e : t;
+  }
   function p2(n){ return (n < 10 ? "0" : "") + n; }
   function minText(m){ m = Math.max(0, Math.min(1439, Math.floor(Number(m) || 0))); return p2(Math.floor(m / 60)) + ":" + p2(m % 60); }
   function minParse(v){
@@ -1415,6 +1459,6 @@
   }
 
   var api = { hasColumn: hasColumn, onRowChange: null, focusTab: focusTab, render: render, toggleAgents: toggleAgents, onSwitch: onSwitch, hide: hide,
-    tabIds: tabIds, pickFreeTab: pickFreeTab, nextFreeAt: nextFreeAt, tokenWaitEnd: tokenWaitEnd, isOff: isOff, toggleOff: toggleOff, canSendTask: canSendTask, netOnline: netOnline, canSendImages: canSendImages, canSendPlain: canSendPlain, sendTask: sendTask, canQueue: canQueue, canResume: canResume, queueTask: queueTask, queueTaskResume: queueTaskResume, queueState: queueState, queueCancel: queueCancel, queueRelease: queueRelease, restState: restState, pollResults: pollResults, ensureStyle: ensureStyle, tabIconHtml: tabIconHtml, onTaskResult: null, onTaskCommit: null, onTaskStop: null };
+    tabIds: tabIds, pickFreeTab: pickFreeTab, nextFreeAt: nextFreeAt, tokenWaitEnd: tokenWaitEnd, isOff: isOff, toggleOff: toggleOff, canSendTask: canSendTask, netOnline: netOnline, canSendImages: canSendImages, canSendPlain: canSendPlain, sendTask: sendTask, canQueue: canQueue, canResume: canResume, queueTask: queueTask, queueTaskResume: queueTaskResume, queueState: queueState, queueCancel: queueCancel, queueRelease: queueRelease, restState: restState, restEndAt: restEndAt, afterRest: afterRest, pollResults: pollResults, ensureStyle: ensureStyle, tabIconHtml: tabIconHtml, onTaskResult: null, onTaskCommit: null, onTaskStop: null };
   window.ClaudeTabMod = api;
 })();

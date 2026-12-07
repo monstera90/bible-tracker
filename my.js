@@ -1,6 +1,7 @@
 /* ===========================================================================
    my.js
    Основная логика приложения «График чтения Библии»
+    Версия: 176.1 (07.12) — часы у задач, ждущих агента (токены кончились, +N+ «ждёт агента N», свободных агентов нет), показывают время, когда агент РЕАЛЬНО начнёт работать: если момент сброса токенов попадает в перерыв «Агенты не должны работать», на часах — конец перерыва (`claudeAfterRest` → `ClaudeTabMod.afterRest`, claudetab.js 3.12; перерывы встык и через полночь учтены). Применено в `claudePlanSet`, `onClaudeTaskStop` (подсказка «ждёт его до …»), `deferToFree`, задаче с другого устройства, повторе «доделки» и в `sendDueTaskToFreeClaude` (срок наступил в перерыв — часы переставляются на его конец). Обычные задачи (plain) перерывом не ограничены, их время не сдвигается. Откат: my.js 176.0.
     Версия: 176.0 (07.12) — «Карта дней года»: нажатие на день открывает не статистику за день, а экран дня — такой же, как «Сегодня», с карточками (today.js 7.0, `TodayTab.renderDay`). `renderYearDayDetail` теперь только зовёт его; данные для карточек — `dayActivityItems` (чтение, доп. счётчик, задачи целей, выполненные задачи, новые заметки, настроение, с временем отметки), комментарий дня и комментарии карты — `dayExtras`/`dayExtrasMount` (те же `renderYearDayNoteView` и `renderYearCustomCommentsSection`). Пока открыт экран дня, `refreshYearGridIfOpen` карту не перерисовывает (иначе вышибала бы из дня). Откат: my.js 175.0.
     Версия: 175.0 (07.12)
     Версия: 174.3 (07.12) — плавающие часы (галочка, стиль, размер, фиксация) больше не передаются по синхронизации между устройствами одного аккаунта: убрана запись `state["__floatingClock"]` и её применение на других устройствах (`saveFloatingClockToState`, `applyFloatingClockFromState`); настройки живут только в оболочке этого устройства. «Зафиксировать плавающий таймер» из кнопки стала галочкой «Зафиксировать положение часов». Откат: my.js 174.2.
@@ -26032,6 +26033,7 @@
     if(isGroupTaskId(id) && isGroupTasksReadOnly()) return false;
     var task = getTaskById(id);
     if(!task) return false;
+    at = claudeAfterRest(at, mode); // часы показывают, когда агент реально начнёт: в перерыв fix.zip не уходят
     var c = task.c, had = claudeTaskPlanned(task);
     c.claudePlan = {mode: mode === "plain" ? "plain" : "fix", prev: had ? c.claudePlan.prev : (c.inWork || false), at: at, t: had && c.claudePlan.t ? c.claudePlan.t : Date.now()};
     c.inWork = "work";
@@ -26262,6 +26264,18 @@
     deskTaskRefresh(id);
   }
   function claudeTasksRerender(id){ taskUiRefresh(id, false); }
+  // Перерыв «Агенты не должны работать» (экран «Агенты»): задачи fix.zip в перерыв агентам не уходят — оболочка держит их в очереди до его конца.
+  // Поэтому время на часах у задачи — не «когда сбросятся токены», а «когда агент реально начнёт»: попало в перерыв — конец перерыва (перерывы встык
+  // учтены). Обычные задачи (plain) перерывом не ограничены. Нет моста / графика — время как есть.
+  function claudeAfterRest(at, mode){
+    try{
+      if(mode === "plain" || !(at > 0)) return at;
+      var mod = window.ClaudeTabMod;
+      if(!mod || typeof mod.afterRest !== "function") return at;
+      var r = Number(mod.afterRest(at)) || 0;
+      return r > at ? r : at;
+    }catch(e){ return at; }
+  }
   // когда у агента сбросятся токены (мс): время от оболочки (окно 5 ч 1 мин / лимит со страницы), иначе остановка + 5 ч 1 мин; не раньше «сейчас»
   var CLAUDE_TOKEN_WINDOW_MS = (5 * 60 + 1) * 60 * 1000;
   function claudeStopRetryAt(tabId, stopT){
@@ -26304,10 +26318,11 @@
       task.c.claudeN = n;         // номер агента остаётся и едет на другие устройства: сундучок показывает «ждёт агента N»
       task.c.inWork = prev;       // claudePlanSet запомнит прежнее состояние и снова поставит «в работе»
       saveTaskData(taskId, task.c);
-      var at = claudeStopRetryAt(tabId, Number(t) || 0);
+      var tokAt = claudeStopRetryAt(tabId, Number(t) || 0);
+      var at = claudeAfterRest(tokAt, "fix"); // токены могут вернуться в перерыв «Агенты не должны работать» — тогда агент начнёт только после него
       if(claudePlanSet(taskId, "fix", at)){
         try{ Notifications.schedule(); }catch(e){}
-        showShortToast("У агента " + n + " кончились токены: задача ждёт его до " + claudeClockText(at) + " и тогда уйдёт ему же в тот же диалог", 7000);
+        showShortToast("У агента " + n + " кончились токены: задача ждёт его до " + claudeClockText(at) + (at > tokAt ? " (токены вернутся в " + claudeClockText(tokAt) + ", но до этого времени агенты не работают)" : "") + " и тогда уйдёт ему же в тот же диалог", 7000);
       }else{
         task.c.inWork = false; delete task.c.claudeN; saveTaskData(taskId, task.c);
         showShortToast("У агента " + n + " кончились токены: задача помечена +" + n + "+ и снята с работы", 6000);
@@ -26381,7 +26396,8 @@
       var at = typeof mod.nextFreeAt === "function" ? mod.nextFreeAt() : 0;
       if(!at){ noFree(); return false; }
       claudeLastModeSave(mode);
-      if(!claudePlanSet(id, mode, Math.max(at, Date.now()))){ noFree(); return false; }
+      at = claudeAfterRest(Math.max(at, Date.now()), mode); // освободится в перерыв — агент начнёт после него
+      if(!claudePlanSet(id, mode, at)){ noFree(); return false; }
       try{ Notifications.schedule(); }catch(e){}
       var d = new Date(at), hhmm = ("0" + d.getHours()).slice(-2) + ":" + ("0" + d.getMinutes()).slice(-2);
       showShortToast("Свободных агентов нет — задача в очереди и уйдёт сама, как только освободится первый (около " + hhmm + ")", 6000);
@@ -26786,12 +26802,12 @@
         var at = (mod && typeof mod.nextFreeAt === "function") ? mod.nextFreeAt() : 0;
         delete c.claudeReq; delete c.claudeN; delete c.claudeDone; c.inWork = prev;
         if(at){
-          c.remindAt = Math.max(at, Date.now());
+          c.remindAt = claudeAfterRest(Math.max(at, Date.now()), mode); // после перерыва «Агенты не должны работать», если срок в него попал
           c.claudePlan = {mode: mode, prev: prev, at: c.remindAt, t: Date.now()}; // в очередь «Задач в работе» как запланированная
           c.inWork = "work";
           saveTaskData(id, c);
           try{ Notifications.schedule(); }catch(e){}
-          var d = new Date(at);
+          var d = new Date(c.remindAt);
           showShortToast("Задача с другого устройства: свободных агентов нет — уйдёт сама, как освободится первый (около " + ("0" + d.getHours()).slice(-2) + ":" + ("0" + d.getMinutes()).slice(-2) + ")", 6000);
         }else{
           saveTaskData(id, c);
@@ -27195,7 +27211,7 @@
     var task = getTaskById(taskId);
     // «доделка» в прежнем диалоге не удалась: задачу не бросаем — ставим «ждёт агента N» ещё раз (а после 6 неудач возвращаем как раньше)
     if(rec.resume && task && task.c.checked !== true && claudeMarkOf(task.c.text) > 0 && !(isGroupTaskId(taskId) && isGroupTasksReadOnly()) && claudeResumeRetryNext(taskId)){
-      var retryAt = Date.now() + CLAUDE_RESUME_RETRY_MS;
+      var retryAt = claudeAfterRest(Date.now() + CLAUDE_RESUME_RETRY_MS, "fix");
       claudeTaskMapDel(taskId);
       delete task.c.claudeReq; delete task.c.claudeDone;
       if(n > 0) task.c.claudeN = n;
@@ -27310,18 +27326,27 @@
     });
     // недоделанная (+N+) задача по часам уходит своему агенту в тот же диалог, а не любому свободному
     var mkDue = planMode === "fix" ? claudeTaskMarkTarget(cur) : null;
-    // токены своего агента ещё не сбросились (срок был поставлен по оценке): ждём и показываем настоящее время
+    // токены своего агента ещё не сбросились (срок был поставлен по оценке) и/или сейчас перерыв «Агенты не должны работать»:
+    // ждём и показываем на часах настоящее время — когда агент реально начнёт (токены вернутся, и перерыв кончится)
+    var holdAt = 0;
     if(mkDue && typeof mod.tokenWaitEnd === "function"){
       var wend = 0;
       try{ wend = Number(mod.tokenWaitEnd(mkDue.tabId)) || 0; }catch(e){ wend = 0; }
-      if(wend > now + 1000){
-        if(claudeTaskPlanned(cur) && cur.c.claudePlan.at !== wend){
-          cur.c.claudePlan.at = wend; cur.c.remindAt = wend;
+      if(wend > now + 1000) holdAt = wend;
+    }
+    var restHold = claudeAfterRest(Math.max(holdAt, now), planMode); // момент отправки попал в перерыв (fix.zip) — после его конца
+    if(restHold > now + 1000) holdAt = restHold;
+    if(holdAt > now + 1000){
+      if(claudeTaskPlanned(cur)){
+        if(cur.c.claudePlan.at !== holdAt){
+          cur.c.claudePlan.at = holdAt; cur.c.remindAt = holdAt;
           saveTaskData(id, cur.c);
           taskUiRefresh(id, true);
         }
-        return {state: "wait", retryAt: wend + 1000};
+      }else if(claudePlanSet(id, planMode, holdAt)){ // срок задачи, не стоявшей в очереди, пришёлся на перерыв — встаёт в очередь с настоящим временем
+        taskUiRefresh(id, true);
       }
+      return {state: "wait", retryAt: holdAt + 1000};
     }
     var tabId = mkDue ? mkDue.tabId : claudePickFreeTab(skip);
     if(!tabId){
