@@ -1,5 +1,6 @@
 /* ===========================================================================
    mdeditor.js
+   Версия: 28.1 (08.12) — отметка «новая заметка» (`recordNoteCreated`) теперь получает id заметки (все пять мест создания): экран «Сегодня» по нему прячет отметку удалённой заметки и показывает новое имя после переименования (my.js 182.1). Откат: mdeditor.js 28.0.
    Версия: 28.0 (08.12)
    Версия: 27.3 (02.12) — скрепка «Вставить картинку» в заметках возвращена в нижний ряд (правка 27.2 отменена: скрепка перенесена в карточку задачи, my.js 162.4). Откат: mdeditor.js 27.2.
    Версия: 27.1 (01.12) — `ctxSelectAll`: выделить весь текст открытой заметки (круговое меню, ctxmenu.js 2.4). Откат: mdeditor.js 27.0.
@@ -3103,7 +3104,7 @@ window.initMdEditorModule = function(deps){
     var rec = notesMap.get(id);
     nameIndex.set(name.toLowerCase(), id);
     markReferencedNamesDirty();
-    if(!skipCreatedRecord) recordNoteCreated(name);
+    if(!skipCreatedRecord) recordNoteCreated(name, rec && rec.id);
     return rec;
   }
 
@@ -5429,7 +5430,7 @@ window.initMdEditorModule = function(deps){
     while(isNoteNameTaken(name)){ name = base + " (" + n + ")"; n++; }
     var folder = datedNoteFolderName();
     var rec = createNoteRecord(name, folder);
-    recordNoteCreated(name);
+    recordNoteCreated(name, rec && rec.id);
     recordNoteOpened(name);
     rebuildTree();
     activeMdTab = "editor";
@@ -5868,7 +5869,7 @@ window.initMdEditorModule = function(deps){
       return;
     }
     var rec = createNoteRecord(name, path);
-    recordNoteCreated(name);
+    recordNoteCreated(name, rec && rec.id);
     recordNoteOpened(name);
     rebuildTree();
     var prevScreen = screen, prevDirNode = currentDirNode, prevOpenFile = openFile;
@@ -5913,7 +5914,7 @@ window.initMdEditorModule = function(deps){
   function createAndOpenNoteWithText(name, text){
     if(isNoteNameTaken(name)) return false;
     var rec = createNoteRecord(name, "", text);
-    recordNoteCreated(name);
+    recordNoteCreated(name, rec && rec.id);
     recordNoteOpened(name);
     rebuildTree();
     var prevScreen = screen, prevDirNode = currentDirNode, prevOpenFile = openFile;
@@ -5960,7 +5961,7 @@ window.initMdEditorModule = function(deps){
   function createNoteSilently(name){
     if(isNoteNameTaken(name)) return null;
     var rec = createNoteRecord(name, "");
-    recordNoteCreated(name);
+    recordNoteCreated(name, rec && rec.id);
     rebuildTree();
     return rec.id;
   }

@@ -1,7 +1,8 @@
 /* ===========================================================================
    my.js
    Основная логика приложения «График чтения Библии»
-    Версия: 182.0 (08.12)
+    Версия: 182.1 (08.12)
+    Версия: 182.1 (08.12) — экран «Сегодня» и экран дня: отметка «Новая заметка» больше не показывается, если заметку удалили (`getNoteCreationsForDay`: заметка ищется среди живых по id, у старых записей — по имени; пока заметки не загружены, ничего не скрывается). `recordNoteCreated(name, noteId)` теперь пишет id заметки — после переименования отметка показывает новое имя. Откат: my.js 182.0, mdeditor.js 28.0.
     Версия: 182.0 (08.12) — структурная правка: видео и любые файлы можно прикреплять к задачам (скрепка в карточке задачи теперь принимает не только картинки; новый модуль taskfiles.js). В тексте задачи вложение — маркер «⟦id|имя⟧», файл лежит в OPFS (taskfiles/). В списке задач — квадрат, как у картинки: у видео кадр с «плеем», у остальных пиктограмма по виду файла (архив, документ, таблица, презентация, pdf, звук, книга, приложение, текст). Нажатие: видео и звук играют во встроенном окне, текстовые файлы читаются в окне, pdf/epub/fb2 открывает читалка приложения, картинки — просмотр; всё остальное — системный выбор программы (мост `openStaged`, native-shell.js `LTOpenFileExternal`). Синхронизация: два новых вида реестра файлов `tvideo` и `tfile`. По Wi-Fi идут файлы любого размера кусками, без загрузки целиком в память (lanchannels.js 1.1: `readLocalSlice`, `beginIncoming`, у my.js `lanPullFileToSink`); через интернет — только небольшие (общий лимит `FILE_SYNC_SIZE_LIMIT_BYTES`, 7 МБ) и только при включённой облачной синхронизации изображений. На вкладке «Синхронизация» две новые галочки рядом с книгами: «Передавать через вай-фай видео…» и «Передавать различные файлы, например архивы, через вай-фай…»; все три (книги, видео, файлы) теперь включены по умолчанию (`bibleBooksSyncEnabled_v1` — нет записи значит включено; `bibleLanVideoEnabled_v1`, `bibleLanFilesEnabled_v1`). Экспорт: папка `taskfiles/` в архиве (`buildZipBlob` умеет blob-записи, `crc32Blob`; файл больше ~4 ГБ в ZIP без Zip64 не входит — об этом сообщается), импорт — категория «Видео и файлы, прикреплённые к задачам» (добавляет недостающие). Файлы удаляются вместе с владельцем (`TaskFiles.deleteForText`), агенту Claude вместо вложения уходит пометка «[вложение: имя]», форма задачи в календаре вложения не теряет. Внедрение файлов в заметки пока не сделано. Нужны taskfiles.js, lanchannels.js 1.1, native-shell.js 2.1, оболочка (NativeBridge 34.3, FileSaver 2.1), index.html 45.1, components.css, sw.js. Откат: my.js 181.0.
     Версия: 180.0 (08.12) — структурная правка: синхронизация по Wi-Fi / точке доступа работает при заблокированном экране и свёрнутом приложении. Раньше `__ltOnAppPause` останавливал приём, а WebView засыпал — соседнее устройство не могло достучаться. Теперь: (1) на вкладке «Синхронизация» под галочкой Wi-Fi — вторая, локальная для устройства: «Продолжать при заблокированном экране» (по умолчанию включена; `bibleLanBackground_v1`); обе галочки включены → `lanBgWanted()` → страница сообщает оболочке `lanBackground(true)` (LanKeep.kt: служба дежурства, будит страницу по запросу другого устройства, открывает короткие окна сверки, на зарядке работает постоянно); (2) приём больше не останавливается при сворачивании (`isStandby` в lansync.js 1.2); (3) `window.__ltLanHold(on)` — оболочка будит/усыпляет страницу, при пробуждении сразу опрашивается список устройств (`kick`); (4) когда со всеми найденными устройствами сверились, страница через 6 с зовёт `lanWindowDone` — окно сверки закрывается раньше срока (экономия батареи); (5) строка под галочкой показывает режим (на зарядке / окнами раз в N минут) и предупреждает, если не снято ограничение батареи. Всё работает только при наличии методов моста (`lanBackground`), старая оболочка ведёт себя как раньше. Нужен lansync.js 1.2 и APK с LanKeep. Откат: my.js 179.3, lansync.js 1.1.
     Версия: 179.3 (08.12) — экран «Сегодня» (today.js 10.2): у отметки «новая заметка» в `dayItems` (`dayActivityItems`) теперь есть `color` и `shade` — цвет карточки этой заметки в «Моих заметках» (`widgetNotesList`; без своего цвета — #7f00ff) и цвет её выступа (`ItemCards.cardShade`): экран рисует уведомление о заметке узкой карточкой этого цвета. Откат: my.js 179.2.
@@ -28377,24 +28378,51 @@
   function genNoteCreatedId(dayTs){
     return "notecreated:" + dayTs + "-" + Date.now().toString(36) + Math.random().toString(36).slice(2,6);
   }
-  function recordNoteCreated(name){
+  function recordNoteCreated(name, noteId){
     var dayTs = startOfDay(Date.now());
     var key = genNoteCreatedId(dayTs);
-    state[key] = {c: {name: name}, t: Date.now()};
+    var c = {name: name};
+    if(noteId) c.id = noteId; // id заметки: по нему отметка находит заметку после переименования и понимает, что её удалили
+    state[key] = {c: c, t: Date.now()};
     saveLocalStateNow();
     scheduleCloudPush();
     refreshYearGridIfOpen();
   }
   // заметки, созданные в конкретный день — для детализации дня в "Карте дней года" (см.
-  // renderYearDayDetail)
+  // renderYearDayDetail) и для экранов «Сегодня». Удалённая заметка в список не попадает: сама запись
+  // «создана» остаётся (карта дней года считает её по-прежнему), но показывать на экране дня нечего.
+  // Запись с id ищет заметку по id (имя берётся текущее — заметку могли переименовать), старая запись
+  // без id — по имени. Пока заметки не загружены (холодный старт), ничего не скрываем.
   function getNoteCreationsForDay(dayTs){
     var prefix = "notecreated:" + dayTs + "-";
     var list = [];
+    var liveById = null, liveByName = null;
+    try{
+      if(MdEditor && typeof MdEditor.isNotesReady === "function" && MdEditor.isNotesReady() && typeof MdEditor.getSearchableNotes === "function"){
+        liveById = {}; liveByName = {};
+        MdEditor.getSearchableNotes().forEach(function(n){
+          if(!n || !n.name) return;
+          liveById[n.id] = n.name;
+          liveByName[String(n.name).toLowerCase()] = n.name;
+        });
+      }
+    }catch(e0){ liveById = null; liveByName = null; }
     Object.keys(state).forEach(function(k){
       if(k.indexOf(prefix) !== 0) return;
       var rec = state[k];
       if(!rec || !rec.c || !rec.c.name) return;
-      list.push({key: k, name: rec.c.name, t: rec.t});
+      var nm = rec.c.name;
+      if(liveById){
+        if(rec.c.id){
+          if(!liveById[rec.c.id]) return; // заметка удалена
+          nm = liveById[rec.c.id];
+        }else{
+          var cur = liveByName[String(nm).toLowerCase()];
+          if(!cur) return; // заметка удалена
+          nm = cur;
+        }
+      }
+      list.push({key: k, name: nm, t: rec.t});
     });
     list.sort(function(a,b){ return a.t - b.t; });
     return list;

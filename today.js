@@ -1,5 +1,6 @@
 /* ===========================================================================
    today.js
+   Версия: 11.0 (08.12) — структурная правка: нажатие на карточку настроения на экране «Сегодня» (и на экране дня с карты дней года) открывает «Карту настроений» — экран с сеткой квадратов (`openMoodMapHere`, `MapsNav.open("mood")`); «назад» возвращает на этот же экран, как у карты привычки. Карточка по-прежнему не раскрывается (`nochev`). Откат: today.js 10.4.
    Версия: 10.4 (08.12) — раскрытая карточка погоды без «хвоста»: язычок над ней (город · температура · осадки) убран — всё это уже есть внутри карточки, название города больше не повторяется. Сворачивается нажатием на саму карточку (или «Свернуть все»). Откат: today.js 10.3.
    Версия: 10.3 (08.12) — раскрытая серая карточка выполненной задачи: надпись «Задача выполнена» (`textCard`) ушла из шапки внутрь карточки — стоит сверху слева, справа от неё кнопка «Извлечь из архива» (`.today-done-top`, собирается в `doneTop` до `taskArchiveMount`); текст сдвинулся вниз, нижний ряд кнопок у такой карточки скрыт; в шапке раскрытой остаётся только время. Зачёркивания текста нет (modals.css 24.14). Откат: today.js 10.2.
    Версия: 10.2 (08.12) — правка четырёх пунктов: (1) нажатие на узкую карточку отметки привычки открывает карту этой привычки (`MapsNav.open("habit:<id>")`), карта прокручена к дню отметки, клетка дня подсвечена; «назад» возвращает на этот же экран («Сегодня» или день с карты дней года). (2) Трекеры занятий (тренировки, помодоро, чтение) больше не раскрываются — только узкая строка (`nochev`). (3) Внизу вместо двух кнопок «Развернуть все» / «Свернуть все» — одна (`todayToggleBtn`): нажатие разворачивает всё и меняет значок на «свернуть», следующее — сворачивает и возвращает значок «развернуть»; значки прежние, кнопка не закрашивается (без `.pressed`). (4) Отметка о новой заметке — узкая карточка цвета карточки этой заметки в «Моих заметках» (`color`/`shade` из `dayItems`, my.js 179.3), надпись «09:00 Новая заметка «Название»»; нажатие не раскрывает её, а сразу открывает заметку. Откат: today.js 10.1, my.js 179.2.
@@ -1119,6 +1120,18 @@
     cell.style.outlineOffset = "1px";
     setTimeout(function(){ cell.style.outline = ""; cell.style.outlineOffset = ""; }, 2800);
   }
+  // карта настроений (единый экран карт, mapsnav.js): сетка квадратов дней с цветами настроений; «назад» — обратно на этот экран
+  function openMoodMapHere(){
+    var MN = window.MapsNav;
+    if(!MN || typeof MN.open !== "function") return;
+    var dm = dayMode, vt = viewTs, a = api;
+    MN.open("mood");
+    if(!document.getElementById("moodMapScroll")) return; // карта не открылась — остаёмся здесь
+    if(window.AppNav) window.AppNav.push(function(){
+      if(!document.getElementById("moodMapScroll")) return; // с карты уже ушли на другую вкладку
+      if(dm) renderDay(a, vt || Date.now()); else render(a);
+    });
+  }
   function openEv(c){
     var CT = window.CalendarTab;
     if(!c || !CT || typeof CT.openOver !== "function") return;
@@ -1223,7 +1236,7 @@
         var plain = !s.sub && !s.note; // раскрытие ничего бы не добавило (настроение, «прочитано N глав») — только строка
         html += '<div class="today-auto-tc">' + tcCard({
           key: "stat:" + sk + ":" + it.at + ":" + s.title, cls: "tc-stat-" + sk, icon: STAT_ICON[sk], color: KIND[sk], time: tm, title: st, meta: s.sub || "", range: tm || "Отмечено",
-          attrs: s.note ? ' data-note="' + esc(s.note) + '"' : '', nochev: plain,
+          attrs: (s.note ? ' data-note="' + esc(s.note) + '"' : '') + (s.kind === "mood" ? ' data-open="mood"' : ''), nochev: plain, // настроение: нажатие — карта настроений
           detail: plain ? '' : '<div class="tc-more-t">' + esc(st) + '</div>' + (s.sub ? '<div class="tc-more-s">' + esc(s.sub) + '</div>' : ''),
           go: !!s.note, goText: "Открыть заметку"
         }) + '</div>';
@@ -1264,6 +1277,7 @@
         if(face.getAttribute("data-diary")) return; // запись дневника: правку открывает её собственный обработчик
         var op = face.getAttribute("data-open");
         if(op === "habit"){ guarded(function(){ openHabitMap(face.getAttribute("data-hid")); })(); return; }
+        if(op === "mood"){ guarded(function(){ openMoodMapHere(); })(); return; }
         if(op === "note"){ guarded(function(){ var nm = face.getAttribute("data-note"); if(nm && api && typeof api.openNote === "function") api.openNote(nm); })(); return; }
         tcTap(face, !!(t.closest && t.closest(".tc-chev")));
       });
