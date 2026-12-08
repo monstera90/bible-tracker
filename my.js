@@ -1,7 +1,8 @@
 /* ===========================================================================
    my.js
    Основная логика приложения «График чтения Библии»
-    Версия: 181.0 (08.12)
+    Версия: 182.0 (08.12)
+    Версия: 182.0 (08.12) — структурная правка: видео и любые файлы можно прикреплять к задачам (скрепка в карточке задачи теперь принимает не только картинки; новый модуль taskfiles.js). В тексте задачи вложение — маркер «⟦id|имя⟧», файл лежит в OPFS (taskfiles/). В списке задач — квадрат, как у картинки: у видео кадр с «плеем», у остальных пиктограмма по виду файла (архив, документ, таблица, презентация, pdf, звук, книга, приложение, текст). Нажатие: видео и звук играют во встроенном окне, текстовые файлы читаются в окне, pdf/epub/fb2 открывает читалка приложения, картинки — просмотр; всё остальное — системный выбор программы (мост `openStaged`, native-shell.js `LTOpenFileExternal`). Синхронизация: два новых вида реестра файлов `tvideo` и `tfile`. По Wi-Fi идут файлы любого размера кусками, без загрузки целиком в память (lanchannels.js 1.1: `readLocalSlice`, `beginIncoming`, у my.js `lanPullFileToSink`); через интернет — только небольшие (общий лимит `FILE_SYNC_SIZE_LIMIT_BYTES`, 7 МБ) и только при включённой облачной синхронизации изображений. На вкладке «Синхронизация» две новые галочки рядом с книгами: «Передавать через вай-фай видео…» и «Передавать различные файлы, например архивы, через вай-фай…»; все три (книги, видео, файлы) теперь включены по умолчанию (`bibleBooksSyncEnabled_v1` — нет записи значит включено; `bibleLanVideoEnabled_v1`, `bibleLanFilesEnabled_v1`). Экспорт: папка `taskfiles/` в архиве (`buildZipBlob` умеет blob-записи, `crc32Blob`; файл больше ~4 ГБ в ZIP без Zip64 не входит — об этом сообщается), импорт — категория «Видео и файлы, прикреплённые к задачам» (добавляет недостающие). Файлы удаляются вместе с владельцем (`TaskFiles.deleteForText`), агенту Claude вместо вложения уходит пометка «[вложение: имя]», форма задачи в календаре вложения не теряет. Внедрение файлов в заметки пока не сделано. Нужны taskfiles.js, lanchannels.js 1.1, native-shell.js 2.1, оболочка (NativeBridge 34.3, FileSaver 2.1), index.html 45.1, components.css, sw.js. Откат: my.js 181.0.
     Версия: 180.0 (08.12) — структурная правка: синхронизация по Wi-Fi / точке доступа работает при заблокированном экране и свёрнутом приложении. Раньше `__ltOnAppPause` останавливал приём, а WebView засыпал — соседнее устройство не могло достучаться. Теперь: (1) на вкладке «Синхронизация» под галочкой Wi-Fi — вторая, локальная для устройства: «Продолжать при заблокированном экране» (по умолчанию включена; `bibleLanBackground_v1`); обе галочки включены → `lanBgWanted()` → страница сообщает оболочке `lanBackground(true)` (LanKeep.kt: служба дежурства, будит страницу по запросу другого устройства, открывает короткие окна сверки, на зарядке работает постоянно); (2) приём больше не останавливается при сворачивании (`isStandby` в lansync.js 1.2); (3) `window.__ltLanHold(on)` — оболочка будит/усыпляет страницу, при пробуждении сразу опрашивается список устройств (`kick`); (4) когда со всеми найденными устройствами сверились, страница через 6 с зовёт `lanWindowDone` — окно сверки закрывается раньше срока (экономия батареи); (5) строка под галочкой показывает режим (на зарядке / окнами раз в N минут) и предупреждает, если не снято ограничение батареи. Всё работает только при наличии методов моста (`lanBackground`), старая оболочка ведёт себя как раньше. Нужен lansync.js 1.2 и APK с LanKeep. Откат: my.js 179.3, lansync.js 1.1.
     Версия: 179.3 (08.12) — экран «Сегодня» (today.js 10.2): у отметки «новая заметка» в `dayItems` (`dayActivityItems`) теперь есть `color` и `shade` — цвет карточки этой заметки в «Моих заметках» (`widgetNotesList`; без своего цвета — #7f00ff) и цвет её выступа (`ItemCards.cardShade`): экран рисует уведомление о заметке узкой карточкой этого цвета. Откат: my.js 179.2.
     Версия: 179.2 (08.12) — экран «Сегодня» (today.js 10.1): (1) `dayItems` (`dayActivityItems`) больше не отдаёт «Дополнительный счётчик» (счётчик часов за день) — на экранах дней ему не место ни за прошлые, ни за будущие дни; (2) у отметки «выполнена задача» теперь есть `taskId` — id самой задачи (личной: по `completionKey` из архива; общей: её id), чтобы экран рисовал её той же серой архивной карточкой, что и любую отмеченную задачу; (3) из `todayApiObject` убраны `dayExtras` / `dayExtrasMount` — комментарий дня и комментарии карты на экране не показываются. Откат: my.js 179.1.
@@ -1026,6 +1027,14 @@
       if(mImg[0].length === 0) imgRe.lastIndex++;
     }
 
+    // «⟦id|имя⟧» — файл, прикреплённый к задаче/комментарию (taskfiles.js): маленький квадрат; содержимое подставляет TaskFiles.hydrate
+    var fileTokRe = /\u27e6([a-z0-9]{8,24})\|([^\u27e6\u27e7\n]*)\u27e7/g, mFile;
+    while(window.TaskFiles && (mFile = fileTokRe.exec(text))){
+      (function(a, b, id, nm){
+        tryClaim(a, b, function(){ return TaskFiles.squareHtml(id, nm, false); });
+      })(mFile.index, mFile.index + mFile[0].length, mFile[1], mFile[2]);
+    }
+
     // [[ссылки на заметки "Моих заметок"]] — клик обрабатывается ОДНИМ общим делегированным
     // обработчиком на #settingsTabContent (см. initAutoFormatting ниже): переключает вкладку
     // настроек на "Мой блокнот" и сразу открывает эту заметку (создаёт её, если такой ещё нет — как
@@ -1149,8 +1158,8 @@
   // «![[имя]]» там, где его написали; копирование тоже берёт сырой текст.
   var TASK_IMG_TOKEN_RE = /!\[\[([^\[\]\n]+)\]\]/g;
   function splitTaskImages(rawText){
-    var names = [];
-    if(rawText == null || rawText === "") return { names: names, text: rawText };
+    var names = [], files = []; // files — вложения-файлы «⟦id|имя⟧» (taskfiles.js)
+    if(rawText == null || rawText === "") return { names: names, files: files, text: rawText };
     var out = [];
     String(rawText).split("\n").forEach(function(line){
       var had = false;
@@ -1159,12 +1168,21 @@
         names.push(name.trim());
         return "";
       });
+      if(window.TaskFiles){
+        var pf = TaskFiles.parseLine(stripped);
+        if(pf.files.length){ had = true; files = files.concat(pf.files); stripped = pf.text; }
+      }
       if(!had){ out.push(line); return; }
       stripped = stripped.replace(/ {2,}/g, " ").trim();
       if(stripped === "") return; // строка состояла только из картинок
       out.push(stripped);
     });
-    return { names: names, text: out.join("\n") };
+    return { names: names, files: files, text: out.join("\n") };
+  }
+  // квадраты вложений-файлов слева от текста (как у картинок); содержимое (кадр видео / пиктограмма) подставляет TaskFiles.hydrate
+  function taskFilesHtml(files){
+    if(!files || !files.length || !window.TaskFiles) return "";
+    return files.map(function(f){ return TaskFiles.squareHtml(f.id, f.name, true); }).join("");
   }
   // временные плейсхолдеры слева от текста; настоящую картинку подставляет hydrateTaskImages
   // (ищет .task-img-wrap[data-img-name], класс task-img-side-item только задаёт вид)
@@ -1177,15 +1195,15 @@
   // Возвращает {html, hasImg}; hasImg — повод добавить .task-has-img на .task-text-view.
   function taskTextInner(rawText, formatter){
     var sp = splitTaskImages(rawText);
-    if(!sp.names.length) return { html: formatter(rawText), hasImg: false };
+    if(!sp.names.length && !(sp.files && sp.files.length)) return { html: formatter(rawText), hasImg: false };
     var textHtml = formatter(sp.text);
     // Если ПЕРВАЯ строка задачи начиналась с картинки — картинка стоит на месте красной строки,
     // поэтому абзацный отступ у первой строки текста снимается (убираем .fmt-para у первого
     // <span class="fmt-line"> — formatObsidianHtml ставит его как начало абзаца).
-    if(/^\s*!\[\[/.test(String(rawText))){
+    if(/^\s*(!\[\[|\u27e6)/.test(String(rawText))){
       textHtml = textHtml.replace(/^<span class="fmt-line fmt-para">/, '<span class="fmt-line">');
     }
-    return { html: taskImagesHtml(sp.names) + textHtml, hasImg: true };
+    return { html: taskImagesHtml(sp.names) + taskFilesHtml(sp.files) + textHtml, hasImg: true };
   }
 
   // ===================== АВТОМАТИЧЕСКОЕ ФОРМАТИРОВАНИЕ И ССЫЛКИ НА ЛЮБОЙ
@@ -1270,6 +1288,7 @@
       } finally { applying = false; }
       refitAllVisibleTaskBodies();
       hydrateTaskImages(root);
+      if(window.TaskFiles) TaskFiles.hydrate(root);
     }
 
     function runPass(){
@@ -1285,6 +1304,7 @@
       // следит только за childList/characterData, а не за style/attributes).
       refitAllVisibleTaskBodies();
       hydrateTaskImages(root);
+      if(window.TaskFiles) TaskFiles.hydrate(root);
     }
 
     // Асинхронная подстановка картинок, вставленных в задачи/комментарии кнопкой-скрепкой (см.
@@ -4975,6 +4995,8 @@
       touchDeviceRegistry(); // отмечаемся живым устройством для реестра файлов
       deskCloudSyncSoon(3500); // раскладка «Стола» (desk.js 7.0): pull → сверка → push, чужие страницы — на стол
       syncFileRegistry("desk"); // картинки «Стола» — тот же реестр файлов, вид "desk"
+      syncFileRegistry("tvideo"); // видео и файлы из задач (taskfiles.js): только небольшие, при включённой облачной галочке
+      syncFileRegistry("tfile");
       syncFileRegistry("images"); // то же для картинок заметок — адаптер "images" зарегистрирован в mdeditor.js (registerFileRegistryAdapter в deps) и использует тот же RTDB-транспорт, что и книги
       syncGroupImageRegistry(); // групповой канал картинок общих задач — гейтится внутри на sharedGroup, вызов здесь не завязан на открытую вкладку "Общие задачи" (см. также вызов в refreshJointTasksData)
       // Успешно синхронизировались — если за время этого цикла набежало ещё одно изменение (см.
@@ -5988,6 +6010,7 @@
     getGroupTasksBinding().remove(id).then(function(){
       // картинки уходят после снятия записи из кэша общих задач (иначе её текст ещё считался бы ссылкой)
       if(MdEditor && MdEditor.deleteImagesOfText) MdEditor.deleteImagesOfText(ownText);
+      if(window.TaskFiles) TaskFiles.deleteForText(ownText); // файлы и видео задачи (taskfiles.js)
     }).catch(logGroupTasksSyncError);
     if(MdEditor && MdEditor.markMediaReferencesDirty) MdEditor.markMediaReferencesDirty();
   }
@@ -7394,6 +7417,7 @@
     var ga = getGroupArchivedTaskById(id), ownText = ga && ga.c ? ga.c.text : "";
     getGroupArchiveBinding().remove(id).then(function(){
       if(MdEditor && MdEditor.deleteImagesOfText) MdEditor.deleteImagesOfText(ownText);
+      if(window.TaskFiles) TaskFiles.deleteForText(ownText); // файлы и видео задачи (taskfiles.js)
     }).catch(logGroupArchiveSyncError);
     if(MdEditor && MdEditor.markMediaReferencesDirty) MdEditor.markMediaReferencesDirty();
   }
@@ -8353,7 +8377,23 @@
   function registerFileRegistryAdapter(kind, adapters){
     FILE_REGISTRY_ADAPTERS[kind] = adapters;
   }
-  registerFileRegistryAdapter("desk", Desk.imageAdapter); // картинки «Стола» (desk.js 7.0) — тот же реестр/реле байт, что у картинок заметок
+  registerFileRegistryAdapter("desk", Desk.imageAdapter);
+  // Видео и файлы, прикреплённые к задачам (taskfiles.js, 08.12): два вида реестра — «tvideo» и «tfile»; по Wi-Fi идут любого размера,
+  // через облако — только небольшие и только при включённой облачной синхронизации (общий механизм реестра файлов)
+  if(window.TaskFiles){
+    registerFileRegistryAdapter("tvideo", TaskFiles.adapter("tvideo"));
+    registerFileRegistryAdapter("tfile", TaskFiles.adapter("tfile"));
+    TaskFiles.init({
+      escapeHtml: escapeHtml,
+      toast: function(t){ showShortToast(t, 3600); },
+      log: function(m){ if(window.Debug) window.Debug.log(m); },
+      onAdded: function(kind, id, name, size){ registerFileInRegistry(kind, id, name, size); },
+      onRemoved: function(kind, id){ registerFileDeletion(kind, id); },
+      getAllTexts: function(){ return collectTaskAndCommentTextsForMediaScan(); },
+      openImage: function(url, name){ if(MdEditor && MdEditor.openImageViewer) MdEditor.openImageViewer(url, name); },
+      openBook: function(file){ openViewedBook(file); }
+    });
+  } // картинки «Стола» (desk.js 7.0) — тот же реестр/реле байт, что у картинок заметок
 
   // ===================== МОЙ ПОЧТОВЫЙ БЛОКНОТ (md-редактор) =====================
   // Логика вкладки "Мои заметки" (первая боковая вкладка второго набора, settingsTabSet2Btn1 /
@@ -9242,6 +9282,11 @@
           taskAttachDialogOpen = false;
           return;
         }
+        // не картинка (видео, архив, документ…) — вложение-файл: taskfiles.js, маркер «⟦id|имя⟧»
+        if(window.TaskFiles && !TaskFiles.isImageFile(file)){
+          attachTaskFile(file, target);
+          return;
+        }
         // Метка «![[загрузка…]]» вставляется в поле СРАЗУ (пережатие + запись в хранилище идут сотни мс, а на
         // больших фото и секунды — раньше текст картинки появлялся только после них). Когда имя файла известно,
         // метка заменяется на настоящее «![[имя]]». Всё это время taskAttachDialogOpen остаётся взведённым,
@@ -9312,6 +9357,60 @@
         });
       });
     }
+  }
+
+  // Видео/любой файл к задаче: метка «⟦загрузка N…⟧» сразу, потом настоящий маркер (тот же порядок, что у картинки выше)
+  var taskFileSeq = 0;
+  function attachTaskFile(file, target){
+    taskFileSeq++;
+    var placeholder = "\u27e6загрузка " + taskFileSeq + "…\u27e7";
+    var node = insertTextIntoTaskEditable(target.editable, target.range, placeholder, true);
+    function dropPlaceholder(){
+      if(node && document.body.contains(node)){
+        var ed = target.editable;
+        if(node.parentNode) node.parentNode.removeChild(node);
+        if(ed && document.body.contains(ed)) ed.dispatchEvent(new Event("input", { bubbles: true }));
+      } else if(target.taskId){
+        var tk0 = getTaskById(target.taskId);
+        if(tk0 && String(tk0.c.text || "").indexOf(placeholder) !== -1) setTaskText(target.taskId, String(tk0.c.text).split(placeholder).join("").trim());
+      }
+    }
+    showShortToast("Сохраняю файл «" + file.name + "»…", 2500);
+    TaskFiles.addFile(file).then(function(res){
+      var token = res.token;
+      if(node && document.body.contains(node) && document.body.contains(target.editable)){
+        node.textContent = token;
+        var ed2 = target.editable;
+        try{
+          var sel2 = window.getSelection();
+          if(sel2 && document.activeElement === ed2){
+            var r2 = document.createRange();
+            r2.setStartAfter(node);
+            r2.collapse(true);
+            sel2.removeAllRanges();
+            sel2.addRange(r2);
+          }
+        }catch(eSel){}
+        ed2.dispatchEvent(new Event("input", { bubbles: true }));
+        saveTaskEditableNow(ed2);
+        return;
+      }
+      if(target.taskId){
+        var tk = getTaskById(target.taskId);
+        if(tk){
+          var prev = String(tk.c.text || "");
+          setTaskText(target.taskId, prev.indexOf(placeholder) !== -1 ? prev.split(placeholder).join(token) : (prev ? prev + "\n" : "") + token);
+        }
+        return;
+      }
+      if(!node && document.body.contains(target.editable)) insertTextIntoTaskEditable(target.editable, target.range, token);
+    }).catch(function(e){
+      dropPlaceholder();
+      showShortToast("Не удалось сохранить файл: " + (e && e.message ? e.message : e), 5000);
+      if(target.editable && document.body.contains(target.editable)) target.editable.focus();
+    }).then(function(){
+      taskAttachDialogOpen = false;
+    });
   }
 
   // Без сохранённого range (или если сохранённый узел уже не в DOM — строка успела перерисоваться,
@@ -9475,6 +9574,8 @@
         "bibleUserDisplayName_v1": "отображаемое имя в группе",
         "bibleFileSyncEnabled_v1": "переключатель облачной синхронизации картинок",
         "bibleBooksSyncEnabled_v1": "переключатель синхронизации книг по Wi-Fi",
+        "bibleLanVideoEnabled_v1": "переключатель передачи видео из задач по Wi-Fi",
+        "bibleLanFilesEnabled_v1": "переключатель передачи файлов из задач по Wi-Fi",
         "bibleBooksLanStamps_v1": "метки добавления/удаления книг для обмена по Wi-Fi",
         "bibleFilesLanStamps_images_v1": "метки добавления/удаления картинок заметок для обмена по Wi-Fi",
         "bibleFilesLanStamps_desk_v1": "метки добавления/удаления картинок «Стола» для обмена по Wi-Fi",
@@ -9586,8 +9687,8 @@
       }
     },
     opfs: {
-      include: { "images": "картинки заметок (папка images/ в архиве)", "books": "книги (папка books/ в архиве)" },
-      exclude: { "book_covers": "обложки создаются при первом открытии книги (решение заказчика)" }
+      include: { "images": "картинки заметок (папка images/ в архиве)", "books": "книги (папка books/ в архиве)", "taskfiles": "видео и файлы, прикреплённые к задачам (папка taskfiles/ в архиве)" },
+      exclude: { "book_covers": "обложки создаются при первом открытии книги (решение заказчика)", "taskfiles_thumbs": "кадры видео для квадратиков, создаются заново" }
     },
     cacheApi: {
       excludeNames: {
@@ -9929,7 +10030,22 @@
     return (crc ^ 0xFFFFFFFF) >>> 0;
   }
 
-  // Собирает валидный ZIP (метод STORED, без сжатия) из списка файлов {name, content: Uint8Array} —
+  // CRC32 большого файла кусками по 8 МБ (Blob/File из OPFS), без загрузки целиком. Promise<number>
+  function crc32Blob(blob){
+    crc32Bytes(new Uint8Array(0)); // таблица
+    var table = crc32Bytes.table, crc = 0xFFFFFFFF, off = 0;
+    function next(){
+      if(off >= blob.size) return Promise.resolve((crc ^ 0xFFFFFFFF) >>> 0);
+      return blob.slice(off, off + 8 * 1024 * 1024).arrayBuffer().then(function(buf){
+        var u = new Uint8Array(buf);
+        for(var i = 0; i < u.length; i++) crc = table[(crc ^ u[i]) & 0xFF] ^ (crc >>> 8);
+        off += u.length;
+        return next();
+      });
+    }
+    return next();
+  }
+  // Собирает валидный ZIP (метод STORED, без сжатия) из списка файлов {name, content: Uint8Array} (или {name, blob, crc} для больших) —
   // минимальная, но полностью рабочая реализация формата, без сторонних библиотек.
   function buildZipBlob(files){
     var encoder = new TextEncoder();
@@ -9938,9 +10054,10 @@
 
     files.forEach(function(f){
       var nameBytes = encoder.encode(f.name);
-      var data = f.content;
-      var crc = crc32Bytes(data);
-      var size = data.length;
+      // запись-blob (файлы задач, taskfiles/): размер и CRC посчитаны заранее (crc32Blob), сам файл в память не читается
+      var data = f.blob ? f.blob : f.content;
+      var crc = f.blob ? (f.crc >>> 0) : crc32Bytes(data);
+      var size = f.blob ? f.blob.size : data.length;
       var dosDate = 0x21, dosTime = 0;
 
       var lh = new Uint8Array(30 + nameBytes.length);
@@ -9981,7 +10098,7 @@
       ch.set(nameBytes, 46);
       centralParts.push(ch);
 
-      offset += lh.length + data.length;
+      offset += lh.length + size;
     });
 
     var centralSize = centralParts.reduce(function(a,p){ return a+p.length; }, 0);
@@ -10040,8 +10157,26 @@
       Promise.all([
         MdEditor && MdEditor.getImageFilesForExport ? MdEditor.getImageFilesForExport() : Promise.resolve([]),
         getBookFilesForExport(),
-        collectDeviceSettingsForExport()
+        collectDeviceSettingsForExport(),
+        (window.TaskFiles ? TaskFiles.listForExport() : Promise.resolve([]))
       ]).then(function(results){
+        var imageFiles = results[0] || [];
+        var bookFiles = results[1] || [];
+        var deviceSettings = results[2] || null;
+        var taskFileList = results[3] || [];
+        // CRC больших файлов считается заранее (по кускам); zip без Zip64 не вмещает файл и весь архив больше ~4 ГБ — лишнее пропускается
+        var ZIP_LIMIT = 4000 * 1024 * 1024, zipTotal = 0, skippedTaskFiles = [];
+        zipTotal += imageFiles.reduce(function(a, f){ return a + f.data.length; }, 0) + bookFiles.reduce(function(a, f){ return a + f.data.length; }, 0);
+        var taskFilesReady = taskFileList.filter(function(f){
+          if(zipTotal + f.blob.size > ZIP_LIMIT){ skippedTaskFiles.push(f.name.replace(/^[a-z0-9]{8,24}__/, "")); return false; }
+          zipTotal += f.blob.size;
+          return true;
+        });
+        return Promise.all(taskFilesReady.map(function(f){
+          return crc32Blob(f.blob).then(function(crc){ f.crc = crc; return f; });
+        })).then(function(done){ return { results: results, taskFiles: done, skippedTaskFiles: skippedTaskFiles }; });
+      }).then(function(pack){
+        var results = pack.results;
         var imageFiles = results[0] || [];
         var bookFiles = results[1] || [];
         var deviceSettings = results[2] || null;
@@ -10072,6 +10207,7 @@
           "Папка tasks/ — задачи (tasks.json), читаемая копия того же, что уже есть в rawState.data.\n" +
           "Папка images/ — картинки, вставленные в заметки.\n" +
           "Папка books/ — загруженные книги (fb2 и др.).\n" +
+          "Папка taskfiles/ — видео и файлы, прикреплённые к задачам (имя «<id>__<имя файла>»; в тексте задачи они отмечены как ⟦id|имя⟧).\n" +
           "- notesIndex: id заметок (чтобы после импорта заметки книг и «последняя открытая заметка» остались привязаны)\n" +
           "- deviceSettings: настройки устройства (переключатели интерфейса, ссылки S-89/workbooks, настройки flibusta, код синхронизации, размеры шрифта, даты открытия заметок). formatVersion раздела: " + DEVICE_SETTINGS_FORMAT_VERSION + ", формат архива: " + EXPORT_FORMAT_VERSION + ".\n" +
           "Не переносятся: подложка бланка S-89 (приходит через облако после ввода кода и первого открытия вкладки), обложки книг (создаются при первом открытии книги), кэши и технические ключи.\n"
@@ -10085,6 +10221,7 @@
         taskFiles.forEach(function(f){ zipFiles.push({name:"tasks/" + f.name, content:f.data}); });
         imageFiles.forEach(function(f){ zipFiles.push({name:"images/" + f.name, content:f.data}); });
         bookFiles.forEach(function(f){ zipFiles.push({name:"books/" + f.name, content:f.data}); });
+        pack.taskFiles.forEach(function(f){ zipFiles.push({name:"taskfiles/" + f.name, blob:f.blob, crc:f.crc}); });
 
         var blob = buildZipBlob(zipFiles);
         var url = URL.createObjectURL(blob);
@@ -10096,6 +10233,9 @@
         document.body.removeChild(a);
         setTimeout(function(){ URL.revokeObjectURL(url); }, 4000);
         showExportSavedNotice();
+        if(pack.skippedTaskFiles.length){
+          try{ alert("В архив не поместились (предел ZIP ≈ 4 ГБ), перенесите вручную: " + pack.skippedTaskFiles.join(", ")); }catch(e){}
+        }
       }).catch(function(e){
         console.error("Ошибка экспорта:", e);
         alert("Не удалось собрать архив с данными. Попробуйте ещё раз.");
@@ -10157,7 +10297,7 @@
           throw new Error("no_raw_state");
         }
         var jmeta = extractArchiveMeta(parsed);
-        return { rawStateData: parsed.rawState.data, noteEntries: [], imageEntries: [], bookEntries: [],
+        return { rawStateData: parsed.rawState.data, noteEntries: [], imageEntries: [], bookEntries: [], taskFileEntries: [],
           formatVersion: jmeta.formatVersion, deviceSettings: jmeta.deviceSettings, notesIndex: jmeta.notesIndex };
       });
     }
@@ -10205,7 +10345,15 @@
         bookEntries.push({ name: rel.slice(rel.lastIndexOf("/") + 1), data: e.data });
       });
 
-      return { rawStateData: parsed.rawState.data, noteEntries: noteEntries, imageEntries: imageEntries, bookEntries: bookEntries,
+      var taskFileEntries = [];
+      entries.forEach(function(e){
+        if(e.path.indexOf("taskfiles/") !== 0) return;
+        var rel = e.path.slice("taskfiles/".length);
+        if(!rel) return;
+        taskFileEntries.push({ name: rel.slice(rel.lastIndexOf("/") + 1), data: e.data });
+      });
+
+      return { rawStateData: parsed.rawState.data, noteEntries: noteEntries, imageEntries: imageEntries, bookEntries: bookEntries, taskFileEntries: taskFileEntries,
         formatVersion: meta.formatVersion, deviceSettings: meta.deviceSettings, notesIndex: meta.notesIndex };
     });
   }
@@ -10251,6 +10399,7 @@
     { key: "tasks", label: "Задачи", countFrom: null },
     { key: "images", label: "Картинки заметок", countFrom: "imageEntries" },
     { key: "books", label: "Книги", countFrom: "bookEntries" },
+    { key: "taskfiles", label: "Видео и файлы, прикреплённые к задачам (добавляются к имеющимся)", countFrom: "taskFileEntries" },
     { key: "all", label: "Всё остальное (прогресс чтения, счётчик часов, настроение, цели, комментарии)", countFrom: null },
     { key: "device", label: "Настройки устройства и код синхронизации (после импорта приложение перезагрузится)", countFrom: null }
   ];
@@ -10269,6 +10418,7 @@
       if(def.key === "notes") return payload.noteEntries.length > 0;
       if(def.key === "images") return payload.imageEntries.length > 0;
       if(def.key === "books") return payload.bookEntries.length > 0 || bookKeysFound;
+      if(def.key === "taskfiles") return !!(payload.taskFileEntries && payload.taskFileEntries.length);
       if(def.key === "tasks") return taskKeysFound;
       if(def.key === "device") return !!(payload.deviceSettings && typeof payload.deviceSettings === "object");
       return true; // "all" — data.json (и в нём rawState.data) есть у любого валидного файла
@@ -10394,6 +10544,9 @@
     }
     if(selection.books){
       jobs.push(replaceAllBooksFromEntries(payload.bookEntries));
+    }
+    if(selection.taskfiles && window.TaskFiles){
+      jobs.push(TaskFiles.restoreFromEntries(payload.taskFileEntries || []));
     }
 
     modalBox.innerHTML = modalHeader("Восстанавливаю…", "Это может занять некоторое время, если в архиве много картинок или книг.");
@@ -12312,6 +12465,9 @@
       var t = getTaskById(id);
       if(!t) return;
       var txt = calendarTaskText(title, images);
+      // вложения-файлы «⟦id|имя⟧» форма календаря не показывает — при правке они сохраняются как были
+      var keptFiles = String(t.c.text || "").match(/\u27e6[a-z0-9]{8,24}\|[^\u27e6\u27e7\n]*\u27e7/g);
+      if(keptFiles && keptFiles.length) txt = (txt ? txt + " " : "") + keptFiles.join(" ");
       if(!txt || t.c.text === txt) return;
       t.c.text = txt;
       saveTaskData(id, t.c);
@@ -13772,11 +13928,28 @@
   // скачиваются, не удаляются по тумбстоуну. Уже лежащие в облаке с прошлого раза записи это не
   // трогает — они просто перестают опрашиваться, пока флаг включён.
   var BOOKS_SYNC_ENABLED_KEY = "bibleBooksSyncEnabled_v1";
+  // 08.12: по умолчанию включено (нет записи — значит включено); выключает только явный «0»
   function getBooksSyncEnabled(){
-    try{ return localStorage.getItem(BOOKS_SYNC_ENABLED_KEY) === "1"; }catch(e){ return false; }
+    try{ return localStorage.getItem(BOOKS_SYNC_ENABLED_KEY) !== "0"; }catch(e){ return true; }
   }
   function setBooksSyncEnabled(value){
     try{ localStorage.setItem(BOOKS_SYNC_ENABLED_KEY, value ? "1" : "0"); }catch(e){}
+  }
+  // 08.12: файлы, прикреплённые к задачам (taskfiles.js), по Wi-Fi — две галочки рядом с книгами, обе включены по умолчанию.
+  // Локальные флаги устройства (как «Синхронизировать книги»): «видео» и «различные файлы (архивы и т.п.)».
+  var LAN_VIDEO_KEY = "bibleLanVideoEnabled_v1";
+  var LAN_FILES_KEY = "bibleLanFilesEnabled_v1";
+  function getLanVideoEnabled(){
+    try{ return localStorage.getItem(LAN_VIDEO_KEY) !== "0"; }catch(e){ return true; }
+  }
+  function setLanVideoEnabled(value){
+    try{ localStorage.setItem(LAN_VIDEO_KEY, value ? "1" : "0"); }catch(e){}
+  }
+  function getLanFilesEnabled(){
+    try{ return localStorage.getItem(LAN_FILES_KEY) !== "0"; }catch(e){ return true; }
+  }
+  function setLanFilesEnabled(value){
+    try{ localStorage.setItem(LAN_FILES_KEY, value ? "1" : "0"); }catch(e){}
   }
   // 08.12: книги через интернет не ходят ВООБЩЕ — ни реестр, ни байты, ни заявки, ни тумбстоуны. Их передаёт только Wi-Fi / точка
   // доступа (раздел «КНИГИ ПО WI-FI» в конце файла); флаг getBooksSyncEnabled теперь означает именно это. Гейт стоит в тех же трёх
@@ -21824,6 +21997,9 @@
           : '') +
         '<div class="settings-row"><span>Синхронизировать книги</span><input type="checkbox" id="settingsBooksSyncCb"' + (booksSyncOn ? " checked" : "") + '></div>' +
         '<div class="modal-note">Книги передаются только по Wi-Fi или точке доступа (нужна галочка выше) — через интернет они не ходят.</div>' +
+        '<div class="settings-row"><span>Передавать через вай-фай видео в рамках устройства одного аккаунта</span><input type="checkbox" id="settingsLanVideoCb"' + (getLanVideoEnabled() ? " checked" : "") + '></div>' +
+        '<div class="settings-row"><span>Передавать различные файлы, например архивы, через вай-фай в рамках одного аккаунта</span><input type="checkbox" id="settingsLanFilesCb"' + (getLanFilesEnabled() ? " checked" : "") + '></div>' +
+        '<div class="modal-note">Видео и файлы из задач. Через интернет идут только небольшие (если включена облачная синхронизация), большие — только по Wi-Fi.</div>' +
         // только Андроид 10 и ниже: файлы больше 10 МБ (книги, видео, картинки и любые другие) по Wi-Fi идут, только если галочка включена
         (isOldAndroidForLan() ?
           '<div class="settings-row"><span>Это устройство на Андроид 10 или ниже. Передавать через вай-фай файлы более 10 мб? Это могут быть книги, видео, изображения и прочее.</span><input type="checkbox" id="settingsLanBigFilesCb"' + (getLanBigFilesEnabled() ? " checked" : "") + '></div>'
@@ -21947,6 +22123,22 @@
       booksSyncCb.addEventListener("change", function(){
         setBooksSyncEnabled(this.checked);
         if(this.checked) lanSyncSoon(); // сразу сверить книги с устройствами рядом
+      });
+    }
+
+    // видео и прочие файлы из задач: локальные флаги этого устройства
+    var lanVideoCb = document.getElementById("settingsLanVideoCb");
+    if(lanVideoCb){
+      lanVideoCb.addEventListener("change", function(){
+        setLanVideoEnabled(this.checked);
+        if(this.checked) lanSyncSoon();
+      });
+    }
+    var lanFilesCb = document.getElementById("settingsLanFilesCb");
+    if(lanFilesCb){
+      lanFilesCb.addEventListener("change", function(){
+        setLanFilesEnabled(this.checked);
+        if(this.checked) lanSyncSoon();
       });
     }
 
@@ -26910,6 +27102,8 @@
     // +N+ в начале текста — отметка «агент N не доработал»: агенту она не нужна, а fix.zip уходит именно ему и в тот же диалог
     var mk = plain ? null : claudeTaskMarkTarget(task);
     var rawText = claudeMarkStrip(String(task.c.text || "")).trim();
+    // видео и файлы из задачи агенту не передаются — остаётся пометка с именем
+    rawText = rawText.replace(/\u27e6[a-z0-9]{8,24}\|([^\u27e6\u27e7\n]*)\u27e7/g, function(m, nm){ return "[вложение: " + nm + "]"; });
     var resume = false;
     if(mk){
       tabId = mk.tabId;
@@ -27954,6 +28148,7 @@
     // вставленную только в неё
     if(MdEditor && MdEditor.markMediaReferencesDirty) MdEditor.markMediaReferencesDirty();
     if(MdEditor && MdEditor.deleteImagesOfText) MdEditor.deleteImagesOfText(ownText);
+    if(window.TaskFiles) TaskFiles.deleteForText(ownText); // файлы и видео задачи (taskfiles.js)
   }
   // выполненные задачи по дням (ключи "taskcompletion:", не удаляются — используются и в
   // детализации дня "Карты дней года", и в экспорте)
@@ -28092,6 +28287,7 @@
     // см. пояснение у setTaskText выше
     if(MdEditor && MdEditor.markMediaReferencesDirty) MdEditor.markMediaReferencesDirty();
     if(MdEditor && MdEditor.deleteImagesOfText) MdEditor.deleteImagesOfText(ownText);
+    if(window.TaskFiles) TaskFiles.deleteForText(ownText); // файлы и видео задачи (taskfiles.js)
   }
   // «В архив»: запись уходит из списка и из «Напоминалки», но остаётся в хранилище навсегда.
   // Пустой комментарий (нечего хранить) просто удаляется.
@@ -28431,7 +28627,7 @@
         '<button type="button" class="task-icon-btn comment-top-btn" title="В начало списка">' + ARROW_TOP_ICON_SVG + '</button>' +
         '<button type="button" class="task-icon-btn comment-bottom-btn" title="В конец списка">' + ARROW_BOTTOM_ICON_SVG + '</button>' +
         '<button type="button" class="task-icon-btn comment-archive-btn" title="В архив">' + COMMENT_ARCHIVE_ICON_SVG + '</button>' +
-        '<button type="button" class="task-icon-btn task-attach-btn" title="Вставить картинку">' + PAPERCLIP_ICON_SVG + '</button>' +
+        '<button type="button" class="task-icon-btn task-attach-btn" title="Прикрепить файл">' + PAPERCLIP_ICON_SVG + '</button>' +
       '</span></span>';
     var editable = document.getElementById("commentEditable_" + id);
     if(!editable) return;
@@ -30233,7 +30429,7 @@
         (isProjectsTab ? '<button type="button" class="task-icon-btn task-next-btn" title="Все задачи проекта">' + LINK_NEXT_ICON_SVG + '</button>' : '') +
         '<button type="button" class="task-icon-btn task-copy-btn" title="Копировать">' + COPY_ICON_SVG + '</button>' +
         taskLinkBtnHtml(task) +
-        '<button type="button" class="task-icon-btn task-attach-btn" title="Вставить картинку">' + PAPERCLIP_ICON_SVG + '</button>' +
+        '<button type="button" class="task-icon-btn task-attach-btn" title="Прикрепить файл">' + PAPERCLIP_ICON_SVG + '</button>' +
         taskVideoBtnHtml(task) +
         '<button type="button" class="task-flag-dot' + flagClass + '" data-id="' + id + '" title="Приоритет"><span class="task-flag-dot-inner"></span></button>' +
         taskWorktasksBtnHtml(task, id) +
@@ -30829,7 +31025,7 @@
           '<button type="button" class="task-icon-btn task-bottom-btn" title="В конец списка">' + ARROW_BOTTOM_ICON_SVG + '</button>' +
           '<button type="button" class="task-icon-btn task-copy-btn" title="Копировать">' + COPY_ICON_SVG + '</button>' +
           taskLinkBtnHtml(task) +
-          '<button type="button" class="task-icon-btn task-attach-btn" title="Вставить картинку">' + PAPERCLIP_ICON_SVG + '</button>' +
+          '<button type="button" class="task-icon-btn task-attach-btn" title="Прикрепить файл">' + PAPERCLIP_ICON_SVG + '</button>' +
           taskVideoBtnHtml(task) +
           '<button type="button" class="task-flag-dot' + flagClass + '" data-id="' + id + '" title="Приоритет"><span class="task-flag-dot-inner"></span></button>' +
           taskWorktasksBtnHtml(task, id) +
@@ -32561,6 +32757,42 @@
     return step();
   }
 
+  // Потоковый приём (08.12, видео и файлы из задач): куски пишутся прямо в файл, в памяти — один кусок. sink: {begin(total), write(bytes)}.
+  // Resolve: true — файл принят целиком; false — сосед файл не отдаёт (ответ off / none на первом куске). Сбой сети помечен e.lanNet.
+  function lanPullFileToSink(ctx, channel, params, sink){
+    var total = 0, off = 0, started = false;
+    function step(){
+      var req = {};
+      Object.keys(params).forEach(function(k){ req[k] = params[k]; });
+      req.o = off;
+      req.n = LAN_FILE_CHUNK;
+      return ctx.request(channel, req).catch(function(e){
+        if(e && typeof e === "object") e.lanNet = true;
+        throw e;
+      }).then(function(r){
+        if(!r || r.off || r.none || typeof r.b64 !== "string"){
+          if(off === 0) return false;
+          throw new Error("сосед перестал отдавать файл");
+        }
+        if(typeof r.total !== "number" || !(r.total > 0)) throw new Error("сосед не сообщил размер файла");
+        return base64ToBytesAsync(r.b64).then(function(bytes){
+          var first = Promise.resolve();
+          if(!started){ started = true; total = r.total; first = Promise.resolve(sink.begin(total)); }
+          else if(r.total !== total) throw new Error("размер файла изменился во время передачи");
+          return first.then(function(){
+            if(typeof r.o === "number" && r.o !== off) throw new Error("кусок пришёл не с того места");
+            if(bytes.length === 0 || bytes.length > LAN_FILE_CHUNK || off + bytes.length > total) throw new Error("неверный размер куска");
+            return sink.write(bytes);
+          }).then(function(){
+            off += bytes.length;
+            return off < total ? step() : true;
+          });
+        });
+      });
+    }
+    return step();
+  }
+
   // ===================== КНИГИ ПО WI-FI (178.2, 08.12; куски и без лимита размера — 179.0) =====================
   // Книги по интернету не ходят совсем — только по Wi-Fi / точке доступа, и только если включены обе галочки: «Использовать вай-фай…»
   // (на всём аккаунте) и «Синхронизировать книги» (на этом устройстве).
@@ -32796,7 +33028,7 @@
   var lanExtraCache = null;
   function lanOn(){ return hasLanSyncBridge() && isLanSyncEnabled(); }
   function lanPokeSoon(){ try{ if(lanSyncCtl) lanSyncCtl.scheduleSync(400); }catch(e){} }
-  var LAN_FILE_KINDS = {images: "imgs", desk: "deskimg"};
+  var LAN_FILE_KINDS = {images: "imgs", desk: "deskimg", tvideo: "tvid", tfile: "tfil"};
   function lanFileStampsKey(kind){ return "bibleFilesLanStamps_" + kind + "_v1"; }
   function lanFileStampsRead(kind){
     try{
@@ -32818,10 +33050,11 @@
     if(typeof n !== "string" || !n || n.length > 200 || n.charAt(0) === "." || /[\\\/\u0000-\u001f]/.test(n)) return ""; // имя зашито в тексты заметок как есть: не переписываем, а отвергаем
     return n;
   }
-  function lanFileChannelsFor(LC, kind, isHash, safeName, verify){
+  function lanFileChannelsFor(LC, kind, isHash, safeName, verify, enabledFn){
     return LC.fileChannels({
       name: LAN_FILE_KINDS[kind],
-      isEnabled: lanOn,
+      isEnabled: function(){ return lanOn() && (!enabledFn || enabledFn()); },
+      pullStream: lanPullFileToSink,
       adapter: function(){ return FILE_REGISTRY_ADAPTERS[kind]; },
       readStamps: function(){ return lanFileStampsRead(kind); },
       writeStamps: function(m){ lanFileStampsWrite(kind, m); },
@@ -32881,6 +33114,13 @@
       list = list.concat(lanFileChannelsFor(LC, "images", booksLanIsHash, lanImageSafeName, function(h, bytes){
         return sha256Hex(bytes.buffer).then(function(hex){ return hex === h; });
       }));
+      if(window.TaskFiles){
+        // видео и файлы задач: id случайный (не хэш), байты идут потоком; каждый вид включается своей галочкой на вкладке «Синхронизация»
+        var taskIdOk = function(h){ return typeof h === "string" && TaskFiles.ID_RE.test(h); };
+        var taskNameOk = function(n){ return (typeof n === "string" && n && n.length <= 130 && n.charAt(0) !== "." && !/[\\\/\u0000-\u001f]/.test(n)) ? n : ""; };
+        list = list.concat(lanFileChannelsFor(LC, "tvideo", taskIdOk, taskNameOk, null, getLanVideoEnabled));
+        list = list.concat(lanFileChannelsFor(LC, "tfile", taskIdOk, taskNameOk, null, getLanFilesEnabled));
+      }
       list = list.concat(lanFileChannelsFor(LC, "desk", function(h){ return typeof h === "string" && /^[A-Za-z0-9_\-]{1,80}$/.test(h); }, function(n){
         return (typeof n === "string" && /^[A-Za-z0-9_\-]{1,80}$/.test(n)) ? n : "";
       }, null));

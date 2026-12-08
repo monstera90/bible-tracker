@@ -1,4 +1,5 @@
 package com.app.lifetracker
+// Версия: 2.1 (08.12) — `buildViewIntent`: системный выбор программы для файла из задачи (мост openStaged). Откат: FileSaver.kt 2.0.
 // Версия: 2.0 (22.11) — ТЗ «скачивание файлов» (TZ_downloads.md 1.1), этап 4 (6.7): место сохранения выбирает `DownloadTarget.resolve` (папка пользователя по типу файла, иначе «Загрузки»); в ответе `finish` — `where` и `note`. Откат: FileSaver.kt 1.0.
 
 import android.content.ClipData
@@ -295,6 +296,28 @@ class FileSaver(private val context: Context) {
         send.clipData = clip
         send.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         return Intent.createChooser(send, title ?: "").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+    }
+
+    /**
+     * «Открыть с помощью»: системный выбор программы для последнего файла, подготовленного через beginStage (файлы задач).
+     * Остальные подготовленные файлы удаляются, список очищается. null — файлов нет.
+     */
+    fun buildViewIntent(title: String?): Intent? {
+        val items: List<Pair<File, String>>
+        synchronized(staged) {
+            items = staged.toList()
+            staged.clear()
+        }
+        if (items.isEmpty()) return null
+        items.dropLast(1).forEach { deleteQuietly(it.first) }
+        val (file, mime) = items.last()
+        val uri = FileProvider.getUriForFile(context, AUTHORITY, file)
+        val view = Intent(Intent.ACTION_VIEW).apply {
+            setDataAndType(uri, mime)
+            clipData = ClipData.newRawUri(file.name, uri)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        return Intent.createChooser(view, title ?: "").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
     }
 
     /** Сбрасывает подготовленные, но не отправленные файлы. */

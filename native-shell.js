@@ -1,5 +1,6 @@
 /* ===========================================================================
    native-shell.js
+   Версия: 2.1 (08.12) — `window.LTOpenFileExternal(file, name)`: файл из задачи открывается системным выбором программы (мост `openStaged`). Откат: native-shell.js 2.0.
    Версия: 2.0 (05.12) — структурная правка: `LTNotify.setAgentInboxWatch(cfg)` — основное устройство сообщает оболочке, где искать «ящик запросов агенту» в облаке (my.js, `claudeInboxWatchPush`); оболочка заглядывает в него в уже работающем фоновом опросе и будит страницу. На старом APK (нет моста `setAgentInboxWatch`) метод возвращает false, всё работает по-прежнему. Откат: native-shell.js 1.2.
    Версия: 1.2 (09.10) — добавлена эмуляция navigator.virtualKeyboard (раздел 4): в WebView этого API нет, поэтому подъём
    текста задачи/заметки над клавиатурой (initTaskKeyboardLift в my.js) в APK не включался. Нужен APK с мостом версии 4
@@ -235,6 +236,20 @@
     } catch (e) {
       logDebug("не удалось определить navigator.share: " + (e && e.message ? e.message : e));
     }
+  }
+
+  // «Открыть в другой программе» (файлы задач, taskfiles.js): файл копируется во временную папку (как для «Поделиться») и
+  // открывается системным выбором программы (мост openStaged). Возвращает Promise; в браузере без оболочки функции нет.
+  if (has("beginStage") && has("finishStage") && has("openStaged") && canSave()) {
+    window.LTOpenFileExternal = function (file, name) {
+      var f = file;
+      if (name && file.name !== name) {
+        try { f = new File([file], name, { type: file.type || "" }); } catch (e) {}
+      }
+      return stageFiles([f]).then(function () {
+        if (!N.openStaged(name || f.name || "")) throw new Error("не удалось открыть выбор программы");
+      });
+    };
   }
 
   // ---------------------------------------------------------------------------

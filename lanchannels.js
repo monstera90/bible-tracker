@@ -1,4 +1,6 @@
 // lanchannels.js
+// Версия: 1.1 (08.12) — файловые каналы умеют потоковую передачу: если у адаптера есть readLocalSlice / beginIncoming (а у вызывающего pullStream),
+// большой файл (видео, архив) отдаётся и принимается кусками, без загрузки целиком в память (файлы задач, taskfiles.js). Остальное — как в 1.0.
 // Версия: 1.0 (08.12)
 //
 // Каналы обмена по Wi-Fi для lansync.js: записи с метками времени (заметки, подложка S-89, профили автоматизаций) и файлы с метками
@@ -128,6 +130,9 @@
   //    chunk — размер куска; myLimit() → до какого размера принимаем и отдаём (Infinity — без предела);
   //    peerLimit(remote) → то же для соседа по его списку; pull(ctx, канал, параметры, ожидаемый размер, onProgress) → Promise<Uint8Array|null>
   //    (качает кусками; сбой сети помечен e.lanNet); toB64(Uint8Array) → Promise<string>; poke() — начать сверку; onChanged(); now().
+  //    Необязательно, для больших файлов (видео и т.п., taskfiles.js): adapter().readLocalSlice(хэш, имя, смещение, размер) → {total, bytes}
+  //    (отдача куска без чтения всего файла) и adapter().beginIncoming(хэш, имя, total) → {write(bytes), finish(), abort()} вместе с
+  //    pullStream(ctx, канал, параметры, {begin(total), write(bytes)}) → Promise<bool> (приём кусок за куском прямо в файл).
   function fileChannels(o) {
     var log = typeof o.log === 'function' ? o.log : function () {};
     var now = typeof o.now === 'function' ? o.now : Date.now;
@@ -214,10 +219,35 @@
           needPoke = true;
         });
         var got = 0;
+        var ad = o.adapter();
+        var streaming = !!(ad && typeof ad.beginIncoming === 'function' && typeof o.pullStream === 'function');
+        // Потоковый приём (большие файлы: видео и т.п.): куски пишутся в файл по мере прихода, в памяти — только один кусок.
+        // Файл появляется на диске только после finish(); при сбое abort() ничего не оставляет.
+        function pullStreaming(h, f) {
+          var sink = null;
+          function begin(total) {
+            if (total > myLimit()) throw new Error('файл больше предела этого устройства');
+            return Promise.resolve(ad.beginIncoming(h, o.safeName(f.n), total)).then(function (s) { sink = s; });
+          }
+          function write(bytes) { return Promise.resolve(sink.write(bytes)); }
+          return Promise.resolve(o.pullStream(ctx, o.name + 'get', { h: h }, { begin: begin, write: write })).then(function (ok) {
+            if (!ok) { if (sink) { try { sink.abort(); } catch (e) { /* ignore */ } } return null; }
+            return Promise.resolve(sink.finish()).then(function () { setStamp(h, f.t | 0, 0); got++; });
+          }).catch(function (e) {
+            if (sink) { try { sink.abort(); } catch (e2) { /* ignore */ } }
+            throw e;
+          });
+        }
         return seq(pull, function (h) {
           var f = rf[h];
           function onProgress(done, total) {
             if (total > myLimit()) throw new Error('файл больше предела этого устройства');
+          }
+          if (streaming) {
+            return pullStreaming(h, f).catch(function (e) {
+              if (e && e.lanNet) throw e; // связь оборвалась — сверка прерывается
+              log('LAN ' + o.name + ': не удалось принять «' + f.n + '» — ' + errText(e));
+            });
           }
           return Promise.resolve(o.pull(ctx, o.name + 'get', { h: h }, 0, onProgress)).then(function (bytes) {
             if (!bytes) return null;
@@ -249,6 +279,18 @@
         if (size > myLimit() || off >= size) return { none: true };
         var bytes = new Uint8Array(buf, off, Math.min(want, size - off));
         return Promise.resolve(o.toB64(bytes)).then(function (b64) { return { n: name, total: size, o: off, b64: b64 }; });
+      }
+      var ad = o.adapter();
+      // Адаптер умеет отдавать кусок файла, не читая его целиком (большие файлы): берём только нужные байты
+      if (ad && typeof ad.readLocalSlice === 'function') {
+        return Promise.resolve(ad.getLocalManifest()).then(function (manifest) {
+          var name = manifest && manifest[h];
+          if (!name) return { none: true };
+          return Promise.resolve(ad.readLocalSlice(h, name, off, want)).then(function (r) {
+            if (!r || !r.bytes || !(r.total > 0) || r.total > myLimit() || off >= r.total) return { none: true };
+            return Promise.resolve(o.toB64(r.bytes)).then(function (b64) { return { n: name, total: r.total, o: off, b64: b64 }; });
+          }, function () { return { none: true }; });
+        });
       }
       if (cache.h === h && cache.buf && now() - cache.at < 30000) return Promise.resolve(slice(cache.name, cache.buf));
       return Promise.resolve(o.adapter().getLocalManifest()).then(function (manifest) {

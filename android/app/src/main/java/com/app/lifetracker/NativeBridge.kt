@@ -1,4 +1,5 @@
 package com.app.lifetracker
+// Версия: 34.3 (08.12) — `openStaged(title)`: открыть подготовленный через beginStage файл системным выбором программы (файлы, прикреплённые к задачам; [FileSaver.buildViewIntent]). Откат: NativeBridge.kt 34.2.
 // Версия: 34.2 (08.12) — получение новой сборки APK с других устройств аккаунта: `apkSetPeer(on)` (галочка «Получать обновления приложения с других устройств этого аккаунта», поле `peer` в apkGetState()), `apkPeerOwnInfo()` / `apkPeerOwnChunk(offset, len)` (отдать свою сборку другому устройству кусками) и `apkPeerBegin(build, size, sha, name)` / `apkPeerWrite(offset, b64)` / `apkPeerFinish()` / `apkPeerAbort()` (принять чужую; [ApkUpdater] 2.3). Версию моста не меняет — страница проверяет наличие методов. Откат: NativeBridge.kt 34.1.
 // Версия: 34.1 (08.12) — `apkSetEarly(on)`: галочка «Я хочу получать все последние обновления первым» вкладки «Проверка обновлений» (без неё диалог о новой сборке APK — не чаще раза в неделю; [ApkUpdater.setEarly]). Версию моста не меняет — страница проверяет наличие метода. Откат: NativeBridge.kt 34.0.
 // Версия: 34.1 (08.12) — структурная правка: приём по Wi-Fi при заблокированном экране ([LanKeep]): `lanBackground(wanted)` / `lanBackgroundInfo()` / `lanWindowDone()` / `lanAskBatteryExempt()`. Версию моста не меняет — страница проверяет наличие методов. Откат: NativeBridge.kt 34.0.
@@ -378,6 +379,14 @@ class NativeBridge(private val activity: MainActivity) {
     fun shareStaged(title: String?, text: String?): Boolean {
         if (!activity.pageTrusted) return false
         val intent = activity.fileSaver.buildShareIntent(title, text) ?: return false
+        return activity.startChooser(intent)
+    }
+
+    /** Открывает файл, подготовленный через beginStage, системным выбором программы («Открыть с помощью»): файлы, прикреплённые к задачам. */
+    @JavascriptInterface
+    fun openStaged(title: String?): Boolean {
+        if (!activity.pageTrusted) return false
+        val intent = activity.fileSaver.buildViewIntent(title) ?: return false
         return activity.startChooser(intent)
     }
 
