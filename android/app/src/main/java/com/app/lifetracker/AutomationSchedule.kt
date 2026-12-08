@@ -1,4 +1,5 @@
 package com.app.lifetracker
+// Версия: 3.2 (09.12) — «службе нужно переключить разрешение»: если служба доступности включена, но работает неправильно (система её не запустила, она не видит окон или не принимает жесты — [markStuck] зовёт служба / [AutomationRunner]), приложение помнит это ([isStuck], поле `service.stuck` для страницы), при возврате в приложение показывает окно «Выключите и снова включите службу» ([promptIfRevoked]; не чаще раза в [STUCK_COOLDOWN_MS]), для событий и расписания — ещё уведомление; уведомление о сбое «по расписанию» при зависшей службе ведёт в настройки доступности. Признак снимается, когда служба заново соединяется ([AutomationAccessibilityService.onServiceConnected]) или успешно выполнила задание. Если служба включена, а через [BIND_CHECK_MS] после входа в приложение так и не соединилась — тоже считается зависшей. Откат: AutomationSchedule.kt 3.1.
 // Версия: 3.1 (05.12) — будильник расписания ставится через [ReminderScheduler.setClockAlarm] (`setAlarmClock`): раньше `setExactAndAllowWhileIdle` в Doze опаздывал на 2–5 минут («будильник сработал на 148 с позже» в журнале), потому что лимит Doze на точные будильники общий для всего приложения. Откат: AutomationSchedule.kt 3.0.
 // Версия: 3.0 (03.12) — повторный запрос службы доступности, если её отключили (отозвали разрешение): [markGranted] помнит, что служба хоть раз работала; [accessRevoked] — «работала, а теперь выключена»; [promptIfRevoked] при возврате в приложение (не чаще раза в [PROMPT_COOLDOWN_MS]) показывает окно «Открыть настройки доступности» (на Android 13+ ещё «Данные о приложении» для «Разрешить ограниченные настройки»), если есть включённые карточки; [onServiceUnbound] — то же уведомлением, когда службу выключили, а приложение закрыто; уведомление о сбое «по расписанию» при выключенной службе открывает настройки доступности; в состояние для страницы добавлено `service.revoked`. Откат: AutomationSchedule.kt 2.4.
 // Версия: 2.4 (03.12) — общие цвета значков «включён» / «выключен» ([stateColor] / [setStateColor]): запоминаются один раз для всей вкладки (раньше — отдельно у каждого значка), в состояние для страницы добавлено поле `colors` {hasOn, hasOff}. Откат: AutomationSchedule.kt 2.3.
@@ -43,6 +44,10 @@ object AutomationSchedule {
     private const val KEY_COLOR_OFF = "color_off"
     private const val KEY_GRANTED = "svc_granted"
     private const val KEY_PROMPT_AT = "svc_prompt_at"
+    private const val KEY_STUCK = "svc_stuck"
+    private const val KEY_STUCK_PROMPT_AT = "svc_stuck_prompt_at"
+    private const val NOTIFICATION_STUCK_ID = 18
+    private const val REQUEST_STUCK = 6011
     private const val REQUEST_ALARM = 7431
     private const val NOTIFICATION_ID = 16
     private const val NOTIFICATION_LOST_ID = 17
@@ -54,6 +59,10 @@ object AutomationSchedule {
     const val PROMPT_COOLDOWN_MS = 6L * 60L * 60_000L
     /** После выключения службы дать системе записать настройку, прежде чем проверять и напоминать. */
     private const val UNBOUND_CHECK_MS = 1_500L
+    /** Окно «переключите разрешение» при возврате в приложение — не чаще этого (пока служба не заработала). */
+    const val STUCK_COOLDOWN_MS = 30L * 60_000L
+    /** Служба включена в настройках, а система её так и не соединила: ждать после входа в приложение, прежде чем считать её зависшей. */
+    private const val BIND_CHECK_MS = 6_000L
 
     private val lock = Any()
     @Volatile private var ctx: Context? = null
@@ -127,7 +136,8 @@ object AutomationSchedule {
         o.put("service", JSONObject()
             .put("enabled", AutomationAccessibilityService.isEnabledInSettings(c))
             .put("connected", AutomationAccessibilityService.instance != null)
-            .put("revoked", accessRevoked(c)))
+            .put("revoked", accessRevoked(c))
+            .put("stuck", isStuck(c)))
         o.put("custom", AutomationCustom.stateJson(c)) // собственные карточки («+»)
         o.put("blockTouch", blockTouch(c))
         o.put("colors", JSONObject().put("hasOn", stateColor(c, true) != AutomationTiles.NO_COLOR).put("hasOff", stateColor(c, false) != AutomationTiles.NO_COLOR))
@@ -177,6 +187,94 @@ object AutomationSchedule {
         } catch (e: Exception) { false }
     }
 
+    // ---------- служба включена, но работает неправильно: просим переключить разрешение ----------
+
+    /** true — служба включена в настройках, но недавно работала неправильно: помогает только «выключить и снова включить». */
+    fun isStuck(c: Context): Boolean =
+        try { prefs(c).getBoolean(KEY_STUCK, false) && AutomationAccessibilityService.isEnabledInSettings(c) } catch (e: Exception) { false }
+
+    /** Служба заработала заново (соединилась или выполнила задание): запрос переключить разрешение больше не нужен. */
+    fun clearStuck(c: Context) {
+        try {
+            val app = c.applicationContext
+            if (prefs(app).getBoolean(KEY_STUCK, false)) prefs(app).edit().putBoolean(KEY_STUCK, false).apply()
+            (app.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager).cancel(NOTIFICATION_STUCK_ID)
+        } catch (e: Exception) { }
+    }
+
+    /**
+     * Служба включена, но работает неправильно ([why] — причина для журнала): запомнить и, если [notify], напомнить уведомлением.
+     * Включённых карточек нет — тревожить незачем. Не бросает исключений.
+     */
+    fun markStuck(c: Context, why: String, notify: Boolean) {
+        try {
+            val app = c.applicationContext
+            ensureLoaded(app)
+            if (!AutomationCustom.hasEnabled(app)) return
+            prefs(app).edit().putBoolean(KEY_STUCK, true).apply()
+            if (notify) notifyStuck(app, why)
+        } catch (e: Exception) { }
+    }
+
+    private fun notifyStuck(c: Context, why: String) {
+        try {
+            val nm = c.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            ensureChannel(nm)
+            val pi = PendingIntent.getActivity(c, REQUEST_STUCK, accessSettingsIntent(), Compat.pendingFlags())
+            val text = "Служба «LifeTracker: автоматизация» включена, но работает неправильно (" + why + "). Нажмите, откройте настройки доступности, выключите её и включите снова."
+            val n = NotificationCompat.Builder(c, CHANNEL)
+                .setSmallIcon(R.drawable.ic_stat_notify)
+                .setContentTitle("Переключите разрешение службы доступности")
+                .setContentText(text)
+                .setStyle(NotificationCompat.BigTextStyle().bigText(text))
+                .setAutoCancel(true)
+                .setContentIntent(pi)
+                .build()
+            nm.notify(NOTIFICATION_STUCK_ID, n)
+        } catch (e: Exception) {
+            // уведомление — только подсказка
+        }
+    }
+
+    /** Вошли в приложение: служба включена, но так и не соединилась с системой — считаем её зависшей и просим переключить разрешение. */
+    private fun checkBindLater(a: Activity) {
+        val app = a.applicationContext
+        mainHandler.postDelayed({
+            try {
+                if (AutomationAccessibilityService.instance != null) return@postDelayed
+                if (!AutomationAccessibilityService.isEnabledInSettings(app) || !AutomationCustom.hasEnabled(app)) return@postDelayed
+                markStuck(app, "система не запустила службу", false)
+                if (!a.isFinishing && !a.isDestroyed) promptIfStuck(a)
+            } catch (e: Exception) { }
+        }, BIND_CHECK_MS)
+    }
+
+    /** Окно «выключите и снова включите службу», если она включена, но зависла. Не чаще раза в [STUCK_COOLDOWN_MS]. */
+    fun promptIfStuck(a: Activity) {
+        try {
+            if (a.isFinishing || a.isDestroyed) return
+            val app = a.applicationContext
+            if (!isStuck(app) || !AutomationCustom.hasEnabled(app)) return
+            if (promptDialog?.isShowing == true) return
+            val p = prefs(app)
+            val now = System.currentTimeMillis()
+            val last = p.getLong(KEY_STUCK_PROMPT_AT, 0L)
+            if (last > 0L && last <= now && now - last < STUCK_COOLDOWN_MS) return
+            p.edit().putLong(KEY_STUCK_PROMPT_AT, now).apply()
+            val b = AlertDialog.Builder(a)
+                .setTitle("Переключите разрешение службы доступности")
+                .setMessage("«LifeTracker: автоматизация» включена, но система не отдаёт ей управление (так бывает после обновления приложения или остановки), поэтому карточки автоматизации могут ничего не нажимать. Откройте настройки доступности, выключите «LifeTracker: автоматизация» и включите её снова.")
+                .setPositiveButton("Открыть настройки") { _, _ -> try { a.startActivity(accessSettingsIntent()) } catch (e: Exception) { } }
+                .setNegativeButton("Позже", null)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                b.setNeutralButton("Данные о приложении") { _, _ -> try { a.startActivity(appInfoIntent(app)) } catch (e: Exception) { } }
+            }
+            promptDialog = b.show()
+        } catch (e: Exception) {
+            // окно — только подсказка: то же самое видно на вкладке «Автоматизация»
+        }
+    }
+
     private fun accessSettingsIntent(): Intent =
         Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
 
@@ -193,6 +291,11 @@ object AutomationSchedule {
             if (a.isFinishing || a.isDestroyed) return
             val app = a.applicationContext
             ensureLoaded(app)
+            if (AutomationAccessibilityService.isEnabledInSettings(app)) {
+                // включена: если уже известно, что работает неправильно, — окно сразу; если ещё не соединилась — проверить чуть позже
+                if (isStuck(app)) promptIfStuck(a) else if (AutomationAccessibilityService.instance == null) checkBindLater(a)
+                return
+            }
             if (!accessRevoked(app) || !AutomationCustom.hasEnabled(app)) return
             if (promptDialog?.isShowing == true) return
             val p = prefs(app)
@@ -355,10 +458,10 @@ object AutomationSchedule {
             val nm = c.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
             ensureChannel(nm)
             // служба выключена (отозвана) — нажатие на уведомление ведёт сразу в настройки доступности, чтобы включить её снова
-            val svcOff = !AutomationAccessibilityService.isEnabledInSettings(c)
+            val svcOff = !AutomationAccessibilityService.isEnabledInSettings(c) || isStuck(c)
             val open = if (svcOff) accessSettingsIntent() else Intent(c, MainActivity::class.java).apply { flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP }
             val pi = if (svcOff) PendingIntent.getActivity(c, REQUEST_LOST, open, Compat.pendingFlags()) else PendingIntent.getActivity(c, 6007, open, Compat.pendingFlags())
-            val full = if (svcOff) text + ". Нажмите, чтобы открыть настройки доступности." else text
+            val full = if (svcOff) text + (if (isStuck(c)) ". Нажмите, откройте настройки доступности, выключите службу и включите снова." else ". Нажмите, чтобы открыть настройки доступности.") else text
             val n = NotificationCompat.Builder(c, CHANNEL)
                 .setSmallIcon(R.drawable.ic_stat_notify)
                 .setContentTitle(title(c, feature) + ": не удалось " + (if (AutomationCustom.isCustom(feature)) "выполнить" else if (turnOn) "включить" else "выключить"))

@@ -1,4 +1,5 @@
 package com.app.lifetracker
+// Версия: 5.4 (09.12) — служба «зависла»: включена в настройках, но не работает ([AutomationSchedule.markStuck]). Признаки: (1) система не соединила службу за [SERVICE_WAIT_MS] ([AutomationRunner.expire]); (2) задание не удалось, а служба не видит ни одного окна ([windows] пусто) или система отклонила жест ([gestureRejected]). Тогда приложение просит выключить и снова включить разрешение (окно при входе, уведомление для расписания и событий, подсказка на вкладке); в журнале к записи дописывается пояснение. Признак снимается при новом соединении службы и после любого успешного задания. Откат: AutomationAccessibilityService.kt 5.3.
 // Версия: 5.3 (07.12) — [findSystemClockRect]: служба находит системные часы в строке состояния (узел SystemUI `clock` или время «ЧЧ:ММ» в самой верхней полосе экрана) и отдаёт их прямоугольник плавающим часам ([FloatingClockService]), чтобы плашка встала точно над ними. Откат: AutomationAccessibilityService.kt 5.2.
 // Версия: 5.2 (04.12) — состояние значка «Включить» / «Выключить» берётся у системы, а не по цвету ([AutomationSystemState]): значок опознаётся по подписи (Wi-Fi, точка доступа, Bluetooth, мобильные данные, геолокация, режим полёта, энергосбережение, «не беспокоить», без звука, NFC, автояркость, режим чтения, тёмный режим), его состояние читается через API системы — не зависит от обоев, темы и прошивки. После нажатия состояние перепроверяется ([verifyState]): не сменилось — для быстрых значков одно повторное нажатие, для медленных (точка доступа, мобильные данные, без звука) честный отказ в журнале; журнал пишет «по системе». Не опознанный значок или состояние, которое система не сообщает, — как раньше (значок → цвет). «Что видит служба» теперь показывает состояния по системе, подписи внутри безымянных значков и их stateDescription / отметку. Откат: AutomationAccessibilityService.kt 5.1 (и удалить AutomationSystemState.kt).
 // Версия: 5.1 (04.12) — (1) «уже в нужном состоянии», хотя точка доступа была выключена: в тёмной шторке значок читался по одной насыщенности цвета, а полупрозрачный выключенный значок берёт оттенок обоев (журнал: цвет 69,90,49 — зелёный фон — принят за «включён»). Теперь [classifyDark] смотрит ещё и на оттенок: «включён» — только оттенок, близкий к запомненному акцентному ([DARK_HUE_TOL]) и насыщенность ≥ 0,40; чужой оттенок (обои) — «выключен»; без запомненного акцента нужна насыщенность ≥ 0,50, иначе «не уверены» (значок не нажимается). (2) В журнале по расписанию время — запланированное (07:00), а не момент окончания работы (раньше писалось, когда служба закончила: шторка, снимки, повторы); если будильник опоздал или работа шла долго, это дописывается в конце записи. Откат: AutomationAccessibilityService.kt 5.0 и AutomationSchedule.kt до этой правки.
@@ -154,7 +155,9 @@ object AutomationRunner {
             }
         }
         for (t in dead) {
+            AutomationSchedule.markStuck(app, "система не запустила службу", false)
             AutomationSchedule.report(app, t.feature, t.turnOn, false, "служба доступности включена, но система её не запустила — выключите и снова включите её в настройках доступности", t.source)
+            if (t.source == AutomationCustom.SOURCE_EVENT) AutomationSchedule.markStuck(app, "система не запустила службу", true)
         }
     }
 }
@@ -256,6 +259,8 @@ class AutomationAccessibilityService : AccessibilityService() {
     private var screenWasOff = false
     private var wake: PowerManager.WakeLock? = null
     private var pollCount = 0
+    /** Система отклонила жест (dispatchGesture вернул false или бросил исключение) во время текущего задания — признак зависшей службы. */
+    private var gestureRejected = false
     private val baseHeights = HashMap<Int, Int>()
     private var overlay: View? = null
     private var teachTimeout: Runnable? = null
@@ -268,6 +273,8 @@ class AutomationAccessibilityService : AccessibilityService() {
         instance = this
         AutomationSchedule.markGranted(applicationContext)
         AutomationSchedule.clearAccessLost(applicationContext)
+        AutomationSchedule.clearStuck(applicationContext) // соединилась заново (в том числе после «выключить и включить») — подсказка больше не нужна
+        gestureRejected = false
         AutomationRunner.drain(this)
     }
 
@@ -315,6 +322,7 @@ class AutomationAccessibilityService : AccessibilityService() {
         }
         busy = true
         current = t
+        gestureRejected = false
         if (!t.teach && !t.learnColor && AutomationSchedule.blockTouch(applicationContext)) showBlocker() else removeBlocker()
         val woke = ensureAwake()
         if (!sessionOn) {
@@ -329,7 +337,19 @@ class AutomationAccessibilityService : AccessibilityService() {
     private fun finish(t: AutomationTask, ok: Boolean, text: String) {
         if (current !== t) return
         current = null
-        val note = if (!ok && !t.teach && !t.learnColor && PocketMode.isOn(applicationContext)) " · включён режим в кармане — он мешает нажатиям, выключите его" else ""
+        var note = if (!ok && !t.teach && !t.learnColor && PocketMode.isOn(applicationContext)) " · включён режим в кармане — он мешает нажатиям, выключите его" else ""
+        if (!t.teach && !t.learnColor) {
+            if (ok) {
+                AutomationSchedule.clearStuck(applicationContext) // задание прошло — служба в порядке
+            } else {
+                val why = brokenReason()
+                if (why != null) {
+                    // для расписания уведомление пошлёт сам журнал ([AutomationSchedule.report]); для события — отдельное; вручную человек видит вкладку
+                    AutomationSchedule.markStuck(applicationContext, why, t.source == AutomationCustom.SOURCE_EVENT)
+                    note += " · служба работает неправильно (" + why + ") — выключите её в настройках доступности и включите снова"
+                }
+            }
+        }
         var timing = ""
         if (t.dueAt > 0L) {
             val now = System.currentTimeMillis()
@@ -346,6 +366,22 @@ class AutomationAccessibilityService : AccessibilityService() {
         if (AutomationCustom.isCustom(feature)) AutomationCustom.title(applicationContext, feature) else if (feature == AutomationRunner.COLORS) "Цвета значков" else "Что видит служба"
 
     // ---------- экран ----------
+
+    /**
+     * Служба зависла? Причина или null. Зависшая служба соединена, но система не отдаёт ей окна (список окон пуст — а с включённым экраном
+     * в нём всегда есть хотя бы строка состояния или экран блокировки) либо отклоняет её жесты.
+     */
+    private fun brokenReason(): String? {
+        if (gestureRejected) return "система отклоняет жесты"
+        return try {
+            val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
+            if (!pm.isInteractive) return null // экран погашен — пустой список окон нормален
+            val ws = windows
+            if (ws == null || ws.isEmpty()) "служба не видит окон экрана" else null
+        } catch (e: Exception) {
+            "служба не видит окон экрана"
+        }
+    }
 
     /** Будит погашенный экран на время работы (держит экран до 90 с). true — экран был погашен и его разбудили. */
     private fun ensureAwake(): Boolean {
@@ -527,7 +563,7 @@ class AutomationAccessibilityService : AccessibilityService() {
             override fun onCancelled(gestureDescription: GestureDescription?) { setBlockerTouchable(true) }
         }
         val ok = try { dispatchGesture(g, cb, handler) } catch (e: Exception) { false }
-        if (!ok) setBlockerTouchable(true)
+        if (!ok) { setBlockerTouchable(true); gestureRejected = true }
         return ok
     }
 

@@ -1,6 +1,7 @@
 /* ===========================================================================
    automation.js
-   Версия: 4.1 (07.12)
+   Версия: 4.2 (09.12)
+   4.2 (09.12): служба доступности включена, но работает неправильно (поле `service.stuck` в automationGet: система её не запустила, она не видит окон или не принимает жесты) — блок «Служба доступности» пишет «Работает неправильно» и просит выключить разрешение и включить снова (кнопки «Открыть настройки доступности» и, на Android 13+, «Данные о приложении»); у старых сборок APK поля нет — остаётся прежний вид. Оболочка сама показывает окно при входе в приложение и уведомление (AutomationSchedule.promptIfStuck / markStuck). Откат: automation.js 4.1.
    4.1 (07.12): у собственных карточек два новых события — «Подключение к сети Wi-Fi» и «Отключение от сети Wi-Fi»: под выбором события появляется список сетей («Сеть»; мост automationWifiList — текущая, виденные ранее, найденные поиском), подсказки про доступ к геолокации (без неё Android не называет сети; мост automationWifiRequestPermission, итог window.__ltOnWifiPermission) и кнопка «Обновить список». Выбранная сеть хранится в карточке (поле ssid), карточку без сети включить нельзя. Откат: automation.js 4.0.
    Версия: 4.0 (07.12)
    Версия: 3.1 (05.12)
@@ -258,10 +259,17 @@
     var sv = st.service || {};
     var h = '';
     var sum, sumCls = "bad";
-    if(sv.enabled && sv.connected){ sum = "✓ Работает"; sumCls = "ok"; }
+    var stuckBtns = '<div class="aut-btns">' +
+      (st.sdk >= 33 ? '<button type="button" class="aut-btn" data-act="open-info">Данные о приложении</button>' : '') +
+      '<button type="button" class="aut-btn main" data-act="open-acc">Открыть настройки доступности</button></div>';
+    var stuckHint = '<div class="aut-hint" style="margin:0 0 8px;">Служба включена, но система не отдаёт ей управление, поэтому карточки могут ничего не нажимать. Откройте настройки доступности, выключите «LifeTracker: автоматизация» и включите её снова.</div>';
+    if(sv.enabled && sv.stuck){ sum = "✗ Работает неправильно — переключите разрешение"; }
+    else if(sv.enabled && sv.connected){ sum = "✓ Работает"; sumCls = "ok"; }
     else if(sv.enabled){ sum = "✗ Включена, но не запущена"; }
     else { sum = sv.revoked ? "✗ Отключена — включите снова" : "✗ Не включена"; }
-    if(sv.enabled && sv.connected){
+    if(sv.enabled && sv.stuck){
+      h += '<div class="aut-svc bad">✗ Работает неправильно</div>' + stuckHint + stuckBtns;
+    } else if(sv.enabled && sv.connected){
       h += '<div class="aut-svc ok">✓ Работает</div>';
     } else if(sv.enabled){
       h += '<div class="aut-svc bad">✗ Включена, но не запущена</div>' +
