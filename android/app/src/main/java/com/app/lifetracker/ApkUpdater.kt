@@ -1,4 +1,5 @@
 package com.app.lifetracker
+// Версия: 2.4 (09.12) — «в релизах нет сборок приложения (apk-v*)», хотя APK-релиз есть: проверка смотрела только 30 последних релизов, а релизы веб-части (web-v*) выходят при каждой версии и вытесняли APK-релиз за пределы первой страницы. Теперь релизы читаются постранично (по 100, до [MAX_PAGES] страниц) и перебор останавливается, как только найден APK-релиз. Откат: ApkUpdater.kt 2.3.
 // Версия: 2.3 (08.12) — получение новой сборки APK с других устройств этого аккаунта (по Wi-Fi / точке доступа, через обмен [LanSync]): галочка «Получать обновления приложения с других устройств этого аккаунта» (`peer`, [setPeer], поле `peer` в describe()); [peerOwnInfo] / [peerOwnChunk] отдают свою установленную сборку кусками, [peerBegin] / [peerWrite] / [peerFinish] / [peerAbort] принимают чужую в files/apkupdate/ (SHA-256 и versionCode проверяются; подпись проверит сам Android при установке). Полученная сборка учитывается в [latest] наравне с релизами GitHub, дальше — обычная кнопка «Скачать и установить» (файл уже на месте, сеть не нужна). Откат: ApkUpdater.kt 2.2.
 // Версия: 2.2 (08.12) — диалог «Доступна новая версия приложения» при автопроверке показывается не чаще раза в неделю ([PROMPT_GAP_MS], время последнего показа — `lastPrompt`); галочка «Я хочу получать все последние обновления первым» на вкладке «Проверка обновлений» (`early`, [setEarly], поле `early` в describe()) возвращает прежнее поведение — диалог о каждой новой сборке. Ручная проверка и установка не ограничены. Откат: ApkUpdater.kt 2.1.
 // Версия: 2.1 (22.11) — APK скачивается в несколько потоков (`DlMode.MULTI`, число потоков — настройка скачивания, по умолчанию 4); если сервер не отдаёт диапазоны, движок сам переходит на один поток. Откат: ApkUpdater.kt 2.0.
@@ -45,7 +46,9 @@ import java.util.concurrent.atomic.AtomicBoolean
 object ApkUpdater {
     private const val TAG = "ApkUpdater"
 
-    private const val API_URL = "https://api.github.com/repos/${WebUpdater.REPO}/releases?per_page=30"
+    /** Страниц релизов (по 100) просматривать, пока не найдётся APK-релиз: релизы веб-части (web-v*) идут впереди и могут занять первые страницы. */
+    private const val MAX_PAGES = 5
+    private const val API_URL = "https://api.github.com/repos/${WebUpdater.REPO}/releases?per_page=100"
     private const val DOWNLOAD_PREFIX = "https://github.com/${WebUpdater.REPO}/releases/download/"
 
     const val MIN_GAP_MS = 3L * 60L * 60L * 1000L
@@ -217,8 +220,9 @@ object ApkUpdater {
     }
 
     private fun doCheck(): String {
-        val arr = JSONArray(fetchText(API_URL, 2 * 1024 * 1024))
         var best: Info? = null
+        for (page in 1..MAX_PAGES) {
+        val arr = JSONArray(fetchText("$API_URL&page=$page", 2 * 1024 * 1024))
         for (i in 0 until arr.length()) {
             val r = arr.optJSONObject(i) ?: continue
             if (r.optBoolean("draft", false) || r.optBoolean("prerelease", false)) continue
@@ -244,6 +248,8 @@ object ApkUpdater {
             val name = NAME_RE.find(tag)?.groupValues?.get(1) ?: tag
             val cur = best
             if (cur == null || build > cur.build) best = Info(tag, build, name, url, size)
+        }
+        if (best != null || arr.length() < 100) break // APK-релиз найден (старее него других нет — прежние удаляются) или релизы кончились
         }
         val b = best
         var p = peerInfo
