@@ -1,4 +1,5 @@
 package com.app.lifetracker
+// Версия: 20.7 (08.12) — приём по Wi-Fi при погашенном экране ([LanKeep]): [wakePageForLan] / [shortenLanHold] — страница бодрствует в фоне по просьбе оболочки (по запросу другого устройства, в окнах сверки, на зарядке); onStart / onStop / onDestroy сообщают [LanKeep], onStop не паузит WebView, пока страница удерживается. Откат: MainActivity.kt 20.6.
 // Версия: 20.6 (07.12) — [runPageJs]: выполнить скрипт на странице и получить его результат (приём запросов других устройств по Wi-Fi, [LanSync]); onDestroy останавливает [LanSync]. Откат: MainActivity.kt 20.5.
 // Версия: 20.5 (05.12) — [wakePageForSend] принимает js для страницы (по умолчанию прежний `__ltSendWake`): им же основное устройство будит страницу, когда в облаке ждёт запрос агенту со второго устройства ([AgentInbox], `__ltAgentInboxWake`). Откат: MainActivity.kt 20.4.
 // Версия: 20.4 (04.12) — отправка задачи агенту по часам при свёрнутом приложении ([TaskSendWake]): [wakePageForSend] будит страницу точным будильником (WebView.onResume + вызов window.__ltSendWake), onStop не паузит WebView, пока страница удерживается; закрытое приложение будильник открывает сам (EXTRA_WAKE) — после отправки окно уходит назад, если пользователь его не трогал. Откат: MainActivity.kt 20.3.
@@ -235,13 +236,61 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    // ---- приём по Wi-Fi при погашенном экране (LanKeep) ----
+    private val lanHoldEnd = Runnable { releaseLanHold() }
+
+    /**
+     * Оболочка просит страницу бодрствовать ещё [holdMs] в свёрнутом приложении ([LanKeep.holdPage]): пришёл запрос от другого устройства аккаунта,
+     * открылось окно сверки или телефон на зарядке. Как [wakePageForSend]: WebView просыпается, страница узнаёт об этом (`__ltLanHold`) и сверяется.
+     */
+    fun wakePageForLan(holdMs: Long) {
+        runOnUiThread {
+            if (isDestroyed || !::webView.isInitialized) return@runOnUiThread
+            val until = System.currentTimeMillis() + holdMs
+            if (!LanKeep.holding || until > LanKeep.holdUntil) LanKeep.beginHold(until)
+            try {
+                webView.onResume()
+                webView.resumeTimers()
+            } catch (e: Throwable) { }
+            if (pageTrusted) webView.evaluateJavascript("window.__ltLanHold && window.__ltLanHold(true)", null)
+            handler.removeCallbacks(lanHoldEnd)
+            handler.postDelayed(lanHoldEnd, maxOf(500L, LanKeep.holdUntil - System.currentTimeMillis()))
+        }
+    }
+
+    /** Со всеми устройствами сверились: страница может заснуть через [ms], если никто не продлит удержание. */
+    fun shortenLanHold(ms: Long) {
+        runOnUiThread {
+            if (!LanKeep.holding) return@runOnUiThread
+            LanKeep.holdUntil = System.currentTimeMillis() + ms
+            handler.removeCallbacks(lanHoldEnd)
+            handler.postDelayed(lanHoldEnd, ms)
+        }
+    }
+
+    private fun releaseLanHold() {
+        handler.removeCallbacks(lanHoldEnd)
+        if (!LanKeep.holding) return
+        val left = LanKeep.holdUntil - System.currentTimeMillis()
+        if (left > 500L) { // обмен продлил удержание — ждём до нового срока
+            handler.postDelayed(lanHoldEnd, left)
+            return
+        }
+        LanKeep.endHold()
+        if (isDestroyed || !::webView.isInitialized) return
+        if (pageTrusted) webView.evaluateJavascript("window.__ltLanHold && window.__ltLanHold(false)", null)
+        if (!lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED) && !TaskSendWake.holding) {
+            try { webView.onPause() } catch (e: Throwable) { } // окно скрыто — страница снова может спать
+        }
+    }
+
     private fun releaseSendHold() {
         handler.removeCallbacks(sendHoldEnd)
         if (!TaskSendWake.holding) return
         TaskSendWake.endHold()
         if (isDestroyed || !::webView.isInitialized) return
-        if (!lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) {
-            try { webView.onPause() } catch (e: Throwable) { } // окно скрыто — страница снова может спать
+        if (!lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED) && !LanKeep.holding) {
+            try { webView.onPause() } catch (e: Throwable) { } // окно скрыто — страница снова может спать (если её не держит приём по Wi-Fi)
         }
         if (launchedForSend) {
             launchedForSend = false
@@ -721,6 +770,8 @@ class MainActivity : ComponentActivity() {
         claudeTab.onAppVisible()
         // Видео, ушедшее в плавающее окно при сворачивании, возвращается на свою (открытую) вкладку.
         userTabs.onAppVisible()
+        // Приложение на экране: дежурная служба приёма по Wi-Fi не нужна (страница слушает сама).
+        try { LanKeep.onAppVisible(applicationContext) } catch (e: Exception) { }
     }
 
     override fun onResume() {
@@ -869,12 +920,14 @@ class MainActivity : ComponentActivity() {
         pageHealthSeq++ // проверка прошлого возврата больше не нужна
         // Окно скрыто: теперь можно остановить анимации и таймеры страницы (страница о паузе уже узнала в onPause).
         // Исключение — страница разбужена ради отправки задачи по часам ([TaskSendWake.holding]): паузится в [releaseSendHold].
-        if (!TaskSendWake.holding) webView.onPause()
+        if (!TaskSendWake.holding && !LanKeep.holding) webView.onPause()
         // Окно приложения больше не рисуется: страницы агентов Claude с работой переезжают в крошечное окно поверх приложений и продолжают получать кадры
         // (иначе в свёрнутом приложении не достраивается панель просмотра fix.zip и автоскачивание не находит кнопку «Скачать»).
         claudeTab.onAppHidden()
         // Играет видео на открытой вкладке-сайте — оно уходит в плавающее окно и не прерывается (нужно «Поверх других приложений»).
         userTabs.onAppHidden()
+        // Включено «Продолжать при заблокированном экране»: служба дежурства берёт приём по Wi-Fi на себя (запрос соседнего устройства будит страницу).
+        try { LanKeep.onAppHidden(applicationContext) } catch (e: Exception) { }
         super.onStop()
     }
 
@@ -949,6 +1002,7 @@ class MainActivity : ComponentActivity() {
     override fun onDestroy() {
         if (instance === this) instance = null
         try { LanSync.stop() } catch (e: Exception) { }
+        try { LanKeep.onActivityDestroyed(applicationContext) } catch (e: Exception) { }
         NotifyStore.appForeground = false
         inAppIsland.onActivityPaused(this) // страховка: Activity уходит насовсем, плашка не должна держать на неё ссылку
         handler.removeCallbacks(trialWatchdog)

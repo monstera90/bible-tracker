@@ -1,6 +1,7 @@
 package com.app.lifetracker
 // Версия: 34.2 (08.12) — получение новой сборки APK с других устройств аккаунта: `apkSetPeer(on)` (галочка «Получать обновления приложения с других устройств этого аккаунта», поле `peer` в apkGetState()), `apkPeerOwnInfo()` / `apkPeerOwnChunk(offset, len)` (отдать свою сборку другому устройству кусками) и `apkPeerBegin(build, size, sha, name)` / `apkPeerWrite(offset, b64)` / `apkPeerFinish()` / `apkPeerAbort()` (принять чужую; [ApkUpdater] 2.3). Версию моста не меняет — страница проверяет наличие методов. Откат: NativeBridge.kt 34.1.
 // Версия: 34.1 (08.12) — `apkSetEarly(on)`: галочка «Я хочу получать все последние обновления первым» вкладки «Проверка обновлений» (без неё диалог о новой сборке APK — не чаще раза в неделю; [ApkUpdater.setEarly]). Версию моста не меняет — страница проверяет наличие метода. Откат: NativeBridge.kt 34.0.
+// Версия: 34.1 (08.12) — структурная правка: приём по Wi-Fi при заблокированном экране ([LanKeep]): `lanBackground(wanted)` / `lanBackgroundInfo()` / `lanWindowDone()` / `lanAskBatteryExempt()`. Версию моста не меняет — страница проверяет наличие методов. Откат: NativeBridge.kt 34.0.
 // Версия: 34.0 (07.12) — структурная правка: обмен между устройствами аккаунта по Wi-Fi / точке доступа без интернета ([LanSync], [LanWire]): `lanStart(syncId, deviceId)` / `lanStop()` / `lanGet()` / `lanHint(json)` / `lanRequest(reqId, peerId, path, body)` / `lanRespond(id, status, body)` / `lanRelease(id)` / `lanLog()`. Версию моста не меняет — страница проверяет наличие методов. Откат: NativeBridge.kt 33.1.
 // Версия: 33.1 (07.12)
 // Версия: 33.0 (07.12)
@@ -1935,6 +1936,39 @@ class NativeBridge(private val activity: MainActivity) {
     fun lanRelease(id: Int) {
         if (!activity.pageTrusted) return
         LanSync.release(id)
+    }
+
+    /** Страница: нужно ли держать приём по Wi-Fi при погашенном экране и свёрнутом приложении (обе галочки включены). JSON состояния, как [lanBackgroundInfo]. */
+    @JavascriptInterface
+    fun lanBackground(wanted: Boolean): String {
+        if (!activity.pageTrusted) return "{}"
+        return try {
+            LanKeep.setWanted(activity.applicationContext, wanted)
+            LanKeep.statusJson(activity.applicationContext)
+        } catch (e: Exception) { "{}" }
+    }
+
+    /** JSON: {wanted, foreground, serviceUp, charging, battery, saver, periodMin, exempt} — для строки под галочкой в настройках. */
+    @JavascriptInterface
+    fun lanBackgroundInfo(): String {
+        if (!activity.pageTrusted) return "{}"
+        return try { LanKeep.statusJson(activity.applicationContext) } catch (e: Exception) { "{}" }
+    }
+
+    /** Страница: со всеми найденными устройствами сверились — окно сверки в фоне можно закрыть раньше срока. */
+    @JavascriptInterface
+    fun lanWindowDone() {
+        if (!activity.pageTrusted) return
+        try { LanKeep.windowDone(activity.applicationContext) } catch (e: Exception) { }
+    }
+
+    /** Один раз за установку показать системное окно «Не ограничивать работу в фоне» (без него в Doze окна сверки пропускаются). */
+    @JavascriptInterface
+    fun lanAskBatteryExempt() {
+        if (!activity.pageTrusted) return
+        activity.runOnUiThread {
+            try { AgentKeepAlive.askBatteryExemptionOnce(activity) } catch (e: Exception) { }
+        }
     }
 
     /** JSON-массив последних строк журнала обмена по Wi-Fi (для панели отладки). */

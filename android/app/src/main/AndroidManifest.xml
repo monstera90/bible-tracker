@@ -1,4 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!-- Версия: 3.15 (08.12) — служба LanKeepService (specialUse) и приёмник LanKeepReceiver: приём по Wi-Fi / точке доступа при заблокированном экране (LanKeep). Откат: AndroidManifest.xml 3.14. -->
 <!-- Версия: 3.14 (04.12) — приёмник TaskSendWakeReceiver: точный будильник срока отправки задачи агенту по часам (TaskSendWake). Откат: AndroidManifest.xml 3.13. -->
 <!-- Версия: 3.13 (02.12) — вкладка «Автоматизация»: служба доступности AutomationAccessibilityService (нажимает плитки «Режим полёта» / «Точка доступа» в шторке) и приёмник AutomationAlarmReceiver (точный будильник расписания, AutomationSchedule). Откат: AndroidManifest.xml 3.12. -->
 <!-- Версия: 3.12 (01.12) — приёмник AgentHelloAlarmReceiver: точный будильник «Привета» агентам по расписанию (AgentHelloSchedule). Откат: AndroidManifest.xml 3.11. -->
@@ -367,6 +368,22 @@
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
                 android:value="file_download_island_progress" />
         </service>
+
+        <!-- Приём по Wi-Fi в фоне (LanKeep): служба переднего плана держит процесс, пока приложение свёрнуто, и открывает короткие окна сверки с устройствами аккаунта
+             (на зарядке — постоянно). Уведомление минимального приоритета. Тип specialUse — dataSync на Android 15+ ограничен по времени. -->
+        <service
+            android:name=".LanKeepService"
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="lan_sync_standby" />
+        </service>
+
+        <!-- Точный будильник LanKeep: начало ближайшего окна сверки. -->
+        <receiver
+            android:name=".LanKeepReceiver"
+            android:exported="false" />
 
         <!-- Вкладка «Тренировки»: запись тренировки по GPS, уведомление с кнопками и остров Xiaomi, пока идёт запись. -->
         <service

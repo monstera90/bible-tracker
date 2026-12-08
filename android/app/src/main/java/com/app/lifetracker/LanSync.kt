@@ -1,4 +1,8 @@
 package com.app.lifetracker
+// Версия: 1.1 (08.12) — работа при заблокированном экране ([LanKeep]): приём не закрывается при сворачивании; входящее и исходящее обращение будит страницу ([LanKeep.touch]);
+// блокировка multicast держится только в окнах сверки ([setRadioActive]); [nudge] — «ищи прямо сейчас» в начале окна; адреса найденных устройств запоминаются надолго
+// (SharedPreferences `lan_known`) и пробуются рукопожатием, даже когда маячков не слышно, — так спящее устройство, у которого сменился только экран, находится сразу, как проснётся.
+// Откат: LanSync.kt 1.0.
 // Версия: 1.0 (07.12) — синхронизация устройств одного аккаунта по Wi-Fi или точке доступа, без интернета (шаг 1: транспорт и поиск устройств).
 //
 // Что делает оболочка. Страница (lansync.js) решает, ЧТО обменивать (общий state, хранилища движка), а оболочка только:
@@ -12,8 +16,9 @@ package com.app.lifetracker
 // Mac-адреса не используются: с Android 6 система отдаёт приложению заглушку, с Android 10 адрес ещё и случайный для каждой сети.
 // Устройство однозначно определяет его deviceId (тот же, что у реестра устройств в облаке), адрес — IP из маячка или из облака.
 //
-// Работает, пока страница на экране: в фоне WebView спит и ответить не может. Страница вызывает lanStart при показе и lanStop при скрытии
-// (маячки не будят Wi-Fi в кармане). Запрос, на который страница не успела ответить, получает 503 — другая сторона повторит позже.
+// Страница отвечает на запросы, пока она бодрствует: на экране — всегда, в фоне — когда её разбудила оболочка ([LanKeep]: по запросу другого устройства,
+// в окнах сверки, на зарядке). Если фоновое дежурство выключено, страница по-прежнему вызывает lanStop при скрытии. Запрос, на который страница не успела
+// ответить, получает 503 — другая сторона повторит позже.
 //
 // Откат: удалить файл, LanWire.java, вызовы LanSync из NativeBridge.kt / MainActivity.kt / WebAssetServer.kt и строку CHANGE_WIFI_MULTICAST_STATE в манифесте.
 
@@ -92,8 +97,10 @@ object LanSync {
     private const val PEER_FRESH_MS = 15000L
     private const val PEER_FORGET_MS = 120000L
     private const val RESPOND_TIMEOUT_MS = 40000L
-    private const val ACK_TIMEOUT_MS = 6000L
+    private const val ACK_TIMEOUT_MS = 15000L // страницу, спавшую в фоне, надо сперва разбудить
     private const val LOG_MAX = 60
+    private const val KNOWN_MAX = 8
+    private const val KNOWN_PREFS = "lan_known"
 
     class Peer(val id: String, @Volatile var ip: String, @Volatile var port: Int, @Volatile var seen: Long)
 
@@ -116,6 +123,9 @@ object LanSync {
     private val lastReply = ConcurrentHashMap<String, Long>()
     @Volatile private var hintIps: List<String> = emptyList()
     @Volatile private var hintPort = 0
+    @Volatile private var nudgeFlag = false
+    // id → «ip:порт» последнего успешного контакта; живёт между запусками и в фоне (peers забывает через PEER_FORGET_MS)
+    private val known = ConcurrentHashMap<String, String>()
 
     private val inBodies = ConcurrentHashMap<Int, ByteArray>()
     private val outBodies = ConcurrentHashMap<Int, ByteArray>()
@@ -136,6 +146,7 @@ object LanSync {
         if (running && syncId == this.syncId && deviceId == this.deviceId) return true
         stopLocked()
         appCtx = ctx.applicationContext
+        loadKnown()
         this.syncId = syncId
         this.deviceId = deviceId
         key = LanWire.accountKey(syncId)
@@ -228,8 +239,10 @@ object LanSync {
             s.soTimeout = 15000
             s.tcpNoDelay = true
             val ses = LanWire.serverHandshake(s, key, deviceId)
+            appCtx?.let { LanKeep.knock(it) } // достучался свой (рукопожатие прошло): процессору не засыпать, пока придёт запрос (пробные подключения запроса не шлют)
             s.soTimeout = 30000
             val rq = LanWire.unpackRequest(ses.recv())
+            appCtx?.let { LanKeep.touch(it) } // настоящий запрос: страницу, если она спит в фоне, будим
             val wireId = rq[0] as Int
             val rawPath = rq[1] as String
             val body = rq[2] as ByteArray
@@ -269,12 +282,14 @@ object LanSync {
     /** Запрос устройству [peerId]; ответ (статус 0 — не дошли) страница заберёт на `__lan/out/<reqId>` после вызова onResponse. */
     fun requestAsync(reqId: Int, peerId: String, path: String, body: ByteArray) {
         val g = gen
+        appCtx?.let { LanKeep.touch(it) }
         pool.execute {
             var status = 0
             try {
                 val peer = peers[peerId] ?: throw IOException("устройство не найдено в сети")
                 val r = call(peer, path, body)
                 status = r.first
+                appCtx?.let { LanKeep.touch(it) } // обмен идёт — страница и процессор ещё нужны
                 if (g == gen) outBodies[reqId] = r.second
             } catch (e: Exception) {
                 log("запрос $path к $peerId: ${e.message ?: e.javaClass.simpleName}")
@@ -348,6 +363,7 @@ object LanSync {
     private fun noteSeen(id: String, ip: String, port: Int) {
         if (id == deviceId) return
         val now = System.currentTimeMillis()
+        rememberKnown(id, ip, port)
         val old = peers[id]
         if (old == null) {
             peers[id] = Peer(id, ip, port, now)
@@ -418,14 +434,31 @@ object LanSync {
                     if (gw != null) for (i in 0 until 3) probeTcp(gw, TCP_PORT_BASE + i)
                     if (hintPort > 0) for (ip in hintIps) probeTcp(ip, hintPort)
                 }
+                // давно знакомые устройства, которых сейчас не слышно (спят, экран погашен): стучимся по последнему адресу — если проснулись, ответят
+                if (round % 2 == 0 || nudgeFlag) {
+                    val now0 = System.currentTimeMillis()
+                    for ((kid, addr) in known) {
+                        val p = peers[kid]
+                        if (p != null && now0 - p.seen <= PEER_FRESH_MS) continue
+                        val c = addr.lastIndexOf(':')
+                        if (c <= 0) continue
+                        val kip = addr.substring(0, c)
+                        val kport = addr.substring(c + 1).toIntOrNull() ?: continue
+                        // только адреса из подсетей, в которых мы сейчас есть: адрес чужой (домашней) сети не стоит пробовать — запрос ушёл бы в мобильную сеть и зря будил радио
+                        val kb = try { InetAddress.getByName(kip).address } catch (e: Exception) { null } ?: continue
+                        if (locals.none { LanLogic.sameSubnet(it.ip.address, kb, it.prefix) }) continue
+                        probeTcp(kip, kport)
+                    }
+                }
                 val now = System.currentTimeMillis()
                 for (p in peers.values) if (now - p.seen > PEER_FORGET_MS) peers.remove(p.id)
             } catch (e: Exception) {
                 log("маячок: ${e.message ?: e.javaClass.simpleName}")
             }
             round++
+            nudgeFlag = false
             var waited = 0L
-            while (g == gen && waited < BEACON_EVERY_MS) {
+            while (g == gen && waited < BEACON_EVERY_MS && !nudgeFlag) {
                 try { Thread.sleep(250) } catch (e: InterruptedException) { return }
                 waited += 250
             }
@@ -527,6 +560,68 @@ object LanSync {
             null
         }
     }
+
+    // ---------- запомненные адреса ----------
+
+    private fun loadKnown() {
+        val ctx = appCtx ?: return
+        if (known.isNotEmpty()) return
+        try {
+            val o = JSONObject(ctx.getSharedPreferences(KNOWN_PREFS, Context.MODE_PRIVATE).getString("m", "{}") ?: "{}")
+            val it = o.keys()
+            while (it.hasNext()) {
+                val k = it.next()
+                val v = o.optString(k, "")
+                if (k.isNotEmpty() && v.isNotEmpty() && known.size < KNOWN_MAX) known[k] = v
+            }
+        } catch (e: Exception) {
+            // нет сохранённых адресов — найдём заново
+        }
+    }
+
+    private fun rememberKnown(id: String, ip: String, port: Int) {
+        val v = "$ip:$port"
+        if (known[id] == v) return
+        if (known.size >= KNOWN_MAX && !known.containsKey(id)) return
+        known[id] = v
+        val ctx = appCtx ?: return
+        try {
+            val o = JSONObject()
+            for ((k, a) in known) o.put(k, a)
+            ctx.getSharedPreferences(KNOWN_PREFS, Context.MODE_PRIVATE).edit().putString("m", o.toString()).apply()
+        } catch (e: Exception) {
+            // адрес не сохранился — после перезапуска поищем маячками
+        }
+    }
+
+    // ---------- что делает дежурный режим ([LanKeep]) ----------
+
+    fun isRunning(): Boolean = running
+
+    /**
+     * Блокировка multicast нужна, пока слушаем маячки на включённом экране, в окнах сверки и на зарядке. В остальное время в фоне она отпущена:
+     * иначе при погашенном экране процессор просыпается от каждого широковещательного пакета чужой сети.
+     */
+    fun setRadioActive(active: Boolean) {
+        val ml = multicastLock ?: return
+        try {
+            if (active) {
+                if (running && !ml.isHeld) ml.acquire()
+            } else {
+                if (ml.isHeld) ml.release()
+            }
+        } catch (e: Exception) {
+            // блокировка уже в нужном состоянии
+        }
+    }
+
+    /** Окно сверки открылось: не ждать следующего круга маячков, искать прямо сейчас. */
+    fun nudge() {
+        nudgeFlag = true
+    }
+
+    /** Строка в журнал обмена (для панели отладки). */
+    fun note(text: String) = log(text)
 
     // ---------- что видит страница ----------
 

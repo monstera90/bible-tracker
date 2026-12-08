@@ -1,4 +1,5 @@
 package com.app.lifetracker
+// Версия: 1.1 (08.12) — + правила дежурного режима при заблокированном экране (LanKeepLogic): периоды, окна по часам, разрешение по заряду. Откат: LanSyncTest.kt 1.0.
 // Версия: 1.0 (07.12) — тесты обмена по Wi-Fi без Android: подсети и адреса (LanLogic), маячки поиска и упаковка сообщений (LanWire).
 
 import org.junit.Assert.assertArrayEquals
@@ -60,4 +61,59 @@ class LanSyncTest {
         assertEquals(200, rs[0])
         assertArrayEquals(body, rs[1] as ByteArray)
     }
+
+    // ---------- дежурный режим (LanKeepLogic) ----------
+
+    @Test fun keepPeriodsAreNested() {
+        // вложенные периоды: окно редкого периода всегда совпадает с окном частого — устройства с разными периодами всё равно встречаются
+        assertEquals(0L, LanKeepLogic.PERIOD_NORMAL_MS % LanKeepLogic.PERIOD_HOT_MS)
+        assertEquals(0L, LanKeepLogic.PERIOD_SAVER_MS % LanKeepLogic.PERIOD_NORMAL_MS)
+    }
+
+    @Test fun keepPeriodChoice() {
+        assertEquals(LanKeepLogic.PERIOD_NORMAL_MS, LanKeepLogic.periodFor(50, false, false))
+        assertEquals(LanKeepLogic.PERIOD_HOT_MS, LanKeepLogic.periodFor(50, false, true))
+        assertEquals(LanKeepLogic.PERIOD_SAVER_MS, LanKeepLogic.periodFor(50, true, true)) // экономия заряда важнее «горячего» обмена
+        assertEquals(LanKeepLogic.PERIOD_SAVER_MS, LanKeepLogic.periodFor(19, false, true))
+        assertEquals(LanKeepLogic.PERIOD_NORMAL_MS, LanKeepLogic.periodFor(20, false, false))
+        assertEquals(LanKeepLogic.PERIOD_NORMAL_MS, LanKeepLogic.periodFor(-1, false, false)) // заряд неизвестен
+    }
+
+    @Test fun keepStandbyByBattery() {
+        assertTrue(LanKeepLogic.standbyAllowed(true, 3)) // на зарядке всегда
+        assertFalse(LanKeepLogic.standbyAllowed(false, 9))
+        assertTrue(LanKeepLogic.standbyAllowed(false, 10))
+        assertTrue(LanKeepLogic.standbyAllowed(false, -1))
+    }
+
+    @Test fun keepWindowBoundaries() {
+        val p = LanKeepLogic.PERIOD_NORMAL_MS
+        val b = 5 * p
+        assertEquals(b, LanKeepLogic.windowBoundary(b + 20_000L, p)) // после границы, в пределах окна
+        assertEquals(b, LanKeepLogic.windowBoundary(b, p))
+        assertNull(LanKeepLogic.windowBoundary(b + 40_000L, p)) // окно закрыто
+        assertNull(LanKeepLogic.windowBoundary(b + p / 2, p))
+        assertEquals(b + p, LanKeepLogic.windowBoundary(b + p - 5_000L, p)) // уже в окне предстоящей границы
+        assertNull(LanKeepLogic.windowBoundary(b + p - 15_000L, p)) // ещё рано
+    }
+
+    @Test fun keepWindowsAgreeDespiteClockSkew() {
+        // два устройства с расхождением часов в 8 секунд попадают в одно и то же окно (одна граница) вокруг границы периода
+        val p = LanKeepLogic.PERIOD_NORMAL_MS
+        val b = 7 * p
+        val t = b - 5_000L
+        assertEquals(LanKeepLogic.windowBoundary(t, p), LanKeepLogic.windowBoundary(t + 8_000L, p))
+        assertEquals(b, LanKeepLogic.windowBoundary(t + 8_000L, p))
+    }
+
+    @Test fun keepNextWindowStart() {
+        val p = LanKeepLogic.PERIOD_NORMAL_MS
+        val b = 5 * p
+        assertEquals(b + p - LanKeepLogic.BEFORE_MS, LanKeepLogic.nextWindowStart(b + 40_000L, p))
+        // «сейчас» уже в упреждении следующей границы — следующее окно через период, а не в прошлом
+        assertEquals(b + 2 * p - LanKeepLogic.BEFORE_MS, LanKeepLogic.nextWindowStart(b + p - 5_000L, p))
+        assertTrue(LanKeepLogic.nextWindowStart(123_456_789L, p) > 123_456_789L)
+    }
+
+    @Test fun keepWindowEnd() = assertEquals(1_000_000L + LanKeepLogic.AFTER_MS, LanKeepLogic.windowEnd(1_000_000L))
 }

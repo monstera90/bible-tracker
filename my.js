@@ -1,6 +1,7 @@
 /* ===========================================================================
    my.js
    Основная логика приложения «График чтения Библии»
+    Версия: 180.0 (08.12) — структурная правка: синхронизация по Wi-Fi / точке доступа работает при заблокированном экране и свёрнутом приложении. Раньше `__ltOnAppPause` останавливал приём, а WebView засыпал — соседнее устройство не могло достучаться. Теперь: (1) на вкладке «Синхронизация» под галочкой Wi-Fi — вторая, локальная для устройства: «Продолжать при заблокированном экране» (по умолчанию включена; `bibleLanBackground_v1`); обе галочки включены → `lanBgWanted()` → страница сообщает оболочке `lanBackground(true)` (LanKeep.kt: служба дежурства, будит страницу по запросу другого устройства, открывает короткие окна сверки, на зарядке работает постоянно); (2) приём больше не останавливается при сворачивании (`isStandby` в lansync.js 1.2); (3) `window.__ltLanHold(on)` — оболочка будит/усыпляет страницу, при пробуждении сразу опрашивается список устройств (`kick`); (4) когда со всеми найденными устройствами сверились, страница через 6 с зовёт `lanWindowDone` — окно сверки закрывается раньше срока (экономия батареи); (5) строка под галочкой показывает режим (на зарядке / окнами раз в N минут) и предупреждает, если не снято ограничение батареи. Всё работает только при наличии методов моста (`lanBackground`), старая оболочка ведёт себя как раньше. Нужен lansync.js 1.2 и APK с LanKeep. Откат: my.js 179.3, lansync.js 1.1.
     Версия: 179.3 (08.12) — экран «Сегодня» (today.js 10.2): у отметки «новая заметка» в `dayItems` (`dayActivityItems`) теперь есть `color` и `shade` — цвет карточки этой заметки в «Моих заметках» (`widgetNotesList`; без своего цвета — #7f00ff) и цвет её выступа (`ItemCards.cardShade`): экран рисует уведомление о заметке узкой карточкой этого цвета. Откат: my.js 179.2.
     Версия: 179.2 (08.12) — экран «Сегодня» (today.js 10.1): (1) `dayItems` (`dayActivityItems`) больше не отдаёт «Дополнительный счётчик» (счётчик часов за день) — на экранах дней ему не место ни за прошлые, ни за будущие дни; (2) у отметки «выполнена задача» теперь есть `taskId` — id самой задачи (личной: по `completionKey` из архива; общей: её id), чтобы экран рисовал её той же серой архивной карточкой, что и любую отмеченную задачу; (3) из `todayApiObject` убраны `dayExtras` / `dayExtrasMount` — комментарий дня и комментарии карты на экране не показываются. Откат: my.js 179.1.
     Версия: 179.1 — правка: события календаря и задачи на экране «Сегодня» появлялись с запозданием (до 20 секунд и более). Причина: экран перерисовывался только по таймеру раз в 20 секунд, а когда данные приходили (облачная синхронизация, общие мероприятия и общие задачи группы, задачи Wi-Fi-синхронизации), ему об этом не сообщали — календарь и колонки дня в заметках обновлялись (`rerenderAllFromState`), «Сегодня» нет. Теперь `todayDataChanged()` (→ `TodayTab.tasksChanged`, 120 мс, правка не прерывается) зовётся из `rerenderAllFromState`, после `refreshGroupEvents`, после первой подтяжки общих задач, а при открытии экрана «Сегодня» общие мероприятия подтягиваются сразу (как при открытии календаря). Откат: my.js 179.0.
@@ -5114,7 +5115,7 @@
   window.__ltOnAppPause = function(){
     if(window.Debug) window.Debug.log("__ltOnAppPause");
     try{ if(window.ScreenTime) window.ScreenTime.setAppActive(false); }catch(e){}
-    lanSyncSetPaused(true); // в фоне страница спит и отвечать другим устройствам не может — приём по Wi-Fi останавливаем
+    lanSyncSetPaused(true); // в фоне страница спит и отвечать другим устройствам не может — приём по Wi-Fi останавливаем (кроме дежурства «при заблокированном экране»: isStandby, страницу тогда будит оболочка)
     flushPendingSyncNow();
     // заметка: запомнить прокрутку и сохранить курсор ДО паузы WebView (visibilitychange на Android 16 может не прийти)
     try{ if(window.MdEditor && MdEditor.onAppPause) MdEditor.onAppPause(); }catch(e){}
@@ -21761,6 +21762,10 @@
         '<h3 class="common-tab-title">Синхронизация через Wi-Fi или точку доступа</h3>' +
         '<div class="settings-row"><span>Использовать вай-фай соединение или точку доступа для синхронизации устройств в рамках этого аккаунта</span><input type="checkbox" id="settingsLanSyncCb"' + (isLanSyncEnabled() ? " checked" : "") + '></div>' +
         '<div class="modal-note" id="settingsLanSyncNote" style="display:none;"></div>' +
+        (hasLanBgBridge() ?
+          '<div class="settings-row"><span>Продолжать при заблокированном экране (чуть больше расходует батарею)</span><input type="checkbox" id="settingsLanBgCb"' + (isLanBgEnabled() ? " checked" : "") + '></div>' +
+          '<div class="modal-note" id="settingsLanBgNote" style="display:none;"></div>'
+          : '') +
         '<div class="settings-row"><span>Синхронизировать книги</span><input type="checkbox" id="settingsBooksSyncCb"' + (booksSyncOn ? " checked" : "") + '></div>' +
         '<div class="modal-note">Книги передаются только по Wi-Fi или точке доступа (нужна галочка выше) — через интернет они не ходят.</div>' +
         // только Андроид 10 и ниже: файлы больше 10 МБ (книги, видео, картинки и любые другие) по Wi-Fi идут, только если галочка включена
@@ -21860,8 +21865,24 @@
         saveLanSyncToState(!!this.checked);
         lanSyncRefreshSoon();
         lanSyncShowNote(null);
+        setTimeout(lanBgShowNote, 300); // оболочка к этому моменту уже узнала новое желание
       });
       lanSyncShowNote(null);
+    }
+
+    // «Продолжать при заблокированном экране»: локальный выбор этого устройства (батарея — дело каждого устройства), в аккаунт не пишется
+    var lanBgCb = document.getElementById("settingsLanBgCb");
+    if(lanBgCb){
+      lanBgCb.addEventListener("change", function(){
+        setLanBgEnabled(!!this.checked);
+        pushLanBackground();
+        applyLanSyncFromState();
+        if(this.checked && isLanSyncEnabled()){
+          try{ if(window.LifeTrackerNative && typeof window.LifeTrackerNative.lanAskBatteryExempt === "function") window.LifeTrackerNative.lanAskBatteryExempt(); }catch(e){}
+        }
+        lanBgShowNote();
+      });
+      lanBgShowNote();
     }
 
     // «Синхронизировать книги»: локальный флаг этого устройства (слабому устройству можно не принимать книги); работает только по Wi-Fi
@@ -32264,7 +32285,8 @@
   initPersonalTasksShadow();
   initSettingsShadow(); // Шаг 9
   initGoalsShadow(); // Шаг 9
-  try{ applyLanSyncFromState(); }catch(e){} // синхронизация по Wi-Fi: запись в state (пришла раньше) → запуск приёма на этом устройстве
+  // applyLanSyncFromState() при запуске вызывается в самом конце файла (179.0): переменные раздела «СИНХРОНИЗАЦИЯ ПО WI-FI» объявляются ниже, и вызов отсюда видел их пустыми
+  // (контроллер создавался до `var lanSyncCtl = null` и затем терялся, ключ локальной галочки читался как undefined).
 
 
   // ===================== СИНХРОНИЗАЦИЯ ПО WI-FI / ТОЧКЕ ДОСТУПА (177.0, 07.12) =====================
@@ -32284,9 +32306,36 @@
   var lanSyncCtl = null;
   var lanSyncPaused = false;
   var lanSyncRefreshTimer = null;
+  // Работа при заблокированном экране (179.0): оболочка (LanKeep) будит страницу и сообщает об этом через __ltLanHold.
+  var LAN_BG_KEY = "bibleLanBackground_v1"; // локальная галочка устройства: «0» — выключено, иначе (по умолчанию) включено
+  var lanSyncHold = false;       // страница сейчас бодрствует в фоне по просьбе оболочки
+  var lanSyncHoldSince = 0;
+  var lanSyncDoneTimer = null;
+  var lanBgInfo = null;          // последний ответ оболочки lanBackground / lanBackgroundInfo
 
   function hasLanSyncBridge(){
     return !!(window.LifeTrackerNative && typeof window.LifeTrackerNative.lanStart === "function" && typeof window.LifeTrackerNative.lanRequest === "function");
+  }
+  function hasLanBgBridge(){
+    return !!(window.LifeTrackerNative && typeof window.LifeTrackerNative.lanBackground === "function");
+  }
+  function isLanBgEnabled(){
+    try{ return localStorage.getItem(LAN_BG_KEY) !== "0"; }catch(e){ return true; }
+  }
+  function setLanBgEnabled(on){
+    try{ localStorage.setItem(LAN_BG_KEY, on ? "1" : "0"); }catch(e){}
+  }
+  // Нужно ли оболочке держать приём при погашенном экране: включён обмен по Wi-Fi на аккаунте И галочка на этом устройстве.
+  function lanBgWanted(){
+    return hasLanBgBridge() && isLanSyncEnabled() && isLanBgEnabled();
+  }
+  // Сообщает оболочке текущее желание (идемпотентно) и запоминает её ответ для строки под галочкой.
+  function pushLanBackground(){
+    if(!hasLanBgBridge()) return;
+    try{
+      var r = window.LifeTrackerNative.lanBackground(lanBgWanted());
+      lanBgInfo = r ? JSON.parse(String(r)) : null;
+    }catch(e){ lanBgInfo = null; }
   }
   function parseLanSyncRecord(rec){
     if(!rec || typeof rec.c !== "string" || rec.c.indexOf("v1:") !== 0) return null;
@@ -32308,6 +32357,7 @@
   function applyLanSyncFromState(){
     try{
       if(!hasLanSyncBridge()) return;
+      pushLanBackground(); // сначала оболочке: свернётся ли приложение дальше, она уже знает, нужно ли дежурство
       var c = getLanSync();
       if(c) c.refresh();
       var cb = document.getElementById("settingsLanSyncCb");
@@ -32328,6 +32378,18 @@
     if(!lanSyncCtl) return;
     try{ lanSyncCtl.scheduleSync(); }catch(e){}
   }
+  // Оболочка (LanKeep → MainActivity.wakePageForLan) будит страницу в свёрнутом приложении: пришёл запрос другого устройства, открылось окно сверки
+  // или телефон на зарядке. on=true — страница бодрствует, опросить список найденных устройств сразу; on=false — удержание кончилось, страница снова уснёт.
+  window.__ltLanHold = function(on){
+    on = !!on;
+    if(on && !lanSyncHold) lanSyncHoldSince = Date.now();
+    lanSyncHold = on;
+    if(!on){ clearTimeout(lanSyncDoneTimer); return; }
+    try{
+      if(lanSyncCtl){ lanSyncCtl.kick(); }
+      else lanSyncRefreshSoon();
+    }catch(e){}
+  };
 
   // Принять state другого устройства: то же слияние и та же перерисовка, что после ответа облака в doCloudSync.
   function lanIngestState(remote){
@@ -32828,6 +32890,7 @@
       getDeviceId: getDeviceId,
       isEnabled: isLanSyncEnabled,
       isVisible: function(){ return !lanSyncPaused && document.visibilityState !== "hidden"; },
+      isStandby: lanBgWanted, // дежурство в фоне: приём не закрывается при сворачивании (страницу будит оболочка)
       channels: lanSyncChannels(),
       log: syncEngineLog,
       publishHint: function(h){
@@ -32865,6 +32928,45 @@
     note.textContent = text;
     note.style.display = "";
   }
-  function lanSyncStatusChanged(){ lanSyncShowNote(null); }
+  function lanSyncStatusChanged(){
+    lanSyncShowNote(null);
+    // Окно сверки в фоне: со всеми найденными устройствами сверились и ничего не идёт — через 6 с говорим оболочке, что окно можно закрыть (экономия батареи).
+    try{
+      if(!lanSyncHold || !lanSyncCtl) return;
+      var st = lanSyncCtl.getStatus();
+      if(st && st.peers > 0 && st.pending === 0 && !st.busy && st.lastOkAt > lanSyncHoldSince){
+        clearTimeout(lanSyncDoneTimer);
+        lanSyncDoneTimer = setTimeout(function(){
+          var s2 = lanSyncCtl ? lanSyncCtl.getStatus() : null;
+          if(lanSyncHold && s2 && s2.peers > 0 && s2.pending === 0 && !s2.busy && window.LifeTrackerNative && typeof window.LifeTrackerNative.lanWindowDone === "function"){
+            try{ window.LifeTrackerNative.lanWindowDone(); }catch(e){}
+          }
+        }, 6000);
+      }
+    }catch(e){}
+  }
+  // Строка под галочкой «Продолжать при заблокированном экране»: какой режим сейчас и что мешает.
+  function lanBgShowNote(){
+    var note = document.getElementById("settingsLanBgNote");
+    if(!note) return;
+    var info = null;
+    try{ info = window.LifeTrackerNative.lanBackgroundInfo ? JSON.parse(String(window.LifeTrackerNative.lanBackgroundInfo() || "{}")) : lanBgInfo; }catch(e){ info = lanBgInfo; }
+    var txt;
+    if(!isLanSyncEnabled()){
+      txt = "Заработает, когда будет включена галочка выше.";
+    }else if(!isLanBgEnabled()){
+      txt = "Выключено: при погашенном экране это устройство для остальных не видно — данные сходятся, только когда приложение открыто.";
+    }else{
+      txt = "Включено: на зарядке приём работает постоянно, от батареи — коротким окном раз в " + ((info && info.periodMin) || 10) + " мин. (в окно устройство просыпается на несколько секунд), а когда другое устройство достучится, сразу просыпается и сверяется." +
+        (info && info.saver ? " Включена экономия заряда — окна реже." : "");
+      if(info && info.exempt === false) txt += " Чтобы это работало и при долгом простое, разрешите приложению работать в фоне без ограничений (настройки телефона → приложения → батарея).";
+    }
+    note.className = "modal-note";
+    note.textContent = txt;
+    note.style.display = "";
+  }
+
+  // Запуск приёма по Wi-Fi: запись в state (пришла раньше) → запуск на этом устройстве. Здесь — когда весь раздел выше уже объявлен.
+  try{ applyLanSyncFromState(); }catch(e){}
 
 })();

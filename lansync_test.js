@@ -188,6 +188,71 @@ function mk(net, id, store, enabled, extra) {
     assert.deepStrictEqual(la, ['pull y', 'push x']);
   });
 
+  // ---------- 1.2: работа при заблокированном экране ----------
+  function mkHidden(net, id, store, standby) {
+    var d = net.add(id, {});
+    var ch = mapChannel(store, 'state');
+    d.ch = ch; d.enabled = true; d.visible = false; d.standby = standby;
+    d.ctl = Core.create({
+      native: function () { return d.native; },
+      getSyncId: function () { return 'sync1'; }, getDeviceId: function () { return id; },
+      isEnabled: function () { return d.enabled; },
+      isVisible: function () { return d.visible; },
+      isStandby: function () { return d.standby; },
+      channels: [ch], readBody: net.readBody, log: function () {},
+      publishHint: function () { return Promise.resolve(); }, fetchHints: function () { return Promise.resolve([]); }
+    });
+    net.devices[id] = d;
+    return d;
+  }
+
+  await t('страница скрыта, дежурство выключено — приём останавливается (как раньше)', async function () {
+    var net = makeNet(), A = mkHidden(net, 'devA', {}, false);
+    A.visible = true; A.ctl.refresh(); assert.strictEqual(A.started, true);
+    A.visible = false; A.ctl.refresh(); assert.strictEqual(A.started, false);
+  });
+
+  await t('страница скрыта, дежурство включено — приём продолжается и при гашении экрана', async function () {
+    var net = makeNet(), A = mkHidden(net, 'devA', {}, true);
+    A.visible = true; A.ctl.refresh(); assert.strictEqual(A.started, true);
+    A.visible = false; A.ctl.refresh(); assert.strictEqual(A.started, true, 'приём не должен закрываться при сворачивании');
+    A.enabled = false; A.ctl.refresh(); assert.strictEqual(A.started, false, 'галочка аккаунта по-прежнему главная');
+  });
+
+  await t('заблокированное устройство (дежурство) отвечает, а данные доходят в обе стороны', async function () {
+    var net = makeNet(), sa = { a: { v: 1, t: 10 } }, sb = { b: { v: 2, t: 11 } };
+    var A = mkHidden(net, 'devA', sa, true), B = mkHidden(net, 'devB', sb, true);
+    A.visible = true; B.visible = false; // A в руках, B лежит с погашенным экраном
+    A.ctl.refresh(); B.ctl.refresh();
+    await wait(1500); await A.ctl.syncAll(); await wait(100);
+    assert.deepStrictEqual(sa, sb);
+    assert.ok(B.ctl.getStatus().running, 'у заблокированного устройства приём работает');
+  });
+
+  await t('kick и статус: есть busy и pending, kick не ломает обмен', async function () {
+    var net = makeNet(), sa = { a: { v: 1, t: 10 } }, sb = {};
+    var A = mkHidden(net, 'devA', sa, true), B = mkHidden(net, 'devB', sb, true);
+    A.visible = true; B.visible = true;
+    A.ctl.refresh(); B.ctl.refresh();
+    await wait(1500);
+    A.ctl.kick(); B.ctl.kick();
+    await wait(300);
+    var st = A.ctl.getStatus();
+    assert.ok(typeof st.busy === 'number' && typeof st.pending === 'number', 'в статусе есть busy и pending');
+  });
+
+  await t('pending: после успешной сверки найденных, но не сверенных устройств нет', async function () {
+    var net = makeNet(), sa = { a: { v: 1, t: 10 } }, sb = {};
+    var A = mkHidden(net, 'devA', sa, true), B = mkHidden(net, 'devB', sb, true);
+    A.visible = true; B.visible = true;
+    A.ctl.refresh(); B.ctl.refresh();
+    await wait(1500); await A.ctl.syncAll(); await wait(100);
+    var st = A.ctl.getStatus();
+    assert.strictEqual(st.busy, 0);
+    assert.strictEqual(st.pending, 0, 'всё сверено — окно можно закрывать');
+    assert.ok(st.lastOkAt > 0);
+  });
+
   console.log(fails ? 'FAILS=' + fails : 'ALL OK');
   process.exit(fails ? 1 : 0);
 })();

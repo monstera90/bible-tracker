@@ -1,4 +1,7 @@
 // lansync.js
+// Версия: 1.2 (08.12) — работа при заблокированном экране (оболочка: LanKeep.kt). Новое: зависимость `isStandby` (фоновое дежурство включено: приём не останавливается, когда страница скрыта — оболочка сама будит
+// страницу по запросу другого устройства, в окнах сверки и на зарядке); `kick()` — «страница проснулась: опроси оболочку сейчас»; в статусе `busy` (идёт обмен) и `pending` (найденных устройств,
+// с которыми ещё не сверились) — по ним страница решает, что окно сверки можно закрыть раньше срока. Откат: lansync.js 1.1.
 // Версия: 1.1 (08.12) — каналы с «дозапросами» для файлов: `serve` (пассивный канал — только отвечает на запрос, сам в обмен не входит) и `followUp`
 // (после обычного обмена инициатор может докачать/дослать файлы отдельными запросами). Нужно для книг, которые больше не ходят через интернет.
 // Откат: lansync.js 1.0.
@@ -17,7 +20,7 @@
 //  * Обмен — по «каналам»: канал = имя + `export()` (что у меня) + `ingest(данные)` (принять чужое и слить). Инициатор шлёт свои данные
 //    на `/lan/<канал>`, другая сторона сливает их у себя и в том же ответе возвращает своё уже после слияния; инициатор сливает ответ.
 //    За раз сходятся оба. Слияние везде своё, уже существующее (mergeStates, mergeIncoming по метке времени), поэтому повторы безопасны.
-//  * Запуск — только пока приложение на экране (в фоне страница спит и ответить не может).
+//  * Запуск — пока приложение на экране; в фоне — только если включено дежурство (`isStandby`): тогда страницу в нужные моменты будит оболочка (в остальное время она спит, и ответить не может никто).
 //
 // Этот файл ничего не знает ни про state, ни про движок: каналы и мост ему передаёт my.js (create(deps)). Проверяется отдельно: lansync_test.js.
 
@@ -72,7 +75,7 @@
     var lastError = '';
     var lastHintKey = '';
     var lastHintAt = 0;
-    var status = { running: false, peers: 0, lastOkAt: 0, lastError: '' };
+    var status = { running: false, peers: 0, lastOkAt: 0, lastError: '', busy: 0, pending: 0 };
 
     function nat() {
       var n = typeof deps.native === 'function' ? deps.native() : null;
@@ -81,11 +84,21 @@
 
     function wantRun() {
       return !!(deps.isEnabled && deps.isEnabled() && deps.getSyncId && deps.getSyncId() && deps.getDeviceId && deps.getDeviceId() &&
-        (typeof deps.isVisible === 'function' ? deps.isVisible() : true) && nat());
+        ((typeof deps.isVisible === 'function' ? deps.isVisible() : true) || (typeof deps.isStandby === 'function' && !!deps.isStandby())) && nat());
     }
 
     function emitStatus() {
-      status = { running: running, peers: lastPeers.length, lastOkAt: Math.max.apply(null, [0].concat(Object.keys(lastOk).map(function (k) { return lastOk[k]; }))), lastError: lastError };
+      var t = now();
+      var pending = 0;
+      lastPeers.forEach(function (p) { if (!lastOk[p.id] || t - lastOk[p.id] > RESYNC_MS) pending++; });
+      status = {
+        running: running,
+        peers: lastPeers.length,
+        lastOkAt: Math.max.apply(null, [0].concat(Object.keys(lastOk).map(function (k) { return lastOk[k]; }))),
+        lastError: lastError,
+        busy: Object.keys(busy).filter(function (k) { return busy[k]; }).length,
+        pending: pending
+      };
       if (typeof deps.onStatus === 'function') { try { deps.onStatus(status); } catch (e) { /* ignore */ } }
     }
 
@@ -365,6 +378,7 @@
       onRequest: onRequest,
       onResponse: onResponse,
       onPeers: function () { setT(poll, 0); },
+      kick: function () { if (running) setT(poll, 0); },
       isRunning: function () { return running; },
       getStatus: function () { return status; },
       _poll: poll
