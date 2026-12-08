@@ -1,5 +1,6 @@
 /* ===========================================================================
    today.js
+   Версия: 12.9 (09.12) — листание дней свайпом стало настоящим, как у недели в календаре (calendar.js): день выезжает за пальцем — текущий день уходит, соседний въезжает рядом с ним; отпустили далеко (больше 30% ширины, не больше 140 px) или быстро — доезжает до конца за 260 мс, нет — возвращается, и текущий день строится заново на прежнем месте прокрутки (раскрытые карточки возвращаются). Направление выбирается первым движением пальца; в другую сторону оттянуть нельзя. Откат: today.js 12.8.
    Версия: 12.8 (09.12) — кнопка «+» теперь на любом дне. Выбор «Запись того, что произошло» на другом дне (вчера, завтра, день с карты) сначала возвращает на сегодня (`backToToday`, как «домик»), создаёт запись там и подводит ленту к ней (`scrollToDiary`); на сегодняшнем дне запись создаётся на месте и тоже подводится в видимую область. Откат: today.js 12.7.
    Версия: 12.7 (09.12) — кнопка «домик» теперь на любом дне (раньше на экране дня её не было). На сегодняшнем дне — как раньше: плавно к красной линии. На другом дне (вчера, завтра, день с карты) — сначала возвращает на сегодня (экран, открытый как «Сегодня», снова полный, с «+»), затем крутит ленту к красной линии. Откат: today.js 12.6.
    Версия: 12.6 (09.12) — свайп по экрану «Сегодня» листает дни: палец вправо — на день назад (вчера, позавчера…), влево — на день вперёд (завтра…), без ограничений. Работает и на экране дня с карты дней года. Жест не срабатывает, если он начался на поле ввода, в правимой карточке, в нижнем ряду кнопок, в открытом списке («+», фильтр), в горизонтально прокручиваемом месте или у самого края экрана (там системный жест «назад»); нужен заметный горизонтальный путь (от 70 px, заметно больше вертикального). Экран, открытый как «Сегодня», при возврате на сегодняшний день снова становится полным (кнопки «+» и «домик» возвращаются). Откат: today.js 12.5.
@@ -187,10 +188,6 @@
       // кнопка «дневник» — то же лицо, что у карточки «Мой дневник», но вдвое меньше по каждой стороне (ширину и --item-card-w ставит relayout) и только пиктограмма
       ".today-cards-tab .item-card.today-diary-btn{justify-self:start;}" +
       // меню «+»: над кнопкой вверх, ряд пиктограмм-плиток (плитка — половина ширины и высоты обычной карточки, размер ставит sizeAddTiles)
-      "@keyframes todaySwL{from{opacity:.2;transform:translateX(-26px);}to{opacity:1;transform:translateX(0);}}" +
-      "@keyframes todaySwR{from{opacity:.2;transform:translateX(26px);}to{opacity:1;transform:translateX(0);}}" +
-      ".today-sw-in-l{animation:todaySwL .22s ease-out;}" +
-      ".today-sw-in-r{animation:todaySwR .22s ease-out;}" +
       ".today-add-menu{position:absolute;right:0;bottom:calc(100% + 8px);z-index:60;width:max-content;max-width:86vw;box-sizing:border-box;display:flex;flex-wrap:wrap;padding:0;" +
         "background:none;border:0;border-radius:0;box-shadow:none;pointer-events:auto;}" +
       ".today-add-menu .item-card.today-diary-btn{position:relative;margin:0 4px;cursor:pointer;flex:0 0 auto;}" +
@@ -1844,8 +1841,11 @@
     watch();
   }
 
-  // ---------------------------------------------------------------- свайп листает дни
-  var SW_MIN = 70, SW_EDGE = 24, sw = null, swBound = false;
+  // ---------------------------------------------------------------- свайп листает дни (как неделя в календаре: соседний день выезжает за пальцем)
+  // Принцип: в момент, когда жест стал горизонтальным, соседний день строится по-настоящему на месте текущего (build), а текущий остаётся
+  // на экране его снимком-копией (без id, без нажатий). Копия и настоящий соседний день едут вместе за пальцем; отпустили далеко/быстро —
+  // доезжают до конца (соседний день уже настоящий), нет — возвращаются, и текущий день строится заново на прежнем месте прокрутки.
+  var SW_EDGE = 24, SW_MS = 260, sw = null, slide = null, swBound = false;
   function swipeScreenOn(){
     var c = scrollHost();
     return !!(api && c && grid() && document.getElementById("todayTitle") && !document.getElementById("todayDefaultsScreen"));
@@ -1864,49 +1864,140 @@
     }
     return true;
   }
-  function goDay(delta, dir){
-    if(!api) return;
+  // строит день соседа (delta = ±1 от показанного); тот же выбор «полный экран / экран дня», что у кнопок «домик» и «+»
+  function buildNeighbor(delta){
     var n = new Date(), today = new Date(n.getFullYear(), n.getMonth(), n.getDate()).getTime();
     var cur = viewTs ? viewTs : today, d = new Date(cur);
     var target = new Date(d.getFullYear(), d.getMonth(), d.getDate() + delta).getTime();
+    if(rootToday && target === today) render(api); else showDay(api, target);
+  }
+  function swCopyOf(el, c, cr){
+    var r = el.getBoundingClientRect(), cp = el.cloneNode(true), ids = cp.querySelectorAll("[id]");
+    cp.removeAttribute("id");
+    Array.prototype.forEach.call(ids, function(x){ x.removeAttribute("id"); });
+    cp.setAttribute("aria-hidden", "true");
+    cp.style.cssText += ";position:absolute;margin:0;pointer-events:none;box-sizing:border-box;left:" + Math.round(r.left - cr.left) + "px;top:" + Math.round(r.top - cr.top) + "px;width:" + Math.round(r.width) + "px;";
+    return cp;
+  }
+  function slideStart(dir){
+    var c = scrollHost();
+    if(!c || !api) return false;
+    var title = document.getElementById("todayTitle"), tab = c.querySelector(".today-cards-tab");
+    if(!title || !tab) return false;
+    var cr = c.getBoundingClientRect();
+    var s = {
+      dir: dir, W: c.clientWidth || 360, finishing: false,
+      orig: { viewTs: viewTs, dayMode: dayMode, rootToday: rootToday }, saved: { open: tcOpen, all: tcAllOpen },
+      scroll: c.scrollTop, pos: c.style.position, ox: c.style.overflowX, copies: [], inc: []
+    };
+    s.copies.push(swCopyOf(title, c, cr), swCopyOf(tab, c, cr));
     if(diaryEditing()){ try{ document.activeElement.blur(); }catch(err){} }
     fltClose();
     addClose();
-    if(rootToday && target === today) render(api); else showDay(api, target);
-    var c = scrollHost();
-    if(c) c.scrollTop = 0;
-    // короткий выезд нового дня со стороны жеста
-    var cls = dir > 0 ? "today-sw-in-l" : "today-sw-in-r", els = c ? c.querySelectorAll("#todayTitle, .today-cards-tab") : [];
-    Array.prototype.forEach.call(els, function(el){
-      el.className += " " + cls;
-      setTimeout(function(){ el.className = el.className.replace(/\s*today-sw-in-[lr]\b/g, ""); }, 260);
-    });
+    buildNeighbor(dir);
+    var c2 = scrollHost();
+    if(!c2) return false;
+    c2.scrollTop = 0; // сосед показывается с начала дня; копия стоит там, где текущий был на экране
+    if(window.getComputedStyle(c2).position === "static") c2.style.position = "relative";
+    c2.style.overflowX = "hidden";
+    s.copies.forEach(function(cp){ c2.appendChild(cp); });
+    var t2 = document.getElementById("todayTitle"), b2 = c2.querySelector(".today-cards-tab");
+    if(t2) s.inc.push(t2);
+    if(b2) s.inc.push(b2);
+    slide = s;
+    slideTo(0, false);
+    return true;
+  }
+  function slideTo(dx, animate){
+    var s = slide;
+    if(!s) return;
+    dx = s.dir > 0 ? Math.min(0, Math.max(-s.W, dx)) : Math.max(0, Math.min(s.W, dx)); // только в сторону соседа
+    var tr = animate ? "transform " + SW_MS + "ms cubic-bezier(.2,.8,.2,1)" : "none";
+    s.copies.forEach(function(el){ el.style.transition = tr; el.style.transform = "translate3d(" + dx + "px,0,0)"; });
+    s.inc.forEach(function(el){ el.style.transition = tr; el.style.transform = "translate3d(" + (s.dir * s.W + dx) + "px,0,0)"; });
+  }
+  function slideFinish(commit){
+    var s = slide;
+    if(!s || s.finishing) return;
+    s.finishing = true;
+    slideTo(commit ? -s.dir * s.W : 0, true);
+    setTimeout(function(){
+      if(slide !== s) return;
+      slide = null;
+      s.copies.forEach(function(el){ if(el.parentNode) el.parentNode.removeChild(el); });
+      var c = scrollHost();
+      s.inc.forEach(function(el){ el.style.transform = ""; el.style.transition = ""; });
+      if(c){ c.style.position = s.pos; c.style.overflowX = s.ox; }
+      if(!commit && api){ // назад: текущий день строится заново и встаёт на прежнее место прокрутки, раскрытые карточки возвращаются
+        rootToday = s.orig.rootToday; dayMode = s.orig.dayMode; viewTs = s.orig.viewTs;
+        build(api);
+        tcOpen = s.saved.open; tcAllOpen = s.saved.all;
+        applyOpenStates();
+        paintToggle();
+        var c3 = scrollHost();
+        if(c3) c3.scrollTop = s.scroll;
+      }
+    }, SW_MS + 30);
+  }
+  function swEnd(){
+    if(sw && sw.tgt){
+      sw.tgt.removeEventListener("touchmove", swMove, { passive: false });
+      sw.tgt.removeEventListener("touchend", swUp, { passive: true });
+      sw.tgt.removeEventListener("touchcancel", swCancel, { passive: true });
+    }
+    sw = null;
+  }
+  function swMove(e){
+    if(!sw) return;
+    if(e.touches && e.touches.length > 1){ if(slide && !slide.finishing) slideFinish(false); swEnd(); return; }
+    var t = e.touches[0], dx = t.clientX - sw.x, dy = t.clientY - sw.y;
+    if(sw.lock === null && (Math.abs(dx) > 10 || Math.abs(dy) > 10)){
+      sw.lock = Math.abs(dx) > Math.abs(dy) * 1.4 ? "h" : "v"; // «v» — обычная прокрутка ленты, жест не наш
+      if(sw.lock === "h"){
+        try{ var so = window.getSelection && window.getSelection(); if(so && !so.isCollapsed) sw.lock = "v"; }catch(err){} // выделяют текст — не листаем
+      }
+      if(sw.lock === "h" && !slide){
+        sw.dir = dx < 0 ? 1 : -1; // палец влево — следующий день (справа), вправо — предыдущий
+        if(!slideStart(sw.dir)) sw.lock = "v";
+      }
+      if(sw.lock === "v"){ swEnd(); return; }
+    }
+    if(sw.lock === "h" && slide){
+      if(e.cancelable) e.preventDefault();
+      sw.last = dx;
+      slideTo(dx, false);
+    }
+  }
+  function swUp(e){
+    var g = sw;
+    if(!g) return;
+    swEnd();
+    if(g.lock !== "h" || !slide || slide.finishing) return;
+    var dx = g.last || 0, ms = Math.max(1, Date.now() - g.at);
+    var far = Math.abs(dx) > Math.min(slide.W * 0.3, 140), fast = Math.abs(dx) / ms > 0.45 && Math.abs(dx) > 25;
+    var toward = (slide.dir > 0) === (dx < 0); // ушли в сторону соседнего дня
+    slideFinish(toward && (far || fast));
+  }
+  function swCancel(){
+    var g = sw;
+    swEnd();
+    if(g && g.lock === "h" && slide && !slide.finishing) slideFinish(false);
   }
   function swBind(){
     if(swBound) return;
     swBound = true;
     document.addEventListener("touchstart", function(e){
-      sw = null;
+      if(slide) return; // прошлый день ещё доезжает — новый жест не начинаем
+      swEnd();
       if(!e.touches || e.touches.length !== 1 || !swipeScreenOn()) return;
       var t = e.touches[0];
       if(t.clientX < SW_EDGE || t.clientX > (window.innerWidth || 0) - SW_EDGE) return;
       if(!swipeStartOk(e.target) || anyCardEditing()) return;
-      sw = { x: t.clientX, y: t.clientY, at: Date.now(), bad: false };
-    }, { passive: true, capture: true });
-    document.addEventListener("touchmove", function(e){
-      if(!sw) return;
-      if(e.touches && e.touches.length > 1){ sw = null; return; }
-      var t = e.touches[0], dy = Math.abs(t.clientY - sw.y), dx = Math.abs(t.clientX - sw.x);
-      if(dy > 24 && dy > dx * 0.6) sw.bad = true; // это прокрутка вниз/вверх
-    }, { passive: true, capture: true });
-    document.addEventListener("touchend", function(e){
-      var g = sw;
-      sw = null;
-      if(!g || g.bad || !e.changedTouches || !e.changedTouches.length || !swipeScreenOn()) return;
-      var t = e.changedTouches[0], dx = t.clientX - g.x, dy = t.clientY - g.y;
-      if(Math.abs(dx) < SW_MIN || Math.abs(dx) < Math.abs(dy) * 2 || Date.now() - g.at > 900) return;
-      try{ var selo = window.getSelection && window.getSelection(); if(selo && !selo.isCollapsed) return; }catch(err){} // выделяют текст — не листаем
-      goDay(dx > 0 ? -1 : 1, dx > 0 ? 1 : -1);
+      sw = { x: t.clientX, y: t.clientY, at: Date.now(), lock: null, last: 0, dir: 0, tgt: e.target };
+      // слушатели — на самом элементе под пальцем: когда соседний день встанет на место текущего, элемент уйдёт из страницы, но касание останется за ним
+      sw.tgt.addEventListener("touchmove", swMove, { passive: false });
+      sw.tgt.addEventListener("touchend", swUp, { passive: true });
+      sw.tgt.addEventListener("touchcancel", swCancel, { passive: true });
     }, { passive: true, capture: true });
   }
 
