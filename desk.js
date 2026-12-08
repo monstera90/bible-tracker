@@ -1,6 +1,7 @@
 /* ===========================================================================
    desk.js
-   Версия: 14.5 (07.12)
+   Версия: 14.6 (08.12)
+   Версия: 14.6 (08.12) — текстуры фона страницы стола и ещё одна кнопка в нижнем ряду. (1) Кнопка «Текстура» (`deskTexBtn`, в `#deskPageTools` между «карточкой+» и «новой страницей»): над ней открывается окошко 3 × 4 — «без текстуры» и 11 тихих узоров (клетка, линейка, точки, штриховка, шашки, кирпич, соты, чешуя, зерно, полосы, зигзаг; список `TEX`: рисуются градиентами и крошечными svg, картинок нет). Выбранная ложится на фон ЭТОЙ страницы (`.desk-stage` получает класс `desk-bgtex-<id>`); другие страницы стола и другие вкладки не затронуты. Узор — часть фона окна, он не двигается и не масштабируется вместе со столом. (2) Текстура — свойство страницы: в записи страницы `tex` (id из `TEX`) и своя метка `tu` (часы `nextU`), поэтому она уходит в облако вместе со страницей и приходит на другие устройства аккаунта; спор решает именно `tu` (позднейший выбор побеждает, даже если страницу потом правили на другом устройстве; сброс на «без текстуры» тоже выбор). Страница с выбранной текстурой уже не «нетронутая» (`isPristine`). Записи без `tex`/`tu` читаются как «без текстуры». (3) Нижний ряд стола ведёт себя как на остальных вкладках: кнопки не сжимаются, расстояние между ними `--fab-gap`; если ряд шире окна, он прижат вправо («во весь экран» на месте) и двигается пальцем тем же ползунком `--fab-slide` (my.js 180.1: `initFabRowSlider` берёт и `.desk-bar`). Жест, начатый в полосе ряда, стол не листает и не двигает (`barTouch`); при смене набора кнопок ряд возвращается «домой» (`barPoke`). Нужны desk.js, my.js 180.1 (+ sw.js). Откат: desk.js 14.5 и my.js 180.0.
    Версия: 14.5 (07.12) — задачу отвязали от проекта (или привязали к другому) — её карточка уходит со страницы стола прежнего проекта (`releaseTask`). Нужны desk.js и my.js 177.4. Откат: desk.js 14.4 и my.js 177.3.
    Версия: 14.2 (07.12) — стол больше не «уезжает» сам за кареткой при правке длинного текста задачи: как только текст перестаёт помещаться на экране, браузер прокручивал всё, что можно (окно стола, обрезающие контейнеры в карточке, родителей стола, страницу), и стол оказывался сдвинут к концу задачи. Теперь окно стола не прокручивается вообще (`overflow:clip` вдобавок к `hidden`), а `bindScrollGuard` ловит прокрутку любого такого элемента в фазе перехвата и сразу возвращает её на место; первые 6 случаев пишутся в журнал («правка карточки: браузер прокрутил …») — по ним видно, кто именно двигал, если что-то останется. Прокручиваемые списки (окна выбора, сама строка правки) не затрагиваются. Нужен desk.js (+ my.js 174.2, sw.js). Откат: desk.js 14.1.
    Версия: 14.1 (06.12) — новая задача на столе встаёт серединой в середину ВИДИМОЙ части (с учётом масштаба и сдвига стола; нижний ряд кнопок не считается), а если там занято — на ближайшее свободное место (`findTaskSlot` теперь опирается на `nearSlot`, который не ограничен листом: раньше место искалось только в пределах листа, поэтому при приближении/сдвиге карточка вставала далеко от центра экрана). Ctrl+N: см. hotkeys.js 1.6 (русская раскладка). Откат: desk.js 14.0.
@@ -153,6 +154,8 @@ var MAX_ZOOM = 5;
   ICON.gather = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="2.4"></circle><rect x="3" y="3" width="5.2" height="5.2" rx="1.2"></rect><rect x="15.8" y="3" width="5.2" height="5.2" rx="1.2"></rect><rect x="3" y="15.8" width="5.2" height="5.2" rx="1.2"></rect><rect x="15.8" y="15.8" width="5.2" height="5.2" rx="1.2"></rect></svg>';
   ICON.addCard = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="2.5" y="4" width="13" height="13.5" rx="2.2"></rect><path d="M2.5 15h13" stroke-opacity=".5"></path><path d="M19 15v6M16 18h6"></path></svg>';
   ICON.draw = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="9" r="5"></circle><rect x="11" y="11" width="10" height="10" rx="1.5"></rect></svg>';
+  ICON.tex = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="3.5" width="17" height="17" rx="2.5"></rect><path d="M3.5 12h17M12 3.5v17" stroke-opacity=".5"></path><path d="M7.8 7.8h.01M16.2 7.8h.01M7.8 16.2h.01M16.2 16.2h.01" stroke-width="2.6"></path></svg>';
+  ICON.noTex = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><circle cx="12" cy="12" r="7"></circle><path d="M7 17L17 7"></path></svg>';
   ICON.pen = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20l1-4L16.5 4.5a1.8 1.8 0 0 1 2.5 0l.5.5a1.8 1.8 0 0 1 0 2.5L8 19z"></path><path d="M14.5 6.5l3 3"></path></svg>';
   ICON.line = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 19.5L19.5 4.5"></path></svg>';
   ICON.arrow = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 19.5L19 5"></path><path d="M10 5h9v9"></path></svg>';
@@ -175,6 +178,46 @@ var MAX_ZOOM = 5;
   var HIT_PX = 16;              // допуск нажатия на линию рисунка, px
   var HANDLE_PX = 24;           // допуск нажатия на угловой кружок, px
   var MIN_MARK_PX = 24;         // наименьший размер рисунка при масштабировании, px
+
+  // ---- Текстуры фона страницы (14.6): 11 тихих узоров, не похожих друг на друга; выбирает кнопка «Текстура». «Без текстуры» — прежний сплошной фон.
+  // Линии и точки — полупрозрачный серый (127,127,127): одинаково спокойно смотрятся на светлой и тёмной теме.
+  function texSvg(w, h, body){
+    return "url(\"data:image/svg+xml," + encodeURIComponent("<svg xmlns='http://www.w3.org/2000/svg' width='" + w + "' height='" + h + "' viewBox='0 0 " + w + " " + h + "'>" + body + "</svg>") + "\")";
+  }
+  var TEX_LN = "fill='none' stroke='rgb(127,127,127)' stroke-opacity='.3'";
+  var TEX_CK = "rgba(127,127,127,.1)";
+  var TEX = [
+    { id: "t1", name: "Клетка", bg: "linear-gradient(rgba(127,127,127,.2) 1px,transparent 1px),linear-gradient(90deg,rgba(127,127,127,.2) 1px,transparent 1px)", size: "24px 24px", pos: "0 0" },
+    { id: "t2", name: "Линейка", bg: "linear-gradient(to bottom,transparent 27px,rgba(127,127,127,.26) 27px,rgba(127,127,127,.26) 28px)", size: "100% 28px", pos: "0 0" },
+    { id: "t3", name: "Точки", bg: "radial-gradient(circle,rgba(127,127,127,.4) 1.3px,transparent 1.9px)", size: "18px 18px", pos: "0 0" },
+    { id: "t4", name: "Штриховка", bg: "repeating-linear-gradient(45deg,transparent 0,transparent 6px,rgba(127,127,127,.18) 6px,rgba(127,127,127,.18) 7px)", size: "auto", pos: "0 0" },
+    { id: "t5", name: "Шашки", bg: "linear-gradient(45deg," + TEX_CK + " 25%,transparent 25%),linear-gradient(-45deg," + TEX_CK + " 25%,transparent 25%),linear-gradient(45deg,transparent 75%," + TEX_CK + " 75%),linear-gradient(-45deg,transparent 75%," + TEX_CK + " 75%)", size: "32px 32px", pos: "0 0,0 16px,16px -16px,-16px 0" },
+    { id: "t6", name: "Кирпич", bg: texSvg(48, 24, "<path " + TEX_LN + " d='M0 .5H48M0 12.5H48M.5 0V12M24.5 0V12M12.5 12V24M36.5 12V24'/>"), size: "48px 24px", pos: "0 0" },
+    { id: "t7", name: "Соты", bg: texSvg(26, 45, "<path " + TEX_LN + " d='M0 15L13 7.5L26 15M13 0V7.5M0 15V30M26 15V30M0 30L13 37.5L26 30M13 37.5V45'/>"), size: "26px 45px", pos: "0 0" },
+    { id: "t8", name: "Чешуя", bg: texSvg(24, 24, "<path " + TEX_LN + " d='M0 12A12 12 0 0 1 24 12M-12 24A12 12 0 0 1 12 24M12 24A12 12 0 0 1 36 24'/>"), size: "24px 24px", pos: "0 0" },
+    { id: "t9", name: "Зерно", bg: texSvg(140, 140, "<filter id='n' x='0' y='0' width='100%' height='100%' color-interpolation-filters='sRGB'><feTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='2' stitchTiles='stitch'/><feColorMatrix values='0 0 0 0 .5 0 0 0 0 .5 0 0 0 0 .5 0 0 0 .7 -.24'/></filter><rect width='140' height='140' filter='url(#n)'/>"), size: "140px 140px", pos: "0 0" },
+    { id: "t10", name: "Полосы", bg: "repeating-linear-gradient(90deg,rgba(127,127,127,.1) 0,rgba(127,127,127,.1) 14px,transparent 14px,transparent 28px)", size: "auto", pos: "0 0" },
+    { id: "t11", name: "Зигзаг", bg: texSvg(20, 14, "<path " + TEX_LN + " d='M0 11L5 3L10 11L15 3L20 11'/>"), size: "20px 14px", pos: "0 0" }
+  ];
+  var TEX_BY_ID = {};
+  (function(){ for(var i = 0; i < TEX.length; i++) TEX_BY_ID[TEX[i].id] = TEX[i]; })();
+  function cleanTex(v){ return (typeof v === "string" && TEX_BY_ID.hasOwnProperty(v)) ? v : ""; } // неизвестный id (например, из более новой версии) — «без текстуры»
+  function texCss(){
+    var css =
+      "#deskTabRoot .desk-texpop{position:absolute;left:0;bottom:calc(var(--fab-size,30px) + var(--fab-gap,8px) * 2 + 4px);z-index:7;display:none;width:206px;box-sizing:border-box;padding:6px;border-radius:10px;" +
+        "border:1px solid var(--groove-shadow,rgba(0,0,0,.35));background:#fffef8;box-shadow:0 2px 8px rgba(0,0,0,.35);}" +
+      "#deskTabRoot .desk-texpop.on{display:block;}" +
+      "#deskTabRoot .desk-texpop.up{bottom:calc(var(--fab-size,30px) * 2 + var(--fab-gap,8px) * 3 + 4px);}" +
+      "#deskTabRoot .desk-tx{display:inline-block;vertical-align:top;width:56px;height:56px;margin:4px;padding:0;border-radius:8px;box-sizing:border-box;border:2px solid rgba(0,0,0,.25);background-color:#eceae3;" +
+        "color:#777;font:inherit;cursor:pointer;-ms-touch-action:manipulation;touch-action:manipulation;-webkit-tap-highlight-color:transparent;}" +
+      "#deskTabRoot .desk-tx.cur{border:3px solid #7F00FF;}" +
+      "#deskTabRoot .desk-tx svg{display:block;width:26px;height:26px;margin:0 auto;}";
+    for(var i = 0; i < TEX.length; i++){
+      var t = TEX[i];
+      css += "#deskTabRoot .desk-bgtex-" + t.id + "{background-image:" + t.bg + ";background-size:" + t.size + ";background-position:" + t.pos + ";background-repeat:repeat;}";
+    }
+    return css;
+  }
 
   // ---------------------------------------------------------------- данные
   var data = null;            // { v:1, cur:0, pages:[{id, items:[{id,x,y,w,ar}]}] }; порядок items = порядок наложения (последний сверху)
@@ -220,6 +263,9 @@ var MAX_ZOOM = 5;
   var pickTab = "item";       // вкладка окна выбора: item | book | note
   var pickData = null;        // { items:[{id,title,label,color}], books:[{id,name}], notes:[{noteId,name,color}]|null } — null до ответа
   var pickRows = [];          // строки, которые сейчас на экране окна выбора (после поиска)
+  var texOpen = false;        // окошко выбора текстуры открыто
+  var barTouch = false;       // палец лёг в полосу нижнего ряда, а ряд шире окна: жест двигает ряд (my.js, initFabRowSlider), стол его не трогает
+  var closeFontUi = null;     // закрыть ползунок «Аа» (ставит bindFontUi)
 
   function dlog(t){ try{ if(window.Debug && window.Debug.log) window.Debug.log("Стол: " + t); }catch(e){} }
 
@@ -321,7 +367,7 @@ var MAX_ZOOM = 5;
     }
     return str.length + ":" + h.toString(36);
   }
-  function pageContent(pg){ return { items: pg.items, marks: pg.marks, projectId: pg.projectId || undefined, auto: pg.auto ? 1 : undefined, hidden: (pg.hidden && pg.hidden.length) ? pg.hidden : undefined, del: hasKeys(pg.del) ? pg.del : undefined }; }
+  function pageContent(pg){ return { items: pg.items, marks: pg.marks, tex: cleanTex(pg.tex) || undefined, tu: pg.tu > 0 ? pg.tu : undefined, projectId: pg.projectId || undefined, auto: pg.auto ? 1 : undefined, hidden: (pg.hidden && pg.hidden.length) ? pg.hidden : undefined, del: hasKeys(pg.del) ? pg.del : undefined }; }
   function hasKeys(o){ if(!o) return false; for(var k in o) if(o.hasOwnProperty(k)) return true; return false; } // projectId — проект страницы; auto — задачи проекта сами встают на стол; hidden — задачи проекта, убранные со стола (обратно сами не встают); пустое в данные не попадает
   function setPageProject(pg, id){ if(typeof id === "string" && id) pg.projectId = id; else delete pg.projectId; }
   function setPageExtra(pg, c){ // auto/hidden из чужой записи страницы
@@ -423,6 +469,11 @@ var MAX_ZOOM = 5;
     var keepHidden = loc.hidden ? loc.hidden.slice() : [];
     if(remoteNewer) setPageExtra(loc, rc);
     for(i = 0; i < keepHidden.length; i++) hideTask(loc, keepHidden[i]); // «убрано со стола» только добавляется
+    var rtu = rc.tu > 0 ? rc.tu : 0; // текстура фона: у неё своя метка `tu`, свежий выбор побеждает независимо от метки страницы
+    if(rtu){
+      seeU(rtu);
+      if(rtu > (loc.tu || 0)){ if(cleanTex(rc.tex)) loc.tex = cleanTex(rc.tex); else delete loc.tex; loc.tu = rtu; }
+    }
     if(oldPid && oldPid !== loc.projectId) dropEmptyProject(oldPid); // на двух устройствах сразу завели проект одной странице — лишний пустой уходит
     initSigs(loc);
     loc.t = Math.max(loc.t || 0, rt);
@@ -430,13 +481,13 @@ var MAX_ZOOM = 5;
     var after = pageSig(loc);
     if(after === before) return false;
     // получилось ровно то, что в облаке — отправлять нечего; иначе (свои предметы, которых там нет) страница уйдёт сама
-    var rem = { items: rItems, marks: rMarks, projectId: rc.projectId, auto: rc.auto, hidden: rc.hidden, del: rDel };
-    var tmp = { items: loc.items, marks: loc.marks, projectId: loc.projectId, auto: loc.auto, hidden: loc.hidden, del: loc.del };
+    var rem = { items: rItems, marks: rMarks, tex: rc.tex, tu: rtu, projectId: rc.projectId, auto: rc.auto, hidden: rc.hidden, del: rDel };
+    var tmp = { items: loc.items, marks: loc.marks, tex: loc.tex, tu: loc.tu, projectId: loc.projectId, auto: loc.auto, hidden: loc.hidden, del: loc.del };
     if(pageSig(tmp) === pageSig(rem)) loc.s = after;
     return true;
   }
   // нетронутая страница: ни разу не правили и в ней пусто (стартовая «заглушка» устройства) — в облако не уходит
-  function isPristine(pg){ return !pg.t && !pg.items.length && !pg.marks.length; }
+  function isPristine(pg){ return !pg.t && !pg.tu && !pg.items.length && !pg.marks.length; }
   function orderIds(){
     var o = [];
     for(var i = 0; i < data.pages.length; i++) if(!isPristine(data.pages[i])) o.push(data.pages[i].id);
@@ -562,6 +613,7 @@ var MAX_ZOOM = 5;
         if(!hasKeys(np.del)) delete np.del;
         setPageProject(np, rec.c.projectId);
         setPageExtra(np, rec.c);
+        if(rec.c.tu > 0){ np.tu = rec.c.tu; seeU(np.tu); if(cleanTex(rec.c.tex)) np.tex = cleanTex(rec.c.tex); }
         seeU(rec.t);
         initSigs(np);
         np.s = pageSig(np);
@@ -1513,8 +1565,12 @@ var MAX_ZOOM = 5;
     st.id = "deskTabStyle";
     st.textContent =
       "#deskTabRoot{position:relative;display:flex;flex-direction:column;flex:1 1 auto;min-height:0;color:var(--wood,#5b4a8a);}" +
-      "#deskTabRoot .desk-bar{position:absolute;left:var(--fab-gap,8px);right:var(--fab-gap,8px);bottom:var(--fab-gap,8px);z-index:5;display:flex;align-items:center;gap:var(--fab-gap,8px);pointer-events:none;}" +
-      "#deskTabRoot .desk-ib{flex:0 1 auto;min-width:28px;width:var(--fab-size,30px);height:var(--fab-size,30px);padding:8px;box-sizing:border-box;border-radius:8px;pointer-events:auto;" +
+      // 14.6: ряд прижат вправо и не уже окна минус отступы; шире — уходит влево за край, и тот же ползунок, что на других вкладках (--fab-slide, my.js initFabRowSlider), выдвигает его
+      "#deskTabRoot .desk-bar{position:absolute;left:auto;right:var(--fab-gap,8px);bottom:var(--fab-gap,8px);width:-webkit-max-content;width:max-content;min-width:calc(100% - var(--fab-gap,8px) * 2);box-sizing:border-box;z-index:5;display:flex;align-items:center;gap:var(--fab-gap,8px);pointer-events:none;" +
+        "-webkit-transform:translate(var(--fab-slide,0px),0);transform:translate(var(--fab-slide,0px),0);-webkit-transition:-webkit-transform var(--fab-settle-dur,.22s) var(--fab-settle-ease,ease);transition:transform var(--fab-settle-dur,.22s) var(--fab-settle-ease,ease);}" +
+      "html.lefty #deskTabRoot .desk-bar{left:var(--fab-gap,8px);right:auto;}" +
+      ".fab-dragging #deskTabRoot .desk-bar{-webkit-transition:none !important;transition:none !important;}" +
+      "#deskTabRoot .desk-ib{flex:0 0 auto;width:var(--fab-size,30px);height:var(--fab-size,30px);padding:8px;box-sizing:border-box;border-radius:8px;pointer-events:auto;" +
         "border:1px solid var(--groove-shadow,rgba(0,0,0,.35));background:#fffef8;color:var(--wood,#5b4a8a);box-shadow:0 2px 6px rgba(0,0,0,.28);display:flex;align-items:center;justify-content:center;" +
         "-webkit-tap-highlight-color:transparent;}" +
       "#deskTabRoot .desk-ib svg{width:100%;height:100%;}" +
@@ -1621,6 +1677,7 @@ var MAX_ZOOM = 5;
       "#deskTabRoot .desk-pick-msg{flex:0 0 auto;min-height:20px;padding:4px 2px 0;font-size:13px;text-align:center;color:#c62828;}" +
       "#deskTabRoot .desk-pick-foot{flex:0 0 auto;display:flex;justify-content:flex-end;margin-top:6px;}" +
       "#deskTabRoot .desk-pick-foot button{height:36px;padding:0 16px;border-radius:8px;font-size:15px;border:1px solid var(--groove-shadow,rgba(0,0,0,.35));background:#fffef8;color:var(--wood,#5b4a8a);}";
+    st.textContent += texCss();
     document.head.appendChild(st);
   }
 
@@ -1663,6 +1720,11 @@ var MAX_ZOOM = 5;
     }
     return h;
   }
+  function texPopHtml(){
+    var h = '<button type="button" class="desk-tx" data-tex="" title="Без текстуры">' + ICON.noTex + '</button>';
+    for(var i = 0; i < TEX.length; i++) h += '<button type="button" class="desk-tx desk-bgtex-' + TEX[i].id + '" data-tex="' + TEX[i].id + '" title="' + TEX[i].name + '"></button>';
+    return h;
+  }
   function paletteHtml(){
     var h = "";
     for(var i = 0; i < PALETTE.length; i++) h += '<span class="desk-sw" data-c="' + PALETTE[i] + '" style="background:' + PALETTE[i] + ';"></span>';
@@ -1685,6 +1747,7 @@ var MAX_ZOOM = 5;
           '<button type="button" class="desk-ib" id="deskColorBtn" title="Цвет"></button>' +
         '</div>' +
         '<div class="desk-pal" id="deskPalette">' + paletteHtml() + '</div>' +
+        '<div class="desk-texpop" id="deskTexPop">' + texPopHtml() + '</div>' +
         '<div class="desk-fs" id="deskFontBar"><div id="deskFontPop" style="display:none;"></div>' +
           '<input type="range" class="fontsize-bar-range" id="deskFontRange" min="-6" max="12" step="1" value="0" aria-label="Размер шрифта задач">' +
           '<span class="fontsize-bar-val" id="deskFontVal"></span></div>' +
@@ -1714,6 +1777,7 @@ var MAX_ZOOM = 5;
             '<button type="button" class="desk-ib" id="deskGatherBtn" title="Собрать задачи проекта вокруг указанного места" style="display:none;">' + ICON.gather + '</button>' +
             '<button type="button" class="desk-ib" id="deskAddImgBtn" title="Добавить картинки">' + ICON.addImg + '</button>' +
             '<button type="button" class="desk-ib" id="deskAddCardBtn" title="Добавить карточку, книгу или заметку">' + ICON.addCard + '</button>' +
+            '<button type="button" class="desk-ib" id="deskTexBtn" title="Текстура фона этой страницы">' + ICON.tex + '</button>' +
             '<button type="button" class="desk-ib" id="deskAddPageBtn" title="Новая страница">' + ICON.addPage + '</button>' +
             '<button type="button" class="desk-ib" id="deskDelPageBtn" title="Удалить страницу">' + ICON.trash + '</button>' +
           '</div>' +
@@ -1997,6 +2061,8 @@ var MAX_ZOOM = 5;
     if(pt) pt.style.display = (selId || selMark) ? "none" : "flex";
     if(itl) itl.style.display = selId ? "flex" : "none";
     if(mt) mt.style.display = selMark ? "flex" : "none";
+    if((selId || selMark) && texOpen){ texOpen = false; syncTexUi(); } // кнопки страницы (и «Текстура») скрыты, пока выбран предмет
+    barPoke();
     var selIt = selId ? findItem(selId) : null, db = q("deskDelItemBtn");
     if(db) db.title = (selIt && (selIt.type === "task" || selIt.type === "card")) ? "Убрать со стола" : "Удалить картинку";
     var sm = selMark ? findMark(selMark) : null;
@@ -2024,6 +2090,7 @@ var MAX_ZOOM = 5;
       gb.title = "Собрать задачи проекта вокруг указанного места (" + gn + ")";
       if(!gn && placeMode) endPlace();
     }
+    barPoke(); // кнопки «задачи» / «собрать» могли появиться или исчезнуть
     // проект этой страницы: плашка слева вверху листа; красная, пока на странице нет ни одной задачи
     var pl = q("deskProjLbl");
     if(pl){
@@ -2065,6 +2132,8 @@ var MAX_ZOOM = 5;
     if(selMark && !findMark(selMark)) selMark = null;
     syncSelectionView();
     updateBar();
+    applyTexture();
+    syncTexUi();
     if(dir){
       sh.style.webkitTransition = "none"; sh.style.transition = "none";
       sh.style.webkitTransform = "translateX(" + (dir * 28) + "%)"; sh.style.transform = "translateX(" + (dir * 28) + "%)";
@@ -2103,6 +2172,7 @@ var MAX_ZOOM = 5;
     if(n < 0 || n >= data.pages.length || n === data.cur) return;
     saveViewNow(); // вид страницы, которую покидаем
     endPlace();
+    if(texOpen) setTexOpen(false);
     data.cur = n;
     selId = null; selMark = null;
     saveSoon();
@@ -2979,7 +3049,7 @@ var MAX_ZOOM = 5;
     placePress = null;
     var b = q("deskGatherBtn"), st = stageEl();
     if(b) b.className = "desk-ib on";
-    if(st) st.className = "desk-stage placing";
+    if(st) st.classList.add("placing");
     toast("Нажмите на стол: вокруг этого места встанут задачи проекта (" + n + "). Повторное нажатие кнопки — отмена.", 600000);
   }
   function endPlace(){
@@ -2989,7 +3059,7 @@ var MAX_ZOOM = 5;
     placePress = null;
     var b = q("deskGatherBtn"), st = stageEl(), t = q("deskToast");
     if(b) b.className = "desk-ib";
-    if(st) st.className = "desk-stage";
+    if(st) st.classList.remove("placing");
     if(was && t){ if(toastTimer){ clearTimeout(toastTimer); toastTimer = null; } t.className = "desk-toast"; }
   }
   // место выбрано: pt — точка на столе (px листа, с учётом масштаба и сдвига)
@@ -3049,9 +3119,11 @@ var MAX_ZOOM = 5;
     }
     if(pal) pal.className = "desk-pal" + (paletteOpen ? " on" : "") + (drawOpen ? " up" : "");
     syncColorBtns();
+    syncTexUi();
   }
   function setPalette(on){
     paletteOpen = !!on;
+    if(paletteOpen) texOpen = false; // два окошка над рядом разом не нужны
     syncDrawUi();
   }
   function setTool(k){
@@ -3067,6 +3139,95 @@ var MAX_ZOOM = 5;
     if(sm){ sm.c = c; saveNow(); renderMarks(); }
     paletteOpen = false;
     syncDrawUi();
+  }
+
+  // ---- текстура фона страницы (14.6)
+  function applyTexture(){
+    var st = stageEl();
+    if(!st || !data || !data.pages[data.cur]) return;
+    var cur = cleanTex(page().tex);
+    for(var i = 0; i < TEX.length; i++){
+      if(TEX[i].id === cur) st.classList.add("desk-bgtex-" + cur); else st.classList.remove("desk-bgtex-" + TEX[i].id);
+    }
+  }
+  function syncTexUi(){
+    var pop = q("deskTexPop"), btn = q("deskTexBtn");
+    if(!pop || !btn) return;
+    var cur = (data && data.pages && data.pages[data.cur]) ? cleanTex(page().tex) : "";
+    pop.className = "desk-texpop" + (texOpen ? " on" : "") + (drawOpen ? " up" : "");
+    btn.className = "desk-ib" + (texOpen ? " on" : "");
+    var sw = pop.querySelectorAll(".desk-tx");
+    for(var i = 0; i < sw.length; i++){
+      if((sw[i].getAttribute("data-tex") || "") === cur) sw[i].classList.add("cur"); else sw[i].classList.remove("cur");
+    }
+  }
+  // окошко стоит прямо над кнопкой (ряд может быть сдвинут пальцем), но не выходит за края стола
+  function placeTexPop(){
+    var pop = q("deskTexPop"), btn = q("deskTexBtn"), root = rootEl();
+    if(!pop || !btn || !root) return;
+    var rr = root.getBoundingClientRect(), br = btn.getBoundingClientRect(), pw = pop.offsetWidth, gap = 8;
+    var left = br.left + br.width / 2 - rr.left - pw / 2;
+    left = Math.max(gap, Math.min(rr.width - pw - gap, left));
+    pop.style.left = Math.round(left) + "px";
+  }
+  function setTexOpen(on){
+    on = !!on;
+    if(on){
+      if(paletteOpen){ paletteOpen = false; syncDrawUi(); }
+      if(closeFontUi) closeFontUi();
+    }
+    texOpen = on;
+    syncTexUi();
+    if(on) placeTexPop();
+  }
+  function setTexture(id){
+    id = cleanTex(id);
+    var pg = page();
+    if(cleanTex(pg.tex) !== id){
+      if(id) pg.tex = id; else delete pg.tex;
+      pg.tu = nextU(); // свой выбор всегда новее любого, что это устройство видело
+      saveNow();       // страница с новым `tex`/`tu` уйдёт в облако обычным путём
+      applyTexture();
+    }
+    setTexOpen(false);
+  }
+  function bindTexUi(){
+    var btn = q("deskTexBtn"), pop = q("deskTexPop"), st = stageEl(), root = rootEl();
+    if(!btn || !pop) return;
+    btn.addEventListener("click", function(){ setTexOpen(!texOpen); });
+    pop.addEventListener("click", function(e){
+      var n = e.target;
+      while(n && n !== pop){
+        if(n.getAttribute && n.hasAttribute("data-tex")){ setTexture(n.getAttribute("data-tex")); return; }
+        n = n.parentNode;
+      }
+    });
+    if(st){ // касание самого стола закрывает окошко
+      var closeTex = function(){ if(texOpen) setTexOpen(false); };
+      st.addEventListener("touchstart", closeTex, true);
+      st.addEventListener("mousedown", closeTex, true);
+    }
+    var bar = root ? root.querySelector(".desk-bar") : null;
+    if(bar){ // ряд поехал под пальцем — окошко осталось бы висеть не над кнопкой
+      var tx0 = 0;
+      bar.addEventListener("touchstart", function(e){ if(e.touches && e.touches.length) tx0 = e.touches[0].clientX; }, true);
+      bar.addEventListener("touchmove", function(e){ if(texOpen && e.touches && e.touches.length && Math.abs(e.touches[0].clientX - tx0) > 10) setTexOpen(false); }, true);
+    }
+  }
+  // палец лёг в полосу нижнего ряда, а ряд шире окна — жест принадлежит ползунку ряда (my.js, initFabRowSlider)
+  function inBarStrip(t){
+    var root = rootEl(), bar = root ? root.querySelector(".desk-bar") : null;
+    if(!bar || !t) return false;
+    var cs = window.getComputedStyle(root);
+    var gap = parseFloat(cs.getPropertyValue("--fab-gap")) || 8, sz = parseFloat(cs.getPropertyValue("--fab-size")) || 30;
+    if(bar.offsetWidth <= root.clientWidth - gap * 2 + 1) return false; // всё помещается — двигать нечего, стол живёт как обычно
+    var br = root.getBoundingClientRect();
+    return t.clientY >= br.bottom - (16 + sz) && t.clientY <= br.bottom;
+  }
+  // набор кнопок ряда мог измениться без смены класса — будим наблюдателя ползунка (он вернёт ряд «домой»)
+  function barPoke(){
+    var root = rootEl(), b = root ? root.querySelector(".desk-bar") : null;
+    if(b) b.classList.toggle("desk-bar-p");
   }
 
   // открытый стол сам спрашивает облако, не появилась ли чужая правка раскладки (облако само ничего не присылает).
@@ -3094,7 +3255,7 @@ var MAX_ZOOM = 5;
     sizeTimer = setInterval(function(){
       if(!rootEl()){ clearInterval(sizeTimer); sizeTimer = null; return; }
       var vs = viewSize(), key = vs.w + "x" + vs.h + (isPortrait() ? "p" : "l");
-      if(key !== lastSize){ var first = lastSize === ""; lastSize = key; relayout(!first); }
+      if(key !== lastSize){ var first = lastSize === ""; lastSize = key; relayout(!first); if(texOpen) placeTexPop(); }
     }, 350);
   }
 
@@ -3109,8 +3270,9 @@ var MAX_ZOOM = 5;
       btn.classList.toggle("on", !!on);
       sync();
     }
+    closeFontUi = function(){ if(pop.classList.contains("open")) setOpen(false); };
     btn.addEventListener("mousedown", function(ev){ ev.preventDefault(); });
-    btn.addEventListener("click", function(){ setOpen(!pop.classList.contains("open")); });
+    btn.addEventListener("click", function(){ if(texOpen) setTexOpen(false); setOpen(!pop.classList.contains("open")); });
     // касание самого стола закрывает ползунок
     var st = stageEl();
     if(st){
@@ -3145,6 +3307,7 @@ var MAX_ZOOM = 5;
       arm("mark", "deskDelMarkBtn", "Нажмите ещё раз — рисунок удалится");
     });
     bindFontUi();
+    bindTexUi();
     q("deskDlgOk").addEventListener("click", okTextDlg);
     q("deskDlgCancel").addEventListener("click", closeTextDlg);
     var fsb = q("deskFullscreenBtn");
@@ -3616,6 +3779,8 @@ var MAX_ZOOM = 5;
     }
     st.addEventListener("touchstart", function(e){
       lastTouchAt = Date.now();
+      barTouch = e.touches.length === 1 && inBarStrip(e.touches[0]); // 14.6: полоса нижнего ряда, а ряд шире окна — это жест ряда, не стола
+      if(barTouch) return;
       if(e.touches.length > 2){ outsideBlur = null; placePress = null; return; }
       if(paletteOpen) setPalette(false);
       if(placeMode && e.touches.length === 1){ // выбор места для задач проекта: нажатие на стол (в том числе на карточку) — это и есть место
@@ -3666,6 +3831,7 @@ var MAX_ZOOM = 5;
     }, { passive: false });
     st.addEventListener("touchmove", function(e){
       lastTouchAt = Date.now();
+      if(barTouch) return;
       if(outsideBlur){ // касание мимо карточки при открытой правке: сдвинулся один палец — это не щипок, правка закрывается (до того, как жест, например листание страницы, перерисует стол)
         if(e.touches.length !== 1) outsideBlur = null;
         else {
@@ -3706,6 +3872,7 @@ var MAX_ZOOM = 5;
     }, { passive: false });
     function touchDone(e){
       lastTouchAt = Date.now();
+      if(barTouch){ if(!e.touches || e.touches.length === 0) barTouch = false; return; }
       if(!e.touches || e.touches.length === 0){
         if(outsideBlur){ outsideBlur = null; blurTaskEditorOutside(); } // одиночное касание мимо карточки закончилось, второго пальца не было — это не щипок
         if(placePress){ var ppd = placePress; placePress = null; gesture = null; finishPlace(ppd.pt); return; }
@@ -3746,6 +3913,7 @@ var MAX_ZOOM = 5;
     st.addEventListener("touchend", touchDone, { passive: true });
     st.addEventListener("touchcancel", function(){
       lastTouchAt = Date.now();
+      if(barTouch){ barTouch = false; return; }
       taskTouch = null;
       outsideBlur = null;
       placePress = null;
@@ -3893,6 +4061,8 @@ var MAX_ZOOM = 5;
     tool = "";
     drawOpen = false;
     paletteOpen = false;
+    texOpen = false;
+    barTouch = false;
     dlgState = null;
     placeMode = false;
     placePress = null;
