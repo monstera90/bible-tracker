@@ -1,6 +1,7 @@
 /* ===========================================================================
    my.js
    Основная логика приложения «График чтения Библии»
+    Версия: 178.1 (08.12) — «Проверка обновлений»: над заголовком галочка «Я хочу получать все последние обновления первым» (только в APK с мостом `apkSetEarly`, ApkUpdater 2.2): без неё диалог о новой сборке приложения приходит не чаще раза в неделю, с ней — о каждой сборке, как раньше. Ручная проверка и установка работают всегда. Откат: my.js 178.0.
     Версия: 178.0 (07.12) — структурная правка: экран «Сегодня» — задача агенту по часам не исчезает после выполнения. (1) Журнал отправок (`todayAutoSentLog_v1`) помнит ещё и время, когда агент закоммитил fix.zip (`done`), и номер агента (`dn`): новая `autoSendLogDone`, её зовут `onClaudeTaskCommit` и `claudeFinishMarkedTask`; `autoSendToday` отдаёт `done`/`dn` и считает запись «сегодняшней» по времени выполнения, если оно есть. (2) В `todayApiObject` добавлены `taskKind(id)` (live / done / gone), `taskArchiveHtml(id)` и `taskArchiveMount(id, onAfter)` — архивная карточка задачи (та же разметка, что на вкладке «Архив»: вынесена в `archivedTaskRowHtml`, `renderTaskArchiveTab` зовёт её) для серой карточки выполненной задачи в ленте. Откат: my.js 177.4 и today.js 7.3.
     Версия: 177.4 (07.12) — «Без проекта» (и смена проекта) у задачи убирает её карточку со страницы стола прежнего проекта (`applyTaskProjectLink` → `Desk.releaseTask`, desk.js 14.5). Откат: my.js 177.3.
     Версия: 177.3 (07.12) — экран «Сегодня»: в `todayApiObject` добавлены `weatherMarks(dayTs)` и `weatherFit(el, w)` (просмотры погоды за день, itemcards.js 57.0) — today.js 7.3 рисует по ним карточки погоды в ленте дня. Откат: my.js 177.2.
@@ -10894,6 +10895,8 @@
     container.innerHTML =
       '<div class="settings-content-bottom">' +
       '<div class="settings-gear-tab updates-tab">' +
+      '<label id="updatesEarlyRow" style="display:none;align-items:center;gap:8px;margin:0 0 10px;cursor:pointer;">' +
+      '<input type="checkbox" id="updatesEarly"><span>Я хочу получать все последние обновления первым</span></label>' +
       '<h3 class="common-tab-title">Проверка обновлений</h3>' +
       '<div id="updatesStatus" style="margin:0 0 6px;min-height:1.3em;opacity:.85;"></div>' +
       '<div id="updatesApkStatus" style="margin:0 0 12px;min-height:1.3em;opacity:.85;display:none;"></div>' +
@@ -11123,6 +11126,17 @@
     });
 
     if(apkBtn) apkBtn.addEventListener("click", apkInstallNow);
+    // галочка «получать все обновления первым»: без неё оболочка предлагает новую сборку не чаще раза в неделю (ApkUpdater 2.2)
+    var earlyRow = document.getElementById("updatesEarlyRow");
+    var earlyBox = document.getElementById("updatesEarly");
+    if(apkOk && earlyRow && earlyBox && typeof native.apkSetEarly !== "undefined"){
+      earlyRow.style.display = "flex";
+      earlyBox.checked = !!apkReadState().early;
+      earlyBox.addEventListener("change", function(){
+        try{ native.apkSetEarly(!!earlyBox.checked); }catch(e){}
+        showShortToast(earlyBox.checked ? "Будут приходить все обновления" : "Предложение обновиться — не чаще раза в неделю", 2500);
+      });
+    }
     if(moreEl) moreEl.addEventListener("click", function(ev){
       ev.preventDefault();
       var open = detEl.style.display === "none";

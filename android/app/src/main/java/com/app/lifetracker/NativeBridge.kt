@@ -1,4 +1,5 @@
 package com.app.lifetracker
+// Версия: 34.1 (08.12) — `apkSetEarly(on)`: галочка «Я хочу получать все последние обновления первым» вкладки «Проверка обновлений» (без неё диалог о новой сборке APK — не чаще раза в неделю; [ApkUpdater.setEarly]). Версию моста не меняет — страница проверяет наличие метода. Откат: NativeBridge.kt 34.0.
 // Версия: 34.0 (07.12) — структурная правка: обмен между устройствами аккаунта по Wi-Fi / точке доступа без интернета ([LanSync], [LanWire]): `lanStart(syncId, deviceId)` / `lanStop()` / `lanGet()` / `lanHint(json)` / `lanRequest(reqId, peerId, path, body)` / `lanRespond(id, status, body)` / `lanRelease(id)` / `lanLog()`. Версию моста не меняет — страница проверяет наличие методов. Откат: NativeBridge.kt 33.1.
 // Версия: 33.1 (07.12)
 // Версия: 33.0 (07.12)
@@ -206,6 +207,13 @@ class NativeBridge(private val activity: MainActivity) {
     fun apkCheckNow() {
         if (!activity.pageTrusted) return
         ApkUpdater.checkInBackground(activity.applicationContext, true)
+    }
+
+    /** «Получать все обновления первым»: true — диалог о каждой новой сборке APK, false — не чаще раза в неделю. Состояние — поле `early` в apkGetState(). */
+    @JavascriptInterface
+    fun apkSetEarly(on: Boolean) {
+        if (!activity.pageTrusted) return
+        ApkUpdater.setEarly(activity.applicationContext, on)
     }
 
     /** Скачивает найденную сборку и открывает установщик: "ok" / "permission" (открыты настройки установки неизвестных приложений) / текст причины. */

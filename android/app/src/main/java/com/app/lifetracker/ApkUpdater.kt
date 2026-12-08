@@ -1,4 +1,5 @@
 package com.app.lifetracker
+// Версия: 2.2 (08.12) — диалог «Доступна новая версия приложения» при автопроверке показывается не чаще раза в неделю ([PROMPT_GAP_MS], время последнего показа — `lastPrompt`); галочка «Я хочу получать все последние обновления первым» на вкладке «Проверка обновлений» (`early`, [setEarly], поле `early` в describe()) возвращает прежнее поведение — диалог о каждой новой сборке. Ручная проверка и установка не ограничены. Откат: ApkUpdater.kt 2.1.
 // Версия: 2.1 (22.11) — APK скачивается в несколько потоков (`DlMode.MULTI`, число потоков — настройка скачивания, по умолчанию 4); если сервер не отдаёт диапазоны, движок сам переходит на один поток. Откат: ApkUpdater.kt 2.0.
 // Версия: 2.0 (22.11) — этап 5 ТЗ «скачивание файлов»: APK скачивает общий движок ([FileDownloads], `source = APP_UPDATE`, ход виден в острове); старый код скачивания удалён. Контракт describe()/downloadedBytes сохранён. Откат: ApkUpdater.kt 1.0.
 // Версия: 1.0 (15.11) — обновление самого APK из GitHub Releases: проверка, скачивание, запуск системного установщика (ТЗ TASK_APK_SELF_UPDATE.md).
@@ -30,6 +31,7 @@ import java.util.concurrent.atomic.AtomicBoolean
  *     (его в workflow задаёт номер запуска: -PversionCode=${{ github.run_number }}).
  *  2. Автопроверка при запуске и возврате в приложение — не чаще раза в [MIN_GAP_MS]; кнопка «Проверка обновлений» проверяет принудительно.
  *     Если сборка новее и о ней ещё не отказывались, MainActivity показывает диалог «Скачать / Позже»; отказ запоминается до выхода следующей сборки.
+ *     Диалог — не чаще раза в [PROMPT_GAP_MS] (неделя), если не включено «получать все обновления первым» ([setEarly]): тогда — о каждой сборке.
  *  3. Скачивание — общим движком загрузок ([FileDownloads], источник APP_UPDATE, без диалога выбора способа, один поток) в files/apkupdate/;
  *     ход виден в плавающем острове и странице «Система». Проверка размера и [verify] (тот же пакет, нужный versionCode) — хуком задачи.
  *     Если категория «Обновление приложения» включена и выбрана папка — после проверки копия ложится и туда; в «Загрузках» ничего не остаётся.
@@ -44,6 +46,8 @@ object ApkUpdater {
     private const val DOWNLOAD_PREFIX = "https://github.com/${WebUpdater.REPO}/releases/download/"
 
     const val MIN_GAP_MS = 3L * 60L * 60L * 1000L
+    /** Предложение обновиться при автопроверке — не чаще раза в неделю (если не включено [isEarly]). */
+    const val PROMPT_GAP_MS = 7L * 24L * 60L * 60L * 1000L
     private const val MAX_APK_BYTES = 300L * 1024L * 1024L
     private const val AWAIT_MAX_MS = 60L * 60L * 1000L // дольше часа ждать закачку не будем
     private const val CONNECT_TIMEOUT_MS = 15_000
@@ -129,10 +133,28 @@ object ApkUpdater {
             Thread.currentThread().priority = Thread.MIN_PRIORITY
             check(app)
             val l = latest
-            if (onNewer != null && l != null && l.build > installedCode && prefs(app).getLong("dismissed", 0L) < l.build) onNewer(l)
+            if (onNewer != null && l != null && l.build > installedCode && prefs(app).getLong("dismissed", 0L) < l.build && promptAllowed(app)) {
+                prefs(app).edit().putLong("lastPrompt", System.currentTimeMillis()).apply()
+                onNewer(l)
+            }
         }, "apk-updater")
         t.isDaemon = true
         t.start()
+    }
+
+    /** «Получать все обновления первым»: диалог о каждой новой сборке, без недельного промежутка. */
+    fun isEarly(ctx: Context): Boolean = prefs(ctx).getBoolean("early", false)
+
+    fun setEarly(ctx: Context, on: Boolean) {
+        prefs(ctx).edit().putBoolean("early", on).apply()
+    }
+
+    /** Можно ли сейчас предложить обновление: включено [isEarly] или с прошлого предложения прошла неделя (часы назад — тоже можно). */
+    private fun promptAllowed(ctx: Context): Boolean {
+        if (isEarly(ctx)) return true
+        val last = prefs(ctx).getLong("lastPrompt", 0L)
+        val now = System.currentTimeMillis()
+        return last == 0L || now < last || now - last >= PROMPT_GAP_MS
     }
 
     /** Синхронная проверка (не из главного потока). Возвращает текст результата. */
@@ -358,6 +380,8 @@ object ApkUpdater {
             .put("lastCheckAt", lastCheckWall)
             .put("checkSeq", checkSeq)
             .put("note", installNote)
+            .put("early", isEarly(ctx))
+            .put("lastPromptAt", prefs(ctx).getLong("lastPrompt", 0L))
             .toString()
     }
 }
