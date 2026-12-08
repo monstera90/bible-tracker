@@ -1,5 +1,6 @@
 /* ===========================================================================
    today.js
+   Версия: 12.2 (08.12) — на экране «Вид карточек» галочка «Объединять задачи, которые были выполнены подряд» (localStorage `todayGroupDone_v1`, на этом устройстве; по умолчанию выключена). Включена — две и больше выполненных задач, идущих в ленте подряд (между ними нет других карточек), показываются одной серой строкой «12:30–14:00 12 задач выполнено» (`.today-auto-grp`, ключ `grp:<первая задача>`); нажатие раскрывает под ней строки этих задач (каждая раскрывается как обычно), повторное — сворачивает. Откат: today.js 12.1.
    Версия: 12.1 (08.12) — раскрытая карточка задачи — одна карточка, а не две: строка-язычок над ней (галочка, время, стрелка) в раскрытом виде скрыта (`.today-auto-task .tc.tc-open{display:none}`), время переехало в саму карточку — верхний ряд `.today-card-top`: слева «22:07 · Задача выполнена» (у задачи в работе — «время · надпись», напр. «Была отправлена агенту задача»), справа у выполненной — «Извлечь из архива». Нажатие на время/надпись (`.today-top-fold`) сворачивает карточку обратно в строку. Ряд в карточку задачи в работе вставляется после её отрисовки и возвращается, если my.js перерисовал карточку (MutationObserver, `api.taskFit` — my.js 182.3). Откат: today.js 12.0.
    Версия: 12.0 (08.12) — структурная правка: в нижнем ряду экрана «Сегодня» (и экрана дня с карты дней года) ещё одна кнопка — «Вид карточек» (значок с ползунками, `todayDefaultsBtn`). Она открывает экран, где для каждого вида карточек, которые умеют раскрываться, выбирается вид по умолчанию: «Свёрнута» или «Развёрнута» (события календаря, задачи, погода, записи дневника, ИПКД, отметки дня с подписью, строки автоматизаций). Карточки только со свёрнутым видом (привычки, трекеры занятий, настроение, новая заметка, «Привет» агентам) в списке не показываются — для них настройки нет. Выбор помнится на этом устройстве (localStorage `todayDefaults_v1`: {вид: "open"}, свёрнутая — значение по умолчанию и не хранится). Вид по умолчанию выдаётся карточке один раз, когда она впервые появилась на экране (`seedDefaults`, `dflSeen`): если человек потом сам свернул или развернул её, обновление ленты это не отменяет; «Развернуть все» / «Свернуть все» работают как раньше. «Назад» (системная кнопка, стрелка на экране) возвращает ленту на то же место (`savedScroll` / `restoreScroll`). Откат: today.js 11.1.
    Версия: 11.1 (08.12) — «назад» с карты привычки (и карты настроений) возвращает ленту «Сегодня» ровно в то место, откуда ушли: перед открытием карты запоминается прокрутка `#settingsTabContent` (`savedScroll`), после перерисовки экрана она ставится обратно (`restoreScroll`) — несколько раз за первую секунду, пока лента достраивается; если человек сам коснулся экрана, возврат прекращается. Откат: today.js 11.0.
@@ -168,6 +169,10 @@
       ".today-dfl-opt{margin:0;padding:8px 11px;font-size:13px;background:none;border:none;border-radius:0;color:var(--ink);cursor:pointer;-webkit-tap-highlight-color:transparent;}" +
       ".today-dfl-opt+.today-dfl-opt{border-left:1px solid var(--groove-shadow);}" +
       ".today-dfl-opt.on{background:var(--wood);color:var(--parchment);font-weight:bold;}" +
+      ".today-dfl-check{display:flex;align-items:center;padding:12px 0;border-bottom:1px solid var(--groove-shadow);font-size:15px;color:var(--ink);cursor:pointer;-webkit-tap-highlight-color:transparent;}" +
+      ".today-dfl-check input{flex:0 0 auto;width:20px;height:20px;margin:0 10px 0 2px;}" +
+      ".today-dfl-check span{flex:1 1 auto;min-width:0;}" +
+      ".today-dfl-check small{display:block;margin-top:2px;font-size:11.5px;opacity:.65;}" +
       ".today-dfl-foot{margin-top:12px;font-size:12.5px;line-height:1.35;color:var(--ink);opacity:.6;}" +
       ".today-cards-tab .item-card:active{filter:brightness(.94);}" +
       // кнопка «дневник» — то же лицо, что у карточки «Мой дневник», но вдвое меньше по каждой стороне (ширину и --item-card-w ставит relayout) и только пиктограмма
@@ -247,6 +252,12 @@
       ".today-card-top:not(.today-done-top) .today-done-lbl{font-weight:600;font-size:.85em;opacity:.75;}" +
       // раскрытая задача — одна карточка: строки-язычка над ней нет, время и надпись — в её верхнем ряду (нажатие на них сворачивает)
       ".today-auto-task .tc.tc-open{display:none;}" +
+      // выполненные подряд задачи одной строкой (галочка в «Вид карточек»): серая строка, под ней — строки задач
+      ".today-auto-grp > .tc{background-color:var(--parchment);background-image:linear-gradient(rgba(128,128,128,.08),rgba(128,128,128,.08));border-color:rgba(128,128,128,.22);}" +
+      ".today-auto-grp > .tc .tc-badge{background:#d2d2d8 !important;color:#fff !important;}" +
+      ".today-auto-grp > .tc .tc-title{font-variant-numeric:tabular-nums;}" +
+      ".today-auto-grp > .tc-reg > .tc-reg-in{padding:2px 0 0 10px;}" +
+      ".today-auto-grp .tc-wrap{padding:2px 0 4px;}" +
       ".today-auto-task .tc-reg-in{padding-top:0;}" +
       ".today-auto-task.is-done .task-body.task-card{background-color:var(--parchment);background-image:linear-gradient(rgba(128,128,128,.08),rgba(128,128,128,.08));border-color:rgba(128,128,128,.22);}" +
       ".today-auto > .today-now{display:-webkit-box;display:-ms-flexbox;display:flex;-webkit-box-align:center;-ms-flex-align:center;align-items:center;padding:3px 0 5px;overflow:visible;}" +
@@ -431,6 +442,9 @@
     Object.keys(dflLoad()).forEach(function(k){ o[k] = "open"; });
     try{ localStorage.setItem(DFL_KEY, JSON.stringify(o)); }catch(e){}
   }
+  var GRP_KEY = "todayGroupDone_v1"; // «Объединять задачи, которые были выполнены подряд» — "1" включено, нет ключа — выключено
+  function grpOn(){ try{ return localStorage.getItem(GRP_KEY) === "1"; }catch(e){ return false; } }
+  function grpSet(on){ try{ if(on) localStorage.setItem(GRP_KEY, "1"); else localStorage.removeItem(GRP_KEY); }catch(e){} }
   function dflOpen(cat){ return !!(cat && dflLoad()[cat]); }
   // к какому виду относится карточка (по ключу); пусто — карточка не раскрывается / настройки у неё нет
   function dflCat(key){
@@ -471,6 +485,7 @@
         '<span class="today-dfl-seg"><button type="button" class="today-dfl-opt' + (on ? '' : ' on') + '" data-v="closed">Свёрнута</button>' +
         '<button type="button" class="today-dfl-opt' + (on ? ' on' : '') + '" data-v="open">Развёрнута</button></span></div>';
     });
+    html += '<label class="today-dfl-check"><input type="checkbox" id="todayGrpDone"' + (grpOn() ? ' checked' : '') + '><span>Объединять задачи, которые были выполнены подряд<small>одна строка: «12:30–14:00 12 задач выполнено»</small></span></label>';
     html += '<div class="today-dfl-foot">Привычки, тренировки, настроение и новые заметки показываются только строкой — для них выбирать нечего.</div></div>' +
       '<div class="mdeditor-fab-row"><button type="button" class="mdeditor-fab-btn" id="todayDflBack" title="Назад" aria-label="Назад">' + BACK_SVG + '</button></div>';
     c.innerHTML = html;
@@ -486,6 +501,8 @@
         if((x.getAttribute("data-v") === "open") === open) x.classList.add("on"); else x.classList.remove("on");
       });
     });
+    var gc = document.getElementById("todayGrpDone");
+    if(gc) gc.addEventListener("change", function(){ grpSet(!!gc.checked); });
     document.getElementById("todayDflBack").addEventListener("click", function(){ try{ history.back(); }catch(err){} });
   }
   function openDefaults(){
@@ -1354,10 +1371,22 @@
       if(!(it.taskId in kinds)) kinds[it.taskId] = taskKindNow(it.taskId);
       if(kinds[it.taskId] !== "gone") last[it.taskId] = i;
     });
+    // выполненные подряд задачи (две и больше, между ними ничего нет) — одной строкой, если включена галочка в «Вид карточек»
+    var gStart = {}, gEnd = {};
+    if(grpOn()){
+      var isDoneCard = function(it, i){ return !!(it && it.taskId && !it.up && kinds[it.taskId] === "done" && last[it.taskId] === i); };
+      for(var gi = 0; gi < items.length;){
+        if(!isDoneCard(items[gi], gi)){ gi++; continue; }
+        var gj = gi;
+        while(gj + 1 < items.length && isDoneCard(items[gj + 1], gj + 1)) gj++;
+        if(gj > gi){ gStart[gi] = gj; gEnd[gj] = 1; }
+        gi = gj + 1;
+      }
+    }
     var html = '';
     var evNew = []; // индексы data-i относятся к этому списку; evItems подменяем только когда DOM реально перестроен
     var nowTs = Date.now(), nowPut = false;
-    items.forEach(function(it, i){
+    var one = function(it, i){
       if(!viewTs && !nowPut && it.at > nowTs){ html += NOW_HTML; nowPut = true; } // красная линия — перед первой будущей карточкой
       var tm = it.noTime ? "" : hhmm(it.at);
       if(it.ev){
@@ -1433,6 +1462,22 @@
         nochev: it.kind === "hello", // «Привет» агентам: в раскрытом виде нечего добавить — только строка
         detail: it.kind === "hello" ? '' : '<div class="tc-more-t">' + esc(it.text) + '</div>'
       }) + '</div>';
+    };
+    items.forEach(function(it, i){
+      if(i in gStart){
+        var gEndI = gStart[i], t0 = 0, t1 = 0;
+        for(var k = i; k <= gEndI; k++){ var m = items[k]; if(m.noTime) continue; if(!t0) t0 = m.at; t1 = m.at; }
+        var n = gEndI - i + 1, n10 = n % 10, n100 = n % 100;
+        var word = (n10 === 1 && n100 !== 11) ? "задача" : (n10 >= 2 && n10 <= 4 && (n100 < 12 || n100 > 14)) ? "задачи" : "задач";
+        var span = t0 ? (hhmm(t0) === hhmm(t1) ? hhmm(t0) : hhmm(t0) + "–" + hhmm(t1)) : "";
+        var gt = (span ? span + " " : "") + n + " " + word + " выполнено";
+        if(!viewTs && !nowPut && it.at > nowTs){ html += NOW_HTML; nowPut = true; }
+        html += '<div class="tc-wrap today-auto-grp">' +
+          tcCard({ key: "grp:" + it.taskId, reg: true, icon: "check", color: TONE.ok, title: gt, range: gt }) +
+          '<div class="tc-reg"><div class="tc-reg-in">';
+      }
+      one(it, i);
+      if(gEnd[i]) html += '</div></div></div>';
     });
     if(!viewTs && !nowPut) html += NOW_HTML; // всё прошло — линия внизу
     var fresh = !box;
