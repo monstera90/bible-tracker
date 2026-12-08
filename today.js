@@ -1,5 +1,6 @@
 /* ===========================================================================
    today.js
+   Версия: 12.0 (08.12) — структурная правка: в нижнем ряду экрана «Сегодня» (и экрана дня с карты дней года) ещё одна кнопка — «Вид карточек» (значок с ползунками, `todayDefaultsBtn`). Она открывает экран, где для каждого вида карточек, которые умеют раскрываться, выбирается вид по умолчанию: «Свёрнута» или «Развёрнута» (события календаря, задачи, погода, записи дневника, ИПКД, отметки дня с подписью, строки автоматизаций). Карточки только со свёрнутым видом (привычки, трекеры занятий, настроение, новая заметка, «Привет» агентам) в списке не показываются — для них настройки нет. Выбор помнится на этом устройстве (localStorage `todayDefaults_v1`: {вид: "open"}, свёрнутая — значение по умолчанию и не хранится). Вид по умолчанию выдаётся карточке один раз, когда она впервые появилась на экране (`seedDefaults`, `dflSeen`): если человек потом сам свернул или развернул её, обновление ленты это не отменяет; «Развернуть все» / «Свернуть все» работают как раньше. «Назад» (системная кнопка, стрелка на экране) возвращает ленту на то же место (`savedScroll` / `restoreScroll`). Откат: today.js 11.1.
    Версия: 11.1 (08.12) — «назад» с карты привычки (и карты настроений) возвращает ленту «Сегодня» ровно в то место, откуда ушли: перед открытием карты запоминается прокрутка `#settingsTabContent` (`savedScroll`), после перерисовки экрана она ставится обратно (`restoreScroll`) — несколько раз за первую секунду, пока лента достраивается; если человек сам коснулся экрана, возврат прекращается. Откат: today.js 11.0.
    Версия: 11.0 (08.12) — структурная правка: нажатие на карточку настроения на экране «Сегодня» (и на экране дня с карты дней года) открывает «Карту настроений» — экран с сеткой квадратов (`openMoodMapHere`, `MapsNav.open("mood")`); «назад» возвращает на этот же экран, как у карты привычки. Карточка по-прежнему не раскрывается (`nochev`). Откат: today.js 10.4.
    Версия: 10.4 (08.12) — раскрытая карточка погоды без «хвоста»: язычок над ней (город · температура · осадки) убран — всё это уже есть внутри карточки, название города больше не повторяется. Сворачивается нажатием на саму карточку (или «Свернуть все»). Откат: today.js 10.3.
@@ -101,6 +102,8 @@
   };
   var HOME_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 11.5L12 4l8 7.5"></path><path d="M6 10v9a1 1 0 0 0 1 1h10a1 1 0 0 0 1-1v-9"></path><path d="M10 20v-5h4v5"></path></svg>'; // тот же «домик», что у calendarHomeBtn
   var FLT_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 5h16l-6 7v6l-4 2v-8z"></path></svg>'; // воронка
+  var DFL_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h9"></path><path d="M17 7h3"></path><circle cx="15" cy="7" r="2"></circle><path d="M4 17h3"></path><path d="M11 17h9"></path><circle cx="9" cy="17" r="2"></circle></svg>'; // ползунки — «вид карточек по умолчанию»
+  var BACK_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M15 5l-7 7 7 7"></path></svg>';
   var EXPAND_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M8 9l4-4 4 4"></path><path d="M8 15l4 4 4-4"></path></svg>'; // «развернуть все»: две стрелки врозь
   var COLLAPSE_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M8 5l4 4 4-4"></path><path d="M8 19l4-4 4 4"></path></svg>'; // «свернуть все»: две стрелки навстречу
   var NOW_ID = "todayNowLine";
@@ -154,6 +157,17 @@
       ".today-flt-t small{display:block;margin-top:1px;font-size:11.5px;opacity:.65;}" +
       ".today-flt-sep{height:1px;margin:4px 6px;background:var(--groove-shadow);opacity:.6;}" +
       ".today-flt-all .today-flt-t{color:var(--wood);font-weight:bold;}" +
+      // экран «Вид карточек»: строка вида карточек и два варианта справа (без flex-gap — старый WebView)
+      ".today-dfl-screen{padding-bottom:96px;}" +
+      ".today-dfl-hint{margin:2px 0 10px;font-size:13px;line-height:1.35;color:var(--ink);opacity:.7;}" +
+      ".today-dfl-row{display:flex;align-items:center;justify-content:space-between;padding:10px 0;border-bottom:1px solid var(--groove-shadow);}" +
+      ".today-dfl-name{flex:1 1 auto;min-width:0;font-size:15px;color:var(--ink);}" +
+      ".today-dfl-name small{display:block;margin-top:2px;font-size:11.5px;opacity:.65;}" +
+      ".today-dfl-seg{flex:0 0 auto;display:flex;margin-left:10px;border:1px solid var(--groove-shadow);border-radius:9px;overflow:hidden;}" +
+      ".today-dfl-opt{margin:0;padding:8px 11px;font-size:13px;background:none;border:none;border-radius:0;color:var(--ink);cursor:pointer;-webkit-tap-highlight-color:transparent;}" +
+      ".today-dfl-opt+.today-dfl-opt{border-left:1px solid var(--groove-shadow);}" +
+      ".today-dfl-opt.on{background:var(--wood);color:var(--parchment);font-weight:bold;}" +
+      ".today-dfl-foot{margin-top:12px;font-size:12.5px;line-height:1.35;color:var(--ink);opacity:.6;}" +
       ".today-cards-tab .item-card:active{filter:brightness(.94);}" +
       // кнопка «дневник» — то же лицо, что у карточки «Мой дневник», но вдвое меньше по каждой стороне (ширину и --item-card-w ставит relayout) и только пиктограмма
       ".today-cards-tab .item-card.today-diary-btn{justify-self:start;}" +
@@ -380,6 +394,104 @@
       var t = e.target;
       if(t && t.closest && t.closest(".today-flt-wrap")) return;
       fltClose();
+    });
+  }
+
+  // ---------------------------------------------------------------- вид карточек по умолчанию (кнопка в нижнем ряду → экран настройки)
+  // вид → открыта ли по умолчанию; хранятся только «развёрнутые» ({вид: "open"}), свёрнутая — по умолчанию; на этом устройстве, общий для «Сегодня» и экрана дня
+  var DFL_KEY = "todayDefaults_v1";
+  var DFL_DEFS = [ // только то, что умеет раскрываться (карточки с одним свёрнутым видом сюда не входят)
+    { k: "ev",    t: "События календаря", s: "в том числе задачи календаря" },
+    { k: "task",  t: "Задачи", s: "агентам и выполненные" },
+    { k: "weather", t: "Погода" },
+    { k: "diary", t: "Записи дневника" },
+    { k: "ipkd",  t: "ИПКД" },
+    { k: "marks", t: "Отметки дня", s: "цели, закрытые задачи, главы с подписью" },
+    { k: "auto",  t: "Автоматизации", s: "что приложение сделало само" }
+  ];
+  var dflCache = null;
+  var dflSeen = {};      // ключи карточек, которым вид по умолчанию уже выдан на этом экране (сбрасывается при полной отрисовке)
+  function dflLoad(){
+    if(dflCache) return dflCache;
+    var o = null;
+    try{ o = JSON.parse(localStorage.getItem(DFL_KEY) || "{}"); }catch(e){ o = null; }
+    dflCache = {};
+    if(o && typeof o === "object") Object.keys(o).forEach(function(k){ if(o[k] === "open") dflCache[k] = true; });
+    return dflCache;
+  }
+  function dflSave(){
+    var o = {};
+    Object.keys(dflLoad()).forEach(function(k){ o[k] = "open"; });
+    try{ localStorage.setItem(DFL_KEY, JSON.stringify(o)); }catch(e){}
+  }
+  function dflOpen(cat){ return !!(cat && dflLoad()[cat]); }
+  // к какому виду относится карточка (по ключу); пусто — карточка не раскрывается / настройки у неё нет
+  function dflCat(key){
+    key = String(key || "");
+    if(key.indexOf("ev:") === 0) return "ev";
+    if(key.indexOf("task:") === 0) return "task";
+    if(key.indexOf("wx:") === 0) return "weather";
+    if(key === "ipkd") return "ipkd";
+    if(key.indexOf("diary:") === 0) return "diary";
+    if(key.indexOf("stat:") === 0) return "marks";
+    if(key.indexOf("auto:") === 0) return "auto";
+    return "";
+  }
+  // «открывающие» карточки (событие, ИПКД, отметка с заметкой) обычно раскрыты по одной; если по умолчанию развёрнуты они — это правило не действует
+  function dflAnyGoOpen(){ return dflOpen("ev") || dflOpen("ipkd") || dflOpen("marks"); }
+  // новая на экране карточка получает вид по умолчанию один раз; дальше её вид — только то, что выбрал человек
+  function seedDefaults(){
+    tcFaces().forEach(function(f){
+      var key = f.getAttribute("data-k");
+      if(!key || dflSeen[key]) return;
+      dflSeen[key] = 1;
+      if(f.getAttribute("data-nochev")) return;
+      if(dflOpen(dflCat(key))) tcOpen[key] = 1;
+    });
+  }
+  function seedDiaryDefault(id){
+    var k = "diary:" + id;
+    if(dflSeen[k]) return;
+    dflSeen[k] = 1;
+    if(dflOpen("diary")) diaryMed[id] = 1;
+  }
+  function dflRender(c){
+    var html = '<h3 class="common-tab-title">Вид карточек</h3><div class="today-dfl-screen" id="todayDefaultsScreen">' +
+      '<div class="today-dfl-hint">Каким видом показывать карточки на экране «Сегодня», когда они появляются. Любую карточку можно раскрыть или свернуть нажатием.</div>';
+    DFL_DEFS.forEach(function(d){
+      var on = dflOpen(d.k);
+      html += '<div class="today-dfl-row" data-k="' + d.k + '"><span class="today-dfl-name">' + esc(d.t) + (d.s ? '<small>' + esc(d.s) + '</small>' : '') + '</span>' +
+        '<span class="today-dfl-seg"><button type="button" class="today-dfl-opt' + (on ? '' : ' on') + '" data-v="closed">Свёрнута</button>' +
+        '<button type="button" class="today-dfl-opt' + (on ? ' on' : '') + '" data-v="open">Развёрнута</button></span></div>';
+    });
+    html += '<div class="today-dfl-foot">Привычки, тренировки, настроение и новые заметки показываются только строкой — для них выбирать нечего.</div></div>' +
+      '<div class="mdeditor-fab-row"><button type="button" class="mdeditor-fab-btn" id="todayDflBack" title="Назад" aria-label="Назад">' + BACK_SVG + '</button></div>';
+    c.innerHTML = html;
+    var scr = document.getElementById("todayDefaultsScreen");
+    scr.addEventListener("click", function(e){
+      var b = e.target && e.target.closest ? e.target.closest(".today-dfl-opt") : null;
+      if(!b) return;
+      var row = b.closest(".today-dfl-row"), k = row.getAttribute("data-k"), open = b.getAttribute("data-v") === "open";
+      var m = dflLoad();
+      if(open) m[k] = true; else delete m[k];
+      dflSave();
+      Array.prototype.forEach.call(row.querySelectorAll(".today-dfl-opt"), function(x){
+        if((x.getAttribute("data-v") === "open") === open) x.classList.add("on"); else x.classList.remove("on");
+      });
+    });
+    document.getElementById("todayDflBack").addEventListener("click", function(){ try{ history.back(); }catch(err){} });
+  }
+  function openDefaults(){
+    var c = scrollHost();
+    if(!c || !api) return;
+    var dm = dayMode, vt = viewTs, a = api, keepTop = savedScroll();
+    fltClose();
+    dflRender(c);
+    c.scrollTop = 0;
+    if(window.AppNav) window.AppNav.push(function(){
+      if(!document.getElementById("todayDefaultsScreen")) return; // с экрана уже ушли на другую вкладку
+      if(dm) renderDay(a, vt || Date.now()); else render(a);
+      restoreScroll(keepTop);
     });
   }
 
@@ -831,6 +943,7 @@
     var id = wrap.getAttribute("data-did"), e = id ? diaryGet(id) : null;
     if(!e) return;
     if(id !== diaryActiveId){
+      seedDiaryDefault(id);
       if(diaryMed[id]){ mountDiaryEditor(wrap, id, e); return; } // средний вид: полная карточка записи; нажатие открывает правку (большой вид)
       wrap.innerHTML = diaryFaceHtml(e, Number(wrap.getAttribute("data-at")) || Number(e.at));
       var face = wrap.firstChild;
@@ -931,7 +1044,7 @@
     if(on){
       tcOpen[key] = 1;
       face.classList.add("tc-open");
-      if(face.getAttribute("data-go") && !tcAllOpen){
+      if(face.getAttribute("data-go") && !tcAllOpen && !dflAnyGoOpen()){
         tcFaces().forEach(function(f){
           if(f !== face && f.getAttribute("data-go") && f.classList.contains("tc-open")){ delete tcOpen[f.getAttribute("data-k")]; f.classList.remove("tc-open"); }
         });
@@ -1034,6 +1147,7 @@
   }
   // после перестройки ленты раскрытые карточки снова раскрыты (без анимации)
   function applyOpenStates(){
+    seedDefaults();
     tcFaces().forEach(function(f){
       var key = f.getAttribute("data-k");
       if(!tcOpen[key]) return;
@@ -1467,6 +1581,7 @@
       '<div class="mdeditor-fab-row">' +
       '<button type="button" class="mdeditor-fab-btn" id="todayToggleBtn"></button>' +
       '<span class="today-flt-wrap"><button type="button" class="mdeditor-fab-btn" id="' + FLT_BTN_ID + '" aria-haspopup="menu" aria-expanded="false" aria-label="Какие карточки показывать">' + FLT_SVG + '</button></span>' +
+      '<button type="button" class="mdeditor-fab-btn" id="todayDefaultsBtn" title="Вид карточек по умолчанию" aria-label="Вид карточек по умолчанию">' + DFL_SVG + '</button>' +
       (dayMode ? '' : '<button type="button" class="mdeditor-fab-btn" id="todayHomeBtn" title="Сейчас" aria-label="К текущему времени">' + HOME_SVG + '</button>') + '</div>';
     var homeBtn = document.getElementById("todayHomeBtn");
     if(homeBtn) homeBtn.addEventListener("click", goNow);
@@ -1475,6 +1590,8 @@
       if(tcAllOpen) collapseAll(); else expandAll();
       paintToggle();
     });
+    var dflBtn = document.getElementById("todayDefaultsBtn");
+    if(dflBtn) dflBtn.addEventListener("click", openDefaults);
     fltMenu = null;
     fltBind();
     document.getElementById("todayTitle").textContent = titleText();
@@ -1483,6 +1600,7 @@
     tcOpen = {};
     tcAllOpen = false;
     diaryMed = {};
+    dflSeen = {};
     paintToggle();
     diaryPurgeEmpty();
     if(!viewTs) addDiaryBtn(); // новая запись — только в сегодняшний день
