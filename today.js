@@ -1,5 +1,6 @@
 /* ===========================================================================
    today.js
+   Версия: 12.4 (09.12) — меню «+» без рамки, подложки и тени: пиктограмма стоит над кнопкой сама. Откат: today.js 12.3.
    Версия: 12.3 (08.12) — зелёная карточка «дневник» под ИПКД убрана. В нижнем ряду экрана «Сегодня» (не на экране другого дня) рядом с «домиком» кнопка «+» (`todayAddBtn`): нажатие раскрывает над ней пиктограммы того, что можно добавить. Пока одна — «Запись того, что произошло» (то же лицо, что было у зелёной карточки: половина высоты и половина ширины обычной карточки, только пиктограмма); нажатие добавляет запись в ленту, как раньше делала карточка (`newDiaryEntry`). Остальные пиктограммы добавятся позже (`ADD_ITEMS`). Откат: today.js 12.2.
    Версия: 12.2 (08.12) — на экране «Вид карточек» галочка «Объединять задачи, которые были выполнены подряд» (localStorage `todayGroupDone_v1`, на этом устройстве; по умолчанию выключена). Включена — две и больше выполненных задач, идущих в ленте подряд (между ними нет других карточек), показываются одной серой строкой «12:30–14:00 12 задач выполнено» (`.today-auto-grp`, ключ `grp:<первая задача>`); нажатие раскрывает под ней строки этих задач (каждая раскрывается как обычно), повторное — сворачивает. Откат: today.js 12.1.
    Версия: 12.1 (08.12) — раскрытая карточка задачи — одна карточка, а не две: строка-язычок над ней (галочка, время, стрелка) в раскрытом виде скрыта (`.today-auto-task .tc.tc-open{display:none}`), время переехало в саму карточку — верхний ряд `.today-card-top`: слева «22:07 · Задача выполнена» (у задачи в работе — «время · надпись», напр. «Была отправлена агенту задача»), справа у выполненной — «Извлечь из архива». Нажатие на время/надпись (`.today-top-fold`) сворачивает карточку обратно в строку. Ряд в карточку задачи в работе вставляется после её отрисовки и возвращается, если my.js перерисовал карточку (MutationObserver, `api.taskFit` — my.js 182.3). Откат: today.js 12.0.
@@ -181,8 +182,8 @@
       // кнопка «дневник» — то же лицо, что у карточки «Мой дневник», но вдвое меньше по каждой стороне (ширину и --item-card-w ставит relayout) и только пиктограмма
       ".today-cards-tab .item-card.today-diary-btn{justify-self:start;}" +
       // меню «+»: над кнопкой вверх, ряд пиктограмм-плиток (плитка — половина ширины и высоты обычной карточки, размер ставит sizeAddTiles)
-      ".today-add-menu{position:absolute;right:0;bottom:calc(100% + 8px);z-index:60;width:max-content;max-width:86vw;box-sizing:border-box;display:flex;flex-wrap:wrap;padding:8px;" +
-        "background:var(--parchment);border:1px solid var(--groove-shadow);border-radius:12px;box-shadow:0 6px 18px rgba(0,0,0,.28);pointer-events:auto;}" +
+      ".today-add-menu{position:absolute;right:0;bottom:calc(100% + 8px);z-index:60;width:max-content;max-width:86vw;box-sizing:border-box;display:flex;flex-wrap:wrap;padding:0;" +
+        "background:none;border:0;border-radius:0;box-shadow:none;pointer-events:auto;}" +
       ".today-add-menu .item-card.today-diary-btn{position:relative;margin:0 4px;cursor:pointer;flex:0 0 auto;}" +
       ".today-diary-btn .item-card-front{padding:0;}" +
       ".today-diary-btn .item-card-icon{width:calc(var(--item-card-w, 56px) * .52);height:calc(var(--item-card-w, 56px) * .52);margin:0;}" +
