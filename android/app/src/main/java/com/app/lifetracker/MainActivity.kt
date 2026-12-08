@@ -1,4 +1,5 @@
 package com.app.lifetracker
+// Версия: 20.8 (08.12) — сторож пробной версии веб-части ([trialWatchdog]) считает 30 секунд только при открытом окне: пока приложение свёрнуто или запущено в фоне (будильник, «Привет» агентам, приём по Wi-Fi), страница может не получить кадров и не позвать appReady — это не вина версии. Таймер доводится до конца после возвращения в приложение ([onResume]); причина отказа записывается в WebUpdater. Откат: MainActivity.kt 20.7, WebUpdater.kt 2.0.
 // Версия: 20.7 (08.12) — приём по Wi-Fi при погашенном экране ([LanKeep]): [wakePageForLan] / [shortenLanHold] — страница бодрствует в фоне по просьбе оболочки (по запросу другого устройства, в окнах сверки, на зарядке); onStart / onStop / onDestroy сообщают [LanKeep], onStop не паузит WebView, пока страница удерживается. Откат: MainActivity.kt 20.6.
 // Версия: 20.6 (07.12) — [runPageJs]: выполнить скрипт на странице и получить его результат (приём запросов других устройств по Wi-Fi, [LanSync]); onDestroy останавливает [LanSync]. Откат: MainActivity.kt 20.5.
 // Версия: 20.5 (05.12) — [wakePageForSend] принимает js для страницы (по умолчанию прежний `__ltSendWake`): им же основное устройство будит страницу, когда в облаке ждёт запрос агенту со второго устройства ([AgentInbox], `__ltAgentInboxWake`). Откат: MainActivity.kt 20.4.
@@ -304,8 +305,14 @@ class MainActivity : ComponentActivity() {
     }
 
     private var trialWatchdogStarted = false
+    private var trialWatchdogWaitsResume = false
     private val trialWatchdog = Runnable {
-        if (webUpdater.failTrial()) recreate()
+        if (isDestroyed) return@Runnable
+        if (!lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
+            trialWatchdogWaitsResume = true // окно не на экране: ждём возвращения, а не хороним версию
+            return@Runnable
+        }
+        if (webUpdater.failTrial("страница не подтвердила запуск за ${TRIAL_TIMEOUT_MS / 1000} с при открытом окне")) recreate()
     }
     private lateinit var root: LinearLayout
     private lateinit var statusStrip: View
@@ -777,6 +784,10 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         webView.onResume()
+        if (trialWatchdogWaitsResume) {
+            trialWatchdogWaitsResume = false
+            if (webUpdater.hasTrial()) handler.postDelayed(trialWatchdog, TRIAL_TIMEOUT_MS)
+        }
         // Видео, игравшее в фоне, пока приложение было на паузе (шторка, переключение), снова на экране — остров не нужен.
         userTabs.onAppVisible()
         // Chromium мог не нарисовать кадр, пока окно было скрыто/на паузе (возврат жестом «назад», быстрое переключение приложений):

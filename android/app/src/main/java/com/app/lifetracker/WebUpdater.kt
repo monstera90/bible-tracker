@@ -1,4 +1,5 @@
 package com.app.lifetracker
+// Версия: 2.1 (08.12) — версия веб-части больше не получает «неудачную» пометку навсегда из-за одного неподтверждённого запуска. Раньше любой повторный запуск Activity до `appReady` (пересоздание после падения рендера или «белого экрана», ручной перезапуск, убийство процесса системой, запуск в фоне по будильнику) и сторож в 30 с даже при свёрнутом приложении сразу заносили версию в `bad`, а `bad` не снималась ничем — телефон оставался на старой веб-части, пока не выйдет следующая. Теперь: (1) неподтверждённый запуск считается (`tries`), в `bad` версия попадает после MAX_TRIAL_STARTS запусков подряд без `appReady` или когда сторож (MainActivity 20.8) не дождался подтверждения при открытом окне; (2) для каждой неудачной версии записана причина (`why`, в describe() и в тексте проверки); (3) ручная проверка («Проверить обновления») снимает пометку и пробует версию снова, автопроверка по-прежнему пропускает; (4) старый state.json (rev < 2) теряет `bad` — те пометки ставились по прежнему правилу «один раз и навсегда». Откат: WebUpdater.kt 2.0.
 // Версия: 2.0 (22.11) — этап 5 ТЗ «скачивание файлов»: zip веб-части скачивает общий движок ([FileDownloads], `source = WEB_BUNDLE`; в «Загрузки» и папки не попадает), старый `download` удалён; в острове — только при ручной проверке. Откат: WebUpdater.kt 1.2.
 // Версия: 1.2 (15.11) — `minApk` в version.json: если установленный versionCode меньше, веб-часть не скачивается и страница получает `needApk`; в describe() ещё `latest` (последняя версия в репозитории) и `lastCheckAt`.
 // Версия: 1.1 (24.10) — счётчик завершённых проверок `checkSeq` (в describe() и для вкладки «Проверка обновлений»).
@@ -51,7 +52,9 @@ class WebUpdater(
         var lastGood: String? = null,
         var pending: String? = null,
         var trial: String? = null,
-        val bad: MutableList<String> = mutableListOf()
+        val bad: MutableList<String> = mutableListOf(),
+        var tries: Int = 0, // сколько запусков подряд пробная версия не подтвердила запуск
+        val why: MutableMap<String, String> = mutableMapOf() // версия из bad → причина
     )
 
     companion object {
@@ -67,6 +70,11 @@ class WebUpdater(
         const val MAX_UNPACKED_BYTES = 120L * 1024L * 1024L
         const val MAX_ENTRIES = 1000
         const val MAX_BAD = 20
+
+        // Столько запусков подряд пробная версия может не дойти до appReady, прежде чем её признают неудачной.
+        // Один неподтверждённый запуск ничего не доказывает: окно могли закрыть, процесс убить, Activity пересоздать.
+        const val MAX_TRIAL_STARTS = 3
+        private const val STATE_REV = 2
         private const val CONNECT_TIMEOUT_MS = 15_000
         private const val READ_TIMEOUT_MS = 30_000
 
@@ -162,6 +170,21 @@ class WebUpdater(
                         if (v != null && !s.bad.contains(v)) s.bad.add(v)
                     }
                 }
+                s.tries = o.optInt("tries", 0).coerceAtLeast(0)
+                val w = o.optJSONObject("why")
+                if (w != null) {
+                    val keys = w.keys()
+                    while (keys.hasNext()) {
+                        val k = keys.next()
+                        val v = normalizeVersion(k)
+                        if (v != null) s.why[v] = w.optString(k, "")
+                    }
+                }
+                if (o.optInt("rev", 1) < STATE_REV) { // пометки старого правила «один раз и навсегда»
+                    s.bad.clear()
+                    s.why.clear()
+                    s.tries = 0
+                }
             }
         } catch (e: Exception) {
             // Битый файл состояния: считаем, что скачанных бандлов нет (работает встроенный).
@@ -178,6 +201,11 @@ class WebUpdater(
             .put("pending", s.pending ?: "")
             .put("trial", s.trial ?: "")
             .put("bad", JSONArray(s.bad))
+            .put("tries", s.tries)
+            .put("rev", STATE_REV)
+        val whyJson = JSONObject()
+        for (v in s.bad) s.why[v]?.let { whyJson.put(v, it) }
+        o.put("why", whyJson)
         val tmp = File(webRoot, "state.json.tmp")
         val dst = File(webRoot, "state.json")
         tmp.writeText(o.toString(), Charsets.UTF_8)
@@ -187,8 +215,9 @@ class WebUpdater(
         }
     }
 
-    private fun addBad(s: State, version: String) {
+    private fun addBad(s: State, version: String, reason: String) {
         if (!s.bad.contains(version)) s.bad.add(version)
+        s.why[version] = reason
     }
 
     private fun isValidBundle(d: File): Boolean =
@@ -215,14 +244,23 @@ class WebUpdater(
         if (obsolete(s.active)) s.active = null
         if (obsolete(s.lastGood)) s.lastGood = null
         if (obsolete(s.pending)) s.pending = null
-        if (s.trial != null && s.trial != s.active) s.trial = null
+        if (s.trial != null && s.trial != s.active) {
+            s.trial = null
+            s.tries = 0
+        }
 
-        // Неподтверждённая пробная версия с прошлого запуска: откат.
+        // Пробная версия не подтвердила запуск с прошлого раза. Это ещё не приговор: запуск могли прервать (закрыли окно,
+        // система убила процесс, Activity пересоздали). Версия идёт пробным запуском снова и признаётся неудачной,
+        // только когда MAX_TRIAL_STARTS запусков подряд так и не дошли до appReady (при открытом окне — раньше, сторожем).
         val failed = s.trial
         if (failed != null) {
-            addBad(s, failed)
-            if (s.active == failed) s.active = s.lastGood
-            s.trial = null
+            s.tries++
+            if (s.tries >= MAX_TRIAL_STARTS) {
+                addBad(s, failed, "не подтвердила запуск за $MAX_TRIAL_STARTS запуска подряд")
+                if (s.active == failed) s.active = s.lastGood
+                s.trial = null
+                s.tries = 0
+            }
         }
 
         val activeNow = s.active
@@ -237,9 +275,10 @@ class WebUpdater(
             val cur = s.active
             val newer = cur == null || compareVersions(p, cur) > 0
             if (!s.bad.contains(p) && newer && isValidBundle(dir(p))) {
-                s.lastGood = s.active
+                if (s.trial == null) s.lastGood = s.active // активная ещё не подтверждена — рабочей её не считаем
                 s.active = p
                 s.trial = p
+                s.tries = 0
             }
         }
 
@@ -273,6 +312,7 @@ class WebUpdater(
         val s = load()
         if (s.trial == null || s.trial != v || served != v) return false
         s.trial = null
+        s.tries = 0
         try {
             save(s)
         } catch (e: Exception) {
@@ -287,14 +327,15 @@ class WebUpdater(
         s.trial != null && s.trial == served
     }
 
-    /** Сторож: подтверждения нет слишком долго. Версия помечается неудачной, указатель откатывается. */
-    fun failTrial(): Boolean = synchronized(LOCK) {
+    /** Сторож: подтверждения нет слишком долго при открытом окне. Версия помечается неудачной (с причиной), указатель откатывается. */
+    fun failTrial(reason: String = "не подтвердила запуск за отведённое время"): Boolean = synchronized(LOCK) {
         val s = load()
         val t = s.trial ?: return false
         if (served != t) return false
-        addBad(s, t)
+        addBad(s, t, reason)
         if (s.active == t) s.active = s.lastGood
         s.trial = null
+        s.tries = 0
         try {
             save(s)
         } catch (e: Exception) {
@@ -379,7 +420,19 @@ class WebUpdater(
         if (knownNow != null && compareVersions(ver, knownNow) <= 0) {
             return "актуально: у приложения $knownNow, на GitHub $ver"
         }
-        if (s.bad.contains(ver)) return "версия $ver уже не запустилась на этом телефоне, пропускаем"
+        if (s.bad.contains(ver)) {
+            if (!force) {
+                return "версия $ver не запустилась на этом телефоне (${s.why[ver] ?: "причина не записана"}), пропускаем; ручная проверка попробует ещё раз"
+            }
+            // Человек сам нажал «Проверить обновления»: пометку снимаем и пробуем версию заново. Если она и правда сломана,
+            // сторож или счётчик запусков снова откатят её — но уже с записанной причиной.
+            synchronized(LOCK) {
+                val st = load()
+                st.bad.remove(ver)
+                st.why.remove(ver)
+                save(st)
+            }
+        }
         if (minApk > 0L && installedApk in 1L until minApk) {
             needApk = minApk
             return "для версии $ver нужно обновить приложение (нужна сборка $minApk, у вас $installedApk)"
@@ -531,6 +584,8 @@ class WebUpdater(
             .put("pending", s.pending ?: "")
             .put("trial", s.trial ?: "")
             .put("bad", JSONArray(s.bad))
+            .put("tries", s.tries)
+            .put("why", JSONObject().also { j -> for (v in s.bad) s.why[v]?.let { j.put(v, it) } })
             .put("busy", busy.get())
             .put("lastResult", lastResult)
             .put("checkSeq", checkSeq)
@@ -618,10 +673,16 @@ class WebUpdater(
             t1.save(s)
             d = t1.startLaunch()
             ck(d?.name == "v0.38.42", "новая версия 0.38.42 включена пробно")
-            d = t1.startLaunch() // следующий запуск, appReady не было
+            d = t1.startLaunch() // следующий запуск, appReady не было (прервали / пересоздали)
+            s = t1.load()
+            ck(d?.name == "v0.38.42" && s.trial == "v0.38.42" && s.tries == 1 && s.bad.isEmpty(),
+                "один неподтверждённый запуск версию не хоронит: пробуется снова")
+            repeat(MAX_TRIAL_STARTS - 2) { t1.startLaunch() }
+            d = t1.startLaunch()
             s = t1.load()
             ck(d?.name == "v0.38.41" && s.active == "v0.38.41" && s.bad.contains("v0.38.42") &&
-                !File(t1.webRoot, "v0.38.42").exists(), "без подтверждения откат на предыдущую версию, неудачная помечена и удалена")
+                !s.why["v0.38.42"].isNullOrEmpty() && !File(t1.webRoot, "v0.38.42").exists(),
+                "после $MAX_TRIAL_STARTS запусков без подтверждения откат на предыдущую версию, причина записана, неудачная удалена")
 
             // 4. Откат на встроенный бандл, если предыдущей скачанной нет.
             val t2 = fresh("v0.38.40")
@@ -630,6 +691,7 @@ class WebUpdater(
             s.pending = "v0.38.41"
             t2.save(s)
             t2.startLaunch()
+            repeat(MAX_TRIAL_STARTS - 1) { t2.startLaunch() }
             d = t2.startLaunch()
             s = t2.load()
             ck(d == null && s.active == null && s.bad.contains("v0.38.41"), "без предыдущей версии откат на встроенный бандл")
@@ -644,7 +706,28 @@ class WebUpdater(
             ck(t3.hasTrial(), "пробный запуск виден сторожу")
             ck(t3.failTrial(), "сторож откатывает версию")
             d = t3.startLaunch()
-            ck(d == null && t3.load().bad.contains("v0.38.41"), "после сторожа раздаётся встроенный бандл")
+            ck(d == null && t3.load().bad.contains("v0.38.41") && !t3.load().why["v0.38.41"].isNullOrEmpty(),
+                "после сторожа раздаётся встроенный бандл, причина записана")
+
+            // 5а. Подтверждение обнуляет счётчик; более новая ожидающая версия не делает неподтверждённую «рабочей»; старый state.json теряет bad.
+            val t5 = fresh("v0.38.40")
+            t5.writeTestBundle(File(t5.webRoot, "v0.38.41"), "v0.38.41")
+            t5.writeTestBundle(File(t5.webRoot, "v0.38.42"), "v0.38.42")
+            s = t5.load()
+            s.pending = "v0.38.41"
+            t5.save(s)
+            t5.startLaunch()
+            t5.startLaunch() // не подтверждена, tries = 1
+            s = t5.load()
+            s.pending = "v0.38.42"
+            t5.save(s)
+            d = t5.startLaunch()
+            s = t5.load()
+            ck(d?.name == "v0.38.42" && s.trial == "v0.38.42" && s.tries == 0 && s.lastGood == null && s.bad.isEmpty(),
+                "новая версия вместо неподтверждённой: та не становится рабочей и не помечается неудачной")
+            ck(t5.confirm("v0.38.42") && t5.load().tries == 0, "подтверждение обнуляет счётчик запусков")
+            File(t5.webRoot, "state.json").writeText("{\"bad\":[\"v0.38.42\"],\"trial\":\"\"}", Charsets.UTF_8)
+            ck(t5.load().bad.isEmpty(), "пометки старого правила (state.json без rev) сбрасываются")
 
             // 6. Скачанная версия не новее встроенной (после установки нового APK) отбрасывается.
             val t4 = fresh("v0.38.45")
