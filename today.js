@@ -1,5 +1,6 @@
 /* ===========================================================================
    today.js
+   Версия: 10.1 (08.12) — правка пяти ошибок экрана: (1) карточки, у которых раскрытие ничего не добавляет («Привет» агентам, настроение, отметка «прочитано N глав» без подписи), больше не раскрываются — у них только строка (`nochev`; «Развернуть все» их тоже не трогает). (2) Погода: раскрытая карточка — одна, настоящая; строка на время раскрытия превращается в язычок, выглядывающий над её верхним левым углом, нажатие на язычок снова сворачивает карточку до строки (раньше стояли две: строка и под ней карточка). (3) Любая отмеченная задача — серая архивная карточка (`taskArchiveHtml`), как на вкладке «Архив»: теперь так рисуются и выполненные задачи-мероприятия календаря (`CalendarTab.dayCards` → `tid`, calendar.js 19.2), и отметки «выполнена задача» (`dayItems` → `taskId`, my.js 179.2); одна задача за день — одна карточка (приоритет: задача агенту, затем мероприятие, затем отметка). Причина расхождения: эти два источника не знали id задачи и рисовали свои обычные карточки. (4) «Дополнительный счётчик» (счётчик часов) убран из экранов дней — и сегодняшнего, и прошлых (my.js 179.2). (5) Комментарий дня и комментарии карты над лентой убраны (`mountExtras`, `api.dayExtras` / `api.dayExtrasMount`) — есть заметка «Дневник». Откат: today.js 10.0, my.js 179.1, calendar.js 19.1.
    Версия: 10.0 (08.12) — структурная правка: в нижнем ряду экрана «Сегодня» (и экрана дня с карты дней года) две новые кнопки — «Развернуть все» и «Свернуть все» (`expandAll`, `collapseAll`). «Развернуть все»: у всех карточек средний вид — раскрытая строка (событие, трекер, заметка, ИПКД; «открывающие» раскрываются вместе, `tcAllOpen`), настоящая карточка задачи под строкой, полная карточка записи дневника (`diaryMed` + `mountDiary`). «Свернуть все»: у всех карточек малый вид (строка). Большой вид (правка текста) кнопки не открывают — только нажатие пальцем: карточка, которую сейчас правят, при «Развернуть все» не трогается, при «Свернуть все» правка закрывается (текст сохраняется). Запись дневника после правки возвращается в тот вид, в котором была. Откат: today.js 9.3.
    Версия: 9.3 (08.12) — правка: события календаря и задачи в ленте появлялись с запозданием: лента перерисовывалась только раз в 20 секунд. Теперь `TodayTab.tasksChanged` (120 мс, склейка вызовов) зовёт my.js при каждом приходе данных (облачная синхронизация, общие мероприятия и задачи группы), а раз в 20 секунд остаётся только подстраховка. Откат: today.js 9.2.
    Версия: 9.2 (08.12) — кнопка-фильтр в нижнем ряду экрана «Сегодня» (и экрана дня с карты дней года): нажатие раскрывает список видов карточек с галочками — «События календаря», «Скрытые события календаря», «Задачи» (задачи календаря, задачи агентам, закрытые задачи), «Служебные уведомления» («Привет» агентам), «Активности» (чтение, помодоро, тренировки), «Привычки», «Погода», «Записи дневника», «Отметки дня» (главы, цели, заметки, настроение), «ИПКД»; снятая галочка прячет такие карточки сразу, выбор помнится на этом устройстве (localStorage `todayFilter_v1`: {ключ: false}), пока что-то скрыто — кнопка «нажата»; «Показать всё» возвращает всё. Скрытое мероприятие-задача показывается, только если включены и «Скрытые события», и «Задачи». Новая запись дневника сама включает «Записи дневника». Откат: today.js 9.1.
@@ -41,8 +42,8 @@
      и те же кнопки, что на вкладках задач и на столе (my.js: buildTaskRowHtml + renderTaskRowView); сделано здесь — делается везде. Без них строка называет задачу в кавычках.
      taskKind(id) → "live" | "done" | "gone", taskArchiveHtml(id), taskArchiveMount(id, onAfter) — (необязательно) выполненная задача остаётся серой архивной карточкой; без них она, как раньше, исчезает.
      agentTasksToday() у отправленной записи может нести done (мс — когда агент выполнил) и dn (номер агента): запись стоит в ленте на время done.
-   Экран дня «Карты дней года»: TodayTab.renderDay(api, dayTs) — тот же api плюс dayItems(dayTs) → [{at (0 — время неизвестно), kind: read|service|goal|task|note|mood, icon, title, sub?, note?}] (что отмечено в день),
-      dayExtras(dayTs) → {note, comments} и dayExtrasMount(dayTs) (комментарий дня и комментарии карты над лентой), openNote(имя) (нажатие на карточку новой заметки). Все необязательные.
+   Экран дня «Карты дней года»: TodayTab.renderDay(api, dayTs) — тот же api плюс dayItems(dayTs) → [{at (0 — время неизвестно), kind: read|goal|task|note|mood, icon, title, sub?, note?, taskId? (kind task: id самой задачи)}] (что отмечено в день),
+      openNote(имя) (нажатие на карточку новой заметки). Все необязательные.
    Наружу: TodayTab.tasksChanged() — состав задач изменился (выполнена/удалена где угодно); TodayTab.refreshTask(id) — у задачи изменился вид карточки.
    Число в заголовке обновляется при смене суток (раз в минуту и при возврате в приложение).
    Стили вставляет сам модуль; без flex-gap и inset (старый WebView Android 5.0).
@@ -66,15 +67,14 @@
   var diaryActiveId = ""; // запись, которая сейчас правится (пустая запись без правки не показывается и стирается)
   var dayMode = false;   // экран открыт с карты дней года (renderDay), а не вкладкой «Сегодня»
   var viewTs = 0;        // начало показанного дня (мс); 0 — сегодня
-  var hasExtras = false; // над лентой есть комментарий дня / комментарии карты
 
   var tcOpen = {};       // ключ карточки → раскрыта (компактные карточки ленты); сбрасывается при каждой полной отрисовке экрана
   var tcAllOpen = false; // нажата «Развернуть все»: «открывающие» карточки (событие, заметка, ИПКД) раскрыты вместе, а не по одной; снимается «Свернуть все» и полной отрисовкой
   var diaryMed = {};     // id записи дневника → показана средним видом (полная карточка записи); большой вид (правка) открывает только нажатие; сбрасывается при полной отрисовке
   var ipkdGo = null;     // что делает второе нажатие на раскрытую карточку ИПКД
   var TONE = { ok: "#2e9e6b", warn: "#e0a030", bad: "#e5534b", run: "#5b8def", up: "#a79fbd", agent: "#8d78df" };
-  var KIND = { read: "#40d5b5", service: "#ffd23f", goal: "#ff9f43", task: "#9cdb4e", note: "#8d78df", mood: "#ff6fb5", diary: "#9cdb4e", wx: "#4db6e8", ipkd: "#8d78df" };
-  var STAT_ICON = { read: "book", service: "plus", goal: "goal", task: "check", note: "note", mood: "smile" };
+  var KIND = { read: "#40d5b5", goal: "#ff9f43", task: "#9cdb4e", note: "#8d78df", mood: "#ff6fb5", diary: "#9cdb4e", wx: "#4db6e8", ipkd: "#8d78df" };
+  var STAT_ICON = { read: "book", goal: "goal", task: "check", note: "note", mood: "smile" };
   var TRK_ICON = { workout: "pulse", pomodoro: "clock", read: "book" };
   // значки карточек: один штрих 1.9, одна сетка 24×24 (как значки кнопок приложения)
   var ICONS = {
@@ -223,7 +223,10 @@
       ".today-auto > .today-now{display:-webkit-box;display:-ms-flexbox;display:flex;-webkit-box-align:center;-ms-flex-align:center;align-items:center;padding:3px 0 5px;overflow:visible;}" +
       ".today-now-t{-webkit-box-flex:0;-ms-flex:0 0 auto;flex:0 0 auto;padding:1px 8px;border-radius:10px;background:#d33;color:#fff;font:700 11px/16px \"Palatino Linotype\",Georgia,serif;font-variant-numeric:tabular-nums;}" +
       ".today-now-l{-webkit-box-flex:1;-ms-flex:1 1 auto;flex:1 1 auto;height:3px;margin-left:-1px;background:#d33;border-radius:2px;}" +
-      "#todayDayExtras{padding:2px 0 6px;}";
+      // погода: раскрытая — одна настоящая карточка, а строка над ней становится язычком (нажатие на него сворачивает карточку до строки)
+      ".today-auto-wx .tc.tc-open{display:table;width:auto;min-width:46%;max-width:84%;z-index:2;margin-bottom:-2px;border-bottom:0;border-radius:14px 14px 0 0;}" +
+      ".today-auto-wx .tc-reg-in{padding-top:0;}" +
+      ".today-auto-wx .tc-open + .tc-reg .wx-card{border-top-left-radius:0;}";
     document.head.appendChild(st);
   }
   function grid(){ return document.getElementById(GRID_ID); }
@@ -275,6 +278,7 @@
       return c.task ? fltOn("tasks") : (hid || fltOn("ev"));
     }
     if(it.kind === "hello") return fltOn("service");
+    if(it.hidEv && !fltOn("evHid")) return false; // отмеченная задача-мероприятие, скрытое в календаре
     if(it.kind === "task" || it.taskId) return fltOn("tasks");
     if(it.trk) return fltOn("activity");
     if(it.habit) return fltOn("habit");
@@ -514,7 +518,13 @@
     try{ list = CT.dayCards(viewTs || now) || []; }catch(e){ list = []; }
     list.forEach(function(c){
       if(!c) return;
-      out.push({ at: Math.max(Number(c.at) || 0, day.start), text: "", ev: c, up: false });
+      var at = Math.max(Number(c.at) || 0, day.start);
+      if(c.task && c.tid && taskKindNow(c.tid) === "done"){ // отмеченная задача календаря — серая архивная карточка, как везде, а не цветной блок мероприятия
+        var ttl = c.title || "Без названия";
+        out.push({ at: at, text: "Выполнена задача «" + ttl + "»", textCard: "Задача выполнена", taskId: c.tid, up: false, kind: "task", icon: "check", tone: "ok", title: ttl, status: "выполнена", pri: 1, hidEv: /\bcal-hid\b/.test(c.cls || "") });
+        return;
+      }
+      out.push({ at: at, text: "", ev: c, up: false });
     });
     return out;
   }
@@ -526,6 +536,10 @@
     arr.forEach(function(x){
       if(!x || !x.title) return;
       var known = Number(x.at) > 0;
+      if(x.kind === "task" && x.taskId && taskKindNow(String(x.taskId)) === "done"){ // отметка «выполнена задача» — сама задача: серая архивная карточка
+        out.push({ at: known ? Number(x.at) : day.start, noTime: !known, text: "Выполнена задача «" + x.title + "»", textCard: "Задача выполнена", taskId: String(x.taskId), up: false, kind: "task", icon: "check", tone: "ok", title: x.title, status: "выполнена", pri: 2 });
+        return;
+      }
       out.push({ at: known ? Number(x.at) : day.start, noTime: !known, text: "", stat: x, up: false });
     });
     return out;
@@ -574,6 +588,17 @@
       try{ all = all.concat(src(day, now) || []); }catch(e){}
     });
     all.sort(function(a, b){ return a.at - b.at; });
+    // одна отмеченная задача — одна карточка за день, даже если о ней знают сразу несколько источников (задача агенту, мероприятие календаря, отметка о выполнении):
+    // остаются записи самого приоритетного источника (0 — агент, 1 — мероприятие, 2 — отметка)
+    var bestPri = {}, kindOf = {};
+    all.forEach(function(it){
+      if(!it.taskId) return;
+      if(!(it.taskId in kindOf)) kindOf[it.taskId] = taskKindNow(it.taskId);
+      if(kindOf[it.taskId] !== "done") return;
+      var p = it.pri || 0;
+      if(!(it.taskId in bestPri) || p < bestPri[it.taskId]) bestPri[it.taskId] = p;
+    });
+    all = all.filter(function(it){ return !it.taskId || !(it.taskId in bestPri) || (it.pri || 0) === bestPri[it.taskId]; });
     var shown = all.filter(function(it){ try{ return fltShows(it); }catch(e){ return true; } });
     allHidden = !!all.length && !shown.length; // всё есть, но выключено фильтром
     return shown;
@@ -922,7 +947,7 @@
   function tcTap(face, viaChev){
     if(!face || face.getAttribute("data-nochev")) return;
     var key = face.getAttribute("data-k"), open = !!tcOpen[key];
-    if(face.getAttribute("data-reg")){ regSet(face.parentNode, !open); return; }
+    if(face.getAttribute("data-reg")){ regSet(face.parentNode, !open); fitCompact(); return; } // строка погоды ⇄ язычок над карточкой: высота пересчитывается сразу
     if(!open){ tcSetOpen(face, true); return; }
     if(face.getAttribute("data-go") && !viaChev){ tcGo(face); return; }
     tcSetOpen(face, false);
@@ -998,9 +1023,11 @@
       var H = Math.max(34, Math.round(W / ratio / 4)), H4 = Math.max(H * 3, Math.round(W / ratio));
       var open = face.classList.contains("tc-open"), reg = !!face.getAttribute("data-reg");
       var head = face.querySelector(".tc-head"), badge = face.querySelector(".tc-badge");
-      face.style.height = ((open && !reg) ? H4 : H) + "px";
-      if(head) head.style.height = (H - 4) + "px";
-      if(badge){ var sz = Math.max(18, Math.min(30, Math.round(H * 0.62))); badge.style.width = sz + "px"; badge.style.height = sz + "px"; }
+      var Hf = H; // раскрытая погода: строка — язычок над карточкой, ниже обычной строки
+      if(open && reg && par && /\btoday-auto-wx\b/.test(par.className || "")) Hf = Math.max(28, Math.round(H * 0.72));
+      face.style.height = ((open && !reg) ? H4 : Hf) + "px";
+      if(head) head.style.height = (Hf - 4) + "px";
+      if(badge){ var sz = Math.max(18, Math.min(30, Math.round(Hf * 0.62))); badge.style.width = sz + "px"; badge.style.height = sz + "px"; }
       if(open && !reg){
         var more = face.querySelector(".tc-more"), mt = more && more.querySelector(".tc-more-t");
         if(mt){
@@ -1042,13 +1069,13 @@
     if(!ok) paintAuto();
   }
 
-  // экран дня без единой карточки и без комментария: одна строка вместо пустого места
+  // экран дня без единой карточки: одна строка вместо пустого места
   function setEmpty(on){
     var g = grid();
     if(!g || !g.parentNode) return;
     var el = document.getElementById("todayDayEmpty");
     var hiddenAll = !!(on && allHidden); // фильтр скрыл всё — подсказка есть и на самом «Сегодня»
-    on = !!(on && (hiddenAll || (dayMode && !hasExtras)));
+    on = !!(on && (hiddenAll || dayMode));
     var txt = hiddenAll ? "Все карточки скрыты кнопкой-фильтром внизу." : (viewTs ? "В этот день ничего не отмечено." : "Сегодня пока ничего не отмечено.");
     if(on && !el){
       el = document.createElement("div");
@@ -1059,23 +1086,6 @@
     if(on) el.textContent = txt;
     else if(el && el.parentNode) el.parentNode.removeChild(el);
   }
-  // комментарий дня и комментарии карты над лентой (разметку и правку отдаёт my.js: api.dayExtras / api.dayExtrasMount)
-  function mountExtras(){
-    hasExtras = false;
-    var g = grid();
-    if(!dayMode || !g || !g.parentNode || !api || typeof api.dayExtras !== "function") return;
-    var ts = viewTs || dayInfo().start, x = null;
-    try{ x = api.dayExtras(ts); }catch(e){ x = null; }
-    if(!x || (!x.note && !x.comments)) return;
-    var box = document.createElement("div");
-    box.id = "todayDayExtras";
-    box.innerHTML = (x.note ? '<div class="year-day-note-section" id="yearDayNoteSection"></div>' : '') +
-      (x.comments ? '<div class="year-day-note-section" id="yearCustomCommentsSection"></div>' : '');
-    g.parentNode.insertBefore(box, g.nextSibling);
-    hasExtras = true;
-    try{ if(typeof api.dayExtrasMount === "function") api.dayExtrasMount(ts); }catch(e2){}
-  }
-
   // блок под сеткой карточек; пусто — блока нет (как у карточки «ИПКД»: ни заголовка, ни пустого места)
   function paintAuto(){
     var g = grid();
@@ -1143,10 +1153,11 @@
       }
       if(it.stat){
         var s = it.stat, sk = STAT_ICON[s.kind] ? s.kind : "note", st = (s.icon ? s.icon + " " : "") + s.title;
+        var plain = !s.sub && !s.note; // раскрытие ничего бы не добавило (настроение, «прочитано N глав») — только строка
         html += '<div class="today-auto-tc">' + tcCard({
           key: "stat:" + sk + ":" + it.at + ":" + s.title, cls: "tc-stat-" + sk, icon: STAT_ICON[sk], color: KIND[sk], time: tm, title: st, meta: s.sub || "", range: tm || "Отмечено",
-          attrs: s.note ? ' data-note="' + esc(s.note) + '"' : '',
-          detail: '<div class="tc-more-t">' + esc(st) + '</div>' + (s.sub ? '<div class="tc-more-s">' + esc(s.sub) + '</div>' : ''),
+          attrs: s.note ? ' data-note="' + esc(s.note) + '"' : '', nochev: plain,
+          detail: plain ? '' : '<div class="tc-more-t">' + esc(st) + '</div>' + (s.sub ? '<div class="tc-more-s">' + esc(s.sub) + '</div>' : ''),
           go: !!s.note, goText: "Открыть заметку"
         }) + '</div>';
         return;
@@ -1166,7 +1177,8 @@
       html += '<div class="today-auto-tc">' + tcCard({
         key: "auto:" + (it.kind || "x") + ":" + it.at + ":" + (it.title || it.text), cls: it.up ? "tc-up" : "", icon: it.icon || "send", color: TONE[it.tone] || TONE.agent,
         time: tm, title: it.title || it.text, meta: it.status || "", range: tm + (it.status ? " · " + it.status : ""),
-        detail: '<div class="tc-more-t">' + esc(it.text) + '</div>'
+        nochev: it.kind === "hello", // «Привет» агентам: в раскрытом виде нечего добавить — только строка
+        detail: it.kind === "hello" ? '' : '<div class="tc-more-t">' + esc(it.text) + '</div>'
       }) + '</div>';
     });
     if(!viewTs && !nowPut) html += NOW_HTML; // всё прошло — линия внизу
@@ -1368,7 +1380,6 @@
         if(fltOn("ipkd")) addIpkdRow(ipkdText, function(){ api.openIpkd(); });
       }, function(){});
     }
-    mountExtras();
     paintAuto();
     // окно в первом кадре после смены вкладки может быть ещё без размера: пересчитываем колонки ещё раз, когда оно получит ширину
     if(window.requestAnimationFrame) requestAnimationFrame(relayout);

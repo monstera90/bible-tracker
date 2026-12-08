@@ -1,7 +1,8 @@
 /* ===========================================================================
    my.js
    Основная логика приложения «График чтения Библии»
-    Версия: 179.1 (08.12) — правка: события календаря и задачи на экране «Сегодня» появлялись с запозданием (до 20 секунд и более). Причина: экран перерисовывался только по таймеру раз в 20 секунд, а когда данные приходили (облачная синхронизация, общие мероприятия и общие задачи группы, задачи Wi-Fi-синхронизации), ему об этом не сообщали — календарь и колонки дня в заметках обновлялись (`rerenderAllFromState`), «Сегодня» нет. Теперь `todayDataChanged()` (→ `TodayTab.tasksChanged`, 120 мс, правка не прерывается) зовётся из `rerenderAllFromState`, после `refreshGroupEvents`, после первой подтяжки общих задач, а при открытии экрана «Сегодня» общие мероприятия подтягиваются сразу (как при открытии календаря). Откат: my.js 179.0.
+    Версия: 179.2 (08.12) — экран «Сегодня» (today.js 10.1): (1) `dayItems` (`dayActivityItems`) больше не отдаёт «Дополнительный счётчик» (счётчик часов за день) — на экранах дней ему не место ни за прошлые, ни за будущие дни; (2) у отметки «выполнена задача» теперь есть `taskId` — id самой задачи (личной: по `completionKey` из архива; общей: её id), чтобы экран рисовал её той же серой архивной карточкой, что и любую отмеченную задачу; (3) из `todayApiObject` убраны `dayExtras` / `dayExtrasMount` — комментарий дня и комментарии карты на экране не показываются. Откат: my.js 179.1.
+    Версия: 179.1 — правка: события календаря и задачи на экране «Сегодня» появлялись с запозданием (до 20 секунд и более). Причина: экран перерисовывался только по таймеру раз в 20 секунд, а когда данные приходили (облачная синхронизация, общие мероприятия и общие задачи группы, задачи Wi-Fi-синхронизации), ему об этом не сообщали — календарь и колонки дня в заметках обновлялись (`rerenderAllFromState`), «Сегодня» нет. Теперь `todayDataChanged()` (→ `TodayTab.tasksChanged`, 120 мс, правка не прерывается) зовётся из `rerenderAllFromState`, после `refreshGroupEvents`, после первой подтяжки общих задач, а при открытии экрана «Сегодня» общие мероприятия подтягиваются сразу (как при открытии календаря). Откат: my.js 179.0.
     Версия: 179.0 (08.12) — структурная правка: файлы по Wi-Fi любого размера. Лимит 24 МБ на книги снят: файл едет кусками по 1,5 МБ (`lanPullFileChunked` у получателя, `lanReadFileSlice` у отдающего; запрос `bookget` теперь принимает смещение `o` и размер `n`), а не одной строкой base64. Условия общие для любых видов файлов (книги, в будущем картинки, видео и т.д.): `lanFileSizeAllowed(size)` / `lanMyFileLimit()`. Единственное исключение — Андроид 10 и ниже (API ≤ 29, `isOldAndroidForLan`): там файлы больше 10 МБ по Wi-Fi идут, только если на этом устройстве включена новая галочка «Это устройство на Андроид 10 или ниже. Передавать через вай-фай файлы более 10 мб?» (вкладка «Синхронизация», показывается только на таких устройствах, локальный флаг `bibleLanBigFilesEnabled_v1`). Список книг теперь несёт `max` (до какого размера устройство принимает; нет поля — сосед старой версии, ему и от него не больше прежних 24 МБ). Под галочками виден ход приёма большой книги. `saveBookFile` не копирует буфер, когда он и так целый (меньше памяти на больших файлах). Откат: my.js 178.3.
     Версия: 178.3 (08.12) — «Проверка обновлений»: под галочкой «Я хочу получать все последние обновления первым» новая галочка «Получать обновления приложения с других устройств этого аккаунта» (только в APK с мостом `apkSetPeer`, ApkUpdater 2.3): если на соседнем устройстве аккаунта (по Wi-Fi / точке доступа, как книги) стоит более новая сборка приложения, она передаётся сюда кусками (каналы `apk` / `apkget` / `apkpoke`, раздел «ОБНОВЛЕНИЕ ПРИЛОЖЕНИЯ ПО WI-FI» в конце файла), проверяется (SHA-256, versionCode) и появляется на этой вкладке с обычной кнопкой «Скачать и установить». Работает при включённой «Использовать вай-фай соединение…» (вкладка «Дополнительные возможности»). Откат: my.js 178.2.
     Версия: 178.2 (08.12) — книги больше не ходят через интернет совсем. Облачный реестр и реле книг (`files/books`, `fileBlobs/books`, заявки) отключены намертво (`isBooksCloudSyncDisabled`): книга не регистрируется, не заливается, не скачивается и не удаляется через облако, сверка `syncFileRegistry("books")` больше не вызывается. Книги передаёт только Wi-Fi / точка доступа (раздел «КНИГИ ПО WI-FI» в конце файла, lansync.js 1.1): канал `books` обменивается списками {хэш → имя, размер, метка}, применяет чужие удаления, а недостающее инициатор докачивает запросом `bookget`; если у меня есть то, чего нет у соседа, `bookpoke` просит его сверить и докачать самому. Удаление — метка-«надгробие» в `bibleBooksLanStamps_v1` (побеждает большая метка; повторная загрузка той же книги её снимает); файл больше 24 МБ по Wi-Fi не передаётся. Настройки: на вкладке «Синхронизация» новый заголовок «Синхронизация через Wi-Fi или точку доступа» — под ним галочка «Использовать вай-фай соединение…» (переехала с вкладки «Дополнительные возможности») и ниже «Синхронизировать книги» (прежний локальный флаг `bibleBooksSyncEnabled_v1`, теперь он про Wi-Fi); облачная галочка называется «…синхронизацию изображений». Нужен lansync.js 1.1. Откат: my.js 178.1, lansync.js 1.0.
@@ -13303,16 +13304,8 @@
         return (t && t.c) ? archivedTaskRowHtml(t) : "";
       },
       taskArchiveMount: todayArchiveMount,
-      // экран дня «Карты дней года»: что отмечено в день, комментарий дня, открытие заметки
+      // экран дня «Карты дней года»: что отмечено в день, открытие заметки (комментария дня и комментариев карты на экране больше нет — есть заметка «Дневник»)
       dayItems: dayActivityItems,
-      dayExtras: function(dayTs){
-        migrateHourNotesToNotes();
-        return { note: !!(isHourNotesEnabled() || getHourNoteForDay(dayTs)), comments: getYearCommentsForDay(dayTs).length > 0 };
-      },
-      dayExtrasMount: function(dayTs){
-        if(document.getElementById("yearDayNoteSection")) renderYearDayNoteView(dayTs, getHourNoteForDay(dayTs));
-        if(document.getElementById("yearCustomCommentsSection")) renderYearCustomCommentsSection(dayTs);
-      },
       openNote: function(name){
         switchSettingsTab("set2s_1");
         if(MdEditor && MdEditor.openNoteExternally) MdEditor.openNoteExternally(name);
@@ -24256,7 +24249,7 @@
     container.scrollTop = 0;
   }
   // Что отмечено в день dayTs (начало дня): [{at (мс; 0 — время неизвестно), kind, icon, title, sub?, note?}]. Те же виды активности, что красят клетку карты
-  // (чтение, доп. счётчик, задачи целей, выполненные задачи) плюс новые заметки и настроение; у каждой записи — время отметки, чтобы карточки встали в ленту дня по времени.
+  // (чтение, задачи целей, выполненные задачи) плюс новые заметки и настроение; счётчика часов здесь нет — на экране дня он не нужен; у каждой записи — время отметки, чтобы карточки встали в ленту дня по времени.
   function dayActivityItems(dayTs){
     var out = [];
     var chapters = 0, chapT = 0;
@@ -24268,24 +24261,16 @@
       if(rec.t > chapT) chapT = rec.t;
     });
     if(chapters > 0) out.push({at: chapT, kind: "read", icon: "📖", title: chapters + " " + pluralRu(chapters, ["глава","главы","глав"]) + " прочитано"});
-    var minutes = 0, minT = 0;
-    Object.keys(state).forEach(function(k){
-      var rec = state[k];
-      if(k.indexOf("hourlog:") === 0){
-        if(!rec || typeof rec.c !== "number" || startOfDay(rec.t) !== dayTs) return;
-        minutes += rec.c;
-        if(rec.t > minT) minT = rec.t;
-      } else if(k === "hourday:" + dayTs){
-        if(rec && typeof rec.c === "number") minutes += rec.c; // итог за старый день: времени отметки нет
-      }
-    });
-    if(minutes > 0) out.push({at: minT, kind: "service", icon: "🕓", title: "Дополнительный счётчик: " + formatHHMM(minutes)});
     Object.keys(state).forEach(function(k){
       if(k.indexOf("goalcompletion:") !== 0) return;
       var rec = state[k];
       if(!rec || !rec.c || startOfDay(rec.t) !== dayTs) return;
       out.push({at: rec.t, kind: "goal", icon: "🎯", title: rec.c.taskText || "Без названия", sub: rec.c.goalTitle || "Без названия"});
     });
+    // у выполненной задачи в архиве лежит ключ её отметки (completionKey) — по нему отметка находит саму задачу (taskId), и экран «Сегодня» рисует её той же
+    // серой архивной карточкой, что и везде; задачи уже нет (удалена) — остаётся отметка с названием
+    var taskByKey = {};
+    try{ getArchivedTasksAll().forEach(function(t){ if(t.c.completionKey) taskByKey[t.c.completionKey] = t.id; }); }catch(e0){}
     Object.keys(state).forEach(function(k){
       if(k.indexOf("taskcompletion:") !== 0) return;
       var rec = state[k];
@@ -24294,12 +24279,12 @@
       var keyTs = Number((k.slice("taskcompletion:".length).split("-")[0]));
       var at = keyTs > 0 ? keyTs : rec.t;
       if(startOfDay(at) !== dayTs) return;
-      out.push({at: at, kind: "task", icon: "✅", title: rec.c.text || "Без названия", sub: TASK_TAB_TITLES[rec.c.tab] || rec.c.tab || ""});
+      out.push({at: at, kind: "task", icon: "✅", title: rec.c.text || "Без названия", sub: TASK_TAB_TITLES[rec.c.tab] || rec.c.tab || "", taskId: taskByKey[k] || ""});
     });
     try{
       getGroupArchivedTasksClosedByMe().forEach(function(t){
         if(!t.c.checkedAt || startOfDay(t.c.checkedAt) !== dayTs) return;
-        out.push({at: t.c.checkedAt, kind: "task", icon: "✅", title: t.c.text || "Без названия", sub: TASK_TAB_TITLES.jointtasks || ""});
+        out.push({at: t.c.checkedAt, kind: "task", icon: "✅", title: t.c.text || "Без названия", sub: TASK_TAB_TITLES.jointtasks || "", taskId: t.id});
       });
     }catch(e){}
     getNoteCreationsForDay(dayTs).forEach(function(n){
