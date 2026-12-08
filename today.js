@@ -1,5 +1,6 @@
 /* ===========================================================================
    today.js
+   Версия: 10.0 (08.12) — структурная правка: в нижнем ряду экрана «Сегодня» (и экрана дня с карты дней года) две новые кнопки — «Развернуть все» и «Свернуть все» (`expandAll`, `collapseAll`). «Развернуть все»: у всех карточек средний вид — раскрытая строка (событие, трекер, заметка, ИПКД; «открывающие» раскрываются вместе, `tcAllOpen`), настоящая карточка задачи под строкой, полная карточка записи дневника (`diaryMed` + `mountDiary`). «Свернуть все»: у всех карточек малый вид (строка). Большой вид (правка текста) кнопки не открывают — только нажатие пальцем: карточка, которую сейчас правят, при «Развернуть все» не трогается, при «Свернуть все» правка закрывается (текст сохраняется). Запись дневника после правки возвращается в тот вид, в котором была. Откат: today.js 9.3.
    Версия: 9.3 (08.12) — правка: события календаря и задачи в ленте появлялись с запозданием: лента перерисовывалась только раз в 20 секунд. Теперь `TodayTab.tasksChanged` (120 мс, склейка вызовов) зовёт my.js при каждом приходе данных (облачная синхронизация, общие мероприятия и задачи группы), а раз в 20 секунд остаётся только подстраховка. Откат: today.js 9.2.
    Версия: 9.2 (08.12) — кнопка-фильтр в нижнем ряду экрана «Сегодня» (и экрана дня с карты дней года): нажатие раскрывает список видов карточек с галочками — «События календаря», «Скрытые события календаря», «Задачи» (задачи календаря, задачи агентам, закрытые задачи), «Служебные уведомления» («Привет» агентам), «Активности» (чтение, помодоро, тренировки), «Привычки», «Погода», «Записи дневника», «Отметки дня» (главы, цели, заметки, настроение), «ИПКД»; снятая галочка прячет такие карточки сразу, выбор помнится на этом устройстве (localStorage `todayFilter_v1`: {ключ: false}), пока что-то скрыто — кнопка «нажата»; «Показать всё» возвращает всё. Скрытое мероприятие-задача показывается, только если включены и «Скрытые события», и «Задачи». Новая запись дневника сама включает «Записи дневника». Откат: today.js 9.1.
    Версия: 9.1 (08.12) — «красная полоса» как в календаре: на сегодняшнем дне между прошедшими и будущими карточками стоит красная линия с меткой текущего времени (цвет и толщина — как у `.cal-wk-now`); метка обновляется раз в 20 секунд без перестройки карточек, линия переезжает, когда очередная карточка становится прошедшей. В нижнем ряду — кнопка «домик» (как `calendarHomeBtn`): плавно крутит ленту к красной линии (нет линии — наверх). Кнопка только на самом экране «Сегодня», на экране дня с карты дней года её нет. Откат: today.js 9.0.
@@ -68,6 +69,8 @@
   var hasExtras = false; // над лентой есть комментарий дня / комментарии карты
 
   var tcOpen = {};       // ключ карточки → раскрыта (компактные карточки ленты); сбрасывается при каждой полной отрисовке экрана
+  var tcAllOpen = false; // нажата «Развернуть все»: «открывающие» карточки (событие, заметка, ИПКД) раскрыты вместе, а не по одной; снимается «Свернуть все» и полной отрисовкой
+  var diaryMed = {};     // id записи дневника → показана средним видом (полная карточка записи); большой вид (правка) открывает только нажатие; сбрасывается при полной отрисовке
   var ipkdGo = null;     // что делает второе нажатие на раскрытую карточку ИПКД
   var TONE = { ok: "#2e9e6b", warn: "#e0a030", bad: "#e5534b", run: "#5b8def", up: "#a79fbd", agent: "#8d78df" };
   var KIND = { read: "#40d5b5", service: "#ffd23f", goal: "#ff9f43", task: "#9cdb4e", note: "#8d78df", mood: "#ff6fb5", diary: "#9cdb4e", wx: "#4db6e8", ipkd: "#8d78df" };
@@ -93,6 +96,8 @@
   };
   var HOME_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 11.5L12 4l8 7.5"></path><path d="M6 10v9a1 1 0 0 0 1 1h10a1 1 0 0 0 1-1v-9"></path><path d="M10 20v-5h4v5"></path></svg>'; // тот же «домик», что у calendarHomeBtn
   var FLT_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 5h16l-6 7v6l-4 2v-8z"></path></svg>'; // воронка
+  var EXPAND_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M8 9l4-4 4 4"></path><path d="M8 15l4 4 4-4"></path></svg>'; // «развернуть все»: две стрелки врозь
+  var COLLAPSE_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M8 5l4 4 4-4"></path><path d="M8 19l4-4 4 4"></path></svg>'; // «свернуть все»: две стрелки навстречу
   var NOW_ID = "todayNowLine";
   var NOW_HTML = '<div class="today-now" id="' + NOW_ID + '"><span class="today-now-t"></span><span class="today-now-l"></span></div>';
   var CHEV = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 10l5 5 5-5"></path></svg>';
@@ -779,6 +784,7 @@
     var id = wrap.getAttribute("data-did"), e = id ? diaryGet(id) : null;
     if(!e) return;
     if(id !== diaryActiveId){
+      if(diaryMed[id]){ mountDiaryEditor(wrap, id, e); return; } // средний вид: полная карточка записи; нажатие открывает правку (большой вид)
       wrap.innerHTML = diaryFaceHtml(e, Number(wrap.getAttribute("data-at")) || Number(e.at));
       var face = wrap.firstChild;
       face.addEventListener("click", function(){ startDiaryEdit(wrap, id); });
@@ -878,7 +884,7 @@
     if(on){
       tcOpen[key] = 1;
       face.classList.add("tc-open");
-      if(face.getAttribute("data-go")){
+      if(face.getAttribute("data-go") && !tcAllOpen){
         tcFaces().forEach(function(f){
           if(f !== face && f.getAttribute("data-go") && f.classList.contains("tc-open")){ delete tcOpen[f.getAttribute("data-k")]; f.classList.remove("tc-open"); }
         });
@@ -932,6 +938,43 @@
       var nm = face.getAttribute("data-note");
       if(nm && api && typeof api.openNote === "function") api.openNote(nm);
     })();
+  }
+  // «Развернуть все» / «Свернуть все» (кнопки нижнего ряда). У карточки три вида: малый — строка; средний — полная карточка (раскрытая строка,
+  // настоящая карточка задачи под строкой, карточка записи дневника); большой — правка текста, его кнопки не открывают, только нажатие пальцем
+  function expandAll(){
+    tcAllOpen = true;
+    tcFaces().forEach(function(face){
+      if(face.getAttribute("data-nochev") || face.classList.contains("tc-open")) return; // привычка и запись не раскрываются здесь; раскрытая (в том числе правится) — как есть
+      if(face.getAttribute("data-reg")){ regSet(face.parentNode, true); return; }
+      tcOpen[face.getAttribute("data-k")] = 1;
+      face.classList.add("tc-open");
+    });
+    diaryWraps().forEach(function(w){
+      var id = w.getAttribute("data-did");
+      if(!id || id === diaryActiveId) return; // запись правится (большой вид) — не трогаем
+      diaryMed[id] = 1;
+      mountDiary(w);
+    });
+    fitCompact();
+    fitWeather();
+    diaryFitAll();
+  }
+  function collapseAll(){
+    tcAllOpen = false;
+    diaryMed = {};
+    var ae = document.activeElement, box = document.getElementById(AUTO_ID);
+    if(ae && box && box.contains(ae)){ try{ ae.blur(); }catch(e){} } // правка закрывается, текст сохраняется (blur у карточки задачи и записи)
+    tcFaces().forEach(function(face){
+      if(face.getAttribute("data-nochev") || !face.classList.contains("tc-open")) return;
+      if(face.getAttribute("data-reg")){ regSet(face.parentNode, false); return; }
+      face.classList.remove("tc-open");
+    });
+    tcOpen = {};
+    diaryWraps().forEach(function(w){
+      if(w.getAttribute("data-did") !== diaryActiveId) mountDiary(w);
+    });
+    fitCompact();
+    diaryFitAll();
   }
   // после перестройки ленты раскрытые карточки снова раскрыты (без анимации)
   function applyOpenStates(){
@@ -1293,16 +1336,24 @@
     c.innerHTML =
       '<h3 class="common-tab-title" id="todayTitle"></h3>' +
       '<div class="mdeditor-tab item-cards-tab today-cards-tab"><div class="item-cards-grid" id="' + GRID_ID + '"></div></div>' +
-      '<div class="mdeditor-fab-row"><span class="today-flt-wrap"><button type="button" class="mdeditor-fab-btn" id="' + FLT_BTN_ID + '" aria-haspopup="menu" aria-expanded="false" aria-label="Какие карточки показывать">' + FLT_SVG + '</button></span>' +
+      '<div class="mdeditor-fab-row">' +
+      '<button type="button" class="mdeditor-fab-btn" id="todayExpandBtn" title="Развернуть все" aria-label="Развернуть все карточки">' + EXPAND_SVG + '</button>' +
+      '<button type="button" class="mdeditor-fab-btn" id="todayCollapseBtn" title="Свернуть все" aria-label="Свернуть все карточки">' + COLLAPSE_SVG + '</button>' +
+      '<span class="today-flt-wrap"><button type="button" class="mdeditor-fab-btn" id="' + FLT_BTN_ID + '" aria-haspopup="menu" aria-expanded="false" aria-label="Какие карточки показывать">' + FLT_SVG + '</button></span>' +
       (dayMode ? '' : '<button type="button" class="mdeditor-fab-btn" id="todayHomeBtn" title="Сейчас" aria-label="К текущему времени">' + HOME_SVG + '</button>') + '</div>';
     var homeBtn = document.getElementById("todayHomeBtn");
     if(homeBtn) homeBtn.addEventListener("click", goNow);
+    var expBtn = document.getElementById("todayExpandBtn"), colBtn = document.getElementById("todayCollapseBtn");
+    if(expBtn) expBtn.addEventListener("click", expandAll);
+    if(colBtn) colBtn.addEventListener("click", collapseAll);
     fltMenu = null;
     fltBind();
     document.getElementById("todayTitle").textContent = titleText();
 
     diaryActiveId = "";
     tcOpen = {};
+    tcAllOpen = false;
+    diaryMed = {};
     diaryPurgeEmpty();
     if(!viewTs) addDiaryBtn(); // новая запись — только в сегодняшний день
 
