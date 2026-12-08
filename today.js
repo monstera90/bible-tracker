@@ -1,5 +1,6 @@
 /* ===========================================================================
    today.js
+   Версия: 12.3 (08.12) — зелёная карточка «дневник» под ИПКД убрана. В нижнем ряду экрана «Сегодня» (не на экране другого дня) рядом с «домиком» кнопка «+» (`todayAddBtn`): нажатие раскрывает над ней пиктограммы того, что можно добавить. Пока одна — «Запись того, что произошло» (то же лицо, что было у зелёной карточки: половина высоты и половина ширины обычной карточки, только пиктограмма); нажатие добавляет запись в ленту, как раньше делала карточка (`newDiaryEntry`). Остальные пиктограммы добавятся позже (`ADD_ITEMS`). Откат: today.js 12.2.
    Версия: 12.2 (08.12) — на экране «Вид карточек» галочка «Объединять задачи, которые были выполнены подряд» (localStorage `todayGroupDone_v1`, на этом устройстве; по умолчанию выключена). Включена — две и больше выполненных задач, идущих в ленте подряд (между ними нет других карточек), показываются одной серой строкой «12:30–14:00 12 задач выполнено» (`.today-auto-grp`, ключ `grp:<первая задача>`); нажатие раскрывает под ней строки этих задач (каждая раскрывается как обычно), повторное — сворачивает. Откат: today.js 12.1.
    Версия: 12.1 (08.12) — раскрытая карточка задачи — одна карточка, а не две: строка-язычок над ней (галочка, время, стрелка) в раскрытом виде скрыта (`.today-auto-task .tc.tc-open{display:none}`), время переехало в саму карточку — верхний ряд `.today-card-top`: слева «22:07 · Задача выполнена» (у задачи в работе — «время · надпись», напр. «Была отправлена агенту задача»), справа у выполненной — «Извлечь из архива». Нажатие на время/надпись (`.today-top-fold`) сворачивает карточку обратно в строку. Ряд в карточку задачи в работе вставляется после её отрисовки и возвращается, если my.js перерисовал карточку (MutationObserver, `api.taskFit` — my.js 182.3). Откат: today.js 12.0.
    Версия: 12.0 (08.12) — структурная правка: в нижнем ряду экрана «Сегодня» (и экрана дня с карты дней года) ещё одна кнопка — «Вид карточек» (значок с ползунками, `todayDefaultsBtn`). Она открывает экран, где для каждого вида карточек, которые умеют раскрываться, выбирается вид по умолчанию: «Свёрнута» или «Развёрнута» (события календаря, задачи, погода, записи дневника, ИПКД, отметки дня с подписью, строки автоматизаций). Карточки только со свёрнутым видом (привычки, трекеры занятий, настроение, новая заметка, «Привет» агентам) в списке не показываются — для них настройки нет. Выбор помнится на этом устройстве (localStorage `todayDefaults_v1`: {вид: "open"}, свёрнутая — значение по умолчанию и не хранится). Вид по умолчанию выдаётся карточке один раз, когда она впервые появилась на экране (`seedDefaults`, `dflSeen`): если человек потом сам свернул или развернул её, обновление ленты это не отменяет; «Развернуть все» / «Свернуть все» работают как раньше. «Назад» (системная кнопка, стрелка на экране) возвращает ленту на то же место (`savedScroll` / `restoreScroll`). Откат: today.js 11.1.
@@ -63,6 +64,7 @@
   var IPKD_ID = "todayIpkdCard";
   var STYLE_ID = "todayTabStyle";
   var DIARY_BTN_ID = "todayDiaryBtn";
+  var ADD_BTN_ID = "todayAddBtn";
   var DIARY_KEY = "todayDiaryEntries_v1"; // [{id, at, text}] — записи «Сегодняшней истории» (только на этом устройстве)
   var CROSS_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 6l12 12"></path><path d="M18 6L6 18"></path></svg>'; // тот же крестик, что у кнопки «удалить» задачи (my.js CROSS_SMALL_ICON_SVG)
   var MONTHS = ["января", "февраля", "марта", "апреля", "мая", "июня", "июля", "августа", "сентября", "октября", "ноября", "декабря"];
@@ -102,6 +104,7 @@
     note: '<path d="M7 3h7l4 4v14H7z"></path><path d="M14 3v4h4"></path>',
     smile: '<circle cx="12" cy="12" r="8.5"></circle><path d="M8.5 14c1 1.6 2.2 2.3 3.5 2.3s2.5-.7 3.5-2.3"></path><path d="M9.5 10h.01M14.5 10h.01"></path>'
   };
+  var ADD_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14"></path><path d="M5 12h14"></path></svg>'; // плюс
   var HOME_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 11.5L12 4l8 7.5"></path><path d="M6 10v9a1 1 0 0 0 1 1h10a1 1 0 0 0 1-1v-9"></path><path d="M10 20v-5h4v5"></path></svg>'; // тот же «домик», что у calendarHomeBtn
   var FLT_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 5h16l-6 7v6l-4 2v-8z"></path></svg>'; // воронка
   var DFL_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h9"></path><path d="M17 7h3"></path><circle cx="15" cy="7" r="2"></circle><path d="M4 17h3"></path><path d="M11 17h9"></path><circle cx="9" cy="17" r="2"></circle></svg>'; // ползунки — «вид карточек по умолчанию»
@@ -177,6 +180,10 @@
       ".today-cards-tab .item-card:active{filter:brightness(.94);}" +
       // кнопка «дневник» — то же лицо, что у карточки «Мой дневник», но вдвое меньше по каждой стороне (ширину и --item-card-w ставит relayout) и только пиктограмма
       ".today-cards-tab .item-card.today-diary-btn{justify-self:start;}" +
+      // меню «+»: над кнопкой вверх, ряд пиктограмм-плиток (плитка — половина ширины и высоты обычной карточки, размер ставит sizeAddTiles)
+      ".today-add-menu{position:absolute;right:0;bottom:calc(100% + 8px);z-index:60;width:max-content;max-width:86vw;box-sizing:border-box;display:flex;flex-wrap:wrap;padding:8px;" +
+        "background:var(--parchment);border:1px solid var(--groove-shadow);border-radius:12px;box-shadow:0 6px 18px rgba(0,0,0,.28);pointer-events:auto;}" +
+      ".today-add-menu .item-card.today-diary-btn{position:relative;margin:0 4px;cursor:pointer;flex:0 0 auto;}" +
       ".today-diary-btn .item-card-front{padding:0;}" +
       ".today-diary-btn .item-card-icon{width:calc(var(--item-card-w, 56px) * .52);height:calc(var(--item-card-w, 56px) * .52);margin:0;}" +
       // корешок слева, как у карточки задачи: полоса цвета тени карточки (цвет самой карточки задаёт applyCardLook), пиктограмма — по центру остального поля
@@ -373,6 +380,7 @@
   }
   function fltOpen(wrap){
     fltClose();
+    addClose();
     var menu = document.createElement("div");
     menu.className = "today-flt-menu";
     menu.setAttribute("role", "menu");
@@ -412,6 +420,86 @@
       var t = e.target;
       if(t && t.closest && t.closest(".today-flt-wrap")) return;
       fltClose();
+    });
+  }
+
+  // ---------------------------------------------------------------- кнопка «+»: что можно добавить
+  // пиктограммы меню; пока одна — запись того, что произошло (остальное добавится позже: новый пункт — новая строка здесь)
+  var ADD_ITEMS = [
+    { k: "diary", t: "Запись того, что произошло", run: function(){ newDiaryEntry(); } }
+  ];
+  var addMenu = null, addBound = false;
+  function addClose(){
+    if(addMenu && addMenu.parentNode) addMenu.parentNode.removeChild(addMenu);
+    addMenu = null;
+    var b = document.getElementById(ADD_BTN_ID);
+    if(b) b.setAttribute("aria-expanded", "false");
+  }
+  // плитка-пиктограмма: то же лицо, что было у зелёной карточки «дневник», только пиктограмма
+  function addTileNode(it){
+    var node = (it.k === "diary" && api && api.cardNode) ? api.cardNode() : null;
+    if(!node) return null;
+    node.className += " today-diary-btn";
+    node.title = it.t;
+    node.setAttribute("aria-label", it.t);
+    node.setAttribute("role", "menuitem");
+    var front = node.querySelector(".item-card-front");
+    if(front){
+      Array.prototype.slice.call(front.children).forEach(function(ch){
+        if(!(ch.classList && ch.classList.contains("item-card-icon"))) front.removeChild(ch);
+      });
+    }
+    return node;
+  }
+  // половина ширины обычной карточки (по сетке экрана), как была у зелёной карточки
+  function sizeAddTiles(){
+    var g = grid();
+    if(!g || !addMenu) return;
+    var w = parseFloat(window.getComputedStyle(g).getPropertyValue("--item-card-w")) || 0;
+    if(!(w > 0)) return;
+    var half = Math.round(w / 2 * 100) / 100;
+    Array.prototype.slice.call(addMenu.querySelectorAll(".item-card")).forEach(function(n){
+      n.style.width = half + "px";
+      n.style.setProperty("--item-card-w", half + "px");
+    });
+  }
+  function addOpen(wrap){
+    addClose();
+    fltClose();
+    var menu = document.createElement("div");
+    menu.className = "today-add-menu";
+    menu.setAttribute("role", "menu");
+    ADD_ITEMS.forEach(function(it){
+      var node = addTileNode(it);
+      if(!node) return;
+      node.addEventListener("click", function(e){
+        e.stopPropagation();
+        addClose();
+        guarded(it.run)();
+      });
+      menu.appendChild(node);
+    });
+    if(!menu.firstChild) return;
+    wrap.appendChild(menu);
+    addMenu = menu;
+    sizeAddTiles();
+    var b = document.getElementById(ADD_BTN_ID);
+    if(b) b.setAttribute("aria-expanded", "true");
+  }
+  function addBind(){
+    var b = document.getElementById(ADD_BTN_ID);
+    addMenu = null;
+    if(b) b.addEventListener("click", function(e){
+      e.stopPropagation();
+      if(addMenu) addClose(); else addOpen(b.parentNode);
+    });
+    if(addBound) return;
+    addBound = true;
+    document.addEventListener("click", function(e){
+      if(!addMenu) return;
+      var t = e.target;
+      if(t && t.closest && t.closest(".today-add-menu")) return;
+      addClose();
     });
   }
 
@@ -1546,6 +1634,7 @@
     var g = grid();
     if(g && api && api.applySize) api.applySize(g);
     sizeDiaryBtn();
+    sizeAddTiles();
     fitCompact();
     fitWeather();
     diaryFitAll();
@@ -1659,6 +1748,7 @@
       '<button type="button" class="mdeditor-fab-btn" id="todayToggleBtn"></button>' +
       '<span class="today-flt-wrap"><button type="button" class="mdeditor-fab-btn" id="' + FLT_BTN_ID + '" aria-haspopup="menu" aria-expanded="false" aria-label="Какие карточки показывать">' + FLT_SVG + '</button></span>' +
       '<button type="button" class="mdeditor-fab-btn" id="todayDefaultsBtn" title="Вид карточек по умолчанию" aria-label="Вид карточек по умолчанию">' + DFL_SVG + '</button>' +
+      (dayMode ? '' : '<span class="today-flt-wrap"><button type="button" class="mdeditor-fab-btn" id="' + ADD_BTN_ID + '" title="Добавить" aria-haspopup="menu" aria-expanded="false" aria-label="Добавить">' + ADD_SVG + '</button></span>') +
       (dayMode ? '' : '<button type="button" class="mdeditor-fab-btn" id="todayHomeBtn" title="Сейчас" aria-label="К текущему времени">' + HOME_SVG + '</button>') + '</div>';
     var homeBtn = document.getElementById("todayHomeBtn");
     if(homeBtn) homeBtn.addEventListener("click", goNow);
@@ -1671,6 +1761,7 @@
     if(dflBtn) dflBtn.addEventListener("click", openDefaults);
     fltMenu = null;
     fltBind();
+    addBind();
     document.getElementById("todayTitle").textContent = titleText();
 
     diaryActiveId = "";
@@ -1680,7 +1771,6 @@
     dflSeen = {};
     paintToggle();
     diaryPurgeEmpty();
-    if(!viewTs) addDiaryBtn(); // новая запись — только в сегодняшний день
 
     // ИПКД — только если публикация загружена и текст нашёлся; до ответа на экране ничего про неё нет (за прошлый день её нет вовсе)
     ipkdText = "";
