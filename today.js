@@ -1,5 +1,6 @@
 /* ===========================================================================
    today.js
+   Версия: 12.7 (09.12) — кнопка «домик» теперь на любом дне (раньше на экране дня её не было). На сегодняшнем дне — как раньше: плавно к красной линии. На другом дне (вчера, завтра, день с карты) — сначала возвращает на сегодня (экран, открытый как «Сегодня», снова полный, с «+»), затем крутит ленту к красной линии. Откат: today.js 12.6.
    Версия: 12.6 (09.12) — свайп по экрану «Сегодня» листает дни: палец вправо — на день назад (вчера, позавчера…), влево — на день вперёд (завтра…), без ограничений. Работает и на экране дня с карты дней года. Жест не срабатывает, если он начался на поле ввода, в правимой карточке, в нижнем ряду кнопок, в открытом списке («+», фильтр), в горизонтально прокручиваемом месте или у самого края экрана (там системный жест «назад»); нужен заметный горизонтальный путь (от 70 px, заметно больше вертикального). Экран, открытый как «Сегодня», при возврате на сегодняшний день снова становится полным (кнопки «+» и «домик» возвращаются). Откат: today.js 12.5.
    Версия: 12.5 (09.12) — на экране «Вид карточек» задачи разделены на две строки: «Задачи неотмеченные» (агентам, в работе; `task`) и «Задачи отмеченные» (выполненные, серые; `taskdone`) — вид по умолчанию выбирается для каждой отдельно. Какая из двух — решает состояние задачи в момент появления карточки на экране (`taskKindNow`). Старая настройка «Задачи: развёрнута» переносится на обе строки один раз (маркер `split2` в `todayDefaults_v1`). Объединение выполненных подряд (`isDoneCard`) явно берёт только отмеченные (выполненные) задачи: неотмеченные в группу не попадают; стоящая между выполненными неотмеченная (как и любая другая) карточка прерывает ряд — получаются две отдельные группы. Откат: today.js 12.4.
    Версия: 12.4 (09.12) — меню «+» без рамки, подложки и тени: пиктограмма стоит над кнопкой сама. Откат: today.js 12.3.
@@ -1626,6 +1627,20 @@
   }
   // «домик»: плавно к красной линии (на 35% высоты окна от верха), нет линии — наверх
   function goNow(){
+    if(viewTs && api){ // другой день: сначала на сегодня, потом к красной линии
+      if(diaryEditing()){ try{ document.activeElement.blur(); }catch(err){} }
+      fltClose();
+      addClose();
+      if(rootToday) render(api); else showDay(api, Date.now());
+      var hc = scrollHost();
+      if(hc) hc.scrollTop = 0;
+      setTimeout(scrollToNow, 120);
+      setTimeout(scrollToNow, 600); // лента достраивается (карточки задач, погода) — ещё раз к линии
+      return;
+    }
+    scrollToNow();
+  }
+  function scrollToNow(){
     var c = document.getElementById("settingsTabContent"), line = document.getElementById(NOW_ID);
     if(!c) return;
     var top = 0;
@@ -1766,7 +1781,7 @@
       '<span class="today-flt-wrap"><button type="button" class="mdeditor-fab-btn" id="' + FLT_BTN_ID + '" aria-haspopup="menu" aria-expanded="false" aria-label="Какие карточки показывать">' + FLT_SVG + '</button></span>' +
       '<button type="button" class="mdeditor-fab-btn" id="todayDefaultsBtn" title="Вид карточек по умолчанию" aria-label="Вид карточек по умолчанию">' + DFL_SVG + '</button>' +
       (dayMode ? '' : '<span class="today-flt-wrap"><button type="button" class="mdeditor-fab-btn" id="' + ADD_BTN_ID + '" title="Добавить" aria-haspopup="menu" aria-expanded="false" aria-label="Добавить">' + ADD_SVG + '</button></span>') +
-      (dayMode ? '' : '<button type="button" class="mdeditor-fab-btn" id="todayHomeBtn" title="Сейчас" aria-label="К текущему времени">' + HOME_SVG + '</button>') + '</div>';
+      '<button type="button" class="mdeditor-fab-btn" id="todayHomeBtn" title="Сейчас" aria-label="К текущему времени">' + HOME_SVG + '</button></div>';
     var homeBtn = document.getElementById("todayHomeBtn");
     if(homeBtn) homeBtn.addEventListener("click", goNow);
     var tglBtn = document.getElementById("todayToggleBtn");
