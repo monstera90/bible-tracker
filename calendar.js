@@ -1,5 +1,6 @@
 /* ===========================================================================
    calendar.js
+   Версия: 19.1 (08.12) — экран «Сегодня» (today.js 9.0): `CalendarTab.dayTrackers(day)` отдаёт трекеры занятий дня (тренировки, помодоро, чтение — те же записи, что рисует календарь, независимо от кнопки «Трекеры занятий») для компактных карточек ленты: [{src, label, start, end, sub, css}] по возрастанию начала; `css` — свой цвет трекера из «Цветов» (пусто — общий). Откат: calendar.js 19.0.
    Версия: 19.0 (07.12) — «Неделя»: (1) после последнего действия пользователя во вкладке (касание, прокрутка, клавиша) тихо идёт таймер на 5 минут (на экране не показывается); истёк — если показана не текущая неделя, происходит то же, что по кнопке «Сегодня» (`idleCheck`, `lastActAt`); открытая форма и листание таймер не трогают; (2) красная линия «сейчас» вдвое толще (4px, components.css). Откат: calendar.js 18.9.
    Версия: 18.9 (06.12) — экран «Сегодня» (today.js 5.0): вместо тонкой колонки дня там теперь карточки сегодняшних мероприятий. `CalendarTab.dayCards(day)` отдаёт мероприятия и открытые задачи дня (те же куски, что рисует колонка дня: скрытые — как в календаре, прошедшие — со своим цветом) с классом цвета (`cal-c-personal|shared|task`, `cal-hid`), `CalendarTab.paintColors(el)` ставит на элемент цвета текста календаря (`--cal-*-fg`), `CalendarTab.openOver(id, at, onClose)` открывает форму именно этого мероприятия/задачи поверх окна (`extForm`, как из колонки дня в заметке; выход из формы — обратно на экран, `onClose` перерисовывает карточки). Откат: calendar.js 18.8.
    Версия: 18.8 (26.11) — мышь и тачпад: (1) перетаскивание блока в «Неделе» и «Двух неделях» теперь работает и мышью (левая кнопка удержана, блок идёт за курсором, отпускание кладёт на место, Esc отменяет; раньше `onLong` отсекал всё, кроме касания); (2) размер часа в неделе и в дневном виде меняется Ctrl+колесом мыши и щипком по тачпаду (событие wheel с ctrlKey), как щипок двумя пальцами. Откат: calendar.js 18.7.
@@ -2104,6 +2105,19 @@
     out.sort(function(a, b){ return a.at - b.at; });
     return out;
   }
+  // трекеры занятий дня для экрана «Сегодня» (today.js): те же записи, что рисует календарь (`trackerItems`), без учёта кнопки показа/скрытия трекеров в календаре.
+  // [{src, label, start, end, sub, css}] по возрастанию начала; запись, начавшаяся вчера, отдаётся с настоящим началом (today.js ставит её в начало дня)
+  function dayTrackersList(dayTs){
+    try{ if(window.__ltEnsureCalendarStore) window.__ltEnsureCalendarStore(); }catch(e){}
+    loadColors(); applyUserColors();
+    var d = new Date(dayTs || Date.now());
+    var from = new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime(), to = new Date(d.getFullYear(), d.getMonth(), d.getDate() + 1).getTime();
+    var out = trackerItems(from, to).map(function(t){
+      return { src: t.src, label: t.label, start: t.start, end: t.end, sub: t.sub || "", css: trkBlockCss(t.src) };
+    });
+    out.sort(function(a, b){ return a.start - b.start; });
+    return out;
+  }
   // форма мероприятия/задачи `id` (повторение, начавшееся в `at`) поверх окна, как из колонки дня в заметке: экран под ней не перерисовывается,
   // выход из формы возвращает на него, `onClose` зовётся после закрытия. false — формы не будет (уже открыта другая или записи нет)
   function openOverWindow(id, at, onClose){
@@ -2207,6 +2221,7 @@
     },
     // экран «Сегодня» (today.js): карточки мероприятий дня, цвета текста календаря, форма конкретного мероприятия поверх окна (см. шапку 18.9)
     dayCards: function(day){ return dayCardsList(day); },
+    dayTrackers: function(day){ return dayTrackersList(day); },
     paintColors: function(el){ applyCalColors(el); },
     openOver: function(id, at, onClose){ return openOverWindow(id, at, onClose); },
     // для проверки/других модулей: мероприятия на отрезке [from, to) — [{id,title,at,dur,repeat}]

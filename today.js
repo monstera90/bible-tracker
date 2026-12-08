@@ -1,5 +1,6 @@
 /* ===========================================================================
    today.js
+   Версия: 9.0 (08.12) — структурная правка: все карточки экрана стали компактными (свёрнутый современный вид, высота как у карточки привычки: ширина / --tc-ratio / 4): значок-кружок вида карточки, время, название в одну строку, справа короткая пометка и стрелка. (1) Мероприятие календаря: нажатие раскладывает карточку до стандартного размера (ширина / --tc-ratio, как свёрнутая задача), второе нажатие открывает форму, стрелка сворачивает; одновременно раскрыта одна такая карточка. (2) Задача агенту по часам: компактная строка (цвет значка — приоритет задачи, значок — состояние, пометка — кто и что сделал), нажатие раскрывает настоящую карточку задачи под строкой (язычок-надпись заменён строкой), выполненная — серая. (3) «Привет» агентам и строки автоматизации без карточки, отметки привычек, погода, записи дневника (тап — правка в карточке задачи, как раньше), ИПКД и отметки дня — в той же компактной карточке; будущее — пунктиром; ИПКД, как мероприятие: нажатие раскрывает, второе открывает вкладку. (4) Новое: трекеры занятий из календаря (тренировки, помодоро, чтение; `CalendarTab.dayTrackers`, calendar.js 19.1) — карточки цвета трекера; отметки дня (прочитанные главы, закрытые задачи, цели, новые заметки, настроение) теперь и на самом экране «Сегодня», а не только на карте дней. Откат: today.js 8.1 и calendar.js 19.0.
    Версия: 8.1 (07.12) — серый цвет выполненной задачи (карточка и язычок) сделан намного бледнее: заливка, рамка и полоса слева. Откат: today.js 8.0.
    Версия: 8.0 (07.12) — структурная правка: задача агенту по часам не исчезает после выполнения. (1) Надпись «10:01 Была отправлена агенту Claude 8 задача» — теперь язычок, выглядывающий из-за карточки задачи (не выше 1/5 её высоты, не больше 1/4; без цветной полосы слева; весь текст внутри карточек, вне их текста нет): `fitTaskTabs`, `.today-task-tab`. (2) Когда агент закоммитил fix.zip, язычок меняется на «12:02 Агент Claude 9 выполнил задачу», а карточка переходит на время выполнения (копии на времени отправки нет): время даёт журнал отправок (`api.agentTasksToday`: поле `done`, номер агента `dn`, my.js 178.0). (3) Когда задачу отметили выполненной (она ушла в архив), карточка остаётся на месте, но серая — её архивная версия (`api.taskKind` / `taskArchiveHtml` / `taskArchiveMount`, та же разметка, что на вкладке «Архив»); серым становится и язычок. Время не меняется: выполнена в 12:02 — там и стоит, даже если отмечена позже. Откат: today.js 7.3 и my.js 177.4.
    Версия: 7.3 (07.12) — карточка погоды в ленте дня: каждый просмотр погоды (скан QR, нажатие на карточку во вкладке «Карточки предметов» или в виджете, кнопка «Показать») появляется на экране «Сегодня» отдельной карточкой по времени просмотра, с погодой на тот момент (значения сохраняются, свежие просмотры не перезаписывают старые). Размер и вид — как у карточки задачи (`.wx-card`, components.css 28.2; ширина строки, высота = ширина / --tc-ratio, `fitWeather`). Источник `weatherItems` (данные — `api.weatherMarks(dayTs)` и `api.weatherFit`, my.js 177.3 / itemcards.js 57.0); работает и на экране дня «Карты дней года». Откат: today.js 7.2.
@@ -63,6 +64,46 @@
   var viewTs = 0;        // начало показанного дня (мс); 0 — сегодня
   var hasExtras = false; // над лентой есть комментарий дня / комментарии карты
 
+  var tcOpen = {};       // ключ карточки → раскрыта (компактные карточки ленты); сбрасывается при каждой полной отрисовке экрана
+  var ipkdGo = null;     // что делает второе нажатие на раскрытую карточку ИПКД
+  var TONE = { ok: "#2e9e6b", warn: "#e0a030", bad: "#e5534b", run: "#5b8def", up: "#a79fbd", agent: "#8d78df" };
+  var KIND = { read: "#40d5b5", service: "#ffd23f", goal: "#ff9f43", task: "#9cdb4e", note: "#8d78df", mood: "#ff6fb5", diary: "#9cdb4e", wx: "#4db6e8", ipkd: "#8d78df" };
+  var STAT_ICON = { read: "book", service: "plus", goal: "goal", task: "check", note: "note", mood: "smile" };
+  var TRK_ICON = { workout: "pulse", pomodoro: "clock", read: "book" };
+  // значки карточек: один штрих 1.9, одна сетка 24×24 (как значки кнопок приложения)
+  var ICONS = {
+    cal: '<rect x="4" y="5" width="16" height="15" rx="3"></rect><path d="M4 10h16M9 3v4M15 3v4"></path>',
+    chat: '<path d="M5 5h14a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-7l-4 3v-3H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2z"></path>',
+    send: '<path d="M21 3L10 14"></path><path d="M21 3l-7 18-4-7-7-4z"></path>',
+    clock: '<circle cx="12" cy="12" r="8.5"></circle><path d="M12 7.5V12l3 2"></path>',
+    pause: '<path d="M9 6v12M15 6v12"></path>',
+    check: '<path d="M5 12.5l4.5 4.5L19 7.5"></path>',
+    cross: '<path d="M6 6l12 12M18 6L6 18"></path>',
+    pulse: '<path d="M3 12h4l2.5-6 4 12 2.5-6H21"></path>',
+    cloud: '<path d="M7 18a4 4 0 0 1 0-8 5.5 5.5 0 0 1 10.6 1.5A3.3 3.3 0 0 1 17 18H7z"></path>',
+    book: '<path d="M5 4h9a3 3 0 0 1 3 3v13H8a3 3 0 0 1-3-3V4z"></path><path d="M5 17a3 3 0 0 1 3-3h9"></path>',
+    pen: '<path d="M4 20l4-1 11-11-3-3L5 16z"></path>',
+    plus: '<circle cx="12" cy="12" r="8.5"></circle><path d="M12 8v8M8 12h8"></path>',
+    goal: '<circle cx="12" cy="12" r="8.5"></circle><circle cx="12" cy="12" r="3.2"></circle>',
+    note: '<path d="M7 3h7l4 4v14H7z"></path><path d="M14 3v4h4"></path>',
+    smile: '<circle cx="12" cy="12" r="8.5"></circle><path d="M8.5 14c1 1.6 2.2 2.3 3.5 2.3s2.5-.7 3.5-2.3"></path><path d="M9.5 10h.01M14.5 10h.01"></path>'
+  };
+  var CHEV = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 10l5 5 5-5"></path></svg>';
+  function icon(name){
+    return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">' + (ICONS[name] || ICONS.check) + '</svg>';
+  }
+  // цвет значка на заливке: светлая заливка — тёмный значок, тёмная — белый ("#rrggbb" или "rgb(r, g, b)")
+  function inkOn(col){
+    var r = 0, g = 0, b = 0, m = String(col || "").match(/^#([0-9a-f]{6})$/i);
+    if(m){ var n = parseInt(m[1], 16); r = (n >> 16) & 255; g = (n >> 8) & 255; b = n & 255; }
+    else{
+      m = String(col || "").match(/rgba?\(\s*(\d+)[ ,]+(\d+)[ ,]+(\d+)/);
+      if(!m) return "#fff";
+      r = +m[1]; g = +m[2]; b = +m[3];
+    }
+    return (0.299 * r + 0.587 * g + 0.114 * b) / 255 > 0.62 ? "#2a2438" : "#fff";
+  }
+
   function dayKey(){
     var d = new Date();
     return d.getFullYear() + "-" + d.getMonth() + "-" + d.getDate();
@@ -98,12 +139,7 @@
       ".today-auto-diary .task-body.task-card > .task-text-view{white-space:pre-wrap;}" +
       ".today-auto-diary .today-diary-edit{box-sizing:border-box;display:block;flex:1 0 auto;width:100%;min-height:1.5em;margin:0;padding:5px var(--tc-pad-r,14px) 0 var(--tc-pad-l,23px);border:0;border-radius:0;outline:none;background:transparent;resize:none;overflow:hidden;font:inherit;color:inherit;line-height:inherit;-webkit-appearance:none;appearance:none;}" +
       ".today-auto-diary .today-diary-edit::placeholder{color:var(--ink-soft,#888);opacity:.7;}" +
-      // карточка ИПКД — вид свёрнутой задачи (modals.css, блок «КАРТОЧКА ЗАДАЧИ»: те же переменные --tc-*, рамка, скругление, шрифт задач), но без цветной
-      // полосы слева; ширина — вся строка (колонка календаря стоит под ней), высота — ширина / --tc-ratio (ставит fitIpkd: aspect-ratio есть не везде)
       ".today-ipkd-row{overflow:hidden;padding:6px 0 6px;}" +
-      ".today-ipkd-card{position:relative;box-sizing:border-box;width:100%;overflow:hidden;background:var(--parchment);border:2px solid var(--tc-line,#e9e0f1);border-radius:14px;cursor:pointer;-webkit-tap-highlight-color:transparent;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;font-family:\"Palatino Linotype\",Georgia,serif;font-size:var(--mdeditor-font-size,15.5px);font-style:italic;line-height:1.5;color:var(--ink);}" +
-      ".today-ipkd-card:active{filter:brightness(.96);}" +
-      ".today-ipkd-text{box-sizing:border-box;margin:0;padding:5px var(--tc-pad-r,14px) 0 var(--tc-pad-r,14px);overflow:hidden;word-break:break-word;display:-webkit-box;-webkit-box-orient:vertical;}" +
       ".today-cards-tab.today-has-ipkd .item-cards-grid{padding-top:2px;}" +
       ".today-cards-tab .item-cards-grid{padding-top:10px;}" +
       // блок «Автоматизации» под карточками: свой отступ вместо нижнего зазора сетки; без колонки дня зазор под нижний ряд кнопок — тут,
@@ -113,46 +149,50 @@
       // а ниже её конца — на всю ширину экрана (карточка берёт ширину у места, где встала; высота = ширина / --tc-ratio, как на вкладках задач)
       ".today-auto{overflow:visible;padding:0;}" +
       ".today-auto > div{overflow:hidden;}" +
-      ".today-auto > .today-auto-task{padding:0;}" +
       ".today-auto .today-auto-task .task-row.task-row-card{display:block;padding:0 0 4px;border:0;}" +
-      // надпись про задачу — язычок, выглядывающий из-за её карточки: те же рамка и фон, что у карточки, без цветной полосы слева; карточка (слот) лежит выше и закрывает низ язычка;
-      // видимую высоту и размер шрифта ставит fitTaskTabs (не выше 1/4 высоты карточки)
       ".today-task-slot{position:relative;z-index:1;}" +
-      ".today-task-tab{position:relative;z-index:0;box-sizing:border-box;margin:0 10px -14px;padding:0 12px 14px;border:2px solid var(--tc-line,#e9e0f1);border-bottom:0;border-radius:12px 12px 0 0;background:var(--parchment);color:var(--ink);font-family:\"Palatino Linotype\",Georgia,serif;font-size:12px;overflow:hidden;}" +
-      ".today-task-tab-in{display:block;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;line-height:18px;height:18px;}" +
-      ".today-auto-task.is-up .today-task-tab-in{color:var(--ink-soft,var(--ink));}" +
-      // выполненная и отмеченная задача: серая карточка (архивная версия) и серый язычок над ней
-      ".today-auto-task.is-done .today-task-tab,.today-auto-task.is-done .task-body.task-card{background-color:var(--parchment);background-image:linear-gradient(rgba(128,128,128,.08),rgba(128,128,128,.08));border-color:rgba(128,128,128,.22);}" +
-      ".today-auto-task.is-done .today-task-tab-in{color:var(--ink-soft,var(--ink));}" +
       ".today-auto-task.is-done .task-body.task-card > .task-flag-dot{background:#d2d2d8 !important;}" +
       ".today-auto{padding-bottom:44px;}" +
-      // карточки мероприятий календаря — часть общей ленты дня: ширина как у карточки задачи (вся строка), высота вдвое меньше (ставит fitEvents),
-      // вид свёрнутой задачи (рамка, скругление, шрифт задач), заливка и цвет текста — как у блока в календаре
-      ".today-auto > .today-auto-ev{padding:2px 0 4px;}" +
-      ".today-ev-card{position:relative;box-sizing:border-box;display:block;width:100%;overflow:hidden;margin:0;padding:6px 12px 4px;border:2px solid var(--tc-line,#e9e0f1);border-radius:14px;background:var(--cal-color,var(--wood));color:var(--cal-fg,var(--parchment));cursor:pointer;-webkit-tap-highlight-color:transparent;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;font-family:\"Palatino Linotype\",Georgia,serif;font-size:var(--task-font-size,var(--mdeditor-font-size,14px));line-height:1.35;}" +
-      ".today-ev-card.cal-hid{background:var(--cal-hid,var(--cal-color,var(--wood))) !important;color:var(--cal-hid-fg,var(--cal-fg,var(--parchment))) !important;}" +
-      ".today-ev-card:active{filter:brightness(.94);}" +
-      ".today-ev-time{font-size:.8em;font-weight:bold;opacity:.85;font-variant-numeric:tabular-nums;}" +
-      ".today-ev-title{overflow:hidden;word-break:break-word;display:-webkit-box;-webkit-box-orient:vertical;}" +
-      // карточка отметки привычки — лицо карточки привычки (значок и название, белым на цвете привычки) строкой на всю ширину; высота — вдвое меньше карточки мероприятия (ставит fitHabits)
       ".today-auto > .today-auto-wx{padding:2px 0 4px;}" +
       ".today-auto-wx .wx-card{display:block;}" +
-      ".today-auto > .today-auto-habit{padding:2px 0 5px;}" +
-      ".today-habit-card{position:relative;box-sizing:border-box;display:-webkit-box;display:-ms-flexbox;display:flex;-webkit-box-align:center;-ms-flex-align:center;align-items:center;width:100%;overflow:hidden;margin:0;padding:0 12px;border:0;border-radius:14px;background:#b9a1ff;color:#fff;box-shadow:0 3px 0 var(--card-shade,#8d78df);-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;}" +
-      ".today-habit-icon{-webkit-box-flex:0;-ms-flex:0 0 auto;flex:0 0 auto;width:20px;height:20px;margin-right:10px;}" +
-      ".today-habit-icon svg{display:block;width:100%;height:100%;}" +
-      ".today-habit-title{-webkit-box-flex:1;-ms-flex:1 1 auto;flex:1 1 auto;min-width:0;font-family:\"Palatino Linotype\",Georgia,serif;font-size:var(--task-font-size,var(--mdeditor-font-size,14px));line-height:1.25;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}" +
       // экран дня: пустая сетка (кнопки записи нет) не занимает места; карточки того, что отмечено в день, — вид свёрнутой задачи с цветным корешком слева
       ".today-cards-tab .item-cards-grid:empty{display:none;}" +
-      ".today-auto > .today-auto-stat{padding:2px 0 4px;}" +
-      ".today-stat-card{position:relative;box-sizing:border-box;display:block;width:100%;overflow:hidden;margin:0;padding:6px 12px 6px 20px;border:2px solid var(--tc-line,#e9e0f1);border-radius:14px;background:var(--parchment);color:var(--ink);}" +
-      ".today-stat-card::before{content:\"\";position:absolute;left:0;top:0;bottom:0;width:7px;background:#9cdb4e;}" +
-      ".today-stat-read::before{background:#40d5b5;}.today-stat-service::before{background:#ffd23f;}.today-stat-goal::before{background:#ff9f43;}" +
-      ".today-stat-task::before{background:#9cdb4e;}.today-stat-note::before{background:#8d78df;}.today-stat-mood::before{background:#ff6fb5;}" +
-      ".today-stat-card[data-note]{cursor:pointer;-webkit-tap-highlight-color:transparent;}.today-stat-card[data-note]:active{filter:brightness(.94);}" +
-      ".today-stat-time{font-size:.8em;font-weight:bold;opacity:.85;font-variant-numeric:tabular-nums;}" +
-      ".today-stat-text{word-break:break-word;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;overflow:hidden;}" +
-      ".today-stat-sub{font-size:.85em;opacity:.7;word-break:break-word;}" +
+      // ---- компактные карточки ленты (today.js 9.0): один вид для всех; высоту ставит fitCompact (свёрнутая — ширина / --tc-ratio / 4, раскрытая — ширина / --tc-ratio)
+      ".today-auto > .today-auto-tc{padding:2px 0 4px;}" +
+      ".today-auto > .tc-wrap{padding:2px 0 4px;overflow:visible;}" +
+      ".tc{position:relative;box-sizing:border-box;width:100%;overflow:hidden;border-radius:14px;background:var(--parchment);color:var(--ink);border:2px solid var(--tc-line,#e9e0f1);font-family:\"Palatino Linotype\",Georgia,serif;font-size:var(--task-font-size,var(--mdeditor-font-size,14px));line-height:1.3;cursor:pointer;-webkit-tap-highlight-color:transparent;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;-webkit-transition:height .2s ease,-webkit-filter .12s;transition:height .2s ease,filter .12s;}" +
+      ".tc:active{-webkit-filter:brightness(.95);filter:brightness(.95);}" +
+      ".tc[data-nochev]{cursor:default;}" +
+      ".tc[data-diary]{cursor:pointer;}" +
+      ".tc-head{display:-webkit-box;display:-ms-flexbox;display:flex;-webkit-box-align:center;-ms-flex-align:center;align-items:center;box-sizing:border-box;padding:0 10px 0 8px;}" +
+      ".tc-badge{-webkit-box-flex:0;-ms-flex:0 0 auto;flex:0 0 auto;display:-webkit-box;display:-ms-flexbox;display:flex;-webkit-box-align:center;-ms-flex-align:center;align-items:center;-webkit-box-pack:center;-ms-flex-pack:center;justify-content:center;box-sizing:border-box;width:26px;height:26px;margin-right:9px;border-radius:50%;background:var(--tc-line,#e9e0f1);color:inherit;}" +
+      ".tc-badge svg{display:block;width:62%;height:62%;}" +
+      ".tc-time{-webkit-box-flex:0;-ms-flex:0 0 auto;flex:0 0 auto;margin-right:8px;font-size:.8em;font-weight:700;font-variant-numeric:tabular-nums;opacity:.7;}" +
+      ".tc-title{-webkit-box-flex:1;-ms-flex:1 1 auto;flex:1 1 auto;min-width:0;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}" +
+      ".tc-meta{-webkit-box-flex:0;-ms-flex:0 0 auto;flex:0 0 auto;max-width:38%;margin-left:8px;font-size:.76em;opacity:.72;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}" +
+      ".tc-x{display:none;}" +
+      ".tc-open .tc-c{display:none;}" +
+      ".tc-open .tc-x{display:block;-webkit-box-flex:1;-ms-flex:1 1 auto;flex:1 1 auto;min-width:0;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}" +
+      ".tc-chev{-webkit-box-flex:0;-ms-flex:0 0 auto;flex:0 0 auto;width:20px;height:20px;margin-left:6px;opacity:.5;-webkit-transition:-webkit-transform .2s;transition:transform .2s;}" +
+      ".tc-chev svg{display:block;width:100%;height:100%;}" +
+      ".tc-open .tc-chev{-webkit-transform:rotate(180deg);transform:rotate(180deg);}" +
+      ".tc-more{display:none;box-sizing:border-box;padding:2px 14px 0 18px;}" +
+      ".tc-open .tc-more{display:block;}" +
+      ".tc-more-t{display:-webkit-box;-webkit-box-orient:vertical;overflow:hidden;word-break:break-word;font-weight:600;}" +
+      ".tc-more-s{font-size:.85em;opacity:.75;word-break:break-word;margin-top:2px;}" +
+      ".tc-gohint{position:absolute;right:12px;bottom:7px;font-size:.78em;font-weight:700;opacity:.85;}" +
+      ".tc-fill{border-color:transparent;box-shadow:0 3px 0 var(--tc-shade,rgba(0,0,0,.16));}" +
+      ".tc-fill .tc-badge{background:rgba(255,255,255,.26);}" +
+      ".tc.today-ev-card{background:var(--cal-color,var(--wood));color:var(--cal-fg,var(--parchment));}" +
+      ".tc.today-ev-card.cal-hid{background:var(--cal-hid,var(--cal-color,var(--wood))) !important;color:var(--cal-hid-fg,var(--cal-fg,var(--parchment))) !important;}" +
+      ".tc.tc-trk{background:var(--cal-trk,#2e9e6b);color:var(--cal-trk-fg,var(--parchment));}" +
+      ".tc.tc-up{border-style:dashed;background:transparent;color:var(--ink-soft,var(--ink));}" +
+      ".tc-ipkd .tc-title,.tc-ipkd .tc-more-t{font-style:italic;font-weight:500;}" +
+      ".tc-reg{height:0;overflow:hidden;-webkit-transition:height .22s ease;transition:height .22s ease;}" +
+      ".tc-reg-in{padding-top:6px;}" +
+      ".today-auto-task.is-done .tc{background-color:var(--parchment);background-image:linear-gradient(rgba(128,128,128,.08),rgba(128,128,128,.08));border-color:rgba(128,128,128,.22);}" +
+      ".today-auto-task.is-done .tc-badge{background:#d2d2d8 !important;color:#fff !important;}" +
+      ".today-auto-task.is-done .task-body.task-card{background-color:var(--parchment);background-image:linear-gradient(rgba(128,128,128,.08),rgba(128,128,128,.08));border-color:rgba(128,128,128,.22);}" +
       "#todayDayExtras{padding:2px 0 6px;}";
     document.head.appendChild(st);
   }
@@ -193,26 +233,33 @@
       m = Math.floor(Number(m));
       if(!(m >= 0 && m <= 1439)) return;
       var t = new Date(day.y, day.mo, day.d, Math.floor(m / 60), m % 60).getTime();
-      if(t > now){ out.push({ at: t, text: "Будет отправлен «Привет» всем агентам", up: true }); return; }
+      var H_T = "«Привет» агентам", st = "отправлен", tone = "ok";
+      if(t > now){ out.push({ at: t, text: "Будет отправлен «Привет» всем агентам", up: true, kind: "hello", icon: "chat", title: H_T, status: "будет", tone: "up" }); return; }
       var addedAt = added ? Number(added[j]) || 0 : 0;
       if(addedAt && t <= addedAt) return; // время поставили уже после него — оболочка его не отправляла
       var run = o.run, last = o.last, text;
       if(run && Number(run.slot) === t){
-        text = "Отправляется «Привет» всем агентам";
+        text = "Отправляется «Привет» всем агентам"; st = "отправляется"; tone = "run";
       }else if(last && Number(last.slot) === t){
         var bad = Array.isArray(last.bad) ? last.bad.length : 0, ok = Array.isArray(last.ok) ? last.ok.length : 0;
         var later = Array.isArray(o.defer) ? o.defer.filter(function(x){ return Number(x.slot) === t; }).length : 0; // ждут токенов: «Привет» уйдёт сам
-        if(last.closed) text = "«Привет» не был отправлен агентам";
-        else if(!ok && bad) text = (later >= bad) ? "«Привет» пока не отправлен: уйдёт сам, когда появятся токены" : "«Привет» не был отправлен агентам";
-        else if(bad) text = (later >= bad) ? "«Привет» отправлен не всем агентам: остальным уйдёт сам, когда появятся токены" : "«Привет» был отправлен не всем агентам";
-        else if(!ok) text = "«Привет» не был отправлен: агентов нет";
+        if(last.closed){ text = "«Привет» не был отправлен агентам"; st = "не отправлен"; tone = "bad"; }
+        else if(!ok && bad){
+          if(later >= bad){ text = "«Привет» пока не отправлен: уйдёт сам, когда появятся токены"; st = "ждёт токенов"; tone = "warn"; }
+          else{ text = "«Привет» не был отправлен агентам"; st = "не отправлен"; tone = "bad"; }
+        }
+        else if(bad){
+          if(later >= bad){ text = "«Привет» отправлен не всем агентам: остальным уйдёт сам, когда появятся токены"; st = "не всем, остальным позже"; tone = "warn"; }
+          else{ text = "«Привет» был отправлен не всем агентам"; st = "не всем"; tone = "warn"; }
+        }
+        else if(!ok){ text = "«Привет» не был отправлен: агентов нет"; st = "агентов нет"; tone = "bad"; }
         else text = "Был отправлен «Привет» всем агентам";
       }else if(now - t < 120000){
-        text = "Отправляется «Привет» всем агентам"; // срок только что наступил, оболочка ещё не начала запуск
+        text = "Отправляется «Привет» всем агентам"; st = "отправляется"; tone = "run"; // срок только что наступил, оболочка ещё не начала запуск
       }else{
         text = "Был отправлен «Привет» всем агентам";
       }
-      out.push({ at: t, text: text, up: false });
+      out.push({ at: t, text: text, up: false, kind: "hello", icon: "chat", title: H_T, status: st, tone: tone });
     });
     return out;
   }
@@ -224,20 +271,23 @@
     try{ arr = (api && typeof api.agentTasksToday === "function" && api.agentTasksToday()) || []; }catch(e){ arr = []; }
     arr.forEach(function(x){
       if(!x || !(Number(x.at) > 0)) return;
-      var q = "«" + (x.label || "без названия") + "»", text, textCard, up = false, at = Number(x.at);
-      if(x.state === "planned"){ text = "Будет отправлена агенту задача " + q; textCard = "Будет отправлена агенту задача"; up = true; }
-      else if(x.state === "waiting"){ text = "Задача " + q + " ждёт свободного агента"; textCard = "Ждёт свободного агента задача"; up = true; }
+      var title = x.label || "без названия", q = "«" + title + "»", text, textCard, up = false, at = Number(x.at);
+      var ic = "send", tone = "run", status = "";
+      var who = x.n > 0 ? "Claude " + x.n : "";
+      if(x.state === "planned"){ text = "Будет отправлена агенту задача " + q; textCard = "Будет отправлена агенту задача"; up = true; ic = "clock"; tone = "up"; status = "по часам"; }
+      else if(x.state === "waiting"){ text = "Задача " + q + " ждёт свободного агента"; textCard = "Ждёт свободного агента задача"; up = true; ic = "pause"; tone = "up"; status = "ждёт агента"; }
       else if(x.state === "sent" && Number(x.done) > 0){ // агент выполнил (закоммитил fix.zip): запись стоит на время выполнения, времени отправки в ленте нет
         var by = "Агент" + (x.dn > 0 || x.n > 0 ? " Claude " + (x.dn > 0 ? x.dn : x.n) : "");
         text = by + " выполнил задачу " + q; textCard = by + " выполнил задачу";
-        at = Number(x.done);
+        at = Number(x.done); ic = "check"; tone = "ok"; status = (x.dn > 0 || x.n > 0) ? "Claude " + (x.dn > 0 ? x.dn : x.n) + " выполнил" : "выполнено";
       }
       else if(x.state === "sent"){
-        var who = "агенту" + (x.n > 0 ? " Claude " + x.n : "");
-        text = "Была отправлена " + who + " задача " + q; textCard = "Была отправлена " + who + " задача";
+        var wh = "агенту" + (x.n > 0 ? " Claude " + x.n : "");
+        text = "Была отправлена " + wh + " задача " + q; textCard = "Была отправлена " + wh + " задача";
+        status = who ? "→ " + who : "отправлена";
       }
-      else{ text = "Задача " + q + " не была отправлена агенту"; textCard = "Не была отправлена агенту задача"; }
-      out.push({ at: at, text: text, textCard: textCard, taskId: x.id ? String(x.id) : "", up: up });
+      else{ text = "Задача " + q + " не была отправлена агенту"; textCard = "Не была отправлена агенту задача"; ic = "cross"; tone = "bad"; status = "не отправлена"; }
+      out.push({ at: at, text: text, textCard: textCard, taskId: x.id ? String(x.id) : "", up: up, kind: "task", icon: ic, tone: tone, title: title, status: status });
     });
     return out;
   }
@@ -299,7 +349,6 @@
   // то, что отмечено в этот день (чтение, доп. счётчик, задачи, заметки, настроение): данные отдаёт api.dayItems(начало дня); только на экране дня
   function activityItems(day, now){
     var out = [], arr = [];
-    if(!dayMode) return out;
     try{ arr = (api && typeof api.dayItems === "function" && api.dayItems(day.start)) || []; }catch(e){ arr = []; }
     arr.forEach(function(x){
       if(!x || !x.title) return;
@@ -315,7 +364,7 @@
     arr.forEach(function(h){
       if(!h || !h.id) return;
       var known = Number(h.at) >= day.start && Number(h.at) < day.end;
-      out.push({ at: known ? Number(h.at) : day.start, text: "", habit: h, up: false });
+      out.push({ at: known ? Number(h.at) : day.start, noTime: !known, text: "", habit: h, up: false });
     });
     return out;
   }
@@ -329,9 +378,20 @@
     });
     return out;
   }
+  // трекеры занятий из календаря (calendar.js dayTrackers: тренировки, помодоро, чтение): карточка встаёт по времени начала; начавшееся вчера — в начало дня
+  function trackerItems(day, now){
+    var out = [], CT = window.CalendarTab, list = [];
+    if(!CT || typeof CT.dayTrackers !== "function") return out;
+    try{ list = CT.dayTrackers(viewTs || now) || []; }catch(e){ list = []; }
+    list.forEach(function(t){
+      if(!t || !(Number(t.start) > 0)) return;
+      out.push({ at: Math.max(Number(t.start), day.start), text: "", trk: t, up: false });
+    });
+    return out;
+  }
   // за прошлый день ни «Привета» агентам, ни задач агентам по часам нет — только то, что было
   function sources(){
-    return viewTs ? [diaryItems, eventItems, habitItems, weatherItems, activityItems] : [helloItems, taskItems, diaryItems, eventItems, habitItems, weatherItems, activityItems];
+    return viewTs ? [diaryItems, eventItems, trackerItems, habitItems, weatherItems, activityItems] : [helloItems, taskItems, diaryItems, eventItems, trackerItems, habitItems, weatherItems, activityItems];
   }
 
   function collectAuto(){
@@ -399,7 +459,21 @@
       try{ api.taskMount(id, function(){ afterCard(id); }); }catch(e){}
     }
     autoSigs[id] = taskSigNow(id);
-    fitTaskTabs();
+    updateTaskFace(wrap);
+  }
+  // строка-лицо задачи: цвет значка — приоритет задачи (полоса слева у настоящей карточки), считаем с неё; нет приоритета — цвет по состоянию (остаётся)
+  function updateTaskFace(wrap){
+    var badge = wrap.querySelector(".tc-badge"), slot = wrap.querySelector(".today-task-slot");
+    if(!badge || !slot) return;
+    var dot = slot.querySelector(".task-flag-dot"), col = "";
+    function ok(c){ return c && c !== "transparent" && !/rgba\(\s*0\s*,\s*0\s*,\s*0\s*,\s*0\s*\)/.test(c); }
+    try{
+      if(dot){
+        col = window.getComputedStyle(dot).backgroundColor;
+        if(!ok(col)){ var inner = dot.querySelector(".task-flag-dot-inner"); col = inner ? window.getComputedStyle(inner).backgroundColor : ""; }
+      }
+    }catch(e){ col = ""; }
+    if(ok(col)){ badge.style.background = col; badge.style.color = inkOn(col); }
   }
   // действие в карточке (выполнена, возвращена из архива, удалена, перенесена, приоритет…): состояние задачи сменилось (в работе / серая / нет) — перестраиваем блок,
   // иначе перерисовываем карточку
@@ -484,16 +558,11 @@
     var ta = body.querySelector(".today-diary-edit");
     if(!ta || !diaryGet(id)) return;
     if(!document.body.contains(body)) return; // карточку убрали вместе с перестройкой блока: текст уже сохранён при вводе
-    var text = String(ta.value || "").replace(/\s+$/, "");
+    var text = String(ta.value || "").replace(/\s+$/, ""), wrap = body.parentNode;
     if(diaryActiveId === id) diaryActiveId = "";
     if(!text.trim()){ diaryRemove(id); paintAuto(); return; }
     diarySetText(id, text);
-    var view = document.createElement("div");
-    view.className = "task-text-view task-text-clamped";
-    view.textContent = text;
-    body.replaceChild(view, ta);
-    body.classList.remove("task-card-open");
-    diaryFit(body);
+    if(wrap) mountDiary(wrap); // запись снова компактная карточка (текст уже сохранён)
   }
   // подъём над клавиатурой считает my.js (initTaskKeyboardLift), как для задач: браузер своей прокруткой к полю не вмешивается
   function focusNoScroll(el){
@@ -530,9 +599,32 @@
     if(fresh && window.AppKeyboard && window.AppKeyboard.settleNewRow){ try{ window.AppKeyboard.settleNewRow(); }catch(e3){} }
     try{ ta.setSelectionRange(ta.value.length, ta.value.length); }catch(err){}
   }
+  // запись: компактная карточка (лицо); тап — правка в карточке задачи (поле ввода), потеря фокуса — снова компактная
+  function diaryFaceHtml(e, at){
+    var t = String(e.text || "").replace(/\s+/g, " ").trim();
+    return tcCard({ key: "diary:" + e.id, cls: "tc-diary", attrs: ' data-diary="1"', icon: "pen", color: KIND.diary, time: hhmm(at), title: t || "Запись", nochev: true });
+  }
   function mountDiary(wrap){
     var id = wrap.getAttribute("data-did"), e = id ? diaryGet(id) : null;
     if(!e) return;
+    if(id !== diaryActiveId){
+      wrap.innerHTML = diaryFaceHtml(e, Number(wrap.getAttribute("data-at")) || Number(e.at));
+      var face = wrap.firstChild;
+      face.addEventListener("click", function(){ startDiaryEdit(wrap, id); });
+      fitCompact();
+      return;
+    }
+    return mountDiaryEditor(wrap, id, e);
+  }
+  function startDiaryEdit(wrap, id){
+    if(diaryEditing()){ try{ document.activeElement.blur(); }catch(err){} } // предыдущая правка сохранится и снова станет компактной
+    var e = diaryGet(id);
+    if(!e) return;
+    diaryActiveId = id;
+    var body = mountDiaryEditor(wrap, id, e);
+    if(body) diaryOpen(body, id);
+  }
+  function mountDiaryEditor(wrap, id, e){
     wrap.innerHTML =
       '<div class="task-body task-card" data-did="' + esc(id) + '">' +
         '<span class="comment-card-strip today-diary-strip"></span>' +
@@ -573,7 +665,7 @@
     if(w) diaryOpen(w.querySelector(".task-body"), e.id, true);
   }
 
-  // ---------------------------------------------------------------- карточки мероприятий календаря в ленте
+  // ---------------------------------------------------------------- компактные карточки ленты
   var evItems = [];
   function evTimeText(c){
     var day = dayInfo();
@@ -582,41 +674,140 @@
     if(c.end >= day.end) return "с " + hhmm(c.at);
     return hhmm(c.at) + "–" + hhmm(c.end);
   }
-  // ширина — вся строка ленты (как у карточки задачи), высота — вдвое меньше свёрнутой задачи: ширина / --tc-ratio / 2
-  function fitEvents(){
-    var box = document.getElementById(AUTO_ID);
-    if(!box) return;
-    var ratio = parseFloat(window.getComputedStyle(document.documentElement).getPropertyValue("--tc-ratio")) || 2.113;
-    var cards = box.querySelectorAll(".today-ev-card");
-    for(var i = 0; i < cards.length; i++){
-      var card = cards[i], wrap = card.parentNode, W = wrap ? wrap.clientWidth : 0;
-      if(!(W > 0)) continue;
-      var h = Math.round(W / ratio / 2);
-      card.style.height = h + "px";
-      var title = card.querySelector(".today-ev-title"), time = card.querySelector(".today-ev-time");
-      if(!title) continue;
-      var cs = window.getComputedStyle(title), lh = parseFloat(cs.lineHeight);
-      if(!(lh > 0)) lh = (parseFloat(cs.fontSize) || 14) * 1.35;
-      var avail = card.clientHeight - 6 - 4 - (time ? time.offsetHeight : 0);
-      var lines = Math.max(1, Math.floor(avail / lh));
-      title.style.webkitLineClamp = String(lines);
-      title.style.maxHeight = Math.round(lines * lh) + "px";
+  // в свёрнутой карточке — только начало («до 11:30» у начавшегося вчера), полный отрезок — в раскрытой
+  function evShortTime(c){
+    var day = dayInfo();
+    if(c.task || !(c.end > c.at)) return hhmm(c.at);
+    if(c.at < day.start) return "до " + hhmm(c.end);
+    return hhmm(c.at);
+  }
+  // o: key (уникальный ключ), cls, style, attrs (готовые атрибуты), icon (имя значка) или svg (готовый), color (заливка значка), time, title, meta (пометка справа),
+  // range (надпись шапки раскрытой карточки), detail (готовая разметка тела раскрытой), go (второе нажатие «открывает»), goText, reg (раскрывается область под строкой), nochev (не раскрывается)
+  function tcCard(o){
+    var bs = o.color ? ' style="background:' + esc(o.color) + ';color:' + inkOn(o.color) + ';"' : '';
+    var svg = o.svg ? o.svg : icon(o.icon);
+    var more = (o.reg || (!o.detail && !o.go)) ? '' : '<div class="tc-more">' + (o.detail || '') + (o.go ? '<span class="tc-gohint">' + esc(o.goText || "Открыть") + ' ›</span>' : '') + '</div>';
+    return '<div class="tc' + (o.cls ? ' ' + o.cls : '') + '" data-k="' + esc(o.key) + '"' + (o.reg ? ' data-reg="1"' : '') + (o.go ? ' data-go="1"' : '') +
+      (o.nochev ? ' data-nochev="1"' : '') + (o.attrs || '') + (o.style ? ' style="' + esc(o.style) + '"' : '') + '>' +
+      '<div class="tc-head"><span class="tc-badge"' + bs + '>' + svg + '</span>' +
+      (o.time ? '<span class="tc-time tc-c">' + esc(o.time) + '</span>' : '') +
+      '<span class="tc-title tc-c">' + esc(o.title || "") + '</span>' +
+      (o.meta ? '<span class="tc-meta tc-c">' + esc(o.meta) + '</span>' : '') +
+      '<span class="tc-x">' + esc(o.range || o.time || o.title || "") + '</span>' +
+      (o.nochev ? '' : '<span class="tc-chev">' + CHEV + '</span>') + '</div>' + more + '</div>';
+  }
+  function tcFaces(){
+    var g = grid(), host = g && g.parentNode;
+    return host ? Array.prototype.slice.call(host.querySelectorAll(".tc")) : [];
+  }
+  // раскрыть/свернуть карточку с телом внутри (мероприятие, «Привет», трекер, ИПКД…); «открывающая» (go) раскрыта одна за раз
+  function tcSetOpen(face, on){
+    var key = face.getAttribute("data-k");
+    if(on){
+      tcOpen[key] = 1;
+      face.classList.add("tc-open");
+      if(face.getAttribute("data-go")){
+        tcFaces().forEach(function(f){
+          if(f !== face && f.getAttribute("data-go") && f.classList.contains("tc-open")){ delete tcOpen[f.getAttribute("data-k")]; f.classList.remove("tc-open"); }
+        });
+      }
+    }else{
+      delete tcOpen[key];
+      face.classList.remove("tc-open");
+    }
+    fitCompact();
+  }
+  // раскрыть/свернуть область под строкой (настоящая карточка задачи, карточка погоды): высота едет от 0 до нужной и потом становится auto
+  function regSet(wrap, on, instant){
+    var face = wrap.querySelector(".tc"), reg = wrap.querySelector(".tc-reg");
+    if(!face || !reg) return;
+    var key = face.getAttribute("data-k");
+    if(on){ tcOpen[key] = 1; face.classList.add("tc-open"); }
+    else{ delete tcOpen[key]; face.classList.remove("tc-open"); }
+    clearTimeout(reg._tcT);
+    if(instant){
+      reg.style.height = on ? "auto" : "0px";
+      reg.style.overflow = on ? "visible" : "hidden";
+      return;
+    }
+    reg.style.overflow = "hidden";
+    if(on){
+      reg.style.height = reg.scrollHeight + "px";
+      reg._tcT = setTimeout(function(){ reg.style.height = "auto"; reg.style.overflow = "visible"; }, 260);
+    }else{
+      reg.style.height = reg.offsetHeight + "px";
+      void reg.offsetHeight;
+      reg.style.height = "0px";
     }
   }
-  // карточка отметки привычки: ширина — вся строка, высота — вдвое меньше карточки мероприятия (ширина / --tc-ratio / 4); значок по высоте
-  function fitHabits(){
-    var box = document.getElementById(AUTO_ID);
-    if(!box) return;
+  // нажатие на компактную карточку: первое раскрывает; у «открывающей» второе открывает форму/заметку/вкладку, стрелка сворачивает; у остальных второе сворачивает
+  function tcTap(face, viaChev){
+    if(!face || face.getAttribute("data-nochev")) return;
+    var key = face.getAttribute("data-k"), open = !!tcOpen[key];
+    if(face.getAttribute("data-reg")){ regSet(face.parentNode, !open); return; }
+    if(!open){ tcSetOpen(face, true); return; }
+    if(face.getAttribute("data-go") && !viaChev){ tcGo(face); return; }
+    tcSetOpen(face, false);
+  }
+  function tcGo(face){
+    var key = face.getAttribute("data-k");
+    delete tcOpen[key];
+    face.classList.remove("tc-open");
+    fitCompact();
+    guarded(function(){
+      if(key === "ipkd"){ if(typeof ipkdGo === "function") ipkdGo(); return; }
+      if(key.indexOf("ev:") === 0){ openEv(evItems[+face.getAttribute("data-i")]); return; }
+      var nm = face.getAttribute("data-note");
+      if(nm && api && typeof api.openNote === "function") api.openNote(nm);
+    })();
+  }
+  // после перестройки ленты раскрытые карточки снова раскрыты (без анимации)
+  function applyOpenStates(){
+    tcFaces().forEach(function(f){
+      var key = f.getAttribute("data-k");
+      if(!tcOpen[key]) return;
+      if(f.getAttribute("data-reg")) regSet(f.parentNode, true, true);
+      else f.classList.add("tc-open");
+    });
+  }
+  // размеры: свёрнутая — ширина строки / --tc-ratio / 4 (как карточка привычки), раскрытая — ширина / --tc-ratio (как свёрнутая задача); у карточек с областью под
+  // строкой («задача», «погода») сама строка всегда свёрнутого размера. Число строк текста в раскрытой — сколько влезает над подсказкой «Открыть»
+  function fitCompact(){
+    var g = grid(), host = g && g.parentNode;
+    if(!host) return;
     var ratio = parseFloat(window.getComputedStyle(document.documentElement).getPropertyValue("--tc-ratio")) || 2.113;
-    var cards = box.querySelectorAll(".today-habit-card");
-    for(var i = 0; i < cards.length; i++){
-      var card = cards[i], wrap = card.parentNode, W = wrap ? wrap.clientWidth : 0;
+    var faces = host.querySelectorAll(".tc");
+    for(var i = 0; i < faces.length; i++){
+      var face = faces[i], par = face.parentNode, W = par ? par.clientWidth : 0;
       if(!(W > 0)) continue;
-      var h = Math.round(W / ratio / 4);
-      card.style.height = h + "px";
-      var ic = card.querySelector(".today-habit-icon");
-      if(ic){ var sz = Math.max(12, Math.round(h * 0.6)); ic.style.width = sz + "px"; ic.style.height = sz + "px"; }
+      var H = Math.max(34, Math.round(W / ratio / 4)), H4 = Math.max(H * 3, Math.round(W / ratio));
+      var open = face.classList.contains("tc-open"), reg = !!face.getAttribute("data-reg");
+      var head = face.querySelector(".tc-head"), badge = face.querySelector(".tc-badge");
+      face.style.height = ((open && !reg) ? H4 : H) + "px";
+      if(head) head.style.height = (H - 4) + "px";
+      if(badge){ var sz = Math.max(18, Math.min(30, Math.round(H * 0.62))); badge.style.width = sz + "px"; badge.style.height = sz + "px"; }
+      if(open && !reg){
+        var more = face.querySelector(".tc-more"), mt = more && more.querySelector(".tc-more-t");
+        if(mt){
+          var ms = more.querySelector(".tc-more-s"), cs = window.getComputedStyle(mt), lh = parseFloat(cs.lineHeight);
+          if(!(lh > 0)) lh = (parseFloat(cs.fontSize) || 14) * 1.3;
+          var avail = H4 - H - 2 - 26 - (ms ? ms.offsetHeight + 2 : 0);
+          var lines = Math.max(1, Math.floor(avail / lh));
+          mt.style.webkitLineClamp = String(lines);
+          mt.style.maxHeight = Math.round(lines * lh) + "px";
+        }
+      }
     }
+  }
+  // название и «сейчас» карточки погоды берём из её же разметки (api.weatherMarks отдаёт готовую карточку)
+  function wxInfo(html){
+    var d = document.createElement("div"), city = "", now = "";
+    d.innerHTML = html;
+    var c = d.querySelector(".wx-city"), t = d.querySelector(".wx-temp"), ds = d.querySelector(".wx-desc");
+    if(c) city = c.textContent || "";
+    if(t) now = t.textContent || "";
+    if(ds && ds.textContent) now += (now ? ", " : "") + ds.textContent;
+    return { city: city || "Погода", now: now };
   }
   // карточка погоды — как карточка задачи: ширина — вся строка ленты, высота = ширина / --tc-ratio, шрифт от ширины (api.weatherFit)
   function fitWeather(){
@@ -626,31 +817,6 @@
     for(var i = 0; i < cards.length; i++){
       var wrap = cards[i].parentNode, W = wrap ? wrap.clientWidth : 0;
       if(W > 0) api.weatherFit(cards[i], W);
-    }
-  }
-  // язычок над карточкой задачи: выглядывает не выше 1/5 высоты свёрнутой карточки (ширина / --tc-ratio), но не больше 1/4; текст в одну строку целиком внутри язычка
-  // (шрифт уменьшается, если место тесное). Низ язычка спрятан за карточкой (отрицательный отступ в CSS), поэтому высота = видимая часть + 14px под карточкой
-  function fitTaskTabs(){
-    var box = document.getElementById(AUTO_ID);
-    if(!box) return;
-    var ratio = parseFloat(window.getComputedStyle(document.documentElement).getPropertyValue("--tc-ratio")) || 2.113;
-    var wraps = box.querySelectorAll(".today-auto-task");
-    for(var i = 0; i < wraps.length; i++){
-      var wrap = wraps[i], tab = wrap.querySelector(".today-task-tab"), inner = wrap.querySelector(".today-task-tab-in"), slot = wrap.querySelector(".today-task-slot");
-      if(!tab || !inner || !slot) continue;
-      var W = wrap.clientWidth;
-      if(!(W > 0)) continue;
-      var h = W / ratio;
-      var base = parseFloat(window.getComputedStyle(slot).fontSize) || 14;
-      var fs = Math.max(9, Math.min(base * 0.85, 13));
-      var vis = Math.round(Math.min(h / 5, fs * 2.4));
-      vis = Math.max(vis, Math.round(fs * 1.7));
-      vis = Math.min(vis, Math.floor(h / 4));
-      if(vis < fs * 1.5) fs = Math.max(8, Math.floor(vis / 1.5));
-      tab.style.height = (vis + 14) + "px";
-      tab.style.fontSize = fs + "px";
-      inner.style.height = (vis - 2) + "px";
-      inner.style.lineHeight = (vis - 2) + "px";
     }
   }
   function openEv(c){
@@ -721,44 +887,69 @@
     var html = '';
     var evNew = []; // индексы data-i относятся к этому списку; evItems подменяем только когда DOM реально перестроен
     items.forEach(function(it, i){
+      var tm = it.noTime ? "" : hhmm(it.at);
       if(it.ev){
         var c = it.ev;
-        html += '<div class="today-auto-ev"><div class="today-ev-card ' + esc(c.cls) + '" data-i="' + evNew.length + '"' + (c.css ? ' style="' + esc(c.css) + '"' : '') + '>' +
-          '<div class="today-ev-time">' + esc(evTimeText(c)) + '</div><div class="today-ev-title">' + esc(c.title || "Без названия") + '</div></div></div>';
+        html += '<div class="today-auto-tc">' + tcCard({
+          key: "ev:" + c.id + "@" + c.at, cls: "tc-fill today-ev-card " + (c.cls || ""), style: c.css || "", attrs: ' data-i="' + evNew.length + '"',
+          icon: "cal", time: evShortTime(c), title: c.title || "Без названия", range: evTimeText(c),
+          detail: '<div class="tc-more-t">' + esc(c.title || "Без названия") + '</div>' + (c.task ? '<div class="tc-more-s">Задача календаря</div>' : ''),
+          go: true, goText: "Открыть"
+        }) + '</div>';
         evNew.push(c);
+        return;
+      }
+      if(it.trk){
+        var tk = it.trk;
+        html += '<div class="today-auto-tc">' + tcCard({
+          key: "trk:" + tk.src + "@" + tk.start, cls: "tc-fill tc-trk", style: tk.css || "", icon: TRK_ICON[tk.src] || "pulse",
+          time: hhmm(it.at), title: tk.label, meta: tk.sub || "", range: hhmm(tk.start) + "–" + hhmm(tk.end),
+          detail: '<div class="tc-more-t">' + esc(tk.label) + '</div>' + (tk.sub ? '<div class="tc-more-s">' + esc(tk.sub) + '</div>' : '')
+        }) + '</div>';
         return;
       }
       if(it.habit){
         var hb = it.habit;
-        html += '<div class="today-auto-habit"><div class="today-habit-card" style="background:' + esc(hb.color || "#b9a1ff") + ';--card-shade:' + esc(hb.shade || "#8d78df") + ';">' +
-          '<span class="today-habit-icon">' + (hb.svg || "") + '</span><span class="today-habit-title">' + esc(hb.title || "Привычка") + '</span></div></div>';
+        html += '<div class="today-auto-tc">' + tcCard({
+          key: "habit:" + hb.id + "@" + it.at, cls: "tc-fill tc-habit", style: "background:" + (hb.color || "#b9a1ff") + ";color:#fff;--tc-shade:" + (hb.shade || "#8d78df") + ";",
+          svg: hb.svg || "", icon: "check", time: tm, title: hb.title || "Привычка", nochev: true
+        }) + '</div>';
         return;
       }
-      if(it.wx){ // карточка погоды: размер и вид как у карточки задачи (ставит fitWeather), снимок погоды на момент просмотра
-        html += '<div class="today-auto-wx">' + it.wx.html + '</div>';
+      if(it.wx){ // карточка погоды: строка сверху, под ней (раскрыв) настоящая карточка, размер и вид как у карточки задачи (ставит fitWeather)
+        var wi = wxInfo(it.wx.html);
+        html += '<div class="tc-wrap today-auto-wx">' + tcCard({
+          key: "wx:" + it.wx.id, reg: true, icon: "cloud", color: KIND.wx, time: tm, title: wi.city, meta: wi.now, range: wi.city + (wi.now ? " · " + wi.now : "")
+        }) + '<div class="tc-reg"><div class="tc-reg-in">' + it.wx.html + '</div></div></div>';
         return;
       }
       if(it.stat){
-        var s = it.stat;
-        html += '<div class="today-auto-stat"><div class="today-stat-card today-stat-' + esc(s.kind || "") + '"' + (s.note ? ' data-note="' + esc(s.note) + '"' : '') + '>' +
-          (it.noTime ? '' : '<div class="today-stat-time">' + hhmm(it.at) + '</div>') +
-          '<div class="today-stat-text">' + (s.icon ? esc(s.icon) + ' ' : '') + esc(s.title) + '</div>' +
-          (s.sub ? '<div class="today-stat-sub">' + esc(s.sub) + '</div>' : '') + '</div></div>';
+        var s = it.stat, sk = STAT_ICON[s.kind] ? s.kind : "note", st = (s.icon ? s.icon + " " : "") + s.title;
+        html += '<div class="today-auto-tc">' + tcCard({
+          key: "stat:" + sk + ":" + it.at + ":" + s.title, cls: "tc-stat-" + sk, icon: STAT_ICON[sk], color: KIND[sk], time: tm, title: st, meta: s.sub || "", range: tm || "Отмечено",
+          attrs: s.note ? ' data-note="' + esc(s.note) + '"' : '',
+          detail: '<div class="tc-more-t">' + esc(st) + '</div>' + (s.sub ? '<div class="tc-more-s">' + esc(s.sub) + '</div>' : ''),
+          go: !!s.note, goText: "Открыть заметку"
+        }) + '</div>';
         return;
       }
       if(it.diaryId){
-        html += '<div class="event-row"><span class="event-time">' + hhmm(it.at) + '</span></div><div class="today-auto-diary" data-did="' + esc(it.diaryId) + '"></div>';
+        html += '<div class="today-auto-diary" data-did="' + esc(it.diaryId) + '" data-at="' + it.at + '"></div>';
         return;
       }
       var withCard = !!(it.taskId && last[it.taskId] === i);
-      if(withCard){
+      if(withCard){ // компактная строка задачи; под ней — настоящая карточка (раскрывается нажатием на строку)
         var kd = kinds[it.taskId];
-        html += '<div class="today-auto-task' + (kd === "done" ? ' is-done' : '') + (it.up ? ' is-up' : '') + '" data-tid="' + esc(it.taskId) + '" data-kind="' + kd + '">' +
-          '<div class="today-task-tab"><span class="today-task-tab-in"><span class="event-time">' + hhmm(it.at) + '</span> ' + esc(it.textCard) + '</span></div>' +
-          '<div class="today-task-slot"></div></div>';
+        html += '<div class="tc-wrap today-auto-task' + (kd === "done" ? ' is-done' : '') + (it.up ? ' is-up' : '') + '" data-tid="' + esc(it.taskId) + '" data-kind="' + kd + '">' +
+          tcCard({ key: "task:" + it.taskId, cls: it.up ? "tc-up" : "", reg: true, icon: it.icon || "send", color: TONE[it.tone] || TONE.agent, time: tm, title: it.title || it.text, meta: it.status || "", range: tm + " · " + it.textCard }) +
+          '<div class="tc-reg"><div class="tc-reg-in"><div class="today-task-slot"></div></div></div></div>';
         return;
       }
-      html += '<div class="event-row' + (it.up ? ' event-row-upcoming' : '') + '"><span class="event-time">' + hhmm(it.at) + '</span> ' + esc(it.text) + '</div>';
+      html += '<div class="today-auto-tc">' + tcCard({
+        key: "auto:" + (it.kind || "x") + ":" + it.at + ":" + (it.title || it.text), cls: it.up ? "tc-up" : "", icon: it.icon || "send", color: TONE[it.tone] || TONE.agent,
+        time: tm, title: it.title || it.text, meta: it.status || "", range: tm + (it.status ? " · " + it.status : ""),
+        detail: '<div class="tc-more-t">' + esc(it.text) + '</div>'
+      }) + '</div>';
     });
     var fresh = !box;
     if(fresh){
@@ -766,11 +957,9 @@
       box.id = AUTO_ID;
       box.className = "event-center today-auto";
       box.addEventListener("click", function(e){
-        var card = e.target && e.target.closest ? e.target.closest(".today-ev-card") : null;
-        if(card) openEv(evItems[+card.getAttribute("data-i")]);
-        var sc = e.target && e.target.closest ? e.target.closest(".today-stat-card") : null;
-        var nm = sc ? sc.getAttribute("data-note") : "";
-        if(nm && api && typeof api.openNote === "function") guarded(function(){ api.openNote(nm); })();
+        var t = e.target, face = t && t.closest ? t.closest(".tc") : null;
+        if(!face || face.getAttribute("data-diary")) return; // запись дневника: правку открывает её собственный обработчик
+        tcTap(face, !!(t.closest && t.closest(".tc-chev")));
       });
       host.appendChild(box);
     }
@@ -782,12 +971,13 @@
       cardWraps().forEach(mountCard);
       diaryWraps().forEach(mountDiary);
       try{ window.CalendarTab.paintColors(box); }catch(e){}
+      applyOpenStates();
     }else{
       syncCards();
     }
     if(host.className.indexOf("today-has-auto") < 0) host.className += " today-has-auto";
     if(fresh) relayout();
-    else{ diaryFitAll(); fitEvents(); fitHabits(); fitWeather(); fitTaskTabs(); }
+    else{ diaryFitAll(); fitCompact(); fitWeather(); }
   }
 
   // нажатие на карточку; двойное нажатие не должно дважды открывать заметку/вкладку
@@ -803,11 +993,8 @@
     var g = grid();
     if(g && api && api.applySize) api.applySize(g);
     sizeDiaryBtn();
-    fitEvents();
-    fitHabits();
+    fitCompact();
     fitWeather();
-    fitTaskTabs();
-    fitIpkd();
     diaryFitAll();
   }
   // кнопка «дневник» — та же карточка, но вдвое меньше по каждой стороне (в 4 раза по площади): ширину и --item-card-w берём от сетки
@@ -820,21 +1007,6 @@
     b.style.width = half + "px";
     b.style.setProperty("--item-card-w", half + "px");
   }
-  // высота карточки ИПКД = ширина / --tc-ratio (как у свёрнутой задачи) и число строк текста, которое в неё влезает (остальное обрезается)
-  function fitIpkd(){
-    var card = document.getElementById(IPKD_ID), text = card && card.querySelector(".today-ipkd-text");
-    if(!card || !text) return;
-    var w = card.offsetWidth;
-    if(!(w > 0)) return;
-    var ratio = parseFloat(window.getComputedStyle(document.documentElement).getPropertyValue("--tc-ratio")) || 2.113;
-    card.style.height = Math.round(w / ratio) + "px";
-    var cs = window.getComputedStyle(text);
-    var lh = parseFloat(cs.lineHeight);
-    if(!(lh > 0)) lh = (parseFloat(cs.fontSize) || 14) * 1.5;
-    var lines = Math.max(1, Math.floor((card.clientHeight - 5 - 8) / lh));
-    text.style.webkitLineClamp = String(lines);
-    text.style.maxHeight = (lines * lh + 5) + "px";
-  }
   // карточка ИПКД — отдельной строкой на всю ширину сразу под заголовком, выше колонки календаря и сетки карточек
   function addIpkdRow(text, onTap){
     var g = grid();
@@ -844,12 +1016,21 @@
     var row = document.createElement("div");
     row.className = "today-ipkd-row";
     row.id = IPKD_ID + "Row";
-    row.innerHTML = '<div class="today-ipkd-card" id="' + IPKD_ID + '"><div class="today-ipkd-text"></div></div>';
-    row.querySelector(".today-ipkd-text").textContent = text;
-    row.firstChild.addEventListener("click", guarded(onTap));
+    row.innerHTML = tcCard({
+      key: "ipkd", cls: "tc-ipkd", icon: "book", color: KIND.ipkd, title: String(text).replace(/\s+/g, " ").trim(), range: "ИПКД",
+      detail: '<div class="tc-more-t"></div>', go: true, goText: "Открыть ИПКД"
+    });
+    row.querySelector(".tc-more-t").textContent = text;
+    ipkdGo = onTap;
+    row.firstChild.id = IPKD_ID;
+    row.firstChild.addEventListener("click", function(ev){
+      var t = ev.target;
+      tcTap(row.firstChild, !!(t && t.closest && t.closest(".tc-chev")));
+    });
     // первым в обёртке — выше колонки календаря (она float:right и вставлена первой), поэтому карточка на всю ширину, а колонка начинается под ней
     g.parentNode.insertBefore(row, g.parentNode.firstChild);
     if(g.parentNode.className.indexOf("today-has-ipkd") < 0) g.parentNode.className += " today-has-ipkd";
+    applyOpenStates();
     relayout();
   }
   // лицо карточки «Мой дневник» без надписи (только пиктограмма); нажатие — новая запись в «Сегодняшней истории»
@@ -924,6 +1105,7 @@
     document.getElementById("todayTitle").textContent = titleText();
 
     diaryActiveId = "";
+    tcOpen = {};
     diaryPurgeEmpty();
     if(!viewTs) addDiaryBtn(); // новая запись — только в сегодняшний день
 
