@@ -1,5 +1,6 @@
 /* ===========================================================================
    today.js
+   Версия: 9.2 (08.12) — кнопка-фильтр в нижнем ряду экрана «Сегодня» (и экрана дня с карты дней года): нажатие раскрывает список видов карточек с галочками — «События календаря», «Скрытые события календаря», «Задачи» (задачи календаря, задачи агентам, закрытые задачи), «Служебные уведомления» («Привет» агентам), «Активности» (чтение, помодоро, тренировки), «Привычки», «Погода», «Записи дневника», «Отметки дня» (главы, цели, заметки, настроение), «ИПКД»; снятая галочка прячет такие карточки сразу, выбор помнится на этом устройстве (localStorage `todayFilter_v1`: {ключ: false}), пока что-то скрыто — кнопка «нажата»; «Показать всё» возвращает всё. Скрытое мероприятие-задача показывается, только если включены и «Скрытые события», и «Задачи». Новая запись дневника сама включает «Записи дневника». Откат: today.js 9.1.
    Версия: 9.1 (08.12) — «красная полоса» как в календаре: на сегодняшнем дне между прошедшими и будущими карточками стоит красная линия с меткой текущего времени (цвет и толщина — как у `.cal-wk-now`); метка обновляется раз в 20 секунд без перестройки карточек, линия переезжает, когда очередная карточка становится прошедшей. В нижнем ряду — кнопка «домик» (как `calendarHomeBtn`): плавно крутит ленту к красной линии (нет линии — наверх). Кнопка только на самом экране «Сегодня», на экране дня с карты дней года её нет. Откат: today.js 9.0.
    Версия: 9.0 (08.12) — структурная правка: все карточки экрана стали компактными (свёрнутый современный вид, высота как у карточки привычки: ширина / --tc-ratio / 4): значок-кружок вида карточки, время, название в одну строку, справа короткая пометка и стрелка. (1) Мероприятие календаря: нажатие раскладывает карточку до стандартного размера (ширина / --tc-ratio, как свёрнутая задача), второе нажатие открывает форму, стрелка сворачивает; одновременно раскрыта одна такая карточка. (2) Задача агенту по часам: компактная строка (цвет значка — приоритет задачи, значок — состояние, пометка — кто и что сделал), нажатие раскрывает настоящую карточку задачи под строкой (язычок-надпись заменён строкой), выполненная — серая. (3) «Привет» агентам и строки автоматизации без карточки, отметки привычек, погода, записи дневника (тап — правка в карточке задачи, как раньше), ИПКД и отметки дня — в той же компактной карточке; будущее — пунктиром; ИПКД, как мероприятие: нажатие раскрывает, второе открывает вкладку. (4) Новое: трекеры занятий из календаря (тренировки, помодоро, чтение; `CalendarTab.dayTrackers`, calendar.js 19.1) — карточки цвета трекера; отметки дня (прочитанные главы, закрытые задачи, цели, новые заметки, настроение) теперь и на самом экране «Сегодня», а не только на карте дней. Откат: today.js 8.1 и calendar.js 19.0.
    Версия: 8.1 (07.12) — серый цвет выполненной задачи (карточка и язычок) сделан намного бледнее: заливка, рамка и полоса слева. Откат: today.js 8.0.
@@ -90,6 +91,7 @@
     smile: '<circle cx="12" cy="12" r="8.5"></circle><path d="M8.5 14c1 1.6 2.2 2.3 3.5 2.3s2.5-.7 3.5-2.3"></path><path d="M9.5 10h.01M14.5 10h.01"></path>'
   };
   var HOME_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 11.5L12 4l8 7.5"></path><path d="M6 10v9a1 1 0 0 0 1 1h10a1 1 0 0 0 1-1v-9"></path><path d="M10 20v-5h4v5"></path></svg>'; // тот же «домик», что у calendarHomeBtn
+  var FLT_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 5h16l-6 7v6l-4 2v-8z"></path></svg>'; // воронка
   var NOW_ID = "todayNowLine";
   var NOW_HTML = '<div class="today-now" id="' + NOW_ID + '"><span class="today-now-t"></span><span class="today-now-l"></span></div>';
   var CHEV = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 10l5 5 5-5"></path></svg>';
@@ -126,6 +128,21 @@
     var st = document.createElement("style");
     st.id = STYLE_ID;
     st.textContent =
+      // кнопка-фильтр: список раскрывается над ней вверх (кнопка стоит у нижнего края), как «выпадающий список» заголовка карт (mapsnav.js)
+      ".today-flt-wrap{position:relative;display:block;pointer-events:none;}" +
+      ".today-flt-menu{position:absolute;right:0;bottom:calc(100% + 8px);z-index:60;width:max-content;min-width:230px;max-width:min(86vw,320px);max-height:min(65vh,460px);overflow-y:auto;" +
+        "padding:4px;background:var(--parchment);border:1px solid var(--groove-shadow);border-radius:12px;box-shadow:0 6px 18px rgba(0,0,0,.28);" +
+        "font-family:\"Segoe UI\",\"Tahoma\",sans-serif;font-weight:normal;pointer-events:auto;}" +
+      ".today-flt-item{display:flex;align-items:center;width:100%;box-sizing:border-box;padding:9px 10px;margin:0;background:none;border:none;border-radius:8px;" +
+        "font-size:14px;color:var(--ink);text-align:left;cursor:pointer;-webkit-tap-highlight-color:transparent;}" +
+      ".today-flt-item:disabled{opacity:.4;cursor:default;}" +
+      ".today-flt-box{flex-shrink:0;width:20px;height:20px;margin-right:10px;box-sizing:border-box;border:1.5px solid var(--groove-shadow);border-radius:5px;background:#fffef8;color:transparent;display:flex;align-items:center;justify-content:center;}" +
+      ".today-flt-box svg{width:14px;height:14px;}" +
+      ".today-flt-item.on .today-flt-box{background:var(--wood);border-color:var(--wood-dark);color:var(--parchment);}" +
+      ".today-flt-t{min-width:0;display:block;}" +
+      ".today-flt-t small{display:block;margin-top:1px;font-size:11.5px;opacity:.65;}" +
+      ".today-flt-sep{height:1px;margin:4px 6px;background:var(--groove-shadow);opacity:.6;}" +
+      ".today-flt-all .today-flt-t{color:var(--wood);font-weight:bold;}" +
       ".today-cards-tab .item-card:active{filter:brightness(.94);}" +
       // кнопка «дневник» — то же лицо, что у карточки «Мой дневник», но вдвое меньше по каждой стороне (ширину и --item-card-w ставит relayout) и только пиктограмма
       ".today-cards-tab .item-card.today-diary-btn{justify-self:start;}" +
@@ -204,6 +221,149 @@
     document.head.appendChild(st);
   }
   function grid(){ return document.getElementById(GRID_ID); }
+
+  // ---------------------------------------------------------------- фильтр видимости карточек (кнопка в нижнем ряду)
+  // ключ → показывать ли; хранится только то, что выключено ({ключ: false}); на этом устройстве, общий для «Сегодня» и экрана дня
+  var FILTER_KEY = "todayFilter_v1";
+  var FLT_BTN_ID = "todayFilterBtn";
+  var FLT_DEFS = [
+    { k: "ev",       t: "События календаря" },
+    { k: "evHid",    t: "Скрытые события календаря" },
+    { k: "tasks",    t: "Задачи", s: "календаря, агентам, закрытые" },
+    { k: "service",  t: "Служебные уведомления", today: true },
+    { k: "activity", t: "Активности", s: "чтение, помодоро, тренировки" },
+    { k: "habit",    t: "Привычки" },
+    { k: "weather",  t: "Погода" },
+    { k: "diary",    t: "Записи дневника" },
+    { k: "marks",    t: "Отметки дня", s: "главы, цели, заметки, настроение" },
+    { k: "ipkd",     t: "ИПКД", today: true }
+  ];
+  var fltOff = null;     // кэш {ключ: true} — выключенные виды
+  var fltMenu = null;    // раскрытый список
+  var fltBound = false;  // нажатие мимо списка закрывает его (один обработчик на документ)
+  var ipkdText = "";     // текст карточки ИПКД, когда он найден (чтобы вернуть карточку без повторного запроса)
+
+  function fltLoad(){
+    if(fltOff) return fltOff;
+    var o = null;
+    try{ o = JSON.parse(localStorage.getItem(FILTER_KEY) || "{}"); }catch(e){ o = null; }
+    fltOff = {};
+    if(o && typeof o === "object") Object.keys(o).forEach(function(k){ if(o[k] === false) fltOff[k] = true; });
+    return fltOff;
+  }
+  function fltSave(){
+    var o = {};
+    Object.keys(fltLoad()).forEach(function(k){ o[k] = false; });
+    try{ localStorage.setItem(FILTER_KEY, JSON.stringify(o)); }catch(e){}
+  }
+  function fltOn(k){ return !fltLoad()[k]; }
+  function fltAnyOff(){
+    var off = fltLoad();
+    return FLT_DEFS.some(function(d){ return off[d.k] && !(d.today && viewTs); });
+  }
+  // виден ли элемент ленты при текущем выборе
+  function fltShows(it){
+    if(it.ev){
+      var c = it.ev, hid = /\bcal-hid\b/.test(c.cls || "");
+      if(hid && !fltOn("evHid")) return false;
+      return c.task ? fltOn("tasks") : (hid || fltOn("ev"));
+    }
+    if(it.kind === "hello") return fltOn("service");
+    if(it.kind === "task" || it.taskId) return fltOn("tasks");
+    if(it.trk) return fltOn("activity");
+    if(it.habit) return fltOn("habit");
+    if(it.wx) return fltOn("weather");
+    if(it.diaryId) return fltOn("diary");
+    if(it.stat) return it.stat.kind === "task" ? fltOn("tasks") : fltOn("marks");
+    return true;
+  }
+  function fltPaintBtn(){
+    var b = document.getElementById(FLT_BTN_ID);
+    if(!b) return;
+    var any = fltAnyOff();
+    if(any) b.classList.add("pressed"); else b.classList.remove("pressed");
+    b.title = any ? "Часть карточек скрыта — настроить" : "Какие карточки показывать";
+  }
+  function fltClose(){
+    if(fltMenu && fltMenu.parentNode) fltMenu.parentNode.removeChild(fltMenu);
+    fltMenu = null;
+    var b = document.getElementById(FLT_BTN_ID);
+    if(b) b.setAttribute("aria-expanded", "false");
+  }
+  // ИПКД стоит вне ленты (строка над сеткой): прячем и возвращаем отдельно
+  function syncIpkd(){
+    var row = document.getElementById(IPKD_ID + "Row"), g = grid();
+    if(!g || !g.parentNode) return;
+    if(viewTs || !ipkdText || !fltOn("ipkd")){
+      if(row && row.parentNode){
+        row.parentNode.removeChild(row);
+        g.parentNode.className = g.parentNode.className.replace(/\s*today-has-ipkd\b/g, "");
+        relayout();
+      }
+      return;
+    }
+    if(!row && api) addIpkdRow(ipkdText, function(){ api.openIpkd(); });
+  }
+  function fltApply(){
+    fltPaintBtn();
+    syncIpkd();
+    paintAuto();
+  }
+  function fltFillMenu(menu){
+    var html = "", n = 0;
+    FLT_DEFS.forEach(function(d){
+      if(d.today && viewTs) return; // «Привета» агентам и ИПКД за прошлый день нет
+      n++;
+      html += '<button type="button" class="today-flt-item' + (fltOn(d.k) ? ' on' : '') + '" data-k="' + d.k + '" role="menuitemcheckbox" aria-checked="' + (fltOn(d.k) ? 'true' : 'false') + '">' +
+        '<span class="today-flt-box"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"></path></svg></span>' +
+        '<span class="today-flt-t">' + esc(d.t) + (d.s ? '<small>' + esc(d.s) + '</small>' : '') + '</span></button>';
+    });
+    html += '<div class="today-flt-sep"></div><button type="button" class="today-flt-item today-flt-all" data-all="1"' + (fltAnyOff() ? '' : ' disabled') + '><span class="today-flt-t">Показать всё</span></button>';
+    menu.innerHTML = html;
+  }
+  function fltOpen(wrap){
+    fltClose();
+    var menu = document.createElement("div");
+    menu.className = "today-flt-menu";
+    menu.setAttribute("role", "menu");
+    fltFillMenu(menu);
+    menu.addEventListener("click", function(e){
+      var t = e.target, it = t && t.closest ? t.closest(".today-flt-item") : null;
+      e.stopPropagation(); // перерисованный список не должен считаться «нажатием мимо»
+      if(!it || it.disabled) return;
+      var off = fltLoad();
+      if(it.getAttribute("data-all")){
+        fltOff = {};
+      }else{
+        var k = it.getAttribute("data-k");
+        if(off[k]) delete off[k]; else off[k] = true;
+      }
+      fltSave();
+      fltFillMenu(menu); // список остаётся открытым: можно переключить несколько видов подряд
+      fltApply();
+    });
+    wrap.appendChild(menu);
+    fltMenu = menu;
+    var b = document.getElementById(FLT_BTN_ID);
+    if(b) b.setAttribute("aria-expanded", "true");
+  }
+  function fltBind(){
+    var b = document.getElementById(FLT_BTN_ID);
+    if(!b) return;
+    b.addEventListener("click", function(e){
+      e.stopPropagation();
+      if(fltMenu) fltClose(); else fltOpen(b.parentNode);
+    });
+    fltPaintBtn();
+    if(fltBound) return;
+    fltBound = true;
+    document.addEventListener("click", function(e){
+      if(!fltMenu) return;
+      var t = e.target;
+      if(t && t.closest && t.closest(".today-flt-wrap")) return;
+      fltClose();
+    });
+  }
 
   // ---------------------------------------------------------------- блок «Автоматизации»
   // Каждый источник — функция (day, now) → [{at, text, up}]: at — время события (мс), text — фраза целиком, up — событие ещё впереди или не закончено
@@ -401,13 +561,16 @@
     return viewTs ? [diaryItems, eventItems, trackerItems, habitItems, weatherItems, activityItems] : [helloItems, taskItems, diaryItems, eventItems, trackerItems, habitItems, weatherItems, activityItems];
   }
 
+  var allHidden = false; // в ленте есть карточки, но фильтр скрыл их все
   function collectAuto(){
     var day = dayInfo(), now = Date.now(), all = [];
     sources().forEach(function(src){
       try{ all = all.concat(src(day, now) || []); }catch(e){}
     });
     all.sort(function(a, b){ return a.at - b.at; });
-    return all;
+    var shown = all.filter(function(it){ try{ return fltShows(it); }catch(e){ return true; } });
+    allHidden = !!all.length && !shown.length; // всё есть, но выключено фильтром
+    return shown;
   }
   // ---- настоящие карточки задач под строками автоматизации
   function taskAliveNow(id){
@@ -661,6 +824,7 @@
   }
   // нажатие на кнопку: новая запись встаёт в историю по времени, сразу развёрнута и с фокусом в поле
   function newDiaryEntry(){
+    if(!fltOn("diary")){ delete fltLoad().diary; fltSave(); fltPaintBtn(); } // скрытая фильтром запись была бы невидимой
     if(diaryEditing()){ try{ document.activeElement.blur(); }catch(err){} } // предыдущая правка сохранится и свернётся
     var list = diaryLoad();
     var e = { id: "d" + Date.now().toString(36) + Math.floor(Math.random() * 46656).toString(36), at: Date.now(), text: "" };
@@ -839,16 +1003,17 @@
     var g = grid();
     if(!g || !g.parentNode) return;
     var el = document.getElementById("todayDayEmpty");
-    on = !!(on && dayMode && !hasExtras);
+    var hiddenAll = !!(on && allHidden); // фильтр скрыл всё — подсказка есть и на самом «Сегодня»
+    on = !!(on && (hiddenAll || (dayMode && !hasExtras)));
+    var txt = hiddenAll ? "Все карточки скрыты кнопкой-фильтром внизу." : (viewTs ? "В этот день ничего не отмечено." : "Сегодня пока ничего не отмечено.");
     if(on && !el){
       el = document.createElement("div");
       el.id = "todayDayEmpty";
       el.className = "mood-diagram-empty";
-      el.textContent = viewTs ? "В этот день ничего не отмечено." : "Сегодня пока ничего не отмечено.";
       g.parentNode.appendChild(el);
-    }else if(!on && el && el.parentNode){
-      el.parentNode.removeChild(el);
     }
+    if(on) el.textContent = txt;
+    else if(el && el.parentNode) el.parentNode.removeChild(el);
   }
   // комментарий дня и комментарии карты над лентой (разметку и правку отдаёт my.js: api.dayExtras / api.dayExtrasMount)
   function mountExtras(){
@@ -1127,9 +1292,12 @@
     c.innerHTML =
       '<h3 class="common-tab-title" id="todayTitle"></h3>' +
       '<div class="mdeditor-tab item-cards-tab today-cards-tab"><div class="item-cards-grid" id="' + GRID_ID + '"></div></div>' +
-      (dayMode ? '' : '<div class="mdeditor-fab-row"><button type="button" class="mdeditor-fab-btn" id="todayHomeBtn" title="Сейчас" aria-label="К текущему времени">' + HOME_SVG + '</button></div>');
+      '<div class="mdeditor-fab-row"><span class="today-flt-wrap"><button type="button" class="mdeditor-fab-btn" id="' + FLT_BTN_ID + '" aria-haspopup="menu" aria-expanded="false" aria-label="Какие карточки показывать">' + FLT_SVG + '</button></span>' +
+      (dayMode ? '' : '<button type="button" class="mdeditor-fab-btn" id="todayHomeBtn" title="Сейчас" aria-label="К текущему времени">' + HOME_SVG + '</button>') + '</div>';
     var homeBtn = document.getElementById("todayHomeBtn");
     if(homeBtn) homeBtn.addEventListener("click", goNow);
+    fltMenu = null;
+    fltBind();
     document.getElementById("todayTitle").textContent = titleText();
 
     diaryActiveId = "";
@@ -1138,12 +1306,14 @@
     if(!viewTs) addDiaryBtn(); // новая запись — только в сегодняшний день
 
     // ИПКД — только если публикация загружена и текст нашёлся; до ответа на экране ничего про неё нет (за прошлый день её нет вовсе)
+    ipkdText = "";
     var p = null;
     try{ p = viewTs ? null : (api.ipkdPreview && api.ipkdPreview()); }catch(e){ p = null; }
     if(p && typeof p.then === "function"){
       p.then(function(text){
         if(token !== renderToken || !text || !grid()) return;
-        addIpkdRow(String(text), function(){ api.openIpkd(); });
+        ipkdText = String(text);
+        if(fltOn("ipkd")) addIpkdRow(ipkdText, function(){ api.openIpkd(); });
       }, function(){});
     }
     mountExtras();
