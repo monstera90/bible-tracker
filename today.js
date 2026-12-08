@@ -1,5 +1,6 @@
 /* ===========================================================================
    today.js
+   Версия: 12.6 (09.12) — свайп по экрану «Сегодня» листает дни: палец вправо — на день назад (вчера, позавчера…), влево — на день вперёд (завтра…), без ограничений. Работает и на экране дня с карты дней года. Жест не срабатывает, если он начался на поле ввода, в правимой карточке, в нижнем ряду кнопок, в открытом списке («+», фильтр), в горизонтально прокручиваемом месте или у самого края экрана (там системный жест «назад»); нужен заметный горизонтальный путь (от 70 px, заметно больше вертикального). Экран, открытый как «Сегодня», при возврате на сегодняшний день снова становится полным (кнопки «+» и «домик» возвращаются). Откат: today.js 12.5.
    Версия: 12.5 (09.12) — на экране «Вид карточек» задачи разделены на две строки: «Задачи неотмеченные» (агентам, в работе; `task`) и «Задачи отмеченные» (выполненные, серые; `taskdone`) — вид по умолчанию выбирается для каждой отдельно. Какая из двух — решает состояние задачи в момент появления карточки на экране (`taskKindNow`). Старая настройка «Задачи: развёрнута» переносится на обе строки один раз (маркер `split2` в `todayDefaults_v1`). Объединение выполненных подряд (`isDoneCard`) явно берёт только отмеченные (выполненные) задачи: неотмеченные в группу не попадают; стоящая между выполненными неотмеченная (как и любая другая) карточка прерывает ряд — получаются две отдельные группы. Откат: today.js 12.4.
    Версия: 12.4 (09.12) — меню «+» без рамки, подложки и тени: пиктограмма стоит над кнопкой сама. Откат: today.js 12.3.
    Версия: 12.3 (08.12) — зелёная карточка «дневник» под ИПКД убрана. В нижнем ряду экрана «Сегодня» (не на экране другого дня) рядом с «домиком» кнопка «+» (`todayAddBtn`): нажатие раскрывает над ней пиктограммы того, что можно добавить. Пока одна — «Запись того, что произошло» (то же лицо, что было у зелёной карточки: половина высоты и половина ширины обычной карточки, только пиктограмма); нажатие добавляет запись в ленту, как раньше делала карточка (`newDiaryEntry`). Остальные пиктограммы добавятся позже (`ADD_ITEMS`). Откат: today.js 12.2.
@@ -79,6 +80,7 @@
   var diaryActiveId = ""; // запись, которая сейчас правится (пустая запись без правки не показывается и стирается)
   var dayMode = false;   // экран открыт с карты дней года (renderDay), а не вкладкой «Сегодня»
   var viewTs = 0;        // начало показанного дня (мс); 0 — сегодня
+  var rootToday = true;  // экран открыт как «Сегодня» (а не с карты дней года): при листании свайпом возврат на сегодня даёт полный экран
 
   var tcOpen = {};       // ключ карточки → раскрыта (компактные карточки ленты); сбрасывается при каждой полной отрисовке экрана
   var tcAllOpen = false; // нажата «Развернуть все»: «открывающие» карточки (событие, заметка, ИПКД) раскрыты вместе, а не по одной; снимается «Свернуть все» и полной отрисовкой
@@ -183,6 +185,10 @@
       // кнопка «дневник» — то же лицо, что у карточки «Мой дневник», но вдвое меньше по каждой стороне (ширину и --item-card-w ставит relayout) и только пиктограмма
       ".today-cards-tab .item-card.today-diary-btn{justify-self:start;}" +
       // меню «+»: над кнопкой вверх, ряд пиктограмм-плиток (плитка — половина ширины и высоты обычной карточки, размер ставит sizeAddTiles)
+      "@keyframes todaySwL{from{opacity:.2;transform:translateX(-26px);}to{opacity:1;transform:translateX(0);}}" +
+      "@keyframes todaySwR{from{opacity:.2;transform:translateX(26px);}to{opacity:1;transform:translateX(0);}}" +
+      ".today-sw-in-l{animation:todaySwL .22s ease-out;}" +
+      ".today-sw-in-r{animation:todaySwR .22s ease-out;}" +
       ".today-add-menu{position:absolute;right:0;bottom:calc(100% + 8px);z-index:60;width:max-content;max-width:86vw;box-sizing:border-box;display:flex;flex-wrap:wrap;padding:0;" +
         "background:none;border:0;border-radius:0;box-shadow:none;pointer-events:auto;}" +
       ".today-add-menu .item-card.today-diary-btn{position:relative;margin:0 4px;cursor:pointer;flex:0 0 auto;}" +
@@ -1721,12 +1727,17 @@
   }
 
   function render(a){
+    rootToday = true;
     dayMode = false;
     viewTs = 0;
     build(a);
   }
   // экран дня с карты дней года: сегодня — тот же полный экран «Сегодня», другой день — его лента карточек
   function renderDay(a, ts){
+    rootToday = false;
+    showDay(a, ts);
+  }
+  function showDay(a, ts){
     var n = new Date(), today = new Date(n.getFullYear(), n.getMonth(), n.getDate()).getTime();
     var d = new Date(Number(ts) || today), s = new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
     dayMode = true;
@@ -1768,6 +1779,7 @@
     fltMenu = null;
     fltBind();
     addBind();
+    swBind();
     document.getElementById("todayTitle").textContent = titleText();
 
     diaryActiveId = "";
@@ -1794,6 +1806,72 @@
     if(window.requestAnimationFrame) requestAnimationFrame(relayout);
     setTimeout(relayout, 150);
     watch();
+  }
+
+  // ---------------------------------------------------------------- свайп листает дни
+  var SW_MIN = 70, SW_EDGE = 24, sw = null, swBound = false;
+  function swipeScreenOn(){
+    var c = scrollHost();
+    return !!(api && c && grid() && document.getElementById("todayTitle") && !document.getElementById("todayDefaultsScreen"));
+  }
+  // можно ли начать жест с этого места: не поле ввода, не нижний ряд кнопок, не открытый список, не горизонтально прокручиваемое место
+  function swipeStartOk(t){
+    var c = scrollHost();
+    if(!t || !t.closest || !c || !c.contains(t)) return false;
+    if(t.closest("input,textarea,select,[contenteditable=''],[contenteditable='true'],.mdeditor-fab-row,.today-add-menu,.today-flt-menu")) return false;
+    for(var el = t; el && el !== c; el = el.parentNode){
+      if(el.nodeType !== 1) continue;
+      if(el.scrollWidth > el.clientWidth + 2){
+        var ox = window.getComputedStyle(el).overflowX;
+        if(ox === "auto" || ox === "scroll") return false;
+      }
+    }
+    return true;
+  }
+  function goDay(delta, dir){
+    if(!api) return;
+    var n = new Date(), today = new Date(n.getFullYear(), n.getMonth(), n.getDate()).getTime();
+    var cur = viewTs ? viewTs : today, d = new Date(cur);
+    var target = new Date(d.getFullYear(), d.getMonth(), d.getDate() + delta).getTime();
+    if(diaryEditing()){ try{ document.activeElement.blur(); }catch(err){} }
+    fltClose();
+    addClose();
+    if(rootToday && target === today) render(api); else showDay(api, target);
+    var c = scrollHost();
+    if(c) c.scrollTop = 0;
+    // короткий выезд нового дня со стороны жеста
+    var cls = dir > 0 ? "today-sw-in-l" : "today-sw-in-r", els = c ? c.querySelectorAll("#todayTitle, .today-cards-tab") : [];
+    Array.prototype.forEach.call(els, function(el){
+      el.className += " " + cls;
+      setTimeout(function(){ el.className = el.className.replace(/\s*today-sw-in-[lr]\b/g, ""); }, 260);
+    });
+  }
+  function swBind(){
+    if(swBound) return;
+    swBound = true;
+    document.addEventListener("touchstart", function(e){
+      sw = null;
+      if(!e.touches || e.touches.length !== 1 || !swipeScreenOn()) return;
+      var t = e.touches[0];
+      if(t.clientX < SW_EDGE || t.clientX > (window.innerWidth || 0) - SW_EDGE) return;
+      if(!swipeStartOk(e.target) || anyCardEditing()) return;
+      sw = { x: t.clientX, y: t.clientY, at: Date.now(), bad: false };
+    }, { passive: true, capture: true });
+    document.addEventListener("touchmove", function(e){
+      if(!sw) return;
+      if(e.touches && e.touches.length > 1){ sw = null; return; }
+      var t = e.touches[0], dy = Math.abs(t.clientY - sw.y), dx = Math.abs(t.clientX - sw.x);
+      if(dy > 24 && dy > dx * 0.6) sw.bad = true; // это прокрутка вниз/вверх
+    }, { passive: true, capture: true });
+    document.addEventListener("touchend", function(e){
+      var g = sw;
+      sw = null;
+      if(!g || g.bad || !e.changedTouches || !e.changedTouches.length || !swipeScreenOn()) return;
+      var t = e.changedTouches[0], dx = t.clientX - g.x, dy = t.clientY - g.y;
+      if(Math.abs(dx) < SW_MIN || Math.abs(dx) < Math.abs(dy) * 2 || Date.now() - g.at > 900) return;
+      try{ var selo = window.getSelection && window.getSelection(); if(selo && !selo.isCollapsed) return; }catch(err){} // выделяют текст — не листаем
+      goDay(dx > 0 ? -1 : 1, dx > 0 ? 1 : -1);
+    }, { passive: true, capture: true });
   }
 
   window.addEventListener("resize", function(){ relayout(); });
