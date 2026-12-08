@@ -1,6 +1,7 @@
 /* ===========================================================================
    my.js
    Основная логика приложения «График чтения Библии»
+    Версия: 179.0 (08.12) — структурная правка: файлы по Wi-Fi любого размера. Лимит 24 МБ на книги снят: файл едет кусками по 1,5 МБ (`lanPullFileChunked` у получателя, `lanReadFileSlice` у отдающего; запрос `bookget` теперь принимает смещение `o` и размер `n`), а не одной строкой base64. Условия общие для любых видов файлов (книги, в будущем картинки, видео и т.д.): `lanFileSizeAllowed(size)` / `lanMyFileLimit()`. Единственное исключение — Андроид 10 и ниже (API ≤ 29, `isOldAndroidForLan`): там файлы больше 10 МБ по Wi-Fi идут, только если на этом устройстве включена новая галочка «Это устройство на Андроид 10 или ниже. Передавать через вай-фай файлы более 10 мб?» (вкладка «Синхронизация», показывается только на таких устройствах, локальный флаг `bibleLanBigFilesEnabled_v1`). Список книг теперь несёт `max` (до какого размера устройство принимает; нет поля — сосед старой версии, ему и от него не больше прежних 24 МБ). Под галочками виден ход приёма большой книги. `saveBookFile` не копирует буфер, когда он и так целый (меньше памяти на больших файлах). Откат: my.js 178.3.
     Версия: 178.3 (08.12) — «Проверка обновлений»: под галочкой «Я хочу получать все последние обновления первым» новая галочка «Получать обновления приложения с других устройств этого аккаунта» (только в APK с мостом `apkSetPeer`, ApkUpdater 2.3): если на соседнем устройстве аккаунта (по Wi-Fi / точке доступа, как книги) стоит более новая сборка приложения, она передаётся сюда кусками (каналы `apk` / `apkget` / `apkpoke`, раздел «ОБНОВЛЕНИЕ ПРИЛОЖЕНИЯ ПО WI-FI» в конце файла), проверяется (SHA-256, versionCode) и появляется на этой вкладке с обычной кнопкой «Скачать и установить». Работает при включённой «Использовать вай-фай соединение…» (вкладка «Дополнительные возможности»). Откат: my.js 178.2.
     Версия: 178.2 (08.12) — книги больше не ходят через интернет совсем. Облачный реестр и реле книг (`files/books`, `fileBlobs/books`, заявки) отключены намертво (`isBooksCloudSyncDisabled`): книга не регистрируется, не заливается, не скачивается и не удаляется через облако, сверка `syncFileRegistry("books")` больше не вызывается. Книги передаёт только Wi-Fi / точка доступа (раздел «КНИГИ ПО WI-FI» в конце файла, lansync.js 1.1): канал `books` обменивается списками {хэш → имя, размер, метка}, применяет чужие удаления, а недостающее инициатор докачивает запросом `bookget`; если у меня есть то, чего нет у соседа, `bookpoke` просит его сверить и докачать самому. Удаление — метка-«надгробие» в `bibleBooksLanStamps_v1` (побеждает большая метка; повторная загрузка той же книги её снимает); файл больше 24 МБ по Wi-Fi не передаётся. Настройки: на вкладке «Синхронизация» новый заголовок «Синхронизация через Wi-Fi или точку доступа» — под ним галочка «Использовать вай-фай соединение…» (переехала с вкладки «Дополнительные возможности») и ниже «Синхронизировать книги» (прежний локальный флаг `bibleBooksSyncEnabled_v1`, теперь он про Wi-Fi); облачная галочка называется «…синхронизацию изображений». Нужен lansync.js 1.1. Откат: my.js 178.1, lansync.js 1.0.
     Версия: 178.1 (08.12) — «Проверка обновлений»: над заголовком галочка «Я хочу получать все последние обновления первым» (только в APK с мостом `apkSetEarly`, ApkUpdater 2.2): без неё диалог о новой сборке приложения приходит не чаще раза в неделю, с ней — о каждой сборке, как раньше. Ручная проверка и установка работают всегда. Откат: my.js 178.0.
@@ -13487,7 +13488,8 @@
   // Сохраняет один файл книги в books/ (OPFS) с дедупликацией по хэшу содержимого. bytes —
   // Uint8Array. Возвращает Promise<{added, name, hash, size}> — added=false.
   function saveBookFile(name, bytes){
-    var buf = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength);
+    // буфер и так целиком наш — не копируем (на больших файлах копия — лишние десятки мегабайт)
+    var buf = (bytes.byteOffset === 0 && bytes.byteLength === bytes.buffer.byteLength) ? bytes.buffer : bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength);
     return getBooksDirHandle().then(function(dir){
       return sha256Hex(buf).then(function(hash){
         return loadBooksManifest(dir).then(function(manifest){
@@ -13637,9 +13639,47 @@
   var FILE_SYNC_SIZE_LIMIT_BYTES = 7 * 1024 * 1024;
   var FILE_SYNC_SIZE_WARNING = "Файл слишком большой и не будет синхронизирован автоматически. Перенесите его на другие устройства вручную.";
   var FILE_FORMS = ["файл", "файла", "файлов"];
-  // Книги по Wi-Fi (08.12): больше этого размера книга по сети не передаётся (тело запроса/ответа целиком едет строкой base64 через мост оболочки).
-  var BOOKS_LAN_MAX_BYTES = 24 * 1024 * 1024;
-  var BOOKS_LAN_SIZE_WARNING = "Файл больше 24 МБ и не будет передаваться на другие устройства по Wi-Fi. Перенесите его вручную.";
+  // Файлы по Wi-Fi (08.12): размер не ограничен — файл едет кусками по LAN_FILE_CHUNK (см. lanPullFileChunked в разделе «СИНХРОНИЗАЦИЯ ПО WI-FI»),
+  // а не одной строкой base64 через мост оболочки. Исключение — Андроид 10 и ниже (API ≤ 29): файлы больше 10 МБ там идут по Wi-Fi, только если на ЭТОМ
+  // устройстве включена галочка «Это устройство на Андроид 10 или ниже. Передавать через вай-фай файлы более 10 мб?» (вкладка «Синхронизация», видна
+  // только на таких устройствах; локальный флаг, как «Синхронизировать книги»). Условие общее для всех видов файлов: любой новый канал файлов спрашивает
+  // lanFileSizeAllowed(size) и качает через lanPullFileChunked — отдельных лимитов под каждый вид файла не заводить.
+  var LAN_FILE_CHUNK = 1536 * 1024;
+  var LAN_OLD_ANDROID_MAX_SDK = 29;
+  var LAN_OLD_ANDROID_LIMIT_BYTES = 10 * 1024 * 1024;
+  var LAN_LEGACY_PEER_LIMIT_BYTES = 24 * 1024 * 1024; // сосед прежней версии не сообщает свой предел и не умеет кусками: ему и от него — не больше прежних 24 МБ
+  var LAN_BIG_FILES_KEY = "bibleLanBigFilesEnabled_v1";
+  var LAN_FILE_SIZE_WARNING = "Файл больше 10 МБ, а это устройство на Андроид 10 или ниже: по Wi-Fi он не передаётся. Включите галочку в «Синхронизации» или перенесите файл вручную.";
+  var lanAndroidSdkCache = 0;
+  // Версия Андроида (API) из оболочки; 0 — не удалось узнать (тогда устройство считается новым: без ограничений и без галочки)
+  function getAndroidSdk(){
+    if(lanAndroidSdkCache > 0) return lanAndroidSdkCache;
+    try{
+      var n = window.LifeTrackerNative;
+      if(n && typeof n.getAppInfo === "function"){
+        var info = JSON.parse(String(n.getAppInfo() || "{}"));
+        if(info && info.sdk > 0) lanAndroidSdkCache = info.sdk | 0;
+      }
+    }catch(e){}
+    return lanAndroidSdkCache;
+  }
+  function isOldAndroidForLan(){
+    var sdk = getAndroidSdk();
+    return sdk > 0 && sdk <= LAN_OLD_ANDROID_MAX_SDK;
+  }
+  function getLanBigFilesEnabled(){
+    try{ return localStorage.getItem(LAN_BIG_FILES_KEY) === "1"; }catch(e){ return false; }
+  }
+  function setLanBigFilesEnabled(value){
+    try{ localStorage.setItem(LAN_BIG_FILES_KEY, value ? "1" : "0"); }catch(e){}
+  }
+  // Предел размера файла для передачи по Wi-Fi на этом устройстве: Infinity — без ограничений
+  function lanMyFileLimit(){
+    return (isOldAndroidForLan() && !getLanBigFilesEnabled()) ? LAN_OLD_ANDROID_LIMIT_BYTES : Infinity;
+  }
+  function lanFileSizeAllowed(size){
+    return !(size > lanMyFileLimit());
+  }
   function fileExceedsSyncSizeLimit(size){
     return typeof size === "number" && size > FILE_SYNC_SIZE_LIMIT_BYTES;
   }
@@ -14683,7 +14723,7 @@
       }).then(function(result){
         if(result.added){
           var msg = "Книга сохранена.";
-          if(result.size > BOOKS_LAN_MAX_BYTES) msg += " " + BOOKS_LAN_SIZE_WARNING;
+          if(!lanFileSizeAllowed(result.size)) msg += " " + LAN_FILE_SIZE_WARNING;
           setStatusFn(msg, false);
         } else {
           setStatusFn("Такая книга уже была загружена раньше (файл \u00AB" + result.name + "\u00BB).", false);
@@ -14714,7 +14754,7 @@
         function next(i){
           if(i >= bookFiles.length){
             var msg = "Загружено книг: " + added + (skipped ? ", уже было: " + skipped : "") + ".";
-            if(tooBig) msg += " Слишком большие для передачи по Wi-Fi, перенесите вручную: " + tooBig + " " + pluralRu(tooBig, FILE_FORMS) + ".";
+            if(tooBig) msg += " Больше 10 МБ — по Wi-Fi не передаются (Андроид 10 или ниже, галочка в «Синхронизации» выключена), перенесите вручную: " + tooBig + " " + pluralRu(tooBig, FILE_FORMS) + ".";
             setStatusFn(msg, false);
             return;
           }
@@ -14723,7 +14763,7 @@
           saveBookFile(baseName, entry.data).then(function(result){
             if(result.added){
               added++;
-              if(result.size > BOOKS_LAN_MAX_BYTES) tooBig++;
+              if(!lanFileSizeAllowed(result.size)) tooBig++;
               registerBookInRegistry(result.hash, result.name, result.size);
             }
             else skipped++;
@@ -21720,7 +21760,11 @@
         '<div class="settings-row"><span>Использовать вай-фай соединение или точку доступа для синхронизации устройств в рамках этого аккаунта</span><input type="checkbox" id="settingsLanSyncCb"' + (isLanSyncEnabled() ? " checked" : "") + '></div>' +
         '<div class="modal-note" id="settingsLanSyncNote" style="display:none;"></div>' +
         '<div class="settings-row"><span>Синхронизировать книги</span><input type="checkbox" id="settingsBooksSyncCb"' + (booksSyncOn ? " checked" : "") + '></div>' +
-        '<div class="modal-note">Книги передаются только по Wi-Fi или точке доступа (нужна галочка выше) — через интернет они не ходят. Файл больше 24 МБ не передаётся.</div>'
+        '<div class="modal-note">Книги передаются только по Wi-Fi или точке доступа (нужна галочка выше) — через интернет они не ходят.</div>' +
+        // только Андроид 10 и ниже: файлы больше 10 МБ (книги, видео, картинки и любые другие) по Wi-Fi идут, только если галочка включена
+        (isOldAndroidForLan() ?
+          '<div class="settings-row"><span>Это устройство на Андроид 10 или ниже. Передавать через вай-фай файлы более 10 мб? Это могут быть книги, видео, изображения и прочее.</span><input type="checkbox" id="settingsLanBigFilesCb"' + (getLanBigFilesEnabled() ? " checked" : "") + '></div>'
+          : '')
         : '') +
       (syncId ?
         '<div id="settingsSyncBlock">' +
@@ -21824,6 +21868,15 @@
       booksSyncCb.addEventListener("change", function(){
         setBooksSyncEnabled(this.checked);
         if(this.checked) lanSyncSoon(); // сразу сверить книги с устройствами рядом
+      });
+    }
+
+    // «Это устройство на Андроид 10 или ниже. Передавать через вай-фай файлы более 10 мб?»: локальный флаг этого устройства; есть только на Андроид 10 и ниже
+    var lanBigFilesCb = document.getElementById("settingsLanBigFilesCb");
+    if(lanBigFilesCb){
+      lanBigFilesCb.addEventListener("change", function(){
+        setLanBigFilesEnabled(this.checked);
+        lanSyncSoon(); // список файлов изменился (крупные появились или пропали) — сверить с устройствами рядом
       });
     }
   }
@@ -32330,20 +32383,81 @@
     ];
   }
 
-  // ===================== КНИГИ ПО WI-FI (178.2, 08.12) =====================
+  // ---------- общее для любых файлов по Wi-Fi: передача кусками (179.0) ----------
+  // Новый вид файлов (картинки, видео …) подключается так же, как книги: у отдающего пассивный канал читает кусок через lanReadFileSlice,
+  // у получателя followUp качает через lanPullFileChunked; размер проверяется через lanFileSizeAllowed (своё) и lanPeerFileLimit (соседа).
+  // Читает кусок [o, o+n) файла, не загружая в память весь файл.
+  function lanReadFileSlice(file, o, n){
+    return file.slice(o, Math.min(o + n, file.size)).arrayBuffer();
+  }
+  // До какого размера сосед принимает файлы (по его списку): `max` > 0 — этот размер, 0 — без предела, нет поля — сосед прежней версии
+  function lanPeerFileLimit(remote){
+    if(!remote || typeof remote.max !== "number") return LAN_LEGACY_PEER_LIMIT_BYTES;
+    return remote.max > 0 ? remote.max : Infinity;
+  }
+  // Скачивает файл у соседа кусками: запрос `channel` с {...params, o: смещение, n: сколько}; ответ {total, b64} (сосед прежней версии
+  // отвечает файлом целиком: {b64} без total — это тоже принимается). expectedSize — размер из списка соседа: в ответе он должен сойтись.
+  // Resolve: Uint8Array, либо null, если сосед файл не отдаёт (off / none на первом же куске). Ошибка сети помечена e.lanNet — так вызывающий
+  // отличает оборванную связь (сверку прерываем) от сбоя разбора (пишем в журнал и идём дальше).
+  function lanPullFileChunked(ctx, channel, params, expectedSize, onProgress){
+    var out = null, total = 0, off = 0;
+    function requestChunk(){
+      var req = {};
+      Object.keys(params).forEach(function(k){ req[k] = params[k]; });
+      req.o = off;
+      req.n = LAN_FILE_CHUNK;
+      return ctx.request(channel, req).catch(function(e){
+        if(e && typeof e === "object") e.lanNet = true;
+        throw e;
+      });
+    }
+    function step(){
+      return requestChunk().then(function(r){
+        if(!r || r.off || r.none || typeof r.b64 !== "string"){
+          if(off === 0) return null;
+          throw new Error("сосед перестал отдавать файл");
+        }
+        return base64ToBytesAsync(r.b64).then(function(bytes){
+          if(typeof r.total !== "number"){
+            if(off !== 0) throw new Error("сосед сменил способ передачи");
+            return bytes; // сосед прежней версии: файл пришёл целиком
+          }
+          if(!out){
+            if(!(r.total > 0) || (expectedSize > 0 && r.total !== expectedSize)) throw new Error("размер файла не сошёлся");
+            total = r.total;
+            out = new Uint8Array(total);
+          } else if(r.total !== total){
+            throw new Error("размер файла изменился во время передачи");
+          }
+          if(typeof r.o === "number" && r.o !== off) throw new Error("кусок пришёл не с того места");
+          if(bytes.length === 0 || bytes.length > LAN_FILE_CHUNK || off + bytes.length > total) throw new Error("неверный размер куска");
+          out.set(bytes, off);
+          off += bytes.length;
+          if(typeof onProgress === "function"){ try{ onProgress(off, total); }catch(e){} }
+          return off < total ? step() : out;
+        });
+      });
+    }
+    return step();
+  }
+
+  // ===================== КНИГИ ПО WI-FI (178.2, 08.12; куски и без лимита размера — 179.0) =====================
   // Книги по интернету не ходят совсем — только по Wi-Fi / точке доступа, и только если включены обе галочки: «Использовать вай-фай…»
   // (на всём аккаунте) и «Синхронизировать книги» (на этом устройстве).
   // Как сходятся устройства (lansync.js 1.1):
   //  * канал `books`: каждый шлёт список {files: {хэш: {n: имя, s: размер, t: метка}}, dead: {хэш: {t}}}. Метка t — время добавления книги
   //    на этом аккаунте (0 — книга появилась до обновления); dead — «надгробия» удалённых. Побеждает большая метка, как в записях state.
-  //    `ingest` применяет чужие удаления; `followUp` (только у инициатора) докачивает недостающее запросом `bookget` (ответ — имя и base64 байт;
-  //    хэш проверяется после приёма) и, если у нас есть то, чего нет у соседа, один раз шлёт ему `bookpoke` — тот сам начнёт сверку и докачает.
+  //    `ingest` применяет чужие удаления; `followUp` (только у инициатора) докачивает недостающее запросом `bookget` кусками (179.0: в запросе
+  //    {h, o: смещение, n: размер}, в ответе {n: имя, total, o, b64}; сосед прежней версии отдаёт весь файл сразу — это тоже понимается;
+  //    хэш проверяется после приёма всего файла) и, если у нас есть то, чего нет у соседа, один раз шлёт ему `bookpoke` — тот сам начнёт сверку и докачает.
   //    Так байты всегда едут ответом на запрос, а не телом запроса: одна сторона, один путь.
   //  * метки лежат в localStorage `bibleBooksLanStamps_v1` {хэш: {t, d}} (d=1 — удалена). Пишутся всегда (и при выключенной галочке), чтобы
   //    удалённое не вернулось, когда её включат.
-  //  * книга больше BOOKS_LAN_MAX_BYTES не предлагается и не берётся.
+  //  * размер не ограничен, кроме Андроид 10 и ниже без галочки (lanFileSizeAllowed): там файл больше 10 МБ не предлагается и не берётся.
+  //    Список несёт `max` — до какого размера это устройство принимает (0 — без предела; нет поля — сосед прежней версии, 24 МБ): больше соседу не предлагаем.
   var BOOKS_LAN_STAMPS_KEY = "bibleBooksLanStamps_v1";
   var booksLanUiTimer = null;
+  var booksLanProgressText = "";   // строка под галочками, пока принимается большая книга
 
   function isBooksLanEnabled(){ return hasLanSyncBridge() && isLanSyncEnabled() && getBooksSyncEnabled(); }
   function booksLanIsHash(h){ return typeof h === "string" && /^[0-9a-f]{64}$/.test(h); }
@@ -32381,6 +32495,15 @@
   function booksLanFileSize(dir, name){
     return dir.getFileHandle(name, {create: false}).then(function(fh){ return fh.getFile(); }).then(function(f){ return f.size; }).catch(function(){ return -1; });
   }
+  // Ход приёма книги (name === null — приём закончен). Показываем только для книг больше одного куска: мелочь пролетает мгновенно.
+  function booksLanProgress(name, done, total){
+    if(name === null || name === undefined) booksLanProgressText = "";
+    else if(total > LAN_FILE_CHUNK){
+      var mb = function(x){ return (x / 1048576).toFixed(1); };
+      booksLanProgressText = "Получаю книгу «" + String(name).slice(0, 40) + "»: " + mb(done) + " из " + mb(total) + " МБ.";
+    } else return;
+    lanSyncShowNote(null);
+  }
   // Пришло или ушло что-то, меняющее список: перерисовать «Мои книги», если список сейчас на экране
   function booksLanRefreshUi(){
     clearTimeout(booksLanUiTimer);
@@ -32402,6 +32525,7 @@
         return Promise.all(hashes.map(function(h){
           return booksLanFileSize(dir, manifest[h]).then(function(size){
             if(size < 0) return; // в манифесте есть, а файла нет — не предлагаем
+            if(!lanFileSizeAllowed(size)) return; // Андроид 10 и ниже, галочка про файлы больше 10 МБ выключена — не предлагаем
             var st = stamps[h];
             files[h] = {n: manifest[h], s: size, t: (st && !st.d) ? (st.t | 0) : 0};
           });
@@ -32409,7 +32533,8 @@
           Object.keys(stamps).forEach(function(h){
             if(booksLanIsHash(h) && stamps[h] && stamps[h].d && !files[h]) dead[h] = {t: stamps[h].t | 0};
           });
-          return {v: 1, files: files, dead: dead};
+          var lim = lanMyFileLimit();
+          return {v: 1, files: files, dead: dead, max: isFinite(lim) ? lim : 0}; // max: до какого размера принимаем (0 — без предела)
         });
       });
     });
@@ -32449,12 +32574,14 @@
       return loadBooksManifest(dir).then(function(manifest){
         var stamps = booksLanReadStamps(), rf = remote.files, rd = (remote.dead && typeof remote.dead === "object") ? remote.dead : {};
         var pull = [], needPoke = false;
+        var myLim = lanMyFileLimit(), peerLim = lanPeerFileLimit(remote);
+        var srcLim = (typeof remote.max === "number") ? Infinity : LAN_LEGACY_PEER_LIMIT_BYTES; // сосед прежней версии больше 24 МБ не отдаёт
         Object.keys(rf).forEach(function(h){
           var f = rf[h];
           if(!booksLanIsHash(h) || manifest[h] || !f || !booksLanSafeName(f.n)) return;
           var st = stamps[h];
           if(st && st.d && (st.t | 0) >= (f.t | 0)) return; // мы удалили позже (или одновременно)
-          if((f.s | 0) > BOOKS_LAN_MAX_BYTES) return;
+          if((Number(f.s) || 0) > Math.min(myLim, srcLim)) return; // больше нашего предела (Андроид 10 и ниже без галочки) или сосед такое не отдаёт
           pull.push(h);
         });
         var checkPoke = Object.keys(manifest).filter(function(h){
@@ -32465,19 +32592,23 @@
         var got = 0;
         function pullOne(h){
           var f = rf[h];
-          return ctx.request("bookget", {h: h}).then(function(r){
-            if(!r || r.off || r.none || typeof r.b64 !== "string") return;
-            return base64ToBytesAsync(r.b64).then(function(bytes){
-              return sha256Hex(bytes.buffer).then(function(hex){
-                if(hex !== h) throw new Error("хэш книги не совпал");
-                return saveBookFile(booksLanSafeName(f.n), bytes);
-              });
+          return lanPullFileChunked(ctx, "bookget", {h: h}, Number(f.s) || 0, function(done, total){ booksLanProgress(f.n, done, total); }).then(function(bytes){
+            if(!bytes) return;
+            return sha256Hex(bytes.buffer).then(function(hex){
+              if(hex !== h) throw new Error("хэш книги не совпал");
+              return saveBookFile(booksLanSafeName(f.n), bytes);
             }).then(function(){
               booksLanSetStamp(h, f.t | 0, 0);
               got++;
-            }).catch(function(e){
-              syncEngineLog("LAN книги: не удалось принять «" + f.n + "» — " + (e && e.message ? e.message : e));
             });
+          }).catch(function(e){
+            if(e && e.lanNet) throw e; // связь оборвалась — сверка прерывается, как и раньше
+            syncEngineLog("LAN книги: не удалось принять «" + f.n + "» — " + (e && e.message ? e.message : e));
+          }).then(function(){
+            booksLanProgress(null);
+          }, function(e){
+            booksLanProgress(null);
+            throw e;
           });
         }
         var chain = Promise.resolve();
@@ -32486,7 +32617,7 @@
           if(got){ syncEngineLog("LAN книги: получено по Wi-Fi: " + got); booksLanRefreshUi(); }
           // что-то у нас есть, а у соседа нет (и размер подходит): пусть сам начнёт сверку и докачает
           return Promise.all(checkPoke.map(function(h){
-            return booksLanFileSize(dir, manifest[h]).then(function(size){ return size >= 0 && size <= BOOKS_LAN_MAX_BYTES; });
+            return booksLanFileSize(dir, manifest[h]).then(function(size){ return size >= 0 && lanFileSizeAllowed(size) && size <= peerLim; });
           })).then(function(oks){
             needPoke = oks.some(function(x){ return x; });
             if(needPoke) return ctx.request("bookpoke", {});
@@ -32496,20 +32627,30 @@
     });
   }
 
-  // Ответ на `bookget`: байты книги по хэшу
+  // Ответ на `bookget`: кусок книги по хэшу. Запрос {h, o, n} — кусок [o, o+n) (n не больше LAN_FILE_CHUNK), ответ {n: имя, total, o, b64}.
+  // Запрос {h} без смещения — от соседа прежней версии: отдаём файл целиком, если он не больше прежних 24 МБ.
   function booksLanServeGet(d){
     if(!isBooksLanEnabled()) return Promise.resolve({off: true});
     var h = d && d.h;
     if(!booksLanIsHash(h)) return Promise.resolve({none: true});
+    var chunked = !!d && typeof d.o === "number";
+    var o = chunked ? d.o : 0;
+    if(chunked && (!(o >= 0) || o !== Math.floor(o))) return Promise.resolve({none: true});
+    var n = chunked ? Math.min((d.n | 0) > 0 ? (d.n | 0) : LAN_FILE_CHUNK, LAN_FILE_CHUNK) : 0;
     return getBooksDirHandle().then(function(dir){
       return loadBooksManifest(dir).then(function(manifest){
         var name = manifest[h];
         if(!name) return {none: true};
-        return booksLanFileSize(dir, name).then(function(size){
-          if(size < 0 || size > BOOKS_LAN_MAX_BYTES) return {none: true};
-          return FILE_REGISTRY_ADAPTERS.books.readLocalBytes(h, name).then(function(buf){
-            return bytesToBase64Async(new Uint8Array(buf));
-          }).then(function(b64){ return {n: name, b64: b64}; });
+        return dir.getFileHandle(name, {create: false}).then(function(fh){ return fh.getFile(); }).catch(function(){ return null; }).then(function(file){
+          if(!file || !lanFileSizeAllowed(file.size)) return {none: true};
+          if(!chunked){
+            if(file.size > LAN_LEGACY_PEER_LIMIT_BYTES) return {none: true};
+            return file.arrayBuffer().then(function(buf){ return bytesToBase64Async(new Uint8Array(buf)); }).then(function(b64){ return {n: name, b64: b64}; });
+          }
+          if(o >= file.size) return {none: true};
+          return lanReadFileSlice(file, o, n).then(function(buf){ return bytesToBase64Async(new Uint8Array(buf)); }).then(function(b64){
+            return {n: name, total: file.size, o: o, b64: b64};
+          });
         });
       });
     });
@@ -32715,7 +32856,8 @@
       }
       var d = st.lastOkAt ? new Date(st.lastOkAt) : null;
       text = "Устройств рядом: " + st.peers + (d ? ". Последняя сверка в " + ("0" + d.getHours()).slice(-2) + ":" + ("0" + d.getMinutes()).slice(-2) + "." : ". Ищу устройства этого аккаунта в сети.") +
-        (st.lastError ? " Последняя ошибка: " + st.lastError + "." : "");
+        (st.lastError ? " Последняя ошибка: " + st.lastError + "." : "") +
+        (booksLanProgressText ? " " + booksLanProgressText : "");
     }
     note.className = "modal-note" + (isError ? " error" : "");
     note.textContent = text;
