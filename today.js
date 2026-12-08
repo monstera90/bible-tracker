@@ -1,5 +1,6 @@
 /* ===========================================================================
    today.js
+   Версия: 10.2 (08.12) — правка четырёх пунктов: (1) нажатие на узкую карточку отметки привычки открывает карту этой привычки (`MapsNav.open("habit:<id>")`), карта прокручена к дню отметки, клетка дня подсвечена; «назад» возвращает на этот же экран («Сегодня» или день с карты дней года). (2) Трекеры занятий (тренировки, помодоро, чтение) больше не раскрываются — только узкая строка (`nochev`). (3) Внизу вместо двух кнопок «Развернуть все» / «Свернуть все» — одна (`todayToggleBtn`): нажатие разворачивает всё и меняет значок на «свернуть», следующее — сворачивает и возвращает значок «развернуть»; значки прежние, кнопка не закрашивается (без `.pressed`). (4) Отметка о новой заметке — узкая карточка цвета карточки этой заметки в «Моих заметках» (`color`/`shade` из `dayItems`, my.js 179.3), надпись «09:00 Новая заметка «Название»»; нажатие не раскрывает её, а сразу открывает заметку. Откат: today.js 10.1, my.js 179.2.
    Версия: 10.1 (08.12) — правка пяти ошибок экрана: (1) карточки, у которых раскрытие ничего не добавляет («Привет» агентам, настроение, отметка «прочитано N глав» без подписи), больше не раскрываются — у них только строка (`nochev`; «Развернуть все» их тоже не трогает). (2) Погода: раскрытая карточка — одна, настоящая; строка на время раскрытия превращается в язычок, выглядывающий над её верхним левым углом, нажатие на язычок снова сворачивает карточку до строки (раньше стояли две: строка и под ней карточка). (3) Любая отмеченная задача — серая архивная карточка (`taskArchiveHtml`), как на вкладке «Архив»: теперь так рисуются и выполненные задачи-мероприятия календаря (`CalendarTab.dayCards` → `tid`, calendar.js 19.2), и отметки «выполнена задача» (`dayItems` → `taskId`, my.js 179.2); одна задача за день — одна карточка (приоритет: задача агенту, затем мероприятие, затем отметка). Причина расхождения: эти два источника не знали id задачи и рисовали свои обычные карточки. (4) «Дополнительный счётчик» (счётчик часов) убран из экранов дней — и сегодняшнего, и прошлых (my.js 179.2). (5) Комментарий дня и комментарии карты над лентой убраны (`mountExtras`, `api.dayExtras` / `api.dayExtrasMount`) — есть заметка «Дневник». Откат: today.js 10.0, my.js 179.1, calendar.js 19.1.
    Версия: 10.0 (08.12) — структурная правка: в нижнем ряду экрана «Сегодня» (и экрана дня с карты дней года) две новые кнопки — «Развернуть все» и «Свернуть все» (`expandAll`, `collapseAll`). «Развернуть все»: у всех карточек средний вид — раскрытая строка (событие, трекер, заметка, ИПКД; «открывающие» раскрываются вместе, `tcAllOpen`), настоящая карточка задачи под строкой, полная карточка записи дневника (`diaryMed` + `mountDiary`). «Свернуть все»: у всех карточек малый вид (строка). Большой вид (правка текста) кнопки не открывают — только нажатие пальцем: карточка, которую сейчас правят, при «Развернуть все» не трогается, при «Свернуть все» правка закрывается (текст сохраняется). Запись дневника после правки возвращается в тот вид, в котором была. Откат: today.js 9.3.
    Версия: 9.3 (08.12) — правка: события календаря и задачи в ленте появлялись с запозданием: лента перерисовывалась только раз в 20 секунд. Теперь `TodayTab.tasksChanged` (120 мс, склейка вызовов) зовёт my.js при каждом приходе данных (облачная синхронизация, общие мероприятия и задачи группы), а раз в 20 секунд остаётся только подстраховка. Откат: today.js 9.2.
@@ -190,7 +191,7 @@
       ".tc{position:relative;box-sizing:border-box;width:100%;overflow:hidden;border-radius:14px;background:var(--parchment);color:var(--ink);border:2px solid var(--tc-line,#e9e0f1);font-family:\"Palatino Linotype\",Georgia,serif;font-size:var(--task-font-size,var(--mdeditor-font-size,14px));line-height:1.3;cursor:pointer;-webkit-tap-highlight-color:transparent;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;-webkit-transition:height .2s ease,-webkit-filter .12s;transition:height .2s ease,filter .12s;}" +
       ".tc:active{-webkit-filter:brightness(.95);filter:brightness(.95);}" +
       ".tc[data-nochev]{cursor:default;}" +
-      ".tc[data-diary]{cursor:pointer;}" +
+      ".tc[data-diary],.tc[data-open]{cursor:pointer;}" +
       ".tc-head{display:-webkit-box;display:-ms-flexbox;display:flex;-webkit-box-align:center;-ms-flex-align:center;align-items:center;box-sizing:border-box;padding:0 10px 0 8px;}" +
       ".tc-badge{-webkit-box-flex:0;-ms-flex:0 0 auto;flex:0 0 auto;display:-webkit-box;display:-ms-flexbox;display:flex;-webkit-box-align:center;-ms-flex-align:center;align-items:center;-webkit-box-pack:center;-ms-flex-pack:center;justify-content:center;box-sizing:border-box;width:26px;height:26px;margin-right:9px;border-radius:50%;background:var(--tc-line,#e9e0f1);color:inherit;}" +
       ".tc-badge svg{display:block;width:62%;height:62%;}" +
@@ -1001,6 +1002,15 @@
     fitCompact();
     diaryFitAll();
   }
+  // одна кнопка вместо двух: значок показывает, что сделает нажатие (свёрнуто — «развернуть», развёрнуто — «свернуть»); кнопка не закрашивается
+  function paintToggle(){
+    var b = document.getElementById("todayToggleBtn");
+    if(!b) return;
+    var t = tcAllOpen ? "Свернуть все" : "Развернуть все";
+    b.innerHTML = tcAllOpen ? COLLAPSE_SVG : EXPAND_SVG;
+    b.title = t;
+    b.setAttribute("aria-label", t + " карточки");
+  }
   // после перестройки ленты раскрытые карточки снова раскрыты (без анимации)
   function applyOpenStates(){
     tcFaces().forEach(function(f){
@@ -1060,6 +1070,35 @@
       var wrap = cards[i].parentNode, W = wrap ? wrap.clientWidth : 0;
       if(W > 0) api.weatherFit(cards[i], W);
     }
+  }
+  // карта привычки (единый экран карт, mapsnav.js): прокручена к показанному дню, клетка дня подсвечена; «назад» — обратно на этот экран
+  function openHabitMap(id){
+    var MN = window.MapsNav;
+    if(!id || !MN || typeof MN.open !== "function") return;
+    var dm = dayMode, vt = viewTs, a = api, d = dayInfo();
+    MN.open("habit:" + id);
+    var sc = document.getElementById("habitMapScroll");
+    if(!sc) return; // привычки уже нет — остаёмся здесь
+    if(window.AppNav) window.AppNav.push(function(){
+      if(!document.getElementById("habitMapScroll")) return; // с карты уже ушли на другую вкладку
+      if(dm) renderDay(a, vt || Date.now()); else render(a);
+    });
+    var iso = d.y + "-" + p2(d.mo + 1) + "-" + p2(d.d);
+    var cell = sc.querySelector('.year-grid-v-cell[data-iso="' + iso + '"]');
+    if(!cell) return;
+    // карта сама сначала уезжает вниз (к текущей неделе, itemcards.js scrollMapToBottom, пока не получит размер) — к дню отметки едем после неё, второй раз для надёжности
+    function toCell(){
+      if(!document.body.contains(cell)) return;
+      try{
+        var top = cell.getBoundingClientRect().top - sc.getBoundingClientRect().top + sc.scrollTop - Math.round(sc.clientHeight / 2);
+        if(top < sc.scrollHeight - sc.clientHeight) sc.scrollTop = Math.max(0, top);
+      }catch(e){}
+    }
+    setTimeout(toCell, 80);
+    setTimeout(toCell, 400);
+    cell.style.outline = "3px solid #d33";
+    cell.style.outlineOffset = "1px";
+    setTimeout(function(){ cell.style.outline = ""; cell.style.outlineOffset = ""; }, 2800);
   }
   function openEv(c){
     var CT = window.CalendarTab;
@@ -1131,8 +1170,7 @@
         var tk = it.trk;
         html += '<div class="today-auto-tc">' + tcCard({
           key: "trk:" + tk.src + "@" + tk.start, cls: "tc-fill tc-trk", style: tk.css || "", icon: TRK_ICON[tk.src] || "pulse",
-          time: hhmm(it.at), title: tk.label, meta: tk.sub || "", range: hhmm(tk.start) + "–" + hhmm(tk.end),
-          detail: '<div class="tc-more-t">' + esc(tk.label) + '</div>' + (tk.sub ? '<div class="tc-more-s">' + esc(tk.sub) + '</div>' : '')
+          time: hhmm(it.at), title: tk.label, meta: tk.sub || "", nochev: true // трекер: в раскрытом виде смотреть нечего — только строка
         }) + '</div>';
         return;
       }
@@ -1140,7 +1178,8 @@
         var hb = it.habit;
         html += '<div class="today-auto-tc">' + tcCard({
           key: "habit:" + hb.id + "@" + it.at, cls: "tc-fill tc-habit", style: "background:" + (hb.color || "#b9a1ff") + ";color:#fff;--tc-shade:" + (hb.shade || "#8d78df") + ";",
-          svg: hb.svg || "", icon: "check", time: tm, title: hb.title || "Привычка", nochev: true
+          svg: hb.svg || "", icon: "check", time: tm, title: hb.title || "Привычка", nochev: true,
+          attrs: ' data-open="habit" data-hid="' + esc(hb.id) + '"' // нажатие — карта этой привычки
         }) + '</div>';
         return;
       }
@@ -1149,6 +1188,15 @@
         html += '<div class="tc-wrap today-auto-wx">' + tcCard({
           key: "wx:" + it.wx.id, reg: true, icon: "cloud", color: KIND.wx, time: tm, title: wi.city, meta: wi.now, range: wi.city + (wi.now ? " · " + wi.now : "")
         }) + '<div class="tc-reg"><div class="tc-reg-in">' + it.wx.html + '</div></div></div>';
+        return;
+      }
+      if(it.stat && it.stat.kind === "note" && it.stat.note){ // новая заметка: узкая карточка цвета заметки; нажатие сразу открывает заметку
+        var ns = it.stat, ncol = /^#[0-9a-fA-F]{6}$/.test(String(ns.color || "")) ? ns.color : "#7f00ff";
+        html += '<div class="today-auto-tc">' + tcCard({
+          key: "stat:note:" + it.at + ":" + ns.note, cls: "tc-fill tc-note", style: "background:" + ncol + ";color:" + inkOn(ncol) + ";--tc-shade:" + (ns.shade || ncol) + ";",
+          icon: "note", time: tm, title: "Новая заметка «" + ns.note + "»", nochev: true,
+          attrs: ' data-open="note" data-note="' + esc(ns.note) + '"'
+        }) + '</div>';
         return;
       }
       if(it.stat){
@@ -1190,6 +1238,9 @@
       box.addEventListener("click", function(e){
         var t = e.target, face = t && t.closest ? t.closest(".tc") : null;
         if(!face || face.getAttribute("data-diary")) return; // запись дневника: правку открывает её собственный обработчик
+        var op = face.getAttribute("data-open");
+        if(op === "habit"){ guarded(function(){ openHabitMap(face.getAttribute("data-hid")); })(); return; }
+        if(op === "note"){ guarded(function(){ var nm = face.getAttribute("data-note"); if(nm && api && typeof api.openNote === "function") api.openNote(nm); })(); return; }
         tcTap(face, !!(t.closest && t.closest(".tc-chev")));
       });
       host.appendChild(box);
@@ -1349,15 +1400,16 @@
       '<h3 class="common-tab-title" id="todayTitle"></h3>' +
       '<div class="mdeditor-tab item-cards-tab today-cards-tab"><div class="item-cards-grid" id="' + GRID_ID + '"></div></div>' +
       '<div class="mdeditor-fab-row">' +
-      '<button type="button" class="mdeditor-fab-btn" id="todayExpandBtn" title="Развернуть все" aria-label="Развернуть все карточки">' + EXPAND_SVG + '</button>' +
-      '<button type="button" class="mdeditor-fab-btn" id="todayCollapseBtn" title="Свернуть все" aria-label="Свернуть все карточки">' + COLLAPSE_SVG + '</button>' +
+      '<button type="button" class="mdeditor-fab-btn" id="todayToggleBtn"></button>' +
       '<span class="today-flt-wrap"><button type="button" class="mdeditor-fab-btn" id="' + FLT_BTN_ID + '" aria-haspopup="menu" aria-expanded="false" aria-label="Какие карточки показывать">' + FLT_SVG + '</button></span>' +
       (dayMode ? '' : '<button type="button" class="mdeditor-fab-btn" id="todayHomeBtn" title="Сейчас" aria-label="К текущему времени">' + HOME_SVG + '</button>') + '</div>';
     var homeBtn = document.getElementById("todayHomeBtn");
     if(homeBtn) homeBtn.addEventListener("click", goNow);
-    var expBtn = document.getElementById("todayExpandBtn"), colBtn = document.getElementById("todayCollapseBtn");
-    if(expBtn) expBtn.addEventListener("click", expandAll);
-    if(colBtn) colBtn.addEventListener("click", collapseAll);
+    var tglBtn = document.getElementById("todayToggleBtn");
+    if(tglBtn) tglBtn.addEventListener("click", function(){
+      if(tcAllOpen) collapseAll(); else expandAll();
+      paintToggle();
+    });
     fltMenu = null;
     fltBind();
     document.getElementById("todayTitle").textContent = titleText();
@@ -1366,6 +1418,7 @@
     tcOpen = {};
     tcAllOpen = false;
     diaryMed = {};
+    paintToggle();
     diaryPurgeEmpty();
     if(!viewTs) addDiaryBtn(); // новая запись — только в сегодняшний день
 
