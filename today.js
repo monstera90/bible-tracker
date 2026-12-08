@@ -1,5 +1,6 @@
 /* ===========================================================================
    today.js
+   Версия: 9.1 (08.12) — «красная полоса» как в календаре: на сегодняшнем дне между прошедшими и будущими карточками стоит красная линия с меткой текущего времени (цвет и толщина — как у `.cal-wk-now`); метка обновляется раз в 20 секунд без перестройки карточек, линия переезжает, когда очередная карточка становится прошедшей. В нижнем ряду — кнопка «домик» (как `calendarHomeBtn`): плавно крутит ленту к красной линии (нет линии — наверх). Кнопка только на самом экране «Сегодня», на экране дня с карты дней года её нет. Откат: today.js 9.0.
    Версия: 9.0 (08.12) — структурная правка: все карточки экрана стали компактными (свёрнутый современный вид, высота как у карточки привычки: ширина / --tc-ratio / 4): значок-кружок вида карточки, время, название в одну строку, справа короткая пометка и стрелка. (1) Мероприятие календаря: нажатие раскладывает карточку до стандартного размера (ширина / --tc-ratio, как свёрнутая задача), второе нажатие открывает форму, стрелка сворачивает; одновременно раскрыта одна такая карточка. (2) Задача агенту по часам: компактная строка (цвет значка — приоритет задачи, значок — состояние, пометка — кто и что сделал), нажатие раскрывает настоящую карточку задачи под строкой (язычок-надпись заменён строкой), выполненная — серая. (3) «Привет» агентам и строки автоматизации без карточки, отметки привычек, погода, записи дневника (тап — правка в карточке задачи, как раньше), ИПКД и отметки дня — в той же компактной карточке; будущее — пунктиром; ИПКД, как мероприятие: нажатие раскрывает, второе открывает вкладку. (4) Новое: трекеры занятий из календаря (тренировки, помодоро, чтение; `CalendarTab.dayTrackers`, calendar.js 19.1) — карточки цвета трекера; отметки дня (прочитанные главы, закрытые задачи, цели, новые заметки, настроение) теперь и на самом экране «Сегодня», а не только на карте дней. Откат: today.js 8.1 и calendar.js 19.0.
    Версия: 8.1 (07.12) — серый цвет выполненной задачи (карточка и язычок) сделан намного бледнее: заливка, рамка и полоса слева. Откат: today.js 8.0.
    Версия: 8.0 (07.12) — структурная правка: задача агенту по часам не исчезает после выполнения. (1) Надпись «10:01 Была отправлена агенту Claude 8 задача» — теперь язычок, выглядывающий из-за карточки задачи (не выше 1/5 её высоты, не больше 1/4; без цветной полосы слева; весь текст внутри карточек, вне их текста нет): `fitTaskTabs`, `.today-task-tab`. (2) Когда агент закоммитил fix.zip, язычок меняется на «12:02 Агент Claude 9 выполнил задачу», а карточка переходит на время выполнения (копии на времени отправки нет): время даёт журнал отправок (`api.agentTasksToday`: поле `done`, номер агента `dn`, my.js 178.0). (3) Когда задачу отметили выполненной (она ушла в архив), карточка остаётся на месте, но серая — её архивная версия (`api.taskKind` / `taskArchiveHtml` / `taskArchiveMount`, та же разметка, что на вкладке «Архив»); серым становится и язычок. Время не меняется: выполнена в 12:02 — там и стоит, даже если отмечена позже. Откат: today.js 7.3 и my.js 177.4.
@@ -88,6 +89,9 @@
     note: '<path d="M7 3h7l4 4v14H7z"></path><path d="M14 3v4h4"></path>',
     smile: '<circle cx="12" cy="12" r="8.5"></circle><path d="M8.5 14c1 1.6 2.2 2.3 3.5 2.3s2.5-.7 3.5-2.3"></path><path d="M9.5 10h.01M14.5 10h.01"></path>'
   };
+  var HOME_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 11.5L12 4l8 7.5"></path><path d="M6 10v9a1 1 0 0 0 1 1h10a1 1 0 0 0 1-1v-9"></path><path d="M10 20v-5h4v5"></path></svg>'; // тот же «домик», что у calendarHomeBtn
+  var NOW_ID = "todayNowLine";
+  var NOW_HTML = '<div class="today-now" id="' + NOW_ID + '"><span class="today-now-t"></span><span class="today-now-l"></span></div>';
   var CHEV = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 10l5 5 5-5"></path></svg>';
   function icon(name){
     return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">' + (ICONS[name] || ICONS.check) + '</svg>';
@@ -193,6 +197,9 @@
       ".today-auto-task.is-done .tc{background-color:var(--parchment);background-image:linear-gradient(rgba(128,128,128,.08),rgba(128,128,128,.08));border-color:rgba(128,128,128,.22);}" +
       ".today-auto-task.is-done .tc-badge{background:#d2d2d8 !important;color:#fff !important;}" +
       ".today-auto-task.is-done .task-body.task-card{background-color:var(--parchment);background-image:linear-gradient(rgba(128,128,128,.08),rgba(128,128,128,.08));border-color:rgba(128,128,128,.22);}" +
+      ".today-auto > .today-now{display:-webkit-box;display:-ms-flexbox;display:flex;-webkit-box-align:center;-ms-flex-align:center;align-items:center;padding:3px 0 5px;overflow:visible;}" +
+      ".today-now-t{-webkit-box-flex:0;-ms-flex:0 0 auto;flex:0 0 auto;padding:1px 8px;border-radius:10px;background:#d33;color:#fff;font:700 11px/16px \"Palatino Linotype\",Georgia,serif;font-variant-numeric:tabular-nums;}" +
+      ".today-now-l{-webkit-box-flex:1;-ms-flex:1 1 auto;flex:1 1 auto;height:3px;margin-left:-1px;background:#d33;border-radius:2px;}" +
       "#todayDayExtras{padding:2px 0 6px;}";
     document.head.appendChild(st);
   }
@@ -886,7 +893,9 @@
     });
     var html = '';
     var evNew = []; // индексы data-i относятся к этому списку; evItems подменяем только когда DOM реально перестроен
+    var nowTs = Date.now(), nowPut = false;
     items.forEach(function(it, i){
+      if(!viewTs && !nowPut && it.at > nowTs){ html += NOW_HTML; nowPut = true; } // красная линия — перед первой будущей карточкой
       var tm = it.noTime ? "" : hhmm(it.at);
       if(it.ev){
         var c = it.ev;
@@ -951,6 +960,7 @@
         detail: '<div class="tc-more-t">' + esc(it.text) + '</div>'
       }) + '</div>';
     });
+    if(!viewTs && !nowPut) html += NOW_HTML; // всё прошло — линия внизу
     var fresh = !box;
     if(fresh){
       box = document.createElement("div");
@@ -975,9 +985,24 @@
     }else{
       syncCards();
     }
+    updateNowLine();
     if(host.className.indexOf("today-has-auto") < 0) host.className += " today-has-auto";
     if(fresh) relayout();
     else{ diaryFitAll(); fitCompact(); fitWeather(); }
+  }
+
+  // метка времени на красной линии (разметка линии в ленте не содержит текста, поэтому перестройки карточек из-за неё нет)
+  function updateNowLine(){
+    var el = document.getElementById(NOW_ID), t = el && el.querySelector(".today-now-t");
+    if(t) t.textContent = hhmm(Date.now());
+  }
+  // «домик»: плавно к красной линии (на 35% высоты окна от верха), нет линии — наверх
+  function goNow(){
+    var c = document.getElementById("settingsTabContent"), line = document.getElementById(NOW_ID);
+    if(!c) return;
+    var top = 0;
+    if(line) top = Math.max(0, line.getBoundingClientRect().top - c.getBoundingClientRect().top + c.scrollTop - Math.round(c.clientHeight * 0.35));
+    try{ c.scrollTo({ top: top, behavior: "smooth" }); }catch(e){ c.scrollTop = top; }
   }
 
   // нажатие на карточку; двойное нажатие не должно дважды открывать заметку/вкладку
@@ -1101,7 +1126,10 @@
     // обёртка и сетка — те же классы, что у вкладки «Карточки предметов»: поля и ширина карточки совпадают
     c.innerHTML =
       '<h3 class="common-tab-title" id="todayTitle"></h3>' +
-      '<div class="mdeditor-tab item-cards-tab today-cards-tab"><div class="item-cards-grid" id="' + GRID_ID + '"></div></div>';
+      '<div class="mdeditor-tab item-cards-tab today-cards-tab"><div class="item-cards-grid" id="' + GRID_ID + '"></div></div>' +
+      (dayMode ? '' : '<div class="mdeditor-fab-row"><button type="button" class="mdeditor-fab-btn" id="todayHomeBtn" title="Сейчас" aria-label="К текущему времени">' + HOME_SVG + '</button></div>');
+    var homeBtn = document.getElementById("todayHomeBtn");
+    if(homeBtn) homeBtn.addEventListener("click", goNow);
     document.getElementById("todayTitle").textContent = titleText();
 
     diaryActiveId = "";
