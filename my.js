@@ -1,6 +1,7 @@
 /* ===========================================================================
    my.js
    Основная логика приложения «График чтения Библии»
+    Версия: 178.3 (08.12) — «Проверка обновлений»: под галочкой «Я хочу получать все последние обновления первым» новая галочка «Получать обновления приложения с других устройств этого аккаунта» (только в APK с мостом `apkSetPeer`, ApkUpdater 2.3): если на соседнем устройстве аккаунта (по Wi-Fi / точке доступа, как книги) стоит более новая сборка приложения, она передаётся сюда кусками (каналы `apk` / `apkget` / `apkpoke`, раздел «ОБНОВЛЕНИЕ ПРИЛОЖЕНИЯ ПО WI-FI» в конце файла), проверяется (SHA-256, versionCode) и появляется на этой вкладке с обычной кнопкой «Скачать и установить». Работает при включённой «Использовать вай-фай соединение…» (вкладка «Дополнительные возможности»). Откат: my.js 178.2.
     Версия: 178.2 (08.12) — книги больше не ходят через интернет совсем. Облачный реестр и реле книг (`files/books`, `fileBlobs/books`, заявки) отключены намертво (`isBooksCloudSyncDisabled`): книга не регистрируется, не заливается, не скачивается и не удаляется через облако, сверка `syncFileRegistry("books")` больше не вызывается. Книги передаёт только Wi-Fi / точка доступа (раздел «КНИГИ ПО WI-FI» в конце файла, lansync.js 1.1): канал `books` обменивается списками {хэш → имя, размер, метка}, применяет чужие удаления, а недостающее инициатор докачивает запросом `bookget`; если у меня есть то, чего нет у соседа, `bookpoke` просит его сверить и докачать самому. Удаление — метка-«надгробие» в `bibleBooksLanStamps_v1` (побеждает большая метка; повторная загрузка той же книги её снимает); файл больше 24 МБ по Wi-Fi не передаётся. Настройки: на вкладке «Синхронизация» новый заголовок «Синхронизация через Wi-Fi или точку доступа» — под ним галочка «Использовать вай-фай соединение…» (переехала с вкладки «Дополнительные возможности») и ниже «Синхронизировать книги» (прежний локальный флаг `bibleBooksSyncEnabled_v1`, теперь он про Wi-Fi); облачная галочка называется «…синхронизацию изображений». Нужен lansync.js 1.1. Откат: my.js 178.1, lansync.js 1.0.
     Версия: 178.1 (08.12) — «Проверка обновлений»: над заголовком галочка «Я хочу получать все последние обновления первым» (только в APK с мостом `apkSetEarly`, ApkUpdater 2.2): без неё диалог о новой сборке приложения приходит не чаще раза в неделю, с ней — о каждой сборке, как раньше. Ручная проверка и установка работают всегда. Откат: my.js 178.0.
     Версия: 178.0 (07.12) — структурная правка: экран «Сегодня» — задача агенту по часам не исчезает после выполнения. (1) Журнал отправок (`todayAutoSentLog_v1`) помнит ещё и время, когда агент закоммитил fix.zip (`done`), и номер агента (`dn`): новая `autoSendLogDone`, её зовут `onClaudeTaskCommit` и `claudeFinishMarkedTask`; `autoSendToday` отдаёт `done`/`dn` и считает запись «сегодняшней» по времени выполнения, если оно есть. (2) В `todayApiObject` добавлены `taskKind(id)` (live / done / gone), `taskArchiveHtml(id)` и `taskArchiveMount(id, onAfter)` — архивная карточка задачи (та же разметка, что на вкладке «Архив»: вынесена в `archivedTaskRowHtml`, `renderTaskArchiveTab` зовёт её) для серой карточки выполненной задачи в ленте. Откат: my.js 177.4 и today.js 7.3.
@@ -10885,6 +10886,9 @@
     try{ return JSON.parse(window.LifeTrackerNative.getWebUpdateState() || "{}") || {}; }catch(e){ return {}; }
   }
 
+  // Вкладка «Проверка обновлений» отдаёт сюда функцию обновления своих строк (null — вкладка закрыта): её зовёт приём сборки по Wi-Fi (раздел «ОБНОВЛЕНИЕ ПРИЛОЖЕНИЯ ПО WI-FI»)
+  var updatesTabHook = null;
+
   function updatesCapFirst(t){
     t = String(t || "");
     return t ? t.charAt(0).toUpperCase() + t.slice(1) : t;
@@ -10898,6 +10902,9 @@
       '<div class="settings-gear-tab updates-tab">' +
       '<label id="updatesEarlyRow" style="display:none;align-items:center;gap:8px;margin:0 0 10px;cursor:pointer;">' +
       '<input type="checkbox" id="updatesEarly"><span>Я хочу получать все последние обновления первым</span></label>' +
+      '<label id="updatesPeerRow" style="display:none;align-items:center;gap:8px;margin:0 0 10px;cursor:pointer;">' +
+      '<input type="checkbox" id="updatesPeer"><span>Получать обновления приложения с других устройств этого аккаунта</span></label>' +
+      '<div id="updatesPeerNote" style="display:none;margin:-4px 0 10px;font-size:.85em;opacity:.8;"></div>' +
       '<h3 class="common-tab-title">Проверка обновлений</h3>' +
       '<div id="updatesStatus" style="margin:0 0 6px;min-height:1.3em;opacity:.85;"></div>' +
       '<div id="updatesApkStatus" style="margin:0 0 12px;min-height:1.3em;opacity:.85;display:none;"></div>' +
@@ -11069,6 +11076,7 @@
         L.push("  последняя проверка: " + fmtTime(a.lastCheckAt));
         L.push("  итог: " + (a.lastResult || "—"));
         if(a.note) L.push("  установка: " + a.note);
+        if(typeof native.apkSetPeer !== "undefined") L.push("  с других устройств аккаунта: " + (a.peer ? "включено" : "выключено") + (a.haveBuild ? ", файл сборки " + a.haveBuild + " на месте" : ""));
         if(a.canInstall === false) L.push("  установка неизвестных приложений: не разрешена");
       }
       detTextEl.textContent = L.join("\n");
@@ -11137,6 +11145,39 @@
         try{ native.apkSetEarly(!!earlyBox.checked); }catch(e){}
         showShortToast(earlyBox.checked ? "Будут приходить все обновления" : "Предложение обновиться — не чаще раза в неделю", 2500);
       });
+    }
+    // галочка «получать обновления приложения с других устройств этого аккаунта»: сборку с соседнего устройства принимает раздел «ОБНОВЛЕНИЕ ПРИЛОЖЕНИЯ ПО WI-FI» (ApkUpdater 2.3)
+    var peerRow = document.getElementById("updatesPeerRow");
+    var peerBox = document.getElementById("updatesPeer");
+    var peerNote = document.getElementById("updatesPeerNote");
+    function peerNoteRefresh(){
+      if(!peerNote || !peerBox) return;
+      if(!peerBox.checked){ peerNote.style.display = "none"; return; }
+      var t;
+      if(!hasLanSyncBridge() || !isLanSyncEnabled()){
+        t = "Обмен идёт по Wi-Fi или точке доступа и работает вместе с галочкой «Использовать вай-фай соединение или точку доступа для синхронизации устройств в рамках этого аккаунта» (вкладка «Дополнительные возможности»): сейчас она выключена.";
+      } else {
+        var lst = lanSyncCtl ? lanSyncCtl.getStatus() : null;
+        t = apkLanProgressText || ((lst && lst.running) ? "Устройств рядом: " + lst.peers + ". Если у кого-то из них сборка новее, она придёт сюда сама." : "Ищу устройства этого аккаунта в сети.");
+      }
+      peerNote.textContent = t;
+      peerNote.style.display = "";
+    }
+    if(apkOk && peerRow && peerBox && typeof native.apkSetPeer !== "undefined"){
+      peerRow.style.display = "flex";
+      peerBox.checked = !!apkReadState().peer;
+      peerBox.addEventListener("change", function(){
+        try{ native.apkSetPeer(!!peerBox.checked); }catch(e){}
+        showShortToast(peerBox.checked ? "Новые сборки будут приходить с других устройств аккаунта" : "Получение сборок с других устройств выключено", 2500);
+        peerNoteRefresh();
+        if(peerBox.checked) apkLanKick();
+      });
+      updatesTabHook = function(rerenderApk){
+        if(!alive()){ updatesTabHook = null; return; }
+        peerNoteRefresh();
+        if(rerenderApk){ apkRender(apkReadState()); renderDetails(); }
+      };
+      peerNoteRefresh();
     }
     if(moreEl) moreEl.addEventListener("click", function(ev){
       ev.preventDefault();
@@ -32282,7 +32323,10 @@
       lanStoreChannel("desk", function(){ return true; }, getDeskBinding),
       {name: "books", export: booksLanExport, ingest: booksLanIngest, followUp: booksLanFollowUp},
       {name: "bookget", passive: true, serve: booksLanServeGet},
-      {name: "bookpoke", passive: true, serve: booksLanServePoke}
+      {name: "bookpoke", passive: true, serve: booksLanServePoke},
+      {name: "apk", export: apkLanExport, ingest: apkLanIngest, followUp: apkLanFollowUp},
+      {name: "apkget", passive: true, serve: apkLanServeGet},
+      {name: "apkpoke", passive: true, serve: apkLanServePoke}
     ];
   }
 
@@ -32474,6 +32518,147 @@
   // Ответ на `bookpoke`: у соседа есть то, чего нет у нас, — начинаем свою сверку с ним (и докачиваем сами)
   function booksLanServePoke(){
     if(!isBooksLanEnabled()) return Promise.resolve({off: true});
+    try{ if(lanSyncCtl) lanSyncCtl.scheduleSync(400); }catch(e){}
+    return Promise.resolve({ok: true});
+  }
+
+  // ===================== ОБНОВЛЕНИЕ ПРИЛОЖЕНИЯ ПО WI-FI (178.3, 08.12) =====================
+  // Новую сборку APK можно получить не с GitHub, а с соседнего устройства этого аккаунта (по Wi-Fi / точке доступа — тем же обменом, что и книги).
+  // Нужны: на этом устройстве включена галочка «Получать обновления приложения с других устройств этого аккаунта» (`peer` в ApkUpdater) и
+  // «Использовать вай-фай соединение…» (на аккаунте). Отдаёт сборку любое устройство аккаунта, у которого включён обмен по Wi-Fi.
+  //  * канал `apk`: каждый шлёт {code, size, sha, name, want} — о своей УСТАНОВЛЕННОЙ сборке (code — versionCode, sha — SHA-256 файла) и о том, хочет ли
+  //    получать. `followUp` (только у инициатора): если у соседа code больше нашего и больше уже полученного файла — берём его запросом `apkget`
+  //    кусками (ответ — {len, b64}, ~384 КБ за раз; запись и проверка — в оболочке: apkPeerBegin / apkPeerWrite / apkPeerFinish). Если у нас новее, а
+  //    сосед хочет получать, — `apkpoke`: он сам начнёт сверку и заберёт.
+  //  * после приёма сборка лежит в files/apkupdate/ и значится «найденной»: на вкладке «Проверка обновлений» обычная кнопка «Скачать и установить»
+  //    (интернет не нужен). Установщик, как всегда, спросит подтверждение; подпись проверит Android.
+  //  * сбой приёма (обрыв, не сошлась сумма) в журнал и тихо: следующая попытка не раньше чем через APK_LAN_RETRY_MS, чтобы не гонять мегабайты по кругу.
+  var APK_LAN_CHUNK = 384 * 1024;
+  var APK_LAN_RETRY_MS = 3 * 60 * 1000;
+  var apkLanBusy = false;
+  var apkLanRetryAt = {};          // code → не раньше этого времени пробовать снова
+  var apkLanProgressText = "";     // строка под галочкой, пока идёт приём
+
+  function apkLanNative(){
+    var n = window.LifeTrackerNative;
+    return (n && typeof n.apkGetState === "function" && typeof n.apkPeerOwnInfo === "function" && typeof n.apkPeerBegin === "function" &&
+      typeof n.apkPeerWrite === "function" && typeof n.apkPeerFinish === "function") ? n : null;
+  }
+  function apkLanState(n){
+    try{ return JSON.parse(String(n.apkGetState() || "{}")) || {}; }catch(e){ return {}; }
+  }
+  function apkLanOwnInfo(n){
+    try{
+      var o = JSON.parse(String(n.apkPeerOwnInfo() || "{}")) || {};
+      if(!(o.code > 0) || !(o.size > 0) || typeof o.sha !== "string") return null;
+      return {code: o.code | 0, size: o.size | 0, sha: o.sha, name: String(o.name || "")};
+    }catch(e){ return null; }
+  }
+  function isApkLanWanted(){
+    var n = apkLanNative();
+    return !!(n && hasLanSyncBridge() && isLanSyncEnabled() && apkLanState(n).peer);
+  }
+  // Сверить прямо сейчас (галочку только что включили)
+  function apkLanKick(){
+    try{
+      var c = lanSyncCtl || (hasLanSyncBridge() ? getLanSync() : null);
+      if(c && c.isRunning()) c.scheduleSync(400);
+    }catch(e){}
+  }
+  function apkLanTabRefresh(rerenderApk){
+    try{ if(typeof updatesTabHook === "function") updatesTabHook(!!rerenderApk); }catch(e){}
+  }
+
+  function apkLanExport(){
+    var n = apkLanNative();
+    if(!n || !isLanSyncEnabled()) return Promise.resolve({off: true});
+    var out = {want: apkLanState(n).peer ? 1 : 0};
+    var own = apkLanOwnInfo(n);
+    if(own){ out.code = own.code; out.size = own.size; out.sha = own.sha; out.name = own.name; }
+    return Promise.resolve(out);
+  }
+  function apkLanIngest(){ return Promise.resolve(null); } // чужое состояние ничего у нас не меняет: всё решает followUp
+
+  function apkLanFollowUp(remote, ctx){
+    var n = apkLanNative();
+    if(!n || !isLanSyncEnabled() || !remote || remote.off) return Promise.resolve(null);
+    var st = apkLanState(n);
+    var rc = remote.code | 0, rs = remote.size | 0, mine = st.installedCode | 0;
+    var okSha = typeof remote.sha === "string" && /^[0-9a-f]{64}$/.test(remote.sha);
+    if(st.peer && rc > mine && rc > (st.haveBuild | 0) && rs > 0 && okSha){
+      if(apkLanBusy || (apkLanRetryAt[rc] || 0) > Date.now()) return Promise.resolve(null);
+      return apkLanPull(n, remote, ctx);
+    }
+    // у соседа старее, а он хочет получать: пусть сам начнёт сверку и заберёт (байты всегда едут ответом на запрос получателя)
+    if(remote.want && mine > rc && apkLanOwnInfo(n)) return ctx.request("apkpoke", {}).then(function(){ return null; });
+    return Promise.resolve(null);
+  }
+
+  function apkLanPull(n, remote, ctx){
+    var code = remote.code | 0, size = remote.size | 0, name = String(remote.name || "").slice(0, 40);
+    var begin = "";
+    try{ begin = String(n.apkPeerBegin(code, size, remote.sha, name) || ""); }catch(e){ begin = "ошибка: " + e; }
+    if(begin === "have"){ syncEngineLog("LAN приложение: сборка " + code + " уже получена"); apkLanTabRefresh(true); return Promise.resolve(null); }
+    if(begin !== "ok"){
+      if(begin.indexOf("ошибка") === 0) syncEngineLog("LAN приложение: не удалось начать приём — " + begin);
+      return Promise.resolve(null);
+    }
+    apkLanBusy = true;
+    var mb = function(x){ return (x / 1048576).toFixed(1); };
+    syncEngineLog("LAN приложение: принимаю сборку " + code + " (" + mb(size) + " МБ) с " + ctx.peerId);
+    var off = 0;
+    function step(){
+      if(off >= size) return Promise.resolve();
+      apkLanProgressText = "Получаю обновление приложения с другого устройства: " + mb(off) + " из " + mb(size) + " МБ";
+      apkLanTabRefresh(false);
+      return ctx.request("apkget", {c: code, o: off, n: APK_LAN_CHUNK}).then(function(r){
+        if(!r || r.off || r.none || typeof r.b64 !== "string" || !r.b64) throw new Error("устройство не отдало кусок");
+        var len = r.len | 0;
+        if(len <= 0 || len > APK_LAN_CHUNK) throw new Error("неверный размер куска");
+        var w = String(n.apkPeerWrite(off, r.b64) || "");
+        if(w !== "ok") throw new Error(w);
+        off += len;
+        return step();
+      });
+    }
+    return step().then(function(){
+      var f = String(n.apkPeerFinish() || "");
+      if(f !== "ok") throw new Error(f);
+      syncEngineLog("LAN приложение: получена сборка " + code);
+      apkLanProgressText = "";
+      apkLanBusy = false;
+      apkLanTabRefresh(true);
+      try{ showShortToast("Получено обновление приложения с другого устройства (сборка " + code + "). Установить: «Проверка обновлений».", 6000); }catch(e){}
+      return null;
+    }).catch(function(e){
+      try{ n.apkPeerAbort(); }catch(e2){}
+      apkLanBusy = false;
+      apkLanProgressText = "";
+      apkLanRetryAt[code] = Date.now() + APK_LAN_RETRY_MS;
+      syncEngineLog("LAN приложение: приём сборки " + code + " прерван — " + (e && e.message ? e.message : e));
+      apkLanTabRefresh(false);
+      return null; // обмен остальными каналами не считается сорванным
+    });
+  }
+
+  // Ответ на `apkget`: кусок своей установленной сборки (c — её versionCode, o — смещение, n — сколько байт)
+  function apkLanServeGet(d){
+    var n = apkLanNative();
+    if(!n || !isLanSyncEnabled() || typeof n.apkPeerOwnChunk !== "function") return Promise.resolve({off: true});
+    var o = d && d.o, want = d && d.n;
+    if(typeof o !== "number" || o < 0 || o !== Math.floor(o) || o > 2147483000) return Promise.resolve({none: true});
+    var own = apkLanOwnInfo(n);
+    if(!own || own.code !== (d.c | 0) || o >= own.size) return Promise.resolve({none: true});
+    var len = Math.min(want | 0 || APK_LAN_CHUNK, APK_LAN_CHUNK);
+    var b64 = String(n.apkPeerOwnChunk(o, len) || "");
+    if(!b64) return Promise.resolve({none: true});
+    var pad = b64.charAt(b64.length - 1) === "=" ? (b64.charAt(b64.length - 2) === "=" ? 2 : 1) : 0;
+    return Promise.resolve({len: b64.length / 4 * 3 - pad, b64: b64});
+  }
+
+  // Ответ на `apkpoke`: у соседа сборка новее — начинаем свою сверку с ним (и заберём сами)
+  function apkLanServePoke(){
+    if(!isApkLanWanted()) return Promise.resolve({off: true});
     try{ if(lanSyncCtl) lanSyncCtl.scheduleSync(400); }catch(e){}
     return Promise.resolve({ok: true});
   }

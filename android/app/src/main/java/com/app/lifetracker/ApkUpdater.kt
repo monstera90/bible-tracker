@@ -1,4 +1,5 @@
 package com.app.lifetracker
+// Версия: 2.3 (08.12) — получение новой сборки APK с других устройств этого аккаунта (по Wi-Fi / точке доступа, через обмен [LanSync]): галочка «Получать обновления приложения с других устройств этого аккаунта» (`peer`, [setPeer], поле `peer` в describe()); [peerOwnInfo] / [peerOwnChunk] отдают свою установленную сборку кусками, [peerBegin] / [peerWrite] / [peerFinish] / [peerAbort] принимают чужую в files/apkupdate/ (SHA-256 и versionCode проверяются; подпись проверит сам Android при установке). Полученная сборка учитывается в [latest] наравне с релизами GitHub, дальше — обычная кнопка «Скачать и установить» (файл уже на месте, сеть не нужна). Откат: ApkUpdater.kt 2.2.
 // Версия: 2.2 (08.12) — диалог «Доступна новая версия приложения» при автопроверке показывается не чаще раза в неделю ([PROMPT_GAP_MS], время последнего показа — `lastPrompt`); галочка «Я хочу получать все последние обновления первым» на вкладке «Проверка обновлений» (`early`, [setEarly], поле `early` в describe()) возвращает прежнее поведение — диалог о каждой новой сборке. Ручная проверка и установка не ограничены. Откат: ApkUpdater.kt 2.1.
 // Версия: 2.1 (22.11) — APK скачивается в несколько потоков (`DlMode.MULTI`, число потоков — настройка скачивания, по умолчанию 4); если сервер не отдаёт диапазоны, движок сам переходит на один поток. Откат: ApkUpdater.kt 2.0.
 // Версия: 2.0 (22.11) — этап 5 ТЗ «скачивание файлов»: APK скачивает общий движок ([FileDownloads], `source = APP_UPDATE`, ход виден в острове); старый код скачивания удалён. Контракт describe()/downloadedBytes сохранён. Откат: ApkUpdater.kt 1.0.
@@ -10,6 +11,7 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
+import android.util.Base64
 import android.util.Log
 import androidx.core.content.FileProvider
 import androidx.core.content.pm.PackageInfoCompat
@@ -19,6 +21,7 @@ import java.io.File
 import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
+import java.security.MessageDigest
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
@@ -49,6 +52,9 @@ object ApkUpdater {
     /** Предложение обновиться при автопроверке — не чаще раза в неделю (если не включено [isEarly]). */
     const val PROMPT_GAP_MS = 7L * 24L * 60L * 60L * 1000L
     private const val MAX_APK_BYTES = 300L * 1024L * 1024L
+    /** Самый большой кусок своей сборки за один ответ другому устройству (в base64 — на треть больше). */
+    private const val PEER_CHUNK_MAX = 768 * 1024
+    private val SHA_RE = Regex("^[0-9a-f]{64}$")
     private const val AWAIT_MAX_MS = 60L * 60L * 1000L // дольше часа ждать закачку не будем
     private const val CONNECT_TIMEOUT_MS = 15_000
     private const val READ_TIMEOUT_MS = 30_000
@@ -100,6 +106,31 @@ object ApkUpdater {
     private val checking = AtomicBoolean(false)
     private val dlBusy = AtomicBoolean(false)
 
+    /** Сборка, полученная с другого устройства аккаунта (файл уже лежит в files/apkupdate/); null — не получали. */
+    @Volatile
+    private var peerInfo: Info? = null
+
+    /** Идёт приём сборки с другого устройства. */
+    private val peerBusy = AtomicBoolean(false)
+    private val peerLock = Any()
+    private var peerOut: java.io.RandomAccessFile? = null
+    private var peerPart: File? = null
+    private var peerTarget: File? = null
+    private var peerBuild = 0L
+    private var peerSize = 0L
+    private var peerSha = ""
+    private var peerName = ""
+
+    /** Номер сборки, чей проверенный файл уже лежит в files/apkupdate/ (с GitHub или с другого устройства); 0 — не знаем. */
+    @Volatile
+    private var haveBuild = 0L
+
+    @Volatile
+    private var ownShaKey = ""
+
+    @Volatile
+    private var ownSha = ""
+
     private fun prefs(ctx: Context) = ctx.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 
     private fun loadInstalled(ctx: Context) {
@@ -147,6 +178,13 @@ object ApkUpdater {
 
     fun setEarly(ctx: Context, on: Boolean) {
         prefs(ctx).edit().putBoolean("early", on).apply()
+    }
+
+    /** «Получать обновления приложения с других устройств этого аккаунта» (на этом устройстве). */
+    fun isPeer(ctx: Context): Boolean = prefs(ctx).getBoolean("peer", false)
+
+    fun setPeer(ctx: Context, on: Boolean) {
+        prefs(ctx).edit().putBoolean("peer", on).apply()
     }
 
     /** Можно ли сейчас предложить обновление: включено [isEarly] или с прошлого предложения прошла неделя (часы назад — тоже можно). */
@@ -208,12 +246,20 @@ object ApkUpdater {
             if (cur == null || build > cur.build) best = Info(tag, build, name, url, size)
         }
         val b = best
-        latest = b
-        if (b == null) return "в релизах нет сборок приложения (apk-v*)"
-        return if (b.build > installedCode) {
-            "доступна новая сборка ${b.build} (${b.name}), у вас $installedCode"
+        var p = peerInfo
+        if (p != null && p.build <= installedCode) { // уже установлена: помнить нечего
+            peerInfo = null
+            p = null
+        }
+        // сборка, полученная с другого устройства, учитывается наравне с релизами GitHub (и когда GitHub недоступен или там старее)
+        val pick = if (p != null && (b == null || p.build > b.build)) p else b
+        latest = pick
+        if (pick == null) return "в релизах нет сборок приложения (apk-v*)"
+        return if (pick.build > installedCode) {
+            if (pick === p) "доступна сборка ${pick.build} (${pick.name}), получена с другого устройства, у вас $installedCode"
+            else "доступна новая сборка ${pick.build} (${pick.name}), у вас $installedCode"
         } else {
-            "актуально: у вас сборка $installedCode, на GitHub ${b.build}"
+            "актуально: у вас сборка $installedCode, на GitHub ${pick.build}"
         }
     }
 
@@ -272,9 +318,11 @@ object ApkUpdater {
         d.listFiles()?.forEach { if (it.name != target.name) it.delete() } // прежние сборки и недокачанное не копим
         if (target.isFile && (info.size <= 0L || target.length() == info.size) && verify(ctx, target, info.build)) {
             downloadedBytes = target.length()
+            haveBuild = info.build
             return target
         }
         target.delete()
+        if (info.url.isEmpty()) throw IOException("файл сборки ${info.build}, полученный с другого устройства, пропал: получите его заново или проверьте обновления")
         if (!UpdateChecks.urlAllowed(info.url, DOWNLOAD_PREFIX)) throw IOException("адрес скачивания не из $DOWNLOAD_PREFIX")
         val app = ctx.applicationContext
         val task = FileDownloads.enqueue(
@@ -294,6 +342,7 @@ object ApkUpdater {
         }
         if (!res.ok) throw IOException(res.error)
         downloadedBytes = target.length()
+        haveBuild = info.build
         return target
     }
 
@@ -327,6 +376,7 @@ object ApkUpdater {
             }
             return "permission"
         }
+        if (peerBusy.get()) return "идёт получение сборки с другого устройства, подождите"
         if (!dlBusy.compareAndSet(false, true)) return "уже скачивается"
         downloading = true
         downloadedBytes = 0L
@@ -360,6 +410,181 @@ object ApkUpdater {
         return "ok"
     }
 
+    // ---------------------------------------------------------------- получение с других устройств аккаунта
+
+    /** Своя установленная сборка как один APK-файл: если приложение поставлено из частей (split) или файла нет — null (отдавать нечего). */
+    private fun ownApk(ctx: Context): File? {
+        val ai = ctx.applicationInfo
+        if (!ai.splitSourceDirs.isNullOrEmpty()) return null
+        val f = File(ai.sourceDir)
+        return if (f.isFile && f.length() > 0L && f.length() <= MAX_APK_BYTES) f else null
+    }
+
+    private fun sha256Of(f: File): String {
+        val md = MessageDigest.getInstance("SHA-256")
+        f.inputStream().use { input ->
+            val buf = ByteArray(64 * 1024)
+            while (true) {
+                val n = input.read(buf)
+                if (n < 0) break
+                md.update(buf, 0, n)
+            }
+        }
+        return md.digest().joinToString("") { "%02x".format(it) }
+    }
+
+    /** JSON {code, name, size, sha} своей установленной сборки для другого устройства; «{}» — отдавать нечего. */
+    fun peerOwnInfo(ctx: Context): String {
+        loadInstalled(ctx)
+        val f = ownApk(ctx) ?: return "{}"
+        val key = f.absolutePath + ":" + f.length() + ":" + f.lastModified()
+        if (key != ownShaKey) {
+            ownSha = sha256Of(f)
+            ownShaKey = key
+        }
+        return JSONObject().put("code", installedCode).put("name", installedName).put("size", f.length()).put("sha", ownSha).toString()
+    }
+
+    /** Кусок своей сборки в base64 (пустая строка — нет файла или смещение за концом). */
+    fun peerOwnChunk(ctx: Context, offset: Long, len: Int): String {
+        val f = ownApk(ctx) ?: return ""
+        if (offset < 0L || offset >= f.length() || len <= 0) return ""
+        val n = minOf(len.toLong(), PEER_CHUNK_MAX.toLong(), f.length() - offset).toInt()
+        return java.io.RandomAccessFile(f, "r").use { r ->
+            r.seek(offset)
+            val buf = ByteArray(n)
+            r.readFully(buf)
+            Base64.encodeToString(buf, Base64.NO_WRAP)
+        }
+    }
+
+    private fun peerReset() {
+        try { peerOut?.close() } catch (e: Exception) { /* уже закрыт */ }
+        peerOut = null
+        peerPart?.delete()
+        peerPart = null
+        peerTarget = null
+        peerBusy.set(false)
+    }
+
+    /** Запомнить файл сборки [build] как найденное обновление (как будто его нашла проверка). */
+    private fun peerRemember(build: Long, name: String, size: Long) {
+        val info = Info("peer-b$build", build, name.ifEmpty { "b$build" }, "", size)
+        peerInfo = info
+        val l = latest
+        if (l == null || info.build > l.build) latest = info
+        lastResult = "доступна сборка $build ($name), получена с другого устройства, у вас $installedCode"
+        haveBuild = build
+        checkSeq++
+    }
+
+    /**
+     * Начать приём сборки [build] с другого устройства. «ok» — можно присылать куски с нуля ([peerWrite]), «have» — такой файл уже лежит и проверен,
+     * иначе — причина отказа (не ошибка: например, галочка выключена или сборка не новее установленной).
+     */
+    fun peerBegin(ctx: Context, build: Long, size: Long, sha: String, name: String): String {
+        loadInstalled(ctx)
+        if (!isPeer(ctx)) return "выключено"
+        if (build <= installedCode) return "не новее установленной"
+        if (size <= 0L || size > MAX_APK_BYTES) return "неподходящий размер"
+        if (!SHA_RE.matches(sha)) return "нет контрольной суммы"
+        if (dlBusy.get() || downloading) return "идёт обычное скачивание"
+        if (!peerBusy.compareAndSet(false, true)) return "уже принимается"
+        return synchronized(peerLock) {
+            try {
+                val d = File(ctx.filesDir, "apkupdate")
+                d.mkdirs()
+                val target = File(d, "LifeTracker-$build.apk")
+                if (target.isFile && target.length() == size && verify(ctx, target, build)) {
+                    peerRemember(build, name.take(40), size)
+                    peerBusy.set(false)
+                    "have"
+                } else {
+                    d.listFiles()?.forEach { it.delete() } // прежние сборки и недокачанное не копим
+                    val part = File(d, target.name + ".part")
+                    val out = java.io.RandomAccessFile(part, "rw")
+                    out.setLength(0L)
+                    peerOut = out
+                    peerPart = part
+                    peerTarget = target
+                    peerBuild = build
+                    peerSize = size
+                    peerSha = sha
+                    peerName = name.take(40)
+                    "ok"
+                }
+            } catch (e: Exception) {
+                peerReset()
+                "ошибка: ${e.message ?: e.javaClass.simpleName}"
+            }
+        }
+    }
+
+    /** Дописать кусок (base64) в конец принимаемого файла; [offset] должен совпадать с тем, сколько уже записано. «ok» или текст ошибки (приём при ошибке сбрасывается). */
+    fun peerWrite(offset: Long, b64: String): String {
+        return synchronized(peerLock) {
+            val out = peerOut
+            if (out == null) {
+                "приём не начат"
+            } else {
+                try {
+                    if (offset != out.length()) throw IOException("кусок не по порядку")
+                    val bytes = Base64.decode(b64, Base64.DEFAULT)
+                    if (bytes.isEmpty() || bytes.size > PEER_CHUNK_MAX) throw IOException("неподходящий размер куска")
+                    if (offset + bytes.size > peerSize) throw IOException("кусков больше, чем размер файла")
+                    out.seek(offset)
+                    out.write(bytes)
+                    "ok"
+                } catch (e: Exception) {
+                    peerReset()
+                    "ошибка: ${e.message ?: e.javaClass.simpleName}"
+                }
+            }
+        }
+    }
+
+    /** Закончить приём: размер, SHA-256, пакет и versionCode. «ok» — файл лежит на месте и учтён как найденное обновление. */
+    fun peerFinish(ctx: Context): String {
+        return synchronized(peerLock) {
+            val out = peerOut
+            val part = peerPart
+            val target = peerTarget
+            if (out == null || part == null || target == null) {
+                "приём не начат"
+            } else {
+                try {
+                    if (out.length() != peerSize) throw IOException("файл получен не целиком")
+                    out.fd.sync()
+                    out.close()
+                    peerOut = null
+                    if (sha256Of(part) != peerSha) throw IOException("контрольная сумма не совпала")
+                    target.delete()
+                    if (!part.renameTo(target)) throw IOException("не удалось сохранить файл")
+                    if (!verify(ctx, target, peerBuild)) {
+                        target.delete()
+                        throw IOException("это не та сборка приложения")
+                    }
+                    val build = peerBuild
+                    val name = peerName
+                    val size = peerSize
+                    peerPart = null
+                    peerTarget = null
+                    peerBusy.set(false)
+                    peerRemember(build, name, size)
+                    "ok"
+                } catch (e: Exception) {
+                    peerReset()
+                    "ошибка: ${e.message ?: e.javaClass.simpleName}"
+                }
+            }
+        }
+    }
+
+    /** Бросить приём (сеть оборвалась): недокачанный файл удаляется. */
+    fun peerAbort() {
+        synchronized(peerLock) { peerReset() }
+    }
+
     /** JSON для страницы («Проверка обновлений»). */
     fun describe(ctx: Context): String {
         loadInstalled(ctx)
@@ -381,6 +606,10 @@ object ApkUpdater {
             .put("checkSeq", checkSeq)
             .put("note", installNote)
             .put("early", isEarly(ctx))
+            .put("peer", isPeer(ctx))
+            .put("peerBusy", peerBusy.get())
+            .put("haveBuild", haveBuild)
+            .put("fromPeer", latest?.tag?.startsWith("peer-") == true)
             .put("lastPromptAt", prefs(ctx).getLong("lastPrompt", 0L))
             .toString()
     }

@@ -1,4 +1,5 @@
 package com.app.lifetracker
+// Версия: 34.2 (08.12) — получение новой сборки APK с других устройств аккаунта: `apkSetPeer(on)` (галочка «Получать обновления приложения с других устройств этого аккаунта», поле `peer` в apkGetState()), `apkPeerOwnInfo()` / `apkPeerOwnChunk(offset, len)` (отдать свою сборку другому устройству кусками) и `apkPeerBegin(build, size, sha, name)` / `apkPeerWrite(offset, b64)` / `apkPeerFinish()` / `apkPeerAbort()` (принять чужую; [ApkUpdater] 2.3). Версию моста не меняет — страница проверяет наличие методов. Откат: NativeBridge.kt 34.1.
 // Версия: 34.1 (08.12) — `apkSetEarly(on)`: галочка «Я хочу получать все последние обновления первым» вкладки «Проверка обновлений» (без неё диалог о новой сборке APK — не чаще раза в неделю; [ApkUpdater.setEarly]). Версию моста не меняет — страница проверяет наличие метода. Откат: NativeBridge.kt 34.0.
 // Версия: 34.0 (07.12) — структурная правка: обмен между устройствами аккаунта по Wi-Fi / точке доступа без интернета ([LanSync], [LanWire]): `lanStart(syncId, deviceId)` / `lanStop()` / `lanGet()` / `lanHint(json)` / `lanRequest(reqId, peerId, path, body)` / `lanRespond(id, status, body)` / `lanRelease(id)` / `lanLog()`. Версию моста не меняет — страница проверяет наличие методов. Откат: NativeBridge.kt 33.1.
 // Версия: 33.1 (07.12)
@@ -214,6 +215,75 @@ class NativeBridge(private val activity: MainActivity) {
     fun apkSetEarly(on: Boolean) {
         if (!activity.pageTrusted) return
         ApkUpdater.setEarly(activity.applicationContext, on)
+    }
+
+    /** «Получать обновления приложения с других устройств этого аккаунта» (приём по Wi-Fi, [ApkUpdater.setPeer]). Состояние — поле `peer` в apkGetState(). */
+    @JavascriptInterface
+    fun apkSetPeer(on: Boolean) {
+        if (!activity.pageTrusted) return
+        ApkUpdater.setPeer(activity.applicationContext, on)
+    }
+
+    /** Своя установленная сборка для другого устройства: JSON {code, name, size, sha} или пустой объект, если отдавать нечего. */
+    @JavascriptInterface
+    fun apkPeerOwnInfo(): String {
+        if (!activity.pageTrusted) return "{}"
+        return try {
+            ApkUpdater.peerOwnInfo(activity.applicationContext)
+        } catch (e: Exception) {
+            "{}"
+        }
+    }
+
+    /** Кусок своей сборки в base64 (не больше ~768 КБ за раз); пустая строка — нечего отдавать. */
+    @JavascriptInterface
+    fun apkPeerOwnChunk(offset: Int, len: Int): String {
+        if (!activity.pageTrusted) return ""
+        return try {
+            ApkUpdater.peerOwnChunk(activity.applicationContext, offset.toLong(), len)
+        } catch (e: Exception) {
+            ""
+        }
+    }
+
+    /** Начать приём сборки с другого устройства: ok / have (такой файл уже есть) / причина отказа. */
+    @JavascriptInterface
+    fun apkPeerBegin(build: Int, size: Int, sha: String?, name: String?): String {
+        if (!activity.pageTrusted) return "страница не доверенная"
+        return try {
+            ApkUpdater.peerBegin(activity.applicationContext, build.toLong(), size.toLong(), sha ?: "", name ?: "")
+        } catch (e: Exception) {
+            "ошибка: ${e.message ?: e.javaClass.simpleName}"
+        }
+    }
+
+    /** Дописать кусок (base64) принимаемой сборки: ok или текст ошибки (приём при ошибке сбрасывается). */
+    @JavascriptInterface
+    fun apkPeerWrite(offset: Int, b64: String?): String {
+        if (!activity.pageTrusted) return "страница не доверенная"
+        return try {
+            ApkUpdater.peerWrite(offset.toLong(), b64 ?: "")
+        } catch (e: Exception) {
+            "ошибка: ${e.message ?: e.javaClass.simpleName}"
+        }
+    }
+
+    /** Закончить приём: проверить размер, SHA-256 и версию. ok — сборка найдена, дальше обычная кнопка «Скачать и установить». */
+    @JavascriptInterface
+    fun apkPeerFinish(): String {
+        if (!activity.pageTrusted) return "страница не доверенная"
+        return try {
+            ApkUpdater.peerFinish(activity.applicationContext)
+        } catch (e: Exception) {
+            "ошибка: ${e.message ?: e.javaClass.simpleName}"
+        }
+    }
+
+    /** Бросить приём (связь оборвалась): недокачанный файл удаляется. */
+    @JavascriptInterface
+    fun apkPeerAbort() {
+        if (!activity.pageTrusted) return
+        ApkUpdater.peerAbort()
     }
 
     /** Скачивает найденную сборку и открывает установщик: "ok" / "permission" (открыты настройки установки неизвестных приложений) / текст причины. */
