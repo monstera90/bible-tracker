@@ -1,6 +1,7 @@
 /* ===========================================================================
    my.js
    Основная логика приложения «График чтения Библии»
+    Версия: 179.1 (08.12) — правка: события календаря и задачи на экране «Сегодня» появлялись с запозданием (до 20 секунд и более). Причина: экран перерисовывался только по таймеру раз в 20 секунд, а когда данные приходили (облачная синхронизация, общие мероприятия и общие задачи группы, задачи Wi-Fi-синхронизации), ему об этом не сообщали — календарь и колонки дня в заметках обновлялись (`rerenderAllFromState`), «Сегодня» нет. Теперь `todayDataChanged()` (→ `TodayTab.tasksChanged`, 120 мс, правка не прерывается) зовётся из `rerenderAllFromState`, после `refreshGroupEvents`, после первой подтяжки общих задач, а при открытии экрана «Сегодня» общие мероприятия подтягиваются сразу (как при открытии календаря). Откат: my.js 179.0.
     Версия: 179.0 (08.12) — структурная правка: файлы по Wi-Fi любого размера. Лимит 24 МБ на книги снят: файл едет кусками по 1,5 МБ (`lanPullFileChunked` у получателя, `lanReadFileSlice` у отдающего; запрос `bookget` теперь принимает смещение `o` и размер `n`), а не одной строкой base64. Условия общие для любых видов файлов (книги, в будущем картинки, видео и т.д.): `lanFileSizeAllowed(size)` / `lanMyFileLimit()`. Единственное исключение — Андроид 10 и ниже (API ≤ 29, `isOldAndroidForLan`): там файлы больше 10 МБ по Wi-Fi идут, только если на этом устройстве включена новая галочка «Это устройство на Андроид 10 или ниже. Передавать через вай-фай файлы более 10 мб?» (вкладка «Синхронизация», показывается только на таких устройствах, локальный флаг `bibleLanBigFilesEnabled_v1`). Список книг теперь несёт `max` (до какого размера устройство принимает; нет поля — сосед старой версии, ему и от него не больше прежних 24 МБ). Под галочками виден ход приёма большой книги. `saveBookFile` не копирует буфер, когда он и так целый (меньше памяти на больших файлах). Откат: my.js 178.3.
     Версия: 178.3 (08.12) — «Проверка обновлений»: под галочкой «Я хочу получать все последние обновления первым» новая галочка «Получать обновления приложения с других устройств этого аккаунта» (только в APK с мостом `apkSetPeer`, ApkUpdater 2.3): если на соседнем устройстве аккаунта (по Wi-Fi / точке доступа, как книги) стоит более новая сборка приложения, она передаётся сюда кусками (каналы `apk` / `apkget` / `apkpoke`, раздел «ОБНОВЛЕНИЕ ПРИЛОЖЕНИЯ ПО WI-FI» в конце файла), проверяется (SHA-256, versionCode) и появляется на этой вкладке с обычной кнопкой «Скачать и установить». Работает при включённой «Использовать вай-фай соединение…» (вкладка «Дополнительные возможности»). Откат: my.js 178.2.
     Версия: 178.2 (08.12) — книги больше не ходят через интернет совсем. Облачный реестр и реле книг (`files/books`, `fileBlobs/books`, заявки) отключены намертво (`isBooksCloudSyncDisabled`): книга не регистрируется, не заливается, не скачивается и не удаляется через облако, сверка `syncFileRegistry("books")` больше не вызывается. Книги передаёт только Wi-Fi / точка доступа (раздел «КНИГИ ПО WI-FI» в конце файла, lansync.js 1.1): канал `books` обменивается списками {хэш → имя, размер, метка}, применяет чужие удаления, а недостающее инициатор докачивает запросом `bookget`; если у меня есть то, чего нет у соседа, `bookpoke` просит его сверить и докачать самому. Удаление — метка-«надгробие» в `bibleBooksLanStamps_v1` (побеждает большая метка; повторная загрузка той же книги её снимает); файл больше 24 МБ по Wi-Fi не передаётся. Настройки: на вкладке «Синхронизация» новый заголовок «Синхронизация через Wi-Fi или точку доступа» — под ним галочка «Использовать вай-фай соединение…» (переехала с вкладки «Дополнительные возможности») и ниже «Синхронизировать книги» (прежний локальный флаг `bibleBooksSyncEnabled_v1`, теперь он про Wi-Fi); облачная галочка называется «…синхронизацию изображений». Нужен lansync.js 1.1. Откат: my.js 178.1, lansync.js 1.0.
@@ -3883,6 +3884,10 @@
     checkCelebration();
   }
 
+  // экран «Сегодня» (today.js): пришли данные (облако, группа, Wi-Fi) — мероприятия календаря и задачи в ленте обновляются сразу, а не по 20-секундному таймеру
+  function todayDataChanged(){
+    try{ if(window.TodayTab && window.TodayTab.tasksChanged) window.TodayTab.tasksChanged(); }catch(e){}
+  }
   function rerenderAllFromState(){
     var prevTotal = totalChecked;
     totalChecked = 0;
@@ -3955,6 +3960,7 @@
     // календарь: чужие мероприятия и настройки (скрытые, цвета) пришли вместе с state — обновить открытый календарь и колонки дня в заметках
     try{ rerenderCalendarIfOpen(); }catch(e){}
     try{ if(window.CalendarTab && window.CalendarTab.refreshDayCols) window.CalendarTab.refreshDayCols(); }catch(e){}
+    todayDataChanged(); // экран «Сегодня»: события календаря и задачи из пришедшего state
   }
 
   // ===================== СБРОС ПРОГРЕССА =====================
@@ -7517,13 +7523,13 @@
       checkGroupMembershipStillValid().then(function(stillMember){
         if(!stillMember){ returnJointTasksTabToLocalMode(); return; }
         return syncGroupTasksNow().then(refreshGroupEvents); // календарь: общие мероприятия — тем же циклом и по тому же доступу, что общие задачи
-      }).catch(function(err){ console.error(err); }).then(function(){ settleInitialGroupTaskSync(); });
+      }).catch(function(err){ console.error(err); }).then(function(){ settleInitialGroupTaskSync(); todayDataChanged(); });
     } else {
       var chain = !isAdminMigrationDone(sharedGroup.groupId)
         ? migrateAdminGroupTasksIfNeeded() : Promise.resolve();
       chain.then(function(){
         if(isGroupTasksActive()) return syncGroupTasksNow().then(refreshGroupEvents); // календарь: см. выше
-      }).catch(function(err){ console.error(err); }).then(function(){ settleInitialGroupTaskSync(); });
+      }).catch(function(err){ console.error(err); }).then(function(){ settleInitialGroupTaskSync(); todayDataChanged(); });
     }
     // Шаг 3: syncGroupTasksNow = pull → сверка → push — отправка накопленных (в т.ч. потерянных при
     // перезагрузке) правок общих задач входит в него, отдельной проверки «есть ли грязные» больше
@@ -11923,7 +11929,7 @@
     if(!sharedGroup || !isGroupTasksActive() || isOfflineMode()) return Promise.resolve(null);
     return syncGroupEventsNow().then(function(res){
       return migrateLocalSharedEvents().then(function(){ return res; });
-    }).catch(function(err){ logGroupEventsSyncError(err); return null; });
+    }).catch(function(err){ logGroupEventsSyncError(err); return null; }).then(function(res){ todayDataChanged(); return res; });
   }
   function rerenderCalendarIfOpen(){
     if(currentSettingsTab !== CALENDAR_TAB_KEY) return;
@@ -13241,6 +13247,8 @@
     var ic = ensureItemCards();
     if(!window.TodayTab || !ic || typeof ic.todayCardNode !== "function") return;
     window.TodayTab.render(todayApiObject(ic));
+    // общие мероприятия — подтянуть из группы сразу при открытии (как при открытии календаря); пришло что-то новое — лента перерисуется сама
+    try{ if(sharedGroup && isGroupTasksActive()) refreshGroupEvents(); }catch(e){}
   }
   // архивная карточка на экране «Сегодня»: тап раскрывает/сворачивает текст (как на вкладке «Архив»), «Извлечь из архива» возвращает задачу в работу
   // и просит экран перерисовать карточку (onAfter); удалять отсюда нельзя
