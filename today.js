@@ -1,5 +1,6 @@
 /* ===========================================================================
    today.js
+   Версия: 10.3 (08.12) — раскрытая серая карточка выполненной задачи: надпись «Задача выполнена» (`textCard`) ушла из шапки внутрь карточки — стоит сверху слева, справа от неё кнопка «Извлечь из архива» (`.today-done-top`, собирается в `doneTop` до `taskArchiveMount`); текст сдвинулся вниз, нижний ряд кнопок у такой карточки скрыт; в шапке раскрытой остаётся только время. Зачёркивания текста нет (modals.css 24.14). Откат: today.js 10.2.
    Версия: 10.2 (08.12) — правка четырёх пунктов: (1) нажатие на узкую карточку отметки привычки открывает карту этой привычки (`MapsNav.open("habit:<id>")`), карта прокручена к дню отметки, клетка дня подсвечена; «назад» возвращает на этот же экран («Сегодня» или день с карты дней года). (2) Трекеры занятий (тренировки, помодоро, чтение) больше не раскрываются — только узкая строка (`nochev`). (3) Внизу вместо двух кнопок «Развернуть все» / «Свернуть все» — одна (`todayToggleBtn`): нажатие разворачивает всё и меняет значок на «свернуть», следующее — сворачивает и возвращает значок «развернуть»; значки прежние, кнопка не закрашивается (без `.pressed`). (4) Отметка о новой заметке — узкая карточка цвета карточки этой заметки в «Моих заметках» (`color`/`shade` из `dayItems`, my.js 179.3), надпись «09:00 Новая заметка «Название»»; нажатие не раскрывает её, а сразу открывает заметку. Откат: today.js 10.1, my.js 179.2.
    Версия: 10.1 (08.12) — правка пяти ошибок экрана: (1) карточки, у которых раскрытие ничего не добавляет («Привет» агентам, настроение, отметка «прочитано N глав» без подписи), больше не раскрываются — у них только строка (`nochev`; «Развернуть все» их тоже не трогает). (2) Погода: раскрытая карточка — одна, настоящая; строка на время раскрытия превращается в язычок, выглядывающий над её верхним левым углом, нажатие на язычок снова сворачивает карточку до строки (раньше стояли две: строка и под ней карточка). (3) Любая отмеченная задача — серая архивная карточка (`taskArchiveHtml`), как на вкладке «Архив»: теперь так рисуются и выполненные задачи-мероприятия календаря (`CalendarTab.dayCards` → `tid`, calendar.js 19.2), и отметки «выполнена задача» (`dayItems` → `taskId`, my.js 179.2); одна задача за день — одна карточка (приоритет: задача агенту, затем мероприятие, затем отметка). Причина расхождения: эти два источника не знали id задачи и рисовали свои обычные карточки. (4) «Дополнительный счётчик» (счётчик часов) убран из экранов дней — и сегодняшнего, и прошлых (my.js 179.2). (5) Комментарий дня и комментарии карты над лентой убраны (`mountExtras`, `api.dayExtras` / `api.dayExtrasMount`) — есть заметка «Дневник». Откат: today.js 10.0, my.js 179.1, calendar.js 19.1.
    Версия: 10.0 (08.12) — структурная правка: в нижнем ряду экрана «Сегодня» (и экрана дня с карты дней года) две новые кнопки — «Развернуть все» и «Свернуть все» (`expandAll`, `collapseAll`). «Развернуть все»: у всех карточек средний вид — раскрытая строка (событие, трекер, заметка, ИПКД; «открывающие» раскрываются вместе, `tcAllOpen`), настоящая карточка задачи под строкой, полная карточка записи дневника (`diaryMed` + `mountDiary`). «Свернуть все»: у всех карточек малый вид (строка). Большой вид (правка текста) кнопки не открывают — только нажатие пальцем: карточка, которую сейчас правят, при «Развернуть все» не трогается, при «Свернуть все» правка закрывается (текст сохраняется). Запись дневника после правки возвращается в тот вид, в котором была. Откат: today.js 9.3.
@@ -220,6 +221,9 @@
       ".tc-reg-in{padding-top:6px;}" +
       ".today-auto-task.is-done .tc{background-color:var(--parchment);background-image:linear-gradient(rgba(128,128,128,.08),rgba(128,128,128,.08));border-color:rgba(128,128,128,.22);}" +
       ".today-auto-task.is-done .tc-badge{background:#d2d2d8 !important;color:#fff !important;}" +
+      ".today-auto-task.is-done .task-body.task-card > .task-actions{display:none;}" +
+      ".today-done-top{display:-webkit-box;display:-ms-flexbox;display:flex;-webkit-box-align:center;-ms-flex-align:center;align-items:center;-webkit-box-flex:0;-ms-flex:0 0 auto;flex:0 0 auto;box-sizing:border-box;padding:8px var(--tc-pad-r,14px) 0 var(--tc-pad-l,27px);}" +
+      ".today-done-lbl{-webkit-box-flex:1;-ms-flex:1 1 auto;flex:1 1 auto;min-width:0;margin-right:8px;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}" +
       ".today-auto-task.is-done .task-body.task-card{background-color:var(--parchment);background-image:linear-gradient(rgba(128,128,128,.08),rgba(128,128,128,.08));border-color:rgba(128,128,128,.22);}" +
       ".today-auto > .today-now{display:-webkit-box;display:-ms-flexbox;display:flex;-webkit-box-align:center;-ms-flex-align:center;align-items:center;padding:3px 0 5px;overflow:visible;}" +
       ".today-now-t{-webkit-box-flex:0;-ms-flex:0 0 auto;flex:0 0 auto;padding:1px 8px;border-radius:10px;background:#d33;color:#fff;font:700 11px/16px \"Palatino Linotype\",Georgia,serif;font-variant-numeric:tabular-nums;}" +
@@ -648,6 +652,19 @@
     for(var i = 0; i < list.length; i++) if(cardEditing(list[i])) return true;
     return false;
   }
+  // верхний ряд раскрытой серой карточки: слева надпись («Задача выполнена»), справа кнопка «Извлечь из архива»; текст ниже
+  function doneTop(wrap, slot){
+    var body = slot.querySelector(".task-archive-body");
+    var btn = body && body.querySelector(".task-restore-btn");
+    if(!body || !btn) return;
+    var row = document.createElement("div"), lb = document.createElement("span"), dot = body.querySelector(".task-flag-dot");
+    row.className = "today-done-top";
+    lb.className = "today-done-lbl";
+    lb.textContent = wrap.getAttribute("data-lbl") || "Задача выполнена";
+    row.appendChild(lb);
+    row.appendChild(btn);
+    body.insertBefore(row, dot ? dot.nextSibling : body.firstChild);
+  }
   // карточка лежит в слоте под язычком (язычок — в разметке блока, его перерисовка карточки не трогает); выполненная — архивная карточка
   function mountCard(wrap){
     var id = wrap.getAttribute("data-tid");
@@ -655,6 +672,7 @@
     if(!id || !api || !slot) return;
     if(wrap.getAttribute("data-kind") === "done"){
       slot.innerHTML = api.taskArchiveHtml(id);
+      doneTop(wrap, slot); // надпись и «Извлечь из архива» — в верх карточки (до монтирования: обработчик кнопки вешается по её классу)
       try{ api.taskArchiveMount(id, function(){ afterCard(id); }); }catch(e0){}
     }else{
       slot.innerHTML = api.taskRowHtml(id);
@@ -1217,8 +1235,8 @@
       var withCard = !!(it.taskId && last[it.taskId] === i);
       if(withCard){ // компактная строка задачи; под ней — настоящая карточка (раскрывается нажатием на строку)
         var kd = kinds[it.taskId];
-        html += '<div class="tc-wrap today-auto-task' + (kd === "done" ? ' is-done' : '') + (it.up ? ' is-up' : '') + '" data-tid="' + esc(it.taskId) + '" data-kind="' + kd + '">' +
-          tcCard({ key: "task:" + it.taskId, cls: it.up ? "tc-up" : "", reg: true, icon: it.icon || "send", color: TONE[it.tone] || TONE.agent, time: tm, title: it.title || it.text, meta: it.status || "", range: tm + " · " + it.textCard }) +
+        html += '<div class="tc-wrap today-auto-task' + (kd === "done" ? ' is-done' : '') + (it.up ? ' is-up' : '') + '" data-tid="' + esc(it.taskId) + '" data-kind="' + kd + '"' + (kd === "done" ? ' data-lbl="' + esc(it.textCard || "Задача выполнена") + '"' : '') + '>' +
+          tcCard({ key: "task:" + it.taskId, cls: it.up ? "tc-up" : "", reg: true, icon: it.icon || "send", color: TONE[it.tone] || TONE.agent, time: tm, title: it.title || it.text, meta: it.status || "", range: kd === "done" ? tm : tm + " · " + it.textCard }) +
           '<div class="tc-reg"><div class="tc-reg-in"><div class="today-task-slot"></div></div></div></div>';
         return;
       }
