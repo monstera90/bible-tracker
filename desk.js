@@ -1,6 +1,7 @@
 /* ===========================================================================
    desk.js
-   Версия: 14.6 (08.12)
+   Версия: 14.7 (08.12)
+   Версия: 14.7 (08.12) — фон стола лежит на столе вместе с карточками, поверхности стали реалистичными, можно выбрать своё изображение. (1) Слой фона `#deskTex` стоит ВНУТРИ `#deskZoom` под листом (`.desk-sheet`): при сдвиге и щипке он двигается и масштабируется вместе с карточками, как поверхность, на которой они лежат (раньше узор был приклеен к окну и стоял на месте). Слой шире листа во все стороны (`texLayout`: мировая рамка `worldBox()` + 2,5 ширины листа, края кратны плитке), плитка привязана к началу листа, размер плитки растёт и убывает вместе с шириной листа (как карточки), `pointer-events:none` — жесты не меняются. (2) Старые узоры из линий убраны. Вместо них 10 поверхностей, нарисованных кодом по формулам шума (`texRender`: дуб, орех, сукно, пробка, лён, кожа, бетон, мрамор, крафт, джинса; картинок в репозитории нет), плитка 384 × 384 бесшовная; рисуется один раз за запуск (≈0,1–0,3 с), миниатюры в окошке дорисовываются по одной в паузах. Записи страниц со старыми id (`t1`…`t11`) читаются как «без текстуры». (3) Кнопка «Своё» в окошке: системный выбор файла (тот же `deskFileInput`, флаг `texPickMode`), `readAndFit`, картинка сохраняется как обычная картинка стола (IndexedDB `lt_desk_v1`, реестр файлов вида "desk"), а `tex` страницы = `"u:<id картинки>"`; поэтому фон уходит на другие устройства так же, как картинки (`imageAdapter` знает такие файлы, `saveIncoming` показывает фон сразу, когда картинка пришла). Из изображения собирается плитка 2 × 2 из него и зеркальных копий (края сходятся), само изображение закрывает домашний лист по центру, за его пределами продолжается зеркально. Смена или сброс фона и удаление страницы удаляют прежнюю свою картинку (и из реестра). Нужны desk.js (+ sw.js). Откат: desk.js 14.6.
    Версия: 14.6 (08.12) — текстуры фона страницы стола и ещё одна кнопка в нижнем ряду. (1) Кнопка «Текстура» (`deskTexBtn`, в `#deskPageTools` между «карточкой+» и «новой страницей»): над ней открывается окошко 3 × 4 — «без текстуры» и 11 тихих узоров (клетка, линейка, точки, штриховка, шашки, кирпич, соты, чешуя, зерно, полосы, зигзаг; список `TEX`: рисуются градиентами и крошечными svg, картинок нет). Выбранная ложится на фон ЭТОЙ страницы (`.desk-stage` получает класс `desk-bgtex-<id>`); другие страницы стола и другие вкладки не затронуты. Узор — часть фона окна, он не двигается и не масштабируется вместе со столом. (2) Текстура — свойство страницы: в записи страницы `tex` (id из `TEX`) и своя метка `tu` (часы `nextU`), поэтому она уходит в облако вместе со страницей и приходит на другие устройства аккаунта; спор решает именно `tu` (позднейший выбор побеждает, даже если страницу потом правили на другом устройстве; сброс на «без текстуры» тоже выбор). Страница с выбранной текстурой уже не «нетронутая» (`isPristine`). Записи без `tex`/`tu` читаются как «без текстуры». (3) Нижний ряд стола ведёт себя как на остальных вкладках: кнопки не сжимаются, расстояние между ними `--fab-gap`; если ряд шире окна, он прижат вправо («во весь экран» на месте) и двигается пальцем тем же ползунком `--fab-slide` (my.js 180.1: `initFabRowSlider` берёт и `.desk-bar`). Жест, начатый в полосе ряда, стол не листает и не двигает (`barTouch`); при смене набора кнопок ряд возвращается «домой» (`barPoke`). Нужны desk.js, my.js 180.1 (+ sw.js). Откат: desk.js 14.5 и my.js 180.0.
    Версия: 14.5 (07.12) — задачу отвязали от проекта (или привязали к другому) — её карточка уходит со страницы стола прежнего проекта (`releaseTask`). Нужны desk.js и my.js 177.4. Откат: desk.js 14.4 и my.js 177.3.
    Версия: 14.2 (07.12) — стол больше не «уезжает» сам за кареткой при правке длинного текста задачи: как только текст перестаёт помещаться на экране, браузер прокручивал всё, что можно (окно стола, обрезающие контейнеры в карточке, родителей стола, страницу), и стол оказывался сдвинут к концу задачи. Теперь окно стола не прокручивается вообще (`overflow:clip` вдобавок к `hidden`), а `bindScrollGuard` ловит прокрутку любого такого элемента в фазе перехвата и сразу возвращает её на место; первые 6 случаев пишутся в журнал («правка карточки: браузер прокрутил …») — по ним видно, кто именно двигал, если что-то останется. Прокручиваемые списки (окна выбора, сама строка правки) не затрагиваются. Нужен desk.js (+ my.js 174.2, sw.js). Откат: desk.js 14.1.
@@ -155,6 +156,7 @@ var MAX_ZOOM = 5;
   ICON.addCard = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="2.5" y="4" width="13" height="13.5" rx="2.2"></rect><path d="M2.5 15h13" stroke-opacity=".5"></path><path d="M19 15v6M16 18h6"></path></svg>';
   ICON.draw = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="9" r="5"></circle><rect x="11" y="11" width="10" height="10" rx="1.5"></rect></svg>';
   ICON.tex = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="3.5" width="17" height="17" rx="2.5"></rect><path d="M3.5 12h17M12 3.5v17" stroke-opacity=".5"></path><path d="M7.8 7.8h.01M16.2 7.8h.01M7.8 16.2h.01M16.2 16.2h.01" stroke-width="2.6"></path></svg>';
+  ICON.imgTex = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="4.5" width="17" height="15" rx="2.5"></rect><circle cx="9" cy="10" r="1.6"></circle><path d="M4 17l5-4.5 4 3.5 3-2.5 4 3.5"></path></svg>';
   ICON.noTex = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><circle cx="12" cy="12" r="7"></circle><path d="M7 17L17 7"></path></svg>';
   ICON.pen = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20l1-4L16.5 4.5a1.8 1.8 0 0 1 2.5 0l.5.5a1.8 1.8 0 0 1 0 2.5L8 19z"></path><path d="M14.5 6.5l3 3"></path></svg>';
   ICON.line = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 19.5L19.5 4.5"></path></svg>';
@@ -179,44 +181,195 @@ var MAX_ZOOM = 5;
   var HANDLE_PX = 24;           // допуск нажатия на угловой кружок, px
   var MIN_MARK_PX = 24;         // наименьший размер рисунка при масштабировании, px
 
-  // ---- Текстуры фона страницы (14.6): 11 тихих узоров, не похожих друг на друга; выбирает кнопка «Текстура». «Без текстуры» — прежний сплошной фон.
-  // Линии и точки — полупрозрачный серый (127,127,127): одинаково спокойно смотрятся на светлой и тёмной теме.
-  function texSvg(w, h, body){
-    return "url(\"data:image/svg+xml," + encodeURIComponent("<svg xmlns='http://www.w3.org/2000/svg' width='" + w + "' height='" + h + "' viewBox='0 0 " + w + " " + h + "'>" + body + "</svg>") + "\")";
+  // ---- Реалистичные поверхности стола (14.7): рисуются кодом по формулам шума, внешних файлов нет. Каждый узор «бесшовный» (края плитки совпадают),
+  // поэтому повторяется без видимых швов. Плитка N × N пикселей; все размеры считаются долей плитки, так что любой N даёт тот же узор.
+  var imulF = Math.imul || function(a, b){
+    var ah = (a >>> 16) & 0xffff, al = a & 0xffff, bh = (b >>> 16) & 0xffff, bl = b & 0xffff;
+    return ((al * bl) + (((ah * bl + al * bh) << 16) >>> 0) | 0);
+  };
+  function th2(ix, iy, seed){ // случайное число [0,1) по узлу решётки: одно и то же на любом устройстве
+    var h = imulF(ix | 0, 374761393) + imulF(iy | 0, 668265263) + imulF(seed | 0, 1442695041) | 0;
+    h = imulF(h ^ (h >>> 13), 1274126177) | 0;
+    h = h ^ (h >>> 16);
+    return (h & 0xffff) / 65536;
   }
-  var TEX_LN = "fill='none' stroke='rgb(127,127,127)' stroke-opacity='.3'";
-  var TEX_CK = "rgba(127,127,127,.1)";
-  var TEX = [
-    { id: "t1", name: "Клетка", bg: "linear-gradient(rgba(127,127,127,.2) 1px,transparent 1px),linear-gradient(90deg,rgba(127,127,127,.2) 1px,transparent 1px)", size: "24px 24px", pos: "0 0" },
-    { id: "t2", name: "Линейка", bg: "linear-gradient(to bottom,transparent 27px,rgba(127,127,127,.26) 27px,rgba(127,127,127,.26) 28px)", size: "100% 28px", pos: "0 0" },
-    { id: "t3", name: "Точки", bg: "radial-gradient(circle,rgba(127,127,127,.4) 1.3px,transparent 1.9px)", size: "18px 18px", pos: "0 0" },
-    { id: "t4", name: "Штриховка", bg: "repeating-linear-gradient(45deg,transparent 0,transparent 6px,rgba(127,127,127,.18) 6px,rgba(127,127,127,.18) 7px)", size: "auto", pos: "0 0" },
-    { id: "t5", name: "Шашки", bg: "linear-gradient(45deg," + TEX_CK + " 25%,transparent 25%),linear-gradient(-45deg," + TEX_CK + " 25%,transparent 25%),linear-gradient(45deg,transparent 75%," + TEX_CK + " 75%),linear-gradient(-45deg,transparent 75%," + TEX_CK + " 75%)", size: "32px 32px", pos: "0 0,0 16px,16px -16px,-16px 0" },
-    { id: "t6", name: "Кирпич", bg: texSvg(48, 24, "<path " + TEX_LN + " d='M0 .5H48M0 12.5H48M.5 0V12M24.5 0V12M12.5 12V24M36.5 12V24'/>"), size: "48px 24px", pos: "0 0" },
-    { id: "t7", name: "Соты", bg: texSvg(26, 45, "<path " + TEX_LN + " d='M0 15L13 7.5L26 15M13 0V7.5M0 15V30M26 15V30M0 30L13 37.5L26 30M13 37.5V45'/>"), size: "26px 45px", pos: "0 0" },
-    { id: "t8", name: "Чешуя", bg: texSvg(24, 24, "<path " + TEX_LN + " d='M0 12A12 12 0 0 1 24 12M-12 24A12 12 0 0 1 12 24M12 24A12 12 0 0 1 36 24'/>"), size: "24px 24px", pos: "0 0" },
-    { id: "t9", name: "Зерно", bg: texSvg(140, 140, "<filter id='n' x='0' y='0' width='100%' height='100%' color-interpolation-filters='sRGB'><feTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='2' stitchTiles='stitch'/><feColorMatrix values='0 0 0 0 .5 0 0 0 0 .5 0 0 0 0 .5 0 0 0 .7 -.24'/></filter><rect width='140' height='140' filter='url(#n)'/>"), size: "140px 140px", pos: "0 0" },
-    { id: "t10", name: "Полосы", bg: "repeating-linear-gradient(90deg,rgba(127,127,127,.1) 0,rgba(127,127,127,.1) 14px,transparent 14px,transparent 28px)", size: "auto", pos: "0 0" },
-    { id: "t11", name: "Зигзаг", bg: texSvg(20, 14, "<path " + TEX_LN + " d='M0 11L5 3L10 11L15 3L20 11'/>"), size: "20px 14px", pos: "0 0" }
+  function tvn(x, y, px, py, seed){ // гладкий шум; период (px, py) узлов — поэтому узор замыкается
+    var x0 = Math.floor(x), y0 = Math.floor(y), fx = x - x0, fy = y - y0;
+    var sx = fx * fx * (3 - 2 * fx), sy = fy * fy * (3 - 2 * fy);
+    var xa = ((x0 % px) + px) % px, xb = (xa + 1) % px, ya = ((y0 % py) + py) % py, yb = (ya + 1) % py;
+    var a = th2(xa, ya, seed), b = th2(xb, ya, seed), c = th2(xa, yb, seed), d = th2(xb, yb, seed);
+    return a + (b - a) * sx + (c - a) * sy + (a - b - c + d) * sx * sy;
+  }
+  function tfb(u, v, f, oct, seed){ // сумма октав шума; f — число узлов на плитку у первой октавы
+    var s = 0, a = 0.5, t = 0, k = 1;
+    for(var i = 0; i < oct; i++){ s += a * tvn(u * f * k, v * f * k, f * k, f * k, seed + i * 17); t += a; a *= 0.5; k *= 2; }
+    return s / t;
+  }
+  function tcl(x){ return x < 0 ? 0 : (x > 1 ? 1 : x); }
+  function tsm(a, b, x){ x = tcl((x - a) / (b - a)); return x * x * (3 - 2 * x); }
+  var TR = 0, TG = 0, TB = 0;   // результат функции точки
+  function tset(r, g, b, k){ TR = r * k; TG = g * k; TB = b * k; }
+  function tmix(c0, c1, t, k){ TR = (c0[0] + (c1[0] - c0[0]) * t) * k; TG = (c0[1] + (c1[1] - c0[1]) * t) * k; TB = (c0[2] + (c1[2] - c0[2]) * t) * k; }
+
+  // доски: вдоль стола, 4 доски на плитку; годовые кольца с волнами, продольные прожилки, поры, стыки досок
+  function texWood(u, v, N, sd, light, dark){
+    var P = 4, pv = v * P, pi = Math.floor(pv), pf = pv - pi;
+    var r1 = th2(pi, 0, sd), r2 = th2(pi, 1, sd), r3 = th2(pi, 2, sd);
+    var uu = u + r1; uu -= Math.floor(uu);
+    var n1 = tvn(uu * 2, pf * 1.2 + pi * 11, 2, 4096, sd + 5), n2 = tvn(uu * 5, pf * 2.4 + pi * 5, 5, 4096, sd + 9);
+    var n3 = tvn(uu * 1, pf * 0.6 + pi * 3, 1, 4096, sd + 13);
+    var ring = pf * (6 + r2 * 4) + n1 * 1.5 + n2 * 0.45 + n3 * 2.4 + r2 * 9;
+    var t = ring - Math.floor(ring);
+    var prof = t < 0.78 ? t / 0.78 : (1 - t) / 0.22;
+    prof = prof * prof * (3 - 2 * prof);
+    var s1 = tvn(uu * 4, pf * 150 + pi * 13, 4, 4096, sd + 21), s2 = tvn(uu * 7, pf * 55 + pi * 17, 7, 4096, sd + 25);
+    var s3 = tvn(uu * 12, pf * 300 + pi * 19, 12, 4096, sd + 27);
+    var pore = tvn(uu * 36, pf * 130 + pi * 3, 36, 4096, sd + 33);
+    var tone = 0.42 * prof + 0.26 * s1 + 0.18 * s2 + 0.14 * s3;
+    var k = 0.92 + 0.16 * r3 + 0.06 * (tvn(uu * 2, v * 3, 2, 3, sd + 41) - 0.5);
+    if(pore > 0.74) k *= 1 - (pore - 0.74) * 1.5;
+    tmix(light, dark, tcl(tone * 1.25 - 0.1), k);
+    var dpx = Math.min(pf, 1 - pf) * (N / P);
+    if(dpx < 1.3){ TR *= 0.3; TG *= 0.3; TB *= 0.3; }
+    else if(dpx < 2.6){ var q = 0.62 + 0.38 * (dpx - 1.3) / 1.3; TR *= q; TG *= q; TB *= q; }
+    else if(pf < 0.5 && dpx < 4.2){ TR *= 1.05; TG *= 1.05; TB *= 1.05; }
+  }
+  function texCork(u, v, N, sd){
+    var coarse = tfb(u, v, 8, 3, sd), g = tfb(u, v, 36, 3, sd + 3);
+    var dk = tfb(u, v, 18, 3, sd + 11), lt = tfb(u, v, 22, 3, sd + 17), sp = tfb(u, v, 70, 2, sd + 7);
+    var t = tcl(coarse * 0.5 + g * 0.6 - 0.05);
+    tmix([160, 112, 66], [212, 166, 110], t, 1);
+    var d = tsm(0.58, 0.74, dk);
+    TR *= 1 - d * 0.3; TG *= 1 - d * 0.34; TB *= 1 - d * 0.4;
+    var l = tsm(0.58, 0.74, lt);
+    TR += 22 * l; TG += 20 * l; TB += 14 * l;
+    var s = tsm(0.6, 0.7, sp);
+    TR *= 1 - s * 0.4; TG *= 1 - s * 0.45; TB *= 1 - s * 0.5;
+  }
+  function texFelt(u, v, N, sd, x, y){
+    var cloud = tfb(u, v, 6, 4, sd), w = th2(x, y, sd + 1), fine = tvn(u * N / 2, v * N / 2, N / 2, N / 2, sd + 2);
+    var fib = tvn(u * 64, v * 192, 64, 192, sd + 4);
+    tset(40, 112, 64, 0.8 + 0.34 * cloud + 0.12 * (w - 0.5) + 0.1 * (fine - 0.5) + 0.08 * (fib - 0.5));
+  }
+  function texLinen(u, v, N, sd, x, y){
+    var tx = Math.floor(x / 3), ty = Math.floor(y / 3), px = x - tx * 3, py = y - ty * 3;
+    var horiz = ((tx + ty) & 1) === 0, sh, br;
+    if(horiz){ sh = py === 1 ? 1.04 : 0.88; br = 0.92 + 0.14 * th2(0, ty, sd) + 0.2 * (tvn(u * 9, ty * 0.35, 9, 4096, sd + 3) - 0.5); }
+    else { sh = px === 1 ? 1.04 : 0.88; br = 0.92 + 0.14 * th2(tx, 0, sd + 1) + 0.2 * (tvn(tx * 0.35, v * 9, 4096, 9, sd + 5) - 0.5); }
+    var cl = 0.94 + 0.12 * tfb(u, v, 5, 3, sd + 7);
+    tset(224, 210, 182, sh * br * cl);
+  }
+  function texLeather(u, v, N, sd){
+    var G = 44, gx = u * G, gy = v * G, ci = Math.floor(gx), cj = Math.floor(gy), f1 = 9, f2 = 9, i, j, ni, nj, dx, dy, d;
+    var bx = 0, by = 0;
+    for(j = -1; j <= 1; j++) for(i = -1; i <= 1; i++){
+      ni = ci + i; nj = cj + j;
+      var wi = ((ni % G) + G) % G, wj = ((nj % G) + G) % G;
+      dx = ni + th2(wi, wj, sd) - gx; dy = nj + th2(wi, wj, sd + 1) - gy;
+      d = dx * dx + dy * dy;
+      if(d < f1){ f2 = f1; f1 = d; bx = dx; by = dy; } else if(d < f2) f2 = d;
+    }
+    f1 = Math.sqrt(f1); f2 = Math.sqrt(f2);
+    var crease = tsm(0, 0.26, f2 - f1), dome = 1 - 0.55 * f1;
+    var light = 0.5 + 0.62 * crease * dome + 0.16 * (-bx * 0.7 - by * 0.7) * crease;
+    var sheen = 0.92 + 0.16 * tfb(u, v, 3, 3, sd + 9);
+    var fine = 0.94 + 0.12 * tvn(u * N / 2, v * N / 2, N / 2, N / 2, sd + 5);
+    tset(104, 66, 42, light * sheen * fine);
+  }
+  function texConcrete(u, v, N, sd, x, y){
+    var c = tfb(u, v, 4, 5, sd), m = tfb(u, v, 40, 2, sd + 3), w = th2(x, y, sd + 5), p = tvn(u * 150, v * 150, 150, 150, sd + 8);
+    var g = 142 + 72 * (c - 0.5) + 26 * (m - 0.5) + 16 * (w - 0.5);
+    if(p > 0.84) g *= 1 - (p - 0.84) * 2.2;
+    if(w > 0.9985) g *= 0.45;
+    tset(g, g * 0.995, g * 0.97, 1);
+  }
+  function texMarble(u, v, N, sd){
+    var t = tfb(u, v, 2, 5, sd), t2 = tfb(u, v, 3, 5, sd + 31), PI2 = 6.2831853;
+    var a1 = PI2 * (u + v + 1.5 * (t - 0.5)), a2 = PI2 * (u - 2 * v + 2.2 * (t2 - 0.5));
+    var l1 = Math.pow(1 - Math.abs(Math.sin(a1)), 10), l2 = Math.pow(1 - Math.abs(Math.sin(a2)), 28) * 0.55;
+    var haze = Math.pow(1 - Math.abs(Math.sin(a1)), 3) * 0.12 + 0.1 * tfb(u, v, 5, 3, sd + 2);
+    var fine = Math.pow(1 - Math.abs(Math.sin(PI2 * (2 * u + v + 2.4 * (t2 - 0.5)))), 50) * 0.3;
+    var d = tcl(l1 * 0.78 + l2 + fine + haze * 0.4);
+    var cl = 0.97 + 0.05 * tfb(u, v, 6, 3, sd + 6);
+    tmix([241, 239, 234], [96, 100, 110], d, cl);
+  }
+  function texKraft(u, v, N, sd, x, y){
+    var fa = tvn(u * 14, v * 380, 14, 380, sd + 1), fb = tvn(u * 380, v * 14, 380, 14, sd + 2), fc = tvn(u * 60, v * 60, 60, 60, sd + 3);
+    var cl = tfb(u, v, 6, 4, sd), w = th2(x, y, sd + 6);
+    var k = 0.9 + 0.16 * cl + 0.22 * (fa * 0.35 + fb * 0.35 + fc * 0.3 - 0.5) + 0.07 * (w - 0.5);
+    if(w > 0.995) k *= 0.6; else if(w < 0.004) k *= 1.25;
+    tset(192, 150, 100, k);
+  }
+  function texDenim(u, v, N, sd, x, y){
+    var tx = Math.floor(x / 2), ty = Math.floor(y / 2), warp = ((tx + ty) % 3) !== 0, k;
+    var sl = tvn(u * 8, v * 8, 8, 8, sd + 3);
+    if(warp){ k = 0.78 + 0.34 * th2(tx, 0, sd) + 0.16 * (tvn(tx * 0.4, v * 14, 4096, 14, sd + 4) - 0.5); tset(40, 66, 110, k); }
+    else { k = 0.85 + 0.3 * th2(0, ty, sd + 1); tset(150, 172, 200, k * 0.92); }
+    var wear = 0.9 + 0.2 * tfb(u, v, 4, 4, sd + 9);
+    TR *= wear; TG *= wear; TB *= wear;
+    if(((x + y) & 1) === 0){ TR *= 0.95; TG *= 0.95; TB *= 0.95; }
+  }
+  var TEX = [   // s — размер плитки в px на листе шириной 390 (на другой ширине растёт и убывает вместе с карточками)
+    { id: "oak", name: "Дуб", s: 420 },
+    { id: "walnut", name: "Орех", s: 420 },
+    { id: "felt", name: "Сукно", s: 300 },
+    { id: "cork", name: "Пробка", s: 300 },
+    { id: "linen", name: "Лён", s: 260 },
+    { id: "leather", name: "Кожа", s: 250 },
+    { id: "concrete", name: "Бетон", s: 360 },
+    { id: "marble", name: "Мрамор", s: 520 },
+    { id: "kraft", name: "Крафт", s: 300 },
+    { id: "denim", name: "Джинса", s: 230 }
   ];
+  // N × N пикселей плитки в массив RGBA (Uint8ClampedArray); N кратно 6
+  function texRender(id, N, out){
+    var x, y, o = 0, u, v, sd = 7;
+    for(y = 0; y < N; y++){
+      v = y / N;
+      for(x = 0; x < N; x++){
+        u = x / N;
+        switch(id){
+          case "oak": texWood(u, v, N, sd, [226, 190, 140], [164, 116, 68]); break;
+          case "walnut": texWood(u, v, N, 19, [120, 80, 52], [56, 33, 21]); break;
+          case "felt": texFelt(u, v, N, sd, x, y); break;
+          case "cork": texCork(u, v, N, sd); break;
+          case "linen": texLinen(u, v, N, sd, x, y); break;
+          case "leather": texLeather(u, v, N, sd); break;
+          case "concrete": texConcrete(u, v, N, sd, x, y); break;
+          case "marble": texMarble(u, v, N, sd); break;
+          case "kraft": texKraft(u, v, N, sd, x, y); break;
+          default: texDenim(u, v, N, sd, x, y);
+        }
+        out[o++] = tcl(TR / 255) * 255; out[o++] = tcl(TG / 255) * 255; out[o++] = tcl(TB / 255) * 255; out[o++] = 255;
+      }
+    }
+  }
+  var TEX_N = 384;           // сторона плитки готовой поверхности, px (кратна 6)
+  var TEX_REF_W = 390;       // ширина листа, на которой плитка имеет размер `s`
+  var TEX_CUSTOM_SIDE = 640; // своё изображение перед зеркальной плиткой 2 × 2 уменьшается до такой длинной стороны, px
   var TEX_BY_ID = {};
   (function(){ for(var i = 0; i < TEX.length; i++) TEX_BY_ID[TEX[i].id] = TEX[i]; })();
-  function cleanTex(v){ return (typeof v === "string" && TEX_BY_ID.hasOwnProperty(v)) ? v : ""; } // неизвестный id (например, из более новой версии) — «без текстуры»
+  // `tex` страницы: id готовой поверхности ("oak"…) или "u:<id картинки>" — своё изображение (оно лежит рядом с картинками стола и синхронизируется как они)
+  function texImgId(v){ return (typeof v === "string" && /^u:[A-Za-z0-9_\-]{1,80}$/.test(v)) ? v.slice(2) : ""; }
+  function cleanTex(v){
+    if(typeof v !== "string") return "";
+    if(TEX_BY_ID.hasOwnProperty(v)) return v;
+    return texImgId(v) ? v : ""; // неизвестный id (старые узоры 14.6 или более новая версия) — «без текстуры»
+  }
   function texCss(){
-    var css =
-      "#deskTabRoot .desk-texpop{position:absolute;left:0;bottom:calc(var(--fab-size,30px) + var(--fab-gap,8px) * 2 + 4px);z-index:7;display:none;width:206px;box-sizing:border-box;padding:6px;border-radius:10px;" +
+    return "#deskTabRoot .desk-texpop{position:absolute;left:0;bottom:calc(var(--fab-size,30px) + var(--fab-gap,8px) * 2 + 4px);z-index:7;display:none;width:206px;box-sizing:border-box;padding:6px;border-radius:10px;" +
         "border:1px solid var(--groove-shadow,rgba(0,0,0,.35));background:#fffef8;box-shadow:0 2px 8px rgba(0,0,0,.35);}" +
       "#deskTabRoot .desk-texpop.on{display:block;}" +
       "#deskTabRoot .desk-texpop.up{bottom:calc(var(--fab-size,30px) * 2 + var(--fab-gap,8px) * 3 + 4px);}" +
-      "#deskTabRoot .desk-tx{display:inline-block;vertical-align:top;width:56px;height:56px;margin:4px;padding:0;border-radius:8px;box-sizing:border-box;border:2px solid rgba(0,0,0,.25);background-color:#eceae3;" +
+      "#deskTabRoot .desk-tx{position:relative;overflow:hidden;display:inline-block;vertical-align:top;width:56px;height:56px;margin:4px;padding:0;border-radius:8px;box-sizing:border-box;border:2px solid rgba(0,0,0,.25);background-color:#cfc8b8;background-repeat:no-repeat;" +
         "color:#777;font:inherit;cursor:pointer;-ms-touch-action:manipulation;touch-action:manipulation;-webkit-tap-highlight-color:transparent;}" +
+      "#deskTabRoot .desk-tx.plain{background-color:#eceae3;}" +
+      "#deskTabRoot .desk-tx[data-ok]{background-size:176px 176px;background-position:center;}" +
       "#deskTabRoot .desk-tx.cur{border:3px solid #7F00FF;}" +
-      "#deskTabRoot .desk-tx svg{display:block;width:26px;height:26px;margin:0 auto;}";
-    for(var i = 0; i < TEX.length; i++){
-      var t = TEX[i];
-      css += "#deskTabRoot .desk-bgtex-" + t.id + "{background-image:" + t.bg + ";background-size:" + t.size + ";background-position:" + t.pos + ";background-repeat:repeat;}";
-    }
-    return css;
+      "#deskTabRoot .desk-tx svg{display:block;width:24px;height:24px;margin:5px auto 0;}" +
+      "#deskTabRoot .desk-txn{position:absolute;left:0;right:0;bottom:2px;font-size:10px;line-height:12px;text-align:center;color:#fff;text-shadow:0 0 3px rgba(0,0,0,.95),0 0 2px rgba(0,0,0,.95);pointer-events:none;}" +
+      "#deskTabRoot .desk-tx.plain .desk-txn{color:#555;text-shadow:none;}" +
+      "#deskTabRoot .desk-tex{position:absolute;left:0;top:0;width:0;height:0;display:none;pointer-events:none;background-repeat:repeat;-webkit-user-select:none;user-select:none;}";
   }
 
   // ---------------------------------------------------------------- данные
@@ -264,6 +417,18 @@ var MAX_ZOOM = 5;
   var pickData = null;        // { items:[{id,title,label,color}], books:[{id,name}], notes:[{noteId,name,color}]|null } — null до ответа
   var pickRows = [];          // строки, которые сейчас на экране окна выбора (после поиска)
   var texOpen = false;        // окошко выбора текстуры открыто
+  var texTiles = {};          // id готовой поверхности → data:URL плитки (рисуется один раз за запуск)
+  var texWait = {};           // id → кто ждёт, пока плитка нарисуется
+  var texRaw = {};            // id своего изображения → data:URL исходника
+  var texCustom = {};         // id своего изображения → { url: плитка 2×2 зеркально, w, h: размер самого изображения }
+  var texCustomWait = {};
+  var texShown = "";          // `tex`, который сейчас лежит на слое #deskTex
+  var texReq = 0;             // номер последнего запроса показа (поздний ответ на устаревший запрос отбрасывается)
+  var texLay = "";            // подпись последней раскладки слоя
+  var texLayAt = 0;
+  var texThumbRun = false;
+  var texPickMode = false;    // системный выбор файла открыт ради своего изображения для фона (а не картинок на стол)
+  var texPickBusy = false;    // выбранный файл для фона обрабатывается
   var barTouch = false;       // палец лёг в полосу нижнего ряда, а ряд шире окна: жест двигает ряд (my.js, initFabRowSlider), стол его не трогает
   var closeFontUi = null;     // закрыть ползунок «Аа» (ставит bindFontUi)
 
@@ -839,6 +1004,8 @@ var MAX_ZOOM = 5;
   function removePageAt(i){
     var pg = data.pages[i], ids = [], j;
     for(j = 0; j < pg.items.length; j++) if(pg.items[j].type !== "task" && pg.items[j].type !== "card") ids.push(pg.items[j].id);
+    var tImg = texImgId(pg.tex);
+    if(tImg && data.pages.length > 1){ ids.push(tImg); delete texRaw[tImg]; delete texCustom[tImg]; } // страница уходит — её фон тоже (единственная страница очищается и фон сохраняет)
     idbDelete(ids);
     for(j = 0; j < ids.length; j++) delete imgCache[ids[j]];
     unregisterImages(ids);
@@ -1365,6 +1532,8 @@ var MAX_ZOOM = 5;
             var it = data.pages[p].items[i];
             if(it.type !== "task" && it.type !== "card") ids[it.id] = true;
           }
+          var ti = texImgId(data.pages[p].tex); // своё изображение фона страницы — такой же файл реестра
+          if(ti) ids[ti] = true;
         }
         for(k in inc) if(inc.hasOwnProperty(k)) ids[k] = true;
         for(k in ids) if(ids.hasOwnProperty(k)) list.push(k);
@@ -1404,6 +1573,7 @@ var MAX_ZOOM = 5;
           incomingPut(inc);
           // страница с этой картинкой может быть на экране — показать сразу
           if(rootEl() && itemEl(name)){ imgCache[name] = url; setImgSrc(name); }
+          if(rootEl() && data && data.pages && data.pages[data.cur] && texImgId(page().tex) === name){ delete texCustom[name]; texRaw[name] = url; texShown = ""; applyTexture(); } // это фон открытой страницы — показать сразу
           resolve();
         });
       });
@@ -1721,8 +1891,9 @@ var MAX_ZOOM = 5;
     return h;
   }
   function texPopHtml(){
-    var h = '<button type="button" class="desk-tx" data-tex="" title="Без текстуры">' + ICON.noTex + '</button>';
-    for(var i = 0; i < TEX.length; i++) h += '<button type="button" class="desk-tx desk-bgtex-' + TEX[i].id + '" data-tex="' + TEX[i].id + '" title="' + TEX[i].name + '"></button>';
+    var h = '<button type="button" class="desk-tx plain" data-tex="" title="Без текстуры">' + ICON.noTex + '<span class="desk-txn">Нет</span></button>';
+    for(var i = 0; i < TEX.length; i++) h += '<button type="button" class="desk-tx" data-tex="' + TEX[i].id + '" title="' + TEX[i].name + '"><span class="desk-txn">' + TEX[i].name + '</span></button>';
+    h += '<button type="button" class="desk-tx plain" data-tex="*" title="Своё изображение">' + ICON.imgTex + '<span class="desk-txn">Своё</span></button>';
     return h;
   }
   function paletteHtml(){
@@ -1737,7 +1908,7 @@ var MAX_ZOOM = 5;
     ensureStyle();
     c.innerHTML =
       '<div id="' + ROOT_ID + '">' +
-        '<div class="desk-stage" id="deskStage"><div class="desk-zoom" id="deskZoom"><div class="desk-sheet" id="deskSheet"></div></div>' +
+        '<div class="desk-stage" id="deskStage"><div class="desk-zoom" id="deskZoom"><div class="desk-tex" id="deskTex"></div><div class="desk-sheet" id="deskSheet"></div></div>' +
           '<div class="desk-zoom-badge" id="deskZoomBadge">100%</div>' +
           '<div class="desk-empty" id="deskEmpty">Стол пуст.<br>Кнопка с картинкой и «+» — выложить фото, кнопка с карточкой и «+» — выложить карточку, книгу или заметку.</div>' +
           '<div class="desk-proj" id="deskProjLbl"></div>' +
@@ -1939,6 +2110,7 @@ var MAX_ZOOM = 5;
     var tr = (!zoomed() && Math.abs(Z.tx) < 0.5 && Math.abs(Z.ty) < 0.5) ? "" : "translate(" + Z.tx.toFixed(1) + "px," + Z.ty.toFixed(1) + "px) scale(" + Z.z.toFixed(4) + ")";
     el.style.webkitTransform = tr;
     el.style.transform = tr;
+    texLayout(false); // поверхность лежит в этом же слое: двигается и масштабируется вместе со столом и карточками
     var b = q("deskZoomBadge");
     if(b){
       b.style.display = (zoomed() || plateShifted()) ? "block" : "none";
@@ -3141,14 +3313,156 @@ var MAX_ZOOM = 5;
     syncDrawUi();
   }
 
-  // ---- текстура фона страницы (14.6)
-  function applyTexture(){
-    var st = stageEl();
-    if(!st || !data || !data.pages[data.cur]) return;
-    var cur = cleanTex(page().tex);
-    for(var i = 0; i < TEX.length; i++){
-      if(TEX[i].id === cur) st.classList.add("desk-bgtex-" + cur); else st.classList.remove("desk-bgtex-" + TEX[i].id);
+  // ---- текстура фона страницы (14.6; 14.7: лежит на столе вместе с карточками и может быть своим изображением)
+  // Плитка готовой поверхности рисуется кодом (texRender) один раз за запуск и кладётся в jpeg data:URL.
+  function texTileUrl(id, cb){
+    if(texTiles[id]){ cb(texTiles[id]); return; }
+    if(texWait[id]){ texWait[id].push(cb); return; }
+    texWait[id] = [cb];
+    setTimeout(function(){
+      var url = "";
+      try{
+        var cv = document.createElement("canvas");
+        cv.width = TEX_N; cv.height = TEX_N;
+        var cx = cv.getContext("2d"), im = cx.createImageData(TEX_N, TEX_N);
+        texRender(id, TEX_N, im.data);
+        cx.putImageData(im, 0, 0);
+        url = cv.toDataURL("image/jpeg", 0.9);
+      }catch(e){ dlog("поверхность «" + id + "» не нарисовалась: " + (e && e.message ? e.message : e)); }
+      if(url) texTiles[id] = url;
+      var w = texWait[id] || [];
+      delete texWait[id];
+      for(var i = 0; i < w.length; i++){ try{ w[i](url); }catch(e2){} }
+    }, 0);
+  }
+  // Своё изображение → плитка 2 × 2 из него и его зеркальных копий: края сходятся, поэтому за пределами листа оно продолжается без швов.
+  // cb(null) — картинки на этом устройстве ещё нет (придёт с другого) или она не читается.
+  function loadCustomTex(imgId, cb){
+    if(texCustom[imgId]){ cb(texCustom[imgId]); return; }
+    if(texCustomWait[imgId]){ texCustomWait[imgId].push(cb); return; }
+    texCustomWait[imgId] = [cb];
+    function done(res){
+      var w = texCustomWait[imgId] || [];
+      delete texCustomWait[imgId];
+      if(res) texCustom[imgId] = res;
+      for(var i = 0; i < w.length; i++){ try{ w[i](res); }catch(e){} }
     }
+    function fromUrl(url){
+      var im = new Image();
+      im.onload = function(){
+        try{
+          var iw = im.naturalWidth || im.width, ih = im.naturalHeight || im.height;
+          if(!(iw > 0 && ih > 0)){ done(null); return; }
+          var sc = Math.min(1, TEX_CUSTOM_SIDE / Math.max(iw, ih)), w = Math.max(1, Math.round(iw * sc)), h = Math.max(1, Math.round(ih * sc));
+          var cv = document.createElement("canvas");
+          cv.width = w * 2; cv.height = h * 2;
+          var cx = cv.getContext("2d");
+          cx.drawImage(im, 0, 0, w, h);
+          cx.save(); cx.translate(w * 2, 0); cx.scale(-1, 1); cx.drawImage(im, 0, 0, w, h); cx.restore();
+          cx.save(); cx.translate(0, h * 2); cx.scale(1, -1); cx.drawImage(im, 0, 0, w, h); cx.restore();
+          cx.save(); cx.translate(w * 2, h * 2); cx.scale(-1, -1); cx.drawImage(im, 0, 0, w, h); cx.restore();
+          done({ url: cv.toDataURL("image/jpeg", 0.86), w: w, h: h });
+        }catch(e){ dlog("своё изображение для фона не собралось: " + (e && e.message ? e.message : e)); done(null); }
+      };
+      im.onerror = function(){ done(null); };
+      im.src = url;
+    }
+    if(texRaw[imgId]){ fromUrl(texRaw[imgId]); return; }
+    idbGet(imgId, function(url){
+      if(!url) url = lsGet(imgId);
+      if(!url){ done(null); return; }
+      texRaw[imgId] = url;
+      fromUrl(url);
+    });
+  }
+  function texHide(){
+    var el = q("deskTex");
+    if(el){ el.style.display = "none"; el.style.backgroundImage = "none"; }
+    texShown = ""; texLay = "";
+  }
+  function texShow(cur, url){
+    var el = q("deskTex");
+    if(!el) return;
+    el.style.backgroundImage = 'url("' + url + '")';
+    el.style.display = "block";
+    texShown = cur; texLay = "";
+    texLayout(true);
+  }
+  // Слой лежит внутри #deskZoom под листом, поэтому двигается и масштабируется вместе со столом. Плитка привязана к началу листа; слой
+  // шире листа во все стороны (бесконечный стол), его края кратны плитке — шов в пределах слоя не виден.
+  function texLayout(force){
+    var el = q("deskTex");
+    if(!el || !texShown) return;
+    var now = Date.now();
+    if(!force && now - texLayAt < 200) return; // при щипке и сдвиге слой с запасом уже покрывает окно
+    var sz = stageSize();
+    if(!(sz.w > 0)) return;
+    var W = sz.w, H = sz.h, tw, th, ox = 0, oy = 0, imgId = texImgId(texShown);
+    if(imgId){
+      var c = texCustom[imgId];
+      if(!c) return;
+      var sc = Math.max(W / c.w, H / c.h); // изображение закрывает весь «домашний» лист и стоит по его центру
+      tw = 2 * c.w * sc; th = 2 * c.h * sc;
+      ox = (W - c.w * sc) / 2; oy = (H - c.h * sc) / 2;
+    } else {
+      var def = TEX_BY_ID[texShown];
+      if(!def) return;
+      tw = th = def.s * W / TEX_REF_W;
+    }
+    texLayAt = now;
+    var wb = worldBox(), m = 2.5 * W;
+    var L = Math.floor((wb.x0 - m) / tw) * tw, T = Math.floor((wb.y0 - m) / th) * th;
+    var R = Math.ceil((wb.x1 + m) / tw) * tw, B = Math.ceil((wb.y1 + m) / th) * th;
+    var sig = [texShown, tw.toFixed(1), th.toFixed(1), ox.toFixed(1), oy.toFixed(1), L.toFixed(0), T.toFixed(0), R.toFixed(0), B.toFixed(0)].join("|");
+    if(sig === texLay) return;
+    texLay = sig;
+    var st = el.style;
+    st.left = L.toFixed(1) + "px"; st.top = T.toFixed(1) + "px";
+    st.width = (R - L).toFixed(1) + "px"; st.height = (B - T).toFixed(1) + "px";
+    st.backgroundSize = tw.toFixed(2) + "px " + th.toFixed(2) + "px";
+    st.backgroundPosition = ox.toFixed(2) + "px " + oy.toFixed(2) + "px";
+  }
+  function applyTexture(){
+    var el = q("deskTex");
+    if(!el || !data || !data.pages[data.cur]) return;
+    var cur = cleanTex(page().tex);
+    if(!cur){ texReq++; texHide(); return; }
+    if(texShown === cur){ texLayout(true); return; }
+    texHide(); // пока нужная поверхность не готова, прежняя не висит
+    var req = ++texReq, imgId = texImgId(cur);
+    if(imgId){
+      loadCustomTex(imgId, function(res){
+        if(req !== texReq) return;
+        if(!res) return; // картинки ещё нет на этом устройстве: слой появится, когда она придёт (imageAdapter.saveIncoming)
+        texShow(cur, res.url);
+      });
+    } else {
+      texTileUrl(cur, function(url){
+        if(req !== texReq || !url) return;
+        texShow(cur, url);
+      });
+    }
+  }
+  // миниатюры в окошке: плитки рисуются по одной в паузах — окно не подвисает
+  function texFillThumbs(){
+    if(texThumbRun) return;
+    var pop = q("deskTexPop");
+    if(!pop) return;
+    texThumbRun = true;
+    var cur = (data && data.pages && data.pages[data.cur]) ? cleanTex(page().tex) : "", list = [], i;
+    if(cur && TEX_BY_ID.hasOwnProperty(cur)) list.push(cur);
+    for(i = 0; i < TEX.length; i++) if(TEX[i].id !== cur) list.push(TEX[i].id);
+    var at = 0;
+    function step(){
+      if(at >= list.length){ texThumbRun = false; return; }
+      var id = list[at++], btn = pop.querySelector('.desk-tx[data-tex="' + id + '"]');
+      if(!btn || btn.hasAttribute("data-ok")){ step(); return; }
+      texTileUrl(id, function(url){
+        if(url){ btn.style.backgroundImage = 'url("' + url + '")'; btn.setAttribute("data-ok", "1"); }
+        setTimeout(step, 30);
+      });
+    }
+    step();
   }
   function syncTexUi(){
     var pop = q("deskTexPop"), btn = q("deskTexBtn");
@@ -3158,7 +3472,8 @@ var MAX_ZOOM = 5;
     btn.className = "desk-ib" + (texOpen ? " on" : "");
     var sw = pop.querySelectorAll(".desk-tx");
     for(var i = 0; i < sw.length; i++){
-      if((sw[i].getAttribute("data-tex") || "") === cur) sw[i].classList.add("cur"); else sw[i].classList.remove("cur");
+      var dt = sw[i].getAttribute("data-tex") || "";
+      if(dt === "*" ? !!texImgId(cur) : dt === cur) sw[i].classList.add("cur"); else sw[i].classList.remove("cur");
     }
   }
   // окошко стоит прямо над кнопкой (ряд может быть сдвинут пальцем), но не выходит за края стола
@@ -3178,18 +3493,61 @@ var MAX_ZOOM = 5;
     }
     texOpen = on;
     syncTexUi();
-    if(on) placeTexPop();
+    if(on){ placeTexPop(); texFillThumbs(); }
+  }
+  // pg — страница, которой меняем фон (по умолчанию текущая). Своя картинка прежнего фона уходит вместе с выбором нового.
+  function commitTex(id, pg){
+    id = cleanTex(id);
+    pg = pg || page();
+    var old = cleanTex(pg.tex);
+    if(old === id) return;
+    if(id) pg.tex = id; else delete pg.tex;
+    pg.tu = nextU(); // свой выбор всегда новее любого, что это устройство видело
+    var oi = texImgId(old);
+    if(oi && oi !== texImgId(id)){
+      idbDelete([oi]);
+      delete texRaw[oi]; delete texCustom[oi];
+      unregisterImages([oi]); // другие устройства уберут свою копию
+    }
+    saveNow(); // страница с новым `tex`/`tu` уйдёт в облако обычным путём
+    applyTexture();
   }
   function setTexture(id){
-    id = cleanTex(id);
-    var pg = page();
-    if(cleanTex(pg.tex) !== id){
-      if(id) pg.tex = id; else delete pg.tex;
-      pg.tu = nextU(); // свой выбор всегда новее любого, что это устройство видело
-      saveNow();       // страница с новым `tex`/`tu` уйдёт в облако обычным путём
-      applyTexture();
-    }
+    commitTex(id);
     setTexOpen(false);
+    syncTexUi();
+  }
+  // своё изображение: системный выбор файла (тот же, что у «картинки+»), потом уменьшение и сохранение рядом с картинками стола
+  function texPickCustom(){
+    var fi = q("deskFileInput");
+    if(!fi) return;
+    if(adding || texPickBusy){ toast("Идёт добавление, подождите…", 2500); return; }
+    setTexOpen(false);
+    toast("Открываю выбор файла…", 3000);
+    texPickMode = true; pickWait = true;
+    try{ localStorage.setItem(PICK_KEY, String(Date.now())); }catch(e){}
+    try{ fi.click(); }catch(e2){ pickWait = false; texPickMode = false; toast("Не удалось открыть выбор файла.", 5000); }
+  }
+  function setCustomTex(file, done){
+    if(isClearlyNotImage(file)){ toast("Нужен файл-картинка.", 5000); done(); return; }
+    var pageId = page().id;
+    toast("Готовлю фон…", 40000);
+    readAndFit(file, function(res, why){
+      if(!res){ dlog("фон: ошибка — " + why); toast("Не удалось: " + (why || "ошибка") + ".", 7000); done(); return; }
+      var id = uid();
+      idbPut(id, res.url, function(ok){
+        if(!ok && !lsPut(id, res.url)){ toast("Не удалось сохранить картинку на устройстве.", 7000); done(); return; }
+        texRaw[id] = res.url;
+        registerImage(id, res.url); // в реестр синхронизации файлов — другие устройства подтянут картинку
+        var pg = null;
+        for(var p = 0; p < data.pages.length; p++) if(data.pages[p].id === pageId) pg = data.pages[p];
+        if(!pg){ idbDelete([id]); unregisterImages([id]); done(); return; } // страницу удалили, пока читался файл
+        commitTex("u:" + id, pg);
+        syncTexUi();
+        toast("Фон из вашего изображения готов.", 2400);
+        done();
+      });
+    }, function(t){ toast("Фон: " + t + "…", 40000); });
   }
   function bindTexUi(){
     var btn = q("deskTexBtn"), pop = q("deskTexPop"), st = stageEl(), root = rootEl();
@@ -3198,7 +3556,10 @@ var MAX_ZOOM = 5;
     pop.addEventListener("click", function(e){
       var n = e.target;
       while(n && n !== pop){
-        if(n.getAttribute && n.hasAttribute("data-tex")){ setTexture(n.getAttribute("data-tex")); return; }
+        if(n.getAttribute && n.hasAttribute("data-tex")){
+          if(n.getAttribute("data-tex") === "*") texPickCustom(); else setTexture(n.getAttribute("data-tex"));
+          return;
+        }
         n = n.parentNode;
       }
     });
@@ -3994,6 +4355,7 @@ var MAX_ZOOM = 5;
     q("deskAddImgBtn").addEventListener("click", function(){
       if(adding){ toast("Идёт добавление, подождите…", 2500); return; }
       toast("Открываю выбор файла…", 3000);
+      texPickMode = false;
       pickWait = true;
       try{ localStorage.setItem(PICK_KEY, String(Date.now())); }catch(e){}
       try{ fileInput.click(); }catch(e){ pickWait = false; toast("Не удалось открыть выбор файла.", 5000); }
@@ -4002,7 +4364,7 @@ var MAX_ZOOM = 5;
       if(!pickWait) return;
       setTimeout(function(){
         if(!pickWait) return;
-        pickWait = false;
+        pickWait = false; texPickMode = false;
         try{ localStorage.removeItem(PICK_KEY); }catch(e){}
         dlog("после выбора файла событие не пришло");
         toast("Система не передала файл (или выбор отменён).", 6000);
@@ -4021,6 +4383,12 @@ var MAX_ZOOM = 5;
       var arr = [];
       if(fl) for(var i = 0; i < fl.length; i++) arr.push(fl[i]);
       dlog("выбор файлов: " + arr.length);
+      if(texPickMode || texPickBusy){ // выбор был ради фона стола: берём первый файл; второе событие того же выбора (change + input) гасим
+        if(texPickBusy || !arr.length) return;
+        texPickMode = false; texPickBusy = true;
+        setCustomTex(arr[0], function(){ texPickBusy = false; try{ fileInput.value = ""; }catch(e){} });
+        return;
+      }
       if(!arr.length){ return; }
       if(adding){ return; }
       toast("Выбрано файлов: " + arr.length, 40000);
