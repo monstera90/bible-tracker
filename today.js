@@ -1,6 +1,6 @@
 /* ===========================================================================
    today.js
-   Версия: 13.0 (09.12)
+   Версия: 14.0 (09.12)
    Версия: 12.9 (09.12) — листание дней свайпом стало настоящим, как у недели в календаре (calendar.js): день выезжает за пальцем — текущий день уходит, соседний въезжает рядом с ним; отпустили далеко (больше 30% ширины, не больше 140 px) или быстро — доезжает до конца за 260 мс, нет — возвращается, и текущий день строится заново на прежнем месте прокрутки (раскрытые карточки возвращаются). Направление выбирается первым движением пальца; в другую сторону оттянуть нельзя. Откат: today.js 12.8.
    Версия: 12.8 (09.12) — кнопка «+» теперь на любом дне. Выбор «Запись того, что произошло» на другом дне (вчера, завтра, день с карты) сначала возвращает на сегодня (`backToToday`, как «домик»), создаёт запись там и подводит ленту к ней (`scrollToDiary`); на сегодняшнем дне запись создаётся на месте и тоже подводится в видимую область. Откат: today.js 12.7.
    Версия: 12.7 (09.12) — кнопка «домик» теперь на любом дне (раньше на экране дня её не было). На сегодняшнем дне — как раньше: плавно к красной линии. На другом дне (вчера, завтра, день с карты) — сначала возвращает на сегодня (экран, открытый как «Сегодня», снова полный, с «+»), затем крутит ленту к красной линии. Откат: today.js 12.6.
@@ -1896,32 +1896,53 @@
     if(!title || !tab) return false;
     var cr = c.getBoundingClientRect();
     var s = {
-      dir: dir, W: c.clientWidth || 360, finishing: false,
+      dir: dir, W: c.clientWidth || 360, finishing: false, ready: false, cancel: false, dx: 0,
       orig: { viewTs: viewTs, dayMode: dayMode, rootToday: rootToday }, saved: { open: tcOpen, all: tcAllOpen },
-      scroll: c.scrollTop, pos: c.style.position, ox: c.style.overflowX, copies: [], inc: []
+      scroll: c.scrollTop, pos: c.style.position, ox: c.style.overflowX, copies: [], inc: [], titleEl: title, tabEl: tab
     };
     s.copies.push(swCopyOf(title, c, cr), swCopyOf(tab, c, cr));
     if(diaryEditing()){ try{ document.activeElement.blur(); }catch(err){} }
     fltClose();
     addClose();
-    buildNeighbor(dir);
+    // Сразу, без построения соседнего дня: снимок текущего дня встаёт поверх него и едет за пальцем в том же кадре. Само построение соседа
+    // (оно тяжёлое) идёт следующим кадром — раньше оно стояло здесь, и экран замирал до конца свайпа, а потом «догонял»
+    if(window.getComputedStyle(c).position === "static") c.style.position = "relative";
+    c.style.overflowX = "hidden";
+    s.copies.forEach(function(cp){ cp.style.top = ((parseFloat(cp.style.top) || 0) + s.scroll) + "px"; c.appendChild(cp); });
+    title.style.visibility = "hidden";
+    tab.style.visibility = "hidden";
+    slide = s;
+    slideTo(0, false);
+    var go = function(){ setTimeout(function(){ slideBuild(s); }, 0); };
+    if(window.requestAnimationFrame) requestAnimationFrame(go); else go();
+    return true;
+  }
+  // строит соседний день на месте текущего; снимок текущего остаётся на экране и продолжает ехать за пальцем
+  function slideBuild(s){
+    if(slide !== s || s.ready || s.cancel) return;
+    s.ready = true;
+    buildNeighbor(s.dir);
     var c2 = scrollHost();
-    if(!c2) return false;
+    if(!c2){
+      s.copies.forEach(function(el){ if(el.parentNode) el.parentNode.removeChild(el); });
+      slide = null;
+      return;
+    }
     c2.scrollTop = 0; // сосед показывается с начала дня; копия стоит там, где текущий был на экране
     if(window.getComputedStyle(c2).position === "static") c2.style.position = "relative";
     c2.style.overflowX = "hidden";
-    s.copies.forEach(function(cp){ c2.appendChild(cp); });
+    s.copies.forEach(function(cp){ cp.style.top = ((parseFloat(cp.style.top) || 0) - s.scroll) + "px"; c2.appendChild(cp); });
     var t2 = document.getElementById("todayTitle"), b2 = c2.querySelector(".today-cards-tab");
     if(t2) s.inc.push(t2);
     if(b2) s.inc.push(b2);
-    slide = s;
-    slideTo(0, false);
-    return true;
+    slideTo(s.dx, false);
+    void c2.offsetWidth; // положение зафиксировано до того, как начнётся доезд с переходом
   }
   function slideTo(dx, animate){
     var s = slide;
     if(!s) return;
     dx = s.dir > 0 ? Math.min(0, Math.max(-s.W, dx)) : Math.max(0, Math.min(s.W, dx)); // только в сторону соседа
+    s.dx = dx;
     var tr = animate ? "transform " + SW_MS + "ms cubic-bezier(.2,.8,.2,1)" : "none";
     s.copies.forEach(function(el){ el.style.transition = tr; el.style.transform = "translate3d(" + dx + "px,0,0)"; });
     s.inc.forEach(function(el){ el.style.transition = tr; el.style.transform = "translate3d(" + (s.dir * s.W + dx) + "px,0,0)"; });
@@ -1929,6 +1950,10 @@
   function slideFinish(commit){
     var s = slide;
     if(!s || s.finishing) return;
+    if(!s.ready){ // отпустили раньше, чем сосед построен: листаем дальше — строим сейчас; возвращаемся — строить не нужно
+      if(commit) slideBuild(s); else s.cancel = true;
+      if(slide !== s) return;
+    }
     s.finishing = true;
     slideTo(commit ? -s.dir * s.W : 0, true);
     setTimeout(function(){
@@ -1938,7 +1963,10 @@
       var c = scrollHost();
       s.inc.forEach(function(el){ el.style.transform = ""; el.style.transition = ""; });
       if(c){ c.style.position = s.pos; c.style.overflowX = s.ox; }
-      if(!commit && api){ // назад: текущий день строится заново и встаёт на прежнее место прокрутки, раскрытые карточки возвращаются
+      if(!commit && api && !s.ready && s.titleEl && s.tabEl && document.body.contains(s.titleEl)){ // сосед не строился: текущий день на месте, только показываем его
+        s.titleEl.style.visibility = "";
+        s.tabEl.style.visibility = "";
+      }else if(!commit && api){ // назад: текущий день строится заново и встаёт на прежнее место прокрутки, раскрытые карточки возвращаются
         rootToday = s.orig.rootToday; dayMode = s.orig.dayMode; viewTs = s.orig.viewTs;
         build(api);
         tcOpen = s.saved.open; tcAllOpen = s.saved.all;
