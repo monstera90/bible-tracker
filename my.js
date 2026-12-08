@@ -1,7 +1,7 @@
 /* ===========================================================================
    my.js
    Основная логика приложения «График чтения Библии»
-    Версия: 182.3 (08.12)
+    Версия: 182.4 (09.12)
     Версия: 182.3 (08.12) — экран «Сегодня» (today.js 12.1): в `todayApiObject` добавлен `taskFit(body)` — переподгонка карточки задачи (`fitTaskActions`) после того, как today.js вставил в неё верхний ряд со временем. Откат: my.js 182.2.
     Версия: 182.2 (08.12) — подтверждение запуска оболочке (`appReady`, `confirmShellReady`) больше не ждёт события `load`: оно приходит только после всех картинок, шрифтов и фоновых скриптов, и при медленной или зависшей загрузке подписи скачанная версия веб-части не успевала подтвердиться и откатывалась. Теперь подтверждение уходит, как только основной скрипт отработал и прочитал version.json бандла. Откат: my.js 182.1.
     Версия: 182.1 (08.12) — экран «Сегодня» и экран дня: отметка «Новая заметка» больше не показывается, если заметку удалили (`getNoteCreationsForDay`: заметка ищется среди живых по id, у старых записей — по имени; пока заметки не загружены, ничего не скрывается). `recordNoteCreated(name, noteId)` теперь пишет id заметки — после переименования отметка показывает новое имя. Откат: my.js 182.0, mdeditor.js 28.0.
@@ -12860,6 +12860,8 @@
     var prevTab = currentSettingsTab;
     var isRealSwitch = settingsWasOpen && prevTab !== tab && !suppressNavPush;
     if(prevTab !== tab){ captureTabScroll(prevTab); flushTabScrollState(); } // место на уходящей вкладке — ДО замены содержимого контейнера
+    // уходим с «Сегодня»: экран запоминает показанный день (листали свайпом) и прокрутку — «назад» вернёт ровно их, а не сегодняшний день
+    if(prevTab === TODAY_TAB_KEY && tab !== prevTab){ try{ if(window.TodayTab && window.TodayTab.leave) window.TodayTab.leave(); }catch(eLeave){} }
 
     currentSettingsTab = tab;
     closeAppConfirmBar();
@@ -13459,7 +13461,7 @@
   function renderSettingsTabToday(){
     var ic = ensureItemCards();
     if(!window.TodayTab || !ic || typeof ic.todayCardNode !== "function") return;
-    window.TodayTab.render(todayApiObject(ic));
+    window.TodayTab.render(todayApiObject(ic), { back: suppressNavPush === true }); // suppressNavPush взведён только пока работает шаг «назад»
     // общие мероприятия — подтянуть из группы сразу при открытии (как при открытии календаря); пришло что-то новое — лента перерисуется сама
     try{ if(sharedGroup && isGroupTasksActive()) refreshGroupEvents(); }catch(e){}
   }
@@ -28407,10 +28409,24 @@
         });
       }
     }catch(e0){ liveById = null; liveByName = null; }
+    // отметка одной заметки не должна повторяться: заметку удалили и создали заново с тем же именем (старые записи без id находят её по имени —
+    // и показывали обе) или одну и ту же запись принесло дважды. Запись без id уступает более поздней записи с тем же именем (за любой день),
+    // из нескольких записей с одним id остаётся самая ранняя
+    var latestByName = {}, firstById = {};
+    Object.keys(state).forEach(function(k){
+      if(k.indexOf("notecreated:") !== 0) return;
+      var r0 = state[k];
+      if(!r0 || !r0.c || !r0.c.name) return;
+      var nk0 = String(r0.c.name).toLowerCase();
+      if(!(latestByName[nk0] >= r0.t)) latestByName[nk0] = r0.t;
+      if(r0.c.id && !(firstById[r0.c.id] <= r0.t)) firstById[r0.c.id] = r0.t;
+    });
     Object.keys(state).forEach(function(k){
       if(k.indexOf(prefix) !== 0) return;
       var rec = state[k];
       if(!rec || !rec.c || !rec.c.name) return;
+      if(rec.c.id){ if(firstById[rec.c.id] < rec.t) return; }
+      else if(latestByName[String(rec.c.name).toLowerCase()] > rec.t) return;
       var nm = rec.c.name;
       if(liveById){
         if(rec.c.id){
@@ -28425,7 +28441,8 @@
       list.push({key: k, name: nm, t: rec.t});
     });
     list.sort(function(a,b){ return a.t - b.t; });
-    return list;
+    var seenNm = {};
+    return list.filter(function(x){ var q = String(x.name).toLowerCase(); if(seenNm[q]) return false; seenNm[q] = true; return true; });
   }
 
   // ===================== ВКЛАДКА "КОММЕНТАРИИ" (extra2): ОТРИСОВКА =====================

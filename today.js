@@ -1,5 +1,6 @@
 /* ===========================================================================
    today.js
+   Версия: 13.0 (09.12)
    Версия: 12.9 (09.12) — листание дней свайпом стало настоящим, как у недели в календаре (calendar.js): день выезжает за пальцем — текущий день уходит, соседний въезжает рядом с ним; отпустили далеко (больше 30% ширины, не больше 140 px) или быстро — доезжает до конца за 260 мс, нет — возвращается, и текущий день строится заново на прежнем месте прокрутки (раскрытые карточки возвращаются). Направление выбирается первым движением пальца; в другую сторону оттянуть нельзя. Откат: today.js 12.8.
    Версия: 12.8 (09.12) — кнопка «+» теперь на любом дне. Выбор «Запись того, что произошло» на другом дне (вчера, завтра, день с карты) сначала возвращает на сегодня (`backToToday`, как «домик»), создаёт запись там и подводит ленту к ней (`scrollToDiary`); на сегодняшнем дне запись создаётся на месте и тоже подводится в видимую область. Откат: today.js 12.7.
    Версия: 12.7 (09.12) — кнопка «домик» теперь на любом дне (раньше на экране дня её не было). На сегодняшнем дне — как раньше: плавно к красной линии. На другом дне (вчера, завтра, день с карты) — сначала возвращает на сегодня (экран, открытый как «Сегодня», снова полный, с «+»), затем крутит ленту к красной линии. Откат: today.js 12.6.
@@ -305,6 +306,8 @@
   var fltMenu = null;    // раскрытый список
   var fltBound = false;  // нажатие мимо списка закрывает его (один обработчик на документ)
   var ipkdText = "";     // текст карточки ИПКД, когда он найден (чтобы вернуть карточку без повторного запроса)
+  var ipkdTextDay = "";  // за какие сутки (dayKey) найден этот текст: чужие сутки карточку не рисуют
+  var resume = null;     // {vt, root, top} — какой день и прокрутка были на экране в момент ухода с вкладки (для «назад»)
 
   function fltLoad(){
     if(fltOff) return fltOff;
@@ -1703,6 +1706,7 @@
     var row = document.createElement("div");
     row.className = "today-ipkd-row";
     row.id = IPKD_ID + "Row";
+    row.setAttribute("data-t", String(text));
     row.innerHTML = tcCard({
       key: "ipkd", cls: "tc-ipkd", icon: "book", color: KIND.ipkd, title: String(text).replace(/\s+/g, " ").trim(), range: "ИПКД",
       detail: '<div class="tc-more-t"></div>', go: true, goText: "Открыть ИПКД"
@@ -1823,15 +1827,21 @@
     paintToggle();
     diaryPurgeEmpty();
 
-    // ИПКД — только если публикация загружена и текст нашёлся; до ответа на экране ничего про неё нет (за прошлый день её нет вовсе)
-    ipkdText = "";
+    // ИПКД — только если публикация загружена и текст нашёлся; за прошлый день её нет вовсе. Текст, уже найденный за эти сутки, ставим сразу,
+    // до первой отрисовки: иначе карточка появлялась бы позже, и всё под ней (особенно при листании дня свайпом) прыгало вниз
     var p = null;
     try{ p = viewTs ? null : (api.ipkdPreview && api.ipkdPreview()); }catch(e){ p = null; }
+    if(!viewTs && ipkdText && ipkdTextDay === dayKey() && fltOn("ipkd")) addIpkdRow(ipkdText, function(){ api.openIpkd(); });
     if(p && typeof p.then === "function"){
       p.then(function(text){
-        if(token !== renderToken || !text || !grid()) return;
-        ipkdText = String(text);
-        if(fltOn("ipkd")) addIpkdRow(ipkdText, function(){ api.openIpkd(); });
+        if(token !== renderToken || !grid()) return;
+        text = text ? String(text) : "";
+        ipkdText = text;
+        ipkdTextDay = dayKey();
+        if(!text || !fltOn("ipkd")){ syncIpkd(); return; } // публикации (или текста) больше нет — карточку убираем
+        var cur = document.getElementById(IPKD_ID + "Row");
+        if(cur && cur.getAttribute("data-t") === text) return; // тот же текст уже на экране — ничего не трогаем
+        addIpkdRow(text, function(){ api.openIpkd(); });
       }, function(){});
     }
     paintAuto();
@@ -2003,5 +2013,24 @@
 
   window.addEventListener("resize", function(){ relayout(); });
 
-  window.TodayTab = { render: render, renderDay: renderDay, tasksChanged: tasksChanged, refreshTask: refreshTask };
+  // вход вкладки «Сегодня». opt.back — вернулись кнопкой/жестом «назад» с экрана, на который ушли отсюда: тот же день и то же место ленты
+  // (раньше всегда открывалось сегодня, и после просмотра заметки за прошлый день человек оказывался на несколько дней впереди)
+  function renderEntry(a, opt){
+    var r = resume;
+    resume = null;
+    if(opt && opt.back && r && a){
+      api = a;
+      if(r.vt){ rootToday = !!r.root; showDay(a, r.vt); } else render(a);
+      restoreScroll(r.top);
+      return;
+    }
+    render(a);
+  }
+  // уходим с вкладки «Сегодня» (на заметку, ИПКД, другую вкладку): запоминаем показанный день и прокрутку — для возврата «назад»
+  function leave(){
+    if(!api || !grid() || !document.getElementById("todayTitle")){ resume = null; return; }
+    resume = { vt: viewTs, root: rootToday, top: savedScroll() };
+  }
+
+  window.TodayTab = { render: renderEntry, renderDay: renderDay, leave: leave, tasksChanged: tasksChanged, refreshTask: refreshTask };
 })();
