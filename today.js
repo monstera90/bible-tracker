@@ -1,6 +1,6 @@
 /* ===========================================================================
    today.js
-   Версия: 15.0 (09.12)
+   Версия: 16.0 (09.12)
    Версия: 12.9 (09.12) — листание дней свайпом стало настоящим, как у недели в календаре (calendar.js): день выезжает за пальцем — текущий день уходит, соседний въезжает рядом с ним; отпустили далеко (больше 30% ширины, не больше 140 px) или быстро — доезжает до конца за 260 мс, нет — возвращается, и текущий день строится заново на прежнем месте прокрутки (раскрытые карточки возвращаются). Направление выбирается первым движением пальца; в другую сторону оттянуть нельзя. Откат: today.js 12.8.
    Версия: 12.8 (09.12) — кнопка «+» теперь на любом дне. Выбор «Запись того, что произошло» на другом дне (вчера, завтра, день с карты) сначала возвращает на сегодня (`backToToday`, как «домик»), создаёт запись там и подводит ленту к ней (`scrollToDiary`); на сегодняшнем дне запись создаётся на месте и тоже подводится в видимую область. Откат: today.js 12.7.
    Версия: 12.7 (09.12) — кнопка «домик» теперь на любом дне (раньше на экране дня её не было). На сегодняшнем дне — как раньше: плавно к красной линии. На другом дне (вчера, завтра, день с карты) — сначала возвращает на сегодня (экран, открытый как «Сегодня», снова полный, с «+»), затем крутит ленту к красной линии. Откат: today.js 12.6.
@@ -1463,6 +1463,7 @@
     if(!g || !g.parentNode) return;
     var host = g.parentNode, box = document.getElementById(AUTO_ID);
     var items = collectAuto();
+    pt("  сбор данных");
     setEmpty(!items.length);
     if(!items.length){
       if(box && box.parentNode){
@@ -1613,13 +1614,18 @@
     }
     if(fresh || html !== autoSkel){
       if(!fresh && anyCardEditing()) return; // правка в карточке: блок перестроим при следующем обновлении
+      pt("  разметка");
       box.innerHTML = html;
       autoSkel = html;
       evItems = evNew;
+      pt("  вставка");
       cardWraps().forEach(mountCard);
+      pt("  карточки задач (mount)");
       diaryWraps().forEach(mountDiary);
+      pt("  дневник");
       try{ window.CalendarTab.paintColors(box); }catch(e){}
       applyOpenStates();
+      pt("  цвета и состояния");
     }else{
       syncCards();
     }
@@ -1627,6 +1633,7 @@
     if(host.className.indexOf("today-has-auto") < 0) host.className += " today-has-auto";
     if(fresh) relayout();
     else{ diaryFitAll(); fitCompact(); fitWeather(); }
+    pt("  раскладка");
   }
 
   // метка времени на красной линии (разметка линии в ленте не содержит текста, поэтому перестройки карточек из-за неё нет)
@@ -1679,6 +1686,10 @@
     };
   }
   function relayout(){
+    var tr0 = nowMs();
+    try{ relayoutRun(); }finally{ var dt = nowMs() - tr0; if(dt >= 8 && !PT) ptLog("relayout " + Math.round(dt) + " мс"); }
+  }
+  function relayoutRun(){
     var g = grid();
     if(g && api && api.applySize) api.applySize(g);
     sizeDiaryBtn();
@@ -1781,6 +1792,16 @@
     viewTs = (s === today) ? 0 : s;
     build(a);
   }
+  // ---- замеры построения дня (для разбора рывка при листании): пишутся в журнал отладки (настройки → «Включить режим отладки»)
+  var PT = null;
+  function nowMs(){ return (window.performance && performance.now) ? performance.now() : Date.now(); }
+  function ptLog(msg){ try{ if(window.Debug && typeof window.Debug.log === "function") window.Debug.log("today: " + msg); }catch(e){} }
+  function pt(label){
+    if(!PT) return;
+    var n = nowMs();
+    PT.list.push(label + " " + Math.round(n - PT.last));
+    PT.last = n;
+  }
   function build(a){
     var c = document.getElementById("settingsTabContent");
     if(!c) return;
@@ -1794,6 +1815,7 @@
       return;
     }
     shownDay = dayKey();
+    PT = { t0: nowMs(), last: nowMs(), list: [] };
     // обёртка и сетка — те же классы, что у вкладки «Карточки предметов»: поля и ширина карточки совпадают
     c.innerHTML =
       '<h3 class="common-tab-title" id="todayTitle"></h3>' +
@@ -1818,6 +1840,7 @@
     addBind();
     swBind();
     document.getElementById("todayTitle").textContent = titleText();
+    pt("каркас");
 
     diaryActiveId = "";
     tcOpen = {};
@@ -1844,7 +1867,10 @@
         addIpkdRow(text, function(){ api.openIpkd(); });
       }, function(){});
     }
+    pt("ИПКД");
     paintAuto();
+    pt("лента (всё)");
+    if(PT){ ptLog("день " + (viewTs ? "прошлый" : "сегодня") + ", построение " + Math.round(nowMs() - PT.t0) + " мс: " + PT.list.join(", ")); PT = null; }
     // окно в первом кадре после смены вкладки может быть ещё без размера: пересчитываем колонки ещё раз, когда оно получит ширину
     if(window.requestAnimationFrame) requestAnimationFrame(relayout);
     setTimeout(relayout, 150);
@@ -1889,14 +1915,6 @@
     cp.style.cssText += ";position:absolute;margin:0;pointer-events:none;box-sizing:border-box;left:" + Math.round(r.left - cr.left) + "px;top:" + Math.round(r.top - cr.top) + "px;width:" + Math.round(r.width) + "px;";
     return cp;
   }
-  // заголовок соседнего дня (для заготовки, пока сам день не построен)
-  function neighborTitle(delta){
-    var n = new Date(), today = new Date(n.getFullYear(), n.getMonth(), n.getDate()).getTime();
-    var cur = viewTs ? viewTs : today, d = new Date(cur);
-    var t = new Date(d.getFullYear(), d.getMonth(), d.getDate() + delta);
-    if(t.getTime() === today) return "Сегодня, " + t.getDate() + " " + MONTHS[t.getMonth()];
-    return WEEKDAYS[t.getDay()] + ", " + t.getDate() + " " + MONTHS[t.getMonth()] + " " + t.getFullYear();
-  }
   function slideStart(dir){
     var c = scrollHost();
     if(!c || !api) return false;
@@ -1904,23 +1922,26 @@
     if(!title || !tab) return false;
     var cr = c.getBoundingClientRect();
     var s = {
-      dir: dir, W: c.clientWidth || 360, finishing: false, dx: 0,
-      scroll: c.scrollTop, pos: c.style.position, ox: c.style.overflowX, copies: [], inc: [], titleEl: title, tabEl: tab
+      dir: dir, W: c.clientWidth || 360, finishing: false,
+      orig: { viewTs: viewTs, dayMode: dayMode, rootToday: rootToday }, saved: { open: tcOpen, all: tcAllOpen },
+      scroll: c.scrollTop, pos: c.style.position, ox: c.style.overflowX, copies: [], inc: []
     };
     s.copies.push(swCopyOf(title, c, cr), swCopyOf(tab, c, cr));
-    // Пока палец на экране, соседний день НЕ строится (построение тяжёлое и давало рывок посреди жеста): едет только снимок текущего дня и
-    // заготовка соседа — его заголовок. Сам день строится один раз, когда доезд закончен
-    var ph = swCopyOf(title, c, cr);
-    ph.textContent = neighborTitle(dir);
-    s.inc.push(ph);
     if(diaryEditing()){ try{ document.activeElement.blur(); }catch(err){} }
     fltClose();
     addClose();
-    if(window.getComputedStyle(c).position === "static") c.style.position = "relative";
-    c.style.overflowX = "hidden";
-    s.copies.concat(s.inc).forEach(function(cp){ cp.style.top = ((parseFloat(cp.style.top) || 0) + s.scroll) + "px"; c.appendChild(cp); });
-    title.style.visibility = "hidden";
-    tab.style.visibility = "hidden";
+    var tb0 = nowMs();
+    buildNeighbor(dir);
+    ptLog("свайп: соседний день построен за " + Math.round(nowMs() - tb0) + " мс");
+    var c2 = scrollHost();
+    if(!c2) return false;
+    c2.scrollTop = 0; // сосед показывается с начала дня; копия стоит там, где текущий был на экране
+    if(window.getComputedStyle(c2).position === "static") c2.style.position = "relative";
+    c2.style.overflowX = "hidden";
+    s.copies.forEach(function(cp){ c2.appendChild(cp); });
+    var t2 = document.getElementById("todayTitle"), b2 = c2.querySelector(".today-cards-tab");
+    if(t2) s.inc.push(t2);
+    if(b2) s.inc.push(b2);
     slide = s;
     slideTo(0, false);
     return true;
@@ -1929,7 +1950,6 @@
     var s = slide;
     if(!s) return;
     dx = s.dir > 0 ? Math.min(0, Math.max(-s.W, dx)) : Math.max(0, Math.min(s.W, dx)); // только в сторону соседа
-    s.dx = dx;
     var tr = animate ? "transform " + SW_MS + "ms cubic-bezier(.2,.8,.2,1)" : "none";
     s.copies.forEach(function(el){ el.style.transition = tr; el.style.transform = "translate3d(" + dx + "px,0,0)"; });
     s.inc.forEach(function(el){ el.style.transition = tr; el.style.transform = "translate3d(" + (s.dir * s.W + dx) + "px,0,0)"; });
@@ -1942,18 +1962,18 @@
     setTimeout(function(){
       if(slide !== s) return;
       slide = null;
-      s.copies.concat(s.inc).forEach(function(el){ if(el.parentNode) el.parentNode.removeChild(el); });
+      s.copies.forEach(function(el){ if(el.parentNode) el.parentNode.removeChild(el); });
       var c = scrollHost();
+      s.inc.forEach(function(el){ el.style.transform = ""; el.style.transition = ""; });
       if(c){ c.style.position = s.pos; c.style.overflowX = s.ox; }
-      if(commit){ // доехали: соседний день строится на месте текущего, с начала дня
-        buildNeighbor(s.dir);
-        var c2 = scrollHost();
-        if(c2) c2.scrollTop = 0;
-      }else if(s.titleEl && s.tabEl && document.body.contains(s.titleEl)){ // вернулись: текущий день на месте, только показываем его
-        s.titleEl.style.visibility = "";
-        s.tabEl.style.visibility = "";
-      }else if(api){ // экран тем временем перестроили — строим текущий день заново
+      if(!commit && api){ // назад: текущий день строится заново и встаёт на прежнее место прокрутки, раскрытые карточки возвращаются
+        rootToday = s.orig.rootToday; dayMode = s.orig.dayMode; viewTs = s.orig.viewTs;
         build(api);
+        tcOpen = s.saved.open; tcAllOpen = s.saved.all;
+        applyOpenStates();
+        paintToggle();
+        var c3 = scrollHost();
+        if(c3) c3.scrollTop = s.scroll;
       }
     }, SW_MS + 30);
   }
