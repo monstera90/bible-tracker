@@ -1,6 +1,7 @@
 /* ===========================================================================
    my.js
    Основная логика приложения «График чтения Библии»
+    Версия: 178.2 (08.12) — книги больше не ходят через интернет совсем. Облачный реестр и реле книг (`files/books`, `fileBlobs/books`, заявки) отключены намертво (`isBooksCloudSyncDisabled`): книга не регистрируется, не заливается, не скачивается и не удаляется через облако, сверка `syncFileRegistry("books")` больше не вызывается. Книги передаёт только Wi-Fi / точка доступа (раздел «КНИГИ ПО WI-FI» в конце файла, lansync.js 1.1): канал `books` обменивается списками {хэш → имя, размер, метка}, применяет чужие удаления, а недостающее инициатор докачивает запросом `bookget`; если у меня есть то, чего нет у соседа, `bookpoke` просит его сверить и докачать самому. Удаление — метка-«надгробие» в `bibleBooksLanStamps_v1` (побеждает большая метка; повторная загрузка той же книги её снимает); файл больше 24 МБ по Wi-Fi не передаётся. Настройки: на вкладке «Синхронизация» новый заголовок «Синхронизация через Wi-Fi или точку доступа» — под ним галочка «Использовать вай-фай соединение…» (переехала с вкладки «Дополнительные возможности») и ниже «Синхронизировать книги» (прежний локальный флаг `bibleBooksSyncEnabled_v1`, теперь он про Wi-Fi); облачная галочка называется «…синхронизацию изображений». Нужен lansync.js 1.1. Откат: my.js 178.1, lansync.js 1.0.
     Версия: 178.1 (08.12) — «Проверка обновлений»: над заголовком галочка «Я хочу получать все последние обновления первым» (только в APK с мостом `apkSetEarly`, ApkUpdater 2.2): без неё диалог о новой сборке приложения приходит не чаще раза в неделю, с ней — о каждой сборке, как раньше. Ручная проверка и установка работают всегда. Откат: my.js 178.0.
     Версия: 178.0 (07.12) — структурная правка: экран «Сегодня» — задача агенту по часам не исчезает после выполнения. (1) Журнал отправок (`todayAutoSentLog_v1`) помнит ещё и время, когда агент закоммитил fix.zip (`done`), и номер агента (`dn`): новая `autoSendLogDone`, её зовут `onClaudeTaskCommit` и `claudeFinishMarkedTask`; `autoSendToday` отдаёт `done`/`dn` и считает запись «сегодняшней» по времени выполнения, если оно есть. (2) В `todayApiObject` добавлены `taskKind(id)` (live / done / gone), `taskArchiveHtml(id)` и `taskArchiveMount(id, onAfter)` — архивная карточка задачи (та же разметка, что на вкладке «Архив»: вынесена в `archivedTaskRowHtml`, `renderTaskArchiveTab` зовёт её) для серой карточки выполненной задачи в ленте. Откат: my.js 177.4 и today.js 7.3.
     Версия: 177.4 (07.12) — «Без проекта» (и смена проекта) у задачи убирает её карточку со страницы стола прежнего проекта (`applyTaskProjectLink` → `Desk.releaseTask`, desk.js 14.5). Откат: my.js 177.3.
@@ -4960,7 +4961,6 @@
       deskTasksChanged(); // слияние с облаком могло принести задачи, отмеченные выполненными на другом устройстве
       retryUnresolvedYoutubeLinks();
       touchDeviceRegistry(); // отмечаемся живым устройством для реестра файлов
-      syncFileRegistry("books"); // фоновая сверка реестра книг с другими устройствами (см. выше)
       deskCloudSyncSoon(3500); // раскладка «Стола» (desk.js 7.0): pull → сверка → push, чужие страницы — на стол
       syncFileRegistry("desk"); // картинки «Стола» — тот же реестр файлов, вид "desk"
       syncFileRegistry("images"); // то же для картинок заметок — адаптер "images" зарегистрирован в mdeditor.js (registerFileRegistryAdapter в deps) и использует тот же RTDB-транспорт, что и книги
@@ -9412,7 +9412,8 @@
         "bibleSharedGroup_v1": "привязка к группе общих задач",
         "bibleUserDisplayName_v1": "отображаемое имя в группе",
         "bibleFileSyncEnabled_v1": "переключатель облачной синхронизации картинок",
-        "bibleBooksSyncEnabled_v1": "переключатель облачной синхронизации книг",
+        "bibleBooksSyncEnabled_v1": "переключатель синхронизации книг по Wi-Fi",
+        "bibleBooksLanStamps_v1": "метки добавления/удаления книг для обмена по Wi-Fi",
         "biblePersonalShadow_v1": "флаг теневого store личных задач",
         "biblePersonalShadowCloud_v1": "флаг облака теневого store",
         "biblePersonalCutover_v1": "флаг чтения личных задач из store",
@@ -13521,7 +13522,11 @@
   // регистрирует их в облачном реестре (registerBookInRegistry), как при обычной загрузке книги.
   // entries — [{name, data:Uint8Array}].
   function replaceAllBooksFromEntries(entries){
-    return clearBooksDir().then(function(){
+    // всё, что стояло до замены, получает «надгробие» (иначе сосед по Wi-Fi вернёт стёртые книги); книги из архива ниже
+    // регистрируются заново и метка «добавлена» оказывается новее
+    return getBooksDirHandle().then(loadBooksManifest).then(function(m){
+      Object.keys(m).forEach(function(h){ if(booksLanIsHash(h)) booksLanStamp(h, true, 0); });
+    }).catch(function(){}).then(function(){ return clearBooksDir(); }).then(function(){
       function next(i){
         if(i >= entries.length) return Promise.resolve();
         var entry = entries[i];
@@ -13591,11 +13596,14 @@
   var FILE_SYNC_SIZE_LIMIT_BYTES = 7 * 1024 * 1024;
   var FILE_SYNC_SIZE_WARNING = "Файл слишком большой и не будет синхронизирован автоматически. Перенесите его на другие устройства вручную.";
   var FILE_FORMS = ["файл", "файла", "файлов"];
+  // Книги по Wi-Fi (08.12): больше этого размера книга по сети не передаётся (тело запроса/ответа целиком едет строкой base64 через мост оболочки).
+  var BOOKS_LAN_MAX_BYTES = 24 * 1024 * 1024;
+  var BOOKS_LAN_SIZE_WARNING = "Файл больше 24 МБ и не будет передаваться на другие устройства по Wi-Fi. Перенесите его вручную.";
   function fileExceedsSyncSizeLimit(size){
     return typeof size === "number" && size > FILE_SYNC_SIZE_LIMIT_BYTES;
   }
 
-  // Тумблер-настройка "Включить облачную синхронизацию изображений и книг" — по умолчанию выключен.
+  // Тумблер-настройка "Включить облачную синхронизацию изображений" (книги с 08.12 в облако не ходят) — по умолчанию выключен.
   // Это ЛОКАЛЬНЫЙ флаг конкретного устройства/браузера (как HIDE_STATUS_BAR_KEY выше), а не часть
   // облачного state: у слабого устройства файловый синк можно оставить выключенным, даже если на
   // остальных устройствах той же связки он включён — раздача байтов не требует, чтобы ВСЕ
@@ -13616,7 +13624,8 @@
     try{ localStorage.setItem(FILE_SYNC_ENABLED_KEY, value ? "1" : "0"); }catch(e){}
   }
 
-  // ⚠️ временное полное отключение облачной синхронизации КНИГ (kind === "books") — не связано с
+  // 08.12: облачная синхронизация КНИГ (kind === "books") отключена насовсем, флаг ниже теперь включает передачу книг по Wi-Fi
+  // (см. isBooksCloudSyncDisabled). Ниже — историческое описание гейта. Не связано с
   // общим тумблером getFileSyncEnabled выше и не трогает "images" вообще. Единая точка гейта —
   // вынесена в отдельную функцию (а не разбросанные проверки kind==="books" по трём местам), чтобы
   // включить книги обратно было тривиально. Гейт стоит в тех же трёх функциях, что и
@@ -13631,7 +13640,10 @@
   function setBooksSyncEnabled(value){
     try{ localStorage.setItem(BOOKS_SYNC_ENABLED_KEY, value ? "1" : "0"); }catch(e){}
   }
-  function isBooksCloudSyncTemporarilyDisabled(){ return !getBooksSyncEnabled(); }
+  // 08.12: книги через интернет не ходят ВООБЩЕ — ни реестр, ни байты, ни заявки, ни тумбстоуны. Их передаёт только Wi-Fi / точка
+  // доступа (раздел «КНИГИ ПО WI-FI» в конце файла); флаг getBooksSyncEnabled теперь означает именно это. Гейт стоит в тех же трёх
+  // функциях (registerFileInRegistry / registerFileDeletion / syncFileRegistry), так что даже случайный вызов с kind "books" в облако не идёт.
+  function isBooksCloudSyncDisabled(){ return true; }
 
   function touchDeviceRegistry(){
     if(!syncId || !getFileSyncEnabled()) return Promise.resolve();
@@ -13818,7 +13830,7 @@
   // с этим хэшем уже есть.
   function registerFileInRegistry(kind, hash, name, size){
     if(!syncId || !getFileSyncEnabled()) return Promise.resolve();
-    if(kind === "books" && isBooksCloudSyncTemporarilyDisabled()) return Promise.resolve();
+    if(kind === "books" && isBooksCloudSyncDisabled()) return Promise.resolve();
     // Раздел 7 ТЗ: файл больше лимита в облачный реестр не отправляем вообще — остаётся только
     // локальным. Сам файл при этом уже сохранён локально вызывающим кодом (saveBookFile и т.п.) ДО
     // этого вызова — это не трогаем, отказываемся только от облачной части.
@@ -13864,7 +13876,7 @@
   // скачать.
   function registerFileDeletion(kind, hash){
     if(!syncId || !getFileSyncEnabled()) return Promise.resolve();
-    if(kind === "books" && isBooksCloudSyncTemporarilyDisabled()) return Promise.resolve();
+    if(kind === "books" && isBooksCloudSyncDisabled()) return Promise.resolve();
     var patch = {};
     patch["files/" + kind + "/" + hash + "/deletedAt"] = Date.now();
     patch["files/" + kind + "/" + hash + "/deletedBy"] = getDeviceId();
@@ -13978,7 +13990,7 @@
     adapters = adapters || FILE_REGISTRY_ADAPTERS[kind];
     if(!adapters) return Promise.resolve();
     if(!syncId || !isNetworkAvailable() || !getFileSyncEnabled()) return Promise.resolve();
-    if(kind === "books" && isBooksCloudSyncTemporarilyDisabled()) return Promise.resolve();
+    if(kind === "books" && isBooksCloudSyncDisabled()) return Promise.resolve();
     if(fileRegistrySyncInProgress[kind]) return Promise.resolve();
     var force = !!(opts && opts.force);
     if(!force){
@@ -14602,7 +14614,13 @@
 
   // Обратная совместимость по именам (на случай, если где-то в другом месте кода остался старый
   // вызов) — теперь просто зовут books-версию.
-  function registerBookInRegistry(hash, name, size){ return registerFileInRegistry("books", hash, name, size); }
+  // С 08.12 книга в облако не регистрируется: просто ставится метка «добавлена» для обмена по Wi-Fi (booksLanStamp) и соседям
+  // даётся знать, что пора сверить книги (lanSyncSoon, если приём по Wi-Fi запущен).
+  function registerBookInRegistry(hash, name, size){
+    try{ if(booksLanIsHash(hash)) booksLanStamp(hash, false, 0); }catch(e){}
+    lanSyncSoon();
+    return Promise.resolve();
+  }
   function syncFilesRegistry(){ return syncFileRegistry("books"); }
 
   // Обрабатывает выбранный файл — точка входа для кнопки "Загрузить fb2, epub, pdf или zip книг" (см.
@@ -14624,7 +14642,7 @@
       }).then(function(result){
         if(result.added){
           var msg = "Книга сохранена.";
-          if(fileExceedsSyncSizeLimit(result.size)) msg += " " + FILE_SYNC_SIZE_WARNING;
+          if(result.size > BOOKS_LAN_MAX_BYTES) msg += " " + BOOKS_LAN_SIZE_WARNING;
           setStatusFn(msg, false);
         } else {
           setStatusFn("Такая книга уже была загружена раньше (файл \u00AB" + result.name + "\u00BB).", false);
@@ -14655,7 +14673,7 @@
         function next(i){
           if(i >= bookFiles.length){
             var msg = "Загружено книг: " + added + (skipped ? ", уже было: " + skipped : "") + ".";
-            if(tooBig) msg += " Слишком большие для автосинхронизации, перенесите вручную: " + tooBig + " " + pluralRu(tooBig, FILE_FORMS) + ".";
+            if(tooBig) msg += " Слишком большие для передачи по Wi-Fi, перенесите вручную: " + tooBig + " " + pluralRu(tooBig, FILE_FORMS) + ".";
             setStatusFn(msg, false);
             return;
           }
@@ -14664,7 +14682,7 @@
           saveBookFile(baseName, entry.data).then(function(result){
             if(result.added){
               added++;
-              if(fileExceedsSyncSizeLimit(result.size)) tooBig++;
+              if(result.size > BOOKS_LAN_MAX_BYTES) tooBig++;
               registerBookInRegistry(result.hash, result.name, result.size);
             }
             else skipped++;
@@ -15098,8 +15116,9 @@
       }).then(function(){ return {ok: true}; });
     }
     return deleteBookFileLocal(item.hash, item.name).then(function(){
-      return registerFileDeletion("books", item.hash);
-    }).then(function(){
+      // «надгробие» для обмена по Wi-Fi: соседи по сети тоже удалят книгу (в облако удаление не уходит — книги там больше не живут)
+      try{ if(booksLanIsHash(item.hash)) booksLanStamp(item.hash, true, 0); }catch(e){}
+      lanSyncSoon();
       return {ok: true};
     }).catch(function(e){
       return {ok: false, message: "Не удалось удалить книгу: " + (e && e.message ? e.message : e)};
@@ -15360,11 +15379,6 @@
       if(getLastOpenedBookName() === item.name) saveLastOpenedBookName(finalName);
       if(item.hash){
         ensureBookNameSynced(item.hash, finalName);
-        if(syncId && getFileSyncEnabled() && !isBooksCloudSyncTemporarilyDisabled()){
-          var patch = {};
-          patch["files/books/" + item.hash + "/name"] = finalName;
-          patchNotesCloud(patch).catch(function(){});
-        }
       }
       return { ok: true, name: finalName };
     }).catch(function(e){
@@ -16028,9 +16042,7 @@
   }
 
   function renderSettingsTabBooks(){
-    // Лёгкая фоновая сверка реестра файлов при каждом заходе на вкладку — тем же приёмом, что и
-    // syncNotesOnTabEnter у "Моих заметок"; не блокирует немедленный рендер ниже.
-    syncFileRegistry("books");
+    // (до 08.12 здесь была фоновая сверка облачного реестра книг — книги в облако больше не ходят, см. isBooksCloudSyncDisabled)
     var container = document.getElementById("settingsTabContent");
     if(!container) return;
     var mode = curBooksViewMode();
@@ -21375,11 +21387,7 @@
       '<div class="settings-row"><span>Добавить дополнительный счётчик</span><input type="checkbox" id="settingsHourCb"' + (hourOn ? " checked" : "") + '></div>' +
       '<div class="settings-row" id="settingsHourNotesRow" style="' + (hourOn ? "" : "display:none;") + '"><span>Добавить комментарий в дополнительный счётчик</span><input type="checkbox" id="settingsHourNotesCb"' + (hourNotesOn ? " checked" : "") + '></div>' +
       '<div class="settings-row"><span>Показать все мои задачи</span><input type="checkbox" id="settingsShowAllTasksCb"' + (showAllTasksOn ? " checked" : "") + '></div>' +
-      // синхронизация по Wi-Fi / точке доступа: сокеты и поиск устройств умеет только оболочка (NativeBridge: lanStart / lanRequest …)
-      (hasLanSyncBridge() ?
-        '<div class="settings-row"><span>Использовать вай-фай соединение или точку доступа для синхронизации устройств в рамках этого аккаунта</span><input type="checkbox" id="settingsLanSyncCb"' + (isLanSyncEnabled() ? " checked" : "") + '></div>' +
-        '<div class="modal-note" id="settingsLanSyncNote" style="display:none;"></div>'
-        : '') +
+      // (галочка «Использовать вай-фай соединение…» с 08.12 живёт на вкладке «Синхронизация», см. renderSettingsTabSync)
       // плавающие часы: окно поверх всех приложений умеет показывать только оболочка (NativeBridge: floatingClockGet / floatingClockSet)
       (hasFloatingClockBridge() ?
         '<div class="settings-row"><span>Отображать плавающие часы</span><input type="checkbox" id="settingsFloatingClockCb"' + (floatingClockState().on ? " checked" : "") + '></div>' +
@@ -21423,22 +21431,6 @@
       setShowAllTasksEnabled(this.checked);
       refreshSettingsTabsVisibility();
     });
-
-    // «Использовать вай-фай соединение или точку доступа…»: выбор записывается в state и уезжает на остальные устройства аккаунта
-    var lanSyncCb = document.getElementById("settingsLanSyncCb");
-    if(lanSyncCb){
-      lanSyncCb.addEventListener("change", function(){
-        if(!syncId){
-          this.checked = false;
-          lanSyncShowNote("Сначала подключите синхронизацию устройств (код аккаунта): по Wi-Fi устройства узнают друг друга по нему.", true);
-          return;
-        }
-        saveLanSyncToState(!!this.checked);
-        lanSyncRefreshSoon();
-        lanSyncShowNote(null);
-      });
-      lanSyncShowNote(null);
-    }
 
     document.getElementById("settingsDebugModeCb").addEventListener("change", function(){
       // Логика режима отладки (localStorage-флаг + панель логов) живёт в debug.js, здесь только
@@ -21679,8 +21671,16 @@
       '<div class="settings-gear-tab sync-tab">' +
       '<h3 class="common-tab-title">Синхронизация</h3>' +
       '<div class="settings-row"><span>Заблокировать доступ в интернет</span><input type="checkbox" id="settingsOfflineModeCb"' + (offlineModeOn ? " checked" : "") + '></div>' +
-      '<div class="settings-row"><span>Включить облачную синхронизацию изображений и книг (может медленно работать на слабых устройствах)</span><input type="checkbox" id="settingsFileSyncCb"' + (fileSyncOn ? " checked" : "") + '></div>' +
-      '<div class="settings-row" id="settingsBooksSyncRow" style="' + (fileSyncOn ? "" : "display:none;") + '"><span>Включить синхронизацию книг (тестируется)</span><input type="checkbox" id="settingsBooksSyncCb"' + (booksSyncOn ? " checked" : "") + '></div>' +
+      '<div class="settings-row"><span>Включить облачную синхронизацию изображений (может медленно работать на слабых устройствах)</span><input type="checkbox" id="settingsFileSyncCb"' + (fileSyncOn ? " checked" : "") + '></div>' +
+      // синхронизация по Wi-Fi / точке доступа: сокеты и поиск устройств умеет только оболочка (NativeBridge: lanStart / lanRequest …).
+      // Книги ходят ТОЛЬКО так — через интернет они не передаются совсем (08.12).
+      (hasLanSyncBridge() ?
+        '<h3 class="common-tab-title">Синхронизация через Wi-Fi или точку доступа</h3>' +
+        '<div class="settings-row"><span>Использовать вай-фай соединение или точку доступа для синхронизации устройств в рамках этого аккаунта</span><input type="checkbox" id="settingsLanSyncCb"' + (isLanSyncEnabled() ? " checked" : "") + '></div>' +
+        '<div class="modal-note" id="settingsLanSyncNote" style="display:none;"></div>' +
+        '<div class="settings-row"><span>Синхронизировать книги</span><input type="checkbox" id="settingsBooksSyncCb"' + (booksSyncOn ? " checked" : "") + '></div>' +
+        '<div class="modal-note">Книги передаются только по Wi-Fi или точке доступа (нужна галочка выше) — через интернет они не ходят. Файл больше 24 МБ не передаётся.</div>'
+        : '') +
       (syncId ?
         '<div id="settingsSyncBlock">' +
           '<h3 class="common-tab-title">Устройство подключено</h3>' +
@@ -21759,13 +21759,32 @@
 
     document.getElementById("settingsFileSyncCb").addEventListener("change", function(){
       setFileSyncEnabled(this.checked);
-      var row = document.getElementById("settingsBooksSyncRow");
-      if(row) row.style.display = this.checked ? "" : "none";
     });
 
-    document.getElementById("settingsBooksSyncCb").addEventListener("change", function(){
-      setBooksSyncEnabled(this.checked);
-    });
+    // «Использовать вай-фай соединение или точку доступа…»: выбор записывается в state и уезжает на остальные устройства аккаунта
+    var lanSyncCb = document.getElementById("settingsLanSyncCb");
+    if(lanSyncCb){
+      lanSyncCb.addEventListener("change", function(){
+        if(!syncId){
+          this.checked = false;
+          lanSyncShowNote("Сначала подключите синхронизацию устройств (код аккаунта): по Wi-Fi устройства узнают друг друга по нему.", true);
+          return;
+        }
+        saveLanSyncToState(!!this.checked);
+        lanSyncRefreshSoon();
+        lanSyncShowNote(null);
+      });
+      lanSyncShowNote(null);
+    }
+
+    // «Синхронизировать книги»: локальный флаг этого устройства (слабому устройству можно не принимать книги); работает только по Wi-Fi
+    var booksSyncCb = document.getElementById("settingsBooksSyncCb");
+    if(booksSyncCb){
+      booksSyncCb.addEventListener("change", function(){
+        setBooksSyncEnabled(this.checked);
+        if(this.checked) lanSyncSoon(); // сразу сверить книги с устройствами рядом
+      });
+    }
   }
 
   // ===== Восстановление задач из .txt (внутри настроек, вкладка "import") =====
@@ -32164,7 +32183,8 @@
   //  * state — общий state целиком, слияние тем же mergeStates, что и с облаком; изменения, пришедшие по воздуху, потом уходят в облако
   //    обычным doCloudSync с того устройства, у которого интернет есть (так устройство без интернета «через соседа» доходит до облака);
   //  * tasks / settings / goals / desk — записи личных хранилищ движка (binding.exportRecords / ingestRecords): побеждает большая метка.
-  // Не входит (следующие шаги): тексты заметок «Моего блокнота» и байты файлов (книги, картинки) — они пока ходят только через облако.
+  //  * books (+ пассивные bookget / bookpoke, 08.12) — книги: см. раздел «КНИГИ ПО WI-FI» ниже. Через интернет книги не ходят совсем.
+  // Не входит (следующие шаги): тексты заметок «Моего блокнота» и байты картинок — они пока ходят только через облако.
   var lanSyncCtl = null;
   var lanSyncPaused = false;
   var lanSyncRefreshTimer = null;
@@ -32259,8 +32279,203 @@
       lanStoreChannel("tasks", function(){ return personalShadowReady; }, getPersonalTasksBinding),
       lanStoreChannel("settings", function(){ return settingsShadowReady; }, getSettingsBinding),
       lanStoreChannel("goals", function(){ return goalsShadowReady; }, getGoalsBinding),
-      lanStoreChannel("desk", function(){ return true; }, getDeskBinding)
+      lanStoreChannel("desk", function(){ return true; }, getDeskBinding),
+      {name: "books", export: booksLanExport, ingest: booksLanIngest, followUp: booksLanFollowUp},
+      {name: "bookget", passive: true, serve: booksLanServeGet},
+      {name: "bookpoke", passive: true, serve: booksLanServePoke}
     ];
+  }
+
+  // ===================== КНИГИ ПО WI-FI (178.2, 08.12) =====================
+  // Книги по интернету не ходят совсем — только по Wi-Fi / точке доступа, и только если включены обе галочки: «Использовать вай-фай…»
+  // (на всём аккаунте) и «Синхронизировать книги» (на этом устройстве).
+  // Как сходятся устройства (lansync.js 1.1):
+  //  * канал `books`: каждый шлёт список {files: {хэш: {n: имя, s: размер, t: метка}}, dead: {хэш: {t}}}. Метка t — время добавления книги
+  //    на этом аккаунте (0 — книга появилась до обновления); dead — «надгробия» удалённых. Побеждает большая метка, как в записях state.
+  //    `ingest` применяет чужие удаления; `followUp` (только у инициатора) докачивает недостающее запросом `bookget` (ответ — имя и base64 байт;
+  //    хэш проверяется после приёма) и, если у нас есть то, чего нет у соседа, один раз шлёт ему `bookpoke` — тот сам начнёт сверку и докачает.
+  //    Так байты всегда едут ответом на запрос, а не телом запроса: одна сторона, один путь.
+  //  * метки лежат в localStorage `bibleBooksLanStamps_v1` {хэш: {t, d}} (d=1 — удалена). Пишутся всегда (и при выключенной галочке), чтобы
+  //    удалённое не вернулось, когда её включат.
+  //  * книга больше BOOKS_LAN_MAX_BYTES не предлагается и не берётся.
+  var BOOKS_LAN_STAMPS_KEY = "bibleBooksLanStamps_v1";
+  var booksLanUiTimer = null;
+
+  function isBooksLanEnabled(){ return hasLanSyncBridge() && isLanSyncEnabled() && getBooksSyncEnabled(); }
+  function booksLanIsHash(h){ return typeof h === "string" && /^[0-9a-f]{64}$/.test(h); }
+  // Имя пришло с другого устройства: без путей, без служебных точек, только форматы книг
+  function booksLanSafeName(n){
+    if(typeof n !== "string") return "";
+    var name = n.replace(/[\\\/\u0000-\u001f]/g, "_").trim();
+    if(!name || name.length > 200) return "";
+    if(name.charAt(0) === ".") name = "_" + name;
+    return /\.(fb2|epub|pdf)$/i.test(name) ? name : "";
+  }
+  function booksLanReadStamps(){
+    try{
+      var m = JSON.parse(localStorage.getItem(BOOKS_LAN_STAMPS_KEY) || "{}");
+      return (m && typeof m === "object" && !Array.isArray(m)) ? m : {};
+    }catch(e){ return {}; }
+  }
+  function booksLanWriteStamps(m){
+    try{ localStorage.setItem(BOOKS_LAN_STAMPS_KEY, JSON.stringify(m)); }catch(e){}
+  }
+  // Новая метка на этом устройстве: строго новее прежней (иначе «добавлена» сразу после «удалена» в ту же миллисекунду проиграла бы)
+  function booksLanStamp(hash, dead, atLeast){
+    var m = booksLanReadStamps(), prev = m[hash];
+    var t = Math.max(Date.now(), prev ? (prev.t | 0) + 1 : 0, atLeast | 0);
+    m[hash] = {t: t, d: dead ? 1 : 0};
+    booksLanWriteStamps(m);
+    return t;
+  }
+  // Метка с чужим временем (узнали о чужом удалении / приняли книгу)
+  function booksLanSetStamp(hash, t, dead){
+    var m = booksLanReadStamps();
+    m[hash] = {t: t | 0, d: dead ? 1 : 0};
+    booksLanWriteStamps(m);
+  }
+  function booksLanFileSize(dir, name){
+    return dir.getFileHandle(name, {create: false}).then(function(fh){ return fh.getFile(); }).then(function(f){ return f.size; }).catch(function(){ return -1; });
+  }
+  // Пришло или ушло что-то, меняющее список: перерисовать «Мои книги», если список сейчас на экране
+  function booksLanRefreshUi(){
+    clearTimeout(booksLanUiTimer);
+    booksLanUiTimer = setTimeout(function(){
+      try{
+        if(!(settingsModalOverlay && settingsModalOverlay.classList.contains("open"))) return;
+        if(!document.getElementById("booksList")) return; // список книг не на экране (читают книгу или другая вкладка)
+        renderSettingsTabBooks();
+      }catch(e){}
+    }, 600);
+  }
+
+  function booksLanExport(){
+    if(!isBooksLanEnabled()) return Promise.resolve({off: true});
+    return getBooksDirHandle().then(function(dir){
+      return loadBooksManifest(dir).then(function(manifest){
+        var stamps = booksLanReadStamps(), files = {}, dead = {};
+        var hashes = Object.keys(manifest).filter(booksLanIsHash);
+        return Promise.all(hashes.map(function(h){
+          return booksLanFileSize(dir, manifest[h]).then(function(size){
+            if(size < 0) return; // в манифесте есть, а файла нет — не предлагаем
+            var st = stamps[h];
+            files[h] = {n: manifest[h], s: size, t: (st && !st.d) ? (st.t | 0) : 0};
+          });
+        })).then(function(){
+          Object.keys(stamps).forEach(function(h){
+            if(booksLanIsHash(h) && stamps[h] && stamps[h].d && !files[h]) dead[h] = {t: stamps[h].t | 0};
+          });
+          return {v: 1, files: files, dead: dead};
+        });
+      });
+    });
+  }
+
+  // Чужие удаления: книга, которую там удалили позже, чем она добавлена у нас, удаляется и здесь; о «надгробии» запоминаем,
+  // даже если книги нет, — чтобы третье устройство не принесло её обратно.
+  function booksLanIngest(data){
+    if(!isBooksLanEnabled() || !data || data.off || !data.dead || typeof data.dead !== "object") return Promise.resolve(null);
+    return getBooksDirHandle().then(loadBooksManifest).then(function(manifest){
+      var stamps = booksLanReadStamps(), removed = 0, chain = Promise.resolve();
+      Object.keys(data.dead).forEach(function(h){
+        if(!booksLanIsHash(h) || !data.dead[h]) return;
+        var t = data.dead[h].t | 0, st = stamps[h], localT = st ? (st.t | 0) : 0;
+        if(manifest[h]){
+          if(t < localT) return; // у нас книга добавлена позже, чем её там удалили
+          chain = chain.then(function(){ return deleteBookFileLocal(h, manifest[h]); }).then(function(){
+            booksLanSetStamp(h, t, 1);
+            removed++;
+          });
+        } else if(!st || (st.t | 0) < t){
+          booksLanSetStamp(h, t, 1);
+        }
+      });
+      return chain.then(function(){
+        if(removed){ syncEngineLog("LAN книги: удалено по сигналу соседа: " + removed); booksLanRefreshUi(); }
+        return removed;
+      });
+    });
+  }
+
+  // Только у инициатора, после обмена списками: докачать недостающее у соседа; если у нас есть то, чего нет у него, — попросить сверить.
+  // Сбой сети (запрос не дошёл) обрывает сверку; сбой разбора или записи одной книги — только в журнал, остальные идут дальше.
+  function booksLanFollowUp(remote, ctx){
+    if(!isBooksLanEnabled() || !remote || remote.off || !remote.files || typeof remote.files !== "object") return Promise.resolve(null);
+    return getBooksDirHandle().then(function(dir){
+      return loadBooksManifest(dir).then(function(manifest){
+        var stamps = booksLanReadStamps(), rf = remote.files, rd = (remote.dead && typeof remote.dead === "object") ? remote.dead : {};
+        var pull = [], needPoke = false;
+        Object.keys(rf).forEach(function(h){
+          var f = rf[h];
+          if(!booksLanIsHash(h) || manifest[h] || !f || !booksLanSafeName(f.n)) return;
+          var st = stamps[h];
+          if(st && st.d && (st.t | 0) >= (f.t | 0)) return; // мы удалили позже (или одновременно)
+          if((f.s | 0) > BOOKS_LAN_MAX_BYTES) return;
+          pull.push(h);
+        });
+        var checkPoke = Object.keys(manifest).filter(function(h){
+          if(!booksLanIsHash(h) || rf[h]) return false;
+          var st = stamps[h], myT = (st && !st.d) ? (st.t | 0) : 0;
+          return !(rd[h] && (rd[h].t | 0) >= myT);
+        });
+        var got = 0;
+        function pullOne(h){
+          var f = rf[h];
+          return ctx.request("bookget", {h: h}).then(function(r){
+            if(!r || r.off || r.none || typeof r.b64 !== "string") return;
+            return base64ToBytesAsync(r.b64).then(function(bytes){
+              return sha256Hex(bytes.buffer).then(function(hex){
+                if(hex !== h) throw new Error("хэш книги не совпал");
+                return saveBookFile(booksLanSafeName(f.n), bytes);
+              });
+            }).then(function(){
+              booksLanSetStamp(h, f.t | 0, 0);
+              got++;
+            }).catch(function(e){
+              syncEngineLog("LAN книги: не удалось принять «" + f.n + "» — " + (e && e.message ? e.message : e));
+            });
+          });
+        }
+        var chain = Promise.resolve();
+        pull.forEach(function(h){ chain = chain.then(function(){ return pullOne(h); }); });
+        return chain.then(function(){
+          if(got){ syncEngineLog("LAN книги: получено по Wi-Fi: " + got); booksLanRefreshUi(); }
+          // что-то у нас есть, а у соседа нет (и размер подходит): пусть сам начнёт сверку и докачает
+          return Promise.all(checkPoke.map(function(h){
+            return booksLanFileSize(dir, manifest[h]).then(function(size){ return size >= 0 && size <= BOOKS_LAN_MAX_BYTES; });
+          })).then(function(oks){
+            needPoke = oks.some(function(x){ return x; });
+            if(needPoke) return ctx.request("bookpoke", {});
+          });
+        });
+      });
+    });
+  }
+
+  // Ответ на `bookget`: байты книги по хэшу
+  function booksLanServeGet(d){
+    if(!isBooksLanEnabled()) return Promise.resolve({off: true});
+    var h = d && d.h;
+    if(!booksLanIsHash(h)) return Promise.resolve({none: true});
+    return getBooksDirHandle().then(function(dir){
+      return loadBooksManifest(dir).then(function(manifest){
+        var name = manifest[h];
+        if(!name) return {none: true};
+        return booksLanFileSize(dir, name).then(function(size){
+          if(size < 0 || size > BOOKS_LAN_MAX_BYTES) return {none: true};
+          return FILE_REGISTRY_ADAPTERS.books.readLocalBytes(h, name).then(function(buf){
+            return bytesToBase64Async(new Uint8Array(buf));
+          }).then(function(b64){ return {n: name, b64: b64}; });
+        });
+      });
+    });
+  }
+
+  // Ответ на `bookpoke`: у соседа есть то, чего нет у нас, — начинаем свою сверку с ним (и докачиваем сами)
+  function booksLanServePoke(){
+    if(!isBooksLanEnabled()) return Promise.resolve({off: true});
+    try{ if(lanSyncCtl) lanSyncCtl.scheduleSync(400); }catch(e){}
+    return Promise.resolve({ok: true});
   }
 
   function lanSyncHintsFromCloud(devices){

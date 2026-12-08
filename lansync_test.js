@@ -57,7 +57,7 @@ function mapChannel(store, name) {
 
 function wait(ms) { return new Promise(function (r) { setTimeout(r, ms); }); }
 
-function mk(net, id, store, enabled) {
+function mk(net, id, store, enabled, extra) {
   var d = net.add(id, {});
   var ch = mapChannel(store, 'state');
   d.ch = ch;
@@ -66,7 +66,7 @@ function mk(net, id, store, enabled) {
     native: function () { return d.native; },
     getSyncId: function () { return 'sync1'; }, getDeviceId: function () { return id; },
     isEnabled: function () { return d.enabled; }, isVisible: function () { return true; },
-    channels: [ch], readBody: net.readBody, log: function () {},
+    channels: [ch].concat(extra || []), readBody: net.readBody, log: function () {},
     publishHint: function () { return Promise.resolve(); }, fetchHints: function () { return Promise.resolve([]); }
   });
   net.devices[id] = d;
@@ -147,6 +147,45 @@ function mk(net, id, store, enabled) {
     B.ctl.onRequest(1, 'devA', '/lan/nope'); await wait(20);
     // B отвечает через свой native.lanRespond → responds у B, ключ 1; проверяем отсутствие исключений
     assert.ok(true);
+  });
+
+
+  await t('файлы: followUp докачивает недостающее у соседа, пассивный канал отвечает, лишних обменов нет', async function () {
+    var net = makeNet();
+    function filesChannels(files, log) {
+      return [
+        {
+          name: 'files',
+          export: function () { return Promise.resolve({ list: Object.keys(files) }); },
+          ingest: function () { return Promise.resolve(null); },
+          followUp: function (remote, ctx) {
+            var chain = Promise.resolve();
+            (remote.list || []).forEach(function (h) {
+              if (files[h] !== undefined) return;
+              chain = chain.then(function () { return ctx.request('fileget', { h: h }); }).then(function (r) { if (r && r.b) { files[h] = r.b; log.push('pull ' + h); } });
+            });
+            Object.keys(files).forEach(function (h) {
+              if ((remote.list || []).indexOf(h) >= 0) return;
+              chain = chain.then(function () { return ctx.request('fileput', { h: h, b: files[h] }); }).then(function () { log.push('push ' + h); });
+            });
+            return chain;
+          }
+        },
+        { name: 'fileget', passive: true, serve: function (d) { return Promise.resolve(files[d.h] !== undefined ? { b: files[d.h] } : { none: true }); } },
+        { name: 'fileput', passive: true, serve: function (d) { files[d.h] = d.b; return Promise.resolve({ ok: true }); } }
+      ];
+    }
+    var fa = { x: 'XX' }, fb = { y: 'YY' }, la = [], lb = [];
+    var A = mk(net, 'devA', {}, true, filesChannels(fa, la)), B = mk(net, 'devB', {}, true, filesChannels(fb, lb));
+    A.ctl.refresh(); B.ctl.refresh(); await wait(1500);
+    await A.ctl.syncAll(); await wait(100);
+    assert.deepStrictEqual(fa, { x: 'XX', y: 'YY' });
+    assert.deepStrictEqual(fb, { x: 'XX', y: 'YY' });
+    assert.deepStrictEqual(la, ['pull y', 'push x']);
+    var req = A.requests + B.requests;
+    await A.ctl.syncAll(); await wait(100);
+    assert.ok(A.requests + B.requests - req <= 2, 'после схождения лишь сверка списков: ' + (A.requests + B.requests - req));
+    assert.deepStrictEqual(la, ['pull y', 'push x']);
   });
 
   console.log(fails ? 'FAILS=' + fails : 'ALL OK');

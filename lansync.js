@@ -1,4 +1,7 @@
 // lansync.js
+// Версия: 1.1 (08.12) — каналы с «дозапросами» для файлов: `serve` (пассивный канал — только отвечает на запрос, сам в обмен не входит) и `followUp`
+// (после обычного обмена инициатор может докачать/дослать файлы отдельными запросами). Нужно для книг, которые больше не ходят через интернет.
+// Откат: lansync.js 1.0.
 // Версия: 1.0 (07.12) — синхронизация устройств одного аккаунта по Wi-Fi или точке доступа, без интернета (шаг 1: общий state и хранилища движка).
 //
 // Зачем. Два устройства одного аккаунта оказались в одной Wi-Fi сети или одно раздаёт другому точку доступа — а интернета нет (мобильные данные
@@ -222,6 +225,7 @@
       var failed = null;
       var chain = Promise.resolve();
       channels.forEach(function (ch) {
+        if (ch.passive) return; // пассивные каналы (serve) только отвечают на чужие запросы
         chain = chain.then(function () { return exchangeChannel(peer, ch); }).catch(function (e) {
           failed = failed || e;
           log('LAN: канал «' + ch.name + '» с ' + peer.id + ' — ' + errText(e));
@@ -250,7 +254,21 @@
         var msg = JSON.parse(text);
         if (!msg || msg.v !== 1) throw new Error('непонятный ответ');
         if (msg.data === undefined) return null;
-        return ingest(ch, msg.data);
+        return ingest(ch, msg.data).then(function () {
+          if (typeof ch.followUp !== 'function') return null;
+          // дозапросы к тому же устройству (файлы): запрос к пассивному каналу `name`, в ответе — его данные
+          var ctx = {
+            peerId: peer.id,
+            request: function (name, data) {
+              return request(peer.id, '/lan/' + name, JSON.stringify({ v: 1, from: deps.getDeviceId(), data: data })).then(function (t) {
+                var m = JSON.parse(t);
+                if (!m || m.v !== 1) throw new Error('непонятный ответ');
+                return m.data;
+              });
+            }
+          };
+          return ch.followUp(msg.data, ctx);
+        });
       });
     }
 
@@ -329,10 +347,12 @@
       return readBody('/__lan/in/' + id).then(function (text) {
         var msg = JSON.parse(text);
         if (!msg || msg.v !== 1) throw new Error('непонятный запрос');
+        if (typeof ch.serve === 'function') return Promise.resolve(ch.serve(msg.data, peerId)); // пассивный канал: ответ на дозапрос
         return ingest(ch, msg.data).then(function () { return ch.export(); });
       }).then(function (mine) {
         // раз к нам пришли и мы сошлись — повторную сверку «от себя» в ближайшую минуту можно не затевать
-        lastOk[peerId] = now();
+        // (дозапрос файла сверкой не считается)
+        if (typeof ch.serve !== 'function') lastOk[peerId] = now();
         respond(id, 200, JSON.stringify({ v: 1, data: mine }));
         emitStatus();
       });
