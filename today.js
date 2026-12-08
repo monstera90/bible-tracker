@@ -1,5 +1,6 @@
 /* ===========================================================================
    today.js
+   Версия: 11.1 (08.12) — «назад» с карты привычки (и карты настроений) возвращает ленту «Сегодня» ровно в то место, откуда ушли: перед открытием карты запоминается прокрутка `#settingsTabContent` (`savedScroll`), после перерисовки экрана она ставится обратно (`restoreScroll`) — несколько раз за первую секунду, пока лента достраивается; если человек сам коснулся экрана, возврат прекращается. Откат: today.js 11.0.
    Версия: 11.0 (08.12) — структурная правка: нажатие на карточку настроения на экране «Сегодня» (и на экране дня с карты дней года) открывает «Карту настроений» — экран с сеткой квадратов (`openMoodMapHere`, `MapsNav.open("mood")`); «назад» возвращает на этот же экран, как у карты привычки. Карточка по-прежнему не раскрывается (`nochev`). Откат: today.js 10.4.
    Версия: 10.4 (08.12) — раскрытая карточка погоды без «хвоста»: язычок над ней (город · температура · осадки) убран — всё это уже есть внутри карточки, название города больше не повторяется. Сворачивается нажатием на саму карточку (или «Свернуть все»). Откат: today.js 10.3.
    Версия: 10.3 (08.12) — раскрытая серая карточка выполненной задачи: надпись «Задача выполнена» (`textCard`) ушла из шапки внутрь карточки — стоит сверху слева, справа от неё кнопка «Извлечь из архива» (`.today-done-top`, собирается в `doneTop` до `taskArchiveMount`); текст сдвинулся вниз, нижний ряд кнопок у такой карточки скрыт; в шапке раскрытой остаётся только время. Зачёркивания текста нет (modals.css 24.14). Откат: today.js 10.2.
@@ -1091,17 +1092,42 @@
       if(W > 0) api.weatherFit(cards[i], W);
     }
   }
+  // позиция ленты: запоминаем прокрутку перед уходом на карту, после «назад» возвращаем в то же место.
+  // Лента строится не за один кадр (карточки, колонки, подгонка размеров), поэтому позицию ставим несколько раз;
+  // как только человек сам коснулся экрана — больше не трогаем.
+  function scrollHost(){ return document.getElementById("settingsTabContent"); }
+  function savedScroll(){ var c = scrollHost(); return c ? c.scrollTop : 0; }
+  function restoreScroll(top){
+    var c = scrollHost();
+    if(!c || !(top > 0)) return;
+    var stop = false;
+    function halt(){ stop = true; c.removeEventListener("touchstart", halt, true); c.removeEventListener("wheel", halt, true); c.removeEventListener("mousedown", halt, true); }
+    c.addEventListener("touchstart", halt, true);
+    c.addEventListener("wheel", halt, true);
+    c.addEventListener("mousedown", halt, true);
+    function apply(){
+      if(stop) return;
+      var el = scrollHost();
+      if(el !== c || !document.body.contains(c)){ halt(); return; } // ушли на другой экран
+      if(Math.abs(c.scrollTop - top) > 0.5) c.scrollTop = top;
+    }
+    apply();
+    if(window.requestAnimationFrame) requestAnimationFrame(apply);
+    [60, 160, 320, 600, 1000].forEach(function(ms){ setTimeout(apply, ms); });
+    setTimeout(halt, 1200);
+  }
   // карта привычки (единый экран карт, mapsnav.js): прокручена к показанному дню, клетка дня подсвечена; «назад» — обратно на этот экран
   function openHabitMap(id){
     var MN = window.MapsNav;
     if(!id || !MN || typeof MN.open !== "function") return;
-    var dm = dayMode, vt = viewTs, a = api, d = dayInfo();
+    var dm = dayMode, vt = viewTs, a = api, d = dayInfo(), keepTop = savedScroll();
     MN.open("habit:" + id);
     var sc = document.getElementById("habitMapScroll");
     if(!sc) return; // привычки уже нет — остаёмся здесь
     if(window.AppNav) window.AppNav.push(function(){
       if(!document.getElementById("habitMapScroll")) return; // с карты уже ушли на другую вкладку
       if(dm) renderDay(a, vt || Date.now()); else render(a);
+      restoreScroll(keepTop);
     });
     var iso = d.y + "-" + p2(d.mo + 1) + "-" + p2(d.d);
     var cell = sc.querySelector('.year-grid-v-cell[data-iso="' + iso + '"]');
@@ -1124,12 +1150,13 @@
   function openMoodMapHere(){
     var MN = window.MapsNav;
     if(!MN || typeof MN.open !== "function") return;
-    var dm = dayMode, vt = viewTs, a = api;
+    var dm = dayMode, vt = viewTs, a = api, keepTop = savedScroll();
     MN.open("mood");
     if(!document.getElementById("moodMapScroll")) return; // карта не открылась — остаёмся здесь
     if(window.AppNav) window.AppNav.push(function(){
       if(!document.getElementById("moodMapScroll")) return; // с карты уже ушли на другую вкладку
       if(dm) renderDay(a, vt || Date.now()); else render(a);
+      restoreScroll(keepTop);
     });
   }
   function openEv(c){
