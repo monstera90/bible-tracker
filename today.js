@@ -1,5 +1,6 @@
 /* ===========================================================================
    today.js
+   Версия: 12.1 (08.12) — раскрытая карточка задачи — одна карточка, а не две: строка-язычок над ней (галочка, время, стрелка) в раскрытом виде скрыта (`.today-auto-task .tc.tc-open{display:none}`), время переехало в саму карточку — верхний ряд `.today-card-top`: слева «22:07 · Задача выполнена» (у задачи в работе — «время · надпись», напр. «Была отправлена агенту задача»), справа у выполненной — «Извлечь из архива». Нажатие на время/надпись (`.today-top-fold`) сворачивает карточку обратно в строку. Ряд в карточку задачи в работе вставляется после её отрисовки и возвращается, если my.js перерисовал карточку (MutationObserver, `api.taskFit` — my.js 182.3). Откат: today.js 12.0.
    Версия: 12.0 (08.12) — структурная правка: в нижнем ряду экрана «Сегодня» (и экрана дня с карты дней года) ещё одна кнопка — «Вид карточек» (значок с ползунками, `todayDefaultsBtn`). Она открывает экран, где для каждого вида карточек, которые умеют раскрываться, выбирается вид по умолчанию: «Свёрнута» или «Развёрнута» (события календаря, задачи, погода, записи дневника, ИПКД, отметки дня с подписью, строки автоматизаций). Карточки только со свёрнутым видом (привычки, трекеры занятий, настроение, новая заметка, «Привет» агентам) в списке не показываются — для них настройки нет. Выбор помнится на этом устройстве (localStorage `todayDefaults_v1`: {вид: "open"}, свёрнутая — значение по умолчанию и не хранится). Вид по умолчанию выдаётся карточке один раз, когда она впервые появилась на экране (`seedDefaults`, `dflSeen`): если человек потом сам свернул или развернул её, обновление ленты это не отменяет; «Развернуть все» / «Свернуть все» работают как раньше. «Назад» (системная кнопка, стрелка на экране) возвращает ленту на то же место (`savedScroll` / `restoreScroll`). Откат: today.js 11.1.
    Версия: 11.1 (08.12) — «назад» с карты привычки (и карты настроений) возвращает ленту «Сегодня» ровно в то место, откуда ушли: перед открытием карты запоминается прокрутка `#settingsTabContent` (`savedScroll`), после перерисовки экрана она ставится обратно (`restoreScroll`) — несколько раз за первую секунду, пока лента достраивается; если человек сам коснулся экрана, возврат прекращается. Откат: today.js 11.0.
    Версия: 11.0 (08.12) — структурная правка: нажатие на карточку настроения на экране «Сегодня» (и на экране дня с карты дней года) открывает «Карту настроений» — экран с сеткой квадратов (`openMoodMapHere`, `MapsNav.open("mood")`); «назад» возвращает на этот же экран, как у карты привычки. Карточка по-прежнему не раскрывается (`nochev`). Откат: today.js 10.4.
@@ -239,8 +240,14 @@
       ".today-auto-task.is-done .tc{background-color:var(--parchment);background-image:linear-gradient(rgba(128,128,128,.08),rgba(128,128,128,.08));border-color:rgba(128,128,128,.22);}" +
       ".today-auto-task.is-done .tc-badge{background:#d2d2d8 !important;color:#fff !important;}" +
       ".today-auto-task.is-done .task-body.task-card > .task-actions{display:none;}" +
-      ".today-done-top{display:-webkit-box;display:-ms-flexbox;display:flex;-webkit-box-align:center;-ms-flex-align:center;align-items:center;-webkit-box-flex:0;-ms-flex:0 0 auto;flex:0 0 auto;box-sizing:border-box;padding:8px var(--tc-pad-r,14px) 0 var(--tc-pad-l,27px);}" +
-      ".today-done-lbl{-webkit-box-flex:1;-ms-flex:1 1 auto;flex:1 1 auto;min-width:0;margin-right:8px;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}" +
+      ".today-card-top{display:-webkit-box;display:-ms-flexbox;display:flex;-webkit-box-align:center;-ms-flex-align:center;align-items:center;-webkit-box-flex:0;-ms-flex:0 0 auto;flex:0 0 auto;box-sizing:border-box;padding:8px var(--tc-pad-r,14px) 0 var(--tc-pad-l,27px);}" +
+      ".today-top-fold{display:-webkit-box;display:-ms-flexbox;display:flex;-webkit-box-align:center;-ms-flex-align:center;align-items:center;-webkit-box-flex:1;-ms-flex:1 1 auto;flex:1 1 auto;min-width:0;margin:0 8px 0 0;padding:4px 0;border:0;background:none;color:inherit;font:inherit;text-align:left;cursor:pointer;-webkit-tap-highlight-color:transparent;}" +
+      ".today-top-time{-webkit-box-flex:0;-ms-flex:0 0 auto;flex:0 0 auto;margin-right:8px;font-weight:700;font-variant-numeric:tabular-nums;opacity:.7;}" +
+      ".today-done-lbl{-webkit-box-flex:1;-ms-flex:1 1 auto;flex:1 1 auto;min-width:0;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}" +
+      ".today-card-top:not(.today-done-top) .today-done-lbl{font-weight:600;font-size:.85em;opacity:.75;}" +
+      // раскрытая задача — одна карточка: строки-язычка над ней нет, время и надпись — в её верхнем ряду (нажатие на них сворачивает)
+      ".today-auto-task .tc.tc-open{display:none;}" +
+      ".today-auto-task .tc-reg-in{padding-top:0;}" +
       ".today-auto-task.is-done .task-body.task-card{background-color:var(--parchment);background-image:linear-gradient(rgba(128,128,128,.08),rgba(128,128,128,.08));border-color:rgba(128,128,128,.22);}" +
       ".today-auto > .today-now{display:-webkit-box;display:-ms-flexbox;display:flex;-webkit-box-align:center;-ms-flex-align:center;align-items:center;padding:3px 0 5px;overflow:visible;}" +
       ".today-now-t{-webkit-box-flex:0;-ms-flex:0 0 auto;flex:0 0 auto;padding:1px 8px;border-radius:10px;background:#d33;color:#fff;font:700 11px/16px \"Palatino Linotype\",Georgia,serif;font-variant-numeric:tabular-nums;}" +
@@ -767,18 +774,39 @@
     for(var i = 0; i < list.length; i++) if(cardEditing(list[i])) return true;
     return false;
   }
-  // верхний ряд раскрытой серой карточки: слева надпись («Задача выполнена»), справа кнопка «Извлечь из архива»; текст ниже
-  function doneTop(wrap, slot){
-    var body = slot.querySelector(".task-archive-body");
-    var btn = body && body.querySelector(".task-restore-btn");
-    if(!body || !btn) return;
-    var row = document.createElement("div"), lb = document.createElement("span"), dot = body.querySelector(".task-flag-dot");
-    row.className = "today-done-top";
+  // верхний ряд раскрытой карточки задачи: слева время и надпись («22:07 · Задача выполнена»; нажатие — свернуть карточку в строку), справа у выполненной —
+  // кнопка «Извлечь из архива»; текст ниже. Строки-язычка над раскрытой карточкой нет — время только здесь
+  function cardTop(wrap, body){
+    if(!body || body.querySelector(".today-card-top")) return false;
+    var row = document.createElement("div"), fold = document.createElement("button"), lb = document.createElement("span");
+    var tm = wrap.getAttribute("data-tm") || "", btn = body.querySelector(".task-restore-btn");
+    row.className = "today-card-top" + (btn ? " today-done-top" : "");
+    fold.type = "button";
+    fold.className = "today-top-fold";
+    fold.setAttribute("aria-label", "Свернуть карточку");
+    if(tm){ var t = document.createElement("span"); t.className = "today-top-time"; t.textContent = tm; fold.appendChild(t); }
     lb.className = "today-done-lbl";
-    lb.textContent = wrap.getAttribute("data-lbl") || "Задача выполнена";
-    row.appendChild(lb);
-    row.appendChild(btn);
-    body.insertBefore(row, dot ? dot.nextSibling : body.firstChild);
+    lb.textContent = wrap.getAttribute("data-lbl") || (btn ? "Задача выполнена" : "");
+    fold.appendChild(lb);
+    fold.addEventListener("click", function(e){
+      e.preventDefault(); e.stopPropagation();
+      regSet(wrap, false); fitCompact();
+    });
+    row.appendChild(fold);
+    if(btn) row.appendChild(btn);
+    var first = body.firstChild;
+    while(first && first.nodeType === 1 && first.classList.contains("task-flag-dot")) first = first.nextSibling; // полоса приоритета — первой (она absolute)
+    body.insertBefore(row, first);
+    return true;
+  }
+  // карточку задачи в работе my.js перерисовывает сам (правка, кнопки): верхний ряд возвращаем и переподгоняем текст под него
+  function watchTop(wrap, slot, body){
+    if(slot._topObs){ try{ slot._topObs.disconnect(); }catch(e0){} slot._topObs = null; }
+    if(!body || typeof MutationObserver === "undefined") return;
+    var obs = new MutationObserver(function(){
+      if(cardTop(wrap, body) && api && typeof api.taskFit === "function") api.taskFit(body);
+    });
+    try{ obs.observe(body, { childList: true }); slot._topObs = obs; }catch(e1){}
   }
   // карточка лежит в слоте под язычком (язычок — в разметке блока, его перерисовка карточки не трогает); выполненная — архивная карточка
   function mountCard(wrap){
@@ -786,12 +814,16 @@
     var slot = wrap.querySelector(".today-task-slot");
     if(!id || !api || !slot) return;
     if(wrap.getAttribute("data-kind") === "done"){
+      if(slot._topObs){ try{ slot._topObs.disconnect(); }catch(e2){} slot._topObs = null; }
       slot.innerHTML = api.taskArchiveHtml(id);
-      doneTop(wrap, slot); // надпись и «Извлечь из архива» — в верх карточки (до монтирования: обработчик кнопки вешается по её классу)
+      cardTop(wrap, slot.querySelector(".task-archive-body")); // время, надпись и «Извлечь из архива» — в верх карточки (до монтирования: обработчик кнопки вешается по её классу)
       try{ api.taskArchiveMount(id, function(){ afterCard(id); }); }catch(e0){}
     }else{
       slot.innerHTML = api.taskRowHtml(id);
       try{ api.taskMount(id, function(){ afterCard(id); }); }catch(e){}
+      var tb = slot.querySelector(".task-body");
+      if(cardTop(wrap, tb) && api && typeof api.taskFit === "function") api.taskFit(tb);
+      watchTop(wrap, slot, tb);
     }
     autoSigs[id] = taskSigNow(id);
     updateTaskFace(wrap);
@@ -1390,7 +1422,7 @@
       var withCard = !!(it.taskId && last[it.taskId] === i);
       if(withCard){ // компактная строка задачи; под ней — настоящая карточка (раскрывается нажатием на строку)
         var kd = kinds[it.taskId];
-        html += '<div class="tc-wrap today-auto-task' + (kd === "done" ? ' is-done' : '') + (it.up ? ' is-up' : '') + '" data-tid="' + esc(it.taskId) + '" data-kind="' + kd + '"' + (kd === "done" ? ' data-lbl="' + esc(it.textCard || "Задача выполнена") + '"' : '') + '>' +
+        html += '<div class="tc-wrap today-auto-task' + (kd === "done" ? ' is-done' : '') + (it.up ? ' is-up' : '') + '" data-tid="' + esc(it.taskId) + '" data-kind="' + kd + '"' +  ' data-lbl="' + esc(it.textCard || (kd === "done" ? "Задача выполнена" : "")) + '" data-tm="' + esc(tm || "") + '">' +
           tcCard({ key: "task:" + it.taskId, cls: it.up ? "tc-up" : "", reg: true, icon: it.icon || "send", color: TONE[it.tone] || TONE.agent, time: tm, title: it.title || it.text, meta: it.status || "", range: kd === "done" ? tm : tm + " · " + it.textCard }) +
           '<div class="tc-reg"><div class="tc-reg-in"><div class="today-task-slot"></div></div></div></div>';
         return;
