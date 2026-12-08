@@ -710,24 +710,24 @@ class WebUpdater(
                 "после сторожа раздаётся встроенный бандл, причина записана")
 
             // 5а. Подтверждение обнуляет счётчик; более новая ожидающая версия не делает неподтверждённую «рабочей»; старый state.json теряет bad.
-            val t5 = fresh("v0.38.40")
-            t5.writeTestBundle(File(t5.webRoot, "v0.38.41"), "v0.38.41")
-            t5.writeTestBundle(File(t5.webRoot, "v0.38.42"), "v0.38.42")
-            s = t5.load()
+            val t3b = fresh("v0.38.40")
+            t3b.writeTestBundle(File(t3b.webRoot, "v0.38.41"), "v0.38.41")
+            t3b.writeTestBundle(File(t3b.webRoot, "v0.38.42"), "v0.38.42")
+            s = t3b.load()
             s.pending = "v0.38.41"
-            t5.save(s)
-            t5.startLaunch()
-            t5.startLaunch() // не подтверждена, tries = 1
-            s = t5.load()
+            t3b.save(s)
+            t3b.startLaunch()
+            t3b.startLaunch() // не подтверждена, tries = 1
+            s = t3b.load()
             s.pending = "v0.38.42"
-            t5.save(s)
-            d = t5.startLaunch()
-            s = t5.load()
+            t3b.save(s)
+            d = t3b.startLaunch()
+            s = t3b.load()
             ck(d?.name == "v0.38.42" && s.trial == "v0.38.42" && s.tries == 0 && s.lastGood == null && s.bad.isEmpty(),
                 "новая версия вместо неподтверждённой: та не становится рабочей и не помечается неудачной")
-            ck(t5.confirm("v0.38.42") && t5.load().tries == 0, "подтверждение обнуляет счётчик запусков")
-            File(t5.webRoot, "state.json").writeText("{\"bad\":[\"v0.38.42\"],\"trial\":\"\"}", Charsets.UTF_8)
-            ck(t5.load().bad.isEmpty(), "пометки старого правила (state.json без rev) сбрасываются")
+            ck(t3b.confirm("v0.38.42") && t3b.load().tries == 0, "подтверждение обнуляет счётчик запусков")
+            File(t3b.webRoot, "state.json").writeText("{\"bad\":[\"v0.38.42\"],\"trial\":\"\"}", Charsets.UTF_8)
+            ck(t3b.load().bad.isEmpty(), "пометки старого правила (state.json без rev) сбрасываются")
 
             // 6. Скачанная версия не новее встроенной (после установки нового APK) отбрасывается.
             val t4 = fresh("v0.38.45")
