@@ -151,6 +151,7 @@ const ASSETS = [
   "./syncengine_personalcrypto.js",
   "./syncengine_personalbinding.js",
   "./lansync.js",
+  "./lanchannels.js",
   "./my.js",
   "./mapsnav.js",
   "./mood.js",

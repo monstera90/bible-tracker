@@ -1,7 +1,7 @@
 /* ===========================================================================
    my.js
    Основная логика приложения «График чтения Библии»
-    Версия: 180.1 (08.12) — «Стол» (desk.js 14.6): нижний ряд стола двигается пальцем тем же ползунком, что на остальных вкладках: `initFabRowSlider` → `getItems` берёт детей и `.desk-bar` (ряд стола), а не только `.mdeditor-fab-row`. Нужны my.js 180.1 и desk.js 14.6. Откат: my.js 180.0.
+    Версия: 181.0 (08.12)
     Версия: 180.0 (08.12) — структурная правка: синхронизация по Wi-Fi / точке доступа работает при заблокированном экране и свёрнутом приложении. Раньше `__ltOnAppPause` останавливал приём, а WebView засыпал — соседнее устройство не могло достучаться. Теперь: (1) на вкладке «Синхронизация» под галочкой Wi-Fi — вторая, локальная для устройства: «Продолжать при заблокированном экране» (по умолчанию включена; `bibleLanBackground_v1`); обе галочки включены → `lanBgWanted()` → страница сообщает оболочке `lanBackground(true)` (LanKeep.kt: служба дежурства, будит страницу по запросу другого устройства, открывает короткие окна сверки, на зарядке работает постоянно); (2) приём больше не останавливается при сворачивании (`isStandby` в lansync.js 1.2); (3) `window.__ltLanHold(on)` — оболочка будит/усыпляет страницу, при пробуждении сразу опрашивается список устройств (`kick`); (4) когда со всеми найденными устройствами сверились, страница через 6 с зовёт `lanWindowDone` — окно сверки закрывается раньше срока (экономия батареи); (5) строка под галочкой показывает режим (на зарядке / окнами раз в N минут) и предупреждает, если не снято ограничение батареи. Всё работает только при наличии методов моста (`lanBackground`), старая оболочка ведёт себя как раньше. Нужен lansync.js 1.2 и APK с LanKeep. Откат: my.js 179.3, lansync.js 1.1.
     Версия: 179.3 (08.12) — экран «Сегодня» (today.js 10.2): у отметки «новая заметка» в `dayItems` (`dayActivityItems`) теперь есть `color` и `shade` — цвет карточки этой заметки в «Моих заметках» (`widgetNotesList`; без своего цвета — #7f00ff) и цвет её выступа (`ItemCards.cardShade`): экран рисует уведомление о заметке узкой карточкой этого цвета. Откат: my.js 179.2.
     Версия: 179.2 (08.12) — экран «Сегодня» (today.js 10.1): (1) `dayItems` (`dayActivityItems`) больше не отдаёт «Дополнительный счётчик» (счётчик часов за день) — на экранах дней ему не место ни за прошлые, ни за будущие дни; (2) у отметки «выполнена задача» теперь есть `taskId` — id самой задачи (личной: по `completionKey` из архива; общей: её id), чтобы экран рисовал её той же серой архивной карточкой, что и любую отмеченную задачу; (3) из `todayApiObject` убраны `dayExtras` / `dayExtrasMount` — комментарий дня и комментарии карты на экране не показываются. Откат: my.js 179.1.
@@ -8247,6 +8247,44 @@
   function automationProfilesUrl(devId){
     return cloudNodeUrl(syncId, "/" + AUTOMATION_PROFILES_BRANCH + (devId ? "/" + encodeURIComponent(devId) : ""));
   }
+  // Локальная копия профилей автоматизаций {id устройства: {v, t, b}} — для обмена по Wi-Fi и для показа без интернета (раздел «СИНХРОНИЗАЦИЯ ПО WI-FI»).
+  var AUTOMATION_LAN_KEY = "automationProfilesLan_v1";
+  function automationLanLoad(){
+    try{
+      var m = JSON.parse(localStorage.getItem(AUTOMATION_LAN_KEY) || "{}");
+      return (m && typeof m === "object" && !Array.isArray(m)) ? m : {};
+    }catch(e){ return {}; }
+  }
+  function automationLanStore(m){ try{ localStorage.setItem(AUTOMATION_LAN_KEY, JSON.stringify(m)); }catch(e){} }
+  function automationLanOk(id, rec){
+    return typeof id === "string" && /^[A-Za-z0-9_\-]{1,80}$/.test(id) && rec && typeof rec === "object" && typeof rec.b === "string" && rec.b.length > 0 && rec.b.length < 4000000;
+  }
+  function automationLanSave(id, rec){
+    var m = automationLanLoad();
+    if(!automationLanOk(id, rec)) return false;
+    var cur = m[id];
+    if(cur && (parseInt(cur.t, 10) || 0) >= (parseInt(rec.t, 10) || 0)) return false;
+    m[id] = { v: 1, t: parseInt(rec.t, 10) || 0, b: rec.b };
+    automationLanStore(m);
+    return true;
+  }
+  // Сливает карту из облака с локальной копией: у каждого устройства побеждает запись с большей меткой; облачное новее — запоминается локально
+  function automationLanMerge(cloudMap, remember){
+    var local = automationLanLoad(), out = {}, changed = false;
+    if(cloudMap && typeof cloudMap === "object") Object.keys(cloudMap).forEach(function(id){
+      if(automationLanOk(id, cloudMap[id])) out[id] = cloudMap[id];
+    });
+    Object.keys(local).forEach(function(id){
+      var l = local[id], c = out[id];
+      if(!c || (parseInt(l.t, 10) || 0) > (parseInt(c.t, 10) || 0)) out[id] = l;
+      else if(remember && (parseInt(c.t, 10) || 0) > (parseInt(l.t, 10) || 0)){ local[id] = { v: 1, t: parseInt(c.t, 10) || 0, b: c.b }; changed = true; }
+    });
+    if(remember){
+      Object.keys(out).forEach(function(id){ if(!local[id]){ local[id] = { v: 1, t: parseInt(out[id].t, 10) || 0, b: out[id].b }; changed = true; } });
+      if(changed) automationLanStore(local);
+    }
+    return out;
+  }
   window.__ltAutomationCloud = {
     // есть ли код синхронизации (без него профили негде хранить)
     ready: function(){ return !!syncId; },
@@ -8264,13 +8302,19 @@
       if(!syncId) return Promise.reject(new Error("no_sync"));
       var bytes = new TextEncoder().encode(JSON.stringify({ name: profile.name, cards: profile.cards }));
       return encryptFileBytes(bytes).then(function(enc){
+        var rec = { v: 1, t: Date.now(), b: bytesToBase64(enc) };
+        automationLanSave(getDeviceId(), rec); // локальная копия — её отдаём соседям по Wi-Fi и показываем без интернета
+        lanSyncSoon();
         return fetchWithTimeout(automationProfilesUrl(getDeviceId()) + "?print=silent", {
           method: "PUT", headers: {"Content-Type": "application/json"},
-          body: JSON.stringify({ v: 1, t: Date.now(), b: bytesToBase64(enc) })
-        }, 10000);
-      }).then(function(res){
-        if(!res.ok) throw new Error("put_failed_" + res.status);
-        return true;
+          body: JSON.stringify(rec)
+        }, 10000).then(function(res){
+          if(!res.ok) throw new Error("put_failed_" + res.status);
+          return true;
+        }, function(e){
+          if(isLanSyncEnabled()) return true; // интернета нет, но профиль сохранён локально и уйдёт соседям по Wi-Fi
+          throw e;
+        });
       });
     },
     // все профили (в том числе этого устройства): [{id, name, t, cards}], новые сверху; то, что не расшифровалось, пропускается
@@ -8279,6 +8323,12 @@
       return fetchWithTimeout(automationProfilesUrl(""), {method: "GET"}, 10000).then(function(res){
         if(!res.ok) throw new Error("fetch_failed_" + res.status);
         return res.json();
+      }).then(function(map){
+        return automationLanMerge(map, true);
+      }, function(e){
+        var local = automationLanLoad(); // облако недоступно — профили, что есть на этом устройстве (свои и принятые по Wi-Fi)
+        if(!Object.keys(local).length) throw e;
+        return local;
       }).then(function(map){
         if(!map || typeof map !== "object") return [];
         return Promise.all(Object.keys(map).map(function(id){
@@ -8653,7 +8703,7 @@
       for(i = 0; i < list.length; i++){
         if(shown(list[i]) && !list[i].closest(".mdeditor-fab-row")) items.push(list[i]);
       }
-      var rows = box.querySelectorAll(".mdeditor-fab-row, .desk-bar"); // 180.1: ряд «Стола» (desk.js 14.6) двигается тем же ползунком
+      var rows = box.querySelectorAll(".mdeditor-fab-row");
       for(i = 0; i < rows.length; i++){
         if(!shown(rows[i])) continue;
         for(var k = 0; k < rows[i].children.length; k++){
@@ -9426,6 +9476,9 @@
         "bibleFileSyncEnabled_v1": "переключатель облачной синхронизации картинок",
         "bibleBooksSyncEnabled_v1": "переключатель синхронизации книг по Wi-Fi",
         "bibleBooksLanStamps_v1": "метки добавления/удаления книг для обмена по Wi-Fi",
+        "bibleFilesLanStamps_images_v1": "метки добавления/удаления картинок заметок для обмена по Wi-Fi",
+        "bibleFilesLanStamps_desk_v1": "метки добавления/удаления картинок «Стола» для обмена по Wi-Fi",
+        "automationProfilesLan_v1": "локальная копия профилей автоматизаций устройств (для обмена по Wi-Fi и показа без интернета)",
         "biblePersonalShadow_v1": "флаг теневого store личных задач",
         "biblePersonalShadowCloud_v1": "флаг облака теневого store",
         "biblePersonalCutover_v1": "флаг чтения личных задач из store",
@@ -13914,6 +13967,7 @@
   // пространства kind — вызывается сразу после сохранения файла локально с added:true. Если запись
   // с этим хэшем уже есть.
   function registerFileInRegistry(kind, hash, name, size){
+    lanFileStampHook(kind, hash, false); // метка «добавлен» для обмена по Wi-Fi — независимо от облачной галочки
     if(!syncId || !getFileSyncEnabled()) return Promise.resolve();
     if(kind === "books" && isBooksCloudSyncDisabled()) return Promise.resolve();
     // Раздел 7 ТЗ: файл больше лимита в облачный реестр не отправляем вообще — остаётся только
@@ -13960,6 +14014,7 @@
   // дожидаясь TTL — смысла держать её больше нет, кто угодно с кодом синхронизации уже мог её
   // скачать.
   function registerFileDeletion(kind, hash){
+    lanFileStampHook(kind, hash, true); // «надгробие» для обмена по Wi-Fi: соседи тоже удалят файл
     if(!syncId || !getFileSyncEnabled()) return Promise.resolve();
     if(kind === "books" && isBooksCloudSyncDisabled()) return Promise.resolve();
     var patch = {};
@@ -32303,7 +32358,7 @@
   //    обычным doCloudSync с того устройства, у которого интернет есть (так устройство без интернета «через соседа» доходит до облака);
   //  * tasks / settings / goals / desk — записи личных хранилищ движка (binding.exportRecords / ingestRecords): побеждает большая метка.
   //  * books (+ пассивные bookget / bookpoke, 08.12) — книги: см. раздел «КНИГИ ПО WI-FI» ниже. Через интернет книги не ходят совсем.
-  // Не входит (следующие шаги): тексты заметок «Моего блокнота» и байты картинок — они пока ходят только через облако.
+  //  * notes / imgs / deskimg / s89 / autoprof — заметки, картинки, подложка S-89, профили автоматизаций: раздел «ЗАМЕТКИ, КАРТИНКИ, ПОДЛОЖКА S-89 И ПРОФИЛИ АВТОМАТИЗАЦИЙ ПО WI-FI» ниже.
   var lanSyncCtl = null;
   var lanSyncPaused = false;
   var lanSyncRefreshTimer = null;
@@ -32445,7 +32500,7 @@
       {name: "apk", export: apkLanExport, ingest: apkLanIngest, followUp: apkLanFollowUp},
       {name: "apkget", passive: true, serve: apkLanServeGet},
       {name: "apkpoke", passive: true, serve: apkLanServePoke}
-    ];
+    ].concat(lanExtraChannels());
   }
 
   // ---------- общее для любых файлов по Wi-Fi: передача кусками (179.0) ----------
@@ -32726,6 +32781,115 @@
     if(!isBooksLanEnabled()) return Promise.resolve({off: true});
     try{ if(lanSyncCtl) lanSyncCtl.scheduleSync(400); }catch(e){}
     return Promise.resolve({ok: true});
+  }
+
+  // ===================== ЗАМЕТКИ, КАРТИНКИ, ПОДЛОЖКА S-89 И ПРОФИЛИ АВТОМАТИЗАЦИЙ ПО WI-FI (181.0, 08.12) =====================
+  // Всё, что раньше ходило только через облако, теперь сходится и напрямую (lanchannels.js; работает при включённой галочке «Использовать вай-фай…»).
+  // Обмен — по лёгкому списку «id → метка времени» (побеждает большая метка), нужное берётся и отдаётся точечно:
+  //  * `notes` (+ `notesget`/`notesput`) — тексты заметок «Моего блокнота» вместе с записями карточек и заметками дней (MdEditor.lanNotes*). Принятое
+  //    ставится на отправку с исходной меткой, поэтому с устройства, где есть интернет, уходит и в облако;
+  //  * `imgs` (+ `imgsget`/`imgspoke`) — картинки заметок и задач (папка images/), `deskimg` (+ …) — картинки «Стола». Как книги: метки добавления/удаления в
+  //    localStorage `bibleFilesLanStamps_<вид>_v1` (ставятся в registerFileInRegistry / registerFileDeletion), файл едет кусками (lanPullFileChunked),
+  //    предел размера общий (lanFileSizeAllowed / lanPeerFileLimit); недостающее у соседа — запрос `…poke`, он докачивает сам;
+  //  * `s89` — подложка бланка S-89 (S89Fill.lanTemplate*); `autoprof` — профили автоматизаций устройств (локальная копия `automationProfilesLan_v1`);
+  //  * не входит: общие задачи группы (у участников группы разные коды аккаунта, а ключ связи строится на коде — нужна правка оболочки).
+  var lanExtraCache = null;
+  function lanOn(){ return hasLanSyncBridge() && isLanSyncEnabled(); }
+  function lanPokeSoon(){ try{ if(lanSyncCtl) lanSyncCtl.scheduleSync(400); }catch(e){} }
+  var LAN_FILE_KINDS = {images: "imgs", desk: "deskimg"};
+  function lanFileStampsKey(kind){ return "bibleFilesLanStamps_" + kind + "_v1"; }
+  function lanFileStampsRead(kind){
+    try{
+      var m = JSON.parse(localStorage.getItem(lanFileStampsKey(kind)) || "{}");
+      return (m && typeof m === "object" && !Array.isArray(m)) ? m : {};
+    }catch(e){ return {}; }
+  }
+  function lanFileStampsWrite(kind, m){ try{ localStorage.setItem(lanFileStampsKey(kind), JSON.stringify(m)); }catch(e){} }
+  function lanFileStampHook(kind, hash, dead){
+    try{
+      if(!LAN_FILE_KINDS[kind] || typeof hash !== "string" || !hash) return;
+      var m = lanFileStampsRead(kind), prev = m[hash];
+      m[hash] = {t: Math.max(Date.now(), prev ? (prev.t | 0) + 1 : 0), d: dead ? 1 : 0};
+      lanFileStampsWrite(kind, m);
+      lanSyncSoon();
+    }catch(e){}
+  }
+  function lanImageSafeName(n){
+    if(typeof n !== "string" || !n || n.length > 200 || n.charAt(0) === "." || /[\\\/\u0000-\u001f]/.test(n)) return ""; // имя зашито в тексты заметок как есть: не переписываем, а отвергаем
+    return n;
+  }
+  function lanFileChannelsFor(LC, kind, isHash, safeName, verify){
+    return LC.fileChannels({
+      name: LAN_FILE_KINDS[kind],
+      isEnabled: lanOn,
+      adapter: function(){ return FILE_REGISTRY_ADAPTERS[kind]; },
+      readStamps: function(){ return lanFileStampsRead(kind); },
+      writeStamps: function(m){ lanFileStampsWrite(kind, m); },
+      isHash: isHash, safeName: safeName, verify: verify,
+      chunk: LAN_FILE_CHUNK, myLimit: lanMyFileLimit, peerLimit: lanPeerFileLimit, pull: lanPullFileChunked,
+      toB64: bytesToBase64Async, poke: lanPokeSoon,
+      log: syncEngineLog
+    }).channels;
+  }
+  function lanExtraChannels(){
+    if(lanExtraCache) return lanExtraCache;
+    var LC = window.LanChannels;
+    if(!LC) return [];
+    var list = [];
+    try{
+      list = list.concat(LC.recordChannels({
+        name: "notes",
+        isEnabled: function(){ return lanOn() && !!(MdEditor && MdEditor.lanNotesReady && MdEditor.lanNotesReady()); },
+        index: function(){ return MdEditor.lanNotesIndex(); },
+        get: function(ids){ return MdEditor.lanNotesGet(ids); },
+        put: function(recs){ return MdEditor.lanNotesPut(recs); },
+        weigh: function(r){ return 300 + String(r && r.text ? r.text : "").length * 2; },
+        log: syncEngineLog
+      }));
+      list = list.concat(LC.recordChannels({
+        name: "s89",
+        isEnabled: lanOn,
+        index: function(){ return S89Fill.lanTemplateIndex(); },
+        get: function(ids){ return S89Fill.lanTemplateGet(ids); },
+        put: function(recs){ return S89Fill.lanTemplatePut(recs); },
+        weigh: function(r){ return 300 + String(r && r.dataUrl ? r.dataUrl : "").length; },
+        getBatch: 1,
+        log: syncEngineLog
+      }));
+      list = list.concat(LC.recordChannels({
+        name: "autoprof",
+        isEnabled: lanOn,
+        index: function(){
+          var m = automationLanLoad(), idx = {};
+          Object.keys(m).forEach(function(id){ if(automationLanOk(id, m[id])) idx[id] = [parseInt(m[id].t, 10) || 0, 0]; });
+          return Promise.resolve(idx);
+        },
+        get: function(ids){
+          var m = automationLanLoad(), out = [];
+          (ids || []).forEach(function(id){ if(automationLanOk(id, m[id])) out.push({id: id, t: parseInt(m[id].t, 10) || 0, v: 1, b: m[id].b}); });
+          return Promise.resolve(out);
+        },
+        put: function(recs){
+          var n = 0;
+          (recs || []).forEach(function(r){ if(r && automationLanSave(r.id, r)) n++; });
+          return Promise.resolve({applied: n});
+        },
+        weigh: function(r){ return 200 + String(r && r.b ? r.b : "").length; },
+        getBatch: 10,
+        log: syncEngineLog
+      }));
+      list = list.concat(lanFileChannelsFor(LC, "images", booksLanIsHash, lanImageSafeName, function(h, bytes){
+        return sha256Hex(bytes.buffer).then(function(hex){ return hex === h; });
+      }));
+      list = list.concat(lanFileChannelsFor(LC, "desk", function(h){ return typeof h === "string" && /^[A-Za-z0-9_\-]{1,80}$/.test(h); }, function(n){
+        return (typeof n === "string" && /^[A-Za-z0-9_\-]{1,80}$/.test(n)) ? n : "";
+      }, null));
+    }catch(e){
+      syncEngineLog("LAN: не удалось подключить каналы заметок и файлов — " + (e && e.message ? e.message : e));
+      return list;
+    }
+    lanExtraCache = list;
+    return list;
   }
 
   // ===================== ОБНОВЛЕНИЕ ПРИЛОЖЕНИЯ ПО WI-FI (178.3, 08.12) =====================

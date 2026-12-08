@@ -1,4 +1,5 @@
 // lansync.js
+// Версия: 1.3 (08.12)
 // Версия: 1.2 (08.12) — работа при заблокированном экране (оболочка: LanKeep.kt). Новое: зависимость `isStandby` (фоновое дежурство включено: приём не останавливается, когда страница скрыта — оболочка сама будит
 // страницу по запросу другого устройства, в окнах сверки и на зарядке); `kick()` — «страница проснулась: опроси оболочку сейчас»; в статусе `busy` (идёт обмен) и `pending` (найденных устройств,
 // с которыми ещё не сверились) — по ним страница решает, что окно сверки можно закрыть раньше срока. Откат: lansync.js 1.1.
@@ -240,6 +241,8 @@
       channels.forEach(function (ch) {
         if (ch.passive) return; // пассивные каналы (serve) только отвечают на чужие запросы
         chain = chain.then(function () { return exchangeChannel(peer, ch); }).catch(function (e) {
+          // 404: сосед прежней версии не знает этого канала — это не сбой связи (иначе сверка повторялась бы каждые 15 с)
+          if (e && e.status === 404) { log('LAN: у ' + peer.id + ' нет канала «' + ch.name + '» (прежняя версия)'); return; }
           failed = failed || e;
           log('LAN: канал «' + ch.name + '» с ' + peer.id + ' — ' + errText(e));
         });
@@ -328,7 +331,7 @@
       if (!p) return;
       delete pending[id];
       clearT(p.timer);
-      if (status !== 200) { p.rej(new Error(status ? 'ответ ' + status : 'устройство недоступно')); return; }
+      if (status !== 200) { var er = new Error(status ? 'ответ ' + status : 'устройство недоступно'); er.status = status; p.rej(er); return; }
       readBody('/__lan/out/' + id).then(function (text) {
         var n = nat();
         if (n && typeof n.lanRelease === 'function') { try { n.lanRelease(id); } catch (e) { /* ignore */ } }

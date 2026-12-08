@@ -1,4 +1,5 @@
 // syncengine_notesbinding.js
+// Версия: 2.0 (08.12)
 // Версия: 1.1 (19.09) — TASK_UNIFIED_SYNC.md, шаг 5.2 (решение пользователя,
 // п.2): удаление тела заметки теперь идёт ОДНИМ PATCH вместе с notesMeta
 // (значение "notes/<id>": null — Realtime Database стирает путь при null в
@@ -556,6 +557,65 @@
       return track(engine.deleteRecord(storeId, id));
     }
 
+    // ---- обмен записями с другим устройством без облака (lanchannels.js) ----------
+    // listIndex: {id: [метка t, удалена 0|1]} по всем записям notesMap (включая тумбстоуны).
+    function listIndex() {
+      var out = {};
+      notesMap.forEach(function (rec, id) {
+        if (!rec || typeof rec !== 'object') return;
+        out[id] = [typeof rec.t === 'number' && isFinite(rec.t) ? rec.t : 0, rec.deleted ? 1 : 0];
+      });
+      return Promise.resolve(out);
+    }
+
+    // exportRecords: полные записи по id ({id, name, path, text, t, deleted}); неизвестные id пропускаются.
+    function exportRecords(ids) {
+      var out = [];
+      (Array.isArray(ids) ? ids : []).forEach(function (id) {
+        var rec = notesMap.get(id);
+        if (!rec || typeof rec !== 'object') return;
+        var dead = !!rec.deleted;
+        out.push({
+          id: id, deleted: dead, t: typeof rec.t === 'number' ? rec.t : 0,
+          name: dead ? null : rec.name, path: dead ? '' : (rec.path == null ? '' : rec.path), text: dead ? '' : (rec.text == null ? '' : rec.text),
+        });
+      });
+      return Promise.resolve(out);
+    }
+
+    // ingestRecords: приём записей другого устройства. Применяется только запись с МЕТКОЙ БОЛЬШЕ локальной (при равенстве остаётся своя);
+    // метка сохраняется как есть, запись ставится на отправку — с этого устройства она уйдёт в облако, если там её ещё нет.
+    async function ingestRecords(records) {
+      var out = { applied: 0, skipped: 0, ids: [] };
+      if (destroyed) return out;
+      var list = Array.isArray(records) ? records : [];
+      var done = [];
+      for (var i = 0; i < list.length; i++) {
+        var r = list[i];
+        if (!r || !isValidKey(r.id) || typeof r.t !== 'number' || !isFinite(r.t) || r.t < 0) { out.skipped++; continue; }
+        var local = notesMap.get(r.id);
+        var localT = local && typeof local.t === 'number' ? local.t : -1;
+        if (localT >= r.t) { out.skipped++; continue; }
+        var dead = !!r.deleted;
+        if (!dead && (typeof r.name !== 'string' || typeof r.text !== 'string')) { out.skipped++; continue; }
+        var prev = local ? Object.assign({}, local) : null;
+        if (dead) await engine.deleteRecord(storeId, r.id, { updatedAt: r.t });
+        else await engine.saveRecord(storeId, r.id, { name: r.name, path: typeof r.path === 'string' ? r.path : '', text: r.text }, { updatedAt: r.t });
+        done.push({ id: r.id, prev: prev, deleted: dead });
+      }
+      if (done.length) {
+        try { persistNow(); } catch (e) { log('NotesBinding: persistNow: ' + errMessage(e)); }
+        done.forEach(function (d) {
+          try { onRemoteApplied({ id: d.id, rec: notesMap.get(d.id), prev: d.prev, deleted: d.deleted }); }
+          catch (e) { log('NotesBinding: onRemoteApplied: ' + errMessage(e)); }
+          out.ids.push(d.id);
+        });
+        out.applied = done.length;
+        log('NotesBinding: по локальной сети применено ' + out.applied + ' зап., уже актуальны ' + out.skipped);
+      }
+      return out;
+    }
+
     function retryPushOnReconnect() {
       retryCount = 0;
       clearTimeout(retryTimer); retryTimer = null;
@@ -580,6 +640,9 @@
       pullNow: pullNow,
       syncNow: syncNow,
       retryPushOnReconnect: retryPushOnReconnect,
+      listIndex: listIndex,
+      exportRecords: exportRecords,
+      ingestRecords: ingestRecords,
       getDirtyIds: getDirtyIds,
       getStoreId: function () { return storeId; },
       destroy: destroy,

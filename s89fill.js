@@ -1,5 +1,6 @@
 /* ===========================================================================
    s89fill.js
+   Версия: 2.0 (08.12)
    Вкладка "Заполнение бланков S-89" (settingsTabSet2GearBtn2 / "set2b_2").
    Полностью в браузере: берёт подложку (шаблон-картинку, локальный файл)
    и ссылку на гугл-документ с графиком, разбирает его (S89Tasks - порт
@@ -587,7 +588,36 @@ window.initS89FillModule = function(deps){
     });
   }
 
+  // ---- обмен подложкой по Wi-Fi (my.js, lanchannels.js): одна запись «template» с меткой времени ----
+  function lanTemplateIndex(){
+    var info = loadPersisted(TEMPLATE_KEY), idx = {};
+    if(info && typeof info.dataUrl === "string" && info.dataUrl) idx.template = [info.t | 0, 0];
+    return Promise.resolve(idx);
+  }
+  function lanTemplateGet(ids){
+    var info = loadPersisted(TEMPLATE_KEY);
+    if(!info || typeof info.dataUrl !== "string" || !info.dataUrl || (ids || []).indexOf("template") < 0) return Promise.resolve([]);
+    return Promise.resolve([{ id: "template", t: info.t | 0, name: String(info.name || ""), dataUrl: info.dataUrl }]);
+  }
+  // Принимает подложку, только если её метка больше своей; localStorage переполнен — запись не меняется
+  function lanTemplatePut(records){
+    var applied = 0;
+    (records || []).forEach(function(r){
+      if(!r || r.id !== "template" || typeof r.dataUrl !== "string" || r.dataUrl.indexOf("data:image/") !== 0) return;
+      var t = r.t | 0, cur = loadPersisted(TEMPLATE_KEY);
+      if(cur && (cur.t | 0) >= t) return;
+      try{
+        localStorage.setItem(TEMPLATE_KEY, JSON.stringify({ name: String(r.name || "").slice(0, 200), dataUrl: r.dataUrl, t: t }));
+        applied++;
+      }catch(e){ console.error("s89fill: не удалось сохранить подложку, пришедшую по Wi-Fi", e); }
+    });
+    return Promise.resolve({ applied: applied });
+  }
+
   return {
-    renderSettingsTabS89Fill: renderSettingsTabS89Fill
+    renderSettingsTabS89Fill: renderSettingsTabS89Fill,
+    lanTemplateIndex: lanTemplateIndex,
+    lanTemplateGet: lanTemplateGet,
+    lanTemplatePut: lanTemplatePut
   };
 };

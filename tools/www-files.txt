@@ -1,4 +1,5 @@
 # Белый список файлов веб-части, которые попадают в APK (assets/www/) и в веб-бандл.
+# Версия: 8.0 (08.12)
 # Версия: 7.3 (07.12) — добавлен lansync.js (синхронизация по Wi-Fi / точке доступа)
 # Версия: 7.2 (04.12) — добавлен mapsnav.js (выпадающий список единого экрана карт)
 # Версия: 7.1 (04.12) — добавлен today.js (экран «Сегодня»)
@@ -29,6 +30,7 @@ syncengine_notesbinding.js
 syncengine_personalcrypto.js
 syncengine_personalbinding.js
 lansync.js
+lanchannels.js
 my.js
 mapsnav.js
 mood.js

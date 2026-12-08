@@ -1,5 +1,6 @@
 /* ===========================================================================
    mdeditor.js
+   Версия: 28.0 (08.12)
    Версия: 27.3 (02.12) — скрепка «Вставить картинку» в заметках возвращена в нижний ряд (правка 27.2 отменена: скрепка перенесена в карточку задачи, my.js 162.4). Откат: mdeditor.js 27.2.
    Версия: 27.1 (01.12) — `ctxSelectAll`: выделить весь текст открытой заметки (круговое меню, ctxmenu.js 2.4). Откат: mdeditor.js 27.0.
    Версия: 27.0 (30.11)
@@ -3470,6 +3471,35 @@ window.initMdEditorModule = function(deps){
     });
   }
 
+  // ---------------------------------------------------------------------
+  // Обмен заметками по Wi-Fi (my.js, lanchannels.js): лёгкий список «id → метка», точечная выдача записей и приём чужих.
+  // Работают только когда кэш заметок загружен (notesReady) и есть код синхронизации; иначе список пуст и ничего не принимается.
+  // ---------------------------------------------------------------------
+  function lanNotesReady(){ return !!(notesReady && getSyncId()); }
+  function lanNotesIndex(){ return lanNotesReady() ? binding.listIndex() : Promise.resolve({}); }
+  function lanNotesGet(ids){ return lanNotesReady() ? binding.exportRecords(ids) : Promise.resolve([]); }
+  // Перерисовка списка после приёма — только если экран заметок сейчас на месте и в нём ничего не вводят
+  function lanRefreshNotesUi(){
+    try{
+      rebuildTree();
+      if(!mdTabShown) return;
+      var container = document.getElementById("settingsTabContent");
+      if(!container || document.getElementById("noteCardForm")) return;
+      var ae = document.activeElement;
+      if(ae && container.contains(ae) && /^(INPUT|TEXTAREA)$/.test(ae.tagName)) return;
+      if(!(screen === "list" || activeMdTab === "bookmarks" || activeMdTab === "forgotten")) return;
+      if(activeMdTab === "forgotten") forgottenNotesData = null;
+      render();
+    }catch(e){ if(window.Debug) window.Debug.log("lanRefreshNotesUi: " + (e && e.message ? e.message : e)); }
+  }
+  function lanNotesPut(records){
+    if(!lanNotesReady()) return Promise.resolve({ applied: 0, skipped: 0, ids: [] });
+    return binding.ingestRecords(records).then(function(r){
+      if(r && r.applied) lanRefreshNotesUi();
+      return r;
+    });
+  }
+
   function renderSettingsTabMdEditor(){
     activeMdTab = "editor";
     var container = document.getElementById("settingsTabContent");
@@ -3548,9 +3578,11 @@ window.initMdEditorModule = function(deps){
     openNoteById(id, null, null, highlightWords);
   }
 
+  var mdTabShown = false; // экран заметок сейчас на экране (render() рисовал, со вкладки ещё не уходили) — нужно приёму по Wi-Fi, чтобы не перерисовать чужую вкладку
   function render(){
     var container = document.getElementById("settingsTabContent");
     if(!container) return;
+    mdTabShown = true;
     if(window.Debug && activeMdTab === "forgotten"){
       window.Debug.log("forgotten:render() called", { hasRootTree: !!rootTree, screen: screen });
     }
@@ -6264,6 +6296,7 @@ window.initMdEditorModule = function(deps){
   // открытой заметке — тоже "уход с экрана редактора" (раздел 4.1 ТЗ),
   // поэтому шлёт правки в облако немедленно, а не по debounce.
   function flushPendingMdEditorEdit(){
+    mdTabShown = false;
     flushAutosaveNow();
     if(dropEmptyOpenNote()){ screen = "list"; persistListScreenIfList(); } // пустая заметка при уходе с вкладки удаляется, вернёмся к списку
     binding.pushNow({keepalive:true});
@@ -7519,7 +7552,8 @@ window.initMdEditorModule = function(deps){
       // не видел картинки, вставленные до появления хэш-манифеста (14.09):
       // файл физически лежит в images/, но в .manifest.json о нём ни строчки.
       // См. reconcileImagesManifest выше — причина и разбор там.
-      getLocalManifest: function(){ return getImagesDirHandle().then(reconcileImagesManifest); },
+      // после сверки (она запоминается один раз за сеанс) манифест читается заново: картинки, добавленные позже, иначе не были бы видны (обмен по Wi-Fi)
+      getLocalManifest: function(){ return getImagesDirHandle().then(function(dir){ return reconcileImagesManifest(dir).then(function(){ return loadImagesManifest(dir); }); }); },
       saveIncoming: function(hash, name, bytes){
         return getImagesDirHandle().then(function(dir){
           return dir.getFileHandle(name, { create: true });
@@ -7677,6 +7711,11 @@ window.initMdEditorModule = function(deps){
     // облачная синхронизация приносит state, отличающийся от локального —
     // например, закладку добавили на другом устройстве.
     refreshBookmarksFromState: refreshBookmarksFromState,
+    // обмен заметками по Wi-Fi (см. «Обмен заметками по Wi-Fi» выше)
+    lanNotesReady: lanNotesReady,
+    lanNotesIndex: lanNotesIndex,
+    lanNotesGet: lanNotesGet,
+    lanNotesPut: lanNotesPut,
     // используются кнопками "Аа"/"Ж" на вкладках задач (см.
     // initTaskGlobalToolbar в my.js и ТЗ пользователя от 31.08) — тот же
     // общий размер шрифта и то же форматирование выделения, что и в
