@@ -1,5 +1,6 @@
 /* ===========================================================================
    calendar.js
+   Версия: 19.3 (09.12)
    Версия: 19.2 (08.12) — `CalendarTab.dayCards`: у мероприятия-задачи добавлено поле `tid` (id задачи): экран «Сегодня» (today.js 10.1) по нему узнаёт, что задача отмечена, и рисует её серой архивной карточкой, как везде. Откат: calendar.js 19.1.
    Версия: 19.1 (08.12) — экран «Сегодня» (today.js 9.0): `CalendarTab.dayTrackers(day)` отдаёт трекеры занятий дня (тренировки, помодоро, чтение — те же записи, что рисует календарь, независимо от кнопки «Трекеры занятий») для компактных карточек ленты: [{src, label, start, end, sub, css}] по возрастанию начала; `css` — свой цвет трекера из «Цветов» (пусто — общий). Откат: calendar.js 19.0.
    Версия: 19.0 (07.12) — «Неделя»: (1) после последнего действия пользователя во вкладке (касание, прокрутка, клавиша) тихо идёт таймер на 5 минут (на экране не показывается); истёк — если показана не текущая неделя, происходит то же, что по кнопке «Сегодня» (`idleCheck`, `lastActAt`); открытая форма и листание таймер не трогают; (2) красная линия «сейчас» вдвое толще (4px, components.css). Откат: calendar.js 18.9.
@@ -1628,22 +1629,25 @@
       list[i].updatedAt = Date.now();
     }
   }
-  function applyOnlyThis(ev, at, title, s, e, cal){
+  function applyOnlyThis(ev, at, title, s, e, cal, media){
     var list = load();
     skipOccurrence(list, ev, at);
     var nid = newId();
-    list.push({ id: nid, title: title, start: s, end: e, repeat: "", cal: cal, updatedAt: Date.now() });
+    var nrec = { id: nid, title: title, start: s, end: e, repeat: "", cal: cal, updatedAt: Date.now() };
+    if(media && media.length) nrec.media = media.slice();
+    list.push(nrec);
     save(list);
     return nid;
   }
   // «Это и последующие»: первое повторение — серия правится на месте; иначе старая серия обрывается (until), с этого повторения стартует новая
-  function applyFollowing(ev, at, title, s, e, r, cal){
+  function applyFollowing(ev, at, title, s, e, r, cal, media){
     var list = load(), now = Date.now();
     var atKey = dateValue(at);
     var same = dateValue(s) === atKey && r === (ev.repeat || "");
     var skip = same ? (ev.skip || []).filter(function(k){ return k >= atKey; }) : [];
     function make(id){
       var rec = { id: id, title: title, start: s, end: e, repeat: r, cal: cal, updatedAt: now };
+      if(media && media.length) rec.media = media.slice();
       if(r){
         if(ev.until && ev.until > s) rec.until = ev.until;
         if(skip.length) rec.skip = skip;
@@ -1723,7 +1727,7 @@
     }
     askMoveScope(function(following){
       var hide = isHidden(ev.id, at); // скрытое повторение остаётся скрытым на новом месте
-      var nid = following ? applyFollowing(ev, at, ev.title, newStart, newEnd, ev.repeat, calOf(ev)) : applyOnlyThis(ev, at, ev.title, newStart, newEnd, calOf(ev));
+      var nid = following ? applyFollowing(ev, at, ev.title, newStart, newEnd, ev.repeat, calOf(ev), ev.media) : applyOnlyThis(ev, at, ev.title, newStart, newEnd, calOf(ev), ev.media);
       setHidden(nid, hide);
       done();
     });
@@ -1745,6 +1749,7 @@
       (isNew && TASKS ? '<div class="item-form-buttons cal-kind" id="calKind"><button type="button" class="workbooks-run-btn cal-kind-on" id="calKindEv">Мероприятие</button><button type="button" class="workbooks-run-btn" id="calKindTask">Задача</button></div>' : '') +
       '<input type="text" class="mdeditor-cleanup-input item-form-title" id="calTitle" placeholder="Название мероприятия" maxlength="120" autocomplete="off">' +
       '<div class="cal-field" id="calImgField" style="display:none"><div class="cal-img-row" id="calImgRow"></div><button type="button" class="workbooks-run-btn cal-attach-btn" id="calAttach"></button></div>' +
+      '<div class="cal-field" id="calMediaField" style="display:none"><div class="cal-img-row" id="calMediaRow"></div><button type="button" class="workbooks-run-btn cal-attach-btn" id="calMediaAttach"></button></div>' +
       '<div class="cal-field"><div class="item-form-hint">Начало</div><div class="cal-dt">' +
         '<input type="date" class="mdeditor-cleanup-input" id="calStartDate" aria-label="Дата начала">' +
         '<input type="time" class="mdeditor-cleanup-input" id="calStartTime" aria-label="Время начала">' +
@@ -1859,6 +1864,34 @@
       });
     }
     renderImgs();
+    // Картинки и видео МЕРОПРИЯТИЯ (не задачи): хранятся в самой записи — media: ["![[имя]]", "⟦id|имя⟧"]; показываются сверху раскрытой карточки на экране «Сегодня»
+    var media = (ev && !isTask(ev) && Array.isArray(ev.media)) ? ev.media.slice() : [];
+    var mediaStart = media.join("\n");
+    var canMedia = !!(TASKS && TASKS.pickMedia && TASKS.mediaSquare) && !readOnly;
+    var mediaRowEl = document.getElementById("calMediaRow"), mediaBtn = document.getElementById("calMediaAttach");
+    function renderMedia(){
+      if(!mediaRowEl || !TASKS || !TASKS.mediaSquare) return;
+      mediaRowEl.innerHTML = media.map(function(tk, i){
+        return '<span class="cal-img-item">' + TASKS.mediaSquare(tk, false) +
+          (readOnly ? '' : '<button type="button" class="cal-img-del" data-i="' + i + '" aria-label="Убрать">\u00d7</button>') + '</span>';
+      }).join("");
+      if(TASKS.mediaHydrate) TASKS.mediaHydrate(mediaRowEl);
+    }
+    if(mediaRowEl) mediaRowEl.addEventListener("click", function(e){
+      var b = e.target && e.target.closest ? e.target.closest(".cal-img-del") : null;
+      if(!b) return;
+      media.splice(parseInt(b.getAttribute("data-i"), 10), 1);
+      renderMedia();
+    });
+    if(mediaBtn){
+      mediaBtn.innerHTML = ((TASKS && TASKS.attachIcon) || "") + '<span>Прикрепить картинку или видео</span>';
+      mediaBtn.addEventListener("click", function(){
+        TASKS.pickMedia().then(function(tk){
+          if(tk && media.indexOf(tk) < 0){ media.push(tk); renderMedia(); }
+        });
+      });
+    }
+    renderMedia();
     function applyKind(){
       var hide = taskMode ? "none" : "";
       ["calEndField", "calRepField", "calCalField", "calVisField"].forEach(function(id){
@@ -1866,6 +1899,9 @@
       });
       var imgField = document.getElementById("calImgField");
       if(imgField) imgField.style.display = (taskMode && canAttach) ? "" : "none";
+      var mediaField = document.getElementById("calMediaField");
+      if(mediaField) mediaField.style.display = (!taskMode && (canMedia || (readOnly && media.length))) ? "" : "none";
+      if(mediaBtn) mediaBtn.style.display = canMedia ? "" : "none";
       var hd = document.getElementById("calFormTitle");
       if(hd && isNew) hd.textContent = taskMode ? "Новая задача" : "Новое мероприятие";
       titleEl.placeholder = taskMode ? "Название задачи" : "Название мероприятия";
@@ -1902,6 +1938,12 @@
       });
     }
 
+    // файлы, убранные из мероприятия крестиком, стираются, если на них больше нет ссылок (картинки убирает автоочистка)
+    function dropRemovedMedia(){
+      if(!ev || !TASKS || !TASKS.dropMedia || !Array.isArray(ev.media)) return;
+      var gone = ev.media.filter(function(tk){ return media.indexOf(tk) < 0; });
+      if(gone.length) setTimeout(function(){ try{ TASKS.dropMedia(gone); }catch(e0){} }, 1500);
+    }
     document.getElementById("calSave").addEventListener("click", function(){
       var hideNow = visEl.value === "hide";
       if(taskMode && !readOnly){
@@ -1950,26 +1992,28 @@
       var calv = calEl.value === "shared" ? "shared" : "personal";
 
       if(ev && ev.repeat){ // правка повторения серии
-        if(title === ev.title && s === baseS && e === baseE && r === ev.repeat && calv === calOf(ev)){ // менялось ли только отображение
+        if(title === ev.title && s === baseS && e === baseE && r === ev.repeat && calv === calOf(ev) && media.join("\n") === mediaStart){ // менялось ли только отображение
           if(hideNow === isHidden(ev.id, baseS)) return renderMain();
           // скрыть/показать — как правка и удаление повторения: спрашиваем «только это» или «это и все последующие» (признак на устройстве, серия не трогается)
           return askScope(hideNow ? "Это повторяющееся мероприятие. Скрыть:" : "Это повторяющееся мероприятие. Показать:",
             function(){ hideOccurrence(ev, baseS, hideNow, false); renderMain(); },
             function(){ hideOccurrence(ev, baseS, hideNow, true); renderMain(); });
         }
-        var following = function(){ setHidden(applyFollowing(ev, baseS, title, s, e, r, calv), hideNow); rememberCal(calv); renderMain(); }; // не function-объявление в блоке: старый WebView (Android 5)
+        var following = function(){ setHidden(applyFollowing(ev, baseS, title, s, e, r, calv, media), hideNow); rememberCal(calv); dropRemovedMedia(); renderMain(); }; // не function-объявление в блоке: старый WebView (Android 5)
         if(r !== ev.repeat) return following(); // менялся вид повтора — это всегда «последующие», вопрос не нужен
         return askScope("Это повторяющееся мероприятие. Сохранить изменения:",
-          function(){ setHidden(applyOnlyThis(ev, baseS, title, s, e, calv), hideNow); rememberCal(calv); renderMain(); },
+          function(){ setHidden(applyOnlyThis(ev, baseS, title, s, e, calv, media), hideNow); rememberCal(calv); dropRemovedMedia(); renderMain(); },
           following);
       }
 
       var list = load();
       var rec = { id: ev ? ev.id : newId(), title: title, start: s, end: e, repeat: r, cal: calv, updatedAt: Date.now() };
+      if(media.length) rec.media = media.slice();
       if(!replaceInList(list, rec)) list.push(rec);
       save(list);
       setHidden(rec.id, hideNow);
       rememberCal(calv);
+      dropRemovedMedia();
       renderMain();
     });
 
@@ -2100,7 +2144,8 @@
       out.push({
         id: String(sg.ev.id), at: sg.at, end: sg.at + sg.dur, title: String(sg.ev.title || ""), task: isTask(sg.ev), tid: isTask(sg.ev) ? String(sg.ev.taskId) : "",
         cls: "cal-c-" + (isTask(sg.ev) ? "task" : calOf(sg.ev)) + (hid ? " cal-hid" : ""),
-        css: over && usePastColor(hid) ? pastBlockCss() : "", past: over
+        css: over && usePastColor(hid) ? pastBlockCss() : "", past: over,
+        mediaHtml: (!isTask(sg.ev) && Array.isArray(sg.ev.media) && sg.ev.media.length && TASKS && TASKS.mediaHtml) ? TASKS.mediaHtml(sg.ev.media) : ""
       });
     });
     out.sort(function(a, b){ return a.at - b.at; });

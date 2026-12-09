@@ -1,6 +1,7 @@
 /* ===========================================================================
    my.js
    Основная логика приложения «График чтения Библии»
+    Версия: 183.2 (09.12)
     Версия: 183.1 (09.12) — серый («отключён», удержание значка агента) агент больше не получает задачи ни по какому пути. Раньше серый учитывали только выбор свободного агента и ручная плашка, а задача «+N+» (доделать тому же агенту), отправка по часам и запрос с другого устройства шли к агенту N напрямую. Теперь `sendTaskToClaude` не отправляет задачу отключённому агенту, а отправка по часам оставляет «+N+»-задачу в очереди и ждёт, пока агента вернут. Откат: my.js 183.0.
     Версия: 183.0 (09.12) — структурная правка: видео и любые файлы можно прикреплять к заметкам «Моего блокнота» (mdeditor.js 29.0, taskfiles.js 1.1): та же скрепка, то же хранилище (OPFS `taskfiles/`), те же виды реестра `tvideo`/`tfile`, те же пиктограммы и правила, что у задач. В заметке видео — простой плеер (играть/пауза и линия перемотки), остальное — карточка с пиктограммой и именем; открывается встроенными средствами, иначе системный выбор программы. Видео через интернет НЕ ходят никогда (ни реестр, ни байты, ни метка удаления: `isVideoCloudBlocked`, гейт в `registerFileInRegistry`/`registerFileDeletion`/`syncFileRegistry`; раньше небольшие видео задач могли идти через облако), только по Wi-Fi по галочке «Передавать через вай-фай видео…». Остальные файлы — как у задач (небольшие через облако при включённой облачной галочке, по Wi-Fi любого размера). Экспорт: в окне экспорта новая галочка «Включить в архив видео из задач и заметок» (по умолчанию выключена — архив с видео бывает огромным); остальные файлы вложений в архив входят, как и раньше. Удаление: `TaskFiles.deleteForText(текст)` теперь смотрит и тексты заметок (`MdEditor.getAllNoteTexts`), пока заметки не загружены — ничего не стирает. Нужны mdeditor.js 29.0, taskfiles.js 1.1, components.css, sw.js. Откат: my.js 182.5.
     Версия: 182.6 (09.12) — нижний ряд вкладок на телефоне (экран ≤600px): если язычков больше 8, ряд сужается до ширины восьми язычков и листается (`updateGearRowScroll`, `GEAR_PHONE_MAX_TABS`); первый язычок по умолчанию спрятан за краем и открывается прокруткой. На широком экране все язычки видны, прокрутки нет. Откат: my.js 182.5, modals.css 24.16.
@@ -8435,6 +8436,20 @@
       getAllGroupTasks().forEach(function(t){ if(t.c && t.c.text){ texts.push(t.c.text); groupTextsCount++; } });
       getAllGroupArchivedTasks().forEach(function(t){ if(t.c && t.c.text){ texts.push(t.c.text); groupTextsCount++; } });
     }
+    // картинки и видео мероприятий календаря (личные и общие) — тоже «используемые»
+    try{
+      Object.keys(state).forEach(function(k){
+        if(k.indexOf(CAL_EVENT_KEY_PREFIX) !== 0) return;
+        var r = state[k];
+        if(r && r.c && Array.isArray(r.c.media) && r.c.media.length) texts.push(r.c.media.join(" "));
+      });
+      if(sharedGroup && typeof groupEventsState === "object" && groupEventsState){
+        Object.keys(groupEventsState).forEach(function(id){
+          var r = groupEventsState[id];
+          if(r && r.c && Array.isArray(r.c.media) && r.c.media.length) texts.push(r.c.media.join(" "));
+        });
+      }
+    }catch(eCalMedia){}
     if(window.Debug) window.Debug.log("collectTaskAndCommentTextsForMediaScan: всего текстов для скана=" + texts.length + " (из них общих задач/архива=" + groupTextsCount + "), sharedGroup=" + (sharedGroup ? sharedGroup.groupId : "нет"));
     return texts;
   }
@@ -12205,6 +12220,7 @@
       var data = calEventClone(ev);
       delete data.id;
       data.cal = data.cal === "shared" ? "shared" : "personal";
+      if(data.media && data.media.length && MdEditor && MdEditor.markMediaReferencesDirty) MdEditor.markMediaReferencesDirty();
       if(data.cal === "shared" && sharedGroup && isGroupTasksActive()){
         if(isGroupTasksReadOnly()) return false;
         loadGroupEventsCache(sharedGroup.groupId);
@@ -12215,6 +12231,7 @@
       return true;
     },
     remove: function(ev){
+      if(ev && ev.media && ev.media.length) setTimeout(function(){ try{ calendarTasksApi.dropMedia(ev.media); }catch(e0){} }, 5000); // вложения удалённого мероприятия
       if(ev.cal === "shared" && sharedGroup && isGroupTasksActive()){
         if(isGroupTasksReadOnly()) return false;
         loadGroupEventsCache(sharedGroup.groupId);
@@ -12515,6 +12532,84 @@
       });
     },
     attachIcon: PAPERCLIP_ICON_SVG,
+    // Картинки и видео МЕРОПРИЯТИЯ календаря: в записи лежат метками — «![[имя]]» (картинка, как у задач) и «⟦id|имя⟧» (видео, taskfiles.js)
+    // выбор в системном диалоге (картинка/видео) → Promise<метка|null>; картинка пережимается как у скрепки, видео пишется в taskfiles/
+    pickMedia: function(){
+      return new Promise(function(resolve){
+        var inp = document.createElement("input");
+        inp.type = "file";
+        inp.accept = "image/*,video/*";
+        inp.style.display = "none";
+        var done = false;
+        function finish(v){
+          if(done) return;
+          done = true;
+          try{ if(inp.parentNode) inp.parentNode.removeChild(inp); }catch(e){}
+          resolve(v);
+        }
+        inp.addEventListener("change", function(){
+          var f = inp.files && inp.files[0];
+          if(!f) return finish(null);
+          if(window.TaskFiles && TaskFiles.isImageFile(f) || (!window.TaskFiles && /^image\//.test(f.type || ""))){
+            if(!MdEditor || !MdEditor.prepareImageFile) return finish(null);
+            MdEditor.prepareImageFile(f).then(function(prep){
+              return MdEditor.saveImageBytes(prep.name, prep.bytes, prep.type);
+            }).then(function(name){ finish(name ? "![[" + name + "]]" : null); }, function(){ finish(null); });
+            return;
+          }
+          if(window.TaskFiles && (/^video\//.test(f.type || "") || TaskFiles.isVideoName(f.name))){
+            showShortToast("Сохраняю видео «" + f.name + "»…", 2500);
+            TaskFiles.addFile(f).then(function(res){ finish(res && res.token ? res.token : null); }, function(e){
+              showShortToast("Не удалось сохранить видео: " + (e && e.message ? e.message : e), 5000);
+              finish(null);
+            });
+            return;
+          }
+          showShortToast("К мероприятию можно прикрепить только картинку или видео", 4000);
+          finish(null);
+        });
+        inp.addEventListener("cancel", function(){ finish(null); });
+        document.body.appendChild(inp);
+        inp.click();
+      });
+    },
+    // квадрат вложения: side — как у картинки в строке задачи (3em, на экране «Сегодня»), иначе обычный (форма календаря, размер задаёт её CSS)
+    mediaSquare: function(token, side){
+      var t = String(token || "");
+      var mi = /^!\[\[([^\[\]\n]+)\]\]$/.exec(t);
+      if(mi) return '<span class="task-img-wrap' + (side ? ' task-img-side-item' : '') + '" data-img-name="' + escapeHtml(mi[1].trim()) + '">' + PAPERCLIP_ICON_SVG + '</span>';
+      var mf = /^\u27e6([a-z0-9]{8,24})\|([^\u27e6\u27e7\n]*)\u27e7$/.exec(t);
+      if(mf && window.TaskFiles) return TaskFiles.squareHtml(mf[1], mf[2], !!side);
+      return "";
+    },
+    mediaHtml: function(tokens){
+      return (tokens || []).map(function(tk){ return calendarTasksApi.mediaSquare(tk, true); }).join("");
+    },
+    // подставляет содержимое квадратов внутри el (форма календаря может лежать вне #settingsTabContent — там общий проход по задачам её не видит)
+    mediaHydrate: function(el){
+      if(!el) return;
+      try{ if(window.TaskFiles) TaskFiles.hydrate(el); }catch(e0){}
+      if(!MdEditor || !MdEditor.getImageBlobUrl) return;
+      var wraps = el.querySelectorAll('.task-img-wrap[data-img-name]:not([data-img-loaded])');
+      for(var i = 0; i < wraps.length; i++){
+        (function(wrap){
+          var name = wrap.getAttribute("data-img-name");
+          wrap.setAttribute("data-img-loaded", "1");
+          MdEditor.getImageBlobUrl(name).then(function(url){
+            if(!document.body.contains(wrap)) return;
+            if(!url){ wrap.classList.add("task-img-missing"); return; }
+            wrap.innerHTML = '<img src="' + url + '" alt="' + escapeHtml(name) + '">';
+            wrap.classList.add("task-img-loaded");
+            wrap.addEventListener("click", function(){ MdEditor.openImageViewer(url, name); });
+          }, function(){ if(document.body.contains(wrap)) wrap.classList.add("task-img-missing"); });
+        })(wraps[i]);
+      }
+    },
+    // вложения убраны из мероприятия (крестик или удаление): видео стираем, если на него нет других ссылок; картинки убирает автоочистка
+    dropMedia: function(tokens){
+      if(MdEditor && MdEditor.markMediaReferencesDirty) MdEditor.markMediaReferencesDirty();
+      if(window.TaskFiles && tokens && tokens.length) TaskFiles.deleteForText(tokens.join(" "));
+    },
     state: function(id){
       var t = getTaskById(id);
       if(!t) return "gone";

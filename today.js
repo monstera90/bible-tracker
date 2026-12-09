@@ -1,5 +1,6 @@
 /* ===========================================================================
    today.js
+   Версия: 18.1 (09.12)
    Версия: 18.0 (09.12) — структурная правка: в нижнем ряду экрана «Сегодня» (и экрана дня) две кнопки, как на других вкладках. (1) Полноэкранный режим (`todayFullscreenBtn`, `window.LTFullscreen` из my.js) — сразу слева от «домика». (2) «Аа» (`todayFontSizeBtn`) — размер текста всего экрана: стоит справа от «домика» в колонке вкладок (как «Аа» блокнота и ридера; без колонки — в самом ряду, слева от «+»; ряд помечен `fab-row-ext`), нажатие открывает ползунок `#todayFontSizeBar` (повторное — закрывает). Размер свой у «Сегодня» (localStorage `todayFontStep_v1`, на этом устройстве; пока не выбран — текст как у задач, ничего не меняется): внутри `.today-cards-tab` и в заголовке подменяются `--task-font-size` и `--mdeditor-font-size`, поэтому растут строки и раскрытые карточки, задачи, записи дневника, ИПКД и заголовок; на других вкладках размер не меняется. Метка красной линии и карточка погоды (их размер не от этих переменных) растут через `--today-fs-k`; высота строки карточки растёт вместе с текстом (`fitCompact`). Жест листания дней не начинается с ползунка. Откат: today.js 17.0.
    Версия: 17.0 (09.12)
    Версия: 12.9 (09.12) — листание дней свайпом стало настоящим, как у недели в календаре (calendar.js): день выезжает за пальцем — текущий день уходит, соседний въезжает рядом с ним; отпустили далеко (больше 30% ширины, не больше 140 px) или быстро — доезжает до конца за 260 мс, нет — возвращается, и текущий день строится заново на прежнем месте прокрутки (раскрытые карточки возвращаются). Направление выбирается первым движением пальца; в другую сторону оттянуть нельзя. Откат: today.js 12.8.
@@ -248,6 +249,8 @@
       ".tc-open .tc-more{display:block;}" +
       ".tc-more-t{display:-webkit-box;-webkit-box-orient:vertical;overflow:hidden;word-break:break-word;font-weight:600;}" +
       ".tc-more-s{font-size:.85em;opacity:.75;word-break:break-word;margin-top:2px;}" +
+      ".tc-media{display:flex;flex-wrap:wrap;gap:6px;margin:0 0 6px;}" +
+      ".tc-media .task-img-wrap{float:none;margin:0;flex:0 0 auto;}" +
       ".tc-gohint{position:absolute;right:12px;bottom:7px;font-size:.78em;font-weight:700;opacity:.85;}" +
       ".tc-fill{border-color:transparent;box-shadow:0 3px 0 var(--tc-shade,rgba(0,0,0,.16));}" +
       ".tc-fill .tc-badge{background:rgba(255,255,255,.26);}" +
@@ -898,6 +901,7 @@
     try{ arr = (api && typeof api.dayItems === "function" && api.dayItems(day.start)) || []; }catch(e){ arr = []; }
     arr.forEach(function(x){
       if(!x || !x.title) return;
+      if(x.kind === "read") return; // отметка «прочитано N глав» в ленте дня не нужна
       var known = Number(x.at) > 0;
       if(x.kind === "task" && x.taskId && taskKindNow(String(x.taskId)) === "done"){ // отметка «выполнена задача» — сама задача: серая архивная карточка
         out.push({ at: known ? Number(x.at) : day.start, noTime: !known, text: "Выполнена задача «" + x.title + "»", textCard: "Задача выполнена", taskId: String(x.taskId), up: false, kind: "task", icon: "check", tone: "ok", title: x.title, status: "выполнена", pri: 2 });
@@ -1331,9 +1335,9 @@
   function tcCard(o){
     var bs = o.color ? ' style="background:' + esc(o.color) + ';color:' + inkOn(o.color) + ';"' : '';
     var svg = o.svg ? o.svg : icon(o.icon);
-    var more = (o.reg || (!o.detail && !o.go)) ? '' : '<div class="tc-more">' + (o.detail || '') + (o.go ? '<span class="tc-gohint">' + esc(o.goText || "Открыть") + ' ›</span>' : '') + '</div>';
+    var more = (o.reg || (!o.detail && !o.go)) ? '' : '<div class="tc-more">' + (o.detail || '') + ((o.go && !o.noHint) ? '<span class="tc-gohint">' + esc(o.goText || "Открыть") + ' ›</span>' : '') + '</div>';
     return '<div class="tc' + (o.cls ? ' ' + o.cls : '') + '" data-k="' + esc(o.key) + '"' + (o.reg ? ' data-reg="1"' : '') + (o.go ? ' data-go="1"' : '') +
-      (o.nochev ? ' data-nochev="1"' : '') + (o.attrs || '') + (o.style ? ' style="' + esc(o.style) + '"' : '') + '>' +
+      (o.nochev ? ' data-nochev="1"' : '') + (o.noHint ? ' data-nohint="1"' : '') + (o.attrs || '') + (o.style ? ' style="' + esc(o.style) + '"' : '') + '>' +
       '<div class="tc-head"><span class="tc-badge"' + bs + '>' + svg + '</span>' +
       (o.time ? '<span class="tc-time tc-c">' + esc(o.time) + '</span>' : '') +
       '<span class="tc-title tc-c">' + esc(o.title || "") + '</span>' +
@@ -1484,7 +1488,10 @@
       var head = face.querySelector(".tc-head"), badge = face.querySelector(".tc-badge");
       var Hf = H; // раскрытая погода: строка — язычок над карточкой, ниже обычной строки
       if(open && reg && par && /\btoday-auto-wx\b/.test(par.className || "")) Hf = Math.max(28, Math.round(H * 0.72));
-      face.style.height = ((open && !reg) ? H4 : Hf) + "px";
+      var mdiv = (open && !reg) ? face.querySelector(".tc-media") : null;
+      var mh = mdiv ? mdiv.offsetHeight + 6 : 0; // картинки/видео мероприятия стоят сверху раскрытой карточки — она вырастает на их высоту
+      var H4x = H4 + mh;
+      face.style.height = ((open && !reg) ? H4x : Hf) + "px";
       if(head) head.style.height = (Hf - 4) + "px";
       if(badge){ var sz = Math.max(18, Math.min(30, Math.round(Hf * 0.62))); badge.style.width = sz + "px"; badge.style.height = sz + "px"; }
       if(open && !reg){
@@ -1492,7 +1499,7 @@
         if(mt){
           var ms = more.querySelector(".tc-more-s"), cs = window.getComputedStyle(mt), lh = parseFloat(cs.lineHeight);
           if(!(lh > 0)) lh = (parseFloat(cs.fontSize) || 14) * 1.3;
-          var avail = H4 - H - 2 - 26 - (ms ? ms.offsetHeight + 2 : 0);
+          var avail = H4x - H - 2 - (face.getAttribute("data-nohint") ? 8 : 26) - mh - (ms ? ms.offsetHeight + 2 : 0);
           var lines = Math.max(1, Math.floor(avail / lh));
           mt.style.webkitLineClamp = String(lines);
           mt.style.maxHeight = Math.round(lines * lh) + "px";
@@ -1660,8 +1667,8 @@
         html += '<div class="today-auto-tc">' + tcCard({
           key: "ev:" + c.id + "@" + c.at, cls: "tc-fill today-ev-card " + (c.cls || ""), style: c.css || "", attrs: ' data-i="' + evNew.length + '"',
           icon: "cal", time: evShortTime(c), title: c.title || "Без названия", range: evTimeText(c),
-          detail: '<div class="tc-more-t">' + esc(c.title || "Без названия") + '</div>' + (c.task ? '<div class="tc-more-s">Задача календаря</div>' : ''),
-          go: true, goText: "Открыть"
+          detail: (c.mediaHtml ? '<div class="tc-media">' + c.mediaHtml + '</div>' : '') + '<div class="tc-more-t">' + esc(c.title || "Без названия") + '</div>' + (c.task ? '<div class="tc-more-s">Задача календаря</div>' : ''),
+          go: true, noHint: true
         }) + '</div>';
         evNew.push(c);
         return;
@@ -1759,6 +1766,7 @@
           return;
         }
         if(face.getAttribute("data-diary")) return; // запись дневника: правку открывает её собственный обработчик
+        if(t.closest && t.closest(".tc-media")) return; // квадрат картинки/видео мероприятия: открывается просмотр, карточка не меняется
         var op = face.getAttribute("data-open");
         if(op === "habit"){ guarded(function(){ openHabitMap(face.getAttribute("data-hid")); })(); return; }
         if(op === "mood"){ guarded(function(){ openMoodMapHere(); })(); return; }
