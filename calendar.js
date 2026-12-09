@@ -1,5 +1,6 @@
 /* ===========================================================================
    calendar.js
+   Версия: 19.4 (09.12) — в форме мероприятия палитра «Цвет события» (поле записи `color`, "#rrggbb"; пустой квадрат — цвет календаря): красит только это мероприятие, главнее цветов календаря, скрытых и прошедших (`evColorOf`, `evBlockCss`). У серии — вопрос «Только это» / «Это и все последующие». Откат: calendar.js 19.3.
    Версия: 19.3 (09.12)
    Версия: 19.2 (08.12) — `CalendarTab.dayCards`: у мероприятия-задачи добавлено поле `tid` (id задачи): экран «Сегодня» (today.js 10.1) по нему узнаёт, что задача отмечена, и рисует её серой архивной карточкой, как везде. Откат: calendar.js 19.1.
    Версия: 19.1 (08.12) — экран «Сегодня» (today.js 9.0): `CalendarTab.dayTrackers(day)` отдаёт трекеры занятий дня (тренировки, помодоро, чтение — те же записи, что рисует календарь, независимо от кнопки «Трекеры занятий») для компактных карточек ленты: [{src, label, start, end, sub, css}] по возрастанию начала; `css` — свой цвет трекера из «Цветов» (пусто — общий). Откат: calendar.js 19.0.
@@ -649,7 +650,7 @@
         badge = ' <span class="cal-more">' + (r.open ? '↻ свернуть' : '↻ ещё ' + r.more) + '</span>';
       }
       html += '<div class="event-row cal-row cal-c-' + (isTask(r.ev) ? 'task' : calOf(r.ev)) + (isHidden(r.ev.id, r.at) ? ' cal-hid' : '') + (r.at + r.dur < now ? ' cal-row-past' : '') + (r.series && !r.first ? ' cal-row-exp' : '') +
-        '" data-id="' + esc(r.ev.id) + '" data-at="' + r.at + '"' + (r.at + r.dur < now && usePastColor(isHidden(r.ev.id, r.at)) ? ' style="border-left-color:' + userColors.past + ' !important;"' : '') + '>' +
+        '" data-id="' + esc(r.ev.id) + '" data-at="' + r.at + '"' + (evColorOf(r.ev) ? ' data-own="1" style="border-left-color:' + evColorOf(r.ev) + ' !important;"' : (r.at + r.dur < now && usePastColor(isHidden(r.ev.id, r.at)) ? ' style="border-left-color:' + userColors.past + ' !important;"' : '')) + '>' +
         '<span class="event-time">' + timeRange(r.at, r.dur) + '</span> ' + (isTask(r.ev) ? taskMark(r.ev) : '') + esc(r.ev.title) +
         (r.ev.repeat ? '<span class="cal-rep"> · ' + repeatLabel(r.ev.repeat) + '</span>' : '') + badge + '</div>';
     });
@@ -679,8 +680,12 @@
   // красить ли прошедшее мероприятие цветом прошедших: у скрытого с выбранным цветом скрытых главнее цвет скрытых
   function usePastColor(hiddenEv){ return !!userColors.past && !(hiddenEv && userColors.hid); }
   function pastBlockCss(){ return userColors.past ? "background:" + userColors.past + " !important;color:" + fgForHex(userColors.past) + " !important;" : ""; }
+  // собственный цвет мероприятия (палитра в форме): главнее цветов календаря, скрытых и прошедших
+  function evColorOf(ev){ return ev && !isTask(ev) && /^#[0-9a-f]{6}$/i.test(ev.color || "") ? ev.color.toLowerCase() : ""; }
+  function evBlockCss(ev){ var c = evColorOf(ev); return c ? "background:" + c + " !important;color:" + fgForHex(c) + " !important;" : ""; }
   function paintPastBlock(el){
     if(!userColors.past || !el || !el.style || !el.style.setProperty) return;
+    if(el.getAttribute && el.getAttribute("data-own")) return; // у мероприятия свой цвет
     el.style.setProperty("background", userColors.past, "important");
     el.style.setProperty("color", fgForHex(userColors.past), "important");
   }
@@ -897,7 +902,7 @@
         return;
       }
       blocks += '<div class="cal-wk-ev cal-c-' + (isTask(sg.ev) ? 'task' : calOf(sg.ev)) + (isHidden(sg.ev.id, sg.at) ? ' cal-hid' : '') + (sg.at + sg.dur < now ? ' cal-wk-past' : '') + '" data-id="' + esc(sg.ev.id) + '" data-at="' + sg.at + '" data-e="' + (sg.at + sg.dur) + '"' +
-        ' data-t="' + sg.top + '" data-b="' + sg.bottom + '" style="top:' + top.toFixed(1) + 'px;height:' + h.toFixed(1) + 'px;' + posCss + (sg.at + sg.dur < now && usePastColor(isHidden(sg.ev.id, sg.at)) ? ';' + pastBlockCss() : '') + '">' +
+        (evColorOf(sg.ev) ? ' data-own="1"' : '') + ' data-t="' + sg.top + '" data-b="' + sg.bottom + '" style="top:' + top.toFixed(1) + 'px;height:' + h.toFixed(1) + 'px;' + posCss + (evColorOf(sg.ev) ? ';' + evBlockCss(sg.ev) : (sg.at + sg.dur < now && usePastColor(isHidden(sg.ev.id, sg.at)) ? ';' + pastBlockCss() : '')) + '">' +
         esc(sg.ev.title) + '</div>';
     });
     var nowLine = isToday ? '<div class="cal-wk-now" data-m="' + minutesOfDay(now) + '" style="top:' + ((minutesOfDay(now) - off) * hourPx / 60).toFixed(1) + 'px"></div>' : '';
@@ -1629,18 +1634,19 @@
       list[i].updatedAt = Date.now();
     }
   }
-  function applyOnlyThis(ev, at, title, s, e, cal, media){
+  function applyOnlyThis(ev, at, title, s, e, cal, media, color){
     var list = load();
     skipOccurrence(list, ev, at);
     var nid = newId();
     var nrec = { id: nid, title: title, start: s, end: e, repeat: "", cal: cal, updatedAt: Date.now() };
     if(media && media.length) nrec.media = media.slice();
+    if(color) nrec.color = color;
     list.push(nrec);
     save(list);
     return nid;
   }
   // «Это и последующие»: первое повторение — серия правится на месте; иначе старая серия обрывается (until), с этого повторения стартует новая
-  function applyFollowing(ev, at, title, s, e, r, cal, media){
+  function applyFollowing(ev, at, title, s, e, r, cal, media, color){
     var list = load(), now = Date.now();
     var atKey = dateValue(at);
     var same = dateValue(s) === atKey && r === (ev.repeat || "");
@@ -1648,6 +1654,7 @@
     function make(id){
       var rec = { id: id, title: title, start: s, end: e, repeat: r, cal: cal, updatedAt: now };
       if(media && media.length) rec.media = media.slice();
+      if(color) rec.color = color;
       if(r){
         if(ev.until && ev.until > s) rec.until = ev.until;
         if(skip.length) rec.skip = skip;
@@ -1727,7 +1734,7 @@
     }
     askMoveScope(function(following){
       var hide = isHidden(ev.id, at); // скрытое повторение остаётся скрытым на новом месте
-      var nid = following ? applyFollowing(ev, at, ev.title, newStart, newEnd, ev.repeat, calOf(ev), ev.media) : applyOnlyThis(ev, at, ev.title, newStart, newEnd, calOf(ev), ev.media);
+      var nid = following ? applyFollowing(ev, at, ev.title, newStart, newEnd, ev.repeat, calOf(ev), ev.media, ev.color) : applyOnlyThis(ev, at, ev.title, newStart, newEnd, calOf(ev), ev.media, ev.color);
       setHidden(nid, hide);
       done();
     });
@@ -1768,6 +1775,8 @@
         '</select></div>' +
       '<div class="cal-field" id="calVisField"><div class="item-form-hint">Отображение</div>' +
         '<select class="mdeditor-cleanup-input" id="calVis"><option value="show">Показать</option><option value="hide">Скрыть</option></select></div>' +
+      '<div class="cal-field" id="calColorField"><div class="item-form-hint">Цвет события</div>' +
+        '<div class="item-form-hint">Цветом, который вы выберете будет закрашено только это событие</div>' + paletteHtml("event") + '</div>' +
       '<div class="item-form-error" id="calError"></div>' +
       '<div class="cal-scope" id="calScope" style="display:none"></div>' +
       '<div class="item-form-buttons" id="calBtns">' +
@@ -1827,6 +1836,22 @@
     ["change", "input"].forEach(function(t){
       sd.addEventListener(t, onStart); st.addEventListener(t, onStart);
       ed.addEventListener(t, onEnd); et.addEventListener(t, onEnd);
+    });
+
+    // свой цвет мероприятия; читатель группы чужое общее мероприятие не перекрашивает
+    var color = evColorOf(ev), colorStart = color;
+    var colorField = document.getElementById("calColorField");
+    function markColor(){
+      Array.prototype.forEach.call(colorField.querySelectorAll(".cal-swatch"), function(b){
+        if((b.getAttribute("data-color") || "") === color) b.classList.add("selected"); else b.classList.remove("selected");
+      });
+    }
+    markColor();
+    colorField.addEventListener("click", function(e){
+      var b = e.target && e.target.closest ? e.target.closest(".cal-swatch") : null;
+      if(!b || readOnly) return;
+      color = b.getAttribute("data-color") || "";
+      markColor();
     });
 
     // режим «Задача»: только название, дата и время; сама задача создаётся на вкладке «Ожидание»
@@ -1894,9 +1919,10 @@
     renderMedia();
     function applyKind(){
       var hide = taskMode ? "none" : "";
-      ["calEndField", "calRepField", "calCalField", "calVisField"].forEach(function(id){
+      ["calEndField", "calRepField", "calCalField", "calVisField", "calColorField"].forEach(function(id){
         var el = document.getElementById(id); if(el) el.style.display = hide;
       });
+      if(readOnly) colorField.style.display = "none";
       var imgField = document.getElementById("calImgField");
       if(imgField) imgField.style.display = (taskMode && canAttach) ? "" : "none";
       var mediaField = document.getElementById("calMediaField");
@@ -1992,23 +2018,24 @@
       var calv = calEl.value === "shared" ? "shared" : "personal";
 
       if(ev && ev.repeat){ // правка повторения серии
-        if(title === ev.title && s === baseS && e === baseE && r === ev.repeat && calv === calOf(ev) && media.join("\n") === mediaStart){ // менялось ли только отображение
+        if(title === ev.title && s === baseS && e === baseE && r === ev.repeat && calv === calOf(ev) && media.join("\n") === mediaStart && color === colorStart){ // менялось ли только отображение
           if(hideNow === isHidden(ev.id, baseS)) return renderMain();
           // скрыть/показать — как правка и удаление повторения: спрашиваем «только это» или «это и все последующие» (признак на устройстве, серия не трогается)
           return askScope(hideNow ? "Это повторяющееся мероприятие. Скрыть:" : "Это повторяющееся мероприятие. Показать:",
             function(){ hideOccurrence(ev, baseS, hideNow, false); renderMain(); },
             function(){ hideOccurrence(ev, baseS, hideNow, true); renderMain(); });
         }
-        var following = function(){ setHidden(applyFollowing(ev, baseS, title, s, e, r, calv, media), hideNow); rememberCal(calv); dropRemovedMedia(); renderMain(); }; // не function-объявление в блоке: старый WebView (Android 5)
+        var following = function(){ setHidden(applyFollowing(ev, baseS, title, s, e, r, calv, media, color), hideNow); rememberCal(calv); dropRemovedMedia(); renderMain(); }; // не function-объявление в блоке: старый WebView (Android 5)
         if(r !== ev.repeat) return following(); // менялся вид повтора — это всегда «последующие», вопрос не нужен
         return askScope("Это повторяющееся мероприятие. Сохранить изменения:",
-          function(){ setHidden(applyOnlyThis(ev, baseS, title, s, e, calv, media), hideNow); rememberCal(calv); dropRemovedMedia(); renderMain(); },
+          function(){ setHidden(applyOnlyThis(ev, baseS, title, s, e, calv, media, color), hideNow); rememberCal(calv); dropRemovedMedia(); renderMain(); },
           following);
       }
 
       var list = load();
       var rec = { id: ev ? ev.id : newId(), title: title, start: s, end: e, repeat: r, cal: calv, updatedAt: Date.now() };
       if(media.length) rec.media = media.slice();
+      if(color) rec.color = color;
       if(!replaceInList(list, rec)) list.push(rec);
       save(list);
       setHidden(rec.id, hideNow);
@@ -2144,7 +2171,7 @@
       out.push({
         id: String(sg.ev.id), at: sg.at, end: sg.at + sg.dur, title: String(sg.ev.title || ""), task: isTask(sg.ev), tid: isTask(sg.ev) ? String(sg.ev.taskId) : "",
         cls: "cal-c-" + (isTask(sg.ev) ? "task" : calOf(sg.ev)) + (hid ? " cal-hid" : ""),
-        css: over && usePastColor(hid) ? pastBlockCss() : "", past: over,
+        css: evBlockCss(sg.ev) || (over && usePastColor(hid) ? pastBlockCss() : ""), past: over,
         mediaHtml: (!isTask(sg.ev) && Array.isArray(sg.ev.media) && sg.ev.media.length && TASKS && TASKS.mediaHtml) ? TASKS.mediaHtml(sg.ev.media) : ""
       });
     });
