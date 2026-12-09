@@ -1,5 +1,6 @@
 /* ===========================================================================
    claudetab.js
+   Версия: 3.13 (09.12) — отправка простых задач по часам самой оболочкой, без страницы (ScheduledSend.kt, мост `scheduledSend*`): `canScheduleSend` / `scheduledSet` / `scheduledCancel` / `scheduledArmed` / `scheduledTake`, `pickFreeTabAt(at, skip, virt)` (какой агент будет свободен к сроку), `noteDispatched` («последний раз» и итог отправки, сделанной оболочкой, — как у `queueTask`); `onBeforePoll` — страница забирает ящик оболочки раньше, чем итоги отправок; `onLastSent` — «последний раз» агента изменился. Откат: claudetab.js 3.12.
    Версия: 3.12 (07.12) — график «Агенты не должны работать»: `ClaudeTabMod.restEndAt(t)` / `afterRest(t)` — конец перерыва, в который попадает ЛЮБОЙ момент t (не только «сейчас»; перерывы встык и через полночь учтены, как в AgentSchedule.kt). По ним my.js ставит на часы у задач время, когда агент реально начнёт работать (после перерыва), а не момент сброса токенов. Откат: claudetab.js 3.11.
    Версия: 3.11 (07.12) — удержание значка агента: серый/доступен переключается через 0,5 с (как раньше), крестик закрытия теперь через 2,5 с (было 1 с). Раньше на 1 с переключение серого откатывалось обратно, поэтому серого агента при обычном удержании не удавалось вернуть: теперь до 2,5 с можно спокойно отпустить палец после вибрации. Откат: claudetab.js 3.10.
    Версия: 3.10 (06.12) — боковой режим колонки агентов: (1) сиреневая полоса между страницей Claude и колонкой убрана — страница заканчивалась в 2 px от колонки («kr.left - 2»), а колонка снаружи окна не заходит на страницу, поэтому зазор теперь 2 px только когда колонка стоит внутри окна; (2) вкладки агентов стоят от самого низа, как у остальных рядов: две пустые ячейки снизу (`.claude-sub-gap`) в боковом режиме скрыты; (3) правый верхний угол страницы Claude скруглён оболочкой (ClaudeTab.kt 4.3). Откат: claudetab.js 3.9, ClaudeTab.kt 4.2.
@@ -1276,7 +1277,10 @@
       return (o && typeof o === "object" && !Array.isArray(o)) ? o : {};
     }catch(e){ return {}; }
   }
-  function lastSave(m){ try{ localStorage.setItem(LAST_KEY, JSON.stringify(m)); }catch(e){} }
+  function lastSave(m){
+    try{ localStorage.setItem(LAST_KEY, JSON.stringify(m)); }catch(e){}
+    try{ if(api && typeof api.onLastSent === "function") api.onLastSent(); }catch(e2){} // кому отправка отдана к сроку, считали по «последнему разу»
+  }
   function lastOf(m, id){ var v = m[id]; return (typeof v === "number" && isFinite(v) && v > 0) ? v : 0; }
   // свободная вкладка (id) или null; из нескольких — та, что простаивает дольше всех (при равенстве — первая в ряду)
   // ручное «агент недоступен» (удержание значка в ряду): только это устройство; к токенам отношения не имеет
@@ -1332,6 +1336,8 @@
   function taskPoll(){
     var b = window.LifeTrackerNative;
     if(!b || typeof b.claudeTaskResults !== "function") return;
+    // итоги отправок, сделанных оболочкой по часам: сначала страница отмечает эти задачи у себя, потом разбирает их итоги (иначе итог придёт к задаче, которой «нет»)
+    try{ if(api && typeof api.onBeforePoll === "function") api.onBeforePoll(); }catch(e0){}
     var arr = [];
     try{ arr = JSON.parse(b.claudeTaskResults() || "[]"); }catch(e){ arr = []; }
     if(!Array.isArray(arr)) arr = [];
@@ -1458,7 +1464,68 @@
     saveTabs();
   }
 
+  // ---------- отправка простых задач по часам самой оболочкой (ScheduledSend.kt) ----------
+  // Страница, пока жива, сообщает оболочке готовые отправки (кому, когда, что); в срок оболочка отдаёт их очереди сама, без страницы, и кладёт итог в ящик.
+  function schedBridge(){
+    var b = window.LifeTrackerNative;
+    return (b && typeof b.scheduledSendSet === "function" && typeof b.scheduledSendCancel === "function" && typeof b.scheduledSendArmed === "function" && typeof b.scheduledSendTake === "function" && canQueue()) ? b : null;
+  }
+  function canScheduleSend(){ return !!schedBridge(); }
+  // полный список [{id, at, tab, plain, text}] заменяет прежний; true — оболочка приняла
+  function scheduledSet(list){
+    var b = schedBridge();
+    if(!b) return false;
+    try{ return !!b.scheduledSendSet(JSON.stringify(list || [])); }catch(e){ return false; }
+  }
+  function scheduledCancel(id){
+    var b = schedBridge();
+    if(!b || typeof id !== "string") return false;
+    try{ return !!b.scheduledSendCancel(id); }catch(e){ return false; }
+  }
+  // {id задачи: срок (мс)} — за оболочкой числятся эти отправки
+  function scheduledArmed(){
+    var b = schedBridge(), out = {};
+    if(!b) return out;
+    try{
+      var a = JSON.parse(b.scheduledSendArmed() || "[]");
+      if(Array.isArray(a)) a.forEach(function(r){ if(r && typeof r.id === "string") out[r.id] = Number(r.at) || 0; });
+    }catch(e){}
+    return out;
+  }
+  // итоги отправок оболочки, которых страница ещё не видела: [{id, at, tab, plain, st, sentAt}]; ящик очищается
+  function scheduledTake(){
+    var b = schedBridge();
+    if(!b) return [];
+    try{
+      var a = JSON.parse(b.scheduledSendTake() || "[]");
+      return Array.isArray(a) ? a : [];
+    }catch(e){ return []; }
+  }
+  // свободная к сроку at вкладка (id) или null — как pickFreeTab, но на момент at; virt — {id вкладки: когда ей уже назначена другая отправка}
+  function pickFreeTabAt(at, skip, virt){
+    var m = lastLoad(), best = null, bestT = Infinity, hs = helloState();
+    tabIds().forEach(function(id){
+      if(skip && skip.indexOf(id) >= 0) return;
+      if(isOff(id)) return;
+      var t = (virt && typeof virt[id] === "number") ? virt[id] : lastOf(m, id);
+      var rec = hs[id], tok = (rec && typeof rec.tok === "number") ? rec.tok : 0;
+      if(at - t > FREE_MS && t < bestT && !(tok > at)){ best = id; bestT = t; }
+    });
+    return best;
+  }
+  // отправку задачи агенту tabId сделала оболочка в момент sentAt: «последний раз» и итог — как у queueTask (сбой отправки вернёт прежнее, taskPoll)
+  function noteDispatched(tabId, taskId, sentAt){
+    var tid = String(tabId || MAIN), t = Number(sentAt) || Date.now(), lm = lastLoad();
+    var rec = helloState()[tid];
+    var from = (rec && rec.at > 0 && rec.at <= t && rec.end > t) ? rec.at : t; // окно токенов считается от «Привета», если он был внутри окна
+    taskInflight[taskId] = { t: from, tab: tid, prev: lastOf(lm, tid) };
+    if(lastOf(lm, tid) < from){ lm[tid] = from; lastSave(lm); }
+    taskPendingCount++; taskPollStart();
+  }
+
   var api = { hasColumn: hasColumn, onRowChange: null, focusTab: focusTab, render: render, toggleAgents: toggleAgents, onSwitch: onSwitch, hide: hide,
     tabIds: tabIds, pickFreeTab: pickFreeTab, nextFreeAt: nextFreeAt, tokenWaitEnd: tokenWaitEnd, isOff: isOff, toggleOff: toggleOff, canSendTask: canSendTask, netOnline: netOnline, canSendImages: canSendImages, canSendPlain: canSendPlain, sendTask: sendTask, canQueue: canQueue, canResume: canResume, queueTask: queueTask, queueTaskResume: queueTaskResume, queueState: queueState, queueCancel: queueCancel, queueRelease: queueRelease, restState: restState, restEndAt: restEndAt, afterRest: afterRest, pollResults: pollResults, ensureStyle: ensureStyle, tabIconHtml: tabIconHtml, onTaskResult: null, onTaskCommit: null, onTaskStop: null };
+  api.canScheduleSend = canScheduleSend; api.scheduledSet = scheduledSet; api.scheduledCancel = scheduledCancel; api.scheduledArmed = scheduledArmed; api.scheduledTake = scheduledTake;
+  api.pickFreeTabAt = pickFreeTabAt; api.noteDispatched = noteDispatched; api.onBeforePoll = null; api.onLastSent = null;
   window.ClaudeTabMod = api;
 })();

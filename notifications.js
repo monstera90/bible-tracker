@@ -1,5 +1,6 @@
 /* ===========================================================================
    notifications.js
+   Версия: 5.2 (09.12) — простые отправки по часам делает сама оболочка (ScheduledSend.kt, my.js): `schedule()` сообщает ей список через `deps.armSends` и не просит будильник будить страницу по тем отправкам, которые оболочка взяла на себя; `runSends()` первым делом забирает итоги оболочки (`deps.reconcileSends`). Остальные отправки (картинки, «+N+», перерыв, другое устройство, нет свободного агента) идут как раньше: будильник будит страницу (5.1). Откат: notifications.js 5.1.
    Версия: 5.1 (04.12) — отправка задачи агенту «по часам» при свёрнутом приложении: срок наступал, а задача уходила, только когда пользователь заходил в приложение (в свёрнутом APK страница стоит на паузе, её таймеры — тоже). Теперь `schedule` сообщает оболочке ближайший срок отправки (`pushSendWake` → `LifeTrackerNative.taskSendWakeSet`), оболочка ставит на него точный будильник и в этот момент будит страницу вызовом `window.__ltSendWake` (в `start`) — наступившие сроки уходят через `runSends` как обычно. Срок со статусом «ждём агента» (`sendRetry`) тоже идёт будильником. Откат: notifications.js 5.0.
    Версия: 5.0 (28.11) — структурная правка: срок у ЗАДАЧИ (не карточки) больше не напоминание, а время отправки задачи свободному агенту Claude. Новый dep `sendDueTask(task, at)` (my.js) → `{state: "sent" | "skip" | "wait", retryAt}`; новая функция `runSends` (зовётся в начале каждого `tick`, в том числе когда приложение не на экране) вызывает его для наступивших сроков; "wait" (нет свободного агента) — повтор в `retryAt`, срок «показанным» не помечается. Уведомления и карточки-напоминания по задачам не показываются, в оболочку (`pushNative`) задачи не уходят — только карточки вкладки 9, их напоминания прежние. Без dep `sendDueTask` всё работает как в 4.5. Откат: notifications.js 4.5.
    Версия: 4.5 (24.10) — в журнале событий у карточек «Было/Будет показано напоминание «…»» без «по карточке».
@@ -121,6 +122,8 @@ window.initNotificationsModule = function(deps){
   var completeTask = deps.completeTask || function(){};
   var getGroupWatch = deps.getGroupWatch || function(){ return null; };
   var sendDueTask = deps.sendDueTask || null; // отправка задачи агенту в заданное время (my.js); null — задачи напоминают, как раньше
+  var armSends = deps.armSends || null;           // (items [{task, at}]) → {id: true}: какие отправки взяла на себя оболочка (my.js, claudeScheduledSync)
+  var reconcileSends = deps.reconcileSends || null; // забрать итоги отправок, сделанных оболочкой (my.js, claudeScheduledReconcile)
 
   // Нативная оболочка (APK): уведомления показывает она. null — обычный браузер/PWA.
   var NT = (window.LTNotify && window.LTNotify.available) ? window.LTNotify : null;
@@ -576,12 +579,22 @@ window.initNotificationsModule = function(deps){
     var nextDue = null, nextSend = null;
     var tasks = [];
     try{ tasks = getRemindableTasks() || []; }catch(e){}
+    var sends = [];
     tasks.forEach(function(t){
       var at = getRemindAt(t);
       if(at == null || (t.c && t.c.checked === true) || fired[t.id] === at) return;
       if(isSendTask(t) && (sendRetry[t.id] || 0) > at) at = sendRetry[t.id]; // ждём освобождения агента
       if(nextDue == null || at < nextDue) nextDue = at;
-      if(isSendTask(t) && (nextSend == null || at < nextSend)) nextSend = at; // ближайшая отправка агенту — её оболочка ждёт будильником
+      if(isSendTask(t)) sends.push({task: t, at: at});
+    });
+    // простые отправки оболочка делает сама, без страницы (ScheduledSend.kt): список ей — всегда, пока задачи точно загружены; будить страницу по ним не нужно
+    var shellOwned = {};
+    if(armSends && (tasks.length || Date.now() - moduleStartedAt >= NATIVE_EMPTY_GRACE_MS)){
+      try{ shellOwned = armSends(sends) || {}; }catch(e){ log("armSends: " + (e && e.message ? e.message : e)); shellOwned = {}; }
+    }
+    sends.forEach(function(it){
+      if(shellOwned[it.task.id]) return;
+      if(nextSend == null || it.at < nextSend) nextSend = it.at; // ближайшая отправка агенту, которую делает страница — её оболочка ждёт будильником
     });
     pushSendWake(nextSend, tasks.length);
     var delay = TICK_MAX_MS;
@@ -660,6 +673,7 @@ window.initNotificationsModule = function(deps){
   // Наступившие сроки задач: отправка свободному агенту (my.js, sendDueTask). Не зависит от того, на экране страница или нет.
   // Срок помечается «обработанным» только когда итог окончательный (отправлено / отправлять нельзя); «wait» — повтор позже.
   function runSends(){
+    if(reconcileSends){ try{ reconcileSends(); }catch(e){ log("reconcileSends: " + (e && e.message ? e.message : e)); } } // итоги отправок оболочки — раньше, чем страница решает, что отправлять
     if(!sendDueTask) return;
     var now = Date.now();
     var fired = loadFired();

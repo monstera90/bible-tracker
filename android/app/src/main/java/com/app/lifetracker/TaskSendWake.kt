@@ -1,10 +1,10 @@
 package com.app.lifetracker
+// Версия: 4.0 (09.12) — убраны повторные попытки, ответ страницы и включение экрана (3.0): они лечили симптом. Причина того, что задача по часам не уходила, — архитектурная: момент отправки зависел от страницы, а страница в фоне недоступна (WebView на паузе, окно убито системой, на MIUI фоновый запуск окна молча блокируется). «Привет» работает, потому что ему страница не нужна. Теперь отправку «простых» задач по часам делает сама оболочка ([ScheduledSend]) — без страницы; сюда страница попадает только для сложных случаев (картинки, «+N+», перерыв, другое устройство). Здесь остались настоящие причины: процессор и служба держатся с первой секунды в обоих путях ([holdCpu], [beginHold] в [wake]), удержание само истекает ([holding]), шаг пишется в журнал событий ([AgentHistory.note]). Откат: TaskSendWake.kt 3.0.
 // Версия: 3.0 (09.12) — отправка задачи по часам при погашенном экране не доходила до агента, пока человек не разблокирует телефон (страница будилась ОДИН раз и без гарантии, что процессор не уснёт). Причины в цепочке «будильник → страница»: (1) холодный путь (окна нет) не держал ни процессор, ни службу — до появления окна и самой страницы телефон снова засыпал (и 20-секундная проверка «окно не открылось» тоже не срабатывала); (2) попытка была единственной — не отозвалась страница (заморожена, окно не пустили на экран, загрузка не успела), и срок не повторялся никогда; (3) о сбое не оставалось следа. Теперь: процессор и служба держатся с первой секунды в обоих путях ([holdCpu], [beginHold] в [wake]); страница обязана «отозваться» (назвать оболочке другой ближайший срок — [set]), иначе каждые [RETRY_MS] повтор (до [MAX_TRIES]), со 2-й попытки при погашенном/заблокированном экране экран включается приглушённо ([screenAssist]) и окно выходит поверх экрана блокировки ([MainActivity.wakePageForSend], escalate); исчерпали попытки — уведомление «откройте приложение»; каждый шаг пишется в журнал событий ([AgentHistory.note]). Удержание ([holding]) само истекает — оболочка не зависнет «горячей», если окно так и не открылось. Откат: TaskSendWake.kt 2.0, MainActivity.kt 20.8, AgentHistory.kt 1.0.
 // Версия: 2.0 (05.12) — структурная правка: пробуждение страницы вынесено в [wake] (js, повод): его зовёт не только будильник срока отправки ([onAlarm]), но и [AgentInbox] — основное устройство нашло в облаке запрос агенту со второго устройства. Текст уведомления «откройте приложение» зависит от повода. Откат: TaskSendWake.kt 1.0, AgentInbox.kt удалить.
 // Версия: 1.0 (04.12) — отправка задачи агенту «по часам» при свёрнутом приложении. Раньше срок у задачи (кнопка-часы, notifications.js runSends) ждала страницу, а страница в свёрнутом приложении стоит на паузе (MainActivity.onStop → webView.onPause): задача уходила, только когда пользователь заходил в приложение. Теперь страница сообщает оболочке ближайший срок ([set], мост `taskSendWakeSet`), оболочка ставит на него точный будильник и в этот момент будит страницу ([MainActivity.wakePageForSend]) — задача уходит той же страницей и тем же путём, что и всегда, а дальше её ведёт очередь оболочки. Окна нет (приложение закрыто) — оболочка открывает его сама (нужно «Поверх других приложений»), после отправки оно уходит назад; не вышло — уведомление «откройте приложение». Откат: удалить файл и его вызовы из MainActivity / NativeBridge / BootRestore / AgentRuns, приёмник из AndroidManifest.xml.
 
 import android.app.AlarmManager
-import android.app.KeyguardManager
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
@@ -19,33 +19,21 @@ import androidx.core.app.NotificationCompat
 
 object TaskSendWake {
     const val ACTION_DUE = "com.app.lifetracker.tasksend.DUE"
-    /** Повтор: страница не отозвалась на прошлую попытку разбудить её. */
-    const val ACTION_RETRY = "com.app.lifetracker.tasksend.RETRY"
     /** Окно открыто будильником ради отправки задачи (не пользователем): после отправки оно уходит назад. */
     const val EXTRA_WAKE = "task_send_wake"
     /** Сколько страница бодрствует в свёрнутом приложении после будильника: хватает, чтобы собрать картинки и отдать задачу очереди оболочки. */
     const val HOLD_MS = 90_000L
-    /** Через сколько повторять попытку, если страница не отозвалась. */
-    const val RETRY_MS = 45_000L
-    /** Сколько попыток всего (с первой): ~6 минут, потом — уведомление «откройте приложение». */
-    const val MAX_TRIES = 8
-    /** Со какой попытки при погашенном / заблокированном экране экран включается приглушённо и окно выходит поверх блокировки. */
-    const val ESCALATE_FROM = 2
 
     private const val REQUEST_ALARM = 7441
-    private const val REQUEST_RETRY = 7443
     private const val NOTIFICATION_ID = 7442
     private const val CHANNEL = "task_send_wake"
     private const val PREFS = "task_send_wake"
     private const val KEY_AT = "at"
     private const val KEY_FIRED = "fired"
-    private const val KEY_TRY_DUE = "try_due"
-    private const val KEY_TRIES = "tries"
     private const val MIN_LEAD_MS = 1_000L
     private const val LAUNCH_CHECK_MS = 20_000L
     /** Удержание само истекает через HOLD_MS + столько: окно так и не открылось — оболочка не остаётся «горячей». */
     private const val HOLD_GRACE_MS = 120_000L
-    private const val SCREEN_ASSIST_MS = 100_000L
 
     @Volatile private var holdFlag = false
     @Volatile private var holdSince = 0L
@@ -62,46 +50,18 @@ object TaskSendWake {
         holdFlag = false
     }
 
-    // ---------- процессор и экран на время попыток ----------
+    // ---------- процессор на время подъёма страницы ----------
 
     private var cpuLock: PowerManager.WakeLock? = null
-    private var screenLock: PowerManager.WakeLock? = null
 
-    /** Процессор не засыпает [ms] (повторный вызов продлевает): без него в Doze страница не успевала подняться и отдать задачу. */
+    /** Процессор не засыпает [ms] (повторный вызов продлевает): без него в Doze окно и страница не успевали подняться и отдать задачу. */
     @Synchronized private fun holdCpu(c: Context, ms: Long) {
         try {
             val l = cpuLock ?: (c.getSystemService(Context.POWER_SERVICE) as PowerManager)
                 .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "lifetracker:tasksend").also { it.setReferenceCounted(false); cpuLock = it }
             l.acquire(ms)
         } catch (e: Throwable) {
-            // без блокировки попытки идут по повторному будильнику
-        }
-    }
-
-    /** Экран погашен или заблокирован: страница в свёрнутом окне за экраном блокировки может не получить ни кадров, ни сети. */
-    fun screenOffOrLocked(c: Context): Boolean {
-        return try {
-            val pm = c.getSystemService(Context.POWER_SERVICE) as PowerManager
-            val km = c.getSystemService(Context.KEYGUARD_SERVICE) as KeyguardManager
-            val off = !pm.isInteractive
-            val locked = km.isKeyguardLocked
-            off || locked
-        } catch (e: Throwable) {
-            false
-        }
-    }
-
-    /** Включить экран приглушённо (выводит телефон из Doze целиком) не дольше [SCREEN_ASSIST_MS]; уже горит — ничего не делает. */
-    @Suppress("DEPRECATION")
-    @Synchronized private fun screenAssist(c: Context) {
-        try {
-            val pm = c.getSystemService(Context.POWER_SERVICE) as PowerManager
-            if (pm.isInteractive) return
-            val l = screenLock ?: pm.newWakeLock(PowerManager.SCREEN_DIM_WAKE_LOCK or PowerManager.ACQUIRE_CAUSES_WAKEUP, "lifetracker:tasksendscreen")
-                .also { it.setReferenceCounted(false); screenLock = it }
-            l.acquire(SCREEN_ASSIST_MS)
-        } catch (e: Throwable) {
-            // без экрана остаётся прежний путь
+            // без блокировки остаётся прежний путь
         }
     }
 
@@ -133,9 +93,6 @@ object TaskSendWake {
         val v = if (at > 0L) at else 0L
         try {
             val p = prefs(app)
-            // страница отозвалась на будильник: назвала срок, не равный тому, по которому её будили (тот она либо отправила, либо ждёт другого агента) — повторы больше не нужны
-            val tryDue = p.getLong(KEY_TRY_DUE, 0L)
-            if (tryDue > 0L && v != tryDue) endChain(app, true)
             if (v > 0L && v <= now && v == p.getLong(KEY_FIRED, 0L)) return true
             if (v == p.getLong(KEY_AT, 0L) && v > now) return true // будильник уже стоит на это время
             p.edit().putLong(KEY_AT, v).apply()
@@ -164,91 +121,29 @@ object TaskSendWake {
         if (at > 0L) arm(app, at)
     }
 
-    /** Сработал точный будильник: разбудить страницу (она отправит наступившие задачи) или, если окна нет, открыть приложение. Дальше — повторы, пока страница не отзовётся. */
+    /**
+     * Сработал точный будильник: разбудить страницу (она отправит наступившие задачи) или, если окна нет, открыть приложение.
+     * Сюда попадают только сроки, которые оболочка не отправляет сама ([ScheduledSend]): с картинками, «+N+», в перерыв, для другого устройства.
+     */
     fun onAlarm(c: Context) {
         val app = c.applicationContext
         val due = savedAt(app)
         try { prefs(app).edit().putLong(KEY_FIRED, due).apply() } catch (e: Exception) { }
-        if (due <= 0L) {
-            wake(app, null, false)
-            return
-        }
-        attempt(app, due)
-    }
-
-    /** Сработал повторный будильник: страница на прошлую попытку не отозвалась. */
-    fun onRetry(c: Context) {
-        val app = c.applicationContext
-        val due = try { prefs(app).getLong(KEY_TRY_DUE, 0L) } catch (e: Exception) { 0L }
-        if (due <= 0L) { cancelRetry(app); return }
-        if (savedAt(app) != due) { endChain(app, true); return } // срок сменился или снят — страница уже отозвалась
-        attempt(app, due)
-    }
-
-    /** Одна попытка разбудить страницу по сроку [due] и повторный будильник на случай, если она не отзовётся. */
-    private fun attempt(app: Context, due: Long) {
-        val p = prefs(app)
-        val now = System.currentTimeMillis()
-        val prev = try { if (p.getLong(KEY_TRY_DUE, 0L) == due) p.getInt(KEY_TRIES, 0) else 0 } catch (e: Exception) { 0 }
-        val tries = prev + 1
-        if (tries > MAX_TRIES) {
-            giveUp(app, due)
-            return
-        }
-        try { p.edit().putLong(KEY_TRY_DUE, due).putInt(KEY_TRIES, tries).apply() } catch (e: Exception) { }
-        holdCpu(app, HOLD_MS + RETRY_MS) // процессор — с первой секунды, до появления окна и страницы
-        val escalate = tries >= ESCALATE_FROM && screenOffOrLocked(app)
-        if (escalate) screenAssist(app)
-        note(app, due, if (tries == 1) "будильник сработал, бужу страницу" else "страница не отозвалась, попытка " + tries + (if (escalate) " (экран включён)" else ""))
-        wake(app, null, false, escalate)
-        armRetry(app, now + RETRY_MS)
-    }
-
-    private fun giveUp(app: Context, due: Long) {
-        note(app, due, "страница так и не отозвалась, задача ждёт — откройте приложение")
-        endChain(app, false)
-        showOpenAppNotification(app, false)
-    }
-
-    /** Повторы больше не нужны: страница отозвалась ([answered]) или попытки исчерпаны. */
-    private fun endChain(app: Context, answered: Boolean) {
-        var due = 0L
-        var tries = 0
-        try {
-            val p = prefs(app)
-            due = p.getLong(KEY_TRY_DUE, 0L)
-            tries = p.getInt(KEY_TRIES, 0)
-            p.edit().remove(KEY_TRY_DUE).remove(KEY_TRIES).apply()
-        } catch (e: Exception) { }
-        cancelRetry(app)
-        if (answered && due > 0L) note(app, due, "страница отозвалась" + (if (tries > 1) " с попытки " + tries else ""))
-    }
-
-    private fun retryIntent(c: Context): PendingIntent {
-        val i = Intent(c, TaskSendWakeReceiver::class.java).setAction(ACTION_RETRY)
-        return PendingIntent.getBroadcast(c, REQUEST_RETRY, i, Compat.pendingFlags())
-    }
-
-    /** Повтор — будильник «как у часов»: на него не действует лимит Doze (раз в ~9 минут), а повторы идут каждые 45 секунд. */
-    private fun armRetry(app: Context, at: Long) {
-        try { ReminderScheduler.setClockAlarm(app, retryIntent(app), at) } catch (e: Exception) { }
-    }
-
-    private fun cancelRetry(app: Context) {
-        try { (app.getSystemService(Context.ALARM_SERVICE) as AlarmManager).cancel(retryIntent(app)) } catch (e: Exception) { }
+        holdCpu(app, HOLD_MS + LAUNCH_CHECK_MS) // процессор — с первой секунды, до появления окна и страницы
+        if (due > 0L) note(app, due, "будильник сработал, бужу страницу")
+        wake(app, null, false)
     }
 
     /**
      * Разбудить страницу: окно есть — выполнить на ней [js] (null — обычный `__ltSendWake`, проверка сроков отправки); окна нет (приложение закрыто) —
      * открыть его самим (страница при запуске сама синхронизируется и забирает всё, что ждёт), не вышло — уведомление «откройте приложение».
      * [forInbox] — повод: запрос агенту с другого устройства ([AgentInbox]), а не срок отправки; от него зависит только текст уведомления.
-     * [escalate] — прошлая попытка не удалась, экран погашен или заблокирован: окно выходит поверх экрана блокировки.
      */
-    fun wake(c: Context, js: String?, forInbox: Boolean, escalate: Boolean = false) {
+    fun wake(c: Context, js: String?, forInbox: Boolean) {
         val app = c.applicationContext
         val a = MainActivity.instance
         if (a != null) {
-            a.wakePageForSend(js, escalate)
+            a.wakePageForSend(js)
             return
         }
         // окна нет: страницы, которая отправит задачу, тоже нет. Пока окно и страница поднимаются, телефон не должен уснуть
@@ -301,12 +196,12 @@ object TaskSendWake {
     }
 }
 
-/** Приёмник будильников [TaskSendWake]: подошёл срок отправки задачи агенту (DUE) или страница не отозвалась на прошлую попытку (RETRY). */
+/** Приёмник будильников: подошёл срок отправки задачи агенту — страницей ([TaskSendWake], DUE) или самой оболочкой ([ScheduledSend], SCHEDULED). */
 class TaskSendWakeReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         when (intent.action) {
             TaskSendWake.ACTION_DUE -> TaskSendWake.onAlarm(context.applicationContext)
-            TaskSendWake.ACTION_RETRY -> TaskSendWake.onRetry(context.applicationContext)
+            ScheduledSend.ACTION_DUE -> ScheduledSend.onDue(context.applicationContext)
         }
     }
 }

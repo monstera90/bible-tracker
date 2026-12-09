@@ -1,6 +1,7 @@
 /* ===========================================================================
    my.js
    Основная логика приложения «График чтения Библии»
+    Версия: 184.3 (09.12) — задача по часам больше не зависит от того, жива ли страница: простые отправки (текст без картинок, без «+N+», вне перерыва, есть агент, свободный к сроку) страница заранее сообщает оболочке (`claudeScheduledSync` → ScheduledSend.kt), в срок оболочка отправляет сама, как «Привет»; страница забирает итог (`claudeScheduledReconcile`) и отмечает задачу в работе так же, как при своей отправке (`claudeApplyScheduledDispatch`). `sendDueTaskToFreeClaude` не дублирует отправку, которую держит оболочка (забирает себе через 3 минуты, если оболочка не справилась). Остальные случаи — как раньше. Причина: срок отправки был виден только странице, а в фоне она недоступна. Откат: my.js 184.2.
     Версия: 184.2 (09.12) — (1) календарь: нажатие на дату дня в шапке недели открывает экран «Сегодня» этого дня (`openDayScreenFromCalendar` → `TodayTab.renderDay`; за сегодняшний день — полный экран «Сегодня»), а не заметку дня; «назад» возвращает в календарь. Дневник и заметка дня доступны с самого экрана дня. `openDayNoteFromCalendar` осталась в коде. (2) кнопка-молния «отправить агенту сразу» теперь у ВСЕХ задач (раньше только на вкладке «Задачи в работе»), если подключён хотя бы один агент (`claudeBoltAvailable`: у основного устройства — своя вкладка Claude, у второго — агенты основного). Нажатие: плашка с номером агента → плашка типа задачи (`CLAUDE_TASK_MODES`: сейчас «fix.zip» и «Обычная задача», новый тип добавляется строкой в этот список и своей веткой в `sendTaskToClaude`); отправка идёт мимо очереди и мимо проверки занятости агента, перерыв «Агенты не должны работать» её не задерживает. Серый (отключённый вручную) агент по-прежнему задач не получает. Откат: my.js 184.1.
     Версия: 184.1 (09.12) — карточка ИПКД на «Сегодня» на планшете (2 и больше колонок): кроме первого абзаца (короткая карточка) подтягивается и следующий за ним абзац — он один и длиннее; today.js 18.4 рисует его длинной карточкой развёрнутого размера. `ipkdPreviewParasFrom` (первый и следующий непустой абзац; `ipkdPreviewTextFrom` — обёртка), `ipkdTodayPair` → `{text, next}` (кэш `ipkdPreview_v1` теперь хранит и `next`; запись без него разбирается заново), `ipkdTodayPreview` осталась (только `text`), в api `today.js` добавлен `ipkdPreviewPair`. Откат: my.js 184.0.
     Версия: 184.0 (09.12) — структурная правка (desk.js 15.0): раскладка «Стола» доходит до другого устройства быстрее. Новая `deskPushFast` / `deskSyncApi.pushFast` — отправка записей стола в облако напрямую (`binding.pushNow`), без обычной сверки «сначала спросить облако («маячок»), потом отправить»; обычная сверка идёт через 1,5 с как страховка. `deskSyncApi.poll(withTasks)` — задачи спрашиваются только когда стол просит (каждый третий опрос), раскладка — каждый. Откат: my.js 183.2.
@@ -2041,6 +2042,8 @@
     // разбита на main/notes — см. writeStateToLocalStorage выше: переполнение квоты заметками
     // теперь не мешает записаться только что вставленной картинке/задаче.
     writeStateToLocalStorage("saveLocalStateNow");
+    // задача, отправку которой по часам держит оболочка, могла измениться, закрыться или исчезнуть (в том числе с другого устройства) — пересчитать список
+    try{ for(var sid in claudeSchedIds){ if(claudeSchedIds.hasOwnProperty(sid)){ claudeSchedTouch(); break; } } }catch(e){}
   }
 
   function chapterKey(bookName, chapterNum){
@@ -8664,6 +8667,9 @@
     getRemindableTasks: getRemindableTasks,
     // срок задачи = время отправки свободному агенту Claude (не напоминание)
     sendDueTask: sendDueTaskToFreeClaude,
+    // простые отправки по часам делает сама оболочка (ScheduledSend.kt): armSends сообщает ей список, reconcileSends забирает её итоги
+    armSends: claudeScheduledSync,
+    reconcileSends: claudeScheduledReconcile,
     openTaskFromReminder: openReminderTask,
     openCardFromReminder: openCardFromReminder,
     // «Завтра» и пузыри отсрочки: новый срок напоминания (общая задача — тем же путём, setTaskReminder сам знает про права)
@@ -25546,6 +25552,7 @@
     saveLocalStateNow();
     scheduleCloudPush();
     deskTasksChanged(); // выполненная задача уходит и со стола
+    if(claudeSchedIds && claudeSchedIds[id]) claudeSchedTouch(); // текст задачи, уже сообщённой оболочке, изменился — пересчитать
   }
   // Только что созданные кнопкой «+» задачи, в которые ещё ничего не вписано: запись уже есть (строка открывается в правке), но если
   // правку закончили пустой (setTaskText с пустым текстом), задача не сохраняется — удаляется. Живёт в памяти: после первого
@@ -27947,6 +27954,7 @@
   }
   function claudeLastModeSave(mode){
     try{ localStorage.setItem(CLAUDE_LAST_MODE_KEY, mode === "plain" ? "plain" : "fix"); }catch(e){}
+    claudeSchedTouch(); // режим по умолчанию изменился — у уже сообщённых оболочке задач он мог быть другим
   }
   function autoSendShortText(task){
     var t = String(task && task.c && task.c.text || "").replace(/!\[\[[^\[\]\n]+\]\]/g, "").replace(/\s+/g, " ").trim();
@@ -28015,6 +28023,18 @@
     var id = task.id, mod = window.ClaudeTabMod, now = Date.now();
     var cur = getTaskById(id);
     if(!cur || cur.c.checked === true) return {state: "skip"};
+    // эту отправку по часам делает оболочка (ScheduledSend.kt), страница её не дублирует: сначала забираем уже сделанное оболочкой,
+    // потом, если отправка ещё числится за оболочкой, ждём; не отправила за CLAUDE_SCHED_TAKEOVER_MS — страница снимает её и отправляет сама
+    try{
+      claudeScheduledReconcile();
+      cur = getTaskById(id);
+      if(!cur || cur.c.checked === true || getTaskReminderAt(cur) == null) return {state: "skip"}; // оболочка уже отправила, срок снят
+      var shellAt = claudeScheduledArmedAt(id);
+      if(shellAt){
+        if(now - shellAt < CLAUDE_SCHED_TAKEOVER_MS) return {state: "wait", retryAt: now + 3000};
+        mod.scheduledCancel(id);
+      }
+    }catch(e){}
     // агентов отдаёт основное устройство: срок наступит и там, отправит оно; это устройство ничего не трогает (срок не снимает)
     if(claudeRemoteActive()) return {state: "wait", retryAt: now + 5 * 60 * 1000};
     var label = autoSendShortText(cur);
@@ -28094,6 +28114,135 @@
     autoSendLogAdd(id, at, true, n, label);
     return finish("sent");
   }
+  // ---- отправка простых задач по часам самой оболочкой, без страницы (ScheduledSend.kt) ----
+  // Страница, пока жива, сообщает оболочке готовые отправки (какому агенту, когда, что); в срок оболочка сама отдаёт их своей очереди и кладёт итог в «ящик»,
+  // страница забирает его при первом же запуске/тике и отмечает задачу так же, как при своей отправке. Всё сложное (картинки, «+N+», перерыв, нет свободного
+  // агента, другое устройство, оболочка отказала) остаётся за страницей: sendDueTaskToFreeClaude и пробуждение TaskSendWake — как раньше.
+  var CLAUDE_SCHED_LEAD_MS = 3000;          // ближе к сроку отправляет страница (оболочка ещё не успеет принять список)
+  var CLAUDE_SCHED_TAKEOVER_MS = 180000;    // = ScheduledSend.TAKEOVER_MS
+  var claudeSchedKey = "";                  // что оболочке уже сообщено: то же самое второй раз не шлём
+  var claudeSchedIds = {};                  // id задач, отправку которых держит оболочка
+  var claudeSchedTouchTimer = null;
+  function claudeSchedTouch(){ // изменилось то, от чего зависит список (текст задачи, «последний раз» агента, режим): пересчитать
+    if(claudeSchedTouchTimer) return;
+    claudeSchedTouchTimer = setTimeout(function(){
+      claudeSchedTouchTimer = null;
+      try{ Notifications.schedule(); }catch(e){}
+    }, 400);
+  }
+  function claudeSchedInstall(){
+    var mod = window.ClaudeTabMod;
+    if(!mod) return;
+    if(mod.onBeforePoll !== claudeScheduledReconcile) mod.onBeforePoll = claudeScheduledReconcile; // итоги отправок разбираются после отметки задач оболочки
+    if(mod.onLastSent !== claudeSchedTouch) mod.onLastSent = claudeSchedTouch;
+  }
+  // как claudePickFreeTab, но на момент at: какой агент к тому времени свободен (virt — кому уже назначена другая отправка)
+  function claudeSchedPickTab(at, virt){
+    var mod = window.ClaudeTabMod;
+    if(!mod || typeof mod.pickFreeTabAt !== "function") return null;
+    var base = [];
+    claudeWaitingTabIds().forEach(function(tid){ if(base.indexOf(tid) < 0) base.push(tid); });
+    var withReserved = base.slice();
+    claudeReservedTabIds().forEach(function(tid){ if(withReserved.indexOf(tid) < 0) withReserved.push(tid); });
+    return mod.pickFreeTabAt(at, withReserved, virt) || mod.pickFreeTabAt(at, base.length ? base : undefined, virt);
+  }
+  // items — [{task, at}] отправок по часам. Возвращает {list: что сообщить оболочке, owned: {id: true} — чем занимается оболочка (страница будить себя по ним не должна)}
+  function claudeSchedBuild(items){
+    var mod = window.ClaudeTabMod, now = Date.now(), out = [], owned = {}, virt = {};
+    var armed = mod.scheduledArmed();
+    items.slice().sort(function(a, b){ return a.at - b.at; }).forEach(function(it){
+      var id = it.task.id, at = it.at;
+      if(!(at > now + CLAUDE_SCHED_LEAD_MS)){
+        if(armed[id] && at <= now + CLAUDE_SCHED_LEAD_MS && now - at < CLAUDE_SCHED_TAKEOVER_MS) owned[id] = true; // оболочка отправляет её прямо сейчас
+        return;
+      }
+      var cur = getTaskById(id);
+      if(!cur || cur.c.checked === true) return;
+      if(isGroupTaskId(id) && isGroupTasksReadOnly()) return;
+      if(getTaskWorkState(cur) !== "off" && !claudeTaskPlanned(cur)) return;
+      var planMode = claudeTaskPlanned(cur) ? (cur.c.claudePlan.mode === "plain" ? "plain" : "fix") : claudeLastMode();
+      var plain = planMode === "plain" || claudeIsHelloText(cur.c.text || "");
+      if(!plain && claudeTaskMarkTarget(cur)) return; // «+N+»: своему агенту в тот же диалог — страницей
+      var raw = claudeMarkStrip(String(cur.c.text || "")).trim().replace(/\u27e6[a-z0-9]{8,24}\|([^\u27e6\u27e7\n]*)\u27e7/g, function(m, nm){ return "[вложение: " + nm + "]"; });
+      if(!raw || claudeTaskImageNames(raw).length) return; // картинки собирает страница
+      if(!plain && claudeAfterRest(at, "fix") > at + 1000) return; // срок попадает в перерыв «Агенты не должны работать» — страницей
+      var tab = claudeSchedPickTab(at, virt);
+      if(!tab) return; // к сроку свободного агента нет — страница подождёт освобождения
+      virt[tab] = at;
+      out.push({id: id, at: at, tab: tab, plain: plain, text: raw});
+      owned[id] = true;
+    });
+    return {list: out, owned: owned};
+  }
+  // зовёт notifications.js при каждом пересчёте сроков; возвращает {id: true} — отправки, которые взяла оболочка
+  function claudeScheduledSync(items){
+    var mod = window.ClaudeTabMod;
+    if(!mod || typeof mod.canScheduleSend !== "function" || !mod.canScheduleSend()) return {};
+    claudeSchedInstall();
+    var res = {list: [], owned: {}};
+    try{ if(!claudeRemoteActive()) res = claudeSchedBuild(items); }
+    catch(e){ res = {list: [], owned: {}}; }
+    var key = JSON.stringify(res.list);
+    if(key !== claudeSchedKey){
+      if(!mod.scheduledSet(res.list)) return {}; // оболочка не приняла — отправки остаются за страницей
+      claudeSchedKey = key;
+    }
+    claudeSchedIds = res.owned;
+    return res.owned;
+  }
+  // срок, на который отправка числится за оболочкой, или 0
+  function claudeScheduledArmedAt(id){
+    var mod = window.ClaudeTabMod;
+    if(!mod || typeof mod.scheduledArmed !== "function" || !mod.canScheduleSend()) return 0;
+    return mod.scheduledArmed()[id] || 0;
+  }
+  // то, что страница делает у задачи при своей отправке (sendTaskToClaude, после передачи оболочке), — для отправки, уже сделанной оболочкой
+  function claudeApplyScheduledDispatch(id, tabId, mode, pre){
+    var task = getTaskById(id), mod = window.ClaudeTabMod;
+    if(!task || !mod) return false;
+    var qKind = mode === "plain" ? "plain" : "fix";
+    var old = claudeTaskMapLoad()[id];
+    var plan = claudeTaskPlanned(task) ? task.c.claudePlan : null;
+    var prev = old && old.prev !== undefined ? old.prev : (plan && plan.prev !== undefined ? plan.prev : (task.c.inWork || false));
+    claudeTaskMapSet(id, tabId, prev, pre.st === "queued" ? qKind : "", false, qKind);
+    if(task.c.claudePlan){
+      if(task.c.remindAt === task.c.claudePlan.at) task.c.remindAt = null;
+      delete task.c.claudePlan;
+    }
+    task.c.inWork = "work";
+    var n = mod.tabIds().indexOf(tabId) + 1;
+    delete task.c.claudeDone;
+    if(n > 0) task.c.claudeN = n;
+    saveTaskData(id, task.c);
+    if(pre.st === "queued") claudeQueueSyncStart();
+    try{ if(typeof mod.noteDispatched === "function") mod.noteDispatched(tabId, id, pre.sentAt); }catch(e){}
+    return true;
+  }
+  // забрать итоги отправок оболочки и отметить задачи. Идемпотентно: ящик очищается при чтении
+  function claudeScheduledReconcile(){
+    var mod = window.ClaudeTabMod;
+    if(!mod || typeof mod.scheduledTake !== "function" || !mod.canScheduleSend()) return;
+    var list = mod.scheduledTake();
+    if(!list.length) return;
+    list.forEach(function(r){
+      try{
+        if(!r || (r.st !== "sent" && r.st !== "queued")) return; // оболочка не приняла: задача осталась «наступившей», её отправит страница как обычно
+        var id = String(r.id || ""), cur = getTaskById(id);
+        if(!cur || cur.c.checked === true) return;            // задачи уже нет — оболочка отдала её агенту, отмечать нечего
+        var label = autoSendShortText(cur), tabId = String(r.tab || ""), sentAt = Number(r.sentAt) || Date.now();
+        if(!claudeApplyScheduledDispatch(id, tabId, r.plain ? "plain" : "fix", {st: r.st, sentAt: sentAt})) return;
+        try{ clearTaskReminder(id); }catch(e1){}
+        var n = mod.tabIds().indexOf(tabId) + 1;
+        try{
+          if(window.EventLog) window.EventLog.add("Задача «" + label + "» поставлена в работу агенту Claude" + (n ? " " + n : "") + " по часам", {at: sentAt, key: "task-autosend:" + id + ":" + r.at});
+        }catch(e2){}
+        autoSendLogAdd(id, Number(r.at) || sentAt, true, n, label);
+        taskUiRefresh(id, true);
+      }catch(e){ if(window.Debug) window.Debug.log("claudeScheduledReconcile: " + (e && e.message ? e.message : e)); }
+    });
+    try{ Notifications.schedule(); }catch(e3){}
+  }
+  claudeSchedInstall();
   // ---- напоминание для задачи ----
   // c.remindAt — время напоминания в мс (локальное время устройства); null/нет поля — напоминания
   // нет. Состояния кнопки: нет (часы) / стоит на другую дату (часы в закрашенном круге, как «в

@@ -1,4 +1,5 @@
 package com.app.lifetracker
+// Версия: 34.5 (09.12) — мост scheduledSendSet / scheduledSendCancel / scheduledSendArmed / scheduledSendTake: отправка простых задач по часам самой оболочкой (ScheduledSend.kt). Откат: NativeBridge.kt 34.4.
 // Версия: 34.4 (09.12) — `islandGet()` отдаёт `supported` (есть ли на телефоне системный остров: HyperOS или Android 16+; [IslandSettings.systemSupported]), `islandSetSystem` на неподдерживаемом телефоне ничего не меняет; `focusPage()` — клавиатурный фокус Android главному WebView (вкладка «Стол»: горячие клавиши без нажатия на стол). Версию моста не меняет — страница проверяет наличие метода. Откат: NativeBridge.kt 34.3.
 // Версия: 34.3 (08.12) — `openStaged(title)`: открыть подготовленный через beginStage файл системным выбором программы (файлы, прикреплённые к задачам; [FileSaver.buildViewIntent]). Откат: NativeBridge.kt 34.2.
 // Версия: 34.2 (08.12) — получение новой сборки APK с других устройств аккаунта: `apkSetPeer(on)` (галочка «Получать обновления приложения с других устройств этого аккаунта», поле `peer` в apkGetState()), `apkPeerOwnInfo()` / `apkPeerOwnChunk(offset, len)` (отдать свою сборку другому устройству кусками) и `apkPeerBegin(build, size, sha, name)` / `apkPeerWrite(offset, b64)` / `apkPeerFinish()` / `apkPeerAbort()` (принять чужую; [ApkUpdater] 2.3). Версию моста не меняет — страница проверяет наличие методов. Откат: NativeBridge.kt 34.1.
@@ -1217,6 +1218,36 @@ class NativeBridge(private val activity: MainActivity) {
     fun taskSendWakeSet(at: Double): Boolean {
         if (!activity.pageTrusted) return false
         return try { TaskSendWake.set(activity.applicationContext, if (at.isNaN() || at < 0.0) 0L else at.toLong()) } catch (e: Exception) { false }
+    }
+
+    // ---- отправка простых задач по часам самой оболочкой, без страницы ([ScheduledSend]) ----
+
+    /** Готовые к отправке по часам задачи: JSON-массив [{id, at, tab, plain, text}] — полный список, заменяет прежний. true — принят. */
+    @JavascriptInterface
+    fun scheduledSendSet(json: String?): Boolean {
+        if (!activity.pageTrusted) return false
+        return try { ScheduledSend.set(activity.applicationContext, json) } catch (e: Exception) { false }
+    }
+
+    /** Снять отправку задачи [id] (страница берёт её себе). true — была и снята. */
+    @JavascriptInterface
+    fun scheduledSendCancel(id: String?): Boolean {
+        if (!activity.pageTrusted) return false
+        return try { ScheduledSend.cancel(activity.applicationContext, id) } catch (e: Exception) { false }
+    }
+
+    /** Что числится за оболочкой: JSON-массив [{id, at}]. */
+    @JavascriptInterface
+    fun scheduledSendArmed(): String {
+        if (!activity.pageTrusted) return "[]"
+        return try { ScheduledSend.armedJson(activity.applicationContext) } catch (e: Exception) { "[]" }
+    }
+
+    /** Итоги отправок оболочки, которых страница ещё не видела: JSON-массив [{id, at, tab, plain, st, sentAt}]; ящик очищается. */
+    @JavascriptInterface
+    fun scheduledSendTake(): String {
+        if (!activity.pageTrusted) return "[]"
+        return try { ScheduledSend.take(activity.applicationContext) } catch (e: Exception) { "[]" }
     }
 
     /** «Привет» по расписанию: JSON {days: [[минуты] ПН…ВС], next: ближайшее время (мс, 0 — нет), run: идущий запуск, last: итог последнего}. */
