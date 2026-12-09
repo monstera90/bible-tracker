@@ -261,17 +261,24 @@ object AutomationSchedule {
             val last = p.getLong(KEY_STUCK_PROMPT_AT, 0L)
             if (last > 0L && last <= now && now - last < STUCK_COOLDOWN_MS) return
             p.edit().putLong(KEY_STUCK_PROMPT_AT, now).apply()
-            val b = AlertDialog.Builder(a)
-                .setTitle("Переключите разрешение службы доступности")
-                .setMessage("«LifeTracker: автоматизация» включена, но система не отдаёт ей управление (так бывает после обновления приложения или остановки), поэтому карточки автоматизации могут ничего не нажимать. Откройте настройки доступности, выключите «LifeTracker: автоматизация» и включите её снова.")
-                .setPositiveButton("Открыть настройки") { _, _ -> try { a.startActivity(accessSettingsIntent()) } catch (e: Exception) { } }
-                .setNegativeButton("Позже", null)
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                b.setNeutralButton("Данные о приложении") { _, _ -> try { a.startActivity(appInfoIntent(app)) } catch (e: Exception) { } }
-            }
-            promptDialog = b.show()
+            // вместо окна с пояснением сразу открываем системную страницу самой службы: там переключатель, который надо выключить и включить
+            openServiceDetails(a)
         } catch (e: Exception) {
             // окно — только подсказка: то же самое видно на вкладке «Автоматизация»
+        }
+    }
+
+    /** Системная страница именно службы «LifeTracker: автоматизация» (переключатель и «О приложении»); если такой страницы нет — общий список доступности. */
+    private fun openServiceDetails(a: Activity) {
+        try {
+            val cn = android.content.ComponentName(a, AutomationAccessibilityService::class.java)
+            a.startActivity(
+                Intent("android.settings.ACCESSIBILITY_DETAILS_SETTINGS")
+                    .putExtra(Intent.EXTRA_COMPONENT_NAME, cn.flattenToString())
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            )
+        } catch (e: Exception) {
+            try { a.startActivity(accessSettingsIntent()) } catch (e2: Exception) { }
         }
     }
 
