@@ -1,5 +1,6 @@
 /* ===========================================================================
    today.js
+   Версия: 18.0 (09.12) — структурная правка: в нижнем ряду экрана «Сегодня» (и экрана дня) две кнопки, как на других вкладках. (1) Полноэкранный режим (`todayFullscreenBtn`, `window.LTFullscreen` из my.js) — сразу слева от «домика». (2) «Аа» (`todayFontSizeBtn`) — размер текста всего экрана: стоит справа от «домика» в колонке вкладок (как «Аа» блокнота и ридера; без колонки — в самом ряду, слева от «+»; ряд помечен `fab-row-ext`), нажатие открывает ползунок `#todayFontSizeBar` (повторное — закрывает). Размер свой у «Сегодня» (localStorage `todayFontStep_v1`, на этом устройстве; пока не выбран — текст как у задач, ничего не меняется): внутри `.today-cards-tab` и в заголовке подменяются `--task-font-size` и `--mdeditor-font-size`, поэтому растут строки и раскрытые карточки, задачи, записи дневника, ИПКД и заголовок; на других вкладках размер не меняется. Метка красной линии и карточка погоды (их размер не от этих переменных) растут через `--today-fs-k`; высота строки карточки растёт вместе с текстом (`fitCompact`). Жест листания дней не начинается с ползунка. Откат: today.js 17.0.
    Версия: 17.0 (09.12)
    Версия: 12.9 (09.12) — листание дней свайпом стало настоящим, как у недели в календаре (calendar.js): день выезжает за пальцем — текущий день уходит, соседний въезжает рядом с ним; отпустили далеко (больше 30% ширины, не больше 140 px) или быстро — доезжает до конца за 260 мс, нет — возвращается, и текущий день строится заново на прежнем месте прокрутки (раскрытые карточки возвращаются). Направление выбирается первым движением пальца; в другую сторону оттянуть нельзя. Откат: today.js 12.8.
    Версия: 12.8 (09.12) — кнопка «+» теперь на любом дне. Выбор «Запись того, что произошло» на другом дне (вчера, завтра, день с карты) сначала возвращает на сегодня (`backToToday`, как «домик»), создаёт запись там и подводит ленту к ней (`scrollToDiary`); на сегодняшнем дне запись создаётся на месте и тоже подводится в видимую область. Откат: today.js 12.7.
@@ -276,7 +277,7 @@
       ".today-auto-task .tc-reg-in{padding-top:0;}" +
       ".today-auto-task.is-done .task-body.task-card{background-color:var(--parchment);background-image:linear-gradient(rgba(128,128,128,.08),rgba(128,128,128,.08));border-color:rgba(128,128,128,.22);}" +
       ".today-auto > .today-now{display:-webkit-box;display:-ms-flexbox;display:flex;-webkit-box-align:center;-ms-flex-align:center;align-items:center;padding:3px 0 5px;overflow:visible;}" +
-      ".today-now-t{-webkit-box-flex:0;-ms-flex:0 0 auto;flex:0 0 auto;padding:1px 8px;border-radius:10px;background:#d33;color:#fff;font:700 11px/16px \"Palatino Linotype\",Georgia,serif;font-variant-numeric:tabular-nums;}" +
+      ".today-now-t{-webkit-box-flex:0;-ms-flex:0 0 auto;flex:0 0 auto;padding:1px 8px;border-radius:10px;background:#d33;color:#fff;font:700 11px/16px \"Palatino Linotype\",Georgia,serif;font-size:calc(11px * var(--today-fs-k,1));line-height:calc(16px * var(--today-fs-k,1));font-variant-numeric:tabular-nums;}" +
       ".today-now-l{-webkit-box-flex:1;-ms-flex:1 1 auto;flex:1 1 auto;height:3px;margin-left:-1px;background:#d33;border-radius:2px;}" +
       // погода: раскрытая — одна настоящая карточка, а строка над ней становится язычком (нажатие на него сворачивает карточку до строки)
       ".today-auto-wx .tc.tc-open{display:none;}" + // раскрытая погода: язычка над карточкой нет, всё то же есть внутри неё
@@ -285,6 +286,113 @@
     document.head.appendChild(st);
   }
   function grid(){ return document.getElementById(GRID_ID); }
+
+  // ---------------------------------------------------------------- размер текста экрана («Аа» в нижнем ряду)
+  // Свой шаг у «Сегодня»: localStorage `todayFontStep_v1`, на этом устройстве. Шаг — как у «Аа» задач и блокнота: px = 15,5 + шаг, от −6 до 12
+  // (те же числа в mdeditor.js: FONT_SIZE_BASE_PX, FONT_SIZE_MIN_STEP, FONT_SIZE_MAX_STEP). Пока шаг не выбран, ничего не подменяется:
+  // карточки берут размер задач, как раньше. Выбран — внутри `.today-cards-tab` и в заголовке подменяются обе переменные размера
+  // (`--task-font-size` — карточки и задачи, `--mdeditor-font-size` — заголовок и всё, что берёт общий размер); другие вкладки не затронуты.
+  // `--today-fs-k` — во сколько раз размер больше обычного для этого экрана: на нём держатся метка красной линии и карточка погоды.
+  var FS_KEY = "todayFontStep_v1", FS_BASE = 15.5, FS_MIN = -6, FS_MAX = 12;
+  var FS_BAR_HTML =
+    '<div class="fontsize-bar" id="todayFontSizeBar">' +
+      '<span class="task-iconsize-dot task-iconsize-dot-s"></span>' +
+      '<input type="range" class="fontsize-bar-range" id="todayFontSizeRange" min="' + FS_MIN + '" max="' + FS_MAX + '" step="1" value="0" aria-label="Размер текста">' +
+      '<span class="task-iconsize-dot task-iconsize-dot-l"></span>' +
+      '<span class="fontsize-bar-val" id="todayFontSizeVal"></span>' +
+    '</div>';
+  var fsOpen = false;   // ползунок раскрыт (держится при листании дней, сбрасывается при входе на экран и уходе с него)
+  var fsRaf = 0;        // отложенная подгонка карточек после смены размера
+  function fsClamp(v){ return Math.max(FS_MIN, Math.min(FS_MAX, v)); }
+  function fsSaved(){
+    var v = null;
+    try{ v = localStorage.getItem(FS_KEY); }catch(e){ v = null; }
+    if(v === null || v === "") return null;
+    v = parseInt(v, 10);
+    return isFinite(v) ? fsClamp(v) : null;
+  }
+  // размер, который у экрана, пока свой шаг не выбран: размер задач (нет его — общий размер текста)
+  function fsDefPx(){
+    var cs = window.getComputedStyle(document.documentElement);
+    return parseFloat(cs.getPropertyValue("--task-font-size")) || parseFloat(cs.getPropertyValue("--mdeditor-font-size")) || FS_BASE;
+  }
+  function fsStep(){
+    var s = fsSaved();
+    return s !== null ? s : fsClamp(Math.round(fsDefPx() - FS_BASE));
+  }
+  function fsLabel(step){ return String(Math.round((FS_BASE + step) * 10) / 10).replace(".", ",") + " px"; }
+  function fsK(){
+    var s = fsSaved(), d = fsDefPx();
+    return (s === null || !(d > 0)) ? 1 : (FS_BASE + s) / d;
+  }
+  // подменить (или снять) размер на самом экране; зовётся при каждом построении дня и при движении ползунка
+  function fsApply(){
+    var g = grid(), els = [g && g.parentNode, document.getElementById("todayTitle")], s = fsSaved();
+    for(var i = 0; i < els.length; i++){
+      var el = els[i];
+      if(!el) continue;
+      if(s === null){
+        el.style.removeProperty("--task-font-size");
+        el.style.removeProperty("--mdeditor-font-size");
+        el.style.removeProperty("--today-fs-k");
+      }else{
+        var px = (FS_BASE + s) + "px";
+        el.style.setProperty("--task-font-size", px);
+        el.style.setProperty("--mdeditor-font-size", px);
+        el.style.setProperty("--today-fs-k", String(Math.round(fsK() * 1000) / 1000));
+      }
+    }
+  }
+  // карточка погоды: шрифт и высота от её ширины (api.weatherFit) — растим в той же пропорции, что и текст экрана
+  function fsScaleCard(card){
+    var k = fsK();
+    if(k === 1) return;
+    var h = parseFloat(card.style.height) || 0, f = parseFloat(card.style.fontSize) || 0;
+    if(h > 0) card.style.height = Math.round(h * k) + "px";
+    if(f > 0) card.style.fontSize = (Math.round(f * k * 10) / 10) + "px";
+  }
+  // после смены размера: задачи в ленте подгоняют кнопки под новый текст, строки и раскрытый текст карточек пересчитываются; не чаще раза в кадр
+  function fsRefit(){
+    fsRaf = 0;
+    var g = grid(), host = g && g.parentNode;
+    if(host && api && typeof api.taskFit === "function"){
+      var bs = host.querySelectorAll(".task-body.task-card");
+      for(var i = 0; i < bs.length; i++){ try{ api.taskFit(bs[i]); }catch(e){} }
+    }
+    relayout();
+  }
+  function fsRefitSoon(){
+    if(fsRaf) return;
+    fsRaf = window.requestAnimationFrame ? window.requestAnimationFrame(fsRefit) : setTimeout(fsRefit, 16);
+  }
+  function fsBind(){
+    var btn = document.getElementById("todayFontSizeBtn"), bar = document.getElementById("todayFontSizeBar");
+    var range = document.getElementById("todayFontSizeRange"), val = document.getElementById("todayFontSizeVal");
+    if(!btn || !bar || !range) return;
+    function show(){
+      var st = fsStep();
+      range.value = String(st);
+      if(val) val.textContent = fsLabel(st);
+    }
+    function sync(){
+      bar.classList.toggle("open", fsOpen);
+      if(fsOpen) show();
+    }
+    // кнопка и ползунок не отнимают фокус у правимой записи дневника (иначе она пересохранится и перерисуется)
+    btn.addEventListener("mousedown", function(e){ e.preventDefault(); });
+    range.addEventListener("mousedown", function(e){ e.preventDefault(); });
+    btn.addEventListener("click", function(){ fsOpen = !fsOpen; sync(); });
+    range.addEventListener("input", function(){
+      var st = parseInt(range.value, 10);
+      if(!isFinite(st)) return;
+      st = fsClamp(st);
+      try{ localStorage.setItem(FS_KEY, String(st)); }catch(e){}
+      fsApply();
+      if(val) val.textContent = fsLabel(st);
+      fsRefitSoon();
+    });
+    sync();
+  }
 
   // ---------------------------------------------------------------- фильтр видимости карточек (кнопка в нижнем ряду)
   // ключ → показывать ли; хранится только то, что выключено ({ключ: false}); на этом устройстве, общий для «Сегодня» и экрана дня
@@ -1361,6 +1469,9 @@
     var g = grid(), host = g && g.parentNode;
     if(!host) return;
     var ratio = parseFloat(window.getComputedStyle(document.documentElement).getPropertyValue("--tc-ratio")) || 2.113;
+    var hcs = window.getComputedStyle(host);
+    var fpx = parseFloat(hcs.getPropertyValue("--task-font-size")) || parseFloat(hcs.getPropertyValue("--mdeditor-font-size")) || 14;
+    var Hmin = Math.max(34, Math.round(fpx * 1.3 + 14)); // строка растёт вместе с текстом; при обычном размере — прежние 34
     var faces = host.querySelectorAll(".tc");
     // сначала все чтения ширины, потом записи высот: иначе каждое чтение после записи заставляло браузер пересчитывать раскладку заново (на дне с десятками строк — десятки пересчётов)
     var widths = [];
@@ -1368,7 +1479,7 @@
     for(var i = 0; i < faces.length; i++){
       var face = faces[i], par = face.parentNode, W = widths[i];
       if(!(W > 0)) continue;
-      var H = Math.max(34, Math.round(W / ratio / 4)), H4 = Math.max(H * 3, Math.round(W / ratio));
+      var H = Math.max(Hmin, Math.round(W / ratio / 4)), H4 = Math.max(H * 3, Math.round(W / ratio));
       var open = face.classList.contains("tc-open"), reg = !!face.getAttribute("data-reg");
       var head = face.querySelector(".tc-head"), badge = face.querySelector(".tc-badge");
       var Hf = H; // раскрытая погода: строка — язычок над карточкой, ниже обычной строки
@@ -1406,7 +1517,7 @@
     var cards = box.querySelectorAll(".today-auto-wx .wx-card");
     for(var i = 0; i < cards.length; i++){
       var wrap = cards[i].parentNode, W = wrap ? wrap.clientWidth : 0;
-      if(W > 0) api.weatherFit(cards[i], W);
+      if(W > 0){ api.weatherFit(cards[i], W); fsScaleCard(cards[i]); }
     }
   }
   // позиция ленты: запоминаем прокрутку перед уходом на карту, после «назад» возвращаем в то же место.
@@ -1865,12 +1976,16 @@
     c.innerHTML =
       '<h3 class="common-tab-title" id="todayTitle"></h3>' +
       '<div class="mdeditor-tab item-cards-tab today-cards-tab"><div class="item-cards-grid" id="' + GRID_ID + '"></div></div>' +
-      '<div class="mdeditor-fab-row">' +
+      '<div class="mdeditor-fab-row fab-row-ext">' +
       '<button type="button" class="mdeditor-fab-btn" id="todayToggleBtn"></button>' +
       '<span class="today-flt-wrap"><button type="button" class="mdeditor-fab-btn" id="' + FLT_BTN_ID + '" aria-haspopup="menu" aria-expanded="false" aria-label="Какие карточки показывать">' + FLT_SVG + '</button></span>' +
       '<button type="button" class="mdeditor-fab-btn" id="todayDefaultsBtn" title="Вид карточек по умолчанию" aria-label="Вид карточек по умолчанию">' + DFL_SVG + '</button>' +
+      // «Аа» — размер текста экрана: справа от «домика» в колонке вкладок (modals.css, как «Аа» блокнота и ридера); ползунок — после ряда (FS_BAR_HTML)
+      '<span class="mdeditor-fontsize-wrap" id="todayFontSizeWrap"><button type="button" class="mdeditor-fab-btn mdeditor-fab-btn-text" id="todayFontSizeBtn" title="Размер текста" aria-label="Размер текста">Аа</button></span>' +
       '<span class="today-flt-wrap"><button type="button" class="mdeditor-fab-btn" id="' + ADD_BTN_ID + '" title="Добавить" aria-haspopup="menu" aria-expanded="false" aria-label="Добавить">' + ADD_SVG + '</button></span>' +
-      '<button type="button" class="mdeditor-fab-btn" id="todayHomeBtn" title="Сейчас" aria-label="К текущему времени">' + HOME_SVG + '</button></div>';
+      (window.LTFullscreen ? window.LTFullscreen.btnHtml("todayFullscreenBtn") : '') + // полноэкранный режим — сразу слева от «домика»
+      '<button type="button" class="mdeditor-fab-btn" id="todayHomeBtn" title="Сейчас" aria-label="К текущему времени">' + HOME_SVG + '</button></div>' +
+      FS_BAR_HTML;
     var homeBtn = document.getElementById("todayHomeBtn");
     if(homeBtn) homeBtn.addEventListener("click", goNow);
     var tglBtn = document.getElementById("todayToggleBtn");
@@ -1884,7 +1999,10 @@
     fltBind();
     addBind();
     swBind();
+    if(window.LTFullscreen) window.LTFullscreen.bind("todayFullscreenBtn");
+    fsBind();
     document.getElementById("todayTitle").textContent = titleText();
+    fsApply(); // свой размер текста — до первой отрисовки карточек, чтобы они не перескакивали
     pt("каркас");
 
     diaryActiveId = "";
@@ -1935,7 +2053,7 @@
   function swipeStartOk(t){
     var c = scrollHost();
     if(!t || !t.closest || !c || !c.contains(t)) return false;
-    if(t.closest("input,textarea,select,[contenteditable=''],[contenteditable='true'],.mdeditor-fab-row,.today-add-menu,.today-flt-menu")) return false;
+    if(t.closest("input,textarea,select,[contenteditable=''],[contenteditable='true'],.mdeditor-fab-row,.fontsize-bar,.today-add-menu,.today-flt-menu")) return false;
     for(var el = t; el && el !== c; el = el.parentNode){
       if(el.nodeType !== 1) continue;
       if(el.scrollWidth > el.clientWidth + 2){
@@ -2091,6 +2209,7 @@
   function renderEntry(a, opt){
     var r = resume;
     resume = null;
+    fsOpen = false; // ползунок размера текста при входе на экран закрыт
     if(opt && opt.back && r && a){
       api = a;
       if(r.vt){ rootToday = !!r.root; showDay(a, r.vt); } else render(a);
@@ -2101,6 +2220,7 @@
   }
   // уходим с вкладки «Сегодня» (на заметку, ИПКД, другую вкладку): запоминаем показанный день и прокрутку — для возврата «назад»
   function leave(){
+    fsOpen = false;
     if(!api || !grid() || !document.getElementById("todayTitle")){ resume = null; return; }
     resume = { vt: viewTs, root: rootToday, top: savedScroll() };
   }

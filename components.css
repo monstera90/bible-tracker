@@ -1,5 +1,6 @@
 /* ===========================================================================
    components.css
+   Версия: 28.3 (09.12) — ползунок размера текста экрана «Сегодня» (`#todayFontSizeBar`, today.js 18.0) в окне без бокового ряда (`.notes-wide`) стоит так же, как ползунок «QR-кодов»: правый край — как у «домика» (в правило с `.item-cards-tab .fontsize-bar` добавлен `#todayFontSizeBar`). Откат: components.css 28.2.
    Версия: 28.2 (07.12) — карточка погоды (itemcards.js 57.0, today.js 7.3): `.wx-card` и `.wx-*` — размер и вид как у карточки задачи (рамка, скругление, пергамент, корешок слева, высота = ширина / --tc-ratio, шрифт от ширины); заменили прежние `.scan-weather-*`. Откат: components.css 28.1.
    Версия: 28.1 (07.12)
    Версия: 28.0 (05.12) — карточка «Помодоро» (itemcards.js 56.0): лицо как у таймера (`.item-card-pomodoro .item-card-front`, `.item-card-timer-svg`, подпись `.tf-cap`), строки формы «−/+» (`.item-pomo-*`). Откат: components.css 27.9.
@@ -4799,7 +4800,8 @@ body::after{
   inset-inline-end:calc(var(--fab-gap, 8px) + var(--notes-wide-extra, 0px));
 }
 .settings-modal-overlay.notes-wide .item-cards-tab .fontsize-bar,
-.settings-modal-overlay.notes-wide .books-list-tab .fontsize-bar{
+.settings-modal-overlay.notes-wide .books-list-tab .fontsize-bar,
+.settings-modal-overlay.notes-wide #todayFontSizeBar{
   inset-inline-end:calc(var(--fab-gap, 8px) + var(--notes-wide-extra, 0px));
   width:calc(100% - var(--fab-gap, 8px) * 2 - var(--notes-wide-extra, 0px));
 }
