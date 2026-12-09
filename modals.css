@@ -605,6 +605,7 @@
   }
   .settings-modal-box:has(> #settingsTabContent > .mdeditor-tab),
   .settings-modal-box:has(> #settingsTabContent > .book-reader-tab),
+  .settings-modal-box:has(> #settingsTabContent > .pe-root),
   .settings-modal-box:has(> #settingsTabContent > #deskTabRoot){
     padding-left:0;
     padding-right:0;

@@ -1,6 +1,8 @@
 /* ===========================================================================
    photoedit.js
-   Версия: 1.0 (30.11)
+   Версия: 2.0 (09.12) — кнопки панели инструментов стали пиктограммами в стиле нижнего ряда (.mdeditor-fab-btn); название и значение
+   всплывают на время настройки (#peTip). Окно во всю ширину, как «Стол» (modals.css); фото проходит под кнопками, подложки нет:
+   панель лежит поверх, при 100% кадр вписан над ней (bottomInset). Откат: photoedit.js 1.0 + modals.css.
    Вкладка «Редактор фото» (set2s_18, кнопка settingsTabSet2Btn18; боковой ряд «Инструменты», под «Изменением
    размера изображения»). Полностью в браузере, без сервера: открываете фото (скрепка), правите, сохраняете (стрелка вниз)
    — получается новый файл «<имя>_edit.jpg/.png», исходник не трогается.
@@ -44,6 +46,43 @@ window.initPhotoEditModule = function(deps){
     save: deps.DOWNLOAD_ICON_SVG || '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v11"></path><path d="M7.5 10.5L12 15l4.5-4.5"></path><path d="M4.5 18.5h15"></path></svg>',
     clip: deps.PAPERCLIP_ICON_SVG || ""
   };
+
+  function svg(body){ return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">' + body + '</svg>'; }
+  function box(w, h, extra){ return svg('<rect x="' + (12 - w / 2) + '" y="' + (12 - h / 2) + '" width="' + w + '" height="' + h + '" rx="1.5"' + (extra || '') + '></rect>'); }
+  var PI = {
+    brightness: svg('<circle cx="12" cy="12" r="4"></circle><path d="M12 2.5v2.5M12 19v2.5M2.5 12H5M19 12h2.5M5.3 5.3L7 7M17 17l1.7 1.7M5.3 18.7L7 17M17 7l1.7-1.7"></path>'),
+    contrast: svg('<circle cx="12" cy="12" r="8.5"></circle><path d="M12 3.5a8.5 8.5 0 0 1 0 17z" fill="currentColor"></path>'),
+    saturation: svg('<path d="M12 3.5s6 6.4 6 10.8a6 6 0 0 1-12 0C6 9.9 12 3.5 12 3.5z"></path><path d="M6.2 14.5h11.6"></path>'),
+    ambiance: svg('<circle cx="12" cy="12" r="3"></circle><circle cx="12" cy="12" r="8.5" stroke-dasharray="2.2 3.2"></circle>'),
+    highlights: svg('<path d="M3 17h18M6.5 17a5.5 5.5 0 0 1 11 0M12 5v3M4.8 9.2l2 2M19.2 9.2l-2 2"></path>'),
+    shadows: svg('<path d="M19.5 14.5A8 8 0 0 1 9.5 4.5a8 8 0 1 0 10 10z"></path>'),
+    warmth: svg('<path d="M14 14.5V5a2 2 0 0 0-4 0v9.5a4 4 0 1 0 4 0z"></path><path d="M12 10v7"></path>'),
+    structure: svg('<path d="M12 3.5l8.5 4.5-8.5 4.5L3.5 8z"></path><path d="M3.5 12.5L12 17l8.5-4.5M3.5 16.5L12 21l8.5-4.5"></path>'),
+    free: box(16, 16, ' stroke-dasharray="3.2 3"'),
+    orig: svg('<rect x="3.5" y="5" width="17" height="14" rx="2"></rect><circle cx="9" cy="10" r="1.5"></circle><path d="M5 18l5-5 3 3 3-3 4 4"></path>'),
+    "1:1": box(14, 14), "4:3": box(17, 12.75), "3:4": box(12.75, 17), "16:9": box(19, 10.7), "9:16": box(10.7, 19),
+    rotate: svg('<rect x="3.5" y="11" width="11" height="9.5" rx="1.5"></rect><path d="M9 4.5h5a5 5 0 0 1 5 5V13"></path><path d="M11.5 2L9 4.5 11.5 7M16.5 10.5L19 13l2.5-2.5"></path>'),
+    apply: svg('<path d="M4.5 12.5l5 5 10-11"></path>')
+  };
+  PI.sharpness = ICON.sharp;
+  PI.angle = ICON.level;
+  var TOOL_NAMES = { tune: "Коррекция", sharpen: "Резкость", crop: "Обрезка", straighten: "Горизонт" };
+  var NAMES = { structure: "Структура", sharpness: "Резкость", angle: "Угол" };
+  var PANEL_RESERVE = 80; // высота панели над нижним рядом: при 100% кадр вписывается выше неё
+  var tipTimer = 0;
+
+  // всплывающая подпись над панелью
+  function tip(text){
+    var t = q("peTip");
+    if(!t) return;
+    clearTimeout(tipTimer);
+    t.textContent = text;
+    t.classList.add("on");
+    tipTimer = setTimeout(function(){ t.classList.remove("on"); }, 1500);
+  }
+  function ibHtml(attr, val, name, icon, cls){
+    return '<button type="button" class="mdeditor-fab-btn pe-ib' + (cls || "") + '" ' + attr + '="' + val + '" title="' + name + '" aria-label="' + name + '">' + icon + '</button>';
+  }
 
   // параметры вкладки «Коррекция»: [ключ, подпись]
   var TUNE = [
@@ -97,14 +136,14 @@ window.initPhotoEditModule = function(deps){
     var st = document.createElement("style");
     st.id = "peTabStyle";
     st.textContent =
-      ".pe-root{position:relative;display:flex;flex-direction:column;flex:1 1 auto;min-height:0;box-sizing:border-box;padding-bottom:calc(var(--fab-size,31px) + var(--fab-gap,8px) * 2);color:var(--wood,#5b4a8a);}" +
-      ".pe-stage{position:relative;flex:1 1 auto;min-height:140px;overflow:hidden;border-radius:6px;background:rgba(127,127,127,.2);" +
+      ".pe-root{position:relative;display:flex;flex-direction:column;flex:1 1 auto;min-height:0;color:var(--wood,#5b4a8a);}" +
+      ".pe-stage{position:relative;flex:1 1 auto;min-height:140px;overflow:hidden;background:rgba(127,127,127,.2);" +
         "-ms-touch-action:none;touch-action:none;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;-webkit-tap-highlight-color:transparent;}" +
       ".pe-layer{position:absolute;left:0;top:0;width:100%;height:100%;-webkit-transform-origin:0 0;transform-origin:0 0;}" +
       ".pe-canvas{position:absolute;display:none;pointer-events:none;}" +
       ".pe-hint{position:absolute;left:0;right:0;top:40%;padding:0 20px;text-align:center;font-size:15px;line-height:1.45;opacity:.85;}" +
       ".pe-badge{position:absolute;top:8px;right:8px;z-index:7;display:none;padding:5px 10px;border-radius:14px;font-size:13px;font-weight:700;background:rgba(0,0,0,.65);color:#fff;}" +
-      ".pe-toast{position:absolute;left:10px;right:10px;bottom:8px;z-index:8;padding:7px 10px;border-radius:8px;text-align:center;font-size:13px;background:rgba(0,0,0,.72);color:#fff;pointer-events:none;opacity:0;-webkit-transition:opacity .2s;transition:opacity .2s;}" +
+      ".pe-toast{position:absolute;left:10px;right:10px;top:44px;z-index:8;padding:7px 10px;border-radius:8px;text-align:center;font-size:13px;background:rgba(0,0,0,.72);color:#fff;pointer-events:none;opacity:0;-webkit-transition:opacity .2s;transition:opacity .2s;}" +
       ".pe-toast.on{opacity:1;}" +
       ".pe-grid{position:absolute;display:none;pointer-events:none;z-index:3;background-image:linear-gradient(to right,rgba(255,255,255,.6) 1px,transparent 1px),linear-gradient(to bottom,rgba(255,255,255,.6) 1px,transparent 1px);background-size:16.6667% 16.6667%;}" +
       ".pe-crop{position:absolute;display:none;z-index:4;box-sizing:border-box;border:2px solid #fff;box-shadow:0 0 0 4000px rgba(0,0,0,.55);pointer-events:none;}" +
@@ -125,29 +164,21 @@ window.initPhotoEditModule = function(deps){
       ".pe-crop b.l{left:-4px;}" +
       ".pe-crop b.r{right:-4px;}" +
       ".pe-crop.locked b.e{display:none;}" +
-      ".pe-panel{flex:0 0 auto;padding-top:6px;}" +
-      ".pe-note{font-size:14px;line-height:1.4;opacity:.85;padding:6px 2px;text-align:center;}" +
-      ".pe-chips{display:flex;gap:6px;overflow-x:auto;overflow-y:hidden;padding:2px 1px 6px;scrollbar-width:none;-ms-overflow-style:none;-webkit-overflow-scrolling:touch;}" +
-      ".pe-chips::-webkit-scrollbar{display:none;width:0;height:0;}" +
-      ".pe-chip{position:relative;flex:0 0 auto;height:28px;padding:0 11px;box-sizing:border-box;border-radius:8px;font:inherit;font-size:14px;line-height:1;white-space:nowrap;" +
-        "border:1px solid var(--groove-shadow,rgba(0,0,0,.35));background:#fffef8;color:var(--wood,#5b4a8a);box-shadow:0 1px 3px rgba(0,0,0,.2);-webkit-tap-highlight-color:transparent;}" +
-      ".pe-chip.on{background:var(--wood,#5b4a8a);color:var(--parchment,#fff);border-color:var(--wood-dark,#3d3260);}" +
-      ".pe-chip.mod:after{content:'';position:absolute;top:3px;right:3px;width:6px;height:6px;border-radius:50%;background:#7F00FF;}" +
-      ".pe-row{display:flex;align-items:center;gap:8px;min-height:34px;}" +
-      ".pe-lab{flex:0 0 auto;min-width:76px;font-size:14px;}" +
-      ".pe-val{flex:0 0 auto;min-width:46px;text-align:right;font-size:14px;font-variant-numeric:tabular-nums;}" +
-      ".pe-range{-webkit-appearance:none;appearance:none;flex:1 1 auto;min-width:0;height:30px;margin:0;background:transparent;}" +
-      ".pe-range::-webkit-slider-runnable-track{height:4px;border-radius:2px;background:rgba(127,127,127,.6);}" +
+      ".pe-panel{position:absolute;left:var(--fab-gap,8px);right:var(--fab-gap,8px);bottom:calc(var(--fab-size,31px) + var(--fab-gap,8px) * 2);z-index:6;pointer-events:none;}" +
+      ".pe-tip{position:absolute;left:50%;bottom:100%;margin-bottom:8px;-webkit-transform:translate(-50%,4px);transform:translate(-50%,4px);padding:5px 12px;border-radius:14px;font-size:13px;white-space:nowrap;background:rgba(0,0,0,.68);color:#fff;font-variant-numeric:tabular-nums;opacity:0;pointer-events:none;-webkit-transition:opacity .2s,-webkit-transform .2s;transition:opacity .2s,transform .2s;}" +
+      ".pe-tip.on{opacity:1;-webkit-transform:translate(-50%,0);transform:translate(-50%,0);}" +
+      ".pe-btns{display:flex;flex-wrap:wrap;justify-content:center;margin:0 -3px;}" +
+      ".pe-btns .pe-ib{position:relative;margin:3px;padding:0;}" +
+      ".pe-ib.mod:after{content:'';position:absolute;top:2px;right:2px;width:6px;height:6px;border-radius:50%;background:#7F00FF;}" +
+      ".pe-row{display:flex;align-items:center;gap:8px;min-height:34px;margin-top:3px;}" +
+      ".pe-row .pe-ib{pointer-events:auto;}" +
+      ".pe-lab{flex:0 0 auto;display:flex;align-items:center;justify-content:center;width:var(--fab-size,31px);height:var(--fab-size,31px);box-sizing:border-box;border-radius:8px;background:#fffef8;border:1px solid var(--groove-shadow,rgba(0,0,0,.35));box-shadow:0 2px 6px rgba(0,0,0,.28);}" +
+      ".pe-lab svg{width:16px;height:16px;}" +
+      ".pe-range{pointer-events:auto;-webkit-appearance:none;appearance:none;flex:1 1 auto;min-width:0;height:30px;margin:0;background:transparent;}" +
+      ".pe-range::-webkit-slider-runnable-track{height:4px;border-radius:2px;background:rgba(127,127,127,.85);box-shadow:0 0 0 1px rgba(255,255,255,.7);}" +
       ".pe-range::-webkit-slider-thumb{-webkit-appearance:none;appearance:none;box-sizing:border-box;width:26px;height:26px;margin-top:-11px;border-radius:50%;background:#fffef8;border:2px solid var(--wood,#5b4a8a);box-shadow:0 1px 4px rgba(0,0,0,.4);}" +
-      ".pe-range::-moz-range-track{height:4px;border-radius:2px;background:rgba(127,127,127,.6);}" +
-      ".pe-range::-moz-range-thumb{box-sizing:border-box;width:22px;height:22px;border-radius:50%;background:#fffef8;border:2px solid var(--wood,#5b4a8a);}" +
-      ".pe-reset,.pe-act{flex:0 0 auto;height:var(--fab-size,31px);box-sizing:border-box;border-radius:8px;font:inherit;font-size:14px;" +
-        "border:1px solid var(--groove-shadow,rgba(0,0,0,.35));background:#fffef8;color:var(--wood,#5b4a8a);box-shadow:0 2px 6px rgba(0,0,0,.28);-webkit-tap-highlight-color:transparent;}" +
-      ".pe-reset{width:var(--fab-size,31px);padding:7px;display:flex;align-items:center;justify-content:center;}" +
-      ".pe-reset svg{width:100%;height:100%;}" +
-      ".pe-acts{display:flex;gap:8px;align-items:center;}" +
-      ".pe-act{flex:1 1 0;min-width:0;padding:0 8px;white-space:nowrap;}" +
-      ".pe-act.ok{background:var(--wood,#5b4a8a);color:var(--parchment,#fff);border-color:var(--wood-dark,#3d3260);}";
+      ".pe-range::-moz-range-track{height:4px;border-radius:2px;background:rgba(127,127,127,.85);box-shadow:0 0 0 1px rgba(255,255,255,.7);}" +
+      ".pe-range::-moz-range-thumb{box-sizing:border-box;width:22px;height:22px;border-radius:50%;background:#fffef8;border:2px solid var(--wood,#5b4a8a);}";
     document.head.appendChild(st);
   }
 
@@ -364,16 +395,23 @@ window.initPhotoEditModule = function(deps){
   }
 
   // ---------------------------------------------------------------- раскладка, зум
+  // высота, занятая кнопками снизу
+  function bottomInset(st){
+    var row = st.parentNode.parentNode.querySelector(".mdeditor-fab-row");
+    var need = ((row && row.offsetHeight) || 31) + 16 + PANEL_RESERVE;
+    return Math.min(need, Math.round(st.clientHeight * 0.5));
+  }
   function layoutStage(){
     var st = q("peStage"), cv = q("pePreview");
     if(!st || !cv || !S || !S.view) return;
     var sw = st.clientWidth, sh = st.clientHeight;
     if(!sw || !sh) return;
-    var sc = Math.min(sw / S.view.w, sh / S.view.h);
+    var free = sh - bottomInset(st);
+    var sc = Math.min(sw / S.view.w, free / S.view.h);
     fit.w = S.view.w * sc;
     fit.h = S.view.h * sc;
     fit.x = (sw - fit.w) / 2;
-    fit.y = (sh - fit.h) / 2;
+    fit.y = (free - fit.h) / 2;
     cv.style.left = fit.x + "px";
     cv.style.top = fit.y + "px";
     cv.style.width = fit.w + "px";
@@ -393,7 +431,7 @@ window.initPhotoEditModule = function(deps){
     if(!st || !layer) return;
     Z.z = clamp(Z.z, MIN_Z, MAX_Z);
     Z.tx = clampAxis(Z.tx, fit.x, fit.w, st.clientWidth);
-    Z.ty = clampAxis(Z.ty, fit.y, fit.h, st.clientHeight);
+    Z.ty = clampAxis(Z.ty, fit.y, fit.h, st.clientHeight - bottomInset(st));
     var tr = (Z.z === 1 && Math.abs(Z.tx) < 0.5 && Math.abs(Z.ty) < 0.5) ? "" : "translate(" + Z.tx.toFixed(1) + "px," + Z.ty.toFixed(1) + "px) scale(" + Z.z.toFixed(4) + ")";
     layer.style.webkitTransform = tr;
     layer.style.transform = tr;
@@ -662,30 +700,28 @@ window.initPhotoEditModule = function(deps){
   }
   function rowHtml(key, label, min, max, step){
     return '<div class="pe-row">' +
-      (label ? '<span class="pe-lab">' + label + '</span>' : '') +
-      '<input type="range" class="pe-range" data-k="' + key + '" min="' + min + '" max="' + max + '" step="' + step + '" value="' + getVal(key) + '">' +
-      '<span class="pe-val" data-v="' + key + '">' + fmtVal(key) + '</span>' +
-      '<button type="button" class="pe-reset" data-r="' + key + '" title="Сбросить">' + ICON.reset + '</button>' +
+      (label ? '<span class="pe-lab" title="' + label + '">' + PI[key] + '</span>' : '') +
+      '<input type="range" class="pe-range" data-k="' + key + '" aria-label="' + paramName(key) + '" min="' + min + '" max="' + max + '" step="' + step + '" value="' + getVal(key) + '">' +
+      ibHtml("data-r", key, "Сбросить", ICON.reset) +
     '</div>';
   }
-  function tuneLabel(key){
+  function paramName(key){
+    if(NAMES[key]) return NAMES[key];
     for(var i = 0; i < TUNE.length; i++) if(TUNE[i][0] === key) return TUNE[i][1];
     return key;
   }
+  function tipValue(key){ tip(paramName(key) + "  " + fmtVal(key)); }
 
   function renderPanel(){
-    var panel = q("pePanel");
+    var panel = q("peControls");
     if(!panel) return;
-    if(!S || !S.img){
-      panel.innerHTML = '<div class="pe-note">Откройте фото кнопкой со скрепкой.</div>';
-      return;
-    }
+    if(!S || !S.img){ panel.innerHTML = ""; return; }
     var html = "", i;
     if(S.mode === "tune"){
-      html = '<div class="pe-chips">';
+      html = '<div class="pe-btns">';
       for(i = 0; i < TUNE.length; i++){
         var k = TUNE[i][0];
-        html += '<button type="button" class="pe-chip' + (S.tuneKey === k ? " on" : "") + (S.p[k] !== 0 ? " mod" : "") + '" data-t="' + k + '">' + TUNE[i][1] + '</button>';
+        html += ibHtml("data-t", k, TUNE[i][1], PI[k], (S.tuneKey === k ? " pressed" : "") + (S.p[k] !== 0 ? " mod" : ""));
       }
       html += '</div>' + rowHtml(S.tuneKey, "", -100, 100, 1);
     } else if(S.mode === "sharpen"){
@@ -693,12 +729,12 @@ window.initPhotoEditModule = function(deps){
     } else if(S.mode === "straighten"){
       html = rowHtml("angle", "Угол", -45, 45, 0.1);
     } else if(S.mode === "crop"){
-      html = '<div class="pe-chips">';
-      for(i = 0; i < ASPECTS.length; i++) html += '<button type="button" class="pe-chip' + (S.aspect === ASPECTS[i][0] ? " on" : "") + '" data-a="' + ASPECTS[i][0] + '">' + ASPECTS[i][1] + '</button>';
-      html += '</div><div class="pe-acts">' +
-        '<button type="button" class="pe-act" data-act="rot">Повернуть 90°</button>' +
-        '<button type="button" class="pe-act" data-act="full">Сбросить</button>' +
-        '<button type="button" class="pe-act ok" data-act="apply">Применить</button></div>';
+      html = '<div class="pe-btns">';
+      for(i = 0; i < ASPECTS.length; i++) html += ibHtml("data-a", ASPECTS[i][0], ASPECTS[i][1], PI[ASPECTS[i][0]], S.aspect === ASPECTS[i][0] ? " pressed" : "");
+      html += '</div><div class="pe-btns">' +
+        ibHtml("data-act", "rot", "Повернуть на 90°", PI.rotate) +
+        ibHtml("data-act", "full", "Сбросить рамку", ICON.reset) +
+        ibHtml("data-act", "apply", "Применить", PI.apply, " pressed") + '</div>';
     }
     panel.innerHTML = html;
   }
@@ -710,8 +746,7 @@ window.initPhotoEditModule = function(deps){
       if(!S || !el || !el.getAttribute || !el.classList.contains("pe-range")) return;
       var key = el.getAttribute("data-k");
       setVal(key, parseFloat(el.value));
-      var vEl = panel.querySelector('[data-v="' + key + '"]');
-      if(vEl) vEl.textContent = fmtVal(key);
+      tipValue(key);
       if(S.mode === "tune"){
         var chip = panel.querySelector('[data-t="' + key + '"]');
         if(chip) chip.classList.toggle("mod", S.p[key] !== 0);
@@ -730,13 +765,15 @@ window.initPhotoEditModule = function(deps){
       while(el && el !== panel && !(el.getAttribute && (el.getAttribute("data-t") || el.getAttribute("data-a") || el.getAttribute("data-act") || el.getAttribute("data-r")))) el = el.parentNode;
       if(!el || el === panel) return;
       var v;
-      if((v = el.getAttribute("data-t"))){ S.tuneKey = v; renderPanel(); }
-      else if((v = el.getAttribute("data-a"))){ setAspect(v); }
+      if((v = el.getAttribute("data-t"))){ S.tuneKey = v; renderPanel(); tipValue(v); }
+      else if((v = el.getAttribute("data-a"))){ tip(el.title); setAspect(v); }
       else if((v = el.getAttribute("data-r"))){
         setVal(v, 0);
         renderPanel();
         requestRender();
+        tipValue(v);
       } else if((v = el.getAttribute("data-act"))){
+        tip(el.title);
         if(v === "rot") rotate90();
         else if(v === "full") resetCropFrame();
         else if(v === "apply"){ setMode("tune"); }
@@ -753,9 +790,10 @@ window.initPhotoEditModule = function(deps){
     if(S.mode === "crop") commitCrop();
     S.mode = m;
     S.quick = false;
-    if(m === "crop"){ S.aspect = "free"; startCrop(); }
+    if(m === "crop"){ S.aspect = "free"; startCrop(); Z.z = 1; Z.tx = 0; Z.ty = 0; applyZoom(); } // рамка целиком над кнопками
     syncUi();
     render();
+    tip(TOOL_NAMES[m]);
   }
 
   function syncUi(){
@@ -864,7 +902,7 @@ window.initPhotoEditModule = function(deps){
           '<div class="pe-badge" id="peBadge">100%</div>' +
           '<div class="pe-toast" id="peToast"></div>' +
         '</div>' +
-        '<div class="pe-panel" id="pePanel"></div>' +
+        '<div class="pe-panel" id="pePanel"><div class="pe-tip" id="peTip"></div><div id="peControls"></div></div>' +
         '<input type="file" id="peFileInput" accept="image/*" style="display:none;">' +
       '</div>' +
       '<div class="mdeditor-fab-row">' +
