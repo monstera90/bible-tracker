@@ -1,5 +1,6 @@
 /* ===========================================================================
    today.js
+   Версия: 18.5 (09.12) — карточка ИПКД на «Сегодня» стала современнее: мягкий фиолетовый градиент вместо плоского фона, прозрачная рамка и лёгкая тень, значок-капля с градиентом и ореолом, стрелка в круге, «Открыть ИПКД ›» таблеткой, в раскрытом виде и в длинной карточке — просторнее строки и крупная кавычка-водяной знак внизу слева. Размеры, высоты и поведение (fitCompact, раскрытие, нажатие) не менялись, только оформление (`.tc-ipkd`, `.tc-ipkd-long`). Откат: today.js 18.4.
    Версия: 18.4 (09.12) — карточка ИПКД на планшете (от 788 px, 2 и больше колонок): рядом с короткой карточкой (первый абзац) — длинная: следующий за ним абзац публикации, он один и длиннее. Это не стандартный размер, а развёрнутый — как у правимой карточки: текст целиком, высота не меньше раскрытой карточки (ширина колонки / --tc-ratio) и дальше по тексту (`.tc-ipkd-long`, `fitCompact` ставит минимум). Строка ИПКД стала сеткой с теми же колонками и зазором, что у ленты (короткая — в первой колонке, длинная — во второй, ячейки `.today-ipkd-cell`); на узком экране длинной карточки нет, всё как было. Нажатие на длинную открывает ИПКД. Данные — `api.ipkdPreviewPair` (my.js 184.1); без него работает как раньше. Откат: today.js 18.3.
    Версия: 18.3 (09.12) — лента «Сегодня» на большом экране выкладывается колонками, как карточки задач на вкладках задач (`.task-grid-list`): от 788 px — 2 колонки, от 1182 — 3, от 1576 — 4 (одна колонка на узких экранах и в старом WebView без CSS Grid — как раньше). Порядок карточек тот же (слева направо, затем строкой ниже); красная линия «сейчас» и строка «N задач выполнено» — на всю строку сетки; размеры карточек считаются от ширины их колонки (fitCompact/fitWeather), при повороте и изменении окна пересчитываются (relayout). Откат: today.js 18.2.
    Версия: 18.2 (09.12) — (1) выполненные задачи на «Сегодня» — не серые, а салатовые (цвета палитры приложения: заливка #c9ecb0, значок и полоса #9cdb4e, как в палитре цветов привычек): строка, раскрытая архивная карточка и строка-группа «N задач выполнено». (2) «Привет» агентам: отправленный — салатовый потемнее (#9cdb4e); не отправленный (в т.ч. «не всем», «ждёт токенов», «агентов нет») — красная плашка со светящейся каймой (`.tc-hello-bad`, мягкое мерцание); отправляется и будущий — как были. (3) Задача календаря в ленте «Сегодня» — обычная карточка задачи (как задача агенту: строка, под ней настоящая карточка со всеми кнопками — закрепить, открепить, двойное нажатие «выполнить» и т. д.), а не блок события календаря; блок события остаётся, только если задачи уже нет (удалена). Откат: today.js 18.1.
@@ -211,7 +212,7 @@
       ".today-auto-diary .task-body.task-card > .task-text-view{white-space:pre-wrap;}" +
       ".today-auto-diary .today-diary-edit{box-sizing:border-box;display:block;flex:1 0 auto;width:100%;min-height:1.5em;margin:0;padding:5px var(--tc-pad-r,14px) 0 var(--tc-pad-l,23px);border:0;border-radius:0;outline:none;background:transparent;resize:none;overflow:hidden;font:inherit;color:inherit;line-height:inherit;-webkit-appearance:none;appearance:none;}" +
       ".today-auto-diary .today-diary-edit::placeholder{color:var(--ink-soft,#888);opacity:.7;}" +
-      ".today-ipkd-row{overflow:hidden;padding:6px 0 6px;}" +
+      ".today-ipkd-row{overflow:hidden;padding:6px 0 9px;}" +
       // длинная карточка ИПКД (следующий абзац) — только на планшете: на узком экране скрыта. Вид — развёрнутая карточка: текст целиком, высота по тексту, не меньше раскрытой (fitCompact)
       ".today-ipkd-cell-long{display:none;}" +
       ".tc.tc-ipkd-long{height:auto;box-sizing:border-box;padding:10px 14px 12px 18px;cursor:pointer;white-space:pre-wrap;word-break:break-word;overflow:visible;font-weight:500;}" +
@@ -271,6 +272,15 @@
       "@keyframes todayHelloGlow{0%,100%{box-shadow:inset 0 0 8px 1px rgba(255,255,255,.35);}50%{box-shadow:inset 0 0 18px 4px rgba(255,255,255,.7);}}" +
       ".tc.tc-up{border-style:dashed;background:transparent;color:var(--ink-soft,var(--ink));}" +
       ".tc-ipkd .tc-title,.tc-ipkd .tc-more-t{font-style:italic;font-weight:500;}" +
+      ".tc-ipkd{isolation:isolate;border-color:rgba(141,120,223,.22);background-color:var(--parchment);background-image:linear-gradient(135deg,rgba(141,120,223,.22) 0%,rgba(141,120,223,.06) 55%,rgba(141,120,223,.13) 100%);box-shadow:0 2px 8px -2px rgba(141,120,223,.45),inset 0 1px 0 rgba(255,255,255,.35);-webkit-transition:-webkit-transform .15s ease;transition:transform .15s ease;}" +
+      ".tc-ipkd:active{-webkit-transform:scale(.992);transform:scale(.992);}" +
+      ".tc-ipkd .tc-badge{background:linear-gradient(145deg,#ab9cee,#7460d6) !important;color:#fff !important;box-shadow:0 0 0 3px rgba(141,120,223,.2);}" +
+      ".tc-ipkd .tc-chev{box-sizing:border-box;width:22px;height:22px;padding:3px;border-radius:50%;background:rgba(141,120,223,.18);opacity:.9;}" +
+      ".tc-ipkd .tc-gohint{padding:3px 10px;border-radius:999px;background:rgba(141,120,223,.2);opacity:1;letter-spacing:.2px;}" +
+      ".tc-ipkd .tc-more-t{line-height:1.42;}" +
+      ".tc.tc-ipkd-long{line-height:1.5;padding:12px 16px 14px 18px;}" +
+      ".tc-ipkd::before{content:\"“\";display:none;position:absolute;z-index:-1;left:8px;bottom:-24px;font:700 84px/1 Georgia,serif;color:rgba(141,120,223,.14);pointer-events:none;}" +
+      ".tc-ipkd.tc-open::before,.tc-ipkd-long::before{display:block;}" +
       ".tc-reg{height:0;overflow:hidden;-webkit-transition:height .22s ease;transition:height .22s ease;}" +
       ".tc-reg-in{padding-top:6px;}" +
       ".today-auto-task.is-done .tc{background-color:#c9ecb0;background-image:none;border-color:#9cdb4e;color:#26401a;}" +
