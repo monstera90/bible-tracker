@@ -1,4 +1,5 @@
 package com.app.lifetracker
+// Версия: 1.1 (09.12) — приложение вылетало («произошёл сбой») при перезапуске после установки обновления веб-части (кнопка «Перезагрузить приложение для установки обновлений» → recreate()) и при быстром «свернул — вернулся». Причина: onStop старого окна запускал службу дежурства ([ensure] → startForegroundService), а onStart нового окна тут же вызывал [stopAll] → stopService: служба успевала создаться, но не успевала перейти на передний план, и система убивала процесс (ForegroundServiceDidNotStartInTimeException / «did not then call Service.startForeground()»). Теперь: (1) служба сразу в onCreate переходит на передний план; (2) [stopAll] не зовёт stopService, пока запуск «свежий» ([START_SAFE_MS]) — служба сама закрывается в step(), увидев, что приложение на экране; (3) вызовы служб обёрнуты так, что сбой запуска не роняет процесс. Откат: LanKeep.kt 1.0.
 // Версия: 1.0 (08.12) — синхронизация по Wi-Fi / точке доступа при заблокированном экране и свёрнутом приложении («дежурный режим»).
 //
 // Зачем. Раньше обмен по Wi-Fi ([LanSync]) работал только пока приложение на экране: при сворачивании страница останавливала приём, а WebView
@@ -100,6 +101,8 @@ object LanKeep {
 
     private const val REQUEST_ALARM = 7461
     private const val RELAUNCH_EVERY_MS = 5L * 60_000L
+    /** Столько после запуска службы её нельзя останавливать извне: она ещё может не успеть вызвать startForeground (иначе система убьёт процесс). */
+    private const val START_SAFE_MS = 15_000L
 
     /** Страница просит дежурства (галочки включены). */
     @Volatile var wanted = false
@@ -118,6 +121,7 @@ object LanKeep {
     /** Граница, окно которой закрыто досрочно (со всеми уже сверились). */
     @Volatile var closedBoundary = 0L
     @Volatile private var lastRelaunchAt = 0L
+    @Volatile private var lastStartAt = 0L
     private var pulse: PowerManager.WakeLock? = null
 
     class Power(val charging: Boolean, val pct: Int, val saver: Boolean)
@@ -178,7 +182,14 @@ object LanKeep {
     }
 
     private fun stopAll(app: Context) {
-        try { app.stopService(Intent(app, LanKeepService::class.java)) } catch (e: Exception) { }
+        // Службу, запущенную только что (свернули и сразу вернулись; recreate() после обновления), останавливать нельзя: она ещё не перешла на
+        // передний план, и система роняет приложение. Она сама закроется в step(): приложение на экране ([foreground]) или дежурство не нужно ([wanted]).
+        val fresh = System.currentTimeMillis() - lastStartAt < START_SAFE_MS
+        if (!fresh) {
+            try { app.stopService(Intent(app, LanKeepService::class.java)) } catch (e: Exception) { }
+        } else if (serviceUp) {
+            try { app.startService(Intent(app, LanKeepService::class.java).setAction(ACTION_START)) } catch (e: Exception) { } // толчок: step() увидит, что пора закрываться
+        }
         schedule(app, 0L)
         currentBoundary = 0L
         closedBoundary = 0L
@@ -195,6 +206,7 @@ object LanKeep {
     private fun startService(app: Context): Boolean = try {
         val i = Intent(app, LanKeepService::class.java).setAction(ACTION_START)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !serviceUp) app.startForegroundService(i) else app.startService(i)
+        lastStartAt = System.currentTimeMillis()
         true
     } catch (e: Exception) {
         false
@@ -358,6 +370,7 @@ class LanKeepService : Service() {
     override fun onCreate() {
         super.onCreate()
         LanKeep.serviceUp = true
+        enterForeground("Жду устройства рядом") // сразу: если службу тут же остановят, система не должна остаться без startForeground
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
