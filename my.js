@@ -1,6 +1,7 @@
 /* ===========================================================================
    my.js
    Основная логика приложения «График чтения Библии»
+    Версия: 183.0 (09.12) — структурная правка: видео и любые файлы можно прикреплять к заметкам «Моего блокнота» (mdeditor.js 29.0, taskfiles.js 1.1): та же скрепка, то же хранилище (OPFS `taskfiles/`), те же виды реестра `tvideo`/`tfile`, те же пиктограммы и правила, что у задач. В заметке видео — простой плеер (играть/пауза и линия перемотки), остальное — карточка с пиктограммой и именем; открывается встроенными средствами, иначе системный выбор программы. Видео через интернет НЕ ходят никогда (ни реестр, ни байты, ни метка удаления: `isVideoCloudBlocked`, гейт в `registerFileInRegistry`/`registerFileDeletion`/`syncFileRegistry`; раньше небольшие видео задач могли идти через облако), только по Wi-Fi по галочке «Передавать через вай-фай видео…». Остальные файлы — как у задач (небольшие через облако при включённой облачной галочке, по Wi-Fi любого размера). Экспорт: в окне экспорта новая галочка «Включить в архив видео из задач и заметок» (по умолчанию выключена — архив с видео бывает огромным); остальные файлы вложений в архив входят, как и раньше. Удаление: `TaskFiles.deleteForText(текст)` теперь смотрит и тексты заметок (`MdEditor.getAllNoteTexts`), пока заметки не загружены — ничего не стирает. Нужны mdeditor.js 29.0, taskfiles.js 1.1, components.css, sw.js. Откат: my.js 182.5.
     Версия: 182.6 (09.12) — нижний ряд вкладок на телефоне (экран ≤600px): если язычков больше 8, ряд сужается до ширины восьми язычков и листается (`updateGearRowScroll`, `GEAR_PHONE_MAX_TABS`); первый язычок по умолчанию спрятан за краем и открывается прокруткой. На широком экране все язычки видны, прокрутки нет. Откат: my.js 182.5, modals.css 24.16.
     Версия: 182.5 (09.12)
     Версия: 182.3 (08.12) — экран «Сегодня» (today.js 12.1): в `todayApiObject` добавлен `taskFit(body)` — переподгонка карточки задачи (`fitTaskActions`) после того, как today.js вставил в неё верхний ряд со временем. Откат: my.js 182.2.
@@ -4999,8 +5000,8 @@
       touchDeviceRegistry(); // отмечаемся живым устройством для реестра файлов
       deskCloudSyncSoon(3500); // раскладка «Стола» (desk.js 7.0): pull → сверка → push, чужие страницы — на стол
       syncFileRegistry("desk"); // картинки «Стола» — тот же реестр файлов, вид "desk"
-      syncFileRegistry("tvideo"); // видео и файлы из задач (taskfiles.js): только небольшие, при включённой облачной галочке
-      syncFileRegistry("tfile");
+      syncFileRegistry("tvideo"); // видео через интернет не ходят (isVideoCloudBlocked): вызов оставлен, он сразу выходит
+      syncFileRegistry("tfile");  // файлы из задач и заметок (taskfiles.js): только небольшие, при включённой облачной галочке
       syncFileRegistry("images"); // то же для картинок заметок — адаптер "images" зарегистрирован в mdeditor.js (registerFileRegistryAdapter в deps) и использует тот же RTDB-транспорт, что и книги
       syncGroupImageRegistry(); // групповой канал картинок общих задач — гейтится внутри на sharedGroup, вызов здесь не завязан на открытую вкладку "Общие задачи" (см. также вызов в refreshJointTasksData)
       // Успешно синхронизировались — если за время этого цикла набежало ещё одно изменение (см.
@@ -8393,7 +8394,12 @@
       log: function(m){ if(window.Debug) window.Debug.log(m); },
       onAdded: function(kind, id, name, size){ registerFileInRegistry(kind, id, name, size); },
       onRemoved: function(kind, id){ registerFileDeletion(kind, id); },
-      getAllTexts: function(){ return collectTaskAndCommentTextsForMediaScan(); },
+      // тексты задач, комментариев И заметок: файл стирается, только если на него не осталось ни одной ссылки; null — заметки ещё не загружены
+      getAllTexts: function(excludeNoteId){
+        var notes = (MdEditor && MdEditor.getAllNoteTexts) ? MdEditor.getAllNoteTexts(excludeNoteId) : [];
+        if(notes === null) return null;
+        return collectTaskAndCommentTextsForMediaScan().concat(notes);
+      },
       openImage: function(url, name){ if(MdEditor && MdEditor.openImageViewer) MdEditor.openImageViewer(url, name); },
       openBook: function(file){ openViewedBook(file); }
     });
@@ -9578,8 +9584,8 @@
         "bibleUserDisplayName_v1": "отображаемое имя в группе",
         "bibleFileSyncEnabled_v1": "переключатель облачной синхронизации картинок",
         "bibleBooksSyncEnabled_v1": "переключатель синхронизации книг по Wi-Fi",
-        "bibleLanVideoEnabled_v1": "переключатель передачи видео из задач по Wi-Fi",
-        "bibleLanFilesEnabled_v1": "переключатель передачи файлов из задач по Wi-Fi",
+        "bibleLanVideoEnabled_v1": "переключатель передачи видео из задач и заметок по Wi-Fi",
+        "bibleLanFilesEnabled_v1": "переключатель передачи файлов из задач и заметок по Wi-Fi",
         "bibleBooksLanStamps_v1": "метки добавления/удаления книг для обмена по Wi-Fi",
         "bibleFilesLanStamps_images_v1": "метки добавления/удаления картинок заметок для обмена по Wi-Fi",
         "bibleFilesLanStamps_desk_v1": "метки добавления/удаления картинок «Стола» для обмена по Wi-Fi",
@@ -9691,7 +9697,7 @@
       }
     },
     opfs: {
-      include: { "images": "картинки заметок (папка images/ в архиве)", "books": "книги (папка books/ в архиве)", "taskfiles": "видео и файлы, прикреплённые к задачам (папка taskfiles/ в архиве)" },
+      include: { "images": "картинки заметок (папка images/ в архиве)", "books": "книги (папка books/ в архиве)", "taskfiles": "видео и файлы, прикреплённые к задачам и заметкам (папка taskfiles/ в архиве)" },
       exclude: { "book_covers": "обложки создаются при первом открытии книги (решение заказчика)", "taskfiles_thumbs": "кадры видео для квадратиков, создаются заново" }
     },
     cacheApi: {
@@ -10124,6 +10130,7 @@
     return '<div class="modal-section">' +
       '<p class="modal-note">Скачает ZIP-архив со всеми вашими данными: прогресс чтения, настроение, достижение целей, задачи, тренировки (дата, километры, время, баллы), заметки (с картинками), книги и настройки устройства.</p>' +
       '<p class="modal-note">⚠️ Файл содержит код синхронизации — это ключ шифрования облачных данных. Храните файл как пароль и никому не отправляйте.</p>' +
+      '<label class="settings-row" style="display:flex;align-items:center;gap:8px;"><input type="checkbox" id="mExportVideoCb"><span>Включить в архив видео из задач и заметок (архив с видео может получиться очень большим)</span></label>' +
       '<button class="modal-btn" id="mExportData">Экспортировать личные данные</button>' +
       '</div>';
   }
@@ -10168,6 +10175,12 @@
         var bookFiles = results[1] || [];
         var deviceSettings = results[2] || null;
         var taskFileList = results[3] || [];
+        // видео — только если отмечена галочка в окне экспорта; остальные файлы вложений входят в архив всегда
+        var videoCb = document.getElementById("mExportVideoCb");
+        var withVideo = !!(videoCb && videoCb.checked);
+        if(!withVideo && window.TaskFiles){
+          taskFileList = taskFileList.filter(function(f){ return !TaskFiles.isVideoName(String(f.name || "").replace(/^[a-z0-9]{8,24}__/, "")); });
+        }
         // CRC больших файлов считается заранее (по кускам); zip без Zip64 не вмещает файл и весь архив больше ~4 ГБ — лишнее пропускается
         var ZIP_LIMIT = 4000 * 1024 * 1024, zipTotal = 0, skippedTaskFiles = [];
         zipTotal += imageFiles.reduce(function(a, f){ return a + f.data.length; }, 0) + bookFiles.reduce(function(a, f){ return a + f.data.length; }, 0);
@@ -10211,7 +10224,7 @@
           "Папка tasks/ — задачи (tasks.json), читаемая копия того же, что уже есть в rawState.data.\n" +
           "Папка images/ — картинки, вставленные в заметки.\n" +
           "Папка books/ — загруженные книги (fb2 и др.).\n" +
-          "Папка taskfiles/ — видео и файлы, прикреплённые к задачам (имя «<id>__<имя файла>»; в тексте задачи они отмечены как ⟦id|имя⟧).\n" +
+          "Папка taskfiles/ — видео и файлы, прикреплённые к задачам и заметкам (имя «<id>__<имя файла>»; в тексте задачи или заметки они отмечены как ⟦id|имя⟧). Видео входят в архив только если при экспорте была отмечена галочка.\n" +
           "- notesIndex: id заметок (чтобы после импорта заметки книг и «последняя открытая заметка» остались привязаны)\n" +
           "- deviceSettings: настройки устройства (переключатели интерфейса, ссылки S-89/workbooks, настройки flibusta, код синхронизации, размеры шрифта, даты открытия заметок). formatVersion раздела: " + DEVICE_SETTINGS_FORMAT_VERSION + ", формат архива: " + EXPORT_FORMAT_VERSION + ".\n" +
           "Не переносятся: подложка бланка S-89 (приходит через облако после ввода кода и первого открытия вкладки), обложки книг (создаются при первом открытии книги), кэши и технические ключи.\n"
@@ -10403,7 +10416,7 @@
     { key: "tasks", label: "Задачи", countFrom: null },
     { key: "images", label: "Картинки заметок", countFrom: "imageEntries" },
     { key: "books", label: "Книги", countFrom: "bookEntries" },
-    { key: "taskfiles", label: "Видео и файлы, прикреплённые к задачам (добавляются к имеющимся)", countFrom: "taskFileEntries" },
+    { key: "taskfiles", label: "Видео и файлы, прикреплённые к задачам и заметкам (добавляются к имеющимся)", countFrom: "taskFileEntries" },
     { key: "all", label: "Всё остальное (прогресс чтения, счётчик часов, настроение, цели, комментарии)", countFrom: null },
     { key: "device", label: "Настройки устройства и код синхронизации (после импорта приложение перезагрузится)", countFrom: null }
   ];
@@ -13950,6 +13963,9 @@
   function setLanVideoEnabled(value){
     try{ localStorage.setItem(LAN_VIDEO_KEY, value ? "1" : "0"); }catch(e){}
   }
+  // 09.12: видео (вид «tvideo» — из задач и из заметок) через интернет не ходят НИКОГДА: ни запись в облачном реестре, ни байты, ни метка
+  // удаления. Их передаёт только Wi-Fi / точка доступа (галочка «Передавать через вай-фай видео…»). Остальные файлы вложений («tfile») — как раньше.
+  function isVideoCloudBlocked(kind){ return kind === "tvideo"; }
   function getLanFilesEnabled(){
     try{ return localStorage.getItem(LAN_FILES_KEY) !== "0"; }catch(e){ return true; }
   }
@@ -14147,6 +14163,7 @@
   function registerFileInRegistry(kind, hash, name, size){
     lanFileStampHook(kind, hash, false); // метка «добавлен» для обмена по Wi-Fi — независимо от облачной галочки
     if(!syncId || !getFileSyncEnabled()) return Promise.resolve();
+    if(isVideoCloudBlocked(kind)) return Promise.resolve();
     if(kind === "books" && isBooksCloudSyncDisabled()) return Promise.resolve();
     // Раздел 7 ТЗ: файл больше лимита в облачный реестр не отправляем вообще — остаётся только
     // локальным. Сам файл при этом уже сохранён локально вызывающим кодом (saveBookFile и т.п.) ДО
@@ -14194,6 +14211,7 @@
   function registerFileDeletion(kind, hash){
     lanFileStampHook(kind, hash, true); // «надгробие» для обмена по Wi-Fi: соседи тоже удалят файл
     if(!syncId || !getFileSyncEnabled()) return Promise.resolve();
+    if(isVideoCloudBlocked(kind)) return Promise.resolve();
     if(kind === "books" && isBooksCloudSyncDisabled()) return Promise.resolve();
     var patch = {};
     patch["files/" + kind + "/" + hash + "/deletedAt"] = Date.now();
@@ -14309,6 +14327,7 @@
     if(!adapters) return Promise.resolve();
     if(!syncId || !isNetworkAvailable() || !getFileSyncEnabled()) return Promise.resolve();
     if(kind === "books" && isBooksCloudSyncDisabled()) return Promise.resolve();
+    if(isVideoCloudBlocked(kind)) return Promise.resolve();
     if(fileRegistrySyncInProgress[kind]) return Promise.resolve();
     var force = !!(opts && opts.force);
     if(!force){
@@ -22004,7 +22023,7 @@
         '<div class="modal-note">Книги передаются только по Wi-Fi или точке доступа (нужна галочка выше) — через интернет они не ходят.</div>' +
         '<div class="settings-row"><span>Передавать через вай-фай видео в рамках устройства одного аккаунта</span><input type="checkbox" id="settingsLanVideoCb"' + (getLanVideoEnabled() ? " checked" : "") + '></div>' +
         '<div class="settings-row"><span>Передавать различные файлы, например архивы, через вай-фай в рамках одного аккаунта</span><input type="checkbox" id="settingsLanFilesCb"' + (getLanFilesEnabled() ? " checked" : "") + '></div>' +
-        '<div class="modal-note">Видео и файлы из задач. Через интернет идут только небольшие (если включена облачная синхронизация), большие — только по Wi-Fi.</div>' +
+        '<div class="modal-note">Видео и файлы из задач и заметок. Видео через интернет не передаются никогда — только по Wi-Fi. Остальные файлы через интернет идут только небольшие (если включена облачная синхронизация), большие — только по Wi-Fi.</div>' +
         // только Андроид 10 и ниже: файлы больше 10 МБ (книги, видео, картинки и любые другие) по Wi-Fi идут, только если галочка включена
         (isOldAndroidForLan() ?
           '<div class="settings-row"><span>Это устройство на Андроид 10 или ниже. Передавать через вай-фай файлы более 10 мб? Это могут быть книги, видео, изображения и прочее.</span><input type="checkbox" id="settingsLanBigFilesCb"' + (getLanBigFilesEnabled() ? " checked" : "") + '></div>'

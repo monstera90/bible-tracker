@@ -1,5 +1,6 @@
 /* ===========================================================================
    mdeditor.js
+   Версия: 29.0 (09.12) — структурная правка: в заметки можно прикреплять видео и любые другие файлы (taskfiles.js 1.1, то же хранилище и те же пиктограммы, что у задач). Скрепка в нижнем ряду теперь принимает любой файл: картинка идёт прежним путём (`![[имя]]`), всё остальное — `insertFileAtCursor`: файл сохраняется через `TaskFiles.addFile`, в текст на место курсора ложится запись «⟦id|имя⟧» отдельной строкой. В режиме «без кода» запись — виджет `NoteFileWidget` (`TaskFiles.mountNote`): у видео простой плеер (играть/пауза и линия перемотки), у остальных файлов карточка с пиктограммой и именем; нажатие открывает файл встроенными средствами, а если их нет — системный выбор программы. Строка из одних вложений получает `cm-md-file-line` (как у картинки), абзац после неё — красную строку. Удаление заметки стирает и её файлы (`TaskFiles.deleteForText`, если на них нет других ссылок); новая `getAllNoteTexts` отдаёт тексты заметок taskfiles.js. Нужны taskfiles.js 1.1, my.js 183.0, components.css. Откат: mdeditor.js 28.1.
    Версия: 28.1 (08.12) — отметка «новая заметка» (`recordNoteCreated`) теперь получает id заметки (все пять мест создания): экран «Сегодня» по нему прячет отметку удалённой заметки и показывает новое имя после переименования (my.js 182.1). Откат: mdeditor.js 28.0.
    Версия: 28.0 (08.12)
    Версия: 27.3 (02.12) — скрепка «Вставить картинку» в заметках возвращена в нижний ряд (правка 27.2 отменена: скрепка перенесена в карточку задачи, my.js 162.4). Откат: mdeditor.js 27.2.
@@ -1828,6 +1829,29 @@ window.initMdEditorModule = function(deps){
     });
   }
 
+  // Видео и любые другие файлы (архив, документ, звук…): файл сохраняется в хранилище вложений (taskfiles.js — то же, что у задач; оно же
+  // регистрирует файл для передачи по Wi-Fi), а в текст заметки на место курсора ложится запись «⟦id|имя⟧» отдельной строкой.
+  // Место вставки запомнено заранее (rememberImageInsertTarget): пока шла запись большого файла, редактор мог пересобраться.
+  function insertFileAtCursor(file){
+    var target = imageInsertTarget;
+    imageInsertTarget = null;
+    if(!target && openFile) target = { file: openFile, from: (typeof openFile.cursorPos === "number" ? openFile.cursorPos : 0), to: (typeof openFile.cursorPos === "number" ? openFile.cursorPos : 0) };
+    if(!target || !target.file){ setStatus("Не удалось вставить файл: заметка не открыта.", true); return; }
+    if(!window.TaskFiles){ setStatus("Не удалось сохранить файл: модуль вложений не загружен.", true); return; }
+    setStatus("Сохраняю файл «" + (file.name || "файл") + "»…", false);
+    window.TaskFiles.addFile(file).then(function(res){
+      var full = (cmView && openFile === target.file) ? cmView.state.doc.toString() : String(target.file.text || "");
+      var before = target.from > 0 ? full.charAt(target.from - 1) : "\n";
+      var after = full.charAt(target.to);
+      // карточка стоит отдельной строкой (как таймер): при необходимости ставится перевод строки до и после записи
+      var ins = (before === "\n" ? "" : "\n") + res.token + (after === "\n" ? "" : "\n");
+      placeImageLink(target, ins, 0);
+      setStatus("", false);
+    }).catch(function(e){
+      setStatus("Не удалось сохранить файл: " + (e && e.message ? e.message : e), true);
+    });
+  }
+
   // READER_PLAN.md, Этап D, шаг 14 (11.09) — та же запись файла в корень
   // images/ (OPFS) и то же разрешение коллизий имён (suggestFreeImageName),
   // что и у insertImageAtCursor выше, но БЕЗ курсора CodeMirror и БЕЗ
@@ -2034,6 +2058,18 @@ window.initMdEditorModule = function(deps){
     });
     getExternalMediaTexts().forEach(scanText);
     return names;
+  }
+  // Тексты всех живых заметок — taskfiles.js по ним решает, нужен ли ещё файл (excludeNoteId — удаляемая заметка не в счёт).
+  // null — заметки ещё не загружены: судить о «файл больше не нужен» рано.
+  function getAllNoteTexts(excludeNoteId){
+    if(!notesReady) return null;
+    var out = [];
+    notesMap.forEach(function(rec, nid){
+      if(!rec || rec.deleted || !rec.text) return;
+      if(excludeNoteId != null && nid === excludeNoteId) return;
+      out.push(rec.text);
+    });
+    return out;
   }
 
   // Корзина неиспользуемых картинок (раздел 10 ТЗ, замена старого
@@ -2976,7 +3012,10 @@ window.initMdEditorModule = function(deps){
     nameIndex.delete(rec.name.toLowerCase());
     binding.remove(id);
     markReferencedNamesDirty();
-    if(withImages) deleteImagesOfText(ownText, id);
+    if(withImages){
+      deleteImagesOfText(ownText, id);
+      if(window.TaskFiles) window.TaskFiles.deleteForText(ownText, id); // видео и файлы заметки (taskfiles.js), если на них нет других ссылок
+    }
   }
   // Правки в тексте ДРУГИХ заметок при переименовании (замена [[старое]] на
   // [[новое]] — существовавшая и раньше фича, см. историю правок) — теперь
@@ -5025,6 +5064,10 @@ window.initMdEditorModule = function(deps){
       "Все заметки, на которые ссылается эта, показываются в шапке под названием — нажатие по названию тоже открывает её.");
     html += row(btnIcon(PAPERCLIP_ICON_SVG),
       "Картинка: " + code("![[имя.png]]") + ". Кнопка со скрепкой вставляет картинку в то место, где стоит курсор.");
+    html += row(btnIcon(PAPERCLIP_ICON_SVG),
+      "Видео и файлы: та же скрепка вставляет и видео, и архив, документ, звук — любой файл. Видео в заметке — плеер с кнопкой «играть/пауза» и линией перемотки. " +
+      "Остальные файлы — значок с именем: нажатие открывает файл в приложении, если оно умеет, а если нет — предлагает выбрать программу. В тексте это " + code("⟦…⟧") + ". " +
+      "Видео между устройствами передаются только по Wi-Fi.");
     html += row(btnIcon(PLUS_ICON_SVG),
       "Таймер: кнопка «+» → «Таймер» создаёт новый таймер прямо в заметке (название и время). Он виден карточкой, текст заметки её обтекает. " +
       "Нажатие по карточке запускает и останавливает таймер, долгое нажатие — изменить или удалить. В тексте это " + code("{{timer:…}}") + ".");
@@ -5084,7 +5127,7 @@ window.initMdEditorModule = function(deps){
         '<div class="mdeditor-links-row" id="mdEditorLinksRow"></div>' +
         '<div class="mdeditor-status" id="mdEditorStatus"></div>' +
         '<div class="mdeditor-editor-host" id="mdEditorHost"></div>' +
-        '<input type="file" accept="image/*" id="mdEditorImageInput" style="display:none;">' +
+        '<input type="file" id="mdEditorImageInput" style="display:none;">' +
         '<div class="mdeditor-fab-row fab-row-ext">' +
           '<button type="button" class="mdeditor-fab-btn" id="mdEditorInfoBtn" title="Как работает форматирование">' + INFO_ICON_SVG + '</button>' +
           '<button type="button" class="mdeditor-fab-btn" id="mdEditorDownloadBtn" title="Скачать .md">' + DOWNLOAD_ICON_SVG + '</button>' +
@@ -5103,7 +5146,7 @@ window.initMdEditorModule = function(deps){
           '<span class="item-filter-wrap"><div class="item-type-menu item-filter-menu" id="mdEditorPlusMenu" style="display:none;">' +
             '<button type="button" class="workbooks-run-btn" data-act="timer">Таймер</button>' +
           '</div><button type="button" class="mdeditor-fab-btn" id="mdEditorPlusBtn" title="Добавить в заметку">' + PLUS_ICON_SVG + '</button></span>' +
-          '<button type="button" class="mdeditor-fab-btn" id="mdEditorImageBtn" title="Вставить картинку">' + PAPERCLIP_ICON_SVG + '</button>' +
+          '<button type="button" class="mdeditor-fab-btn" id="mdEditorImageBtn" title="Вставить картинку, видео или файл">' + PAPERCLIP_ICON_SVG + '</button>' +
           '<button type="button" class="mdeditor-fab-btn" id="mdEditorQrBtn" title="QR-код заметки">' + QR_ICON_SVG + '</button>' +
           '<button type="button" class="mdeditor-fab-btn" id="mdEditorModeBtn" title="Переключить режим кода">' + (codeMode ? EYE_ICON_SVG : CODE_ICON_SVG) + '</button>' +
           // полноэкранный режим — сразу слева от «домика»
@@ -5263,7 +5306,10 @@ window.initMdEditorModule = function(deps){
       var input = document.getElementById("mdEditorImageInput");
       var file = input.files && input.files[0];
       input.value = ""; // разрешаем выбрать тот же файл ещё раз
-      if(file) insertImageAtCursor(file);
+      if(!file) return;
+      // не картинка (видео, архив, документ…) — вложение-файл: taskfiles.js, запись «⟦id|имя⟧»
+      if(window.TaskFiles && !window.TaskFiles.isImageFile(file)) insertFileAtCursor(file);
+      else insertImageAtCursor(file);
     });
 
     document.getElementById("mdEditorDownloadBtn").addEventListener("click", downloadSingleNote);
@@ -6400,6 +6446,9 @@ window.initMdEditorModule = function(deps){
   var NOTE_TIMER_TITLE_MAX = 40;
   var NOTE_TIMER_TOKEN_SRC = "\\{\\{timer:([A-Za-z0-9]{4,16})\\|(\\d{1,6})\\|([^{}|\\n]*)\\}\\}";
   var NOTE_TIMER_ONLY_RE = /^\s*(\{\{timer:[A-Za-z0-9]{4,16}\|\d{1,6}\|[^{}|\n]*\}\}\s*)+$/;
+  // вложения-файлы «⟦id|имя⟧» (taskfiles.js): регэксп записи берётся у модуля (TaskFiles.TOKEN_SRC), строка из одних вложений — ниже
+  function noteFileTokenRe(){ return (window.TaskFiles && window.TaskFiles.TOKEN_SRC) ? new RegExp(window.TaskFiles.TOKEN_SRC, "g") : null; }
+  var NOTE_FILE_ONLY_RE = /^\s*(\u27e6[a-z0-9]{8,24}\|[^\u27e6\u27e7\n]*\u27e7\s*)+$/;
   function cleanNoteTimerTitle(t){
     var x = String(t == null ? "" : t).replace(/[{}|\r\n]+/g, " ").replace(/\s+/g, " ").replace(/^ | $/g, "").slice(0, NOTE_TIMER_TITLE_MAX);
     if(/[\uD800-\uDBFF]$/.test(x)) x = x.slice(0, -1); // парный знак (эмодзи) не режется пополам
@@ -6642,6 +6691,30 @@ window.initMdEditorModule = function(deps){
       return w;
     }
 
+    // ---- вложение-файл в заметке «⟦id|имя⟧» (taskfiles.js): у видео простой плеер, у остального — карточка с пиктограммой и именем ----
+    function NoteFileWidget(id, name){ this.id = id; this.name = name; }
+    NoteFileWidget.prototype = Object.create(WidgetType.prototype);
+    NoteFileWidget.prototype.eq = function(o){ return o.id === this.id && o.name === this.name; };
+    NoteFileWidget.prototype.ignoreEvent = function(){ return true; };
+    NoteFileWidget.prototype.toDOM = function(){
+      var host = document.createElement("span");
+      host.className = "cm-md-file-wrap";
+      try{
+        host._unmount = window.TaskFiles.mountNote(host, this.id, this.name);
+      }catch(e){ host.textContent = this.name; }
+      return host;
+    };
+    NoteFileWidget.prototype.destroy = function(dom){
+      try{ if(dom && dom._unmount) dom._unmount(); }catch(e){}
+    };
+    var noteFileWidgetCache = new Map(); // id|имя -> NoteFileWidget (чтобы eq() совпадал между перестройками)
+    function getNoteFileWidget(id, name){
+      var key = id + "|" + name;
+      var w = noteFileWidgetCache.get(key);
+      if(!w){ w = new NoteFileWidget(id, name); noteFileWidgetCache.set(key, w); }
+      return w;
+    }
+
     // ---- заголовок вставленной ссылки (YouTube/публикации/домен, см.
     // autoLinkTitle в my.js, передан сюда как deps.autoLinkTitle) — по
     // образцу ImageWidget выше, но проще (не читает файлы, ссылка уже
@@ -6811,6 +6884,8 @@ window.initMdEditorModule = function(deps){
     var imageLineDeco = Decoration.line({ attributes: { class: "cm-md-image-line" } });
     // строка целиком из таймеров (см. NOTE_TIMER_ONLY_RE): как у картинки, пустая высота строки не нужна — карточка плавает слева
     var timerLineDeco = Decoration.line({ attributes: { class: "cm-md-timer-line" } });
+    // строка целиком из вложений-файлов (видео-плеер, карточка файла): как у картинки, пустая высота строки не нужна
+    var fileLineDeco = Decoration.line({ attributes: { class: "cm-md-file-line" } });
     var hideDeco = Decoration.replace({});
     var bulletDeco = Decoration.replace({ widget: bulletWidgetInstance });
     // строка метаданных (дата создания/редактирования, см. META_LINE_RE
@@ -6937,6 +7012,18 @@ window.initMdEditorModule = function(deps){
         })(mTm.index, mTm.index + mTm[0].length, mTm[1], parseInt(mTm[2], 10) || 0, mTm[3]);
       }
 
+      // вложения-файлы `⟦id|имя⟧` (видео-плеер, карточка файла) — тоже раньше остальной разметки
+      var nfRe = noteFileTokenRe(), mNf;
+      if(nfRe && window.TaskFiles.mountNote){
+        while((mNf = nfRe.exec(lineText))){
+          (function(a, b, id, nm){
+            tryClaim(a, b, function(){
+              builder.add(lineFrom + a, lineFrom + b, Decoration.replace({ widget: getNoteFileWidget(id, nm) }));
+            });
+          })(mNf.index, mNf.index + mNf[0].length, mNf[1], mNf[2]);
+        }
+      }
+
       // ссылки на Библию ("Матфея 5:3", "Быт. 1:1-2" и т.п.) — раньше
       // обычных **жирный**/*курсив* и т.д., чтобы служебные символы
       // разметки внутри найденной ссылки (крайне маловероятно, но
@@ -6997,6 +7084,7 @@ window.initMdEditorModule = function(deps){
       else if(mNum) builder.add(lineFrom, lineFrom, listLineDeco);
       else if(mImgOnly) builder.add(lineFrom, lineFrom, imageLineDeco);
       else if(NOTE_TIMER_ONLY_RE.test(lineText)) builder.add(lineFrom, lineFrom, timerLineDeco);
+      else if(NOTE_FILE_ONLY_RE.test(lineText) && window.TaskFiles && window.TaskFiles.mountNote) builder.add(lineFrom, lineFrom, fileLineDeco);
       else if(isParaStart) builder.add(lineFrom, lineFrom, paraStartLineDeco);
       claims.forEach(function(c){ c.emit(); });
       // кнопки "✓"/"→" — только у ещё не отмеченной задачи (см. пояснение
@@ -7044,6 +7132,7 @@ window.initMdEditorModule = function(deps){
             isParaStart = prevText.trim() === "" ||
               /^(#{1,3})(\s+)/.test(prevText) ||
               /^\s*!\[\[[^\[\]\n]+\]\]\s*$/.test(prevText) ||
+              NOTE_FILE_ONLY_RE.test(prevText) ||
               // скрытая строка метаданных (см. выше) не должна считаться
               // "непустым" предыдущим абзацем — иначе самый первый видимый
               // абзац заметки навсегда терял бы "красную строку"
@@ -7703,6 +7792,7 @@ window.initMdEditorModule = function(deps){
     // 08.10: картинки из текста удалённой задачи/комментария — удаляются вместе с ней, см.
     // deleteImagesOfText (корзина сирот отключена).
     deleteImagesOfText: deleteImagesOfText,
+    getAllNoteTexts: getAllNoteTexts, // тексты заметок для taskfiles.js (какие файлы ещё нужны), null — заметки не загружены
     // READER_PLAN.md, Этап B, шаг 6 (11.09) — для категорий "Заметки"/
     // "Картинки заметок" выборочного импорта общего ZIP-бэкапа, см.
     // applyImportSelection в my.js.

@@ -1,10 +1,15 @@
 /* ===========================================================================
    taskfiles.js
-   Файлы, прикреплённые к задачам: видео и любые другие (архивы, документы, звук и т.д.).
-   Версия: 1.0 (08.12) — первая версия.
+   Файлы, прикреплённые к задачам и заметкам: видео и любые другие (архивы, документы, звук и т.д.).
+   Версия: 1.1 (09.12) — вложения в заметки «Моего блокнота». `mountNote(host, id, имя)` рисует вложение внутри заметки: у видео — простой
+   плеер (кнопка «играть/пауза» и линия перемотки, больше ничего; кадр-обложка, файл подключается только при первом нажатии), у остальных
+   файлов — карточка с той же пиктограммой, что у задач, и именем под ней. Нажатие на карточку — `open` (встроенными средствами, иначе
+   системный выбор программы). `deleteForText(текст, id заметки)` теперь учитывает и тексты заметок (`getAllTexts` может вернуть null —
+   «заметки ещё не загружены»: тогда ничего не стираем). Новое: `getFile`, `hasFile`, `TOKEN_SRC`, `isVideoName`. Откат: taskfiles.js 1.0.
+   Версия 1.0 (08.12) — первая версия (задачи).
 
    Как это устроено.
-   * В тексте задачи вложение — маркер «⟦id|имя файла⟧» (картинки по-прежнему «![[имя]]»; их этот модуль не трогает).
+   * В тексте задачи (и заметки) вложение — маркер «⟦id|имя файла⟧» (картинки по-прежнему «![[имя]]»; их этот модуль не трогает).
      Скобки ⟦ ⟧ выбраны намеренно: ни разметка, ни ссылки на заметки их не знают.
    * Сам файл лежит в OPFS: папка taskfiles/, имя «<id>__<имя>». id — случайный (не хэш содержимого: хэш большого видео
      без потоковой SHA-256 посчитать нельзя, а файл целиком в память не грузим).
@@ -40,7 +45,7 @@
     log: function () {},
     onAdded: null,        // (kind, id, name, size) — файл сохранён локально: зарегистрировать для синхронизации
     onRemoved: null,      // (kind, id) — файл удалён локально: «надгробие» для остальных устройств
-    getAllTexts: null,    // () → [тексты всех задач и комментариев] — чтобы не стереть файл, на который ещё есть ссылка
+    getAllTexts: null,    // (id заметки, которую не считать) → [тексты всех задач, комментариев и заметок] или null (заметки не загружены) — чтобы не стереть файл, на который ещё есть ссылка
     openImage: null,      // (blobUrl, name) — просмотр картинки
     openBook: null        // (File) — читалка приложения для pdf/epub/fb2
   };
@@ -209,11 +214,17 @@
 
   // Файлы удалённой задачи/комментария: стираем те, на которые нет ссылок в остальных текстах.
   // Вызывать ПОСЛЕ того, как владелец убран из state (как MdEditor.deleteImagesOfText).
-  function deleteForText(text) {
+  // excludeNoteId — id удаляемой заметки, если она ещё числится в списке заметок (её текст владельцем уже не считается).
+  function deleteForText(text, excludeNoteId) {
     var ids = idsInText(text);
     if (!ids.length) return Promise.resolve();
     var still = {};
-    try { (deps.getAllTexts ? deps.getAllTexts() : []).forEach(function (t) { idsInText(t).forEach(function (x) { still[x] = 1; }); }); } catch (e) {}
+    try {
+      var all = deps.getAllTexts ? deps.getAllTexts(excludeNoteId) : [];
+      // null — не все тексты известны (заметки ещё не загружены): лучше оставить файл, чем стереть нужный
+      if (all === null) { log("deleteForText: тексты заметок ещё не загружены, файлы оставлены"); return Promise.resolve(); }
+      all.forEach(function (t) { idsInText(t).forEach(function (x) { still[x] = 1; }); });
+    } catch (e) {}
     return ids.reduce(function (p, id) {
       return p.then(function () {
         if (still[id]) return null;
@@ -415,7 +426,13 @@
     for (var i = 0; i < wraps.length; i++) hydrateOne(wraps[i]);
   }
   // Файл появился/пропал (пришёл по Wi-Fi или из облака, удалён): перерисовать его квадратики
+  var changeListeners = [];
+  function subscribe(fn) {
+    changeListeners.push(fn);
+    return function () { var i = changeListeners.indexOf(fn); if (i >= 0) changeListeners.splice(i, 1); };
+  }
   function refresh(id) {
+    changeListeners.slice().forEach(function (fn) { try { fn(id); } catch (e) {} });
     var wraps = document.querySelectorAll('.task-file-wrap[data-file-id="' + id + '"]');
     for (var i = 0; i < wraps.length; i++) {
       var w = wraps[i], name = w.getAttribute("data-file-name") || "", cat = w.getAttribute("data-file-cat") || "other";
@@ -532,6 +549,187 @@
     });
   }
 
+  // ------------------------------------------------------------------ вложения внутри заметок (редактор «Моего блокнота», mdeditor.js)
+
+  var VIDEO_MIME = { mp4: "video/mp4", m4v: "video/mp4", mov: "video/quicktime", webm: "video/webm", "3gp": "video/3gpp", "3g2": "video/3gpp2", ogv: "video/ogg", mkv: "video/x-matroska", mpg: "video/mpeg", mpeg: "video/mpeg", avi: "video/x-msvideo" };
+  var SVG_PLAY = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5.5v13l11-6.5z" fill="currentColor"/></svg>';
+  var SVG_PAUSE = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 5h4v14H7zM13 5h4v14h-4z" fill="currentColor"/></svg>';
+  var activePlayer = null; // играет одно видео за раз: запуск второго ставит первое на паузу
+
+  function stopEvents(el, types) {
+    types.forEach(function (t) { el.addEventListener(t, function (e) { e.stopPropagation(); }); });
+  }
+
+  // Простой плеер: «играть/пауза» и линия перемотки. Файл подключается к <video> только при первом нажатии (в заметке может быть
+  // много видео, декодер на каждое телефон не потянет); до этого вместо кадра — обложка (кадр ролика, он же у квадратика в задачах).
+  function createPlayer(host, id, name) {
+    var root = document.createElement("span");
+    root.className = "note-video";
+    root.innerHTML =
+      '<span class="note-video-cap">' +
+        '<span class="note-video-stage">' +
+          '<video class="note-video-el" playsinline preload="none"></video>' +
+          '<img class="note-video-poster" alt="" style="display:none">' +
+          '<span class="note-video-big">' + SVG_PLAY + '</span>' +
+        '</span>' +
+        '<span class="note-video-bar">' +
+          '<button type="button" class="note-video-btn" title="Играть">' + SVG_PLAY + '</button>' +
+          '<input type="range" class="note-video-seek" min="0" max="1000" step="1" value="0" title="Перемотка">' +
+        '</span>' +
+      '</span>';
+    host.appendChild(root);
+    var stage = root.querySelector(".note-video-stage"), video = root.querySelector("video"), poster = root.querySelector("img"),
+        btn = root.querySelector(".note-video-btn"), seek = root.querySelector(".note-video-seek");
+    var url = null, loading = null, dragging = false, pendingFrac = null, destroyed = false, failed = false, fileRef = null, playing = false;
+    var api = { pause: function () { try { video.pause(); } catch (e) {} }, destroy: null };
+
+    // касания по плееру не должны двигать курсор редактора и листать вкладки приложения
+    stopEvents(root, ["mousedown", "touchstart", "touchmove", "pointerdown", "contextmenu"]);
+
+    // Пропорции кадра: высота сцены — через padding-top в процентах (aspect-ratio на старых WebView не работает);
+    // --arw (ширина/высота) ограничивает ширину высоких кадров, чтобы плеер не занимал больше ~70% экрана по высоте
+    function setRatio(w, h) {
+      if (w > 0 && h > 0) {
+        root.style.setProperty("--arp", (h / w * 100).toFixed(3) + "%");
+        root.style.setProperty("--arw", (w / h).toFixed(4));
+      }
+    }
+    function setPlaying(v) {
+      playing = v;
+      root.classList.toggle("note-video-playing", v);
+      btn.innerHTML = v ? SVG_PAUSE : SVG_PLAY;
+      btn.title = v ? "Пауза" : "Играть";
+    }
+    function ensureSrc() {
+      if (url) return Promise.resolve(true);
+      if (loading) return loading;
+      loading = getFileById(id).then(function (f) {
+        if (destroyed) return false;
+        if (!f) { deps.toast("Файл ещё не получен на это устройство."); return false; }
+        var type = f.type || VIDEO_MIME[extOf(name)] || "";
+        fileRef = f;
+        try { fileRef = new File([f], name, { type: type }); } catch (e) {}
+        var blob;
+        try { blob = new Blob([f], { type: type }); } catch (e2) { blob = f; }
+        url = URL.createObjectURL(blob);
+        video.preload = "metadata";
+        video.src = url;
+        return true;
+      }).catch(function () { return false; }).then(function (ok) { loading = null; return ok; });
+      return loading;
+    }
+    function play() {
+      if (activePlayer && activePlayer !== api) activePlayer.pause();
+      ensureSrc().then(function (ok) {
+        if (!ok || destroyed) return;
+        var pr = video.play();
+        if (pr && pr.catch) pr.catch(function () {}); // сбой формата придёт событием error ниже; прерванный pause() запуск — не ошибка
+      });
+    }
+    function toggle() { if (playing) api.pause(); else play(); }
+
+    btn.addEventListener("click", function (e) { e.preventDefault(); e.stopPropagation(); toggle(); });
+    stage.addEventListener("click", function (e) { e.preventDefault(); e.stopPropagation(); toggle(); });
+
+    // перемотка: двигаем ползунок — сразу переходим в нужное место; если файл ещё не подключён, подключаем и переходим, как только известна длина
+    function seekTo(frac) {
+      var d = video.duration;
+      if (url && isFinite(d) && d > 0) { try { video.currentTime = frac * d; } catch (e) {} return; }
+      pendingFrac = frac;
+      ensureSrc();
+    }
+    seek.addEventListener("input", function () { dragging = true; seekTo(seek.value / 1000); });
+    seek.addEventListener("change", function () { dragging = false; });
+    seek.addEventListener("pointerup", function () { dragging = false; });
+    seek.addEventListener("pointercancel", function () { dragging = false; });
+    seek.addEventListener("click", function (e) { e.stopPropagation(); });
+
+    video.addEventListener("loadedmetadata", function () {
+      setRatio(video.videoWidth, video.videoHeight);
+      if (pendingFrac != null && isFinite(video.duration) && video.duration > 0) {
+        try { video.currentTime = pendingFrac * video.duration; } catch (e) {}
+        pendingFrac = null;
+      }
+    });
+    video.addEventListener("loadeddata", function () { poster.style.display = "none"; });
+    video.addEventListener("play", function () { activePlayer = api; setPlaying(true); });
+    video.addEventListener("playing", function () { poster.style.display = "none"; setPlaying(true); });
+    video.addEventListener("pause", function () { if (activePlayer === api) activePlayer = null; setPlaying(false); });
+    video.addEventListener("ended", function () { if (activePlayer === api) activePlayer = null; setPlaying(false); });
+    video.addEventListener("timeupdate", function () {
+      if (dragging) return;
+      var d = video.duration;
+      if (isFinite(d) && d > 0) seek.value = String(Math.round(video.currentTime / d * 1000));
+    });
+    video.addEventListener("error", function () {
+      if (destroyed || failed || !url) return;
+      failed = true;
+      setPlaying(false);
+      // формат не поддержан встроенным плеером — системный выбор программы (как у задач)
+      deps.toast("Встроенный плеер не открыл этот файл. Выберите программу.");
+      if (fileRef) openExternal(fileRef, name);
+    });
+
+    // обложка (кадр ролика) — по одному за раз, как квадратики задач
+    getThumbUrl(id).then(function (u) {
+      if (destroyed || !u || (url && video.readyState >= 2)) return;
+      poster.onload = function () { if (!url || !video.videoWidth) setRatio(poster.naturalWidth, poster.naturalHeight); };
+      poster.src = u;
+      poster.style.display = "";
+    });
+
+    api.destroy = function () {
+      destroyed = true;
+      if (activePlayer === api) activePlayer = null;
+      try { video.pause(); video.removeAttribute("src"); video.load(); } catch (e) {}
+      try { if (url) URL.revokeObjectURL(url); } catch (e2) {}
+      url = null;
+      if (root.parentNode) root.parentNode.removeChild(root);
+    };
+    return api;
+  }
+
+  // Карточка файла (не видео, а также видео, которого ещё нет на устройстве): пиктограмма по виду файла + имя под ней
+  function noteCardHtml(id, name) {
+    return '<span class="note-file-card" title="' + esc(name) + '">' + squareHtml(id, name, false) +
+      '<span class="note-file-name">' + esc(name) + '</span></span>';
+  }
+
+  // Рисует вложение в host (элемент виджета редактора). Возвращает функцию «убрать»: вызывать, когда виджет уничтожается.
+  // Следит за появлением/удалением файла на устройстве (пришёл по Wi-Fi, стёрт): видео из карточки становится плеером и обратно.
+  function mountNote(host, id, name) {
+    name = name || "файл";
+    var isVideo = categoryOf(name) === "video";
+    var st = { dead: false, player: null, unsub: null };
+    function showCard() {
+      if (st.player) { st.player.destroy(); st.player = null; }
+      host.innerHTML = noteCardHtml(id, name);
+      var card = host.querySelector(".note-file-card");
+      if (card) card.addEventListener("click", function (e) {
+        if (e.target && e.target.closest && e.target.closest(".task-file-wrap")) return; // по самому квадрату открывает общий обработчик
+        e.preventDefault(); e.stopPropagation();
+        open(id, name);
+      });
+      setTimeout(function () { if (!st.dead) hydrate(host); }, 0);
+    }
+    function sync() {
+      if (st.dead || !isVideo) return;
+      hasFile(id).then(function (ok) {
+        if (st.dead) return;
+        if (ok && !st.player) { host.innerHTML = ""; st.player = createPlayer(host, id, name); }
+        else if (!ok && st.player) showCard();
+      });
+    }
+    showCard();
+    sync();
+    st.unsub = subscribe(function (changed) { if (changed === id) sync(); });
+    return function () {
+      st.dead = true;
+      if (st.unsub) st.unsub();
+      if (st.player) { st.player.destroy(); st.player = null; }
+    };
+  }
+
   var clicksBound = false;
   function bindClicks() {
     if (clicksBound) return;
@@ -563,6 +761,11 @@
     hydrate: hydrate,
     refresh: refresh,
     open: open,
+    mountNote: mountNote,
+    getFile: getFileById,
+    hasFile: hasFile,
+    isVideoName: function (name) { return categoryOf(name) === "video"; },
+    TOKEN_SRC: "\u27e6([a-z0-9]{8,24})\\|([^\u27e6\u27e7\\n]*)\u27e7",
     isImageFile: isImageFile,
     categoryOf: categoryOf,
     kindOf: kindOf,

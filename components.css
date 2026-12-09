@@ -1,5 +1,6 @@
 /* ===========================================================================
    components.css
+   Версия: 28.4 (09.12) — вложения в заметках (mdeditor.js 29.0, taskfiles.js 1.1): строка из одних вложений `.cm-md-file-line`, плеер видео `.note-video*` (сцена, кнопка играть/пауза, линия перемотки), карточка файла `.note-file-card` с именем. Откат: components.css 28.3.
    Версия: 28.3 (09.12) — ползунок размера текста экрана «Сегодня» (`#todayFontSizeBar`, today.js 18.0) в окне без бокового ряда (`.notes-wide`) стоит так же, как ползунок «QR-кодов»: правый край — как у «домика» (в правило с `.item-cards-tab .fontsize-bar` добавлен `#todayFontSizeBar`). Откат: components.css 28.2.
    Версия: 28.2 (07.12) — карточка погоды (itemcards.js 57.0, today.js 7.3): `.wx-card` и `.wx-*` — размер и вид как у карточки задачи (рамка, скругление, пергамент, корешок слева, высота = ширина / --tc-ratio, шрифт от ширины); заменили прежние `.scan-weather-*`. Откат: components.css 28.1.
    Версия: 28.1 (07.12)
@@ -5679,3 +5680,31 @@ html[data-theme="14"] .pdf-hl{
 .task-file-viewer-body{ flex:1; min-height:0; display:flex; align-items:center; justify-content:center; }
 .task-file-viewer-media{ width:100%; max-height:100%; background:#000; }
 .task-file-viewer-text{ width:100%; height:100%; margin:0; padding:12px; box-sizing:border-box; overflow:auto; white-space:pre-wrap; word-break:break-word; font-size:13px; background:#111; color:#eee; align-self:stretch; }
+
+
+/* ---------- Вложения в заметках «Моего блокнота» (mdeditor.js 29.0 `NoteFileWidget`, taskfiles.js 1.1 `mountNote`): запись «⟦id|имя⟧» —
+   у видео простой плеер (играть/пауза и линия перемотки), у остальных файлов карточка с той же пиктограммой, что у задач, и именем под ней ---------- */
+.mdeditor-editor-host .cm-line.cm-md-file-line{ line-height:0; padding:6px 0; }
+.mdeditor-editor-host .cm-line.cm-md-file-line .cm-widgetBuffer{
+  display:inline-block;
+  width:0;
+  height:0;
+  vertical-align:top;
+  overflow:hidden;
+}
+.cm-md-file-wrap{ display:block; line-height:normal; -webkit-user-select:none; user-select:none; -webkit-touch-callout:none; }
+.note-video{ display:block; width:100%; max-width:480px; }
+/* cap ограничивает ширину высоких (вертикальных) кадров; высота сцены — padding-top в процентах от ширины cap */
+.note-video-cap{ display:block; width:100%; max-width:calc(70vh * var(--arw, 1.7778)); }
+.note-video-stage{ position:relative; display:block; width:100%; height:0; padding-top:var(--arp, 56.25%); background:#000; border-radius:8px 8px 0 0; overflow:hidden; cursor:pointer; }
+.note-video-el, .note-video-poster{ position:absolute; left:0; top:0; width:100%; height:100%; object-fit:contain; display:block; background:#000; }
+.note-video-big{ position:absolute; left:50%; top:50%; width:56px; height:56px; margin:-28px 0 0 -28px; border-radius:50%; background:rgba(0,0,0,.55); color:#fff; display:flex; align-items:center; justify-content:center; pointer-events:none; }
+.note-video-big svg{ width:60%; height:60%; display:block; }
+.note-video-playing .note-video-big{ display:none; }
+.note-video-bar{ display:flex; align-items:center; gap:6px; padding:2px 8px 2px 4px; background:#1e1e1e; border-radius:0 0 8px 8px; }
+.note-video-btn{ flex:0 0 auto; width:40px; height:40px; padding:0; border:none; border-radius:50%; background:transparent; color:#fff; display:flex; align-items:center; justify-content:center; cursor:pointer; }
+.note-video-btn svg{ width:24px; height:24px; display:block; }
+.note-video-seek{ flex:1 1 auto; min-width:0; width:100%; height:32px; margin:0; accent-color:#fff; touch-action:pan-y; cursor:pointer; }
+.note-file-card{ display:inline-flex; flex-direction:column; align-items:center; gap:4px; width:84px; margin:4px 10px 4px 0; vertical-align:top; cursor:pointer; line-height:normal; -webkit-user-select:none; user-select:none; -webkit-touch-callout:none; }
+.note-file-card .task-img-wrap{ width:60px; height:60px; margin:0; }
+.note-file-name{ display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; max-width:100%; overflow:hidden; font-size:12px; line-height:1.25; text-align:center; word-break:break-word; }
