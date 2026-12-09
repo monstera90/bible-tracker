@@ -1,5 +1,6 @@
 /* ===========================================================================
    calendar.js
+   Версия: 19.5 (09.12) — нажатие на дату дня в шапке недели открывает экран «Сегодня» этого дня (my.js 184.2, `openDayScreenFromCalendar`), а не заметку дня; сама шапка и обратный вызов `setOpenToday` те же. Откат: calendar.js 19.4.
    Версия: 19.4 (09.12) — в форме мероприятия палитра «Цвет события» (поле записи `color`, "#rrggbb"; пустой квадрат — цвет календаря): красит только это мероприятие, главнее цветов календаря, скрытых и прошедших (`evColorOf`, `evBlockCss`). У серии — вопрос «Только это» / «Это и все последующие». Откат: calendar.js 19.3.
    Версия: 19.3 (09.12)
    Версия: 19.2 (08.12) — `CalendarTab.dayCards`: у мероприятия-задачи добавлено поле `tid` (id задачи): экран «Сегодня» (today.js 10.1) по нему узнаёт, что задача отмечена, и рисует её серой архивной карточкой, как везде. Откат: calendar.js 19.1.
@@ -480,7 +481,7 @@
   var lastSig = null;          // подпись списка при последней отрисовке/обновлении (refresh не перерисовывает без перемен)
   // задачи календаря: провайдер от my.js (setTasks): add(title)→id, state(id)→"open"|"done"|"gone", rename(id,title), remove(id)
   var TASKS = null;
-  var OPEN_TODAY = null; // my.js: открыть/создать сегодняшнюю заметку (setOpenToday)
+  var OPEN_TODAY = null; // my.js: открыть экран «Сегодня» выбранного дня (setOpenToday → openDayScreenFromCalendar)
   var TASK_BLOCK_MIN = 30; // высота блока задачи в неделе, минут
   function isTask(ev){ return !!(ev && ev.kind === "task" && ev.taskId); }
   function taskStateOf(ev){
@@ -1100,9 +1101,9 @@
       if(Date.now() - pinchEndedAt < 350) return; // тап, оставшийся от щипка
       var trk = e.target.closest ? e.target.closest(".cal-wk-trk") : null;
       if(trk){ trackerToast(trk.getAttribute("data-txt") || ""); return; }
-      // дата любого дня в шапке недели: открыть заметку этого дня (нет — создать)
+      // дата любого дня в шапке недели: открыть экран «Сегодня» этого дня (my.js openDayScreenFromCalendar); место прокрутки недели запоминаем — «назад» вернёт на него
       var dayHead = e.target.closest ? e.target.closest(".cal-wk-dayh") : null;
-      if(dayHead){ if(OPEN_TODAY){ try{ OPEN_TODAY(+dayHead.getAttribute("data-day")); }catch(err){ console.error(err); } } return; }
+      if(dayHead){ if(OPEN_TODAY){ weekRememberScroll(); try{ OPEN_TODAY(+dayHead.getAttribute("data-day")); }catch(err){ console.error(err); } } return; }
       var blk = e.target.closest ? e.target.closest(".cal-wk-ev") : null;
       if(blk){
         var ev = findEvent(blk.getAttribute("data-id"));

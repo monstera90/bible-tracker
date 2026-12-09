@@ -1,6 +1,7 @@
 /* ===========================================================================
    my.js
    Основная логика приложения «График чтения Библии»
+    Версия: 184.2 (09.12) — (1) календарь: нажатие на дату дня в шапке недели открывает экран «Сегодня» этого дня (`openDayScreenFromCalendar` → `TodayTab.renderDay`; за сегодняшний день — полный экран «Сегодня»), а не заметку дня; «назад» возвращает в календарь. Дневник и заметка дня доступны с самого экрана дня. `openDayNoteFromCalendar` осталась в коде. (2) кнопка-молния «отправить агенту сразу» теперь у ВСЕХ задач (раньше только на вкладке «Задачи в работе»), если подключён хотя бы один агент (`claudeBoltAvailable`: у основного устройства — своя вкладка Claude, у второго — агенты основного). Нажатие: плашка с номером агента → плашка типа задачи (`CLAUDE_TASK_MODES`: сейчас «fix.zip» и «Обычная задача», новый тип добавляется строкой в этот список и своей веткой в `sendTaskToClaude`); отправка идёт мимо очереди и мимо проверки занятости агента, перерыв «Агенты не должны работать» её не задерживает. Серый (отключённый вручную) агент по-прежнему задач не получает. Откат: my.js 184.1.
     Версия: 184.1 (09.12) — карточка ИПКД на «Сегодня» на планшете (2 и больше колонок): кроме первого абзаца (короткая карточка) подтягивается и следующий за ним абзац — он один и длиннее; today.js 18.4 рисует его длинной карточкой развёрнутого размера. `ipkdPreviewParasFrom` (первый и следующий непустой абзац; `ipkdPreviewTextFrom` — обёртка), `ipkdTodayPair` → `{text, next}` (кэш `ipkdPreview_v1` теперь хранит и `next`; запись без него разбирается заново), `ipkdTodayPreview` осталась (только `text`), в api `today.js` добавлен `ipkdPreviewPair`. Откат: my.js 184.0.
     Версия: 184.0 (09.12) — структурная правка (desk.js 15.0): раскладка «Стола» доходит до другого устройства быстрее. Новая `deskPushFast` / `deskSyncApi.pushFast` — отправка записей стола в облако напрямую (`binding.pushNow`), без обычной сверки «сначала спросить облако («маячок»), потом отправить»; обычная сверка идёт через 1,5 с как страховка. `deskSyncApi.poll(withTasks)` — задачи спрашиваются только когда стол просит (каждый третий опрос), раскладка — каждый. Откат: my.js 183.2.
     Версия: 183.2 (09.12)
@@ -12476,7 +12477,7 @@
     if(calendarStoreReady || !window.CalendarTab || !window.CalendarTab.setStore) return;
     window.CalendarTab.setStore(calendarStore);
     if(window.CalendarTab.setTasks) window.CalendarTab.setTasks(calendarTasksApi);
-    if(window.CalendarTab.setOpenToday) window.CalendarTab.setOpenToday(function(dayTs){ openDayNoteFromCalendar(dayTs, 0); });
+    if(window.CalendarTab.setOpenToday) window.CalendarTab.setOpenToday(function(dayTs){ openDayScreenFromCalendar(dayTs); });
     calendarStoreReady = true;
   }
   // тап по дате любого дня в шапке недели календаря (calendar.js): открывает заметку этого дня, а если её ещё нет — создаёт
@@ -12486,6 +12487,18 @@
     if(n === 0) switchSettingsTab("set2s_1");
     if(MdEditor && MdEditor.createDatedNote && MdEditor.createDatedNote(dayTs)) return;
     if(n < 25) setTimeout(function(){ openDayNoteFromCalendar(dayTs, n + 1); }, 300);
+  }
+  // 184.2: тап по дате дня в шапке недели календаря (calendar.js) открывает экран «Сегодня» ЭТОГО дня — тот же экран, что у нажатия на день «Карты дней года»
+  // (`TodayTab.renderDay`): сегодняшний день — полный экран «Сегодня», другой — его лента карточек. Заметка дня открывается оттуда (карточка дневника).
+  // День запоминается в todayPendingDay, а рисует его `renderSettingsTabToday` при переключении вкладки: так экран строится один раз, а «назад» (AppNav, запись кладёт
+  // сам switchSettingsTab) возвращает в календарь.
+  var todayPendingDay = 0;
+  function openDayScreenFromCalendar(dayTs){
+    var d = startOfDay(Number(dayTs) || Date.now());
+    if(!(d > 0)) return;
+    todayPendingDay = d;
+    if(currentSettingsTab === TODAY_TAB_KEY){ renderSettingsTabToday(); return; } // экран «Сегодня» уже открыт — просто показываем другой день
+    switchSettingsTab(TODAY_TAB_KEY);
   }
   // колонка дня в ежедневной заметке (calendar.js mountDayColumn) работает без открытия вкладки «Календарь»: хранилище и трекеры готовим здесь
   window.__ltEnsureCalendarStore = function(){ ensureCalendarStore(); try{ ensureWorkoutsStore(); }catch(e){} };
@@ -13589,7 +13602,14 @@
   function renderSettingsTabToday(){
     var ic = ensureItemCards();
     if(!window.TodayTab || !ic || typeof ic.todayCardNode !== "function") return;
-    window.TodayTab.render(todayApiObject(ic), { back: suppressNavPush === true }); // suppressNavPush взведён только пока работает шаг «назад»
+    var pendDay = todayPendingDay; todayPendingDay = 0; // день, выбранный в календаре (openDayScreenFromCalendar): одноразово
+    if(pendDay && startOfDay(Date.now()) !== pendDay && typeof window.TodayTab.renderDay === "function"){
+      window.TodayTab.renderDay(todayApiObject(ic), pendDay);
+      var tabBox = document.getElementById("settingsTabContent");
+      if(tabBox) tabBox.scrollTop = 0;
+    }else{
+      window.TodayTab.render(todayApiObject(ic), { back: suppressNavPush === true }); // suppressNavPush взведён только пока работает шаг «назад»
+    }
     // общие мероприятия — подтянуть из группы сразу при открытии (как при открытии календаря); пришло что-то новое — лента перерисуется сама
     try{ if(sharedGroup && isGroupTasksActive()) refreshGroupEvents(); }catch(e){}
   }
@@ -27006,6 +27026,15 @@
   }
   // миниатюра телефона у цифры агента, который работает на другом устройстве (размер и положение — modals.css, .task-claude-phone)
   var CLAUDE_PHONE_ICON_SVG = '<svg class="task-claude-phone" viewBox="0 0 10 16" aria-hidden="true"><rect x="1" y="1" width="8" height="14" rx="1.9" fill="#fff" stroke="currentColor" stroke-width="1.5"/><line x1="3.8" y1="12.3" x2="6.2" y2="12.3" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg>';
+  // 184.2: молния у задач видна, если есть кому отправлять: у основного устройства — оболочка умеет отправку и есть хотя бы одна вкладка агента;
+  // у второго устройства (агентов отдаёт основное) — основное опубликовало хотя бы одного агента
+  function claudeBoltAvailable(){
+    try{
+      if(claudeRemoteActive()) return claudeMainParse().n > 0;
+      var mod = window.ClaudeTabMod;
+      return !!(mod && typeof mod.canSendTask === "function" && mod.canSendTask() && typeof mod.tabIds === "function" && mod.tabIds().length > 0);
+    }catch(e){ return false; }
+  }
   // кнопка-сундучок строки задачи (одна на все места, где она рисуется); с цифрой — вместо пиктограммы
   function taskWorktasksBtnHtml(task, id){
     var n = claudeTaskNumber(task, id);
@@ -27017,9 +27046,9 @@
     if(planned) qk = "planned";
     var wa = claudeTaskWaitAgent(task); // +N+ и план: ждёт своего агента до сброса токенов
     if(wa){ qk = "waitagent"; if(!n) n = wa.n; }
-    // слева от сундучка на вкладке «Задачи в работе»: отправить задачу выбранному агенту сразу, мимо очереди
-    var sendNow = (currentSettingsTab === "worktasks" && !(isGroupTaskId(id) && isGroupTasksReadOnly()))
-      ? '<button type="button" class="task-icon-btn task-sendnow-btn" data-id="' + id + '" title="Отправить сразу выбранному агенту (мимо очереди)">' + SEND_NOW_ICON_SVG + '</button>' : '';
+    // слева от сундучка (184.2: у всех задач, если подключён хотя бы один агент): отправить задачу выбранному агенту сразу — любому, занятому или нет, в любое время, мимо очереди
+    var sendNow = (claudeBoltAvailable() && !(isGroupTaskId(id) && isGroupTasksReadOnly()))
+      ? '<button type="button" class="task-icon-btn task-sendnow-btn" data-id="' + id + '" title="Отправить сразу выбранному агенту (мимо очереди, в любое время)">' + SEND_NOW_ICON_SVG + '</button>' : '';
     return sendNow + '<button type="button" class="task-icon-btn task-worktasks-btn' + taskWorktasksBtnClass(task) + (n ? ' has-claude-num' : '') + (nr ? ' num-remote' : '') + (n && claudeTaskCommitted(id) ? ' committed' : '') + (qk ? ' is-queued' : '') + '" data-id="' + id + '" title="' +
       (qk === "waitagent" ? 'Ждёт агента ' + wa.n + (wa.at ? ': уйдёт в ' + claudeClockText(wa.at) : '') + ' (тот же диалог, fix.zip)' : qk === "planned" ? 'В очереди: ждёт свободного агента' + (task.c.claudePlan.mode === "plain" ? '' : ' (fix.zip)') : qk === "remote" ? 'Ждёт отправки с основного устройства: Claude ' + n : qk ? 'В очереди: Claude ' + n + (qk === "fix" ? ' (fix.zip)' : '') : (n ? 'В работе: отправлено в Claude ' + n : (rp ? 'Ждёт отправки свободному агенту с основного устройства' : 'В работе'))) + '">' + (n ? '<span class="task-claude-num">' + n + '</span>' + (nr ? CLAUDE_PHONE_ICON_SVG : '') : TASK_MOVE_ICON_SVG("worktasks")) + '</button>';
   }
@@ -27148,6 +27177,9 @@
     ov.appendChild(box);
     document.body.appendChild(ov);
   }
+  // типы задач во второй плашке (184.2): порядок кнопок. Новый тип — строка сюда ({key, label}) и обработка key в sendTaskToClaude / claudeRemoteSubmit / claudeRemoteHandle
+  // (сейчас везде два значения: «fix» — архив репозитория, ответ-архив fix.zip и автокоммит; «plain» — текст и картинки как есть)
+  var CLAUDE_TASK_MODES = [{key: "fix", label: "fix.zip"}, {key: "plain", label: "Обычная задача"}];
   // вторая плашка (в том же стиле): режим отправки. «fix.zip» — всё как раньше (архив репозитория, ответ-архив, коммит);
   // «Обычная задача» — текст и картинки как есть, без репозитория и автокоммита. onPick(mode) после выбора
   function openClaudeTaskModePicker(onPick, opts){
@@ -27164,7 +27196,7 @@
     var pickTitle = (opts && opts.title) ? String(opts.title).replace(/[<>&]/g, "") : "Как отправить задачу";
     box.innerHTML = '<div class="claude-pick-title">' + pickTitle + '</div><div class="claude-pick-modes"></div>';
     var list = box.querySelector(".claude-pick-modes");
-    [["fix", (opts && opts.fixLabel) || "fix.zip"], ["plain", "Обычная задача"]].forEach(function(m){
+    CLAUDE_TASK_MODES.map(function(md){ return [md.key, (md.key === "fix" && opts && opts.fixLabel) || md.label]; }).forEach(function(m){
       var bt = document.createElement("button");
       bt.type = "button";
       bt.className = "claude-pick-mode";
