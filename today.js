@@ -1,6 +1,6 @@
 /* ===========================================================================
    today.js
-   Версия: 16.0 (09.12)
+   Версия: 17.0 (09.12)
    Версия: 12.9 (09.12) — листание дней свайпом стало настоящим, как у недели в календаре (calendar.js): день выезжает за пальцем — текущий день уходит, соседний въезжает рядом с ним; отпустили далеко (больше 30% ширины, не больше 140 px) или быстро — доезжает до конца за 260 мс, нет — возвращается, и текущий день строится заново на прежнем месте прокрутки (раскрытые карточки возвращаются). Направление выбирается первым движением пальца; в другую сторону оттянуть нельзя. Откат: today.js 12.8.
    Версия: 12.8 (09.12) — кнопка «+» теперь на любом дне. Выбор «Запись того, что произошло» на другом дне (вчера, завтра, день с карты) сначала возвращает на сегодня (`backToToday`, как «домик»), создаёт запись там и подводит ленту к ней (`scrollToDiary`); на сегодняшнем дне запись создаётся на месте и тоже подводится в видимую область. Откат: today.js 12.7.
    Версия: 12.7 (09.12) — кнопка «домик» теперь на любом дне (раньше на экране дня её не было). На сегодняшнем дне — как раньше: плавно к красной линии. На другом дне (вчера, завтра, день с карты) — сначала возвращает на сегодня (экран, открытый как «Сегодня», снова полный, с «+»), затем крутит ленту к красной линии. Откат: today.js 12.6.
@@ -307,6 +307,7 @@
   var fltBound = false;  // нажатие мимо списка закрывает его (один обработчик на документ)
   var ipkdText = "";     // текст карточки ИПКД, когда он найден (чтобы вернуть карточку без повторного запроса)
   var ipkdTextDay = "";  // за какие сутки (dayKey) найден этот текст: чужие сутки карточку не рисуют
+  var faceColors = {};   // цвет значка свёрнутой задачи по её приоритету (флагу); сбрасывается при каждой отрисовке дня — тема могла смениться
   var resume = null;     // {vt, root, top} — какой день и прокрутка были на экране в момент ухода с вкладки (для «назад»)
 
   function fltLoad(){
@@ -936,11 +937,21 @@
     try{ obs.observe(body, { childList: true }); slot._topObs = obs; }catch(e1){}
   }
   // карточка лежит в слоте под язычком (язычок — в разметке блока, его перерисовка карточки не трогает); выполненная — архивная карточка
-  function mountCard(wrap){
+  // Карточка задачи под свёрнутой строкой не видна (высота 0), поэтому настоящую карточку подключаем только когда строку раскрывают
+  // (regSet → ensureMounted) или она раскрыта уже при отрисовке. Свёрнутой строке нужен только цвет значка: берём его без подключения.
+  // Раньше подключались и подгонялись ВСЕ карточки дня — на дне с десятками задач это 100–250 мс и ещё столько же после, во время свайпа.
+  function mountCard(wrap, force){
     var id = wrap.getAttribute("data-tid");
     var slot = wrap.querySelector(".today-task-slot");
     if(!id || !api || !slot) return;
-    if(wrap.getAttribute("data-kind") === "done"){
+    var done = wrap.getAttribute("data-kind") === "done";
+    if(!force && !wrap.getAttribute("data-full") && !tcOpen["task:" + id] && (done || typeof api.taskFlagClass === "function")){
+      lightCard(wrap, id, slot, done);
+      return;
+    }
+    wrap.removeAttribute("data-lazy");
+    wrap.setAttribute("data-full", "1");
+    if(done){
       if(slot._topObs){ try{ slot._topObs.disconnect(); }catch(e2){} slot._topObs = null; }
       slot.innerHTML = api.taskArchiveHtml(id);
       cardTop(wrap, slot.querySelector(".task-archive-body")); // время, надпись и «Извлечь из архива» — в верх карточки (до монтирования: обработчик кнопки вешается по её классу)
@@ -955,12 +966,41 @@
     autoSigs[id] = taskSigNow(id);
     updateTaskFace(wrap);
   }
+  function colorOk(c){ return c && c !== "transparent" && !/rgba\(\s*0\s*,\s*0\s*,\s*0\s*,\s*0\s*\)/.test(c); }
+  // свёрнутая строка: карточка не подключается, значку ставится тот же цвет, что дала бы подключённая (выполненная — серый, живая — по приоритету)
+  function lightCard(wrap, id, slot, done){
+    slot.innerHTML = "";
+    wrap.setAttribute("data-lazy", "1");
+    autoSigs[id] = taskSigNow(id);
+    var badge = wrap.querySelector(".tc-badge");
+    if(!badge) return;
+    var col = "#d2d2d8"; // выполненная: серая полоса (стиль .today-auto-task.is-done)
+    if(!done){
+      var cls = "";
+      try{ cls = String(api.taskFlagClass(id) || ""); }catch(e0){ cls = ""; }
+      var key = "live|" + cls;
+      if(key in faceColors) col = faceColors[key];
+      else{ // один раз на каждый приоритет: показываем в слоте крошечную полосу в той же вёрстке, что у настоящей карточки, и читаем её цвет
+        slot.innerHTML = '<div class="task-row task-row-card"><div class="task-body task-card"><button type="button" class="task-flag-dot' + cls + '"></button></div></div>';
+        col = "";
+        try{ col = window.getComputedStyle(slot.querySelector(".task-flag-dot")).backgroundColor; }catch(e1){ col = ""; }
+        slot.innerHTML = "";
+        if(!colorOk(col)) col = "";
+        faceColors[key] = col;
+      }
+    }
+    if(col){ badge.style.background = col; badge.style.color = inkOn(col); }
+  }
+  // строку раскрывают: если карточка ещё не подключена — подключаем до замера высоты
+  function ensureMounted(wrap){
+    if(wrap && wrap.getAttribute && wrap.getAttribute("data-lazy") === "1") mountCard(wrap, true);
+  }
   // строка-лицо задачи: цвет значка — приоритет задачи (полоса слева у настоящей карточки), считаем с неё; нет приоритета — цвет по состоянию (остаётся)
   function updateTaskFace(wrap){
     var badge = wrap.querySelector(".tc-badge"), slot = wrap.querySelector(".today-task-slot");
     if(!badge || !slot) return;
     var dot = slot.querySelector(".task-flag-dot"), col = "";
-    function ok(c){ return c && c !== "transparent" && !/rgba\(\s*0\s*,\s*0\s*,\s*0\s*,\s*0\s*\)/.test(c); }
+    var ok = colorOk;
     try{
       if(dot){
         col = window.getComputedStyle(dot).backgroundColor;
@@ -1219,6 +1259,7 @@
     var face = wrap.querySelector(".tc"), reg = wrap.querySelector(".tc-reg");
     if(!face || !reg) return;
     var key = face.getAttribute("data-k");
+    if(on) ensureMounted(wrap);
     if(on){ tcOpen[key] = 1; face.classList.add("tc-open"); }
     else{ delete tcOpen[key]; face.classList.remove("tc-open"); }
     clearTimeout(reg._tcT);
@@ -1321,8 +1362,11 @@
     if(!host) return;
     var ratio = parseFloat(window.getComputedStyle(document.documentElement).getPropertyValue("--tc-ratio")) || 2.113;
     var faces = host.querySelectorAll(".tc");
+    // сначала все чтения ширины, потом записи высот: иначе каждое чтение после записи заставляло браузер пересчитывать раскладку заново (на дне с десятками строк — десятки пересчётов)
+    var widths = [];
+    for(var j = 0; j < faces.length; j++){ var pj = faces[j].parentNode; widths.push(pj ? pj.clientWidth : 0); }
     for(var i = 0; i < faces.length; i++){
-      var face = faces[i], par = face.parentNode, W = par ? par.clientWidth : 0;
+      var face = faces[i], par = face.parentNode, W = widths[i];
       if(!(W > 0)) continue;
       var H = Math.max(34, Math.round(W / ratio / 4)), H4 = Math.max(H * 3, Math.round(W / ratio));
       var open = face.classList.contains("tc-open"), reg = !!face.getAttribute("data-reg");
@@ -1815,6 +1859,7 @@
       return;
     }
     shownDay = dayKey();
+    faceColors = {};
     PT = { t0: nowMs(), last: nowMs(), list: [] };
     // обёртка и сетка — те же классы, что у вкладки «Карточки предметов»: поля и ширина карточки совпадают
     c.innerHTML =
