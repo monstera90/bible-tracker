@@ -1,5 +1,6 @@
 /* ===========================================================================
    desk.js
+   Версия: 15.0 (09.12) — структурная правка: четыре исправления «Стола». (1) Стол догонял другое устройство с задержкой в 2–5 с. Отправка: правка уходит в облако сразу после записи (`SYNC_DELAY_MS` 80 мс вместо 300 мс; новая `fastCloud`: дожидается записи страниц в хранилище и просит my.js отправить их напрямую `deskSyncApi.pushFast`, а не через сверку «сначала спросить облако, потом отправить»; обычная сверка идёт следом как страховка). Приём: открытый стол спрашивает облако раз в секунду (`PULL_WATCH_MS` 1000 вместо 3000; запрос — дешёвый «маячок», задачи спрашиваются каждый третий раз); чужая правка, пришедшая во время жеста или ввода текста, ждёт 250 мс вместо 1200 мс и применяется сразу после отпускания пальца (`flushPendingSoon` из `endGesture`). Если чужая правка только сдвинула или растянула предметы (набор и порядок предметов тот же, `itemsKey`), страница не пересобирается, а предметы переставляются на месте (`relayout`) — раньше любая чужая правка разбирала и собирала весь стол заново. (2) Мерцание фона при сдвиге: слой `#deskZoom` двигали transform-ом, но браузер не выносил его в отдельный слой композитора, поэтому на каждый кадр сдвига заново растеризовалось всё окно целиком вместе с большим фоном (замер в Chromium: 3 растеризации на кадр, 720 за 240 кадров); пока плитки перерисовывались, сквозь них проглядывал светлый фон окна — это и были «блики». Теперь у `.desk-zoom` стоит `will-change:transform`: при сдвиге ничего не перерисовывается (замер: 25 растеризаций за весь прогон), резкость при масштабе не страдает. (3) Мутный фон на телефоне: узкий вертикальный лист показывает из широкого снимка лишь середину, и при потолке 2560 px по длинной стороне высоты хватало меньше чем на экран (картинка растягивалась в 1,3 раза). Теперь `BG_FIT`: длинная сторона до 4096 px и не больше 12 млн пикселей (`maxPixels`), jpeg 0,92; готовый файл не тяжелее 6 МБ (`maxBytes`: при превышении качество, затем размер понижаются), иначе он не уходил на другие устройства (лимит облачной пересылки 7 МБ). Ранее добавленные фоны остаются в прежнем размере — для чёткости их нужно добавить заново. (4) Библиотека фонов теряла картинки: запись `texlib` целиком заменялась более свежей, поэтому картинка, добавленная на одном устройстве, пропадала из списка, если на другом в это время добавили или убрали другую (и список обрезался до 10). Теперь библиотека сливается как множество (`texLibMerge`): свои и чужие id объединяются, удаление — отдельная запись `data.texgone` (id → метка), ничто не теряется при одновременных правках; на слиянии список не обрезается (`TEX_LIB_KEEP` 40, добавлять по-прежнему можно до `TEX_LIB_MAX` 10); удалённая картинка не возвращается через фон страницы, на который запись ещё не дошла (`texLibIds`). Нужны desk.js, my.js 184.0 (+ sw.js). Откат: desk.js 14.10 и my.js 183.0.
    Версия: 14.10 (09.12) — горячие клавиши (Ctrl+N, Ctrl+←/→/↑/↓, Ctrl+1…9, Ctrl+F) работают сразу после перехода на «Стол», без нажатия на сам стол. Причина: при переходе с другой вкладки клавиатурный фокус оставался вне стола (в поле ввода уходящей вкладки, в WebView сайта или Claude, или нигде), а такие клавиши не срабатывают, пока курсор в поле ввода, и не доходят до страницы, пока фокус не у неё; фокус возвращался только касанием стола (оно снимало правку и отдавало фокус странице). Теперь `grabKeyboardFocus` при открытии стола снимает фокус с чужого поля ввода, ставит фокус на сам стол (`#deskTabRoot`, tabindex=-1, без рамки) и просит оболочку (мост `focusPage`) отдать клавиатурный фокус главному WebView; повторно — через 150 мс, когда уходящая вкладка уже убрана. Откат: desk.js 14.9.
    Версия: 14.9 (09.12) — свой фон стола больше не теряет качество. Было: изображение уменьшалось до 1600 px (jpeg 0,86), затем ещё раз до 640 px и пережималось в jpeg 0,86 внутри зеркальной плитки 2 × 2 — на экране фон выходил мутным. Стало: (1) `readAndFit(..., opts)` / `fitImage(..., opts)` принимают параметры; фон идёт с `BG_FIT` (длинная сторона до 2560 px, jpeg 0,92, исходник jpg/png до 4 МБ остаётся байт в байт, тяжёлый png > 5 МБ — как jpeg 0,92). (2) «Домашний» лист (то, что видно при открытии стола) показывается отдельным слоем `#deskTexHome` из полноразмерной копии (`texCustom[id].raw`), ровно поверх первой четверти плитки; (3) зеркальная плитка вокруг него (`TEX_CUSTOM_SIDE` 1024, jpeg 0,92) собирается с запасными размерами 768 и 512, если холст не вышел; прозрачность png заливается белым. Обычные картинки стола не затронуты. Нужен desk.js (+ sw.js). Откат: desk.js 14.8.
    Версия: 14.8 (09.12)
@@ -134,8 +135,10 @@ var MAX_ZOOM = 5;
   var IDB_MS = 8000;            // сколько ждём IndexedDB, мс; не ответил — картинка идёт в запасное хранилище
   var PICK_KEY = "deskPickAt_v1"; // метка «выбор файла открыт»; осталась после перезагрузки страницы — приложение перезапустилось во время выбора
   var LS_PREFIX = "deskImg_";   // запасное хранение картинки в localStorage, если IndexedDB не отвечает
-  var SYNC_DELAY_MS = 300;      // пауза между правкой и отправкой изменённых страниц в облако
-  var PULL_WATCH_MS = 3000;     // как часто открытый стол спрашивает облако о чужих правках раскладки и задач
+  var SYNC_DELAY_MS = 80;       // пауза между правкой и отправкой изменённых страниц в облако (15.0: 80 мс, было 300)
+  var PULL_WATCH_MS = 1000;     // как часто открытый стол спрашивает облако о чужих правках раскладки (15.0: раз в секунду, было 3 с); задачи — каждый PULL_TASKS_EVERY-й раз
+  var PULL_TASKS_EVERY = 3;
+  var REMOTE_RETRY_MS = 250;    // чужая правка пришла во время жеста/ввода — через сколько пробуем применить снова (15.0: было 1200)
   var PENDING_TASK_MS = 600000; // сколько ждём задачу, чья карточка уже пришла, а самой задачи на этом устройстве ещё нет
   var ASK_TASKS_MIN_MS = 1500;  // не чаще: просьба к облаку прислать задачи
   var pendingTaskSince = {};    // taskId → когда впервые увидели карточку, чья задача ещё не пришла
@@ -238,9 +241,11 @@ var MAX_ZOOM = 5;
   }
   var TEX_N = 384;           // сторона плитки готовой поверхности, px (кратна 6)
   var TEX_REF_W = 390;       // ширина листа, на которой плитка имеет размер `s`
-  var TEX_LIB_MAX = 10;      // своих текстур в библиотеке (14.8)
+  var TEX_LIB_MAX = 10;      // своих текстур в библиотеке: больше добавить нельзя (14.8)
+  var TEX_LIB_KEEP = 40;     // 15.0: а при слиянии с другими устройствами список не обрезается (две картинки, добавленные одновременно, не должны вытеснять друг друга)
+  var TEX_GONE_KEEP = 300;   // 15.0: сколько записей об удалённых картинках библиотеки храним
   var TEX_CUSTOM_SIDE = 1024; // 14.9: зеркальная плитка 2 × 2 (только вокруг «домашнего» листа) собирается из изображения, уменьшенного до такой длинной стороны, px; сам «домашний» лист показывается из полноразмерной копии (#deskTexHome)
-  var BG_FIT = { maxSide: 2560, keepBytes: 4 * 1024 * 1024, q: 0.92, pngMax: 5 * 1024 * 1024 }; // 14.9: свой фон стола уменьшается мягче обычной картинки
+  var BG_FIT = { maxSide: 4096, maxPixels: 12000000, keepBytes: 4 * 1024 * 1024, q: 0.92, pngMax: 5 * 1024 * 1024, maxBytes: 6 * 1024 * 1024 }; // 14.9/15.0: свой фон стола уменьшается мягче обычной картинки; maxBytes — чтобы файл проходил лимит облачной пересылки (7 МБ в my.js)
   var TEX_BY_ID = {};
   (function(){ for(var i = 0; i < TEX.length; i++) TEX_BY_ID[TEX[i].id] = TEX[i]; })();
   // `tex` страницы: id готовой поверхности ("oak"…) или "u:<id картинки>" — своё изображение (оно лежит рядом с картинками стола и синхронизируется как они)
@@ -399,6 +404,7 @@ var MAX_ZOOM = 5;
       if(!hasKeys(d.pages[p].del)) delete d.pages[p].del;
     }
     d.texlib = texLibClean(d.texlib);
+    d.texgone = texGoneClean(d.texgone); // 15.0: удалённые из библиотеки картинки: id → метка удаления
     if(!(d.lu > 0)){ // библиотека ещё ни разу не менялась и не приходила — берём в неё свои фоны, уже стоящие на страницах (14.7)
       for(p = 0; p < d.pages.length; p++){
         var tl = texImgId(d.pages[p].tex);
@@ -572,6 +578,15 @@ var MAX_ZOOM = 5;
     for(var i = 0; i < data.pages.length; i++) if(data.pages[i].id === id) return data.pages[i];
     return null;
   }
+  // 15.0: что определяет вид предметов страницы, кроме положения: id, вид, задача/источник карточки и порядок наложения
+  function itemsKey(pg){
+    var its = pg.items || [], k = [], i, it;
+    for(i = 0; i < its.length; i++){
+      it = its[i];
+      k.push(it.id + "|" + (it.type || "") + "|" + (it.taskId || "") + "|" + (it.src || "") + "|" + (it.ref || ""));
+    }
+    return k.join(",");
+  }
   function pushSoon(){
     if(!syncApi) return;
     if(syncTimer) clearTimeout(syncTimer);
@@ -597,7 +612,7 @@ var MAX_ZOOM = 5;
   function pushNow(){
     syncTimer = null;
     if(!syncApi || !data) return;
-    var now = Date.now(), dirty = false, i;
+    var now = Date.now(), dirty = false, i, pend = []; // pend — ответы движка на записи (15.0: по ним понимаем, когда можно отправлять в облако)
     for(i = 0; i < data.pages.length; i++){
       var pg = data.pages[i];
       if(isPristine(pg)) continue;
@@ -608,11 +623,11 @@ var MAX_ZOOM = 5;
       if(!pg.t || pg.s){ pg.t = Math.max(nextU(), (pg.t || 0) + 1); seeU(pg.t); }
       pg.s = sig;
       dirty = true;
-      try{ watchSave(pg, sig, syncApi.savePage("pg-" + pg.id, pageContent(pg), pg.t)); }catch(e){ pg.s = null; retryPush(); dlog("не отдал страницу движку: " + (e && e.message ? e.message : e)); }
+      try{ var sres = syncApi.savePage("pg-" + pg.id, pageContent(pg), pg.t); watchSave(pg, sig, sres); pend.push(sres); }catch(e){ pg.s = null; retryPush(); dlog("не отдал страницу движку: " + (e && e.message ? e.message : e)); }
     }
     for(var gid in data.gone){
       if(!data.gone.hasOwnProperty(gid)) continue;
-      try{ syncApi.removePage("pg-" + gid, data.gone[gid]); }catch(e2){ dlog("не отдал удаление страницы движку: " + (e2 && e2.message ? e2.message : e2)); }
+      try{ pend.push(syncApi.removePage("pg-" + gid, data.gone[gid])); }catch(e2){ dlog("не отдал удаление страницы движку: " + (e2 && e2.message ? e2.message : e2)); }
       delete data.gone[gid];
       dirty = true;
     }
@@ -620,13 +635,13 @@ var MAX_ZOOM = 5;
     if(osig !== (data.ms || "") && (ord.length || data.ms)){
       data.mt = Math.max(now, (data.mt || 0) + 1);
       data.ms = osig;
-      try{ syncApi.saveMeta({ order: ord }, data.mt); }catch(e3){ dlog("не отдал порядок страниц движку: " + (e3 && e3.message ? e3.message : e3)); }
+      try{ pend.push(syncApi.saveMeta({ order: ord }, data.mt)); }catch(e3){ dlog("не отдал порядок страниц движку: " + (e3 && e3.message ? e3.message : e3)); }
       dirty = true;
     }
     if(data.lu > 0 && data.lsent !== data.lu){ // библиотека своих текстур — отдельная запись хранилища стола (едет и в облако, и по Wi-Fi)
       var lu = data.lu, lres = null;
       data.lsent = lu;
-      try{ lres = syncApi.savePage("texlib", { ids: (data.texlib || []).slice() }, lu); }catch(e5){ data.lsent = 0; retryPush(); dlog("не отдал библиотеку текстур движку: " + (e5 && e5.message ? e5.message : e5)); }
+      try{ lres = syncApi.savePage("texlib", { ids: (data.texlib || []).slice(), gone: texGoneClean(data.texgone) }, lu); pend.push(lres); }catch(e5){ data.lsent = 0; retryPush(); dlog("не отдал библиотеку текстур движку: " + (e5 && e5.message ? e5.message : e5)); }
       if(lres && typeof lres.then === "function"){
         lres.then(function(r){ if(r && r.ok === false && data.lsent === lu){ data.lsent = 0; retryPush(); } }, function(){ if(data.lsent === lu){ data.lsent = 0; retryPush(); } });
       }
@@ -634,8 +649,20 @@ var MAX_ZOOM = 5;
     }
     if(dirty){
       persist();
-      try{ syncApi.cloudSoon(); }catch(e4){}
+      fastCloud(pend);
     }
+  }
+  // 15.0: правка уходит в облако сразу после записи в хранилище движка: прямой отправкой (`pushFast`), а не обычной сверкой,
+  // которая сначала спрашивает облако («маячок») и только потом отправляет. Обычная сверка (`cloudSoon`) идёт следом как страховка.
+  function fastCloud(pend){
+    var go = function(){
+      try{
+        if(syncApi.pushFast) syncApi.pushFast(); else syncApi.cloudSoon();
+      }catch(e){ try{ syncApi.cloudSoon(); }catch(e2){} }
+    };
+    var waits = [], k;
+    for(k = 0; k < pend.length; k++) if(pend[k] && typeof pend[k].then === "function") waits.push(pend[k].then(null, function(){}));
+    if(waits.length && typeof Promise !== "undefined" && Promise.all) Promise.all(waits).then(go, go); else go();
   }
   // новая область синхронизации (подключились по коду, сменили код): старые подписи «уже отправлено» больше не верны — отправляем всё заново
   // приложение сворачивают / закрывают: не ждать паузы — несохранённое и неотправленное уходит сразу
@@ -657,6 +684,16 @@ var MAX_ZOOM = 5;
 
   // Чужие записи из облака (my.js отдаёт снимок store: [{ id, c, t, dead }]). Страница заменяется целиком, если чужая метка новее
   // и своих неотправленных правок в ней нет; удалённая там страница удаляется здесь, если её не правили позже.
+  // 15.0: жест или ввод кончились — чужая правка, ждавшая их, применяется сразу (а не через секунду)
+  function flushPendingSoon(){
+    if(!pendingRecs) return;
+    if(applyTimer) clearTimeout(applyTimer);
+    applyTimer = setTimeout(function(){
+      applyTimer = null;
+      var r = pendingRecs; pendingRecs = null;
+      if(r) applyRemote(r);
+    }, 30);
+  }
   function applyRemote(recs){
     if(!recs || !recs.length) return;
     if(!data) data = loadData();
@@ -666,10 +703,11 @@ var MAX_ZOOM = 5;
         applyTimer = null;
         var r = pendingRecs; pendingRecs = null;
         if(r) applyRemote(r);
-      }, 1200);
+      }, REMOTE_RETRY_MS);
       return;
     }
     var curId = data.pages[data.cur] ? data.pages[data.cur].id : null;
+    var preKey = (rootEl() && data.pages[data.cur]) ? itemsKey(data.pages[data.cur]) : null; // 15.0: набор предметов до слияния (см. ниже)
     var changed = false, metaRec = null, i, k, rec;
     for(i = 0; i < recs.length; i++){
       rec = recs[i];
@@ -678,12 +716,8 @@ var MAX_ZOOM = 5;
         if(!rec.dead && rec.c && rec.c.order && rec.c.order.length !== undefined) metaRec = rec;
         continue;
       }
-      if(rec.id === "texlib"){ // библиотека своих текстур с другого устройства: побеждает более свежая правка (метка lu)
-        if(!rec.dead && rec.c && rec.c.ids && rec.c.ids.length !== undefined && rec.t > (data.lu || 0)){
-          data.texlib = texLibClean(rec.c.ids);
-          data.lu = rec.t; data.lsent = rec.t; seeU(rec.t);
-          changed = true;
-        }
+      if(rec.id === "texlib"){ // 15.0: библиотека своих текстур с другого устройства сливается как множество (раньше побеждала целиком более свежая запись, и картинка, добавленная на втором устройстве, пропадала)
+        if(!rec.dead && rec.c && rec.c.ids && rec.c.ids.length !== undefined && texLibMerge(rec.c.ids, rec.c.gone, rec.t)) changed = true;
         continue;
       }
       if(rec.id.indexOf("pg-") !== 0) continue;
@@ -754,7 +788,14 @@ var MAX_ZOOM = 5;
     pushSoon(); // порядок мог стать «чужие + наши»: отправим объединённый
     if(rootEl()){
       pruneTasks();
-      renderPage(0); // выбор сам снимется, если выбранного элемента на странице больше нет
+      if(preKey !== null && data.pages[data.cur] && data.pages[data.cur].id === curId && itemsKey(data.pages[data.cur]) === preKey){
+        // 15.0: те же предметы в том же порядке — чужая правка только сдвинула/растянула их: переставляем на месте, без пересборки стола
+        relayout();
+        applyTexture();
+        updateBar();
+      } else {
+        renderPage(0); // выбор сам снимется, если выбранного элемента на странице больше нет
+      }
       texRebuildPop(); // библиотека своих текстур могла измениться
     }
     try{ if(syncApi && syncApi.syncImages) syncApi.syncImages(true); }catch(e5){} // докачать картинки новых элементов (без ожидания обычной паузы между сверками)
@@ -1560,7 +1601,8 @@ var MAX_ZOOM = 5;
     var maxSide = (opts && opts.maxSide) || MAX_SIDE, keepBytes = (opts && opts.keepBytes) || KEEP_ORIGINAL_BYTES, jq = (opts && opts.q) || 0.86;
     var nw = img.naturalWidth || img.width, nh = img.naturalHeight || img.height;
     if(!(nw > 0 && nh > 0)){ done(null, "картинка не открылась"); return; }
-    var scale = Math.min(1, maxSide / Math.max(nw, nh));
+    var scale = Math.min(1, maxSide / Math.max(nw, nh)), maxPx = (opts && opts.maxPixels) || 0, maxBytes = (opts && opts.maxBytes) || 0;
+    if(maxPx > 0 && nw * nh * scale * scale > maxPx) scale = Math.sqrt(maxPx / (nw * nh)); // 15.0: потолок по числу пикселей (память холста на телефоне)
     if(scale === 1 && origBlob && origBlob.size <= keepBytes){
       var fr2 = new FileReader();
       fr2.onerror = function(){ done(null, "файл не читается"); };
@@ -1583,6 +1625,21 @@ var MAX_ZOOM = 5;
         c2.fillStyle = "#ffffff"; c2.fillRect(0, 0, cw, ch); c2.drawImage(img, 0, 0, cw, ch);
         var alt = cv2.toDataURL("image/jpeg", jq);
         if(alt.indexOf("data:image/jpeg") === 0) out = alt;
+      }
+      if(maxBytes && out.indexOf("data:image/jpeg") === 0){ // 15.0: файл не тяжелее лимита облачной пересылки — иначе он остался бы только на этом устройстве
+        var qq = jq, tries = 0;
+        while(out.length * 0.75 > maxBytes && tries < 6){
+          tries++;
+          if(qq > 0.76){ qq -= 0.06; }
+          else {
+            cw = Math.max(1, Math.round(cw * 0.85)); ch = Math.max(1, Math.round(ch * 0.85));
+            cv.width = cw; cv.height = ch;
+            ctx = cv.getContext("2d");
+            ctx.fillStyle = "#ffffff"; ctx.fillRect(0, 0, cw, ch);
+            ctx.drawImage(img, 0, 0, cw, ch);
+          }
+          out = cv.toDataURL("image/jpeg", qq);
+        }
       }
       if(out.indexOf("data:image/") !== 0){ done(null, "не удалось уменьшить"); return; }
       done({ url: out, w: cw, h: ch });
@@ -1728,7 +1785,7 @@ var MAX_ZOOM = 5;
       "#deskTabRoot .desk-stage{position:relative;flex:1 1 auto;min-height:200px;overflow:hidden;overflow:clip;background:rgba(127,127,127,.13);" +
         "-ms-touch-action:none;touch-action:none;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;-webkit-tap-highlight-color:transparent;}" +
       "#deskTabRoot .desk-stage.placing{cursor:crosshair;}" +
-      "#deskTabRoot .desk-zoom{position:absolute;left:0;top:0;right:0;bottom:0;-webkit-transform-origin:0 0;transform-origin:0 0;}" +
+      "#deskTabRoot .desk-zoom{position:absolute;left:0;top:0;right:0;bottom:0;-webkit-transform-origin:0 0;transform-origin:0 0;will-change:transform;}" +
       "#deskTabRoot .desk-zoom-badge{position:absolute;top:8px;right:8px;z-index:7;display:none;padding:5px 10px;border-radius:14px;font-size:13px;font-weight:700;background:rgba(0,0,0,.65);color:#fff;-webkit-tap-highlight-color:transparent;}" +
       "#deskTabRoot .desk-sheet{position:absolute;left:0;top:0;right:0;bottom:0;}" +
       "#deskTabRoot .desk-item{position:absolute;box-sizing:border-box;background:#fff;box-shadow:0 2px 7px rgba(0,0,0,.38);}" +
@@ -3531,12 +3588,47 @@ var MAX_ZOOM = 5;
   function texLibClean(a){
     var out = [], seen = {};
     if(a && a.length !== undefined){
-      for(var i = 0; i < a.length && out.length < TEX_LIB_MAX; i++){
+      for(var i = 0; i < a.length && out.length < TEX_LIB_KEEP; i++){
         var v = a[i];
         if(typeof v === "string" && /^[A-Za-z0-9_\-]{1,80}$/.test(v) && !seen[v]){ seen[v] = 1; out.push(v); }
       }
     }
     return out;
+  }
+  // 15.0: удалённые из библиотеки картинки: id → метка удаления (не больше TEX_GONE_KEEP самых свежих)
+  function texGoneClean(o){
+    var out = {}, keys = [], k, i;
+    if(o && typeof o === "object"){
+      for(k in o) if(o.hasOwnProperty(k) && /^[A-Za-z0-9_\-]{1,80}$/.test(k) && o[k] > 0) keys.push(k);
+    }
+    keys.sort(function(a, b){ return o[b] - o[a]; });
+    for(i = 0; i < keys.length && i < TEX_GONE_KEEP; i++) out[keys[i]] = o[keys[i]];
+    return out;
+  }
+  // 15.0: слияние библиотеки с записью другого устройства. Множество id объединяется, удаление — запись в `texgone` (id не возвращается).
+  // Возвращает true, если у этого устройства что-то изменилось (нужно обновить окошко). Если у чужой записи нет чего-то нашего (или она не знает
+  // о наших удалениях), наша версия получает новую метку и уходит дальше — так оба устройства сходятся к одному набору.
+  function texLibMerge(rids, rgone, rt){
+    if(!data.texgone) data.texgone = {};
+    var rg = texGoneClean(rgone), lg = data.texgone, touched = false, k, i, id;
+    for(k in rg) if(rg.hasOwnProperty(k) && !(lg[k] >= rg[k])){ lg[k] = rg[k]; touched = true; }
+    data.texgone = lg = texGoneClean(lg);
+    var remote = texLibClean(rids), have = data.texlib || [], before = have.join(","), out = [], seen = {}, all = have.concat(remote);
+    for(i = 0; i < all.length; i++){ id = all[i]; if(seen[id] || lg[id]) continue; seen[id] = 1; out.push(id); }
+    for(i = 0; i < have.length; i++){ // убрали на другом устройстве — память этого устройства о картинке сбрасываем (файл уберёт реестр файлов)
+      id = have[i];
+      if(!seen[id]){ delete texRaw[id]; delete texCustom[id]; delete texThumbs[id]; delete imgCache[id]; }
+    }
+    data.texlib = out;
+    var changed = out.join(",") !== before;
+    var rcount = 0;
+    for(i = 0; i < remote.length; i++) if(!lg[remote[i]]) rcount++;
+    var need = rcount !== out.length;
+    if(!need) for(k in lg) if(lg.hasOwnProperty(k) && !(rg[k] >= lg[k])){ need = true; break; }
+    seeU(rt);
+    if(need){ texLibTouch(); pushSoon(); } else { data.lu = Math.max(data.lu || 0, rt); data.lsent = data.lu; }
+    if(changed || touched || need) persist();
+    return changed || touched;
   }
   // что показывать в окошке: библиотека + свои фоны, уже стоящие на страницах (даже если запись библиотеки ещё не пришла)
   function texLibIds(){
@@ -3545,7 +3637,7 @@ var MAX_ZOOM = 5;
     if(data && data.pages){
       for(i = 0; i < data.pages.length; i++){
         var ti = texImgId(data.pages[i].tex);
-        if(ti && !seen[ti]){ seen[ti] = 1; out.push(ti); }
+        if(ti && !seen[ti] && !(data.texgone && data.texgone[ti])){ seen[ti] = 1; out.push(ti); } // удалённая картинка не возвращается через страницу, до которой запись ещё не дошла
       }
     }
     return out;
@@ -3554,6 +3646,8 @@ var MAX_ZOOM = 5;
   function texLibRemove(id){
     var ix = data.texlib.indexOf(id), n = 0, i;
     if(ix >= 0) data.texlib.splice(ix, 1);
+    if(!data.texgone) data.texgone = {};
+    data.texgone[id] = nextU(); // 15.0: удаление — запись, которая дойдёт до других устройств и не даст картинке вернуться
     for(i = 0; i < data.pages.length; i++){
       if(texImgId(data.pages[i].tex) === id){ delete data.pages[i].tex; data.pages[i].tu = nextU(); n++; } // фон снят — это выбор «без текстуры», он тоже уйдёт на другие устройства
     }
@@ -3661,6 +3755,7 @@ var MAX_ZOOM = 5;
   function startPullWatch(){
     if(pullTimer) clearInterval(pullTimer);
     pullBusy = false;
+    var pullTick = 0;
     pullTimer = setInterval(function(){
       if(!rootEl()){ clearInterval(pullTimer); pullTimer = null; return; }
       var poll = syncApi && (syncApi.poll || syncApi.pull);
@@ -3668,8 +3763,9 @@ var MAX_ZOOM = 5;
       if(typeof document !== "undefined" && document.visibilityState === "hidden") return;
       pullBusy = true;
       var done = function(){ pullBusy = false; };
+      var withTasks = (pullTick++ % PULL_TASKS_EVERY) === 0; // 15.0: раскладку спрашиваем каждую секунду, задачи — каждый третий раз
       try{
-        var pr = poll.call(syncApi);
+        var pr = poll.call(syncApi, withTasks);
         if(pr && typeof pr.then === "function") pr.then(done, done); else done();
       }catch(e){ done(); }
     }, PULL_WATCH_MS);
@@ -3971,6 +4067,9 @@ var MAX_ZOOM = 5;
   }
 
   function endGesture(){
+    try{ endGestureInner(); } finally { flushPendingSoon(); }
+  }
+  function endGestureInner(){
     var g = gesture;
     gesture = null;
     edgePanStop();

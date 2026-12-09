@@ -1,6 +1,7 @@
 /* ===========================================================================
    my.js
    Основная логика приложения «График чтения Библии»
+    Версия: 184.0 (09.12) — структурная правка (desk.js 15.0): раскладка «Стола» доходит до другого устройства быстрее. Новая `deskPushFast` / `deskSyncApi.pushFast` — отправка записей стола в облако напрямую (`binding.pushNow`), без обычной сверки «сначала спросить облако («маячок»), потом отправить»; обычная сверка идёт через 1,5 с как страховка. `deskSyncApi.poll(withTasks)` — задачи спрашиваются только когда стол просит (каждый третий опрос), раскладка — каждый. Откат: my.js 183.2.
     Версия: 183.2 (09.12)
     Версия: 183.1 (09.12) — серый («отключён», удержание значка агента) агент больше не получает задачи ни по какому пути. Раньше серый учитывали только выбор свободного агента и ручная плашка, а задача «+N+» (доделать тому же агенту), отправка по часам и запрос с другого устройства шли к агенту N напрямую. Теперь `sendTaskToClaude` не отправляет задачу отключённому агенту, а отправка по часам оставляет «+N+»-задачу в очереди и ждёт, пока агента вернут. Откат: my.js 183.0.
     Версия: 183.0 (09.12) — структурная правка: видео и любые файлы можно прикреплять к заметкам «Моего блокнота» (mdeditor.js 29.0, taskfiles.js 1.1): та же скрепка, то же хранилище (OPFS `taskfiles/`), те же виды реестра `tvideo`/`tfile`, те же пиктограммы и правила, что у задач. В заметке видео — простой плеер (играть/пауза и линия перемотки), остальное — карточка с пиктограммой и именем; открывается встроенными средствами, иначе системный выбор программы. Видео через интернет НЕ ходят никогда (ни реестр, ни байты, ни метка удаления: `isVideoCloudBlocked`, гейт в `registerFileInRegistry`/`registerFileDeletion`/`syncFileRegistry`; раньше небольшие видео задач могли идти через облако), только по Wi-Fi по галочке «Передавать через вай-фай видео…». Остальные файлы — как у задач (небольшие через облако при включённой облачной галочке, по Wi-Fi любого размера). Экспорт: в окне экспорта новая галочка «Включить в архив видео из задач и заметок» (по умолчанию выключена — архив с видео бывает огромным); остальные файлы вложений в архив входят, как и раньше. Удаление: `TaskFiles.deleteForText(текст)` теперь смотрит и тексты заметок (`MdEditor.getAllNoteTexts`), пока заметки не загружены — ничего не стирает. Нужны mdeditor.js 29.0, taskfiles.js 1.1, components.css, sw.js. Откат: my.js 182.5.
@@ -8140,6 +8141,21 @@
       return Promise.resolve();
     }
   }
+  // 184.0: быстрая отправка раскладки стола. Записи уже лежат в хранилище движка (desk.js ждёт их записи) — отправляем их сразу, не дожидаясь
+  // обычной сверки с облаком (она начинается с запроса «маячка», это лишний круг по сети). Сверка идёт следом: подберёт чужое и то, что не ушло.
+  function deskPushFast(){
+    if(!syncId || isOfflineMode() || !isNetworkAvailable()) return Promise.resolve();
+    try{
+      deskCheckScope();
+      var p = getDeskBinding().pushNow();
+      deskCloudSyncSoon(1500);
+      return (p && typeof p.then === "function") ? p.then(function(){}, function(){}) : Promise.resolve();
+    }catch(err){
+      syncEngineLog("Стол: быстрая отправка — " + deskErrText(err));
+      deskCloudSyncSoon(300);
+      return Promise.resolve();
+    }
+  }
   var deskSyncApi = {
     savePage: function(id, c, t){ return getDeskBinding().save(id, c, t); },
     removePage: function(id, t){ return getDeskBinding().remove(id, t); },
@@ -8147,7 +8163,8 @@
     cloudSoon: function(){ deskCloudSyncSoon(300); }, // 167.1: раскладка уходит сразу после правки (раньше через 2,5 с)
     pull: function(){ return deskCloudSyncNow(); },
     pullTasks: function(){ personalShadowCloudSyncSoon(0); }, // 169.0: попросить облако прислать задачи (карточка пришла раньше задачи)
-    poll: function(){ deskCloudSyncSoon(0); personalShadowCloudSyncSoon(0); return Promise.resolve(); }, // 167.1: опрос открытого стола — через общую склеенную сверку binding'а (маячок → полный узел только при изменении)
+    pushFast: function(){ return deskPushFast(); }, // 184.0
+    poll: function(withTasks){ deskCloudSyncSoon(0); if(withTasks !== false) personalShadowCloudSyncSoon(0); return Promise.resolve(); }, // 167.1: опрос открытого стола — через общую склеенную сверку binding'а (маячок → полный узел только при изменении)
     syncImages: function(force){ return syncFileRegistry("desk", undefined, force ? {force: true} : undefined); },
     registerImage: function(id, size){ return registerFileInRegistry("desk", id, id, size); },
     unregisterImage: function(id){ return registerFileDeletion("desk", id); }
