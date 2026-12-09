@@ -1,6 +1,7 @@
 /* ===========================================================================
    my.js
    Основная логика приложения «График чтения Библии»
+    Версия: 184.1 (09.12) — карточка ИПКД на «Сегодня» на планшете (2 и больше колонок): кроме первого абзаца (короткая карточка) подтягивается и следующий за ним абзац — он один и длиннее; today.js 18.4 рисует его длинной карточкой развёрнутого размера. `ipkdPreviewParasFrom` (первый и следующий непустой абзац; `ipkdPreviewTextFrom` — обёртка), `ipkdTodayPair` → `{text, next}` (кэш `ipkdPreview_v1` теперь хранит и `next`; запись без него разбирается заново), `ipkdTodayPreview` осталась (только `text`), в api `today.js` добавлен `ipkdPreviewPair`. Откат: my.js 184.0.
     Версия: 184.0 (09.12) — структурная правка (desk.js 15.0): раскладка «Стола» доходит до другого устройства быстрее. Новая `deskPushFast` / `deskSyncApi.pushFast` — отправка записей стола в облако напрямую (`binding.pushNow`), без обычной сверки «сначала спросить облако («маячок»), потом отправить»; обычная сверка идёт через 1,5 с как страховка. `deskSyncApi.poll(withTasks)` — задачи спрашиваются только когда стол просит (каждый третий опрос), раскладка — каждый. Откат: my.js 183.2.
     Версия: 183.2 (09.12)
     Версия: 183.1 (09.12) — серый («отключён», удержание значка агента) агент больше не получает задачи ни по какому пути. Раньше серый учитывали только выбор свободного агента и ручная плашка, а задача «+N+» (доделать тому же агенту), отправка по часам и запрос с другого устройства шли к агенту N напрямую. Теперь `sendTaskToClaude` не отправляет задачу отключённому агенту, а отправка по часам оставляет «+N+»-задачу в очереди и ждёт, пока агента вернут. Откат: my.js 183.0.
@@ -13621,6 +13622,7 @@
       cardNode: function(){ return ic.todayCardNode(); },
       run: function(){ ic.todayRun(); },
       ipkdPreview: ipkdTodayPreview,
+      ipkdPreviewPair: ipkdTodayPair,
       openIpkd: openIpkdFromBooks,
       applySize: function(el){ ic.applySizeTo(el); },
       agentTasksToday: autoSendToday,
@@ -20622,28 +20624,34 @@
   // сегодняшней главы). Обычный день: заголовок главы = дата, значит нужный абзац — первый текстовый блок главы. Первое число месяца: заголовок главы —
   // «Месяц», а дата стоит отдельным абзацем в начале главы (см. ipkdChapterIndexForToday), тогда берётся первый непустой абзац после него.
   // Картинки и пустые блоки пропускаются. Чистая функция: тот же выбор главы, что и у открытия ИПКД, поэтому карточка показывает то, что откроется.
-  function ipkdPreviewTextFrom(chapters){
-    if(!chapters || !chapters.length) return "";
+  function ipkdPreviewParasFrom(chapters){
+    var res = { text: "", next: "" };
+    if(!chapters || !chapters.length) return res;
     var ch = chapters[ipkdChapterIndexForToday(chapters)];
-    if(!ch) return "";
+    if(!ch) return res;
     var blocks = ch.blocks || [], re = ipkdDateRegexForToday(), start = 0;
     if(!(ch.title && re.test(ch.title))){
       for(var k = 0; k < Math.min(3, blocks.length); k++){
         if(blocks[k].type === "paragraph" && re.test(flatBlockText(blocks[k]))){ start = k + 1; break; }
       }
     }
+    // первый непустой абзац — текст карточки; следующий за ним непустой абзац (он один, длиннее первого) — «длинная» карточка на планшете
     for(var i = start; i < blocks.length; i++){
       if(blocks[i].type !== "paragraph") continue;
       var t = flatBlockText(blocks[i]).replace(/[\s\u00A0]+/g, " ").replace(/^\s+|\s+$/g, "");
-      if(t) return t;
+      if(!t) continue;
+      if(!res.text){ res.text = t; continue; }
+      res.next = t;
+      break;
     }
-    return "";
+    return res;
   }
+  function ipkdPreviewTextFrom(chapters){ return ipkdPreviewParasFrom(chapters).text; }
   // Promise<string> для today.js: текст карточки; "" — публикации нет на устройстве или текст не нашёлся (тогда карточки на экране нет). Результат за сутки
   // помнится по подписи файла (размер + время изменения): в `ipkdPreview_v1` на устройстве — повторные заходы и перезапуски приложения файл не разбирают;
   // новые сутки или заменённая публикация — разбор заново (его результат остаётся в ipkdParsedCache, ИПКД по нажатию на карточку открывается без нового разбора).
   var IPKD_PREVIEW_KEY = "ipkdPreview_v1";
-  function ipkdTodayPreview(){
+  function ipkdTodayPair(){
     var day = ipkdTodayDateKey();
     return getBooksDirHandle().then(function(dir){
       return dir.getFileHandle(IPKD_BOOK_NAME, { create: false });
@@ -20652,7 +20660,8 @@
     }).then(function(file){
       var sig = file.size + "|" + file.lastModified, saved = null;
       try{ saved = JSON.parse(localStorage.getItem(IPKD_PREVIEW_KEY) || "null"); }catch(e){ saved = null; }
-      if(saved && saved.sig === sig && saved.day === day && typeof saved.text === "string") return saved.text;
+      // запись старого вида (без следующего абзаца) не годится — разбор заново
+      if(saved && saved.sig === sig && saved.day === day && typeof saved.text === "string" && typeof saved.next === "string") return { text: saved.text, next: saved.next };
       return file.arrayBuffer().then(function(buf){
         return sha256Hex(buf).then(function(hash){
           if(ipkdParsedCache && ipkdParsedCache.hash === hash) return ipkdParsedCache.parsed;
@@ -20662,12 +20671,13 @@
           });
         });
       }).then(function(parsed){
-        var text = ipkdPreviewTextFrom(parsed && parsed.chapters);
-        try{ localStorage.setItem(IPKD_PREVIEW_KEY, JSON.stringify({ sig: sig, day: day, text: text })); }catch(e){}
-        return text;
+        var res = ipkdPreviewParasFrom(parsed && parsed.chapters);
+        try{ localStorage.setItem(IPKD_PREVIEW_KEY, JSON.stringify({ sig: sig, day: day, text: res.text, next: res.next })); }catch(e){}
+        return res;
       });
-    }).catch(function(){ return ""; });
+    }).catch(function(){ return { text: "", next: "" }; });
   }
+  function ipkdTodayPreview(){ return ipkdTodayPair().then(function(r){ return r.text; }); }
   // Книга уже открыта этой сессией (bookReaderState жив, просто вернулись на вкладку) —
   // принудительно текстовый режим (не список глав) и заново сегодняшний день, а не запомненная
   // позиция чтения (в отличие от "Мои книги" — ТЗ пользователя от 21.09: "при переходе на эту

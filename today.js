@@ -1,5 +1,6 @@
 /* ===========================================================================
    today.js
+   Версия: 18.4 (09.12) — карточка ИПКД на планшете (от 788 px, 2 и больше колонок): рядом с короткой карточкой (первый абзац) — длинная: следующий за ним абзац публикации, он один и длиннее. Это не стандартный размер, а развёрнутый — как у правимой карточки: текст целиком, высота не меньше раскрытой карточки (ширина колонки / --tc-ratio) и дальше по тексту (`.tc-ipkd-long`, `fitCompact` ставит минимум). Строка ИПКД стала сеткой с теми же колонками и зазором, что у ленты (короткая — в первой колонке, длинная — во второй, ячейки `.today-ipkd-cell`); на узком экране длинной карточки нет, всё как было. Нажатие на длинную открывает ИПКД. Данные — `api.ipkdPreviewPair` (my.js 184.1); без него работает как раньше. Откат: today.js 18.3.
    Версия: 18.3 (09.12) — лента «Сегодня» на большом экране выкладывается колонками, как карточки задач на вкладках задач (`.task-grid-list`): от 788 px — 2 колонки, от 1182 — 3, от 1576 — 4 (одна колонка на узких экранах и в старом WebView без CSS Grid — как раньше). Порядок карточек тот же (слева направо, затем строкой ниже); красная линия «сейчас» и строка «N задач выполнено» — на всю строку сетки; размеры карточек считаются от ширины их колонки (fitCompact/fitWeather), при повороте и изменении окна пересчитываются (relayout). Откат: today.js 18.2.
    Версия: 18.2 (09.12) — (1) выполненные задачи на «Сегодня» — не серые, а салатовые (цвета палитры приложения: заливка #c9ecb0, значок и полоса #9cdb4e, как в палитре цветов привычек): строка, раскрытая архивная карточка и строка-группа «N задач выполнено». (2) «Привет» агентам: отправленный — салатовый потемнее (#9cdb4e); не отправленный (в т.ч. «не всем», «ждёт токенов», «агентов нет») — красная плашка со светящейся каймой (`.tc-hello-bad`, мягкое мерцание); отправляется и будущий — как были. (3) Задача календаря в ленте «Сегодня» — обычная карточка задачи (как задача агенту: строка, под ней настоящая карточка со всеми кнопками — закрепить, открепить, двойное нажатие «выполнить» и т. д.), а не блок события календаря; блок события остаётся, только если задачи уже нет (удалена). Откат: today.js 18.1.
    Версия: 18.1 (09.12)
@@ -55,7 +56,7 @@
         (загрузили публикацию на вкладке ИПКД — вернулись на «Сегодня» — карточка уже здесь).
    Точка входа — window.TodayTab.render(api); my.js зовёт её из switchSettingsTab (renderSettingsTabToday). api:
      cardNode() — лицо карточки «Мой дневник»; run() — нажатие на неё;
-     ipkdPreview() — Promise<string>: текст карточки ИПКД; "" — публикации нет или текст не нашёлся (карточки нет); openIpkd() — открыть вкладку ИПКД;
+     ipkdPreview() — Promise<string>: текст карточки ИПКД; "" — публикации нет или текст не нашёлся (карточки нет); ipkdPreviewPair() — (необязательно) Promise<{text, next}>: то же и следующий абзац для длинной карточки на планшете; openIpkd() — открыть вкладку ИПКД;
      applySize(el) — выставить колонки и ширину карточки для сетки el.
      agentTasksToday() — задачи агентам «по часам» на сегодня: [{id, at, label, state: "planned" | "waiting" | "sent" | "skip", n}] (необязательно).
      taskAlive(id), taskRowHtml(id), taskMount(id, onAfter), taskSig(id) — (необязательно) настоящая карточка задачи под язычком-надписью: та же задача, тот же код
@@ -211,6 +212,9 @@
       ".today-auto-diary .today-diary-edit{box-sizing:border-box;display:block;flex:1 0 auto;width:100%;min-height:1.5em;margin:0;padding:5px var(--tc-pad-r,14px) 0 var(--tc-pad-l,23px);border:0;border-radius:0;outline:none;background:transparent;resize:none;overflow:hidden;font:inherit;color:inherit;line-height:inherit;-webkit-appearance:none;appearance:none;}" +
       ".today-auto-diary .today-diary-edit::placeholder{color:var(--ink-soft,#888);opacity:.7;}" +
       ".today-ipkd-row{overflow:hidden;padding:6px 0 6px;}" +
+      // длинная карточка ИПКД (следующий абзац) — только на планшете: на узком экране скрыта. Вид — развёрнутая карточка: текст целиком, высота по тексту, не меньше раскрытой (fitCompact)
+      ".today-ipkd-cell-long{display:none;}" +
+      ".tc.tc-ipkd-long{height:auto;box-sizing:border-box;padding:10px 14px 12px 18px;cursor:pointer;white-space:pre-wrap;word-break:break-word;overflow:visible;font-weight:500;}" +
       ".today-cards-tab.today-has-ipkd .item-cards-grid{padding-top:2px;}" +
       ".today-cards-tab .item-cards-grid{padding-top:10px;}" +
       // блок «Автоматизации» под карточками: свой отступ вместо нижнего зазора сетки; без колонки дня зазор под нижний ряд кнопок — тут,
@@ -302,9 +306,12 @@
       "@media (min-width:788px){" +
         ".today-auto{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));column-gap:8px;align-items:start;}" +
         ".today-auto > .today-now,.today-auto > .today-auto-grp{grid-column:1 / -1;}" +
+        // ИПКД: короткая карточка — в первой колонке, длинная (следующий абзац) — во второй; ячейки той же ширины, что у карточек ленты ниже
+        ".today-ipkd-row{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));column-gap:8px;align-items:start;}" +
+        ".today-ipkd-cell-long{display:block;}" +
       "}" +
-      "@media (min-width:1182px){.today-auto{grid-template-columns:repeat(3,minmax(0,1fr));}}" +
-      "@media (min-width:1576px){.today-auto{grid-template-columns:repeat(4,minmax(0,1fr));}}";
+      "@media (min-width:1182px){.today-auto,.today-ipkd-row{grid-template-columns:repeat(3,minmax(0,1fr));}}" +
+      "@media (min-width:1576px){.today-auto,.today-ipkd-row{grid-template-columns:repeat(4,minmax(0,1fr));}}";
     document.head.appendChild(st);
   }
   function grid(){ return document.getElementById(GRID_ID); }
@@ -436,6 +443,7 @@
   var fltMenu = null;    // раскрытый список
   var fltBound = false;  // нажатие мимо списка закрывает его (один обработчик на документ)
   var ipkdText = "";     // текст карточки ИПКД, когда он найден (чтобы вернуть карточку без повторного запроса)
+  var ipkdNext = "";     // следующий за ним абзац (один, длиннее): на планшете (2+ колонки) из него — длинная карточка рядом с короткой
   var ipkdTextDay = "";  // за какие сутки (dayKey) найден этот текст: чужие сутки карточку не рисуют
   var faceColors = {};   // цвет значка свёрнутой задачи по её приоритету (флагу); сбрасывается при каждой отрисовке дня — тема могла смениться
   var resume = null;     // {vt, root, top} — какой день и прокрутка были на экране в момент ухода с вкладки (для «назад»)
@@ -500,7 +508,7 @@
       }
       return;
     }
-    if(!row && api) addIpkdRow(ipkdText, function(){ api.openIpkd(); });
+    if(!row && api) addIpkdRow(ipkdText, ipkdNext, function(){ api.openIpkd(); });
   }
   function fltApply(){
     fltPaintBtn();
@@ -1507,6 +1515,7 @@
     for(var i = 0; i < faces.length; i++){
       var face = faces[i], par = face.parentNode, W = widths[i];
       if(!(W > 0)) continue;
+      if(face.getAttribute("data-long")){ face.style.minHeight = Math.round(W / ratio) + "px"; continue; } // длинная карточка ИПКД: не меньше раскрытой, дальше растёт по тексту
       var H = Math.max(Hmin, Math.round(W / ratio / 4)), H4 = Math.max(H * 3, Math.round(W / ratio));
       var open = face.classList.contains("tc-open"), reg = !!face.getAttribute("data-reg");
       var head = face.querySelector(".tc-head"), badge = face.querySelector(".tc-badge");
@@ -1896,7 +1905,9 @@
     b.style.setProperty("--item-card-w", half + "px");
   }
   // карточка ИПКД — отдельной строкой на всю ширину сразу под заголовком, выше колонки календаря и сетки карточек
-  function addIpkdRow(text, onTap){
+  // На планшете (2 и больше колонок, те же пороги, что у ленты) рядом с короткой карточкой — длинная: следующий абзац публикации целиком, развёрнутого
+  // размера (как правимая карточка: высота от ширины колонки / --tc-ratio и дальше по тексту). На узком экране длинная карточка скрыта.
+  function addIpkdRow(text, next, onTap){
     var g = grid();
     if(!g || !g.parentNode || !text) return;
     var old = document.getElementById(IPKD_ID + "Row");
@@ -1905,17 +1916,35 @@
     row.className = "today-ipkd-row";
     row.id = IPKD_ID + "Row";
     row.setAttribute("data-t", String(text));
-    row.innerHTML = tcCard({
+    row.setAttribute("data-n", String(next || ""));
+    var cell = document.createElement("div");
+    cell.className = "today-ipkd-cell";
+    cell.innerHTML = tcCard({
       key: "ipkd", cls: "tc-ipkd", icon: "book", color: KIND.ipkd, title: String(text).replace(/\s+/g, " ").trim(), range: "ИПКД",
       detail: '<div class="tc-more-t"></div>', go: true, goText: "Открыть ИПКД"
     });
-    row.querySelector(".tc-more-t").textContent = text;
+    cell.querySelector(".tc-more-t").textContent = text;
+    row.appendChild(cell);
+    var face = cell.firstChild;
     ipkdGo = onTap;
-    row.firstChild.id = IPKD_ID;
-    row.firstChild.addEventListener("click", function(ev){
+    face.id = IPKD_ID;
+    face.addEventListener("click", function(ev){
       var t = ev.target;
-      tcTap(row.firstChild, !!(t && t.closest && t.closest(".tc-chev")));
+      tcTap(face, !!(t && t.closest && t.closest(".tc-chev")));
     });
+    if(next){
+      var cell2 = document.createElement("div");
+      cell2.className = "today-ipkd-cell today-ipkd-cell-long";
+      var long = document.createElement("div");
+      long.className = "tc tc-ipkd tc-ipkd-long";
+      long.setAttribute("data-k", "ipkd-long");
+      long.setAttribute("data-nochev", "1");
+      long.setAttribute("data-long", "1");
+      long.textContent = String(next);
+      long.addEventListener("click", guarded(function(){ if(typeof ipkdGo === "function") ipkdGo(); }));
+      cell2.appendChild(long);
+      row.appendChild(cell2);
+    }
     // первым в обёртке — выше колонки календаря (она float:right и вставлена первой), поэтому карточка на всю ширину, а колонка начинается под ней
     g.parentNode.insertBefore(row, g.parentNode.firstChild);
     if(g.parentNode.className.indexOf("today-has-ipkd") < 0) g.parentNode.className += " today-has-ipkd";
@@ -2048,18 +2077,24 @@
     // ИПКД — только если публикация загружена и текст нашёлся; за прошлый день её нет вовсе. Текст, уже найденный за эти сутки, ставим сразу,
     // до первой отрисовки: иначе карточка появлялась бы позже, и всё под ней (особенно при листании дня свайпом) прыгало вниз
     var p = null;
-    try{ p = viewTs ? null : (api.ipkdPreview && api.ipkdPreview()); }catch(e){ p = null; }
-    if(!viewTs && ipkdText && ipkdTextDay === dayKey() && fltOn("ipkd")) addIpkdRow(ipkdText, function(){ api.openIpkd(); });
+    try{
+      if(!viewTs){
+        if(api.ipkdPreviewPair) p = api.ipkdPreviewPair();
+        else if(api.ipkdPreview){ p = api.ipkdPreview(); if(p && typeof p.then === "function") p = p.then(function(t){ return { text: t, next: "" }; }); }
+      }
+    }catch(e){ p = null; }
+    if(!viewTs && ipkdText && ipkdTextDay === dayKey() && fltOn("ipkd")) addIpkdRow(ipkdText, ipkdNext, function(){ api.openIpkd(); });
     if(p && typeof p.then === "function"){
-      p.then(function(text){
+      p.then(function(res){
         if(token !== renderToken || !grid()) return;
-        text = text ? String(text) : "";
+        var text = res && res.text ? String(res.text) : "", next = res && res.next ? String(res.next) : "";
         ipkdText = text;
+        ipkdNext = next;
         ipkdTextDay = dayKey();
         if(!text || !fltOn("ipkd")){ syncIpkd(); return; } // публикации (или текста) больше нет — карточку убираем
         var cur = document.getElementById(IPKD_ID + "Row");
-        if(cur && cur.getAttribute("data-t") === text) return; // тот же текст уже на экране — ничего не трогаем
-        addIpkdRow(text, function(){ api.openIpkd(); });
+        if(cur && cur.getAttribute("data-t") === text && cur.getAttribute("data-n") === next) return; // те же тексты уже на экране — ничего не трогаем
+        addIpkdRow(text, next, function(){ api.openIpkd(); });
       }, function(){});
     }
     pt("ИПКД");
