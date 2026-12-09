@@ -1,5 +1,6 @@
 /* ===========================================================================
    today.js
+   Версия: 18.2 (09.12) — (1) выполненные задачи на «Сегодня» — не серые, а салатовые (цвета палитры приложения: заливка #c9ecb0, значок и полоса #9cdb4e, как в палитре цветов привычек): строка, раскрытая архивная карточка и строка-группа «N задач выполнено». (2) «Привет» агентам: отправленный — салатовый потемнее (#9cdb4e); не отправленный (в т.ч. «не всем», «ждёт токенов», «агентов нет») — красная плашка со светящейся каймой (`.tc-hello-bad`, мягкое мерцание); отправляется и будущий — как были. (3) Задача календаря в ленте «Сегодня» — обычная карточка задачи (как задача агенту: строка, под ней настоящая карточка со всеми кнопками — закрепить, открепить, двойное нажатие «выполнить» и т. д.), а не блок события календаря; блок события остаётся, только если задачи уже нет (удалена). Откат: today.js 18.1.
    Версия: 18.1 (09.12)
    Версия: 18.0 (09.12) — структурная правка: в нижнем ряду экрана «Сегодня» (и экрана дня) две кнопки, как на других вкладках. (1) Полноэкранный режим (`todayFullscreenBtn`, `window.LTFullscreen` из my.js) — сразу слева от «домика». (2) «Аа» (`todayFontSizeBtn`) — размер текста всего экрана: стоит справа от «домика» в колонке вкладок (как «Аа» блокнота и ридера; без колонки — в самом ряду, слева от «+»; ряд помечен `fab-row-ext`), нажатие открывает ползунок `#todayFontSizeBar` (повторное — закрывает). Размер свой у «Сегодня» (localStorage `todayFontStep_v1`, на этом устройстве; пока не выбран — текст как у задач, ничего не меняется): внутри `.today-cards-tab` и в заголовке подменяются `--task-font-size` и `--mdeditor-font-size`, поэтому растут строки и раскрытые карточки, задачи, записи дневника, ИПКД и заголовок; на других вкладках размер не меняется. Метка красной линии и карточка погоды (их размер не от этих переменных) растут через `--today-fs-k`; высота строки карточки растёт вместе с текстом (`fitCompact`). Жест листания дней не начинается с ползунка. Откат: today.js 17.0.
    Версия: 17.0 (09.12)
@@ -220,7 +221,7 @@
       ".today-auto > div{overflow:hidden;}" +
       ".today-auto .today-auto-task .task-row.task-row-card{display:block;padding:0 0 4px;border:0;}" +
       ".today-task-slot{position:relative;z-index:1;}" +
-      ".today-auto-task.is-done .task-body.task-card > .task-flag-dot{background:#d2d2d8 !important;}" +
+      ".today-auto-task.is-done .task-body.task-card > .task-flag-dot{background:#9cdb4e !important;}" +
       ".today-auto{padding-bottom:44px;}" +
       ".today-auto > .today-auto-wx{padding:2px 0 4px;}" +
       ".today-auto-wx .wx-card{display:block;}" +
@@ -257,12 +258,18 @@
       ".tc.today-ev-card{background:var(--cal-color,var(--wood));color:var(--cal-fg,var(--parchment));}" +
       ".tc.today-ev-card.cal-hid{background:var(--cal-hid,var(--cal-color,var(--wood))) !important;color:var(--cal-hid-fg,var(--cal-fg,var(--parchment))) !important;}" +
       ".tc.tc-trk{background:var(--cal-trk,#2e9e6b);color:var(--cal-trk-fg,var(--parchment));}" +
+      ".tc.tc-hello-ok{background:#9cdb4e;color:#1f3a12;border-color:#7fc23a;}" +
+      ".tc.tc-hello-ok .tc-badge{background:rgba(255,255,255,.38) !important;color:#1f3a12 !important;}" +
+      ".tc.tc-hello-bad{background:#e5534b;color:#fff;border-color:#ff8a82;-webkit-animation:todayHelloGlow 2.4s ease-in-out infinite;animation:todayHelloGlow 2.4s ease-in-out infinite;}" +
+      ".tc.tc-hello-bad .tc-badge{background:rgba(255,255,255,.28) !important;color:#fff !important;}" +
+      "@-webkit-keyframes todayHelloGlow{0%,100%{box-shadow:inset 0 0 8px 1px rgba(255,255,255,.35);}50%{box-shadow:inset 0 0 18px 4px rgba(255,255,255,.7);}}" +
+      "@keyframes todayHelloGlow{0%,100%{box-shadow:inset 0 0 8px 1px rgba(255,255,255,.35);}50%{box-shadow:inset 0 0 18px 4px rgba(255,255,255,.7);}}" +
       ".tc.tc-up{border-style:dashed;background:transparent;color:var(--ink-soft,var(--ink));}" +
       ".tc-ipkd .tc-title,.tc-ipkd .tc-more-t{font-style:italic;font-weight:500;}" +
       ".tc-reg{height:0;overflow:hidden;-webkit-transition:height .22s ease;transition:height .22s ease;}" +
       ".tc-reg-in{padding-top:6px;}" +
-      ".today-auto-task.is-done .tc{background-color:var(--parchment);background-image:linear-gradient(rgba(128,128,128,.08),rgba(128,128,128,.08));border-color:rgba(128,128,128,.22);}" +
-      ".today-auto-task.is-done .tc-badge{background:#d2d2d8 !important;color:#fff !important;}" +
+      ".today-auto-task.is-done .tc{background-color:#c9ecb0;background-image:none;border-color:#9cdb4e;color:#26401a;}" +
+      ".today-auto-task.is-done .tc-badge{background:#9cdb4e !important;color:#26401a !important;}" +
       ".today-auto-task.is-done .task-body.task-card > .task-actions{display:none;}" +
       ".today-card-top{display:-webkit-box;display:-ms-flexbox;display:flex;-webkit-box-align:center;-ms-flex-align:center;align-items:center;-webkit-box-flex:0;-ms-flex:0 0 auto;flex:0 0 auto;box-sizing:border-box;padding:8px var(--tc-pad-r,14px) 0 var(--tc-pad-l,27px);}" +
       ".today-top-fold{display:-webkit-box;display:-ms-flexbox;display:flex;-webkit-box-align:center;-ms-flex-align:center;align-items:center;-webkit-box-flex:1;-ms-flex:1 1 auto;flex:1 1 auto;min-width:0;margin:0 8px 0 0;padding:4px 0;border:0;background:none;color:inherit;font:inherit;text-align:left;cursor:pointer;-webkit-tap-highlight-color:transparent;}" +
@@ -272,13 +279,14 @@
       // раскрытая задача — одна карточка: строки-язычка над ней нет, время и надпись — в её верхнем ряду (нажатие на них сворачивает)
       ".today-auto-task .tc.tc-open{display:none;}" +
       // выполненные подряд задачи одной строкой (галочка в «Вид карточек»): серая строка, под ней — строки задач
-      ".today-auto-grp > .tc{background-color:var(--parchment);background-image:linear-gradient(rgba(128,128,128,.08),rgba(128,128,128,.08));border-color:rgba(128,128,128,.22);}" +
-      ".today-auto-grp > .tc .tc-badge{background:#d2d2d8 !important;color:#fff !important;}" +
+      ".today-auto-grp > .tc{background-color:#c9ecb0;background-image:none;border-color:#9cdb4e;color:#26401a;}" +
+      ".today-auto-grp > .tc .tc-badge{background:#9cdb4e !important;color:#26401a !important;}" +
       ".today-auto-grp > .tc .tc-title{font-variant-numeric:tabular-nums;}" +
       ".today-auto-grp > .tc-reg > .tc-reg-in{padding:2px 0 0 10px;}" +
       ".today-auto-grp .tc-wrap{padding:2px 0 4px;}" +
       ".today-auto-task .tc-reg-in{padding-top:0;}" +
-      ".today-auto-task.is-done .task-body.task-card{background-color:var(--parchment);background-image:linear-gradient(rgba(128,128,128,.08),rgba(128,128,128,.08));border-color:rgba(128,128,128,.22);}" +
+      ".today-auto-task.is-done .task-body.task-card{background-color:#c9ecb0;background-image:none;border-color:#9cdb4e;color:#26401a;}" +
+      ".today-auto-task.is-done .task-body.task-card .task-text-view,.today-auto-task.is-done .task-body.task-card .today-done-lbl,.today-auto-task.is-done .task-body.task-card .today-top-time{color:#26401a;}" +
       ".today-auto > .today-now{display:-webkit-box;display:-ms-flexbox;display:flex;-webkit-box-align:center;-ms-flex-align:center;align-items:center;padding:3px 0 5px;overflow:visible;}" +
       ".today-now-t{-webkit-box-flex:0;-ms-flex:0 0 auto;flex:0 0 auto;padding:1px 8px;border-radius:10px;background:#d33;color:#fff;font:700 11px/16px \"Palatino Linotype\",Georgia,serif;font-size:calc(11px * var(--today-fs-k,1));line-height:calc(16px * var(--today-fs-k,1));font-variant-numeric:tabular-nums;}" +
       ".today-now-l{-webkit-box-flex:1;-ms-flex:1 1 auto;flex:1 1 auto;height:3px;margin-left:-1px;background:#d33;border-radius:2px;}" +
@@ -885,7 +893,12 @@
     list.forEach(function(c){
       if(!c) return;
       var at = Math.max(Number(c.at) || 0, day.start);
-      if(c.task && c.tid && taskKindNow(c.tid) === "done"){ // отмеченная задача календаря — серая архивная карточка, как везде, а не цветной блок мероприятия
+      if(c.task && c.tid && taskKindNow(c.tid) === "live"){ // задача календаря в работе — обычная карточка задачи (кнопки, двойное нажатие «выполнить»), а не блок мероприятия
+        var lt = c.title || "Без названия";
+        out.push({ at: at, text: "Задача календаря «" + lt + "»", textCard: "Задача календаря", taskId: c.tid, up: at > now, kind: "task", icon: "cal", tone: "agent", title: lt, status: "", pri: 1, hidEv: /\bcal-hid\b/.test(c.cls || "") });
+        return;
+      }
+      if(c.task && c.tid && taskKindNow(c.tid) === "done"){ // отмеченная задача календаря — салатовая архивная карточка, как везде, а не цветной блок мероприятия
         var ttl = c.title || "Без названия";
         out.push({ at: at, text: "Выполнена задача «" + ttl + "»", textCard: "Задача выполнена", taskId: c.tid, up: false, kind: "task", icon: "check", tone: "ok", title: ttl, status: "выполнена", pri: 1, hidEv: /\bcal-hid\b/.test(c.cls || "") });
         return;
@@ -1086,7 +1099,7 @@
     autoSigs[id] = taskSigNow(id);
     var badge = wrap.querySelector(".tc-badge");
     if(!badge) return;
-    var col = "#d2d2d8"; // выполненная: серая полоса (стиль .today-auto-task.is-done)
+    var col = "#9cdb4e"; // выполненная: салатовая полоса (стиль .today-auto-task.is-done)
     if(!done){
       var cls = "";
       try{ cls = String(api.taskFlagClass(id) || ""); }catch(e0){ cls = ""; }
@@ -1730,7 +1743,7 @@
         return;
       }
       html += '<div class="today-auto-tc">' + tcCard({
-        key: "auto:" + (it.kind || "x") + ":" + it.at + ":" + (it.title || it.text), cls: it.up ? "tc-up" : "", icon: it.icon || "send", color: TONE[it.tone] || TONE.agent,
+        key: "auto:" + (it.kind || "x") + ":" + it.at + ":" + (it.title || it.text), cls: it.up ? "tc-up" : (it.kind === "hello" ? (it.tone === "ok" ? "tc-hello-ok" : (it.tone === "bad" || it.tone === "warn") ? "tc-hello-bad" : "") : ""), icon: it.icon || "send", color: TONE[it.tone] || TONE.agent,
         time: tm, title: it.title || it.text, meta: it.status || "", range: tm + (it.status ? " · " + it.status : ""),
         nochev: it.kind === "hello", // «Привет» агентам: в раскрытом виде нечего добавить — только строка
         detail: it.kind === "hello" ? '' : '<div class="tc-more-t">' + esc(it.text) + '</div>'
