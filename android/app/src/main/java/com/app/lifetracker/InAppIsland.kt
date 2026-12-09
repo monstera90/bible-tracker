@@ -1,4 +1,5 @@
 package com.app.lifetracker
+// Версия: 30.2 (09.12) — большой экран: капсула острова снова не выше строки состояния (высота и отступ сверху — `FloatingClockView.islandMetrics`, как у часов), крупный шрифт ограничен высотой капсулы, а не наоборот. Откат: InAppIsland.kt 30.1.
 // Версия: 30.1 (09.12)
 // Версия: 29.0 (07.12) — структурная правка: остров показывается на планшетах и других больших экранах (наименьшая сторона ≥ 600 dp), где нет выреза камеры сверху: раньше без выреза `refresh` прятал остров, а строка состояния там есть. Теперь вместо выреза берётся «виртуальный» — точка по центру верха экрана (`isLargeScreen`, `virtualCutout`); капсула считается как на телефоне (`designW`: ширина не больше 440 dp, а не от ширины планшета), середина под камеру узкая (камеры нет). На телефонах поведение прежнее. Откат: InAppIsland.kt 28.0.
 // Версия: +слияние (03.12) — свёрнутая капсула сообщает своё место в [IslandMerge]; когда к ней вплотную стоят плавающие часы (стиль «Остров»), обращённый к ним край капсулы плавно становится прямым (`setMerge`, `applyPillCorners`). Откат: убрать вызовы IslandMerge/publishMerge и вернуть `pill.background = GradientDrawable().apply { setColor(Color.BLACK); cornerRadius = h / 2f }`.
@@ -1961,15 +1962,23 @@ class InAppIsland private constructor(private val appCtx: Context) {
         scrW = screenW
         // Рамка выреза у Xiaomi — размером со всю строку состояния, по ней плашка выходит огромной. Размеры берём
         // от ширины экрана, как у настоящего острова (замер на Poco X6 Pro: 500 × 105 px при ширине 1220, отступ сверху 13 px).
-        val h = (screenW * 0.0878f).roundToInt()
+        var h = (screenW * 0.0878f).roundToInt()
         val w = (screenW * 0.4117f).roundToInt()
-                val top = max(dp(2f), (screenW * 0.0077f).roundToInt())
+        var top = max(dp(2f), (screenW * 0.0077f).roundToInt())
+        // Большой экран: капсула не выше строки состояния (за вычетом полей по 2 dp) — те же размеры, что у плавающих часов
+        if (virtualCut) {
+            val m = FloatingClockView.islandMetrics(appCtx)
+            h = min(h, m.x).coerceAtLeast(1)
+            top = if (m.x < (screenW * 0.0878f).roundToInt()) m.y else top
+        }
         val left = r.centerX() - w / 2
         // Планшет: цифры и название крупнее (в пикселях от плотности, без масштаба шрифта системы — чтобы текст точно не вышел за неизменную высоту капсулы)
         val ts = if (virtualCut) TABLET_TEXT_SCALE else 1f
         if (virtualCut) {
-            pillName.setTextSize(TypedValue.COMPLEX_UNIT_PX, 13f * ts * density)
-            pillTime.setTextSize(TypedValue.COMPLEX_UNIT_PX, 12f * ts * density)
+            // шрифт крупнее, но не выше капсулы: высота капсулы (строка состояния) не меняется
+            val namePx = min(13f * ts * density, h * 0.62f)
+            pillName.setTextSize(TypedValue.COMPLEX_UNIT_PX, namePx)
+            pillTime.setTextSize(TypedValue.COMPLEX_UNIT_PX, namePx * 12f / 13f)
         } else {
             pillName.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
             pillTime.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
