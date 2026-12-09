@@ -1,4 +1,5 @@
 package com.app.lifetracker
+// Версия: 20.9 (09.12) — [wakePageForSend] принимает escalate: прошлая попытка разбудить страницу по сроку отправки задачи не удалась, экран погашен или заблокирован — окно выходит вперёд поверх экрана блокировки ([showOverLock]) и экран включается (TaskSendWake 3.0); [releaseSendHold] больше не зависит от истечения удержания (убирает окно поверх блокировки, паузит WebView и возвращает окно назад всегда). Откат: MainActivity.kt 20.8.
 // Версия: 20.8 (08.12) — сторож пробной версии веб-части ([trialWatchdog]) считает 30 секунд только при открытом окне: пока приложение свёрнуто или запущено в фоне (будильник, «Привет» агентам, приём по Wi-Fi), страница может не получить кадров и не позвать appReady — это не вина версии. Таймер доводится до конца после возвращения в приложение ([onResume]); причина отказа записывается в WebUpdater. Откат: MainActivity.kt 20.7, WebUpdater.kt 2.0.
 // Версия: 20.7 (08.12) — приём по Wi-Fi при погашенном экране ([LanKeep]): [wakePageForLan] / [shortenLanHold] — страница бодрствует в фоне по просьбе оболочки (по запросу другого устройства, в окнах сверки, на зарядке); onStart / onStop / onDestroy сообщают [LanKeep], onStop не паузит WebView, пока страница удерживается. Откат: MainActivity.kt 20.6.
 // Версия: 20.6 (07.12) — [runPageJs]: выполнить скрипт на странице и получить его результат (приём запросов других устройств по Wi-Fi, [LanSync]); onDestroy останавливает [LanSync]. Откат: MainActivity.kt 20.5.
@@ -207,7 +208,7 @@ class MainActivity : ComponentActivity() {
      * а таймеры страницы вместе с ним — задача ждала бы, пока пользователь зайдёт сам. Страница отправляет наступившие задачи, оболочка держит её
      * бодрствующей [TaskSendWake.HOLD_MS] (хватает на картинки и передачу очереди), потом WebView снова паузится.
      */
-    fun wakePageForSend(js: String? = null) {
+    fun wakePageForSend(js: String? = null, escalate: Boolean = false) {
         runOnUiThread {
             if (isDestroyed || !::webView.isInitialized) return@runOnUiThread
             TaskSendWake.beginHold()
@@ -215,6 +216,16 @@ class MainActivity : ComponentActivity() {
                 webView.onResume()
                 webView.resumeTimers()
             } catch (e: Throwable) { }
+            if (escalate && !lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) {
+                // прошлая попытка не удалась, а окно скрыто за погашенным / заблокированным экраном: выводим его вперёд (после отправки оно уйдёт назад)
+                launchedForSend = true
+                showOverLock(true)
+                try {
+                    startActivity(Intent(this, MainActivity::class.java)
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT or Intent.FLAG_ACTIVITY_NO_ANIMATION)
+                        .putExtra(TaskSendWake.EXTRA_WAKE, true))
+                } catch (e: Exception) { }
+            }
             if (pageTrusted) webView.evaluateJavascript(js ?: "window.__ltSendWake && window.__ltSendWake()", null)
             handler.removeCallbacks(sendHoldEnd)
             handler.postDelayed(sendHoldEnd, TaskSendWake.HOLD_MS)
@@ -285,10 +296,24 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    /** Окно показывается поверх экрана блокировки и включает экран (только на время отправки задачи по часам). */
+    private fun showOverLock(on: Boolean) {
+        try {
+            if (Build.VERSION.SDK_INT >= 27) {
+                setShowWhenLocked(on)
+                setTurnScreenOn(on)
+            } else {
+                @Suppress("DEPRECATION")
+                val f = WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED or WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON
+                if (on) window.addFlags(f) else window.clearFlags(f)
+            }
+        } catch (e: Throwable) { }
+    }
+
     private fun releaseSendHold() {
         handler.removeCallbacks(sendHoldEnd)
-        if (!TaskSendWake.holding) return
         TaskSendWake.endHold()
+        showOverLock(false)
         if (isDestroyed || !::webView.isInitialized) return
         if (!lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED) && !LanKeep.holding) {
             try { webView.onPause() } catch (e: Throwable) { } // окно скрыто — страница снова может спать (если её не держит приём по Wi-Fi)

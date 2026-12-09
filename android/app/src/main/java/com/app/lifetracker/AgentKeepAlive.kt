@@ -1,4 +1,5 @@
 package com.app.lifetracker
+// Версия: 1.4 (09.12) — [ensure] перед решением «жить или нет» поднимает сохранённую очередь задач ([ClaudeQueue.preload]): в свежем процессе (приложение убито, сработал будильник) ждущие задачи были невидимы, служба не запускалась и задачи стояли, пока человек не откроет приложение. Откат: AgentKeepAlive.kt 1.3.
 // Версия: 1.3 (01.12) — служба, пока она работает, создаёт вкладки Claude процесса ([ClaudeRuntime.get], WebView при этом не создаются): так «Привет» по расписанию и очередь ClaudeQueue работают без открытого приложения (ТЗ TASK_HEADLESS_AGENTS.md). Откат: AgentKeepAlive.kt 1.2.
 // Версия: 1.2 (01.12) — «Привет» по расписанию ([AgentHelloSchedule]): [ensure] и служба подгружают расписание и дёргают [AgentHelloSchedule.tick] (раз в 5 с, пока горячо), подпись уведомления показывает ближайшее время «Привета». Откат: AgentKeepAlive.kt 1.1.
 // Версия: 1.1 (30.11) — подпись уведомления, пока fix.zip ждут конца перерыва («Агенты не должны работать», AgentSchedule). Откат: AgentKeepAlive.kt 1.0.
@@ -70,6 +71,7 @@ object AgentKeepAlive {
      */
     fun ensure(ctx: Context, fromAlarm: Boolean = false) {
         val app = ctx.applicationContext
+        try { ClaudeQueue.preload(app) } catch (e: Exception) { } // свежий процесс: ждущие в очереди задачи видны до создания вкладок
         try { AgentHelloSchedule.ensureLoaded(app) } catch (e: Exception) { } // свежий процесс (будильник, перезагрузка): расписание нужно знать до решения «жить или нет»
         val keep = try { AgentRuns.keepState() } catch (e: Exception) { return }
         if (!keep.alive && !serviceUp) return

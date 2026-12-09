@@ -1,4 +1,5 @@
 package com.app.lifetracker
+// Версия: 1.1 (09.12) — [note]: запись в журнал событий не от запуска агента (ход отправки задачи по часам, TaskSendWake 3.0); общая часть вынесена в [put]. Откат: AgentHistory.kt 1.0.
 // Версия: 1.0 (28.11) — история агентов Claude для журнала событий приложения: по отметкам AgentRuns собирается фраза («Агент 2 начал работать над задачей в 09:24 и закончил в 09:30») и кладётся в очередь; страница (eventlog.js) забирает её через мост (agentHistoryTake / agentHistoryAck, мост ≥ 45).
 
 import android.content.Context
@@ -27,7 +28,16 @@ object AgentHistory {
         val num = try { ClaudeTabs.numberOf(app, r.tabId) } catch (e: Exception) { 1 }
         val text = AgentRuns.historyText(r, num)
         if (text.isEmpty()) return
-        val key = "agent:" + r.startedAt + ":" + r.id
+        put(app, "agent:" + r.startedAt + ":" + r.id, text, r.startedAt)
+    }
+
+    /** Запись в журнал событий, не связанная с запуском агента; свежий текст заменяет ещё не забранный старый с тем же [key]. */
+    fun note(ctx: Context, key: String, text: String, at: Long) {
+        if (key.isEmpty() || text.isEmpty()) return
+        put(ctx.applicationContext, key, text, at)
+    }
+
+    private fun put(app: Context, key: String, text: String, at: Long) {
         synchronized(LOCK) {
             val p = app.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
             val seq = p.getLong(K_SEQ, 0L) + 1L
@@ -37,7 +47,7 @@ object AgentHistory {
                 val o = old.optJSONObject(i) ?: continue
                 if (o.optString("key") != key) out.add(o)
             }
-            out.add(JSONObject().put("n", seq).put("key", key).put("text", text).put("at", r.startedAt))
+            out.add(JSONObject().put("n", seq).put("key", key).put("text", text).put("at", at))
             val arr = JSONArray()
             for (o in out.takeLast(MAX_QUEUE)) arr.put(o)
             p.edit().putString(K_Q, arr.toString()).putLong(K_SEQ, seq).apply()
