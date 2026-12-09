@@ -1,5 +1,6 @@
 /* ===========================================================================
    desk.js
+   Версия: 14.10 (09.12) — горячие клавиши (Ctrl+N, Ctrl+←/→/↑/↓, Ctrl+1…9, Ctrl+F) работают сразу после перехода на «Стол», без нажатия на сам стол. Причина: при переходе с другой вкладки клавиатурный фокус оставался вне стола (в поле ввода уходящей вкладки, в WebView сайта или Claude, или нигде), а такие клавиши не срабатывают, пока курсор в поле ввода, и не доходят до страницы, пока фокус не у неё; фокус возвращался только касанием стола (оно снимало правку и отдавало фокус странице). Теперь `grabKeyboardFocus` при открытии стола снимает фокус с чужого поля ввода, ставит фокус на сам стол (`#deskTabRoot`, tabindex=-1, без рамки) и просит оболочку (мост `focusPage`) отдать клавиатурный фокус главному WebView; повторно — через 150 мс, когда уходящая вкладка уже убрана. Откат: desk.js 14.9.
    Версия: 14.9 (09.12) — свой фон стола больше не теряет качество. Было: изображение уменьшалось до 1600 px (jpeg 0,86), затем ещё раз до 640 px и пережималось в jpeg 0,86 внутри зеркальной плитки 2 × 2 — на экране фон выходил мутным. Стало: (1) `readAndFit(..., opts)` / `fitImage(..., opts)` принимают параметры; фон идёт с `BG_FIT` (длинная сторона до 2560 px, jpeg 0,92, исходник jpg/png до 4 МБ остаётся байт в байт, тяжёлый png > 5 МБ — как jpeg 0,92). (2) «Домашний» лист (то, что видно при открытии стола) показывается отдельным слоем `#deskTexHome` из полноразмерной копии (`texCustom[id].raw`), ровно поверх первой четверти плитки; (3) зеркальная плитка вокруг него (`TEX_CUSTOM_SIDE` 1024, jpeg 0,92) собирается с запасными размерами 768 и 512, если холст не вышел; прозрачность png заливается белым. Обычные картинки стола не затронуты. Нужен desk.js (+ sw.js). Откат: desk.js 14.8.
    Версия: 14.8 (09.12)
    Версия: 14.8 (09.12) — фон стола: исправлено сохранение, осталась одна встроенная текстура («Джинса»), до 10 своих текстур, они уходят на другие устройства. (1) Баг «при выходе со стола текстура пропадает»: при возврате на вкладку слой `#deskTex` создаётся заново, а флаг `texShown` оставался прежним, поэтому `applyTexture` считал фон уже показанным и только двигал пустой слой. Теперь флаги сбрасываются при каждом входе на вкладку (`renderSettingsTabDesk`), а `applyTexture` проверяет, что слой действительно с картинкой. (2) Встроенные поверхности удалены, кроме `denim` («Джинса»); страницы со старым id (`oak`, `felt`…) читаются как «без текстуры». (3) Библиотека своих текстур: `data.texlib` (id картинок, не больше `TEX_LIB_MAX` = 10) со своей меткой `data.lu`; в окошке — «Нет», «Джинса», свои (на каждой «×», удаление двумя нажатиями), «Добавить». Смена фона страницы и удаление страницы картинку больше не удаляют — она живёт в библиотеке; удаление из библиотеки снимает фон на страницах, где он стоял, и убирает файл из реестра. (4) Синхронизация: библиотека уходит отдельной записью `texlib` (в том же хранилище стола, поэтому едет и через облако, и по Wi-Fi каналом `desk`), победа по метке `lu`; сами картинки — файлы реестра вида "desk" (по Wi-Fi каналом `deskimg`), `getLocalManifest` теперь отдаёт и картинки библиотеки, не только лежащие на страницах. Нужны desk.js (+ sw.js). Откат: desk.js 14.7.
@@ -1675,6 +1676,7 @@ var MAX_ZOOM = 5;
     st.id = "deskTabStyle";
     st.textContent =
       "#deskTabRoot{position:relative;display:flex;flex-direction:column;flex:1 1 auto;min-height:0;color:var(--wood,#5b4a8a);}" +
+      "#deskTabRoot:focus{outline:none;}" +
       // 14.6: ряд прижат вправо и не уже окна минус отступы; шире — уходит влево за край, и тот же ползунок, что на других вкладках (--fab-slide, my.js initFabRowSlider), выдвигает его
       "#deskTabRoot .desk-bar{position:absolute;left:auto;right:var(--fab-gap,8px);bottom:var(--fab-gap,8px);width:-webkit-max-content;width:max-content;min-width:calc(100% - var(--fab-gap,8px) * 2);box-sizing:border-box;z-index:5;display:flex;align-items:center;gap:var(--fab-gap,8px);pointer-events:none;" +
         "-webkit-transform:translate(var(--fab-slide,0px),0);transform:translate(var(--fab-slide,0px),0);-webkit-transition:-webkit-transform var(--fab-settle-dur,.22s) var(--fab-settle-ease,ease);transition:transform var(--fab-settle-dur,.22s) var(--fab-settle-ease,ease);}" +
@@ -4481,6 +4483,25 @@ var MAX_ZOOM = 5;
     }
   }
 
+  // Клавиатурный фокус — столу. Горячие клавиши (hotkeys.js) ловит документ, но: (1) не срабатывают, пока фокус в поле ввода (после перехода с вкладки, где правили текст,
+  // поле могло остаться активным), (2) в приложении (APK) клавиши с физической клавиатуры идут тому View, у которого фокус Android, — после вкладки-сайта или «Claude» это
+  // не главный WebView. Раньше фокус возвращало только касание стола. Вызывается при открытии стола и ещё раз чуть позже, когда уходящая вкладка уже убрана.
+  function grabKeyboardFocus(){
+    var root = rootEl();
+    if(!root || !root.getClientRects().length) return;
+    var ae = document.activeElement;
+    if(ae && ae !== document.body && ae !== document.documentElement && !root.contains(ae)){
+      try{ if(ae.blur) ae.blur(); }catch(e){}
+    }
+    ae = document.activeElement;
+    if(!(ae && root.contains(ae))){                          // правка карточки на столе (поле в фокусе) — не трогаем
+      if(!root.hasAttribute("tabindex")) root.setAttribute("tabindex", "-1");
+      try{ root.focus({ preventScroll: true }); }catch(e){ try{ root.focus(); }catch(e2){} }
+    }
+    try{ window.focus(); }catch(e){}
+    try{ var nb = window.LifeTrackerNative; if(nb && typeof nb.focusPage === "function") nb.focusPage(); }catch(e){} // оболочка: фокус Android — главному WebView
+  }
+
   function renderSettingsTabDesk(){
     if(!data) data = loadData();
     pickOpen = false;
@@ -4530,6 +4551,8 @@ var MAX_ZOOM = 5;
     }catch(e){}
     // размеры стола известны только после раскладки окна — подгоняем картинки ещё раз
     setTimeout(function(){ if(rootEl()) relayout(); }, 60);
+    grabKeyboardFocus();
+    setTimeout(function(){ if(rootEl()) grabKeyboardFocus(); }, 150);
     // нетронутой стартовой странице проект заводим не сразу: за это время с другого устройства могут прийти настоящие страницы (они её заменят)
     setTimeout(function(){ if(data && ensureProjects(true) && rootEl()) updateBar(); }, 2500);
   }

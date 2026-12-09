@@ -1,4 +1,5 @@
 package com.app.lifetracker
+// Версия: 21.0 (09.12) — [focusPageView]: клавиатурный фокус главному WebView (мост focusPage; вкладка «Стол»). Откат: MainActivity.kt 20.9.
 // Версия: 20.9 (09.12) — [wakePageForSend] принимает escalate: прошлая попытка разбудить страницу по сроку отправки задачи не удалась, экран погашен или заблокирован — окно выходит вперёд поверх экрана блокировки ([showOverLock]) и экран включается (TaskSendWake 3.0); [releaseSendHold] больше не зависит от истечения удержания (убирает окно поверх блокировки, паузит WebView и возвращает окно назад всегда). Откат: MainActivity.kt 20.8.
 // Версия: 20.8 (08.12) — сторож пробной версии веб-части ([trialWatchdog]) считает 30 секунд только при открытом окне: пока приложение свёрнуто или запущено в фоне (будильник, «Привет» агентам, приём по Wi-Fi), страница может не получить кадров и не позвать appReady — это не вина версии. Таймер доводится до конца после возвращения в приложение ([onResume]); причина отказа записывается в WebUpdater. Откат: MainActivity.kt 20.7, WebUpdater.kt 2.0.
 // Версия: 20.7 (08.12) — приём по Wi-Fi при погашенном экране ([LanKeep]): [wakePageForLan] / [shortenLanHold] — страница бодрствует в фоне по просьбе оболочки (по запросу другого устройства, в окнах сверки, на зарядке); onStart / onStop / onDestroy сообщают [LanKeep], onStop не паузит WebView, пока страница удерживается. Откат: MainActivity.kt 20.6.
@@ -760,6 +761,12 @@ class MainActivity : ComponentActivity() {
         if (intent?.action != ACTION_OPEN_WIDGET_TASK) return null
         val id = intent.getStringExtra(EXTRA_WIDGET_TASK_ID) ?: return null
         return if (WIDGET_TASK_ID_RE.matches(id)) id else null
+    }
+
+    /** Клавиатурный фокус Android — главному WebView страницы (после вкладки-сайта фокус мог остаться вне его, и клавиши до страницы не доходили). */
+    fun focusPageView() {
+        if (isDestroyed) return
+        if (!webView.hasFocus()) webView.requestFocus()
     }
 
     /**

@@ -1,5 +1,6 @@
 /* ===========================================================================
    system.js
+   Версия: 2.5 (09.12) — галочка «Использовать системный плавающий остров» на устройстве без системного острова (не HyperOS и не Android 16+) всегда снята и недоступна: включить её нельзя, под ней пояснение (оболочка присылает `supported` в `islandGet()`; старая оболочка без этого поля — как раньше). Откат: system.js 2.4.
    Версия: 2.4 (30.11)
    2.4 (30.11): блок «Ссылки на видео» — в каком приложении открывать ссылки на видео (из задач, заметок, переписки с Claude): «во вкладке «Ссылки»» (как раньше), «спрашивать каждый раз» или любое установленное приложение, которое умеет открывать такие адреса (мост `videoLinksGet` / `videoLinksSet`; VideoLinks.kt). Откат: system.js 2.3.
    2.3 (23.11): починено — выбранное число потоков скачивания пропадало (раз в 2 с `paint` усиления громкости снимал «on» со всех кнопок `.sys-opt`, в том числе потоков); теперь он трогает только кнопки с `data-pct`. Откат: system.js 2.2.
@@ -155,6 +156,12 @@
     var btn = document.getElementById("systemIslandPermBtn");
     if(!cb) return;
     if(st && typeof st.system === "boolean") cb.checked = st.system;
+    // На устройстве без системного острова (не HyperOS и не Android 16+) галочка всегда снята и недоступна
+    var locked = !!(st && st.supported === false);
+    if(locked){ cb.checked = false; cb.disabled = true; }
+    else if(st && st.supported === true) cb.disabled = false;
+    var lockNote = document.getElementById("systemIslandLock");
+    if(lockNote) lockNote.style.display = locked ? "" : "none";
     // Без галочки плашка вне приложения рисуется поверх других окон — для этого нужно разрешение «Поверх других приложений».
     var needPerm = !!(st && st.system === false && st.overlay === false);
     if(hint){
@@ -204,6 +211,7 @@
       '<div class="sys-card">' +
         '<label class="sys-island-row"><span>Использовать системный плавающий остров</span><input type="checkbox" id="systemIslandCb" checked></label>' +
         '<div class="sys-sub">По умолчанию включено. Если выключить, функции приложения работают плавнее, а таймеры, секундомер, помодоро и музыку показывает собственная плашка у выреза камеры, в том числе поверх других приложений, пока они работают. Но она может перекрыть системный остров других приложений.</div>' +
+        '<div class="sys-sub" id="systemIslandLock" style="display:none">На этом телефоне системного острова нет (он есть на HyperOS и на Android 16 и новее), поэтому галочка снята и изменить её нельзя: таймеры, секундомер, помодоро и музыку показывает собственная плашка приложения.</div>' +
         '<div class="sys-status" id="systemIslandHint"></div>' +
         '<button type="button" class="sys-island-perm" id="systemIslandPermBtn" style="display:none">Выдать разрешение</button>' +
       '</div><hr class="sys-divider">' : '';
@@ -274,6 +282,7 @@
     var icb = document.getElementById("systemIslandCb");
     if(icb && ib){
       icb.addEventListener("change", function(){
+        if(icb.disabled){ paintIsland(readIsland()); return; }
         var st = null;
         try{ st = JSON.parse(ib.islandSetSystem(!!icb.checked) || "{}"); }catch(e){ st = null; }
         paintIsland(st && typeof st.system === "boolean" ? st : readIsland());

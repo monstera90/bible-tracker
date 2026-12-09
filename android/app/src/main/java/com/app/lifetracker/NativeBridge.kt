@@ -1,4 +1,5 @@
 package com.app.lifetracker
+// Версия: 34.4 (09.12) — `islandGet()` отдаёт `supported` (есть ли на телефоне системный остров: HyperOS или Android 16+; [IslandSettings.systemSupported]), `islandSetSystem` на неподдерживаемом телефоне ничего не меняет; `focusPage()` — клавиатурный фокус Android главному WebView (вкладка «Стол»: горячие клавиши без нажатия на стол). Версию моста не меняет — страница проверяет наличие метода. Откат: NativeBridge.kt 34.3.
 // Версия: 34.3 (08.12) — `openStaged(title)`: открыть подготовленный через beginStage файл системным выбором программы (файлы, прикреплённые к задачам; [FileSaver.buildViewIntent]). Откат: NativeBridge.kt 34.2.
 // Версия: 34.2 (08.12) — получение новой сборки APK с других устройств аккаунта: `apkSetPeer(on)` (галочка «Получать обновления приложения с других устройств этого аккаунта», поле `peer` в apkGetState()), `apkPeerOwnInfo()` / `apkPeerOwnChunk(offset, len)` (отдать свою сборку другому устройству кусками) и `apkPeerBegin(build, size, sha, name)` / `apkPeerWrite(offset, b64)` / `apkPeerFinish()` / `apkPeerAbort()` (принять чужую; [ApkUpdater] 2.3). Версию моста не меняет — страница проверяет наличие методов. Откат: NativeBridge.kt 34.1.
 // Версия: 34.1 (08.12) — `apkSetEarly(on)`: галочка «Я хочу получать все последние обновления первым» вкладки «Проверка обновлений» (без неё диалог о новой сборке APK — не чаще раза в неделю; [ApkUpdater.setEarly]). Версию моста не меняет — страница проверяет наличие метода. Откат: NativeBridge.kt 34.0.
@@ -1800,10 +1801,10 @@ class NativeBridge(private val activity: MainActivity) {
         } catch (e: Exception) {
             false
         }
-        return JSONObject().put("system", IslandSettings.systemEnabled(ctx)).put("overlay", overlay).toString()
+        return JSONObject().put("system", IslandSettings.systemEnabled(ctx)).put("supported", IslandSettings.systemSupported(ctx)).put("overlay", overlay).toString()
     }
 
-    /** JSON: {"system":true|false,"overlay":true|false}; system — отдавать ли острова системе, overlay — выдано ли «Поверх других приложений». */
+    /** JSON: {"system":true|false,"supported":true|false,"overlay":true|false}; system — отдавать ли острова системе, supported — есть ли на телефоне системный остров (HyperOS или Android 16+; иначе system всегда false и менять его нельзя), overlay — выдано ли «Поверх других приложений». */
     @JavascriptInterface
     fun islandGet(): String {
         if (!activity.pageTrusted) return "{}"
@@ -1824,6 +1825,13 @@ class NativeBridge(private val activity: MainActivity) {
             // службы подхватят настройку на следующем тике
         }
         return islandJson()
+    }
+
+    /** Клавиатурный фокус Android — главному WebView (страница приложения снова получает клавиши физической клавиатуры, например после вкладки-сайта). */
+    @JavascriptInterface
+    fun focusPage() {
+        if (!activity.pageTrusted) return
+        activity.runOnUiThread { activity.focusPageView() }
     }
 
     /** Открыть экран разрешения «Поверх других приложений» (на Xiaomi — «Отображение всплывающих окон»): без него плашка вне приложения не рисуется. */
