@@ -1,5 +1,5 @@
 package com.app.lifetracker
-// Версия: 30.0 (07.12)
+// Версия: 30.1 (09.12)
 // Версия: 29.0 (07.12) — структурная правка: остров показывается на планшетах и других больших экранах (наименьшая сторона ≥ 600 dp), где нет выреза камеры сверху: раньше без выреза `refresh` прятал остров, а строка состояния там есть. Теперь вместо выреза берётся «виртуальный» — точка по центру верха экрана (`isLargeScreen`, `virtualCutout`); капсула считается как на телефоне (`designW`: ширина не больше 440 dp, а не от ширины планшета), середина под камеру узкая (камеры нет). На телефонах поведение прежнее. Откат: InAppIsland.kt 28.0.
 // Версия: +слияние (03.12) — свёрнутая капсула сообщает своё место в [IslandMerge]; когда к ней вплотную стоят плавающие часы (стиль «Остров»), обращённый к ним край капсулы плавно становится прямым (`setMerge`, `applyPillCorners`). Откат: убрать вызовы IslandMerge/publishMerge и вернуть `pill.background = GradientDrawable().apply { setColor(Color.BLACK); cornerRadius = h / 2f }`.
 // Версия: 28.0 (02.12) — умная очередь острова ([IslandQueue]): порядок по приоритету (сигналы «Открыть»/звенящий таймер → ждущий человека агент → помодоро → таймеры → тренировка → секундомер → играющие музыка и видео → агент → загрузки → пауза); при ключевых событиях (агент стартовал / закоммитил, файл скачан, фаза помодоро) занятие выходит в капсулу на 3–4 с и возвращается; ручной выбор (смахивание, кружок, карточка) возврата не вызывает. Убраны `frontKey` и `orderItems`, сортировка в `collectItems`. Откат: InAppIsland.kt 27.0.
@@ -110,6 +110,7 @@ private class Item(val key: String, val kind: Int) {
 class InAppIsland private constructor(private val appCtx: Context) {
 
     companion object {
+        private const val TABLET_TEXT_SCALE = 1.4f // планшет (виртуальный вырез): цифры и название в свёрнутой капсуле крупнее в столько раз; высота капсулы не меняется, растёт только ширина
         private const val MIN_TIME_SAMPLE = "8:88" // образец времени секундомера (М:СС): по нему считается наименьшая ширина свёрнутой капсулы
         private const val ASK_EVERY_MS = 12L * 60L * 60L * 1000L // как часто повторно просить разрешение «Поверх других приложений»
         private const val IDLE_STOP_TICKS = 20 // в фоне: столько тиков (по 0,5 с) без плашки — и цикл останавливается до следующего вызова службы
@@ -1964,6 +1965,15 @@ class InAppIsland private constructor(private val appCtx: Context) {
         val w = (screenW * 0.4117f).roundToInt()
                 val top = max(dp(2f), (screenW * 0.0077f).roundToInt())
         val left = r.centerX() - w / 2
+        // Планшет: цифры и название крупнее (в пикселях от плотности, без масштаба шрифта системы — чтобы текст точно не вышел за неизменную высоту капсулы)
+        val ts = if (virtualCut) TABLET_TEXT_SCALE else 1f
+        if (virtualCut) {
+            pillName.setTextSize(TypedValue.COMPLEX_UNIT_PX, 13f * ts * density)
+            pillTime.setTextSize(TypedValue.COMPLEX_UNIT_PX, 12f * ts * density)
+        } else {
+            pillName.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+            pillTime.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+        }
 
         // дети переезжают в новые контейнеры: сначала отцепляем от старых (иначе addView бросает исключение)
         for (v in listOf<View>(pillIcon, pillName, pillTime, pillRing)) (v.parent as? ViewGroup)?.removeView(v)
@@ -1972,7 +1982,7 @@ class InAppIsland private constructor(private val appCtx: Context) {
         pill.background = pillBg
         val side = (screenW * 0.024f).roundToInt()
         pill.setPadding(0, 0, 0, 0)
-        pillTime.strokePx = screenW * 0.0021f
+        pillTime.strokePx = screenW * 0.0021f * (if (virtualCut) 1.2f else 1f)
         gapPx = (screenW * 0.0087f).roundToInt()
         val iconSize = (h * 0.57f).roundToInt()
         camGap = if (virtualCut) dp(6f) else (screenW * 0.066f).roundToInt() // виртуальный вырез: камеры нет, чёрная середина узкая
@@ -2004,8 +2014,8 @@ class InAppIsland private constructor(private val appCtx: Context) {
         pillLeft = left
         pillTop = top
         pillW = w
-        pillMaxW = w
-        pillCapW = w
+        pillMaxW = (w * ts).roundToInt() // крупный текст — предел ширины шире (высота та же)
+        pillCapW = pillMaxW
         val dotPad = (h * 0.16f).roundToInt()
         for (d in dots) d.setPadding(dotPad, dotPad, dotPad, dotPad)
         pillH = h
