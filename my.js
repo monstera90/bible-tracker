@@ -1,6 +1,7 @@
 /* ===========================================================================
    my.js
    Основная логика приложения «График чтения Библии»
+    Версия: 182.6 (09.12) — нижний ряд вкладок на телефоне (экран ≤600px): если язычков больше 8, ряд сужается до ширины восьми язычков и листается (`updateGearRowScroll`, `GEAR_PHONE_MAX_TABS`); первый язычок по умолчанию спрятан за краем и открывается прокруткой. На широком экране все язычки видны, прокрутки нет. Откат: my.js 182.5, modals.css 24.16.
     Версия: 182.5 (09.12)
     Версия: 182.3 (08.12) — экран «Сегодня» (today.js 12.1): в `todayApiObject` добавлен `taskFit(body)` — переподгонка карточки задачи (`fitTaskActions`) после того, как today.js вставил в неё верхний ряд со временем. Откат: my.js 182.2.
     Версия: 182.2 (08.12) — подтверждение запуска оболочке (`appReady`, `confirmShellReady`) больше не ждёт события `load`: оно приходит только после всех картинок, шрифтов и фоновых скриптов, и при медленной или зависшей загрузке подписи скачанная версия веб-части не успевала подтвердиться и откатывалась. Теперь подтверждение уходит, как только основной скрипт отработал и прочитал version.json бандла. Откат: my.js 182.1.
@@ -23073,15 +23074,49 @@
   // (узкий экран, много вкладок, «Размер язычков»), ряд получает класс lt-gear-scroll (modals.css) и листается пальцем/мышью/колесом по горизонтали — как боковые ряды
   // по вертикали. Пока всё помещается, класса нет и ряд выглядит как раньше (без обрезки теней).
   function gearRowEl(){ return document.getElementById("settingsTabsGear"); }
+  // Телефон (09.12): нижний ряд показывает не больше GEAR_PHONE_MAX_TABS язычков сразу (экран <= GEAR_PHONE_MAX_W px); если язычков больше — ряд сужается до этих
+  // восьми мест и листается, остальные уходят за край. Первый язычок ряда по умолчанию спрятан за краем (ряд прижат к краю, где «домик», и открыт на последних
+  // восьми) — до него долистываются пальцем. На широком экране ограничения нет: помещаются все, прокрутки нет.
+  var GEAR_PHONE_MAX_W = 600;
+  var GEAR_PHONE_MAX_TABS = 8;
+  function gearScrollToEnd(row){
+    var rtl = false;
+    try{ rtl = window.getComputedStyle(row).direction === "rtl"; }catch(e){}
+    row.scrollLeft = rtl ? -1e6 : 1e6; // дальний от первого язычка край (в зеркальной раскладке прокрутка идёт в минус)
+  }
   function updateGearRowScroll(){
     var row = gearRowEl();
     if(!row || row.offsetWidth <= 0) return; // ряд скрыт (набор 2, режим чтения, окно закрыто) — оставляем как есть
+    // 1) телефон и больше 8 язычков — ряд ограничен шириной восьми язычков
+    var tabs = [];
+    for(var i = 0; i < row.children.length; i++){
+      var ch = row.children[i];
+      if(ch.classList && ch.classList.contains("settings-tab") && ch.offsetWidth > 0) tabs.push(ch);
+    }
+    var capW = 0;
+    if(tabs.length > GEAR_PHONE_MAX_TABS && window.innerWidth <= GEAR_PHONE_MAX_W){
+      var w = tabs[0].offsetWidth, gap = 1;
+      try{ gap = parseFloat(window.getComputedStyle(row).columnGap) || parseFloat(window.getComputedStyle(row).gap) || 1; }catch(e){}
+      var avail = (row.offsetParent || row.parentNode || document.body).clientWidth;
+      var slots = GEAR_PHONE_MAX_TABS * w + (GEAR_PHONE_MAX_TABS - 1) * gap;
+      if(slots < avail - 1) capW = slots; // уже, чем рамка: ограничиваем; нет — ряд и так ужат правилом max-width:100%
+    }
+    var hadCap = !!row.__gearCapW;
+    if(capW){
+      if(row.__gearCapW !== capW){ row.style.maxWidth = capW + "px"; row.__gearCapW = capW; }
+    } else if(hadCap){
+      row.style.removeProperty("max-width");
+      row.__gearCapW = 0;
+    }
+    // 2) не помещаются — ряд листается
     var has = row.classList.contains("lt-gear-scroll");
     var over = (row.scrollWidth - row.clientWidth) > 1;
     if(over !== has){
       row.classList.toggle("lt-gear-scroll", over);
       if(!over) row.scrollLeft = 0;
     }
+    // ряд только что стал листаться из-за ограничения в 8 язычков: первый язычок спрятан за краем (дальше ряд сам не двигается, 172.4)
+    if(over && capW && !hadCap) gearScrollToEnd(row);
     // ряд сам не прокручивается (172.4): прежняя автодокрутка до выбранного язычка двигала ряд при каждом пересчёте раскладки и смене вкладки
     try{ if(window.TabScroll && window.TabScroll.gearUpdate) window.TabScroll.gearUpdate(); }catch(e){} // вид краёв (сжатие уходящих язычков)
   }
