@@ -1,5 +1,6 @@
 /* ===========================================================================
    desk.js
+   Версия: 14.9 (09.12) — свой фон стола больше не теряет качество. Было: изображение уменьшалось до 1600 px (jpeg 0,86), затем ещё раз до 640 px и пережималось в jpeg 0,86 внутри зеркальной плитки 2 × 2 — на экране фон выходил мутным. Стало: (1) `readAndFit(..., opts)` / `fitImage(..., opts)` принимают параметры; фон идёт с `BG_FIT` (длинная сторона до 2560 px, jpeg 0,92, исходник jpg/png до 4 МБ остаётся байт в байт, тяжёлый png > 5 МБ — как jpeg 0,92). (2) «Домашний» лист (то, что видно при открытии стола) показывается отдельным слоем `#deskTexHome` из полноразмерной копии (`texCustom[id].raw`), ровно поверх первой четверти плитки; (3) зеркальная плитка вокруг него (`TEX_CUSTOM_SIDE` 1024, jpeg 0,92) собирается с запасными размерами 768 и 512, если холст не вышел; прозрачность png заливается белым. Обычные картинки стола не затронуты. Нужен desk.js (+ sw.js). Откат: desk.js 14.8.
    Версия: 14.8 (09.12)
    Версия: 14.8 (09.12) — фон стола: исправлено сохранение, осталась одна встроенная текстура («Джинса»), до 10 своих текстур, они уходят на другие устройства. (1) Баг «при выходе со стола текстура пропадает»: при возврате на вкладку слой `#deskTex` создаётся заново, а флаг `texShown` оставался прежним, поэтому `applyTexture` считал фон уже показанным и только двигал пустой слой. Теперь флаги сбрасываются при каждом входе на вкладку (`renderSettingsTabDesk`), а `applyTexture` проверяет, что слой действительно с картинкой. (2) Встроенные поверхности удалены, кроме `denim` («Джинса»); страницы со старым id (`oak`, `felt`…) читаются как «без текстуры». (3) Библиотека своих текстур: `data.texlib` (id картинок, не больше `TEX_LIB_MAX` = 10) со своей меткой `data.lu`; в окошке — «Нет», «Джинса», свои (на каждой «×», удаление двумя нажатиями), «Добавить». Смена фона страницы и удаление страницы картинку больше не удаляют — она живёт в библиотеке; удаление из библиотеки снимает фон на страницах, где он стоял, и убирает файл из реестра. (4) Синхронизация: библиотека уходит отдельной записью `texlib` (в том же хранилище стола, поэтому едет и через облако, и по Wi-Fi каналом `desk`), победа по метке `lu`; сами картинки — файлы реестра вида "desk" (по Wi-Fi каналом `deskimg`), `getLocalManifest` теперь отдаёт и картинки библиотеки, не только лежащие на страницах. Нужны desk.js (+ sw.js). Откат: desk.js 14.7.
    Версия: 14.7 (08.12) — фон стола лежит на столе вместе с карточками, поверхности стали реалистичными, можно выбрать своё изображение. (1) Слой фона `#deskTex` стоит ВНУТРИ `#deskZoom` под листом (`.desk-sheet`): при сдвиге и щипке он двигается и масштабируется вместе с карточками, как поверхность, на которой они лежат (раньше узор был приклеен к окну и стоял на месте). Слой шире листа во все стороны (`texLayout`: мировая рамка `worldBox()` + 2,5 ширины листа, края кратны плитке), плитка привязана к началу листа, размер плитки растёт и убывает вместе с шириной листа (как карточки), `pointer-events:none` — жесты не меняются. (2) Старые узоры из линий убраны. Вместо них 10 поверхностей, нарисованных кодом по формулам шума (`texRender`: дуб, орех, сукно, пробка, лён, кожа, бетон, мрамор, крафт, джинса; картинок в репозитории нет), плитка 384 × 384 бесшовная; рисуется один раз за запуск (≈0,1–0,3 с), миниатюры в окошке дорисовываются по одной в паузах. Записи страниц со старыми id (`t1`…`t11`) читаются как «без текстуры». (3) Кнопка «Своё» в окошке: системный выбор файла (тот же `deskFileInput`, флаг `texPickMode`), `readAndFit`, картинка сохраняется как обычная картинка стола (IndexedDB `lt_desk_v1`, реестр файлов вида "desk"), а `tex` страницы = `"u:<id картинки>"`; поэтому фон уходит на другие устройства так же, как картинки (`imageAdapter` знает такие файлы, `saveIncoming` показывает фон сразу, когда картинка пришла). Из изображения собирается плитка 2 × 2 из него и зеркальных копий (края сходятся), само изображение закрывает домашний лист по центру, за его пределами продолжается зеркально. Смена или сброс фона и удаление страницы удаляют прежнюю свою картинку (и из реестра). Нужны desk.js (+ sw.js). Откат: desk.js 14.6.
@@ -237,7 +238,8 @@ var MAX_ZOOM = 5;
   var TEX_N = 384;           // сторона плитки готовой поверхности, px (кратна 6)
   var TEX_REF_W = 390;       // ширина листа, на которой плитка имеет размер `s`
   var TEX_LIB_MAX = 10;      // своих текстур в библиотеке (14.8)
-  var TEX_CUSTOM_SIDE = 640; // своё изображение перед зеркальной плиткой 2 × 2 уменьшается до такой длинной стороны, px
+  var TEX_CUSTOM_SIDE = 1024; // 14.9: зеркальная плитка 2 × 2 (только вокруг «домашнего» листа) собирается из изображения, уменьшенного до такой длинной стороны, px; сам «домашний» лист показывается из полноразмерной копии (#deskTexHome)
+  var BG_FIT = { maxSide: 2560, keepBytes: 4 * 1024 * 1024, q: 0.92, pngMax: 5 * 1024 * 1024 }; // 14.9: свой фон стола уменьшается мягче обычной картинки
   var TEX_BY_ID = {};
   (function(){ for(var i = 0; i < TEX.length; i++) TEX_BY_ID[TEX[i].id] = TEX[i]; })();
   // `tex` страницы: id готовой поверхности ("oak"…) или "u:<id картинки>" — своё изображение (оно лежит рядом с картинками стола и синхронизируется как они)
@@ -265,7 +267,8 @@ var MAX_ZOOM = 5;
       "#deskTabRoot .desk-tx svg{display:block;width:24px;height:24px;margin:5px auto 0;}" +
       "#deskTabRoot .desk-txn{position:absolute;left:0;right:0;bottom:2px;font-size:10px;line-height:12px;text-align:center;color:#fff;text-shadow:0 0 3px rgba(0,0,0,.95),0 0 2px rgba(0,0,0,.95);pointer-events:none;}" +
       "#deskTabRoot .desk-tx.plain .desk-txn{color:#555;text-shadow:none;}" +
-      "#deskTabRoot .desk-tex{position:absolute;left:0;top:0;width:0;height:0;display:none;pointer-events:none;background-repeat:repeat;-webkit-user-select:none;user-select:none;}";
+      "#deskTabRoot .desk-tex{position:absolute;left:0;top:0;width:0;height:0;display:none;pointer-events:none;background-repeat:repeat;-webkit-user-select:none;user-select:none;}" +
+      "#deskTabRoot .desk-texhome{position:absolute;left:0;top:0;width:0;height:0;display:none;pointer-events:none;background-repeat:no-repeat;background-size:100% 100%;-webkit-user-select:none;user-select:none;}";
   }
 
   // ---------------------------------------------------------------- данные
@@ -1552,11 +1555,12 @@ var MAX_ZOOM = 5;
   }
   // Уменьшает уже открытую картинку до MAX_SIDE и отдаёт data:URL. origBlob — исходник (только известные jpg/png):
   // маленький исходник в пределах MAX_SIDE остаётся как есть.
-  function fitImage(img, isPng, origBlob, done){
+  function fitImage(img, isPng, origBlob, done, opts){
+    var maxSide = (opts && opts.maxSide) || MAX_SIDE, keepBytes = (opts && opts.keepBytes) || KEEP_ORIGINAL_BYTES, jq = (opts && opts.q) || 0.86;
     var nw = img.naturalWidth || img.width, nh = img.naturalHeight || img.height;
     if(!(nw > 0 && nh > 0)){ done(null, "картинка не открылась"); return; }
-    var scale = Math.min(1, MAX_SIDE / Math.max(nw, nh));
-    if(scale === 1 && origBlob && origBlob.size <= KEEP_ORIGINAL_BYTES){
+    var scale = Math.min(1, maxSide / Math.max(nw, nh));
+    if(scale === 1 && origBlob && origBlob.size <= keepBytes){
       var fr2 = new FileReader();
       fr2.onerror = function(){ done(null, "файл не читается"); };
       fr2.onload = function(){ done({ url: String(fr2.result || ""), w: nw, h: nh }); };
@@ -1570,7 +1574,15 @@ var MAX_ZOOM = 5;
       var ctx = cv.getContext("2d");
       if(!isPng){ ctx.fillStyle = "#ffffff"; ctx.fillRect(0, 0, cw, ch); }
       ctx.drawImage(img, 0, 0, cw, ch);
-      var out = isPng ? cv.toDataURL("image/png") : cv.toDataURL("image/jpeg", 0.86);
+      var out = isPng ? cv.toDataURL("image/png") : cv.toDataURL("image/jpeg", jq);
+      if(isPng && opts && opts.pngMax && out.length * 0.75 > opts.pngMax){ // тяжёлый png (скриншот/фото) — как jpeg высокого качества; прозрачность заливается белым
+        var cv2 = document.createElement("canvas");
+        cv2.width = cw; cv2.height = ch;
+        var c2 = cv2.getContext("2d");
+        c2.fillStyle = "#ffffff"; c2.fillRect(0, 0, cw, ch); c2.drawImage(img, 0, 0, cw, ch);
+        var alt = cv2.toDataURL("image/jpeg", jq);
+        if(alt.indexOf("data:image/jpeg") === 0) out = alt;
+      }
       if(out.indexOf("data:image/") !== 0){ done(null, "не удалось уменьшить"); return; }
       done({ url: out, w: cw, h: ch });
     }catch(e){ done(null, "не хватило памяти на уменьшение"); }
@@ -1597,7 +1609,7 @@ var MAX_ZOOM = 5;
   // cb(res, why): res = {url, w, h} (data:URL уже уменьшенной картинки) или null и причина why для сообщения.
   // stage(текст) — на каком шаге сейчас файл (для сообщения на экране). Два способа: сначала файл открывается напрямую
   // (без чтения в память: у файлов из Android-выбора бывает пустой тип), не вышло — читаем FileReader и определяем тип по сигнатуре.
-  function readAndFit(file, cb, stage){
+  function readAndFit(file, cb, stage, opts){
     var over = false, curStage = "начало";
     function st(t){ curStage = t; if(stage) stage(t); }
     var total = setTimeout(function(){
@@ -1637,7 +1649,7 @@ var MAX_ZOOM = 5;
           }
           st("уменьшаю");
           var keep = (mime === "image/png" || mime === "image/jpeg") ? blob : null;
-          fitImage(img, mime === "image/png", keep, function(res, why3){ release(); fin(res, why3); });
+          fitImage(img, mime === "image/png", keep, function(res, why3){ release(); fin(res, why3); }, opts);
         });
       };
       try{ fr.readAsArrayBuffer(file); }catch(e){ fin(null, "файл не читается"); }
@@ -1652,7 +1664,7 @@ var MAX_ZOOM = 5;
         release();
         if(!res){ dlog("напрямую не уменьшилась (" + why2 + "), читаю через FileReader"); viaReader(why2); return; }
         fin(res, why2);
-      });
+      }, opts);
     });
   }
 
@@ -1843,7 +1855,7 @@ var MAX_ZOOM = 5;
     ensureStyle();
     c.innerHTML =
       '<div id="' + ROOT_ID + '">' +
-        '<div class="desk-stage" id="deskStage"><div class="desk-zoom" id="deskZoom"><div class="desk-tex" id="deskTex"></div><div class="desk-sheet" id="deskSheet"></div></div>' +
+        '<div class="desk-stage" id="deskStage"><div class="desk-zoom" id="deskZoom"><div class="desk-tex" id="deskTex"></div><div class="desk-texhome" id="deskTexHome"></div><div class="desk-sheet" id="deskSheet"></div></div>' +
           '<div class="desk-zoom-badge" id="deskZoomBadge">100%</div>' +
           '<div class="desk-empty" id="deskEmpty">Стол пуст.<br>Кнопка с картинкой и «+» — выложить фото, кнопка с карточкой и «+» — выложить карточку, книгу или заметку.</div>' +
           '<div class="desk-proj" id="deskProjLbl"></div>' +
@@ -3288,15 +3300,26 @@ var MAX_ZOOM = 5;
         try{
           var iw = im.naturalWidth || im.width, ih = im.naturalHeight || im.height;
           if(!(iw > 0 && ih > 0)){ done(null); return; }
-          var sc = Math.min(1, TEX_CUSTOM_SIDE / Math.max(iw, ih)), w = Math.max(1, Math.round(iw * sc)), h = Math.max(1, Math.round(ih * sc));
-          var cv = document.createElement("canvas");
-          cv.width = w * 2; cv.height = h * 2;
-          var cx = cv.getContext("2d");
-          cx.drawImage(im, 0, 0, w, h);
-          cx.save(); cx.translate(w * 2, 0); cx.scale(-1, 1); cx.drawImage(im, 0, 0, w, h); cx.restore();
-          cx.save(); cx.translate(0, h * 2); cx.scale(1, -1); cx.drawImage(im, 0, 0, w, h); cx.restore();
-          cx.save(); cx.translate(w * 2, h * 2); cx.scale(-1, -1); cx.drawImage(im, 0, 0, w, h); cx.restore();
-          done({ url: cv.toDataURL("image/jpeg", 0.86), w: w, h: h });
+          // плитка 2 × 2 нужна только вокруг «домашнего» листа; если холст такого размера не вышел (мало памяти) — пробуем поменьше
+          var sides = [TEX_CUSTOM_SIDE, 768, 512], out = "";
+          for(var k = 0; k < sides.length && !out; k++){
+            var sc = Math.min(1, sides[k] / Math.max(iw, ih));
+            var w = Math.max(1, Math.round(iw * sc)), h = Math.max(1, Math.round(ih * sc));
+            try{
+              var cv = document.createElement("canvas");
+              cv.width = w * 2; cv.height = h * 2;
+              var cx = cv.getContext("2d");
+              cx.fillStyle = "#ffffff"; cx.fillRect(0, 0, w * 2, h * 2); // прозрачные места png не станут чёрными
+              cx.drawImage(im, 0, 0, w, h);
+              cx.save(); cx.translate(w * 2, 0); cx.scale(-1, 1); cx.drawImage(im, 0, 0, w, h); cx.restore();
+              cx.save(); cx.translate(0, h * 2); cx.scale(1, -1); cx.drawImage(im, 0, 0, w, h); cx.restore();
+              cx.save(); cx.translate(w * 2, h * 2); cx.scale(-1, -1); cx.drawImage(im, 0, 0, w, h); cx.restore();
+              var u = cv.toDataURL("image/jpeg", 0.92);
+              if(u.indexOf("data:image/") === 0) out = u;
+            }catch(e1){ out = ""; }
+          }
+          if(!out){ dlog("плитка фона не собралась ни в одном размере"); done(null); return; }
+          done({ url: out, w: iw, h: ih, raw: url }); // w/h — размеры самого изображения (для раскладки), raw — его полноразмерная копия для «домашнего» листа
         }catch(e){ dlog("своё изображение для фона не собралось: " + (e && e.message ? e.message : e)); done(null); }
       };
       im.onerror = function(){ done(null); };
@@ -3313,6 +3336,8 @@ var MAX_ZOOM = 5;
   function texHide(){
     var el = q("deskTex");
     if(el){ el.style.display = "none"; el.style.backgroundImage = "none"; }
+    var hm = q("deskTexHome");
+    if(hm){ hm.style.display = "none"; hm.style.backgroundImage = "none"; }
     texShown = ""; texLay = "";
   }
   function texShow(cur, url){
@@ -3320,6 +3345,11 @@ var MAX_ZOOM = 5;
     if(!el) return;
     el.style.backgroundImage = 'url("' + url + '")';
     el.style.display = "block";
+    var hm = q("deskTexHome"), imgId = texImgId(cur), cc = imgId ? texCustom[imgId] : null;
+    if(hm){
+      if(cc && cc.raw){ hm.style.backgroundImage = 'url("' + cc.raw + '")'; hm.style.display = "block"; }
+      else { hm.style.display = "none"; hm.style.backgroundImage = "none"; }
+    }
     texShown = cur; texLay = "";
     texLayout(true);
   }
@@ -3356,6 +3386,12 @@ var MAX_ZOOM = 5;
     st.width = (R - L).toFixed(1) + "px"; st.height = (B - T).toFixed(1) + "px";
     st.backgroundSize = tw.toFixed(2) + "px " + th.toFixed(2) + "px";
     st.backgroundPosition = ox.toFixed(2) + "px " + oy.toFixed(2) + "px";
+    var hm = q("deskTexHome");
+    if(hm && imgId && texCustom[imgId] && hm.style.display === "block"){ // «домашний» лист — полноразмерное изображение поверх плитки, ровно на месте её первой четверти
+      var hs = hm.style, c0 = texCustom[imgId], sc0 = Math.max(W / c0.w, H / c0.h);
+      hs.left = ox.toFixed(2) + "px"; hs.top = oy.toFixed(2) + "px";
+      hs.width = (c0.w * sc0).toFixed(2) + "px"; hs.height = (c0.h * sc0).toFixed(2) + "px";
+    }
   }
   function applyTexture(){
     var el = q("deskTex");
@@ -3573,7 +3609,7 @@ var MAX_ZOOM = 5;
         toast("Фон из вашего изображения готов.", 2400);
         done();
       });
-    }, function(t){ toast("Фон: " + t + "…", 40000); });
+    }, function(t){ toast("Фон: " + t + "…", 40000); }, BG_FIT);
   }
   function bindTexUi(){
     var btn = q("deskTexBtn"), pop = q("deskTexPop"), st = stageEl(), root = rootEl();
