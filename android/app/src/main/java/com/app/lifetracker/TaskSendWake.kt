@@ -79,11 +79,17 @@ object TaskSendWake {
     }
 
     /** Экран погашен или заблокирован: страница в свёрнутом окне за экраном блокировки может не получить ни кадров, ни сети. */
-    fun screenOffOrLocked(c: Context): Boolean = try {
-        val pm = c.getSystemService(Context.POWER_SERVICE) as PowerManager
-        val km = c.getSystemService(Context.KEYGUARD_SERVICE) as KeyguardManager
-        !pm.isInteractive || km.isKeyguardLocked
-    } catch (e: Throwable) { false }
+    fun screenOffOrLocked(c: Context): Boolean {
+        return try {
+            val pm = c.getSystemService(Context.POWER_SERVICE) as PowerManager
+            val km = c.getSystemService(Context.KEYGUARD_SERVICE) as KeyguardManager
+            val off = !pm.isInteractive
+            val locked = km.isKeyguardLocked
+            off || locked
+        } catch (e: Throwable) {
+            false
+        }
+    }
 
     /** Включить экран приглушённо (выводит телефон из Doze целиком) не дольше [SCREEN_ASSIST_MS]; уже горит — ничего не делает. */
     @Suppress("DEPRECATION")
