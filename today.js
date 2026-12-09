@@ -1,5 +1,6 @@
 /* ===========================================================================
    today.js
+   Версия: 19.0 (09.12)
    Версия: 18.5 (09.12) — карточка ИПКД на «Сегодня» стала современнее: мягкий фиолетовый градиент вместо плоского фона, прозрачная рамка и лёгкая тень, значок-капля с градиентом и ореолом, стрелка в круге, «Открыть ИПКД ›» таблеткой, в раскрытом виде и в длинной карточке — просторнее строки и крупная кавычка-водяной знак внизу слева. Размеры, высоты и поведение (fitCompact, раскрытие, нажатие) не менялись, только оформление (`.tc-ipkd`, `.tc-ipkd-long`). Откат: today.js 18.4.
    Версия: 18.4 (09.12) — карточка ИПКД на планшете (от 788 px, 2 и больше колонок): рядом с короткой карточкой (первый абзац) — длинная: следующий за ним абзац публикации, он один и длиннее. Это не стандартный размер, а развёрнутый — как у правимой карточки: текст целиком, высота не меньше раскрытой карточки (ширина колонки / --tc-ratio) и дальше по тексту (`.tc-ipkd-long`, `fitCompact` ставит минимум). Строка ИПКД стала сеткой с теми же колонками и зазором, что у ленты (короткая — в первой колонке, длинная — во второй, ячейки `.today-ipkd-cell`); на узком экране длинной карточки нет, всё как было. Нажатие на длинную открывает ИПКД. Данные — `api.ipkdPreviewPair` (my.js 184.1); без него работает как раньше. Откат: today.js 18.3.
    Версия: 18.3 (09.12) — лента «Сегодня» на большом экране выкладывается колонками, как карточки задач на вкладках задач (`.task-grid-list`): от 788 px — 2 колонки, от 1182 — 3, от 1576 — 4 (одна колонка на узких экранах и в старом WebView без CSS Grid — как раньше). Порядок карточек тот же (слева направо, затем строкой ниже); красная линия «сейчас» и строка «N задач выполнено» — на всю строку сетки; размеры карточек считаются от ширины их колонки (fitCompact/fitWeather), при повороте и изменении окна пересчитываются (relayout). Откат: today.js 18.2.
@@ -1270,17 +1271,12 @@
     body.classList.add("task-card-open");
     body.replaceChild(ta, view);
     diaryFit(body);
-    var armedAt = 0;
-    var del = body.querySelector(".task-delete-btn");
-    if(del){ // нажатие на «удалить» не должно сперва сворачивать карточку (у неё сдвинулись бы кнопки)
-      ["pointerdown", "touchstart", "mousedown"].forEach(function(ev){ del.addEventListener(ev, function(){ armedAt = Date.now(); }, true); });
-    }
+    diaryHideCross(); // пока идёт правка, крестика на карточке нет
     ta.addEventListener("input", function(){
       diaryFit(body);
       diarySetText(id, ta.value); // сохраняем при вводе: если приложение закроют, текст не потеряется
     });
-    ta.addEventListener("blur", function(ev){
-      if(Date.now() - armedAt < 700 || (ev && ev.relatedTarget === del)) return;
+    ta.addEventListener("blur", function(){
       diaryClose(body, id);
     });
     focusNoScroll(ta);
@@ -1314,30 +1310,79 @@
     var body = mountDiaryEditor(wrap, id, e);
     if(body) diaryOpen(body, id);
   }
+  // Крестик «удалить» на карточке записи: постоянно его нет (ни при правке, ни после неё); появляется в правом верхнем углу по удержанию на карточке,
+  // нажатие на него стирает запись сразу, без подтверждения. Одна на экран; пропадает при касании мимо.
+  var diaryCrossDismiss = null;
+  function diaryHideCross(){
+    if(!diaryCrossDismiss) return;
+    var f = diaryCrossDismiss;
+    diaryCrossDismiss = null;
+    f();
+  }
+  function diaryShowCross(body, id){
+    if(!body || !body.isConnected || body.classList.contains("task-card-open")) return;
+    diaryHideCross();
+    try{ if(navigator.vibrate) navigator.vibrate(12); }catch(err){}
+    var btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "task-icon-btn task-delete-btn task-delete-corner";
+    btn.title = "Удалить";
+    btn.setAttribute("aria-label", "Удалить");
+    btn.innerHTML = CROSS_SVG;
+    body.appendChild(btn);
+    var gone = false;
+    function detach(){
+      if(gone) return;
+      gone = true;
+      document.removeEventListener("touchstart", onOutside, true);
+      document.removeEventListener("mousedown", onOutside, true);
+      if(diaryCrossDismiss === dismiss) diaryCrossDismiss = null;
+    }
+    function dismiss(){
+      var had = !gone;
+      detach();
+      if(had && btn.parentNode) btn.parentNode.removeChild(btn);
+    }
+    function onOutside(ev){
+      if(ev.target === btn || (btn.contains && btn.contains(ev.target))) return;
+      setTimeout(dismiss, 300); // с задержкой: нажатие на крестик не должно потеряться между нажатием и отпусканием
+    }
+    btn.addEventListener("mousedown", function(ev){ ev.preventDefault(); });
+    btn.addEventListener("click", function(ev){
+      ev.stopPropagation();
+      detach();
+      diaryRemove(id);
+      if(diaryActiveId === id) diaryActiveId = "";
+      paintAuto();
+    });
+    diaryCrossDismiss = dismiss;
+    setTimeout(function(){
+      if(gone) return;
+      document.addEventListener("touchstart", onOutside, true);
+      document.addEventListener("mousedown", onOutside, true);
+    }, 0);
+  }
   function mountDiaryEditor(wrap, id, e){
     wrap.innerHTML =
       '<div class="task-body task-card" data-did="' + esc(id) + '">' +
         '<span class="comment-card-strip today-diary-strip"></span>' +
         '<div class="task-text-view task-text-clamped"></div>' +
-        '<div class="task-actions"><span class="task-actions-l"></span><span class="task-actions-r">' +
-          '<button type="button" class="task-icon-btn task-delete-btn" title="Удалить" aria-label="Удалить">' + CROSS_SVG + '</button>' +
-        '</span></div>' +
+        '<div class="task-actions"><span class="task-actions-l"></span><span class="task-actions-r"></span></div>' +
       '</div>';
     var body = wrap.firstChild;
     diaryShowText(body, e.text);
+    var press = window.LTPress ? window.LTPress.bind(body, {
+      ms: 500,
+      accept: function(el, target){
+        if(body.classList.contains("task-card-open")) return false; // идёт правка — крестик не нужен
+        return !(target && target.closest && target.closest("button, textarea, input"));
+      },
+      onLong: function(){ diaryShowCross(body, id); }
+    }) : null;
     body.addEventListener("click", function(ev){
       if(ev.target && ev.target.closest && ev.target.closest(".task-delete-btn")) return;
+      if(press && press.consume()) return; // это отпускание после удержания, а не нажатие
       diaryOpen(body, id);
-    });
-    var del = body.querySelector(".task-delete-btn");
-    del.addEventListener("mousedown", function(ev){ ev.preventDefault(); }); // фокус из поля не отнимаем
-    del.addEventListener("click", function(ev){
-      ev.stopPropagation();
-      diaryRemove(id);
-      if(diaryActiveId === id) diaryActiveId = "";
-      var ta = body.querySelector(".today-diary-edit");
-      if(ta){ try{ ta.blur(); }catch(err){} } // запись уже стёрта — diaryClose ничего не делает
-      paintAuto();
     });
     diaryFit(body);
     return body;

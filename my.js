@@ -1,6 +1,7 @@
 /* ===========================================================================
    my.js
    Основная логика приложения «График чтения Библии»
+   Версия: 185.0 (09.12)
     Версия: 184.3 (09.12) — задача по часам больше не зависит от того, жива ли страница: простые отправки (текст без картинок, без «+N+», вне перерыва, есть агент, свободный к сроку) страница заранее сообщает оболочке (`claudeScheduledSync` → ScheduledSend.kt), в срок оболочка отправляет сама, как «Привет»; страница забирает итог (`claudeScheduledReconcile`) и отмечает задачу в работе так же, как при своей отправке (`claudeApplyScheduledDispatch`). `sendDueTaskToFreeClaude` не дублирует отправку, которую держит оболочка (забирает себе через 3 минуты, если оболочка не справилась). Остальные случаи — как раньше. Причина: срок отправки был виден только странице, а в фоне она недоступна. Откат: my.js 184.2.
     Версия: 184.2 (09.12) — (1) календарь: нажатие на дату дня в шапке недели открывает экран «Сегодня» этого дня (`openDayScreenFromCalendar` → `TodayTab.renderDay`; за сегодняшний день — полный экран «Сегодня»), а не заметку дня; «назад» возвращает в календарь. Дневник и заметка дня доступны с самого экрана дня. `openDayNoteFromCalendar` осталась в коде. (2) кнопка-молния «отправить агенту сразу» теперь у ВСЕХ задач (раньше только на вкладке «Задачи в работе»), если подключён хотя бы один агент (`claudeBoltAvailable`: у основного устройства — своя вкладка Claude, у второго — агенты основного). Нажатие: плашка с номером агента → плашка типа задачи (`CLAUDE_TASK_MODES`: сейчас «fix.zip» и «Обычная задача», новый тип добавляется строкой в этот список и своей веткой в `sendTaskToClaude`); отправка идёт мимо очереди и мимо проверки занятости агента, перерыв «Агенты не должны работать» её не задерживает. Серый (отключённый вручную) агент по-прежнему задач не получает. Откат: my.js 184.1.
     Версия: 184.1 (09.12) — карточка ИПКД на «Сегодня» на планшете (2 и больше колонок): кроме первого абзаца (короткая карточка) подтягивается и следующий за ним абзац — он один и длиннее; today.js 18.4 рисует его длинной карточкой развёрнутого размера. `ipkdPreviewParasFrom` (первый и следующий непустой абзац; `ipkdPreviewTextFrom` — обёртка), `ipkdTodayPair` → `{text, next}` (кэш `ipkdPreview_v1` теперь хранит и `next`; запись без него разбирается заново), `ipkdTodayPreview` осталась (только `text`), в api `today.js` добавлен `ipkdPreviewPair`. Откат: my.js 184.0.
@@ -7976,6 +7977,15 @@
       return out;
     },
     mount: function(id, onAfter){ renderTaskRowView(id, "desk", onAfter); },
+    // удержание пальца на карточке стола (desk.js ловит его сам, не через жест строки, потому что строка при выборе/перерисовке может смениться): крестик «удалить» в углу текущей строки
+    holdDelete: function(itemEl){
+      var body = itemEl && itemEl.querySelector ? itemEl.querySelector(".task-body") : null;
+      var g = body ? body.__taskGest : null;
+      if(!g || !g.onDelete || body.querySelector(".task-editable")) return false;
+      if(taskDeleteBtnShownOn(body)) return true; // уже показан (сработал и жест строки)
+      try{ if(navigator.vibrate) navigator.vibrate(12); }catch(e){}
+      return taskShowDeleteBtn(body, g.onDelete);
+    },
     // ползунок «Аа» на столе: размер шрифта ЗАДАЧ (общий для всего приложения, тот же, что у «Аа» на вкладках задач); возвращает sync()
     fontBind: function(popup, bar){
       try{ return MdEditor.bindFontSizeBar(popup, bar, MdEditor.setTaskFontSizeStep, MdEditor.getTaskFontSizeStep); }catch(e){ return null; }
@@ -31965,21 +31975,31 @@
     taskDeleteBtnDismiss = null;
     f();
   }
+  // крестик, уже стоящий на карточке (прямой потомок строки)
+  function taskCornerBtnOf(body){
+    var kids = body ? body.children : null;
+    if(!kids) return null;
+    for(var i = 0; i < kids.length; i++) if(kids[i].classList && kids[i].classList.contains("task-delete-corner")) return kids[i];
+    return null;
+  }
+  // крестик уже показан на этой карточке
+  function taskDeleteBtnShownOn(body){
+    return !!(taskDeleteBtnDismiss && taskCornerBtnOf(body));
+  }
   function taskShowDeleteBtn(body, onDelete){
     if(!body || !body.isConnected || typeof onDelete !== "function") return false;
-    var actions = body.querySelector(".task-actions");
-    if(!actions) return false;
+    if(!body.classList.contains("task-card")) return false;
+    if(taskDeleteBtnShownOn(body)) return true;
     taskHideDeleteBtn(); // у другой строки крестик уже не нужен
-    if(actions.querySelector(".task-delete-btn")) return true;
+    var stale = taskCornerBtnOf(body);
+    if(stale && stale.parentNode) stale.parentNode.removeChild(stale);
     var btn = document.createElement("button");
     btn.type = "button";
-    btn.className = "task-icon-btn task-delete-btn";
+    btn.className = "task-icon-btn task-delete-btn task-delete-corner";
     btn.title = "Удалить задачу";
     btn.setAttribute("aria-label", "Удалить задачу");
     btn.innerHTML = CROSS_SMALL_ICON_SVG;
-    var copy = actions.querySelector(".task-copy-btn, .review-task-copy-btn");
-    if(copy && copy.parentNode) copy.parentNode.insertBefore(btn, copy.nextSibling);
-    else (actions.querySelector(".task-actions-l") || actions).appendChild(btn);
+    body.appendChild(btn); // правый верхний угол карточки, поверх текста (modals.css `.task-delete-corner`)
     var gone = false;
     function detach(){
       if(gone) return;
@@ -31992,9 +32012,8 @@
       var had = !gone;
       detach();
       if(had && btn.parentNode) btn.parentNode.removeChild(btn);
-      if(had && body.isConnected) fitTaskActions(body);
     }
-    // касание мимо крестика убирает его; с небольшой задержкой — чтобы кнопки рядом не «поехали» между нажатием и отпусканием
+    // касание мимо крестика убирает его; с небольшой задержкой — чтобы нажатие на крестик не потерялось между нажатием и отпусканием
     function onOutside(e){
       if(e.target === btn || (btn.contains && btn.contains(e.target))) return;
       setTimeout(dismiss, 300);
@@ -32011,7 +32030,6 @@
       document.addEventListener("touchstart", onOutside, true);
       document.addEventListener("mousedown", onOutside, true);
     }, 0);
-    fitTaskActions(body);
     return true;
   }
   function bindTaskRowGestures(body, id, cfg){

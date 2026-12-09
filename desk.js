@@ -1,5 +1,6 @@
 /* ===========================================================================
    desk.js
+   Версия: 16.0 (09.12)
    Версия: 15.0 (09.12) — структурная правка: четыре исправления «Стола». (1) Стол догонял другое устройство с задержкой в 2–5 с. Отправка: правка уходит в облако сразу после записи (`SYNC_DELAY_MS` 80 мс вместо 300 мс; новая `fastCloud`: дожидается записи страниц в хранилище и просит my.js отправить их напрямую `deskSyncApi.pushFast`, а не через сверку «сначала спросить облако, потом отправить»; обычная сверка идёт следом как страховка). Приём: открытый стол спрашивает облако раз в секунду (`PULL_WATCH_MS` 1000 вместо 3000; запрос — дешёвый «маячок», задачи спрашиваются каждый третий раз); чужая правка, пришедшая во время жеста или ввода текста, ждёт 250 мс вместо 1200 мс и применяется сразу после отпускания пальца (`flushPendingSoon` из `endGesture`). Если чужая правка только сдвинула или растянула предметы (набор и порядок предметов тот же, `itemsKey`), страница не пересобирается, а предметы переставляются на месте (`relayout`) — раньше любая чужая правка разбирала и собирала весь стол заново. (2) Мерцание фона при сдвиге: слой `#deskZoom` двигали transform-ом, но браузер не выносил его в отдельный слой композитора, поэтому на каждый кадр сдвига заново растеризовалось всё окно целиком вместе с большим фоном (замер в Chromium: 3 растеризации на кадр, 720 за 240 кадров); пока плитки перерисовывались, сквозь них проглядывал светлый фон окна — это и были «блики». Теперь у `.desk-zoom` стоит `will-change:transform`: при сдвиге ничего не перерисовывается (замер: 25 растеризаций за весь прогон), резкость при масштабе не страдает. (3) Мутный фон на телефоне: узкий вертикальный лист показывает из широкого снимка лишь середину, и при потолке 2560 px по длинной стороне высоты хватало меньше чем на экран (картинка растягивалась в 1,3 раза). Теперь `BG_FIT`: длинная сторона до 4096 px и не больше 12 млн пикселей (`maxPixels`), jpeg 0,92; готовый файл не тяжелее 6 МБ (`maxBytes`: при превышении качество, затем размер понижаются), иначе он не уходил на другие устройства (лимит облачной пересылки 7 МБ). Ранее добавленные фоны остаются в прежнем размере — для чёткости их нужно добавить заново. (4) Библиотека фонов теряла картинки: запись `texlib` целиком заменялась более свежей, поэтому картинка, добавленная на одном устройстве, пропадала из списка, если на другом в это время добавили или убрали другую (и список обрезался до 10). Теперь библиотека сливается как множество (`texLibMerge`): свои и чужие id объединяются, удаление — отдельная запись `data.texgone` (id → метка), ничто не теряется при одновременных правках; на слиянии список не обрезается (`TEX_LIB_KEEP` 40, добавлять по-прежнему можно до `TEX_LIB_MAX` 10); удалённая картинка не возвращается через фон страницы, на который запись ещё не дошла (`texLibIds`). Нужны desk.js, my.js 184.0 (+ sw.js). Откат: desk.js 14.10 и my.js 183.0.
    Версия: 14.10 (09.12) — горячие клавиши (Ctrl+N, Ctrl+←/→/↑/↓, Ctrl+1…9, Ctrl+F) работают сразу после перехода на «Стол», без нажатия на сам стол. Причина: при переходе с другой вкладки клавиатурный фокус оставался вне стола (в поле ввода уходящей вкладки, в WebView сайта или Claude, или нигде), а такие клавиши не срабатывают, пока курсор в поле ввода, и не доходят до страницы, пока фокус не у неё; фокус возвращался только касанием стола (оно снимало правку и отдавало фокус странице). Теперь `grabKeyboardFocus` при открытии стола снимает фокус с чужого поля ввода, ставит фокус на сам стол (`#deskTabRoot`, tabindex=-1, без рамки) и просит оболочку (мост `focusPage`) отдать клавиатурный фокус главному WebView; повторно — через 150 мс, когда уходящая вкладка уже убрана. Откат: desk.js 14.9.
    Версия: 14.9 (09.12) — свой фон стола больше не теряет качество. Было: изображение уменьшалось до 1600 px (jpeg 0,86), затем ещё раз до 640 px и пережималось в jpeg 0,86 внутри зеркальной плитки 2 × 2 — на экране фон выходил мутным. Стало: (1) `readAndFit(..., opts)` / `fitImage(..., opts)` принимают параметры; фон идёт с `BG_FIT` (длинная сторона до 2560 px, jpeg 0,92, исходник jpg/png до 4 МБ остаётся байт в байт, тяжёлый png > 5 МБ — как jpeg 0,92). (2) «Домашний» лист (то, что видно при открытии стола) показывается отдельным слоем `#deskTexHome` из полноразмерной копии (`texCustom[id].raw`), ровно поверх первой четверти плитки; (3) зеркальная плитка вокруг него (`TEX_CUSTOM_SIDE` 1024, jpeg 0,92) собирается с запасными размерами 768 и 512, если холст не вышел; прозрачность png заливается белым. Обычные картинки стола не затронуты. Нужен desk.js (+ sw.js). Откат: desk.js 14.8.
@@ -284,6 +285,10 @@ var MAX_ZOOM = 5;
   var gesture = null;
   var Z = { z: 1, tx: 0, ty: 0 }; // масштаб и сдвиг всего стола (только показ, не хранится): экран = z * точка стола + (tx, ty)
   var lastTouchAt = 0;
+  var deskHold = null;        // палец удерживается на карточке задачи: {id, x, y, timer}; по таймеру в углу карточки появляется крестик «удалить»
+  var deskHoldFired = false;  // удержание сработало: «клик» после отпускания пальца не должен открыть правку
+  var DESK_HOLD_MS = 500;     // как TASK_LONG_PRESS_MS на вкладках задач
+  var DESK_HOLD_TOL_PX = 12;  // на сколько px (экранных) палец может сдвинуться, пока это ещё удержание
   var taskTouch = null;       // палец лёг на карточку задачи: сдвинется дальше DRAG_START_PX — карточка поедет за пальцем; не сдвинется — это нажатие, карточка живёт своими жестами
   var noClickUntil = 0;       // до этого момента нажатия на карточки гасим: палец только что таскал карточку, а не нажимал в ней
   var outsideBlur = null;     // палец лёг на стол мимо карточки при открытой правке: { rx, ry }. Правка закроется, когда станет ясно, что это не щипок (палец сдвинулся или поднялся); второй палец — отмена
@@ -1794,7 +1799,8 @@ var MAX_ZOOM = 5;
       "#deskTabRoot .desk-handle{position:absolute;right:0;bottom:0;width:34px;height:34px;}" +
       "#deskTabRoot .desk-handle:after{content:'';position:absolute;right:3px;bottom:3px;width:20px;height:20px;border-radius:50%;" +
         "background:#7F00FF;border:2px solid #fff;box-sizing:border-box;box-shadow:0 1px 3px rgba(0,0,0,.5);}" +
-      "#deskTabRoot .desk-item.desk-task{background:transparent;box-shadow:none;border-radius:14px;-webkit-user-select:text;user-select:text;-webkit-touch-callout:default;}" +
+      "#deskTabRoot .desk-item.desk-task{background:transparent;box-shadow:none;border-radius:14px;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;}" +
+      "#deskTabRoot .desk-item.desk-task .task-editable,#deskTabRoot .desk-item.desk-task .task-editable *{-webkit-user-select:text;user-select:text;-webkit-touch-callout:default;}" +
       "#deskTabRoot .desk-item.desk-task.sel{outline:2px solid #7F00FF;outline-offset:1px;}" +
       "#deskTabRoot .desk-task .task-row{display:block;padding:0;border:0;}" +
       "#deskTabRoot .desk-task > .desk-handle{right:-5px;bottom:-5px;width:26px;height:26px;}" +
@@ -4292,6 +4298,44 @@ var MAX_ZOOM = 5;
     }, true);
   }
 
+  // Удержание на карточке задачи ловим на уровне стола, а не только жестом самой строки (my.js bindTaskRowGestures): при первом касании карточка
+  // поднимается и выбирается, строка может перерисоваться — привязанный к старой строке жест терялся, и крестик появлялся лишь иногда.
+  // Здесь строка ищется по id в момент срабатывания, поэтому крестик встаёт на ту, что сейчас на столе.
+  function deskHoldCancel(){
+    if(deskHold && deskHold.timer) clearTimeout(deskHold.timer);
+    deskHold = null;
+  }
+  function deskHoldIgnored(target){
+    try{ return !!(target && target.closest && target.closest("a, button, input, textarea, .task-actions, .task-img-wrap, .task-flag-dot, .desk-handle")); }catch(e){ return false; }
+  }
+  function deskHoldStart(id, touch, target){
+    deskHoldCancel();
+    deskHoldFired = false;
+    if(!tasksApi || !tasksApi.holdDelete || deskHoldIgnored(target)) return;
+    var h = { id: id, x: touch.clientX, y: touch.clientY, timer: null };
+    h.timer = setTimeout(function(){
+      if(deskHold !== h) return;
+      deskHold = null;
+      if(gesture || placeMode) return; // карточку уже тащат / выбирают место
+      var el = itemEl(h.id);
+      if(!el) return;
+      var ok = false;
+      try{ ok = tasksApi.holdDelete(el); }catch(e){ ok = false; }
+      if(ok){
+        deskHoldFired = true;
+        taskTouch = null; // дальше палец карточку не таскает
+        noClickUntil = Date.now() + 800; // «клик» от этого же касания (если браузер его пришлёт) не открывает правку
+      }
+    }, DESK_HOLD_MS);
+    deskHold = h;
+  }
+  function deskHoldMove(e){
+    if(!deskHold) return;
+    if(e.touches.length !== 1){ deskHoldCancel(); return; }
+    var t = e.touches[0], dx = t.clientX - deskHold.x, dy = t.clientY - deskHold.y;
+    if(Math.sqrt(dx * dx + dy * dy) > DESK_HOLD_TOL_PX) deskHoldCancel();
+  }
+
   function bindStage(){
     var st = stageEl();
     // окно стола двигается только жестами (transform): браузер, показывая поле ввода в карточке, прокрутить его не должен
@@ -4319,6 +4363,7 @@ var MAX_ZOOM = 5;
         return;
       }
       placePress = null;
+      deskHoldCancel();
       if(e.touches.length === 1 && isTaskContent(e.target)){ // карточка задачи: касания не перехватываем, иначе не придут клики
         gesture = null;
         taskTouch = null;
@@ -4334,6 +4379,7 @@ var MAX_ZOOM = 5;
           // 13.5: карточку можно двигать и во время правки. Касание в поле правки пока считается нажатием (каретка, долгое нажатие — выделение);
           // карточка поедет, только если палец сдвинулся раньше долгого нажатия и в поле нет выделения (см. touchmove). Поле остаётся в фокусе
           taskTouch = { id: tid, rx: tpt.rx, ry: tpt.ry, sx: tpt.x, sy: tpt.y, ed: inEd, empty: inEd && editorEmptyAt(e.target, tel), t0: Date.now() };
+          if(!inEd) deskHoldStart(tid, e.touches[0], e.target); // не правка: удержание покажет крестик «удалить»
         }
         return;
       }
@@ -4357,6 +4403,7 @@ var MAX_ZOOM = 5;
     st.addEventListener("touchmove", function(e){
       lastTouchAt = Date.now();
       if(barTouch) return;
+      deskHoldMove(e);
       if(outsideBlur){ // касание мимо карточки при открытой правке: сдвинулся один палец — это не щипок, правка закрывается (до того, как жест, например листание страницы, перерисует стол)
         if(e.touches.length !== 1) outsideBlur = null;
         else {
@@ -4399,6 +4446,10 @@ var MAX_ZOOM = 5;
       lastTouchAt = Date.now();
       if(barTouch){ if(!e.touches || e.touches.length === 0) barTouch = false; return; }
       if(!e.touches || e.touches.length === 0){
+        deskHoldCancel();
+        if(deskHoldFired){ deskHoldFired = false; noClickUntil = Date.now() + 350; } // отпустили после удержания: ближайший «клик» гасим, нажатие на сам крестик позже пройдёт
+      }
+      if(!e.touches || e.touches.length === 0){
         if(outsideBlur){ outsideBlur = null; blurTaskEditorOutside(); } // одиночное касание мимо карточки закончилось, второго пальца не было — это не щипок
         if(placePress){ var ppd = placePress; placePress = null; gesture = null; finishPlace(ppd.pt); return; }
       }
@@ -4439,6 +4490,8 @@ var MAX_ZOOM = 5;
     st.addEventListener("touchcancel", function(){
       lastTouchAt = Date.now();
       if(barTouch){ barTouch = false; return; }
+      deskHoldCancel();
+      deskHoldFired = false;
       taskTouch = null;
       outsideBlur = null;
       placePress = null;
