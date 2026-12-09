@@ -1,4 +1,5 @@
 package com.app.lifetracker
+// Версия: 30.3 (09.12) — «в приложении остров не раскрывается, вне приложения раскрывается»: убраны все различия между островом при открытом приложении и при свёрнутом. (1) Вырез камеры берётся одним способом — запомненный (`loadCutout`), как у свёрнутого острова; живой из WindowInsets — только если запомненного нет (раньше при открытом приложении остров зависел от каждой выдачи WindowInsets: пропавший на миг вырез сносил окно и сбрасывал раскрытие, `hideAfterCutoutLoss`). (2) Потеря выреза больше не прячет остров вслепую — остров пересчитывается тем же `refresh`, что и всегда. (3) При выходе приложения на экран окно острова ставится заново (как после «свернуть»), чтобы оно было выше всех окон и получало касания. (4) Журнал «bg»: строка «окно приложения получило касание у верха» с состоянием острова — по ней видно, куда уходят нажатия, если остров всё ещё не раскрывается. Откат: InAppIsland.kt 30.2.
 // Версия: 30.2 (09.12) — большой экран: капсула острова снова не выше строки состояния (высота и отступ сверху — `FloatingClockView.islandMetrics`, как у часов), крупный шрифт ограничен высотой капсулы, а не наоборот. Откат: InAppIsland.kt 30.1.
 // Версия: 30.1 (09.12)
 // Версия: 29.0 (07.12) — структурная правка: остров показывается на планшетах и других больших экранах (наименьшая сторона ≥ 600 dp), где нет выреза камеры сверху: раньше без выреза `refresh` прятал остров, а строка состояния там есть. Теперь вместо выреза берётся «виртуальный» — точка по центру верха экрана (`isLargeScreen`, `virtualCutout`); капсула считается как на телефоне (`designW`: ширина не больше 440 dp, а не от ширины планшета), середина под камеру узкая (камеры нет). На телефонах поведение прежнее. Откат: InAppIsland.kt 28.0.
@@ -445,7 +446,9 @@ class InAppIsland private constructor(private val appCtx: Context) {
 
     private val hideAfterCutoutLoss = Runnable {
         cutout = null
-        if (!needsAttn) hide() // остров с занятием, ждущим человека, остаётся (в альбомной — по запомненному вырезу, см. refresh)
+        // Прятать остров вслепую нельзя: окно сносится и раскрытая карточка сбрасывается. Решает `refresh`: вырез берётся запомненный
+        // (как у свёрнутого острова), а если и его нет — остров прячется там же.
+        try { refresh() } catch (e: Exception) { hide() }
     }
 
     fun start() {
@@ -465,8 +468,24 @@ class InAppIsland private constructor(private val appCtx: Context) {
     /** MainActivity.onResume: приложение на экране — плашка работает как всегда (и привязана к его окну в запасном режиме). */
     fun setActivity(a: Activity?) {
         if (activity === a) return
+        val comingToScreen = activity == null && a != null
         if (attached && mode == 1) detach() // запасное место — decorView прежней Activity
         activity = a
+        // Приложение вышло на экран: окно острова ставится заново — как после «свернуть», когда остров нажимался. Новое окно выше всех
+        // остальных окон «поверх всех» и получает свой канал касаний; в покое (не раскрыт и не движется) этого не видно.
+        if (comingToScreen && attached && mode == 2 && !expanded && !animating) {
+            handler.post {
+                try {
+                    if (attached && mode == 2 && !expanded && !animating) {
+                        dlog("приложение на экране: окно острова ставится заново")
+                        detach()
+                        refresh()
+                    }
+                } catch (e: Exception) {
+                    // следующий тик поставит окно заново
+                }
+            }
+        }
     }
 
     /** MainActivity.onPause: системный остров включён — плашка уходит вместе с приложением; выключен — остаётся поверх других приложений. */
@@ -1178,6 +1197,12 @@ class InAppIsland private constructor(private val appCtx: Context) {
      * долгое нажатие — всё как в [trackTap]) и после него пересоздаёт своё окно. true — касание забрано, странице его не отдавать.
      */
     fun onActivityTouch(ev: MotionEvent): Boolean {
+        if (ev.actionMasked == MotionEvent.ACTION_DOWN && ev.rawY < dp(120f) && curItems.isNotEmpty()) {
+            // В окно приложения (а не острова) пришло касание у самого верха, где стоит капсула: журнал показывает, почему остров его не взял.
+            val loc = IntArray(2)
+            try { layer.getLocationOnScreen(loc) } catch (e: Exception) { }
+            dlog("окно приложения получило касание у верха: xy=${ev.rawX.toInt()},${ev.rawY.toInt()} mode=$mode attached=$attached layerVis=${layer.visibility == View.VISIBLE} layerAt=${loc[0]},${loc[1]} layer=${layer.width}x${layer.height} win=${winLp?.width}x${winLp?.height}@${winLp?.x},${winLp?.y} exp=$expanded anim=$animating pillVis=${pill.visibility == View.VISIBLE} pill=${pill.left},${pill.top},${pill.right},${pill.bottom} cutoutLive=$cutout")
+        }
         if (activity == null || mode != 2 || !attached) return false
         val act = ev.actionMasked
         if (act == MotionEvent.ACTION_DOWN) {
@@ -1686,7 +1711,8 @@ class InAppIsland private constructor(private val appCtx: Context) {
 
     private fun refresh() {
         val fs = (activity as? MainActivity)?.isSiteFullscreen == true
-        var r = if (activity != null) cutout else if (isUpright()) loadCutout() else null
+        // Один источник выреза и при открытом приложении, и при свёрнутом: запомненный портретный (устойчивый), живой из WindowInsets — запасной.
+        var r = (if (isUpright()) loadCutout() else null) ?: (if (activity != null) cutout else null)
         val raw = collectItems()
         val attn = raw.filter { it.attn.isNotEmpty() }.joinToString(",") { it.attn }
         needsAttn = attn.isNotEmpty()
