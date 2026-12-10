@@ -1,4 +1,5 @@
 package com.app.lifetracker
+// Версия: 4.5 (10.12) — отправка задачи ждёт скрипт дольше (TASK_TIMEOUT_MS 4 → 10 мин): send_task.js 1.7 повторно прикрепляет архив, если он не загрузился или в чате помечен «Больше недоступно», и пишет агенту заново; раньше такая отправка обрывалась по таймауту. Откат: ClaudeTab.kt 4.4.
 // Версия: 4.4 (07.12) — «доделать в том же диалоге»: если claude.ai уводит с адреса прежнего чата на /new (чат удалён), оболочка забывает этот чат ([ClaudeTaskChats.forget]) — повтор задачи уйдёт в новый диалог. Откат: ClaudeTab.kt 4.3.
 // Версия: 4.3 (06.12) — у страницы Claude скруглён правый верхний угол на 14 dp (как у вкладок-сайтов, `UserTabs.roundTopRight`): раньше угол страницы был прямым, и у окна без скругления сверху терялся вид «карточки». Откат: ClaudeTab.kt 4.2.
 // Версия: 4.2 (05.12)
@@ -74,7 +75,7 @@ class ClaudeTab(private val appCtx: Context, val tabId: String = MAIN_ID) {
         const val HOME_URL = "https://claude.ai/"
         /** Новый чат: загрузка этого адреса всегда открывает пустой диалог. */
         const val NEW_URL = "https://claude.ai/new"
-        private const val TASK_TIMEOUT_MS = 240_000L
+        private const val TASK_TIMEOUT_MS = 600_000L // с запасом на повторные прикрепления архива и «лечение» недоступного архива (send_task.js 1.7)
         private const val TASK_POLL_MS = 1500L
         private const val TASK_STALL_MS = 40_000L // скрипт отправки не стартовал за это время — страницу грузим заново
         private const val TASK_KICK_MS = 10_000L // то же при заходе на вкладку

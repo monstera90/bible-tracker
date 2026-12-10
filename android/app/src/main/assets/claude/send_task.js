@@ -1,4 +1,5 @@
 /* send_task.js
+   Версия: 1.7 (10.12) — КРИТИЧЕСКОЕ: агент получал сообщение с архивом, помеченным в чате «Больше недоступно», и «крутил» без файла, а очередь fix.zip (одна задача на всех агентов) стояла до 45 мин. Причины: (а) если кнопка «Отправить» не становилась активной 40 с (загрузка архива не закончилась или упала), скрипт всё равно слал сообщение клавишей Enter; (б) конец загрузки определялся только по отсутствию полосы прогресса — упавшая загрузка тоже без полосы. Теперь: упавшая/недоступная карточка вложения распознаётся (`BAD_RE`) до отправки — вложение убирается и прикрепляется заново (до 3 попыток); при неактивной кнопке «Отправить» с файлом Enter не нажимается; после отправки 10 с проверяется, не стала ли карточка архива в чате недоступной — тогда ответ агента останавливается, архив прикрепляется заново с пояснением ([healAfterSend], до 2 раз), а если не вышло — задача возвращается ошибкой и не держит очередь. Откат: send_task.js 1.6.
    Версия: 1.6 (07.12) — «доделать в том же диалоге»: перед тем как запомнить, сколько раз имя архива уже есть на странице (`baselineCount`), скрипт ждёт, пока история чата достроится (число упоминаний не меняется 2 с, не дольше 12 с). Раньше длинный чат дорисовывался уже ПОСЛЕ замера, прирост от самой истории принимался за прикреплённый архив — отправка шла без архива или с «не удалось прикрепить архив». Откат: send_task.js 1.5.
    Версия: 1.5 (02.12) — «доделать в том же диалоге» (`cfg.resume`, +N+ у задачи): отправка идёт в УЖЕ существующий чат агента. Архив ищется в поле ввода по ПРИРОСТУ упоминаний его имени на странице (в истории чата прежние архивы уже есть), отправка считается состоявшейся, когда поле ввода опустело (адрес /chat/… там с самого начала и ничего не доказывает). Адрес чата отдаётся и у задачи fix.zip. Откат: send_task.js 1.4.
    Версия: 1.4 (28.11) — «Обычная задача» (`cfg.plain`): архива нет (файл №0 не нужен), прикрепляются только картинки (если есть), без картинок вложений нет совсем; после отправки скрипт ждёт адрес чата и отдаёт его в статусе (`path`) — оболочка запоминает чат, чтобы fix.zip в нём не забирался автоматически. Откат: send_task.js 1.3.
@@ -174,20 +175,22 @@
     }
     return false;
   }
-  // загрузка закончена: полосы прогресса нет 1,5 с подряд (но не раньше чем через 2,5 с после появления файла)
-  async function waitUploaded(ms){
+  // загрузка закончена: полосы прогресса нет 1,5 с подряд (но не раньше чем через 2,5 с после появления файла).
+  // Итог: "ok" — загружено; "bad" — карточка упала / стала недоступной; "timeout" — за отведённое время не закончилось.
+  async function waitUploaded(ms, base){
     var start = Date.now(), calm = 0;
     while(Date.now() - start < ms){
+      if(badCount(composerRoot(), base, false)) return "bad";
       var busy = composerRoot().querySelector('[role="progressbar"], [aria-busy="true"], progress');
       if(busy) calm = 0; else calm += 400;
-      if(calm >= 1500 && Date.now() - start >= 2500) return true;
+      if(calm >= 1500 && Date.now() - start >= 2500) return "ok";
       await sleep(400);
     }
-    return false;
+    return "timeout";
   }
   // Лишние копии вложения. У каждой карточки вложения своя кнопка «Убрать»; берём только те кнопки, чья карточка содержит имя файла
   // (если подписи кнопок не распознаются — ничего не трогаем). Первая копия остаётся, остальные убираются.
-  var REMOVE_SEL = 'button[aria-label*="emove" i], button[aria-label*="Удал" i]';
+  var REMOVE_SEL = 'button[aria-label*="emove" i], button[aria-label*="Удал" i], button[aria-label*="Убрать" i]';
   function cardOf(btn, name){
     var low = String(name).toLowerCase(), el = btn;
     for(var up = 0; up < 6 && el.parentElement; up++){
@@ -207,6 +210,48 @@
       for(var i = 1; i < mine.length; i++){ mine[i].click(); removed++; await sleep(400); }
     }catch(e){}
     return removed;
+  }
+
+
+  // ---------- упавшее / недоступное вложение ----------
+  // claude.ai подписывает карточку файла, который не загрузился или пропал: «No longer available» / «Больше недоступно», «Upload failed» и т. п.
+  var BAD_RE = /no longer available|больше недоступн|upload(ing)? failed|failed to (upload|process)|couldn.?t (upload|process)|unable to (upload|process)|не удалось (загрузить|обработать)|ошибка загрузки/i;
+  // карточки (элементы), в которых есть такая подпись. needName: карточка должна содержать имя файла (по странице целиком — в старой истории чата есть чужие карточки);
+  // без needName (поле ввода) годится любая подпись, кроме текста самого поля ввода. Обход по текстовым узлам — дёшево и в длинном чате.
+  function badCards(root, base, needName){
+    var res = [];
+    try{
+      var low = String(base || "").toLowerCase(), c = composer();
+      var w = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, null), n;
+      while((n = w.nextNode())){
+        var v = n.nodeValue;
+        if(!v || v.length > 200 || !BAD_RE.test(v)) continue;
+        if(c && c.contains(n)) continue;
+        var el = n.parentElement, card = null;
+        if(!needName) card = el;
+        else{
+          for(var up = 0; up < 6 && el; up++, el = el.parentElement){
+            var t = String(el.textContent || "");
+            if(t.length > 400) break;
+            if(low && t.toLowerCase().indexOf(low) >= 0){ card = el; break; }
+          }
+        }
+        if(card && res.indexOf(card) < 0) res.push(card);
+      }
+    }catch(e){}
+    return res;
+  }
+  function badCount(root, base, needName){ return badCards(root, base, needName).length; }
+  // убрать все вложения из поля ввода (по кнопке «Убрать» каждой карточки) и очистить текст
+  async function clearAttachments(){
+    for(var pass = 0; pass < 8; pass++){
+      var btns = composerRoot().querySelectorAll(REMOVE_SEL);
+      if(!btns.length) break;
+      try{ btns[0].click(); }catch(e){}
+      await sleep(500);
+    }
+    clearComposer();
+    await sleep(300);
   }
 
   // ---------- текст ----------
@@ -277,6 +322,41 @@
     return b && !b.disabled && b.getAttribute("aria-disabled") !== "true" ? b : null;
   }
 
+
+  // ---------- архив в отправленном сообщении оказался недоступным ----------
+  var STOP_SEL = 'button[aria-label*="Stop" i], button[aria-label*="Останов" i]';
+  var HEAL_TEXT = "Архив репозитория в моём предыдущем сообщении не открылся (в чате он помечен как недоступный). Прикладываю его заново — работай по этому архиву и выполни задачу из предыдущего сообщения. Если уже начал по старому архиву — начни заново. Результат отдай как fix.zip.";
+  // ждёт ms миллисекунд: не появилась ли в чате НОВАЯ недоступная карточка архива (больше, чем badBase)
+  async function watchBad(base, badBase, ms){
+    var end = Date.now() + ms;
+    while(Date.now() < end){
+      if(badCount(document.body, base, true) > badBase) return true;
+      await sleep(1000);
+    }
+    return badCount(document.body, base, true) > badBase;
+  }
+  // останавливает ответ агента (он работает без архива), прикрепляет файлы заново и шлёт пояснение; true — новый архив открылся
+  async function healAfterSend(files, base){
+    for(var h = 1; h <= 2; h++){
+      st.msg = "Архив в чате недоступен — останавливаю ответ и прикладываю заново (" + h + "/2)";
+      var stop = document.querySelector(STOP_SEL);
+      if(stop){ try{ stop.click(); }catch(e){} await waitFor(function(){ return !document.querySelector(STOP_SEL); }, 20000, 400); }
+      await sleep(800);
+      baselineCount = countOf(base);
+      var before = badCount(document.body, base, true);
+      if(!await attach(files, base)){ await clearAttachments(); continue; }
+      if(await waitUploaded(75000, base) !== "ok"){ await clearAttachments(); continue; }
+      await dropExtraCopies(base);
+      if(!await putText(HEAL_TEXT)){ await clearAttachments(); continue; }
+      var b = await waitFor(sendReady, 40000, 400);
+      if(!b || badCount(composerRoot(), base, false)){ await clearAttachments(); continue; }
+      b.click();
+      if(!await waitFor(function(){ return !composerText(); }, 30000, 500)) continue;
+      if(!await watchBad(base, before, 10000)) return true;
+    }
+    return false;
+  }
+
   async function run(cfg){
     var key = String(cfg.attempt || cfg.reqId || "");
     var persist = !!cfg.attempt; // метка между перезагрузками — только у попытки с собственным номером (иначе повторная отправка той же задачи позже была бы заблокирована)
@@ -306,29 +386,48 @@
       imgs.forEach(function(im, k){
         files.push(new File([bufs[k + 1]], im.name, { type: im.type || "image/png", lastModified: Date.now() }));
       });
-      st.msg = plain ? (imgs.length ? "Прикрепляю картинки" : "Вставляю текст") : (imgs.length ? "Прикрепляю архив и картинки" : "Прикрепляю архив");
-      if(files.length && !await attach(files, base)) throw new Error(plain ? "не удалось прикрепить картинки" : "не удалось прикрепить архив");
-      var warn = "";
-      if(imgs.length){
-        // картинки пришли той же пачкой, что и архив: ждём их миниатюры; не дождались — шлём дальше, но говорим об этом
-        await waitFor(function(){ return imgs.every(function(im){ return hasImageNamed(im.name); }); }, 8000, 400);
-        var lost = imgs.filter(function(im){ return !hasImageNamed(im.name); }).map(function(im){ return im.name; });
-        if(lost.length) warn = "не удалось подтвердить прикрепление картинок: " + lost.join(", ");
+      var warn = "", btn = null, cc = null, lastWhy = "", TRIES = 3;
+      for(var tryN = 1; tryN <= TRIES; tryN++){
+        if(tryN > 1){
+          st.msg = "Вложение не прошло (" + lastWhy + "), прикрепляю заново: попытка " + tryN + " из " + TRIES;
+          await clearAttachments();
+          await sleep(1500);
+          if(resume) baselineCount = countOf(base); // карточки убраны — замер заново
+        }else{
+          st.msg = plain ? (imgs.length ? "Прикрепляю картинки" : "Вставляю текст") : (imgs.length ? "Прикрепляю архив и картинки" : "Прикрепляю архив");
+        }
+        if(files.length){
+          if(!await attach(files, base)){ lastWhy = plain ? "картинки не появились в поле ввода" : "архив не появился в поле ввода"; continue; }
+          warn = "";
+          if(imgs.length){
+            // картинки пришли той же пачкой, что и архив: ждём их миниатюры; не дождались — шлём дальше, но говорим об этом
+            await waitFor(function(){ return imgs.every(function(im){ return hasImageNamed(im.name); }); }, 8000, 400);
+            var lost = imgs.filter(function(im){ return !hasImageNamed(im.name); }).map(function(im){ return im.name; });
+            if(lost.length) warn = "не удалось подтвердить прикрепление картинок: " + lost.join(", ");
+          }
+          st.msg = plain ? "Жду загрузки картинок" : "Жду загрузки архива";
+          var up = await waitUploaded(75000, base);
+          if(up !== "ok"){ lastWhy = up === "bad" ? "claude.ai пометил файл недоступным" : "загрузка не закончилась за 75 с"; continue; }
+          // лишние копии вложений (сайт мог принять один файл дважды) — убираем до отправки
+          var extra = (!plain && base) ? await dropExtraCopies(base) : 0;
+          for(var jj = 0; jj < imgs.length; jj++) extra += await dropExtraCopies(imgs[jj].name);
+          if(extra) warn = (warn ? warn + "; " : "") + "убрано лишних копий вложений: " + extra;
+        }
+        st.msg = "Вставляю текст задачи";
+        if(!await putText(String(cfg.text || ""))) throw new Error("не удалось вставить текст");
+        st.msg = "Отправляю";
+        btn = await waitFor(sendReady, 40000, 400);
+        if(files.length){
+          // с файлом сообщение уходит ТОЛЬКО по активной кнопке: Enter при незаконченной загрузке отправлял сообщение с недоступным архивом
+          if(btn && badCount(composerRoot(), base, false)){ lastWhy = "карточка вложения с ошибкой"; btn = null; continue; }
+          if(!btn){ lastWhy = "кнопка «Отправить» не стала активной (файл не принят)"; continue; }
+        }
+        break;
       }
-      if(files.length){
-        st.msg = plain ? "Жду загрузки картинок" : "Жду загрузки архива";
-        if(!await waitUploaded(120000)) throw new Error(plain ? "картинки не загрузились за 2 минуты" : "архив не загрузился за 2 минуты");
-      }
-      // лишние копии вложений (сайт мог принять один файл дважды) — убираем до отправки
-      var extra = (!plain && base) ? await dropExtraCopies(base) : 0;
-      for(var jj = 0; jj < imgs.length; jj++) extra += await dropExtraCopies(imgs[jj].name);
-      if(extra) warn = (warn ? warn + "; " : "") + "убрано лишних копий вложений: " + extra;
-      st.msg = "Вставляю текст задачи";
-      if(!await putText(String(cfg.text || ""))) throw new Error("не удалось вставить текст");
-      st.msg = "Отправляю";
-      var btn = await waitFor(sendReady, 40000, 400);
-      var cc = btn ? null : composer();
+      if(files.length && !btn) throw new Error((plain ? "картинки не прикрепились" : "архив не прикрепился") + " после " + TRIES + " попыток: " + lastWhy);
+      cc = btn ? null : composer();
       if(!btn && !cc) throw new Error("кнопка «Отправить» не стала активной");
+      var badBase = (!plain && base) ? badCount(document.body, base, true) : 0; // недоступные карточки архива, уже бывшие в истории чата
       // с этого мига сообщение может уйти: метка не даёт отправить то же самое после перезагрузки страницы
       if(persist) setSentMark(key);
       st.msg = STAGE_SENT;
@@ -351,6 +450,12 @@
       // у fix.zip — запоминает чат агента, чтобы недоделанную задачу (+N+) можно было отправить в тот же диалог
       await waitFor(function(){ return (location.pathname || "").indexOf("/chat/") === 0; }, 15000, 300);
       st.path = location.pathname || "";
+      // карточка архива в отправленном сообщении могла оказаться «Больше недоступно»: агент тогда работает без файла и не отдаёт fix.zip,
+      // а очередь fix.zip (одна задача на всех агентов) стоит — лечим сразу, пока архив ещё в странице
+      if(!plain && base && await watchBad(base, badBase, 10000)){
+        if(!await healAfterSend(files, base)) throw new Error("архив в чате остался недоступным даже после повторной загрузки [чат " + st.path + "]");
+        warn = (warn ? warn + "; " : "") + "архив в чате был недоступен — прикреплён заново";
+      }
       st.state = "sent"; st.msg = warn;
     }catch(e){
       st.state = "error"; st.msg = String(e && e.message || e) + " [" + diag() + "]";
