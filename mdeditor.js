@@ -1,5 +1,6 @@
 /* ===========================================================================
    mdeditor.js
+   Версия: 29.1 (10.12) — кнопки «+» и скрепка в нижнем ряду заметок объединены в одну: пиктограмма скрепки, по нажатию список «Файл» / «Таймер» (`mdEditorImageBtn` + `mdEditorPlusMenu`, выбор файла — `pickNoteFile`). Кнопки `mdEditorPlusBtn` больше нет. Откат: mdeditor.js 29.0.
    Версия: 29.0 (09.12) — структурная правка: в заметки можно прикреплять видео и любые другие файлы (taskfiles.js 1.1, то же хранилище и те же пиктограммы, что у задач). Скрепка в нижнем ряду теперь принимает любой файл: картинка идёт прежним путём (`![[имя]]`), всё остальное — `insertFileAtCursor`: файл сохраняется через `TaskFiles.addFile`, в текст на место курсора ложится запись «⟦id|имя⟧» отдельной строкой. В режиме «без кода» запись — виджет `NoteFileWidget` (`TaskFiles.mountNote`): у видео простой плеер (играть/пауза и линия перемотки), у остальных файлов карточка с пиктограммой и именем; нажатие открывает файл встроенными средствами, а если их нет — системный выбор программы. Строка из одних вложений получает `cm-md-file-line` (как у картинки), абзац после неё — красную строку. Удаление заметки стирает и её файлы (`TaskFiles.deleteForText`, если на них нет других ссылок); новая `getAllNoteTexts` отдаёт тексты заметок taskfiles.js. Нужны taskfiles.js 1.1, my.js 183.0, components.css. Откат: mdeditor.js 28.1.
    Версия: 28.1 (08.12) — отметка «новая заметка» (`recordNoteCreated`) теперь получает id заметки (все пять мест создания): экран «Сегодня» по нему прячет отметку удалённой заметки и показывает новое имя после переименования (my.js 182.1). Откат: mdeditor.js 28.0.
    Версия: 28.0 (08.12)
@@ -5063,13 +5064,13 @@ window.initMdEditorModule = function(deps){
       "Ссылка на другую заметку: " + code("[[название]]") + ". Нажатие открывает заметку с таким названием, а если её ещё нет — создаёт новую. " +
       "Все заметки, на которые ссылается эта, показываются в шапке под названием — нажатие по названию тоже открывает её.");
     html += row(btnIcon(PAPERCLIP_ICON_SVG),
-      "Картинка: " + code("![[имя.png]]") + ". Кнопка со скрепкой вставляет картинку в то место, где стоит курсор.");
+      "Картинка: " + code("![[имя.png]]") + ". Скрепка → «Файл» вставляет картинку в то место, где стоит курсор.");
     html += row(btnIcon(PAPERCLIP_ICON_SVG),
-      "Видео и файлы: та же скрепка вставляет и видео, и архив, документ, звук — любой файл. Видео в заметке — плеер с кнопкой «играть/пауза» и линией перемотки. " +
+      "Видео и файлы: тот же пункт «Файл» вставляет и видео, и архив, документ, звук — любой файл. Видео в заметке — плеер с кнопкой «играть/пауза» и линией перемотки. " +
       "Остальные файлы — значок с именем: нажатие открывает файл в приложении, если оно умеет, а если нет — предлагает выбрать программу. В тексте это " + code("⟦…⟧") + ". " +
       "Видео между устройствами передаются только по Wi-Fi.");
-    html += row(btnIcon(PLUS_ICON_SVG),
-      "Таймер: кнопка «+» → «Таймер» создаёт новый таймер прямо в заметке (название и время). Он виден карточкой, текст заметки её обтекает. " +
+    html += row(btnIcon(PAPERCLIP_ICON_SVG),
+      "Таймер: скрепка → «Таймер» создаёт новый таймер прямо в заметке (название и время). Он виден карточкой, текст заметки её обтекает. " +
       "Нажатие по карточке запускает и останавливает таймер, долгое нажатие — изменить или удалить. В тексте это " + code("{{timer:…}}") + ".");
     html += row(markIcon("www"),
       "Адреса сайтов (" + code("https://…") + ", " + code("www.…") + ") и ссылки на стихи Библии (например «Матфея 5:3») распознаются сами — ничего набирать не нужно.");
@@ -5142,11 +5143,11 @@ window.initMdEditorModule = function(deps){
             '</div>' +
             '<button type="button" class="mdeditor-fab-btn mdeditor-fab-btn-text" id="mdEditorFontSizeBtn" title="Размер шрифта">Аа</button>' +
           '</span>' +
-          // «+» — добавить в заметку: список раскрывается над кнопкой (пока в нём только «Таймер»)
+          // Скрепка — «Добавить в заметку»: список раскрывается над кнопкой — «Файл» (картинка, видео, любой файл) или «Таймер»
           '<span class="item-filter-wrap"><div class="item-type-menu item-filter-menu" id="mdEditorPlusMenu" style="display:none;">' +
+            '<button type="button" class="workbooks-run-btn" data-act="file">Файл</button>' +
             '<button type="button" class="workbooks-run-btn" data-act="timer">Таймер</button>' +
-          '</div><button type="button" class="mdeditor-fab-btn" id="mdEditorPlusBtn" title="Добавить в заметку">' + PLUS_ICON_SVG + '</button></span>' +
-          '<button type="button" class="mdeditor-fab-btn" id="mdEditorImageBtn" title="Вставить картинку, видео или файл">' + PAPERCLIP_ICON_SVG + '</button>' +
+          '</div><button type="button" class="mdeditor-fab-btn" id="mdEditorImageBtn" title="Добавить в заметку: файл или таймер">' + PAPERCLIP_ICON_SVG + '</button></span>' +
           '<button type="button" class="mdeditor-fab-btn" id="mdEditorQrBtn" title="QR-код заметки">' + QR_ICON_SVG + '</button>' +
           '<button type="button" class="mdeditor-fab-btn" id="mdEditorModeBtn" title="Переключить режим кода">' + (codeMode ? EYE_ICON_SVG : CODE_ICON_SVG) + '</button>' +
           // полноэкранный режим — сразу слева от «домика»
@@ -5265,9 +5266,22 @@ window.initMdEditorModule = function(deps){
     // практике почти всегда уже готов мгновенно (handle получен ещё при
     // старте модуля, см. initImagesStorage) — здесь просто подстраховка на
     // случай самого первого клика до его завершения.
-    // «+» — выпадающий список «Добавить в заметку». «Таймер» не выбирается из существующих: окно создаёт новый, запись
-    // `{{timer:…}}` ложится в текст заметки на место курсора (тем же способом, что и картинка: placeImageLink).
-    var plusBtn = document.getElementById("mdEditorPlusBtn"), plusMenu = document.getElementById("mdEditorPlusMenu");
+    // Скрепка — выпадающий список «Добавить в заметку»: «Файл» (системный выбор: картинка, видео или любой файл) и «Таймер».
+    // «Таймер» не выбирается из существующих: окно создаёт новый, запись `{{timer:…}}` ложится в текст заметки на место курсора
+    // (тем же способом, что и картинка: placeImageLink). ensureImagesReady на практике почти всегда уже готов мгновенно
+    // (handle получен ещё при старте модуля, см. initImagesStorage) — здесь просто подстраховка на случай самого первого клика.
+    function pickNoteFile(){
+      rememberImageInsertTarget(); // до диалога: пока он открыт, редактор будет уничтожен паузой приложения
+      ensureImagesReady().then(function(ok){
+        if(!ok){
+          setStatus("Не удалось получить доступ к хранилищу изображений в этом браузере.", true);
+          return;
+        }
+        var input = document.getElementById("mdEditorImageInput");
+        if(input) input.click();
+      });
+    }
+    var plusBtn = document.getElementById("mdEditorImageBtn"), plusMenu = document.getElementById("mdEditorPlusMenu");
     if(plusBtn && plusMenu){
       plusBtn.addEventListener("mousedown", function(e){ e.preventDefault(); });
       plusBtn.addEventListener("click", function(){
@@ -5277,7 +5291,9 @@ window.initMdEditorModule = function(deps){
         var b = e.target.closest ? e.target.closest("button[data-act]") : null;
         if(!b) return;
         plusMenu.style.display = "none";
-        if(b.getAttribute("data-act") === "timer") addNoteTimerAtCursor();
+        var act = b.getAttribute("data-act");
+        if(act === "timer") addNoteTimerAtCursor();
+        else if(act === "file") pickNoteFile();
       });
       if(!plusMenuBound){
         plusMenuBound = true; // один слушатель на документ: экран перерисовывается часто
@@ -5291,17 +5307,6 @@ window.initMdEditorModule = function(deps){
       }
     }
 
-    document.getElementById("mdEditorImageBtn").addEventListener("click", function(){
-      rememberImageInsertTarget(); // до диалога: пока он открыт, редактор будет уничтожен паузой приложения
-      ensureImagesReady().then(function(ok){
-        if(!ok){
-          setStatus("Не удалось получить доступ к хранилищу изображений в этом браузере.", true);
-          return;
-        }
-        var input = document.getElementById("mdEditorImageInput");
-        if(input) input.click();
-      });
-    });
     document.getElementById("mdEditorImageInput").addEventListener("change", function(){
       var input = document.getElementById("mdEditorImageInput");
       var file = input.files && input.files[0];
