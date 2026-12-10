@@ -1,5 +1,6 @@
 /* ===========================================================================
    widgets.js
+   Версия: 7.19 (10.12) — виджеты конструктора ездят между устройствами аккаунта: каждый виджет — отдельная запись в общем state (`__qrWidget:<id>` = {c: "v1:<JSON виджета>" | "v1:del", t}), поэтому они уходят в облако, по Wi-Fi (канал `state`) и в архив/локальную копию вместе с остальными настройками. Создали, изменили или удалили виджет на одном устройстве — он появится, изменится и пропадёт на остальных (побеждает запись с большим t, удаление — запись «v1:del»). Картинки лиц не едут: каждое устройство рисует их само из карточек. Привязка виджета рабочего стола к виджету конструктора остаётся на устройстве. Виджеты, созданные до этой версии, при первом запуске сами уходят в state. Откат: widgets.js 7.18.
    Версия: 7.18 (06.12) — при добавлении в виджет таймера (экран «Выберите карточку») сразу включается галочка «Отображать таймеры», отдельная карточка не создаётся (таймер входит в общую карточку «Таймеры»); книги и заметки галочки «Отображать книги»/«Отображать заметки» включали и раньше (`toggleBook`). Откат: widgets.js 7.17.
    Версия: 7.17 (02.12) — (1) новая галочка «Отображать таймеры, которые были запущены в заметках» (`noteTimers`, в `widgetsSync` уходит флагом; оболочка QrWidgets 17.6 показывает карточку «Таймеры из заметок» только по ней, а не по галочке «Отображать таймеры»); (2) пояснения под галочками (привычки, таймеры, книги, заметки, прогресс-бары) убраны из формы — они остаются только на экране кнопки «i» («Описание галочек»), где для новой галочки добавлен свой пункт. Откат: widgets.js 7.16.
    Версия: 7.16 (30.11) — карточка «Прогресс»: подпись и число под кольцом больше не наползают на обод (`progressLayout`: подписи считаются от внешнего края кольца с учётом толщины и высоты букв; кольцо на странице чуть выше). Запоминание страницы карточек «Прогресс» и «Книги» — в оболочке (QrWidgets 17.3), страница не менялась. Откат: widgets.js 7.15.
@@ -46,7 +47,7 @@
    Галочка «Показывать будильники» (`alarms`): в стопку добавляется одна карточка со ВСЕМИ будильниками пользователя (карточки «Будильник» вкладки QR-кодов; `widgetAlarms` в itemcards.js; в оболочку уходят до `MAX_ALARMS` штук в поле `alm`: ключ карточки, id и настройки будильника, название). Карточка всегда одна. У каждого будильника свой приоритет (звонит сейчас — выше всего, зазвонит в ближайшие 30 минут — «скоро»); такие будильники сменяют друг друга на карточке по минутам (круг равных). Нажатие у левого/правого края листает ВСЕ будильники (QrWidgets.kt `groupNav`), нажатие в центре заводит/выключает показанный будильник. Лицо каждого будильника — `alarmFace`, два состояния (`<id>` и `<id>_on`) шлются как прежде. Отдельно будильник в стопку больше не выбирается (из списка «Выберите карточку» убран); будильники, выбранные в виджете раньше, при первой отправке переносятся на галочку (`migrateAlarmCards`).
    Галочка «Спрашивать о настроении» (`moodAsk`): с 20:30, если сегодня не было ни одной отметки настроения, над всеми обычными карточками (под «Как тренировка?», выше календаря) стоит служебная карточка «Как настроение?» с восемью эмодзи-кнопками — её рисует оболочка (QrMood.kt), страница шлёт только флаг и сообщает время последней отметки (mood.js `syncWidgetMood`, мост ≥37). Нажатие на эмодзи сразу записывает настроение и убирает карточку.
    Галочка «Показывать карточку о том, что заряд телефона достиг 80%» (`chargeDone`, цвет `chargeColor`): пока телефон подключён к питанию и заряд не ниже 80 % (80, 81 … 100), над стопкой стоит служебная карточка «Заряд телефона … % — можно отключать от зарядки» — её рисует оболочка (QrCharge.kt), страница шлёт только флаг и цвет. Приоритет: ниже идущего таймера и карточки низкого заряда (30 % и ниже), выше «Как тренировка?» и «Как настроение?»; при любом режиме.
-   Данные: localStorage `qrWidgets_v1` ({n, ever, list:[{id,n,cards:[{cid,times,days,after,prio}],rotate,rotateMin,relevance,battery,batColor,batteryMulti,bat2Color,tasks,tasksColor,events,eventsColor,alarms,habits,habitCfg:{<id привычки>:{times,days}},rpeAsk,rpeColor,moodAsk,moodColor,chargeDone,chargeColor}]}), только на устройстве.
+   Данные: state `__qrWidget:<id>` (общие для аккаунта) и localStorage `qrWidgets_v1` — локальная копия этого устройства ({n, ever, list:[{id,n,cards:[{cid,times,days,after,prio}],rotate,rotateMin,relevance,battery,batColor,batteryMulti,bat2Color,tasks,tasksColor,events,eventsColor,alarms,habits,habitCfg:{<id привычки>:{times,days}},rpeAsk,rpeColor,moodAsk,moodColor,chargeDone,chargeColor}]}), копия в localStorage пересобирается из state (`pullFromState`).
    Страница рисует лица карточек в PNG (canvas, `pngFor`) и шлёт их оболочке вместе с настройками (мост ≥31 `widgetsSync`).
    Галочка «Отображать карточки привычек» (`habits`): в стопку добавляются карточки ВСЕХ привычек пользователя (карточки «Привычка» вкладки QR-кодов; `widgetHabits` в itemcards.js; в оболочку уходят до `MAX_HABITS` штук в поле `hab`: ключ карточки, код, название, время суток и дни недели привычки в этом виджете, `last` — последний отмеченный день). Карточка привычек в стопке всегда ОДНА (свайп листает карточки, а не привычки). Привычка, у которой сейчас её время, участвует в круге равных: по минутам на этой же карточке сменяют друг друга такие привычки; не в своё время — в круг не попадает, но листается нажатием у левого/правого края карточки (QrWidgets.kt `groupNav`). Одно нажатие открывает карту дней привычки, двойное отмечает её и убирает из стопки до полуночи; все привычки отмечены — карточки нет. Время суток и дни привычки задаются здесь, в форме виджета (`habitCfg`, экран «Привычки»), а не в самой привычке. Отдельно привычка в стопку больше не выбирается (из списка «Выберите карточку» убрана); привычки, выбранные в виджете раньше, при первой отправке переносятся на галочку вместе с их временем (`migrateHabitCards`).
    Точка входа: window.initWidgetsModule(deps) → window.WidgetsTab.{render, scheduleSync}.
@@ -147,6 +148,9 @@ var DAY_MS = 86400000;
     function load(){
       var o = null;
       try{ o = JSON.parse(localStorage.getItem(KEY) || "null"); }catch(e){}
+      return normalizeData(o);
+    }
+    function normalizeData(o){
       if(!o || typeof o !== "object" || !Array.isArray(o.list)) o = { n: 0, ever: false, list: [] };
       o.list = o.list.filter(function(w){ return w && w.id && Array.isArray(w.cards); });
       o.list.forEach(function(w){
@@ -233,7 +237,86 @@ var DAY_MS = 86400000;
     function normAfter(v){ return (v === "hide" || v === "end") ? v : "none"; }
     function normPrio(v){ return (v === "top" || v === "low") ? v : "normal"; }
     function save(){ try{ localStorage.setItem(KEY, JSON.stringify(data)); }catch(e){} }
-    function changed(){ save(); scheduleSync(600); }
+    function changed(){ save(); pushWidgets(); scheduleSync(600); }
+
+    // ---------- синхронизация между устройствами аккаунта ----------
+    // Каждый виджет — запись общего state: `__qrWidget:<id>` = {c: "v1:<JSON виджета с отсортированными ключами>" | "v1:del", t}. Значение — строка (Firebase теряет
+    // пустые массивы), слияние — по большему t, как у остальных настроек в state (my.js, mergeStates). my.js отдаёт странице доступ к state (`stateList/Get/Set/Commit`)
+    // и после каждого слияния с облаком или по Wi-Fi зовёт `pullFromState`. Локальный `qrWidgets_v1` — только копия для запуска без state.
+    var SYNC_PREFIX = "__qrWidget:";
+    var SYNC_VER = "v1:";
+    var SYNC_DEL = "v1:del";
+    function syncOn(){ return !!(deps.stateList && deps.stateGet && deps.stateSet && deps.stateCommit); }
+    function canon(v){
+      if(v === null || typeof v !== "object") return JSON.stringify(v);
+      if(Array.isArray(v)) return "[" + v.map(function(x){ return x === undefined ? "null" : canon(x); }).join(",") + "]";
+      return "{" + Object.keys(v).sort().filter(function(k){ return v[k] !== undefined; }).map(function(k){ return JSON.stringify(k) + ":" + canon(v[k]); }).join(",") + "}";
+    }
+    function packWidget(w){ return SYNC_VER + canon(w); }
+    // запись state → нормализованный виджет (как после load) или null
+    function unpackRec(rec){
+      if(!rec || typeof rec.c !== "string" || rec.c.indexOf(SYNC_VER) !== 0 || rec.c === SYNC_DEL) return null;
+      var o = null; try{ o = JSON.parse(rec.c.slice(SYNC_VER.length)); }catch(e){}
+      if(!o || typeof o !== "object" || !o.id || !Array.isArray(o.cards)) return null;
+      var list = normalizeData({ n: 0, list: [o] }).list;
+      return list.length ? list[0] : null;
+    }
+    function nextStamp(rec){ return Math.max(Date.now(), rec ? ((rec.t | 0) + 1) : 0); }
+    // записать в state виджеты, которые отличаются от записи (или у которых её нет): правка на этом устройстве и перенос прежних виджетов
+    function pushWidgets(){
+      if(!syncOn()) return;
+      var wrote = false;
+      data.list.forEach(function(w){
+        var key = SYNC_PREFIX + w.id, rec = deps.stateGet(key), mine = packWidget(w);
+        if(rec && rec.c !== SYNC_DEL){ var theirs = unpackRec(rec); if(theirs && packWidget(theirs) === mine) return; }
+        deps.stateSet(key, { c: mine, t: nextStamp(rec) });
+        wrote = true;
+      });
+      if(wrote) deps.stateCommit();
+    }
+    function tombstone(id){
+      if(!syncOn() || !id) return;
+      var key = SYNC_PREFIX + id, rec = deps.stateGet(key);
+      if(rec && rec.c === SYNC_DEL) return;
+      deps.stateSet(key, { c: SYNC_DEL, t: nextStamp(rec) });
+      deps.stateCommit();
+    }
+    function replaceInPlace(dst, src){ // форма может держать ссылку на объект виджета — меняем его содержимое, а не подменяем объект
+      Object.keys(dst).forEach(function(k){ delete dst[k]; });
+      Object.keys(src).forEach(function(k){ dst[k] = src[k]; });
+    }
+    // state → виджеты этого устройства. Возвращает true, если список или какой-то виджет изменился
+    function pullFromState(){
+      if(!syncOn()) return false;
+      var recs = [];
+      try{ recs = deps.stateList() || []; }catch(e){ recs = []; }
+      var dead = {}, live = [];
+      recs.forEach(function(r){
+        if(!r || typeof r.key !== "string" || r.key.indexOf(SYNC_PREFIX) !== 0 || !r.rec) return;
+        var id = r.key.slice(SYNC_PREFIX.length);
+        if(r.rec.c === SYNC_DEL){ dead[id] = true; return; }
+        var w = unpackRec(r.rec);
+        if(w && w.id === id) live.push(w);
+      });
+      var changedAny = false;
+      var kept = data.list.filter(function(w){ return !dead[w.id]; });
+      if(kept.length !== data.list.length){ data.list = kept; changedAny = true; }
+      live.forEach(function(nw){
+        var cur = widgetById(nw.id);
+        if(!cur){ data.list.push(nw); changedAny = true; return; }
+        if(packWidget(cur) !== packWidget(nw)){ replaceInPlace(cur, nw); changedAny = true; }
+      });
+      if(changedAny){
+        data.list.sort(function(a, b){ return ((a.n | 0) - (b.n | 0)) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0); });
+        data.list.forEach(function(w){ data.n = Math.max(data.n | 0, w.n | 0); });
+        if(data.list.length) data.ever = true;
+        save();
+        scheduleSync(600);
+        try{ if(rootEl() && cur().s === "list") render(); }catch(e){}
+      }
+      pushWidgets(); // виджеты, созданные до появления синхронизации, уходят в state
+      return changedAny;
+    }
     function widgetById(id){ for(var i = 0; i < data.list.length; i++) if(data.list[i].id === id) return data.list[i]; return null; }
     function wname(w){ var c = (w && typeof w.name === "string") ? w.name.replace(/^\s+|\s+$/g, "") : ""; return c || ("Виджет " + w.n); } // своё имя (`name`, до WNAME_MAX знаков) или «Виджет N»
     function bridge(){ var b = window.LifeTrackerNative; return (b && typeof b.widgetsSync === "function") ? b : null; }
@@ -253,7 +336,7 @@ var DAY_MS = 86400000;
           if(keep.length !== w.cards.length){ w.cards = keep; w.alarms = true; changedAny = true; }
         });
       }catch(e){}
-      if(changedAny) save();
+      if(changedAny){ save(); pushWidgets(); }
     }
     // Привычка в стопку по одной больше не выбирается: у виджетов, где она уже стоит среди карточек, она убирается, а вместо неё включается «Отображать карточки привычек»;
     // время суток и дни, заданные у карточки-привычки, переходят в настройки привычки этого виджета (`habitCfg`)
@@ -276,7 +359,7 @@ var DAY_MS = 86400000;
           if(keep.length !== w.cards.length){ w.cards = keep; w.habits = true; changedAny = true; }
         });
       }catch(e){}
-      if(changedAny) save();
+      if(changedAny){ save(); pushWidgets(); }
     }
     function batHex(w){ return cardsOf().paletteColor(w.batColor); } // цвет, которым рисуется карточка заряда (пусто — сиреневый)
     function bat2Hex(w){ return cardsOf().paletteColor(w.bat2Color); } // то же для карточки заряда нескольких устройств
@@ -1721,6 +1804,7 @@ var DAY_MS = 86400000;
       del.addEventListener("click", function(){
         if(!armedDel){ armedDel = true; del.textContent = "Нажмите ещё раз — удалить"; setTimeout(function(){ armedDel = false; if(del.parentNode) del.textContent = "Удалить виджет"; }, 3500); return; }
         data.list = data.list.filter(function(x){ return x.id !== w.id; });
+        tombstone(w.id);
         a.draft = false; changed(); homeUi();
       });
     }
@@ -1827,6 +1911,7 @@ var DAY_MS = 86400000;
       }
       stack = [{ s: "list" }];
       data = load();
+      pullFromState(); // виджеты с других устройств
       migrateAlarmCards();
       migrateHabitCards();
       render();
@@ -1844,6 +1929,6 @@ var DAY_MS = 86400000;
     }
     try{ if(window.Debug && typeof window.Debug.registerAction === "function") window.Debug.registerAction("Виджеты: журнал оболочки", diagReport); }catch(e){}
 
-    return { render: renderTab, scheduleSync: scheduleSync, syncNow: syncNow, feedChanged: feedChanged, widgetsForBook: widgetsForBook, toggleBook: toggleBook, dropNote: dropNote, dropNoteEverywhere: dropNoteEverywhere, toast: say, noWidgetsText: TOAST_NO_WIDGETS, timeWindows: function(){ return WINDOWS.concat([WINDOW_ALL]); }, hasWidgets: function(){ return data.list.length > 0 || !!data.ever; } };
+    return { render: renderTab, pullFromState: pullFromState, scheduleSync: scheduleSync, syncNow: syncNow, feedChanged: feedChanged, widgetsForBook: widgetsForBook, toggleBook: toggleBook, dropNote: dropNote, dropNoteEverywhere: dropNoteEverywhere, toast: say, noWidgetsText: TOAST_NO_WIDGETS, timeWindows: function(){ return WINDOWS.concat([WINDOW_ALL]); }, hasWidgets: function(){ return data.list.length > 0 || !!data.ever; } };
   };
 })();

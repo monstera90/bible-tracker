@@ -1,6 +1,7 @@
 /* ===========================================================================
    my.js
    Основная логика приложения «График чтения Библии»
+   Версия: 186.1 (10.12) — виджеты «Конструктора виджетов» (widgets.js 7.19) ездят между устройствами аккаунта: каждый виджет — запись state `__qrWidget:<id>` (облако, Wi-Fi-канал `state`, архив). Новое: `stateHasWidgets` / `refreshWidgetsFromState` (после слияния state в `rerenderAllFromState` виджеты с других устройств подтягиваются в конструктор и оболочку), зависимости `stateList/stateGet/stateSet/stateCommit` в `ensureWidgets`, запуск модуля при старте и тогда, когда локального `qrWidgets_v1` ещё нет, а виджеты в state уже есть; `qrWidgets_v1` в EXPORT_REGISTRY остаётся в exclude (теперь это только локальная копия). Откат: my.js 186.0.
    Версия: 186.0 (10.12) — структурная правка: экрану «Сегодня» (today.js 20.0, меню «+») отданы `moodChoices`/`moodCommit` (отметка настроения, mood.js 1.7), `quickTask(текст, время)` (задача во «Входящих» и задача календаря на это время, calendar.js 19.6 `CalendarTab.addTask`), `pickPhoto` (выбор картинки из галереи, пережатие и запись в images/ — тот же путь, что у формы календаря) и `photoDelete(имя)`. `calendarTasksApi.add` принимает третьим параметром вкладку задачи (без него — «Ожидание», как раньше). Откат: my.js 185.3.
    Версия: 185.3 (10.12) — задача, отданная агенту со второго устройства (в т.ч. со «Стола»), доходит до агента основного устройства, даже когда приложение на нём не открыто. Причина: основное устройство при закрытом приложении только будило страницу (`__ltAgentInboxWake`), а окно из фона система (MIUI) молча не пускала — оставалось уведомление «откройте приложение», и задача ждала, пока приложение откроют. Теперь запись ящика несёт зашифрованный текст (`x`: AES-256-GCM, ключ SHA-256(syncId) — `encryptGroupContent(syncId, {text})`, режим `m`), оболочка (AgentInbox.kt 2.0) сама отдаёт его очереди выбранного агента, а страница при следующем запуске только отмечает задачу и снимает запрос (`claudeInboxReconcile`, мост `agentInboxDone`/`agentInboxAck`), второй раз её не отправляя. Оболочке отдаются простые запросы (номер агента, без картинок, без «+N+», не «молния»); остальное, как раньше, делает страница. Основное устройство сообщает оболочке ещё и список агентов с отключёнными (`tabs`, `off` в `setAgentInboxWatch`), обновляется при переключении агента (`window.__ltAgentInboxWatchRefresh`). Откат: my.js 185.2, native-shell.js 2.1.
    Версия: 185.2 (10.12) — структурная правка: вкладка «Розетки» (`set2s_21`, кнопка `settingsTabSet2Btn21`, модуль `sockets.js`, `SocketsTabMod`): умные розетки Tuya, самая нижняя вкладка ряда «Инструменты». Подключена в `SET2_TAB_IDS`, `TOOLS_STACK_TABS` / `TOOLS_STACK_BTN_IDS`, ветка в `switchSettingsTab`. Запросы к облаку Tuya идут через новый мост оболочки (`socketsHttpStart` / `socketsHttpResult`, SocketsHttp.kt) — нужна пересборка APK. Откат: my.js 185.1.
@@ -3974,6 +3975,7 @@
     deskTasksChanged(); // карточки задач на «Столе» после слияния с облаком: номер агента, галочка и т. п. пришли с другого устройства
     refreshBooksViewModeFromState(); // режим показа списка книг — тоже из облака
     refreshTabOrderFromState(); // порядок язычков тоже приходит из облака вместе с state
+    refreshWidgetsFromState(); // виджеты конструктора тоже приходят вместе с state (облако, Wi-Fi)
     // Если сейчас открыта одна из вкладок задач
     // (red/inbox/next/projects/waiting/read/someday/archive) — её тоже нужно перерисовать из
     // свежего state: rerenderAllFromState вызывается только после слияния с облаком (см.
@@ -9706,7 +9708,7 @@
         "bibleProjectPickerResume_v1": "решение заказчика (Q16 C): временная отметка экрана",
         "ltClipHistory_v1": "история скопированных в приложении фрагментов (круговое меню, ctxmenu.js): только на этом устройстве",
         "itemCardTimers_v1": "запасной таймер карточек в браузере (в приложении таймеры ведёт оболочка): момент окончания, у каждого устройства свой",
-        "qrWidgets_v1": "виджеты рабочего стола («Конструктор виджетов», widgets.js): привязаны к главному экрану этого телефона, у каждого устройства свои",
+        "qrWidgets_v1": "локальная копия виджетов («Конструктор виджетов», widgets.js): сами виджеты едут в state (`__qrWidget:<id>`, облако/Wi-Fi/архив) и пересобираются из него; привязка к виджету рабочего стола — только на этом телефоне",
         "widgetsPickFilter_v1": "выбранный фильтр списка карточек в конструкторе виджетов (только на этом устройстве)",
         "itemCardsSync_v1": "служебное: какие карточки уже ушли в облако и какие удалены здесь (синхронизация карточек, itemcards.js)",
         "bibleProjectPickerScrollMap_v1": "решение заказчика (Q16 C): мала польза",
@@ -11999,6 +12001,11 @@
         escapeHtml: escapeHtml,
         READER_HOME_ICON_SVG: READER_HOME_ICON_SVG,
         getItemCards: ensureItemCards,
+        // доступ к общему state для синхронизации виджетов между устройствами (записи `__qrWidget:<id>` = {c, t}); `state` читается в момент вызова — после слияния он заменяется целиком
+        stateList: function(){ var out = []; Object.keys(state).forEach(function(k){ if(k.indexOf(WIDGET_STATE_PREFIX) === 0 && state[k]) out.push({ key: k, rec: state[k] }); }); return out; },
+        stateGet: function(k){ return state[k] || null; },
+        stateSet: function(k, rec){ state[k] = rec; },
+        stateCommit: function(){ saveLocalStateNow(); scheduleCloudPush(); },
         listBooks: widgetBooksList, // книги пользователя для карточки «Книги» виджета: Promise<[{id, name, hash}]>
         bookCover: widgetBookCover, // обложка книги: Promise<{url, pos}|null>
         getProgress: widgetProgressRings, // кольца прогресса для карточек «прогресс-бары»: [{label, detail, frac}] — чтение, часы за месяц/год, личные цели
@@ -12012,8 +12019,26 @@
         }
       });
       window.WidgetsTab = WidgetsMod;
+      try{ WidgetsMod.pullFromState(); }catch(e){ if(window.Debug) window.Debug.log("Виджеты: чтение из state — " + (e && e.message ? e.message : e)); } // виджеты, пришедшие с других устройств, пока модуля не было
     }
     return WidgetsMod;
+  }
+  var WIDGET_STATE_PREFIX = "__qrWidget:";
+  // в state есть хотя бы один не удалённый виджет конструктора (запись `__qrWidget:<id>`, не «v1:del»)
+  function stateHasWidgets(){
+    try{
+      var ks = Object.keys(state);
+      for(var i = 0; i < ks.length; i++){ if(ks[i].indexOf(WIDGET_STATE_PREFIX) === 0 && state[ks[i]] && state[ks[i]].c !== "v1:del") return true; }
+    }catch(e){}
+    return false;
+  }
+  // после слияния с облаком или по Wi-Fi (rerenderAllFromState): виджеты, созданные, изменённые или удалённые на другом устройстве
+  function refreshWidgetsFromState(){
+    try{
+      if(!WidgetsMod && !stateHasWidgets()) return;
+      ensureWidgets();
+      if(WidgetsMod) WidgetsMod.pullFromState();
+    }catch(e){ if(window.Debug) window.Debug.log("Виджеты: слияние из state — " + (e && e.message ? e.message : e)); }
   }
   // состояние (задачи, календарь) изменилось или приложение вернулось на экран: виджеты с карточками «задачи»/«события» перепроверят данные
   // Двойное нажатие на карточку задачи в виджете (мост ≥34): оболочка складывает id задач в очередь, страница отмечает их выполненными
@@ -33050,7 +33075,7 @@
   try{ drainWidgetTasks(); }catch(e){} // задачи, отмеченные двойным нажатием в виджете, пока приложение было закрыто
   try{ drainWidgetNotes(); }catch(e){} // заметки, снятые с виджета двойным нажатием, пока приложение было закрыто
   try{ drainWidgetMood(); }catch(e){} // настроения, отмеченные в виджете, пока приложение было закрыто
-  try{ if(localStorage.getItem("qrWidgets_v1")){ ensureWidgets(); window.WidgetsTab.scheduleSync(4000); } }catch(e){} // лица карточек в виджетах рабочего стола
+  try{ if(localStorage.getItem("qrWidgets_v1") || stateHasWidgets()){ ensureWidgets(); window.WidgetsTab.scheduleSync(4000); } }catch(e){} // лица карточек в виджетах рабочего стола
   try{ handleCardLaunchParam(); }catch(e){ if(window.Debug) window.Debug.log("Карточка из оболочки: " + (e && e.message ? e.message : e)); }
   try{ handleCalendarEventLaunchParam(); }catch(e){ if(window.Debug) window.Debug.log("Событие из виджета: " + (e && e.message ? e.message : e)); }
   try{ handleTaskFormLaunchParam(); }catch(e){ if(window.Debug) window.Debug.log("Задача из виджета: " + (e && e.message ? e.message : e)); }
