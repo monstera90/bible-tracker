@@ -1,5 +1,6 @@
 /* ===========================================================================
    today.js
+   Версия: 21.0 (10.12) — структурная правка: в меню «+» экрана «Сегодня» (и экрана дня) новая плитка «Голосовая запись» (пиктограмма микрофона того же вида, что у остальных плиток). Нажатие на плитку сразу начинает запись с микрофона; в меню остаётся полоска с временем записи и двумя кнопками: «пауза/продолжить» и «стоп». Остановка (или закрытие меню во время записи) сохраняет запись. В ленте запись встаёт по времени НАЧАЛА записи (на другом дне — то же время суток этого дня) длинной узкой карточкой: слева кнопка «играть» (во время звучания она становится «паузой»), дальше полоса прогресса, которую можно перематывать, и длительность. Одновременно звучит одна запись. Удержание на карточке — справа крестик, нажатие на него удаляет запись без подтверждения (как у фото). Звук хранится в IndexedDB `todayVoiceDB_v1` (хранилище `clips`, ArrayBuffer), список записей — localStorage `todayVoices_v1` [{id, at, dur, mime}], только на этом устройстве (как фото и записи дневника). Новый вид в фильтре карточек — «Голосовые записи»; запись вкладывается внутрь мероприятия/помодоро, как фото. Нужны разрешение RECORD_AUDIO и ответ на запрос микрофона в MainActivity.kt (в этом же выпуске). Откат: today.js 20.0.
    Версия: 20.0 (10.12) — структурная правка: в меню «+» экрана «Сегодня» (и экрана дня) три новые плитки того же вида, что плитка записи дневника (то же лицо карточки «Мой дневник», своя пиктограмма). (1) «Настроение»: плитка раскрывает в том же меню восемь плиток-смайлов (порядок как на вкладке «Настроение»), одно нажатие на смайл — отметка настроения (та же запись `moodlog:`, что ставит вкладка «Настроение» и виджет, `api.moodCommit`); отметка всегда на «сейчас», поэтому с другого дня экран возвращается на сегодня. (2) «Быстрая задача»: плитка раскрывает в меню поле ввода; Enter или галочка создают задачу на вкладке «Входящие» и задачу календаря на показанный день (`api.quickTask`, calendar.js `CalendarTab.addTask`): сегодня — на текущее время, другой день — на то же время суток этого дня; в ленте она сразу встаёт карточкой задачи календаря. (3) «Фото»: системный выбор картинки из галереи (`api.pickPhoto`: пережатие и сохранение в images/, как у скрепки задач) — в ленте карточка «Фото» по времени добавления (на другом дне — то же время суток этого дня); нажатие раскрывает под строкой саму фотографию (нажатие на фото — полноэкранный просмотр), удержание на строке — крестик, нажатие на него удаляет запись и файл (`api.photoDelete`). Записи фото — localStorage `todayPhotos_v1` [{id, at, img}], только на этом устройстве (как записи дневника); новый вид в фильтре и в «Виде карточек» — «Фото». Откат: today.js 19.3.
    Версия: 19.3 (10.12) — (1) ИПКД — одна карточка, а не две: на большом экране (где лента идёт колонками) короткая карточка не стоит рядом с длинной — вместо двух одна длинная: сверху первый абзац (то, с чего открывается ИПКД), под ним текст следующего абзаца; на узком экране всё как было (одна короткая). Правило для всех карточек экрана: одна запись — одна карточка. (2) Лента на большом экране (от 788 px) строится колонками по порядку: сначала заполняется первая колонка сверху вниз, потом вторая, потом третья (CSS-колонки `column-fill:auto` в `.today-cards-tab`), а прокрутка — по горизонтали, а не сверху вниз: если карточки не уместились в видимые колонки, справа продолжаются следующие. Высота ленты — от верха ленты до нижнего ряда кнопок (`fitHost`, пересчитывается при повороте, смене размера текста, перерисовке). (3) Красная линия «сейчас» и строка «N задач выполнено» больше не занимают всю ширину — это карточки внутри одной колонки, линия стоит в той колонке, где проходит «сейчас». «Домик» крутит ленту по горизонтали к колонке с красной линией; «назад» с карты возвращает на прежнее место по горизонтали. Узкий экран (до 788 px) и старый WebView без колонок — прежняя прокрутка сверху вниз. Откат: today.js 19.2, sw.js v0.39.568.
    Версия: 19.2 (10.12) — вложенность в ленте «Сегодня»: то, что сделано внутри мероприятия календаря или помодоро, показывается внутри его блока. Мероприятие (фиолетовый и любой другой блок) и помодоро становятся длинной карточкой: прежняя строка — её шапка (цвет тот же), под ней в рамке по времени идут карточки того, что отмечено между началом и концом: задачи (выполненные и нет), привычки, записи дневника, погода, отметки дня. Правила: (1) помодоро главнее календаря — отметка, попавшая в помодоро, лежит в помодоро; (2) если мероприятие пересекается с помодоро, оно остаётся обычной строкой над/рядом (помодоро в календарь и календарь в помодоро не вкладываются, а отметки вне помодоро идут просто в ленте); (3) пустая карточка (внутри ничего не отмечено) выглядит как раньше; (4) серия «N задач выполнено» рвётся на границе блока — в разных мероприятиях и помодоро задачи считаются отдельными сериями; (5) всё пересчитывается при каждой перерисовке ленты: поменяли время мероприятия или удалили его — карточки сами переезжают на новое место. Будущие и без времени отметки не вкладываются. Откат: today.js 19.1.
@@ -84,6 +85,8 @@
   var DIARY_BTN_ID = "todayDiaryBtn";
   var ADD_BTN_ID = "todayAddBtn";
   var PHOTO_KEY = "todayPhotos_v1"; // [{id, at, img}] — фото, добавленные кнопкой «+» (img — имя файла в images/; только на этом устройстве)
+  var VOICE_KEY = "todayVoices_v1"; // [{id, at, dur, mime}] — голосовые записи, сделанные кнопкой «+» (at — время начала записи, dur — секунд; звук лежит в IndexedDB; только на этом устройстве)
+  var VOICE_DB = "todayVoiceDB_v1", VOICE_STORE = "clips";
   var DIARY_KEY = "todayDiaryEntries_v1"; // [{id, at, text}] — записи «Сегодняшней истории» (только на этом устройстве)
   var CROSS_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 6l12 12"></path><path d="M18 6L6 18"></path></svg>'; // тот же крестик, что у кнопки «удалить» задачи (my.js CROSS_SMALL_ICON_SVG)
   var MONTHS = ["января", "февраля", "марта", "апреля", "мая", "июня", "июля", "августа", "сентября", "октября", "ноября", "декабря"];
@@ -103,7 +106,7 @@
   var diaryMed = {};     // id записи дневника → показана средним видом (полная карточка записи); большой вид (правка) открывает только нажатие; сбрасывается при полной отрисовке
   var ipkdGo = null;     // что делает второе нажатие на раскрытую карточку ИПКД
   var TONE = { ok: "#2e9e6b", warn: "#e0a030", bad: "#e5534b", run: "#5b8def", up: "#a79fbd", agent: "#8d78df" };
-  var KIND = { read: "#40d5b5", goal: "#ff9f43", task: "#9cdb4e", note: "#8d78df", mood: "#ff6fb5", diary: "#9cdb4e", wx: "#4db6e8", ipkd: "#8d78df", photo: "#e98a5b" };
+  var KIND = { read: "#40d5b5", goal: "#ff9f43", task: "#9cdb4e", note: "#8d78df", mood: "#ff6fb5", diary: "#9cdb4e", wx: "#4db6e8", ipkd: "#8d78df", photo: "#e98a5b", voice: "#e5534b" };
   var STAT_ICON = { read: "book", goal: "goal", task: "check", note: "note", mood: "smile" };
   var TRK_ICON = { workout: "pulse", pomodoro: "clock", read: "book" };
   // значки карточек: один штрих 1.9, одна сетка 24×24 (как значки кнопок приложения)
@@ -124,7 +127,10 @@
     note: '<path d="M7 3h7l4 4v14H7z"></path><path d="M14 3v4h4"></path>',
     smile: '<circle cx="12" cy="12" r="8.5"></circle><path d="M8.5 14c1 1.6 2.2 2.3 3.5 2.3s2.5-.7 3.5-2.3"></path><path d="M9.5 10h.01M14.5 10h.01"></path>',
     photo: '<rect x="3" y="5" width="18" height="14" rx="2.5"></rect><circle cx="8.5" cy="10" r="1.6"></circle><path d="M21 16l-5-5-8 8"></path>',
-    taskq: '<rect x="4" y="4" width="16" height="16" rx="3"></rect><path d="M8 12.2l2.8 2.8L16 9.5"></path>'
+    taskq: '<rect x="4" y="4" width="16" height="16" rx="3"></rect><path d="M8 12.2l2.8 2.8L16 9.5"></path>',
+    mic: '<rect x="9" y="3.5" width="6" height="11" rx="3"></rect><path d="M5.5 11.5a6.5 6.5 0 0 0 13 0"></path><path d="M12 18v3"></path>',
+    stop: '<rect x="6.5" y="6.5" width="11" height="11" rx="2"></rect>',
+    play: '<path d="M8 5.5v13l11-6.5z"></path>'
   };
   var ADD_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14"></path><path d="M5 12h14"></path></svg>'; // плюс
   var HOME_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 11.5L12 4l8 7.5"></path><path d="M6 10v9a1 1 0 0 0 1 1h10a1 1 0 0 0 1-1v-9"></path><path d="M10 20v-5h4v5"></path></svg>'; // тот же «домик», что у calendarHomeBtn
@@ -214,7 +220,7 @@
       // плитки-смайлы «Настроение»: смайл на месте пиктограммы; поле «Быстрая задача» — в той же раскладке меню, что список фильтра
       ".today-add-menu{justify-content:flex-end;}" +
       ".today-add-menu .item-card.today-diary-btn{margin-bottom:8px;}" +
-      ".today-add-menu:not(.today-add-mood):not(.today-add-quick){max-width:min(86vw, calc(var(--today-add-tile, 56px) * 2 + 20px));}" +
+      ".today-add-menu:not(.today-add-mood):not(.today-add-quick):not(.today-add-voice){max-width:min(86vw, calc(var(--today-add-tile, 56px) * 2 + 20px));}" +
       ".today-add-menu.today-add-mood{max-width:min(86vw, calc(var(--today-add-tile, 56px) * 4 + 40px));justify-content:flex-end;}" +
       ".today-diary-btn .item-card-icon.today-add-emoji{display:flex;align-items:center;justify-content:center;font-size:calc(var(--item-card-w, 56px) * .4);line-height:1;font-family:\"Segoe UI Emoji\",\"Noto Color Emoji\",\"Apple Color Emoji\",sans-serif;}" +
       ".today-quick{width:min(86vw,320px);box-sizing:border-box;padding:8px 8px 8px 12px;background:var(--parchment);border:1px solid var(--groove-shadow);border-radius:12px;box-shadow:0 6px 18px rgba(0,0,0,.28);}" +
@@ -223,6 +229,24 @@
       ".today-quick-in{flex:1 1 auto;min-width:0;box-sizing:border-box;margin:0 8px 0 0;padding:8px 10px;border:1px solid var(--groove-shadow);border-radius:9px;background:#fffef8;color:var(--ink);resize:none;overflow-y:auto;" +
         "font-family:\"Palatino Linotype\",Georgia,serif;font-size:var(--task-font-size,15px);line-height:1.35;}" +
       ".today-quick-ok{position:static !important;flex:0 0 auto;margin:0 !important;}" +
+      // ---- голосовая запись (today.js 21.0): полоска записи в меню «+» и узкая карточка с плеером в ленте
+      ".today-voice{display:flex;align-items:center;width:min(86vw,320px);box-sizing:border-box;padding:8px 8px 8px 12px;background:var(--parchment);border:1px solid var(--groove-shadow);border-radius:12px;box-shadow:0 6px 18px rgba(0,0,0,.28);}" +
+      ".today-voice-dot{flex:0 0 auto;width:10px;height:10px;margin-right:9px;border-radius:50%;background:#e5534b;-webkit-animation:todayVoiceBlink 1s ease-in-out infinite;animation:todayVoiceBlink 1s ease-in-out infinite;}" +
+      ".today-voice.paused .today-voice-dot,.today-voice.failed .today-voice-dot{-webkit-animation:none;animation:none;opacity:.35;}" +
+      ".today-voice-t{flex:1 1 auto;min-width:0;font-family:\"Segoe UI\",\"Tahoma\",sans-serif;font-size:14px;font-weight:700;color:var(--ink);font-variant-numeric:tabular-nums;}" +
+      ".today-voice-t small{margin-left:8px;font-weight:400;opacity:.65;}" +
+      ".today-voice-btn{position:static !important;flex:0 0 auto;margin:0 0 0 8px !important;}" +
+      "@-webkit-keyframes todayVoiceBlink{0%,100%{opacity:1;}50%{opacity:.25;}}" +
+      "@keyframes todayVoiceBlink{0%,100%{opacity:1;}50%{opacity:.25;}}" +
+      ".tc.tc-voice,.tc.tc-voice[data-nochev]{cursor:default;}" +
+      ".tc-voice .tv-play{cursor:pointer;}" +
+      ".tc-voice .tv-seek{-webkit-appearance:none;appearance:none;flex:1 1 auto;min-width:0;height:24px;margin:0 8px;padding:0;border:0;background:transparent;outline:none;touch-action:pan-y;--tv-p:0%;}" +
+      ".tc-voice .tv-seek::-webkit-slider-runnable-track{height:5px;border-radius:3px;background:-webkit-linear-gradient(left,#e5534b 0,#e5534b var(--tv-p),rgba(0,0,0,.16) var(--tv-p),rgba(0,0,0,.16) 100%);background:linear-gradient(to right,#e5534b 0,#e5534b var(--tv-p),rgba(0,0,0,.16) var(--tv-p),rgba(0,0,0,.16) 100%);}" +
+      ".tc-voice .tv-seek::-webkit-slider-thumb{-webkit-appearance:none;appearance:none;width:15px;height:15px;margin-top:-5px;border-radius:50%;background:#e5534b;border:2px solid var(--parchment);box-shadow:0 1px 3px rgba(0,0,0,.35);}" +
+      ".tc-voice .tv-seek::-moz-range-track{height:5px;border-radius:3px;background:rgba(0,0,0,.16);}" +
+      ".tc-voice .tv-seek::-moz-range-progress{height:5px;border-radius:3px;background:#e5534b;}" +
+      ".tc-voice .tv-seek::-moz-range-thumb{width:13px;height:13px;border-radius:50%;background:#e5534b;border:2px solid var(--parchment);}" +
+      ".tc-voice .tv-dur{flex:0 0 auto;font-size:.78em;font-weight:700;font-variant-numeric:tabular-nums;opacity:.75;white-space:nowrap;}" +
       // строка «Фото» и фотография под ней (квадрат .task-img-wrap заполняет my.js; здесь он во всю ширину, картинка целиком)
       ".today-auto-photo .tc-reg-in{padding-top:6px;}" +
       ".task-img-wrap.today-photo-img{display:flex;width:100%;height:auto;min-height:90px;margin:0;border-radius:14px;box-sizing:border-box;}" +
@@ -492,6 +516,7 @@
     { k: "weather",  t: "Погода" },
     { k: "diary",    t: "Записи дневника" },
     { k: "photo",    t: "Фото" },
+    { k: "voice",    t: "Голосовые записи" },
     { k: "marks",    t: "Отметки дня", s: "главы, цели, заметки, настроение" },
     { k: "ipkd",     t: "ИПКД", today: true }
   ];
@@ -537,6 +562,7 @@
     if(it.wx) return fltOn("weather");
     if(it.diaryId) return fltOn("diary");
     if(it.photo) return fltOn("photo");
+    if(it.voice) return fltOn("voice");
     if(it.stat) return it.stat.kind === "task" ? fltOn("tasks") : fltOn("marks");
     return true;
   }
@@ -644,10 +670,12 @@
     } },
     { k: "mood", t: "Настроение", icon: "smile", need: "moodCommit", panel: function(menu){ moodPanel(menu); } },
     { k: "task", t: "Быстрая задача", icon: "taskq", need: "quickTask", panel: function(menu){ quickTaskPanel(menu); } },
-    { k: "photo", t: "Фото из галереи", icon: "photo", need: "pickPhoto", run: function(){ addPhoto(); } }
+    { k: "photo", t: "Фото из галереи", icon: "photo", need: "pickPhoto", run: function(){ addPhoto(); } },
+    { k: "voice", t: "Голосовая запись", icon: "mic", can: function(){ return voiceCan(); }, panel: function(menu){ voicePanel(menu); } }
   ];
   var addMenu = null, addBound = false;
   function addClose(){
+    if(rec && !rec.closing) voiceFinish(); // меню закрылось во время записи — запись не теряем, а сохраняем
     if(addMenu && addMenu.parentNode) addMenu.parentNode.removeChild(addMenu);
     addMenu = null;
     var b = document.getElementById(ADD_BTN_ID);
@@ -674,6 +702,7 @@
   }
   function addTileNode(it){
     if(it.need && !(api && typeof api[it.need] === "function")) return null; // приложение не отдало нужную функцию — пункта нет
+    if(it.can && !it.can()) return null; // у устройства нет записи звука — пункта нет
     return addTileFace(it.t, it.icon ? '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">' + ICONS[it.icon] + '</svg>' : "", "");
   }
   // половина ширины обычной карточки (по сетке экрана), как была у зелёной карточки
@@ -783,6 +812,7 @@
   }
   function addBind(){
     var b = document.getElementById(ADD_BTN_ID);
+    if(rec && !rec.closing) voiceFinish(); // нижний ряд пересобран, полоски записи больше нет — сохраняем то, что записано
     addMenu = null;
     if(b) b.addEventListener("click", function(e){
       e.stopPropagation();
@@ -794,6 +824,7 @@
       if(!addMenu) return;
       var t = e.target;
       if(t && t.closest && t.closest(".today-add-menu")) return;
+      if(rec && !rec.closing) return; // идёт запись: нажатие мимо её не прерывает — только «стоп»
       addClose();
     });
   }
@@ -1140,6 +1171,360 @@
     }, function(){});
   }
 
+  // ---- голосовые записи дня (кнопка «+» → «Голосовая запись»): запись {id, at, dur, mime}; сам звук — в IndexedDB (ArrayBuffer), на этом устройстве
+  function voiceLoad(){
+    var a = null;
+    try{ a = JSON.parse(localStorage.getItem(VOICE_KEY) || "[]"); }catch(e){ a = null; }
+    if(!Array.isArray(a)) return [];
+    return a.filter(function(x){ return x && x.id && Number(x.at) > 0; });
+  }
+  function voiceSave(list){
+    try{ localStorage.setItem(VOICE_KEY, JSON.stringify(list.slice(-1000))); }catch(e){}
+  }
+  function voiceItems(day, now){
+    var out = [];
+    voiceLoad().forEach(function(x){
+      var at = Number(x.at);
+      if(at < day.start || at >= day.end) return;
+      out.push({ at: at, text: "", voice: x, up: false });
+    });
+    return out;
+  }
+  function voiceCan(){
+    try{ return !!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia && window.MediaRecorder && window.indexedDB); }catch(e){ return false; }
+  }
+  function fmtDur(sec){
+    sec = Math.max(0, Math.round(Number(sec) || 0));
+    var m = Math.floor(sec / 60), r = sec % 60;
+    return m + ":" + (r < 10 ? "0" : "") + r;
+  }
+  var vdbP = null;
+  function vdb(){
+    if(vdbP) return vdbP;
+    vdbP = new Promise(function(res, rej){
+      var q = null;
+      try{ q = indexedDB.open(VOICE_DB, 1); }catch(e){ vdbP = null; rej(e); return; }
+      q.onupgradeneeded = function(){ try{ q.result.createObjectStore(VOICE_STORE, { keyPath: "id" }); }catch(e){} };
+      q.onsuccess = function(){ res(q.result); };
+      q.onerror = function(){ vdbP = null; rej(q.error || new Error("indexedDB")); };
+    });
+    return vdbP;
+  }
+  function voicePut(rec){
+    return vdb().then(function(db){
+      return new Promise(function(res, rej){
+        var tx = db.transaction(VOICE_STORE, "readwrite");
+        tx.objectStore(VOICE_STORE).put(rec);
+        tx.oncomplete = function(){ res(); };
+        tx.onerror = tx.onabort = function(){ rej(tx.error || new Error("put")); };
+      });
+    });
+  }
+  function voiceGet(id){
+    return vdb().then(function(db){
+      return new Promise(function(res, rej){
+        var q = db.transaction(VOICE_STORE, "readonly").objectStore(VOICE_STORE).get(id);
+        q.onsuccess = function(){ res(q.result || null); };
+        q.onerror = function(){ rej(q.error || new Error("get")); };
+      });
+    });
+  }
+  function voiceDel(id){
+    return vdb().then(function(db){
+      return new Promise(function(res){
+        var tx = db.transaction(VOICE_STORE, "readwrite");
+        tx.objectStore(VOICE_STORE).delete(id);
+        tx.oncomplete = tx.onerror = tx.onabort = function(){ res(); };
+      });
+    }).catch(function(){});
+  }
+
+  // ---- запись: одна за раз; rec живёт, пока идёт запись (полоска в меню «+» — только её лицо)
+  var rec = null, voiceMsg = "";
+  function recMs(r){ return r.acc + ((!r.paused && r.seg) ? (Date.now() - r.seg) : 0); }
+  function voicePickMime(){
+    var list = ["audio/webm;codecs=opus", "audio/webm", "audio/mp4", "audio/ogg;codecs=opus"];
+    try{ for(var i = 0; i < list.length; i++) if(window.MediaRecorder.isTypeSupported && window.MediaRecorder.isTypeSupported(list[i])) return list[i]; }catch(e){}
+    return "";
+  }
+  function voiceStopTracks(r){
+    try{ if(r.stream) r.stream.getTracks().forEach(function(t){ try{ t.stop(); }catch(e){} }); }catch(e){}
+    r.stream = null;
+  }
+  function voiceStart(){
+    if(rec) return;
+    var r = rec = { id: "v" + Date.now().toString(36) + Math.floor(Math.random() * 46656).toString(36), at: shownDayAt(), day: viewTs,
+      chunks: [], acc: 0, seg: 0, paused: false, mr: null, stream: null, closing: false, tick: null, mime: "" };
+    voiceMsg = "";
+    navigator.mediaDevices.getUserMedia({ audio: true }).then(function(stream){
+      r.stream = stream;
+      if(rec !== r || r.closing){ voiceStopTracks(r); return; } // нажали «стоп» раньше, чем микрофон ответил
+      var mime = voicePickMime(), mr = null;
+      try{ mr = mime ? new window.MediaRecorder(stream, { mimeType: mime }) : new window.MediaRecorder(stream); }
+      catch(e){ mr = new window.MediaRecorder(stream); }
+      r.mr = mr;
+      r.mime = mr.mimeType || mime || "audio/webm";
+      mr.ondataavailable = function(ev){ if(ev && ev.data && ev.data.size > 0) r.chunks.push(ev.data); };
+      mr.start(1000); // кусками по секунде: если приложение прервут, записанное уже лежит в памяти
+      r.seg = Date.now();
+      r.tick = setInterval(voicePanelPaint, 250);
+      voicePanelPaint();
+    }).catch(function(){
+      voiceStopTracks(r);
+      if(rec === r){ rec = null; clearInterval(r.tick); }
+      voiceMsg = "Нет доступа к микрофону";
+      voicePanelPaint();
+      setTimeout(function(){ if(!rec) addClose(); }, 2400);
+    });
+  }
+  function voicePauseToggle(){
+    var r = rec;
+    if(!r || !r.mr || r.closing) return;
+    try{
+      if(r.paused){ r.mr.resume(); r.paused = false; r.seg = Date.now(); }
+      else{ r.mr.pause(); r.acc += Date.now() - r.seg; r.seg = 0; r.paused = true; }
+    }catch(e){}
+    voicePanelPaint();
+  }
+  function voiceFinish(){
+    var r = rec;
+    if(!r || r.closing) return;
+    r.closing = true;
+    clearInterval(r.tick);
+    var ms = recMs(r);
+    r.paused = true;
+    function done(){
+      voiceStopTracks(r);
+      if(rec === r) rec = null;
+      var blob = r.chunks.length ? new Blob(r.chunks, { type: r.mime || "audio/webm" }) : null;
+      if(!blob || ms < 400){ addClose(); return; } // пустая или случайная запись не сохраняется
+      var fr = new FileReader();
+      fr.onload = function(){
+        voicePut({ id: r.id, buf: fr.result, mime: r.mime || "audio/webm" }).then(function(){
+          if(!fltOn("voice")){ delete fltLoad().voice; fltSave(); fltPaintBtn(); } // скрытая фильтром запись была бы невидимой
+          var list = voiceLoad();
+          list.push({ id: r.id, at: r.at, dur: Math.round(ms / 100) / 10, mime: r.mime || "audio/webm" });
+          voiceSave(list);
+          addClose();
+          paintAuto();
+          var w = voiceWrap(r.id);
+          if(w) setTimeout(function(){ scrollToWrap(w); }, 60);
+        }, function(){ voiceMsg = "Не удалось сохранить запись"; voicePanelPaint(); setTimeout(addClose, 2400); });
+      };
+      fr.onerror = function(){ addClose(); };
+      fr.readAsArrayBuffer(blob);
+    }
+    var mr = r.mr;
+    if(mr && mr.state !== "inactive"){
+      mr.onstop = function(){ done(); };
+      try{ mr.stop(); }catch(e){ done(); }
+    }else done();
+  }
+  // полоска записи в меню «+»: точка, время и две кнопки — пауза/продолжить и стоп
+  function voicePanel(menu){
+    menu.innerHTML = "";
+    menu.className = "today-add-menu today-add-voice";
+    var box = document.createElement("div");
+    box.className = "today-voice";
+    box.innerHTML =
+      '<span class="today-voice-dot"></span><span class="today-voice-t"></span>' +
+      '<button type="button" class="mdeditor-fab-btn today-voice-btn today-voice-pause" title="Пауза" aria-label="Пауза">' + icon("pause") + '</button>' +
+      '<button type="button" class="mdeditor-fab-btn today-voice-btn today-voice-stop" title="Стоп" aria-label="Стоп и сохранить">' + icon("stop") + '</button>';
+    menu.appendChild(box);
+    addKeepInView();
+    box.addEventListener("click", function(e){ e.stopPropagation(); });
+    box.querySelector(".today-voice-pause").addEventListener("click", function(e){ e.stopPropagation(); voicePauseToggle(); });
+    box.querySelector(".today-voice-stop").addEventListener("click", function(e){ e.stopPropagation(); voiceFinish(); });
+    if(!rec) voiceStart();
+    voicePanelPaint();
+  }
+  function voicePanelPaint(){
+    var box = addMenu ? addMenu.querySelector(".today-voice") : null;
+    if(!box) return;
+    var r = rec, t = box.querySelector(".today-voice-t"), pb = box.querySelector(".today-voice-pause");
+    var failed = !r && !!voiceMsg;
+    box.className = "today-voice" + ((r && r.paused) ? " paused" : "") + (failed ? " failed" : "");
+    if(t){
+      if(failed) t.textContent = voiceMsg;
+      else if(!r || !r.mr) t.textContent = "Включаю микрофон…";
+      else t.innerHTML = fmtDur(recMs(r) / 1000) + (r.paused ? "<small>пауза</small>" : "");
+    }
+    if(pb){
+      var on = !!(r && r.paused);
+      pb.innerHTML = icon(on ? "mic" : "pause");
+      pb.title = on ? "Продолжить запись" : "Пауза";
+      pb.setAttribute("aria-label", pb.title);
+      pb.disabled = !(r && r.mr);
+    }
+    var sb = box.querySelector(".today-voice-stop");
+    if(sb) sb.disabled = !r;
+  }
+
+  // ---- воспроизведение: по одному элементу Audio на запись, живёт между перерисовками ленты (перерисовка заново вешает на карточку его состояние — voiceSyncAll)
+  var vAudio = {};
+  function voiceMeta(id){
+    var list = voiceLoad();
+    for(var i = 0; i < list.length; i++) if(list[i].id === id) return list[i];
+    return null;
+  }
+  function voiceFace(id){
+    var box = document.getElementById(AUTO_ID), list = box ? box.querySelectorAll(".tc-voice") : [];
+    for(var i = 0; i < list.length; i++) if(list[i].getAttribute("data-vid") === id) return list[i];
+    return null;
+  }
+  function voiceWrap(id){
+    var f = voiceFace(id);
+    return f ? f.parentNode : null;
+  }
+  function voiceDuration(id){
+    var s = vAudio[id], m = voiceMeta(id), d = 0;
+    if(s && s.a && isFinite(s.a.duration) && s.a.duration > 0) d = s.a.duration;
+    if(!(d > 0) && m) d = Number(m.dur) || 0;
+    return d;
+  }
+  // облик карточки по состоянию звука: значок играет/пауза, полоса, время
+  function voiceUi(id){
+    var f = voiceFace(id);
+    if(!f) return;
+    var s = vAudio[id], a = s && s.a, d = voiceDuration(id), cur = a ? (a.currentTime || 0) : 0;
+    var playing = !!(a && !a.paused && !a.ended);
+    var pl = f.querySelector(".tv-play"), sk = f.querySelector(".tv-seek"), du = f.querySelector(".tv-dur");
+    if(pl){
+      var want = playing ? "pause" : "play";
+      if(pl.getAttribute("data-st") !== want){
+        pl.setAttribute("data-st", want);
+        pl.innerHTML = icon(want);
+        var lbl = playing ? "Пауза" : "Воспроизвести";
+        pl.title = lbl; pl.setAttribute("aria-label", lbl);
+      }
+    }
+    if(sk && !sk.getAttribute("data-drag")){
+      var pct = d > 0 ? Math.max(0, Math.min(1000, Math.round(cur / d * 1000))) : 0;
+      sk.value = String(pct);
+      sk.style.setProperty("--tv-p", (pct / 10) + "%");
+    }
+    if(du) du.textContent = (cur > 0.05 || playing) ? fmtDur(cur) + " / " + fmtDur(d) : fmtDur(d);
+  }
+  function voiceSyncAll(){ Object.keys(vAudio).forEach(voiceUi); }
+  // загрузить звук в Audio; у записи MediaRecorder в webm нет длительности — выясняем её перемоткой в конец (иначе перемотка не работает)
+  function voiceEnsure(id, cb){
+    var s = vAudio[id];
+    if(s){ if(s.ready) cb(s); else s.wait.push(cb); return; }
+    s = vAudio[id] = { a: null, url: "", ready: false, wait: [cb] };
+    function fail(){ delete vAudio[id]; var w = s.wait; s.wait = []; w.forEach(function(f){ f(null); }); }
+    voiceGet(id).then(function(row){
+      if(!row || !row.buf){ fail(); return; }
+      var blob = new Blob([row.buf], { type: row.mime || "audio/webm" });
+      var a = new Audio();
+      s.a = a;
+      s.url = URL.createObjectURL(blob);
+      a.preload = "auto";
+      function finish(){
+        if(s.ready) return;
+        s.ready = true;
+        var w = s.wait; s.wait = [];
+        w.forEach(function(f){ f(s); });
+        voiceUi(id);
+      }
+      a.addEventListener("timeupdate", function(){ voiceUi(id); });
+      a.addEventListener("play", function(){ voiceUi(id); });
+      a.addEventListener("pause", function(){ voiceUi(id); });
+      a.addEventListener("ended", function(){ try{ a.currentTime = 0; }catch(e){} voiceUi(id); });
+      a.addEventListener("error", function(){ if(!s.ready) fail(); });
+      a.addEventListener("loadedmetadata", function(){
+        if(isFinite(a.duration) && a.duration > 0){ finish(); return; }
+        var once = false;
+        function back(){
+          if(once) return;
+          once = true;
+          a.removeEventListener("timeupdate", back);
+          try{ a.currentTime = 0; }catch(e){}
+          finish();
+        }
+        a.addEventListener("timeupdate", back);
+        setTimeout(back, 1500);
+        try{ a.currentTime = 1e7; }catch(e){ back(); }
+      });
+      a.src = s.url;
+      try{ a.load(); }catch(e){}
+    }, fail);
+  }
+  function voiceToggle(id){
+    if(!id) return;
+    var s0 = vAudio[id];
+    if(s0 && s0.a && s0.ready && !s0.a.paused){ try{ s0.a.pause(); }catch(e){} voiceUi(id); return; } // играет — пауза
+    voiceEnsure(id, function(s){
+      if(!s || !s.a) return;
+      Object.keys(vAudio).forEach(function(k){ // звучит одна запись
+        if(k !== id && vAudio[k] && vAudio[k].a && !vAudio[k].a.paused){ try{ vAudio[k].a.pause(); }catch(e){} voiceUi(k); }
+      });
+      try{
+        var pr = s.a.play();
+        if(pr && pr.catch) pr.catch(function(){ voiceUi(id); });
+      }catch(e){}
+      voiceUi(id);
+    });
+  }
+  function voiceSeek(id, pos){
+    voiceEnsure(id, function(s){
+      if(!s || !s.a) return;
+      var d = voiceDuration(id);
+      if(!(d > 0)) return;
+      try{ s.a.currentTime = Math.max(0, Math.min(d, d * pos / 1000)); }catch(e){}
+      voiceUi(id);
+    });
+  }
+  function voiceRemove(id){
+    var s = vAudio[id];
+    if(s){
+      try{ if(s.a){ s.a.pause(); s.a.removeAttribute("src"); s.a.load(); } }catch(e){}
+      try{ if(s.url) URL.revokeObjectURL(s.url); }catch(e){}
+      delete vAudio[id];
+    }
+    voiceSave(voiceLoad().filter(function(x){ return x.id !== id; }));
+    voiceDel(id);
+  }
+  // крестик на карточке записи — по удержанию (как у фото), нажатие удаляет запись и звук сразу, без вопросов; общий слот с крестиком фото — одновременно виден один
+  function voiceShowCross(face, id){
+    if(!face || !id || !face.isConnected) return;
+    if(photoCrossOff) photoCrossOff();
+    try{ if(navigator.vibrate) navigator.vibrate(12); }catch(err){}
+    var btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "task-icon-btn task-delete-btn today-photo-x";
+    btn.title = "Удалить запись";
+    btn.setAttribute("aria-label", "Удалить запись");
+    btn.innerHTML = CROSS_SVG;
+    face.appendChild(btn);
+    var gone = false;
+    function off(){
+      if(gone) return;
+      gone = true;
+      document.removeEventListener("touchstart", outside, true);
+      document.removeEventListener("mousedown", outside, true);
+      if(btn.parentNode) btn.parentNode.removeChild(btn);
+      if(photoCrossOff === off) photoCrossOff = null;
+    }
+    function outside(ev){
+      if(ev.target === btn || (btn.contains && btn.contains(ev.target))) return;
+      setTimeout(off, 300);
+    }
+    btn.addEventListener("mousedown", function(ev){ ev.preventDefault(); });
+    btn.addEventListener("click", function(ev){
+      ev.stopPropagation();
+      off();
+      voiceRemove(id);
+      paintAuto();
+    });
+    photoCrossOff = off;
+    setTimeout(function(){
+      if(gone) return;
+      document.addEventListener("touchstart", outside, true);
+      document.addEventListener("mousedown", outside, true);
+    }, 0);
+  }
+  var voicePress = null;
+
   // мероприятия календаря на сегодня (calendar.js dayCards): карточки в той же ленте, что записи и задачи; начавшееся вчера встаёт в начало дня
   function eventItems(day, now){
     var out = [], CT = window.CalendarTab;
@@ -1214,7 +1599,7 @@
   }
   // за прошлый день ни «Привета» агентам, ни задач агентам по часам нет — только то, что было
   function sources(){
-    return viewTs ? [diaryItems, photoItems, eventItems, trackerItems, habitItems, weatherItems, activityItems] : [helloItems, taskItems, diaryItems, photoItems, eventItems, trackerItems, habitItems, weatherItems, activityItems];
+    return viewTs ? [diaryItems, photoItems, voiceItems, eventItems, trackerItems, habitItems, weatherItems, activityItems] : [helloItems, taskItems, diaryItems, photoItems, voiceItems, eventItems, trackerItems, habitItems, weatherItems, activityItems];
   }
 
   // ---- вложенность (today.js 19.2): что сделано внутри мероприятия календаря или помодоро — лежит внутри его длинной карточки.
@@ -1222,7 +1607,7 @@
   // помодоро в него — тоже). Нет отметок внутри — карточка прежняя. Связь считается заново при каждой перерисовке, поэтому смена времени мероприятия сразу переносит карточки.
   function nestable(it, now){
     if(!it || it.up || it.noTime || !(it.at > 0) || it.at > now) return false;
-    return !!(it.taskId || it.kind === "task" || it.habit || it.diaryId || it.photo || it.wx || it.stat); // сам трекер, мероприятие, «Привет» агентам и автоматизации — не вкладываются
+    return !!(it.taskId || it.kind === "task" || it.habit || it.diaryId || it.photo || it.voice || it.wx || it.stat); // сам трекер, мероприятие, «Привет» агентам и автоматизации — не вкладываются
   }
   function nestPick(list, at){
     var best = null;
@@ -2113,6 +2498,15 @@
         }) + '</div>';
         return;
       }
+      if(it.voice){ // голосовая запись: узкая карточка-плеер — «играть/пауза», полоса прогресса с перемоткой, длительность; удержание — крестик
+        var vc = it.voice, vcol = KIND.voice;
+        html += '<div class="today-auto-tc today-auto-voice" data-vid="' + esc(vc.id) + '"><div class="tc tc-voice" data-k="voice:' + esc(vc.id) + '" data-nochev="1" data-vid="' + esc(vc.id) + '">' +
+          '<div class="tc-head"><span class="tc-badge tv-play" role="button" tabindex="0" data-st="play" title="Воспроизвести" aria-label="Воспроизвести" style="background:' + vcol + ';color:' + inkOn(vcol) + ';cursor:pointer;">' + icon("play") + '</span>' +
+          (tm ? '<span class="tc-time">' + esc(tm) + '</span>' : '') +
+          '<input type="range" class="tv-seek" min="0" max="1000" step="1" value="0" aria-label="Перемотка">' +
+          '<span class="tv-dur">' + fmtDur(vc.dur) + '</span></div></div></div>';
+        return;
+      }
       if(it.photo){ // фото: строка, под ней (раскрыв) сама фотография; квадрат с data-img-name заполняет my.js (hydrateTaskImages), нажатие — полноэкранный просмотр
         var ph = it.photo;
         html += '<div class="tc-wrap today-auto-photo" data-pid="' + esc(ph.id) + '">' + tcCard({
@@ -2182,6 +2576,12 @@
           return;
         }
         if(face.getAttribute("data-diary")) return; // запись дневника: правку открывает её собственный обработчик
+        if(face.classList.contains("tc-voice")){ // голосовая запись: нажатие работает только на кнопке «играть/пауза» (без debounce: пауза должна ловиться сразу)
+          if(voicePress && voicePress.consume()) return;
+          if(t.closest && t.closest(".today-photo-x")) return;
+          if(t.closest && t.closest(".tv-play")){ try{ voiceToggle(face.getAttribute("data-vid")); }catch(err){} }
+          return;
+        }
         if(photoPress && photoPress.consume()) return; // отпускание после удержания на строке фото (крестик уже показан), а не нажатие
         if(t.closest && t.closest(".today-photo-x")) return;
         if(t.closest && t.closest(".tc-media")) return; // квадрат картинки/видео мероприятия: открывается просмотр, карточка не меняется
@@ -2195,6 +2595,29 @@
         sel: ".tc-photo", ms: 500,
         onLong: function(info){ var w = info.el && info.el.parentNode; if(w) photoShowCross(info.el, w.getAttribute("data-pid")); }
       }) : null;
+      voicePress = window.LTPress ? window.LTPress.bind(box, {
+        sel: ".tc-voice", ms: 500,
+        onLong: function(info){ if(info.el) voiceShowCross(info.el, info.el.getAttribute("data-vid")); }
+      }) : null;
+      // перемотка: «input» ведёт запись за пальцем; пока палец на полосе, прогресс звука её не двигает (data-drag)
+      function seekOf(e){ var x = e && e.target; return (x && x.classList && x.classList.contains("tv-seek")) ? x : null; }
+      function dragOn(e){ var k = seekOf(e); if(k) k.setAttribute("data-drag", "1"); }
+      function dragOff(e){
+        var k = seekOf(e), ids = k ? [k] : Array.prototype.slice.call(box.querySelectorAll(".tv-seek[data-drag]"));
+        ids.forEach(function(q){ q.removeAttribute("data-drag"); var f = q.closest ? q.closest(".tc-voice") : null; if(f) voiceUi(f.getAttribute("data-vid")); });
+      }
+      box.addEventListener("touchstart", dragOn);
+      box.addEventListener("mousedown", dragOn);
+      box.addEventListener("touchend", dragOff);
+      box.addEventListener("touchcancel", dragOff);
+      document.addEventListener("mouseup", function(){ dragOff(null); });
+      box.addEventListener("input", function(e){
+        var k = seekOf(e), f = k && k.closest ? k.closest(".tc-voice") : null;
+        if(!f) return;
+        k.style.setProperty("--tv-p", (Number(k.value) / 10) + "%");
+        voiceSeek(f.getAttribute("data-vid"), Number(k.value));
+      });
+      box.addEventListener("change", dragOff);
       host.appendChild(box);
     }
     if(fresh || html !== autoSkel){
@@ -2210,6 +2633,7 @@
       pt("  дневник");
       try{ window.CalendarTab.paintColors(box); }catch(e){}
       applyOpenStates();
+      voiceSyncAll();
       pt("  цвета и состояния");
     }else{
       syncCards();

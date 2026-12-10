@@ -28,6 +28,8 @@
     <!-- Обновление самого APK из GitHub Releases (ApkUpdater): запуск системного установщика скачанного файла. -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <uses-permission android:name="android.permission.CAMERA" />
+    <!-- Голосовые записи на экране «Сегодня» (кнопка «+» → «Голосовая запись»): микрофон для getUserMedia/MediaRecorder в WebView. Запрос показывается при первой записи (MainActivity.onPermissionRequest). -->
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <uses-permission android:name="android.permission.VIBRATE" />
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
     <!-- Создание ярлыков на рабочем столе (кнопка «Создать ярлык сканера QR-кодов» в настройках; до Android 8 — этим разрешением,

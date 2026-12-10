@@ -385,6 +385,18 @@ class MainActivity : ComponentActivity() {
             }
         }
 
+    // Микрофон для голосовых записей экрана «Сегодня» (today.js: getUserMedia({audio:true}) + MediaRecorder).
+    private var pendingAudioPermission: PermissionRequest? = null
+
+    private val audioPermissionLauncher =
+        registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+            val request = pendingAudioPermission
+            pendingAudioPermission = null
+            if (request != null) {
+                if (granted) request.grant(arrayOf(PermissionRequest.RESOURCE_AUDIO_CAPTURE)) else request.deny()
+            }
+        }
+
     // Android 6-9: разрешение на запись в «Загрузки» (FileSaver ждёт ответ в потоке моста, см. requestStoragePermissionBlocking).
     @Volatile
     private var storageLatch: CountDownLatch? = null
@@ -1620,6 +1632,21 @@ class MainActivity : ComponentActivity() {
             override fun onPermissionRequest(request: PermissionRequest?) {
                 if (request == null) return
                 val wantsCamera = request.resources.contains(PermissionRequest.RESOURCE_VIDEO_CAPTURE)
+                val wantsMic = request.resources.contains(PermissionRequest.RESOURCE_AUDIO_CAPTURE)
+                if (server.isAppUrl(request.origin) && wantsMic && !wantsCamera) {
+                    // только микрофон (голосовая запись): отдаём, если разрешение уже есть, иначе спрашиваем у пользователя
+                    val micGranted = ContextCompat.checkSelfPermission(
+                        this@MainActivity, Manifest.permission.RECORD_AUDIO
+                    ) == PackageManager.PERMISSION_GRANTED
+                    if (micGranted) {
+                        request.grant(arrayOf(PermissionRequest.RESOURCE_AUDIO_CAPTURE))
+                    } else {
+                        pendingAudioPermission?.deny()
+                        pendingAudioPermission = request
+                        audioPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                    }
+                    return
+                }
                 if (!server.isAppUrl(request.origin) || !wantsCamera) {
                     request.deny()
                     return
@@ -1638,6 +1665,7 @@ class MainActivity : ComponentActivity() {
 
             override fun onPermissionRequestCanceled(request: PermissionRequest?) {
                 if (request != null && request == pendingPermission) pendingPermission = null
+                if (request != null && request == pendingAudioPermission) pendingAudioPermission = null
             }
         }
     }
