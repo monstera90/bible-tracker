@@ -1,6 +1,7 @@
 /* ===========================================================================
    my.js
    Основная логика приложения «График чтения Библии»
+   Версия: 185.3 (10.12) — задача, отданная агенту со второго устройства (в т.ч. со «Стола»), доходит до агента основного устройства, даже когда приложение на нём не открыто. Причина: основное устройство при закрытом приложении только будило страницу (`__ltAgentInboxWake`), а окно из фона система (MIUI) молча не пускала — оставалось уведомление «откройте приложение», и задача ждала, пока приложение откроют. Теперь запись ящика несёт зашифрованный текст (`x`: AES-256-GCM, ключ SHA-256(syncId) — `encryptGroupContent(syncId, {text})`, режим `m`), оболочка (AgentInbox.kt 2.0) сама отдаёт его очереди выбранного агента, а страница при следующем запуске только отмечает задачу и снимает запрос (`claudeInboxReconcile`, мост `agentInboxDone`/`agentInboxAck`), второй раз её не отправляя. Оболочке отдаются простые запросы (номер агента, без картинок, без «+N+», не «молния»); остальное, как раньше, делает страница. Основное устройство сообщает оболочке ещё и список агентов с отключёнными (`tabs`, `off` в `setAgentInboxWatch`), обновляется при переключении агента (`window.__ltAgentInboxWatchRefresh`). Откат: my.js 185.2, native-shell.js 2.1.
    Версия: 185.2 (10.12) — структурная правка: вкладка «Розетки» (`set2s_21`, кнопка `settingsTabSet2Btn21`, модуль `sockets.js`, `SocketsTabMod`): умные розетки Tuya, самая нижняя вкладка ряда «Инструменты». Подключена в `SET2_TAB_IDS`, `TOOLS_STACK_TABS` / `TOOLS_STACK_BTN_IDS`, ветка в `switchSettingsTab`. Запросы к облаку Tuya идут через новый мост оболочки (`socketsHttpStart` / `socketsHttpResult`, SocketsHttp.kt) — нужна пересборка APK. Откат: my.js 185.1.
    Версия: 185.1 (10.12) — нажатие на карточку видео из заметки на плавающем острове (оболочка шлёт ключ `set2s_1`, taskfiles.js 2.0) открывает вкладку «Мои заметки»: `set2s_1` добавлена в `ISLAND_OPEN_TABS`. Откат: my.js 185.0.
    Версия: 185.0 (09.12)
@@ -27467,7 +27468,13 @@
     c.inWork = "work";
     if(n > 0) c.claudeN = n; else delete c.claudeN; delete c.claudeDone;
     saveTaskData(id, c);
-    claudeInboxNotify(id, c.claudeReq); // основное устройство заметит запрос и при свёрнутом приложении (запись в ящик уйдёт в облако после самой задачи)
+    // простой запрос (номер агента, текст без картинок, не «+N+», не «молния») оболочка основного устройства выполнит сама, без страницы: текст едет в записи ящика зашифрованным
+    var inboxText = "";
+    if(n > 0 && !immediate && !mk && !claudeTaskImageNames(rawText).length){
+      inboxText = rawText.replace(/\u27e6[a-z0-9]{8,24}\|([^\u27e6\u27e7\n]*)\u27e7/g, function(m, nm){ return "[вложение: " + nm + "]"; }).trim();
+      if(!inboxText || inboxText.length > 20000) inboxText = "";
+    }
+    claudeInboxNotify(id, c.claudeReq, inboxText); // основное устройство заметит запрос и при свёрнутом приложении (запись в ящик уйдёт в облако после самой задачи)
     showShortToast(isNetworkAvailable() ? "Задача отдана " + (n > 0 ? "агенту " + n : "свободному агенту") + " основного устройства" : "Нет интернета: задача дойдёт до агента основного устройства, как только появится сеть", 3600);
     claudeInboxSendSoon(); // запрос уходит в облако сразу: не ждём очередной сверки
     return true;
@@ -27488,9 +27495,43 @@
       }catch(e){}
     }, 0);
   }
+  // основное устройство: запросы, которые оболочка выполнила без страницы (AgentInbox.kt), — отметить задачу (агент, «в работе», очередь) и снять запрос,
+  // не отправляя задачу второй раз. Итог остаётся в оболочке, пока задача не дошла до страницы (запрос мог ещё не долететь из облака): снимаем только отмеченное.
+  function claudeInboxReconcile(){
+    try{
+      var N = window.LTNotify;
+      if(!N || typeof N.agentInboxDone !== "function" || typeof N.agentInboxAck !== "function") return;
+      var list = N.agentInboxDone();
+      if(!list || !list.length) return;
+      var ack = [], mod = window.ClaudeTabMod;
+      list.forEach(function(r){
+        try{
+          var id = String(r && r.id || ""), sentAt = Number(r && r.sentAt) || 0;
+          var task = getTaskById(id);
+          if(!task){ if(Date.now() - sentAt > CLAUDE_REQ_MAX_AGE_MS) ack.push(id); return; } // задача ещё не долетела — ждём
+          var req = task.c.claudeReq;
+          if(!req || typeof req !== "object"){ if(Date.now() - sentAt > CLAUDE_REQ_MAX_AGE_MS) ack.push(id); return; }
+          if(Number(req.t) !== Number(r.t)) return; // запрос уже другой (задачу отдали заново) — это не его итог
+          if(!mod || typeof mod.tabIds !== "function" || mod.tabIds().indexOf(String(r.tab || "")) < 0) return; // вкладок ещё нет (страница не готова) — отметим позже, ничего не трогая
+          var label = autoSendShortText(task), tabId = String(r.tab || "");
+          var prev = req.prev === undefined ? false : req.prev;
+          delete task.c.claudeReq;
+          task.c.inWork = prev; // claudeApplyScheduledDispatch сама выставит «в работе» и запомнит «прежнее состояние»
+          if(!claudeApplyScheduledDispatch(id, tabId, r.plain ? "plain" : "fix", {st: r.st === "queued" ? "queued" : "sent", sentAt: sentAt || Date.now()})) return;
+          var n = (mod && typeof mod.tabIds === "function") ? mod.tabIds().indexOf(tabId) + 1 : 0;
+          try{ if(window.EventLog) window.EventLog.add("Задача «" + label + "» с другого устройства поставлена в работу агенту Claude" + (n ? " " + n : "") + " без открытия приложения", {at: sentAt || Date.now(), key: "task-inbox:" + id + ":" + r.t}); }catch(e2){}
+          claudeInboxClear(id);
+          taskUiRefresh(id, true);
+          ack.push(id);
+        }catch(e1){ if(window.Debug) window.Debug.log("claudeInboxReconcile: " + (e1 && e1.message ? e1.message : e1)); }
+      });
+      if(ack.length) N.agentInboxAck(ack);
+    }catch(e){}
+  }
   function claudeRemoteProcess(){
     try{
       if(!claudeIsMainDevice()) return;
+      claudeInboxReconcile(); // что оболочка уже отправила сама — второй раз не отправляем
       getAllTasks().forEach(function(t){
         if(!t.c || !t.c.claudeReq || typeof t.c.claudeReq !== "object" || claudeRemoteBusy[t.id]) return;
         claudeRemoteBusy[t.id] = true;
@@ -27588,11 +27629,12 @@
     }catch(e){}
   }
   // второе устройство: задача отдана агенту (запрос c.claudeReq записан) — запись ящика ждёт, пока задача долетит в облако
-  function claudeInboxNotify(id, req){
+  function claudeInboxNotify(id, req, text){
     try{
       if(!syncId || !claudeInboxIdOk(id) || !req || typeof req !== "object") return;
       var p = claudeInboxPendingLoad();
-      p[id] = {t: parseInt(req.t, 10) || Date.now(), n: parseInt(req.n, 10) || 0, s: Date.now()}; // s — когда записали запрос в задачу: ждём цикл синхронизации, начатый позже
+      p[id] = {t: parseInt(req.t, 10) || Date.now(), n: parseInt(req.n, 10) || 0, m: req.mode === "plain" ? "plain" : "fix", s: Date.now()}; // s — когда записали запрос в задачу: ждём цикл синхронизации, начатый позже
+      if(text) p[id].tx = String(text); // только на этом устройстве: в облако уходит зашифрованным (claudeInboxFlush)
       claudeInboxPendingSave(p);
     }catch(e){}
   }
@@ -27613,7 +27655,13 @@
         var inCloud = rec && rec.s > 0 && (rec.s <= claudeInboxSyncOkStart || (claudeInboxPersonalOkAt > 0 && rec.s + 400 <= claudeInboxPersonalOkAt)); // долетела старым циклом или сверкой личных задач (с запасом на дребезг)
         if(!inCloud || claudeInboxPutting[id]) return; // задача ещё не долетела в облако (или запись уже уходит)
         claudeInboxPutting[id] = true;
-        fetchWithTimeout(claudeInboxUrl(id) + "?print=silent", {method: "PUT", headers: {"Content-Type": "application/json"}, body: JSON.stringify({t: rec.t, n: rec.n})}, 8000).then(function(res){
+        // с текстом — оболочка основного устройства выполнит запрос без страницы; шифрование тем же ключом, что и у личных задач (SHA-256(syncId))
+        var bodyP = rec.tx
+          ? encryptGroupContent(syncId, {text: rec.tx}).then(function(x){ return {t: rec.t, n: rec.n, m: rec.m === "plain" ? "plain" : "fix", x: x}; }).catch(function(){ return {t: rec.t, n: rec.n}; })
+          : Promise.resolve({t: rec.t, n: rec.n});
+        bodyP.then(function(body){
+          return fetchWithTimeout(claudeInboxUrl(id) + "?print=silent", {method: "PUT", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)}, 8000);
+        }).then(function(res){
           if(!res.ok) throw new Error("put_failed_" + res.status);
           var cur2 = claudeInboxPendingLoad();
           if(cur2[id] && cur2[id].s === rec.s) delete cur2[id]; // за время отправки задачу могли отдать заново — новая запись остаётся
@@ -27659,7 +27707,16 @@
     try{
       var N = window.LTNotify;
       if(!N || typeof N.setAgentInboxWatch !== "function") return;
-      var cfg = (syncId && claudeIsMainDevice()) ? {db: FIREBASE_DB_URL, syncId: syncId, deviceId: getDeviceId()} : null;
+      var cfg = null;
+      if(syncId && claudeIsMainDevice()){
+        // агенты по порядку и отключённые (серые): оболочка сама выбирает вкладку по номеру и не отдаёт задачу отключённому агенту
+        var mod = window.ClaudeTabMod, tabs = [], off = [];
+        try{
+          tabs = (mod && typeof mod.tabIds === "function") ? mod.tabIds().slice() : [];
+          if(mod && typeof mod.isOff === "function") tabs.forEach(function(t){ if(mod.isOff(t)) off.push(t); });
+        }catch(e0){ tabs = []; off = []; }
+        cfg = {db: FIREBASE_DB_URL, syncId: syncId, deviceId: getDeviceId(), tabs: tabs, off: off};
+      }
       var json = cfg ? JSON.stringify(cfg) : "";
       if(json === claudeInboxWatchSent) return;
       if(N.setAgentInboxWatch(cfg)) claudeInboxWatchSent = json;
@@ -27677,6 +27734,7 @@
     }catch(e){}
   }
   // оболочка APK будит страницу, когда в ящике основного устройства есть запрос (AgentInbox.kt → TaskSendWake.wake → MainActivity.wakePageForSend)
+  window.__ltAgentInboxWatchRefresh = function(){ try{ claudeInboxWatchPush(); }catch(e){} }; // claudetab.js: агента отключили/вернули или добавили/убрали вкладку
   window.__ltAgentInboxWake = function(){
     try{
       claudeInboxLog("разбужена оболочкой: в ящике есть запрос агенту");

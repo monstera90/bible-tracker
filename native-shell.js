@@ -1,5 +1,6 @@
 /* ===========================================================================
    native-shell.js
+   Версия: 2.2 (10.12) — `LTNotify.agentInboxDone()` / `agentInboxAck(ids)`: итоги запросов агенту со второго устройства, которые оболочка выполнила сама, без страницы (AgentInbox.kt); `setAgentInboxWatch(cfg)` теперь несёт ещё `tabs` (id агентов по порядку) и `off` (отключённые). Откат: native-shell.js 2.1.
    Версия: 2.1 (08.12) — `window.LTOpenFileExternal(file, name)`: файл из задачи открывается системным выбором программы (мост `openStaged`). Откат: native-shell.js 2.0.
    Версия: 2.0 (05.12) — структурная правка: `LTNotify.setAgentInboxWatch(cfg)` — основное устройство сообщает оболочке, где искать «ящик запросов агенту» в облаке (my.js, `claudeInboxWatchPush`); оболочка заглядывает в него в уже работающем фоновом опросе и будит страницу. На старом APK (нет моста `setAgentInboxWatch`) метод возвращает false, всё работает по-прежнему. Откат: native-shell.js 1.2.
    Версия: 1.2 (09.10) — добавлена эмуляция navigator.virtualKeyboard (раздел 4): в WebView этого API нет, поэтому подъём
@@ -317,6 +318,13 @@
         if (!has("setAgentInboxWatch")) return false;
         return !!N.setAgentInboxWatch(cfg ? JSON.stringify(cfg) : "");
       } catch (e) { return false; }
+    },
+    // итоги запросов агенту со второго устройства, выполненных оболочкой без страницы: [{id, t, tab, plain, st, sentAt}] (не очищаются, пока страница не вызовет agentInboxAck)
+    agentInboxDone: function () {
+      try { return has("agentInboxDone") ? callJson("agentInboxDone", []) : []; } catch (e) { return []; }
+    },
+    agentInboxAck: function (ids) {
+      try { return has("agentInboxAck") ? !!N.agentInboxAck(JSON.stringify(ids || [])) : false; } catch (e) { return false; }
     },
     // для страницы диагностики
     scheduleTestReminder: function (seconds) { try { return !!N.scheduleTestReminder(seconds | 0); } catch (e) { return false; } },

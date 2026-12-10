@@ -1,4 +1,5 @@
 package com.app.lifetracker
+// Версия: 35.2 (10.12) — мост agentInboxDone / agentInboxAck: итоги запросов агенту со второго устройства, которые оболочка выполнила сама, без страницы ([AgentInbox]); страница отмечает по ним задачи и снимает запрос, не отправляя его второй раз. Откат: NativeBridge.kt 35.1.
 // Версия: 35.1 (10.12) — `socketsHttpStart(reqJson)` / `socketsHttpResult(req)`: запросы вкладки «Розетки» (sockets.js) к облаку Tuya ([SocketsHttp]; облако не отдаёт CORS, страница сама обратиться не может). Версию моста не меняет — страница проверяет наличие методов. Откат: NativeBridge.kt 35.0.
 // Версия: 35.0 (10.12) — структурная правка: `appVideoSet` / `appVideoEnd` — видео из заметок и задач (taskfiles.js) сообщает странице-оболочке, что играет: остров рисует карточку видео с названием, «играет/пауза» и местом в ролике ([AppVideo]); кнопки острова возвращаются странице командой `window.__ltAppVideoCmd`. Версию моста не меняет — страница проверяет наличие методов. Откат: NativeBridge.kt 34.5.
 // Версия: 34.5 (09.12) — мост scheduledSendSet / scheduledSendCancel / scheduledSendArmed / scheduledSendTake: отправка простых задач по часам самой оболочкой (ScheduledSend.kt). Откат: NativeBridge.kt 34.4.
@@ -580,6 +581,20 @@ class NativeBridge(private val activity: MainActivity) {
         if (!AgentInbox.setWatch(ctx, json)) return false
         GroupWatcher.scheduleNextPoll(ctx)
         return true
+    }
+
+    /** Итоги запросов агенту со второго устройства, выполненных оболочкой без страницы: JSON-массив [{id, t, tab, plain, st, sentAt}]. Не очищается — см. [agentInboxAck]. */
+    @JavascriptInterface
+    fun agentInboxDone(): String {
+        if (!activity.pageTrusted) return "[]"
+        return try { AgentInbox.doneJson(activity.applicationContext) } catch (e: Exception) { "[]" }
+    }
+
+    /** Страница отметила задачи у себя: убрать их итоги. [idsJson] — JSON-массив id задач. */
+    @JavascriptInterface
+    fun agentInboxAck(idsJson: String?): Boolean {
+        if (!activity.pageTrusted) return false
+        return try { AgentInbox.ack(activity.applicationContext, idsJson) } catch (e: Exception) { false }
     }
 
     /** Забирает id общих задач, о которых оболочка уже уведомила (страница добавит их в свой список увиденных). */

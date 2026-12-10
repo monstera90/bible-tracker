@@ -1,4 +1,5 @@
 package com.app.lifetracker
+// Версия: 2.0 (10.12) — тесты выбора агента для запроса, который оболочка выполняет сама без страницы ([AgentInboxLogic.pickTab]): номер → id вкладки по порядку, «любой свободный» (0), несуществующий и отключённый агент оболочка не берёт (запрос остаётся странице); запись с текстом и номером агента сохраняет их, а ключ записи по-прежнему зависит от метки t. Откат: AgentInboxTest.kt 1.0.
 // Версия: 1.0 (05.12) — тесты «ящика запросов агенту» ([AgentInboxLogic]): свежая запись будит страницу, просроченная (старше суток) или без метки только удаляется, запись, которую страница не смогла обработать за [AgentInboxLogic.MAX_WAKES] бужений, больше не будит; новая отправка той же задачи (другая метка t) начинает счёт заново; счётчики бужений забывают записи, ушедшие из ящика. (Разбор JSON и сеть не проверяются: org.json в JVM-тестах недоступен.) Откат: удалить файл.
 
 import org.junit.Assert.assertEquals
@@ -80,5 +81,37 @@ class AgentInboxTest {
         val old = e("old", NOW - 30 * HOUR)
         val v = AgentInboxLogic.decide(listOf(old), NOW, mapOf(old.key to 1))
         assertTrue(AgentInboxLogic.nextWakes(listOf(old), v.expired, v.wake, mapOf(old.key to 1)).isEmpty())
+    }
+    private val tabs = listOf("main", "a1b2", "c3d4")
+
+    @Test fun agentNumberPicksTabByOrder() {
+        assertEquals("main", AgentInboxLogic.pickTab(1, tabs, emptySet()))
+        assertEquals("c3d4", AgentInboxLogic.pickTab(3, tabs, emptySet()))
+    }
+
+    @Test fun anyFreeAgentStaysWithThePage() {
+        assertEquals(null, AgentInboxLogic.pickTab(0, tabs, emptySet()))
+    }
+
+    @Test fun missingAgentStaysWithThePage() {
+        assertEquals(null, AgentInboxLogic.pickTab(4, tabs, emptySet()))
+        assertEquals(null, AgentInboxLogic.pickTab(-1, tabs, emptySet()))
+        assertEquals(null, AgentInboxLogic.pickTab(1, emptyList(), emptySet()))
+    }
+
+    @Test fun disabledAgentIsNotGivenTasks() {
+        assertEquals(null, AgentInboxLogic.pickTab(2, tabs, setOf("a1b2")))
+        assertEquals("main", AgentInboxLogic.pickTab(1, tabs, setOf("a1b2")))
+    }
+
+    @Test fun entryKeepsPayloadFields() {
+        val en = AgentInboxLogic.Entry("t1", NOW, 2, "cipher", true)
+        assertEquals(2, en.n)
+        assertEquals("cipher", en.x)
+        assertTrue(en.plain)
+        assertEquals("t1@$NOW", en.key)
+        val v = AgentInboxLogic.decide(listOf(en), NOW, emptyMap())
+        assertEquals(listOf("t1"), v.wake.map { it.id })
+        assertEquals("cipher", v.wake[0].x)
     }
 }

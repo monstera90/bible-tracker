@@ -1,5 +1,6 @@
 /* ===========================================================================
    claudetab.js
+   Версия: 3.14 (10.12) — список агентов и отключённых (серых) уходит оболочке для запросов со второго устройства, которые она выполняет без страницы (my.js `__ltAgentInboxWatchRefresh`, AgentInbox.kt 2.0): вызывается при добавлении/удалении вкладки (`saveTabs`) и при переключении агента (`toggleOff`). Откат: claudetab.js 3.13.
    Версия: 3.13 (09.12) — отправка простых задач по часам самой оболочкой, без страницы (ScheduledSend.kt, мост `scheduledSend*`): `canScheduleSend` / `scheduledSet` / `scheduledCancel` / `scheduledArmed` / `scheduledTake`, `pickFreeTabAt(at, skip, virt)` (какой агент будет свободен к сроку), `noteDispatched` («последний раз» и итог отправки, сделанной оболочкой, — как у `queueTask`); `onBeforePoll` — страница забирает ящик оболочки раньше, чем итоги отправок; `onLastSent` — «последний раз» агента изменился. Откат: claudetab.js 3.12.
    Версия: 3.12 (07.12) — график «Агенты не должны работать»: `ClaudeTabMod.restEndAt(t)` / `afterRest(t)` — конец перерыва, в который попадает ЛЮБОЙ момент t (не только «сейчас»; перерывы встык и через полночь учтены, как в AgentSchedule.kt). По ним my.js ставит на часы у задач время, когда агент реально начнёт работать (после перерыва), а не момент сброса токенов. Откат: claudetab.js 3.11.
    Версия: 3.11 (07.12) — удержание значка агента: серый/доступен переключается через 0,5 с (как раньше), крестик закрытия теперь через 2,5 с (было 1 с). Раньше на 1 с переключение серого откатывалось обратно, поэтому серого агента при обычном удержании не удавалось вернуть: теперь до 2,5 с можно спокойно отпустить палец после вибрации. Откат: claudetab.js 3.10.
@@ -76,7 +77,9 @@
       curId = (o && typeof o.cur === "string" && (o.cur === MAIN || extra.indexOf(o.cur) >= 0)) ? o.cur : MAIN;
     }catch(e){ extra = []; curId = MAIN; }
   }
-  function saveTabs(){ try{ localStorage.setItem(TABS_KEY, JSON.stringify({ tabs: extra, cur: curId })); }catch(e){} }
+  // основное устройство: оболочка выбирает агента по номеру сама (запрос со второго устройства при закрытом приложении) — ей нужен свежий список агентов
+  function inboxWatchRefresh(){ try{ if(typeof window.__ltAgentInboxWatchRefresh === "function") window.__ltAgentInboxWatchRefresh(); }catch(e){} }
+  function saveTabs(){ try{ localStorage.setItem(TABS_KEY, JSON.stringify({ tabs: extra, cur: curId })); }catch(e){} inboxWatchRefresh(); }
   loadTabs();
 
   // несколько вкладок возможны, если оболочка новая и WebView умеет отдельные профили
@@ -1294,6 +1297,7 @@
     var o = offLoad();
     if(o[id]) delete o[id]; else o[id] = 1;
     try{ localStorage.setItem(OFF_KEY, JSON.stringify(o)); }catch(e){}
+    inboxWatchRefresh();
     return !!o[id];
   }
   function pickFreeTab(skip){

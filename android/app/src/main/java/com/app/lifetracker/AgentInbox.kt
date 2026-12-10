@@ -1,9 +1,16 @@
 package com.app.lifetracker
+// Версия: 2.0 (10.12) — запрос агенту со второго устройства основное устройство выполняет само, без страницы и без открытия приложения. Причина жалобы «агент не начинает, пока не открою приложение»: оболочка лишь будила страницу, а при закрытом приложении окно из фона система (MIUI) молча не пускала — оставалось уведомление «откройте приложение». Теперь запись ящика несёт зашифрованный текст задачи ({t, n, m, x}: x — AES-256-GCM, ключ SHA-256(syncId), как у личных задач), оболочка расшифровывает его и отдаёт очереди ([ClaudeQueue.submit]) выбранного агента — так же, как отправку по часам ([ScheduledSend]). Итог кладётся в ящик итогов ([doneJson]); страница при следующем запуске отмечает задачу и снимает запрос, не отправляя её второй раз ([ack]). Страница по-прежнему хозяин сложных случаев (картинки, «+N+», «молния», «любой свободный агент», отключённый агент, открытое приложение). Откат: AgentInbox.kt 1.0, AgentInboxTest.kt 1.0.
 // Версия: 1.0 (05.12) — «ящик запросов агенту»: задачу, отданную агенту со второго устройства, основное устройство забирало только когда приложение открывали (страница в свёрнутом приложении спит и в облако не ходит). Теперь второе устройство, отдавая задачу, кладёт в облако крошечную запись /syncs/<код>/claudeInbox/<id задачи> = {t, n}, а основное устройство раз в ~10 минут — в том же будильнике, что и опрос общих задач ([GroupWatcher], [NotifyReceiver.ACTION_POLL]) — спрашивает у облака только эту ветку (обычно «null», несколько байт). Есть запись — оболочка будит страницу ([TaskSendWake.wake] с [WAKE_JS]): страница синхронизируется, забирает запрос и отправляет задачу агенту обычным путём (claudeRemoteProcess в my.js), затем удаляет запись из ящика. Если окна нет, приложение открывается само (нужно «Поверх других приложений»), иначе — уведомление «откройте приложение». Откат: удалить файл и его вызовы из NotifyReceiver / GroupWatcher / NativeBridge, TaskSendWake.kt и MainActivity.kt прежних версий.
 
 import android.content.Context
 import android.net.Uri
+import android.os.PowerManager
+import org.json.JSONArray
 import org.json.JSONObject
+import java.security.MessageDigest
+import javax.crypto.Cipher
+import javax.crypto.spec.GCMParameterSpec
+import javax.crypto.spec.SecretKeySpec
 import java.net.HttpURLConnection
 import java.net.URL
 
@@ -17,12 +24,23 @@ object AgentInboxLogic {
     /** Сколько раз будить страницу ради одной записи: страница не справилась (нет сети, нет свободного агента) — дальше ждём, пока приложение откроют. */
     const val MAX_WAKES = 4
 
-    class Entry(val id: String, val t: Long) {
+    /** n — номер агента (0 — любой свободный: это решает страница), plain — обычная задача, x — зашифрованный текст (пусто — оболочка задачу не отправляет). */
+    class Entry(val id: String, val t: Long, val n: Int = 0, val x: String = "", val plain: Boolean = false) {
         /** Новая отправка той же задачи (другая метка t) считается новой записью — счёт бужений начинается заново. */
         val key: String get() = "$id@$t"
     }
 
     class Verdict(val wake: List<Entry>, val expired: List<Entry>, val spent: Int)
+
+    /**
+     * Какой вкладке оболочка отдаст задачу: [n] — номер агента (1…N, как у страницы), [tabs] — id вкладок по порядку, [off] — отключённые (серые) агенты.
+     * null — оболочка эту задачу не берёт (любой свободный агент, нет такого агента, агент отключён): её отправит страница.
+     */
+    fun pickTab(n: Int, tabs: List<String>, off: Set<String>): String? {
+        if (n <= 0 || n > tabs.size) return null
+        val id = tabs[n - 1]
+        return if (id.isEmpty() || id in off) null else id
+    }
 
     fun decide(entries: List<Entry>, now: Long, wakes: Map<String, Int>): Verdict {
         val wake = ArrayList<Entry>()
@@ -63,6 +81,13 @@ object AgentInbox {
     private const val PREFS = "agent_inbox"
     private const val K_WATCH = "watch"
     private const val K_WAKES = "wakes"
+    private const val K_HANDLED = "handled"
+    private const val K_DONE = "done"
+    /** Сколько помним, что запрос уже выполнен оболочкой (дольше суток запрос и так не живёт), и сколько итогов держим для страницы. */
+    private const val HANDLED_KEEP_MS = 48L * 3600 * 1000
+    private const val MAX_DONE = 40
+    private const val MAX_TEXT = 20_000
+    private const val CPU_MS = 90_000L
     /** Короткий предел: опрос идёт внутри приёма широковещательного сообщения (goAsync, около 10 с) вместе с опросом общих задач. */
     private const val TIMEOUT_MS = 5000
     private val lock = Any()
@@ -121,6 +146,120 @@ object AgentInbox {
         prefs(ctx).edit().putString(K_WAKES, o.toString()).apply()
     }
 
+    // ---------- запросы, которые оболочка выполняет сама ----------
+
+    private fun readHandled(ctx: Context): JSONObject = synchronized(lock) {
+        try { JSONObject(prefs(ctx).getString(K_HANDLED, "{}") ?: "{}") } catch (e: Exception) { JSONObject() }
+    }
+
+    private fun isHandled(ctx: Context, key: String): Boolean = readHandled(ctx).has(key)
+
+    private fun markHandled(ctx: Context, key: String) = synchronized(lock) {
+        val o = readHandled(ctx)
+        val now = System.currentTimeMillis()
+        val dead = ArrayList<String>()
+        val it = o.keys()
+        while (it.hasNext()) { val k = it.next(); if (now - o.optLong(k, 0L) > HANDLED_KEEP_MS) dead.add(k) }
+        for (k in dead) o.remove(k)
+        o.put(key, now)
+        prefs(ctx).edit().putString(K_HANDLED, o.toString()).apply()
+    }
+
+    private fun readDone(ctx: Context): JSONArray = synchronized(lock) {
+        try { JSONArray(prefs(ctx).getString(K_DONE, "[]") ?: "[]") } catch (e: Exception) { JSONArray() }
+    }
+
+    private fun addDone(ctx: Context, e: AgentInboxLogic.Entry, tab: String, st: String) = synchronized(lock) {
+        val all = readDone(ctx)
+        all.put(JSONObject().put("id", e.id).put("t", e.t).put("tab", tab).put("plain", e.plain).put("st", st).put("sentAt", System.currentTimeMillis()))
+        val trimmed = JSONArray()
+        for (k in maxOf(0, all.length() - MAX_DONE) until all.length()) trimmed.put(all.get(k))
+        prefs(ctx).edit().putString(K_DONE, trimmed.toString()).apply()
+    }
+
+    /**
+     * Итоги запросов, выполненных оболочкой, которые страница ещё не отметила у задач: JSON-массив [{id, t, tab, plain, st, sentAt}].
+     * Не очищается при чтении: задача с запросом могла ещё не долететь до страницы — страница снимает запись сама ([ack]), когда отметила задачу.
+     */
+    fun doneJson(ctx: Context): String = readDone(ctx).toString()
+
+    /** Страница отметила задачи из [idsJson] (JSON-массив id): убрать их итоги. */
+    fun ack(ctx: Context, idsJson: String?): Boolean = synchronized(lock) {
+        val ids = HashSet<String>()
+        try {
+            val a = JSONArray(idsJson ?: "[]")
+            for (i in 0 until a.length()) ids.add(a.optString(i))
+        } catch (e: Exception) {
+            return false
+        }
+        val left = JSONArray()
+        val all = readDone(ctx)
+        for (i in 0 until all.length()) {
+            val o = all.optJSONObject(i) ?: continue
+            if (o.optString("id") !in ids) left.put(o)
+        }
+        prefs(ctx).edit().putString(K_DONE, left.toString()).apply()
+        true
+    }
+
+    /** Окна приложения нет или оно скрыто: страница спит, и разбудить её из фона система может не пустить. Открытому приложению запрос отдаёт страница сама. */
+    private fun pageIsAsleep(): Boolean = MainActivity.instance == null || ClaudeTab.appHidden
+
+    private fun decryptText(syncId: String, payload: String): String {
+        val key = MessageDigest.getInstance("SHA-256").digest(syncId.toByteArray(Charsets.UTF_8))
+        val raw = android.util.Base64.decode(payload, android.util.Base64.DEFAULT)
+        if (raw.size < 12 + 16) throw IllegalArgumentException("слишком короткая запись")
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(Cipher.DECRYPT_MODE, SecretKeySpec(key, "AES"), GCMParameterSpec(128, raw.copyOfRange(0, 12)))
+        val plain = cipher.doFinal(raw, 12, raw.size - 12)
+        return JSONObject(String(plain, Charsets.UTF_8)).optString("text")
+    }
+
+    private fun strings(a: JSONArray?): List<String> {
+        val out = ArrayList<String>()
+        if (a != null) for (i in 0 until a.length()) out.add(a.optString(i))
+        return out
+    }
+
+    private var cpuLock: PowerManager.WakeLock? = null
+
+    @Synchronized private fun holdCpu(c: Context, ms: Long) {
+        try {
+            val l = cpuLock ?: (c.getSystemService(Context.POWER_SERVICE) as PowerManager)
+                .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "lifetracker:agentinbox").also { it.setReferenceCounted(false); cpuLock = it }
+            l.acquire(ms)
+        } catch (e: Throwable) { }
+    }
+
+    /**
+     * Выполнить запрос самой оболочкой: расшифровать текст, отдать очереди нужного агента ([ClaudeQueue.submit]), записать итог для страницы и убрать запись из облака.
+     * false — оболочка запрос не берёт (нет текста, любой свободный агент, агент отключён/не найден, очередь не приняла): его будит страница, как раньше.
+     */
+    private fun handleInShell(ctx: Context, w: JSONObject, base: String, e: AgentInboxLogic.Entry): Boolean {
+        if (e.x.isEmpty() || e.n <= 0) return false
+        val tabId = AgentInboxLogic.pickTab(e.n, strings(w.optJSONArray("tabs")), strings(w.optJSONArray("off")).toSet()) ?: return false
+        if (isHandled(ctx, e.key)) { // уже выполнена, а запись из облака не удалилась — повторно не отправляем
+            try { request(base + "/" + Uri.encode(e.id) + ".json", "DELETE") } catch (ex: Exception) { }
+            return true
+        }
+        val text = try { decryptText(w.optString("syncId"), e.x).trim() } catch (ex: Exception) { return false }
+        if (text.isEmpty() || text.length > MAX_TEXT) return false
+        holdCpu(ctx, CPU_MS)
+        val tabs = try { ClaudeRuntime.get(ctx) } catch (ex: Throwable) { null }
+        if (tabs == null) return false
+        val st = try { ClaudeQueue.submit(tabs, tabId, e.id, text, null, e.plain) } catch (ex: Throwable) { "" }
+        if (st.isEmpty()) return false
+        markHandled(ctx, e.key)
+        addDone(ctx, e, tabId, st)
+        try { request(base + "/" + Uri.encode(e.id) + ".json", "DELETE") } catch (ex: Exception) { } // не вышло — запись уберёт страница или оболочка по сроку; повтор отсечёт [isHandled]
+        try { AgentKeepAlive.ensure(ctx, fromAlarm = true) } catch (ex: Exception) { }
+        try {
+            val now = System.currentTimeMillis()
+            AgentHistory.note(ctx, "inbox:" + e.key, "Задача с другого устройства: " + (if (st == ClaudeQueue.ST_QUEUED) "принята очередью агента " + e.n + ", уйдёт, как только он освободится" else "отправлена агенту " + e.n) + " (без открытия приложения) — " + AgentRuns.clockOf(now), e.t)
+        } catch (ex: Throwable) { }
+        return true
+    }
+
     private fun request(url: String, method: String): String {
         val conn = URL(url).openConnection() as HttpURLConnection
         try {
@@ -157,8 +296,9 @@ object AgentInbox {
             val keys = obj.keys()
             while (keys.hasNext()) {
                 val id = keys.next()
-                val t = obj.optJSONObject(id)?.optLong("t", 0L) ?: 0L
-                entries.add(AgentInboxLogic.Entry(id, t))
+                val o = obj.optJSONObject(id)
+                val t = o?.optLong("t", 0L) ?: 0L
+                entries.add(AgentInboxLogic.Entry(id, t, o?.optInt("n", 0) ?: 0, o?.optString("x") ?: "", o?.optString("m") == "plain"))
             }
             val wakes = readWakes(ctx)
             val verdict = AgentInboxLogic.decide(entries, System.currentTimeMillis(), wakes)
@@ -172,11 +312,25 @@ object AgentInbox {
                     // удалим при следующем проходе
                 }
             }
-            saveWakes(ctx, AgentInboxLogic.nextWakes(entries, verdict.expired, verdict.wake, wakes))
+            // страница спит — запросы, которые под силу оболочке, она выполняет сама; остальные (и всё, если приложение открыто) — страница
+            val byShell = ArrayList<AgentInboxLogic.Entry>()
+            val forPage = ArrayList<AgentInboxLogic.Entry>()
+            if (verdict.wake.isNotEmpty() && pageIsAsleep()) {
+                for (e in verdict.wake) {
+                    val done = try { handleInShell(ctx, w, base, e) } catch (ex: Throwable) { false }
+                    if (done) byShell.add(e) else forPage.add(e)
+                }
+            } else {
+                forPage.addAll(verdict.wake)
+            }
+            saveWakes(ctx, AgentInboxLogic.nextWakes(entries, verdict.expired + byShell, forPage, wakes))
 
-            if (verdict.wake.isNotEmpty()) {
+            if (byShell.isNotEmpty()) {
+                NotifyStore.logPoll(ctx, "агенту: запросов с другого устройства выполнено оболочкой без страницы: ${byShell.size}")
+            }
+            if (forPage.isNotEmpty()) {
                 TaskSendWake.wake(ctx, WAKE_JS, true)
-                NotifyStore.logPoll(ctx, "агенту: запросов с другого устройства ${verdict.wake.size} — страница разбужена")
+                NotifyStore.logPoll(ctx, "агенту: запросов с другого устройства ${forPage.size} — страница разбужена")
             }
             if (verdict.spent > 0) {
                 NotifyStore.logPoll(ctx, "агенту: ${verdict.spent} запрос(ов) не обработаны за ${AgentInboxLogic.MAX_WAKES} попытки — ждут, пока откроете приложение")
