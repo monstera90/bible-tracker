@@ -1,5 +1,14 @@
 /* ===========================================================================
    sockets.js
+   Версия: 1.1 (10.12) — данные розеток ездят между устройствами одного аккаунта: настройки Tuya (шестерёнка: регион, Access ID,
+   Access Secret, UID) и карточки розеток (название, ID устройства, код выключателя). Это личные записи движка синхронизации
+   (тот же приём, что у раскладки «Стола»): /syncs/<код>/sockets/settings и /syncs/<код>/sockets/dev-<id карточки> = {c,t},
+   где c зашифровано личным ключом (AES-GCM, ключ из кода синхронизации — syncengine_personalcrypto.js). Побеждает запись с большей
+   меткой; удаление карточки — тумбстоун; две карточки на одну и ту же розетку (добавили на разных устройствах до синхронизации)
+   сворачиваются в одну (остаётся с меньшим id — на всех устройствах одинаково). НЕ ездят: состояние розетки (вкл/выкл/в сети) и
+   таймеры — они у каждого устройства свои (иначе таймер сработал бы дважды). Мост к облаку — my.js (раздел «РОЗЕТКИ: СИНХРОНИЗАЦИЯ»),
+   сюда он отдаёт API через SocketsTabMod.attachSync(). Без кода синхронизации всё работает как раньше, только локально.
+   Откат: sockets.js 1.0 и my.js 187.3 (ключи localStorage socketsSettings_v1 / socketsDevices_v1 не менялись).
    Версия: 1.0 (09.12) — новый файл: вкладка «Розетки» (set2s_21, кнопка settingsTabSet2Btn21; боковой ряд «Инструменты»,
    самая нижняя). Умные розетки Tuya (Smart Life / Tuya Smart): включение и выключение с карточки и отложенное
    срабатывание «через N минут». Откат: удалить файл и его подключение (index.html, sw.js, tools/www-files.txt, my.js 185.2).
@@ -13,8 +22,8 @@
    В карточке: название, состояние, строка таймера; внизу слева «таймер» и «обновить», справа большая кнопка питания.
    Нажатие на текст карточки открывает правку (название, ID устройства, код выключателя, удаление).
 
-   Облако Tuya (OpenAPI): ключи вводятся на экране настроек и хранятся ТОЛЬКО на этом телефоне (localStorage:
-   socketsSettings_v1) — в код, в облако синхронизации и в экспорт не попадают. Подпись запросов (HMAC-SHA256) считает эта
+   Облако Tuya (OpenAPI): ключи вводятся на экране настроек и хранятся на этом устройстве (localStorage:
+   socketsSettings_v1); с 1.1 они же уходят на другие устройства аккаунта в зашифрованном виде (см. выше). В код и в экспорт не попадают. Подпись запросов (HMAC-SHA256) считает эта
    страница; сам запрос уходит через мост оболочки `socketsHttpStart` / `socketsHttpResult` (SocketsHttp.kt): облако Tuya не
    отдаёт заголовков CORS, из страницы напрямую его не позвать. Без нового APK вкладка открывается, но сообщает, что нужна
    новая оболочка.
@@ -86,7 +95,7 @@
       uid: String(o.uid || "")
     };
   }
-  function saveSettings(){ lsSet(LS_SETTINGS, settings); }
+  function saveSettings(){ lsSet(LS_SETTINGS, settings); syncLocal(); }
   function loadDevices(){
     var arr = lsGet(LS_DEVICES);
     var res = [];
@@ -112,11 +121,12 @@
     });
     return res;
   }
-  function saveDevices(){
+  function persistDevices(){
     lsSet(LS_DEVICES, devices.map(function(d){
       return { id: d.id, name: d.name, devId: d.devId, code: d.code, on: d.on, online: d.online, t: d.t, timer: d.timer, note: d.note };
     }));
   }
+  function saveDevices(){ persistDevices(); syncLocal(); }
 
   var settings = loadSettings();
   var devices = loadDevices();
@@ -129,6 +139,136 @@
   var delArmId = "", delArmAt = 0;
   var foundList = [];
   var tmAction = "off";
+
+  // ------------------------------------------------------------------ синхронизация между устройствами (1.1)
+  // Что едет: запись "settings" ({region, clientId, secret, uid}) и по записи "dev-<id>" на карточку ({id, name, devId, code}).
+  // Метаданные (только на этом устройстве, localStorage socketsSyncMeta_v1): t — метка каждой записи, sig — то, что мы в последний раз
+  // отправили/приняли (по нему видно, что карточку правили), нет sig у записи dev-* с меткой t — карточка удалена здесь.
+  var LS_SYNCMETA = "socketsSyncMeta_v1";
+  var syncApi = null;     // { enabled(), save(id, c, t), remove(id, t), cloudSoon(), pull() } — отдаёт my.js
+  var meta = loadMeta();
+
+  function plainObj(o){ return (o && typeof o === "object" && !Array.isArray(o)) ? o : {}; }
+  function loadMeta(){
+    var o = plainObj(lsGet(LS_SYNCMETA));
+    return { t: plainObj(o.t), sig: plainObj(o.sig) };
+  }
+  function saveMeta(){ lsSet(LS_SYNCMETA, meta); }
+  function nextT(prev){ var n = Date.now(); return n > prev ? n : prev + 1; }
+  function setRec(){
+    return { region: settings.region, clientId: settings.clientId, secret: settings.secret, uid: settings.uid };
+  }
+  function devRec(d){ return { id: d.id, name: d.name, devId: d.devId, code: d.code }; }
+  function settingsEmpty(){ return !settings.clientId && !settings.secret && !settings.uid; }
+  function validDevRec(c, id){
+    return !!c && typeof c === "object" && String(c.id) === id && /^[A-Za-z0-9_-]{6,64}$/.test(String(c.devId || "")) &&
+      (!c.code || /^[A-Za-z0-9_]{1,40}$/.test(String(c.code)));
+  }
+
+  // изменения на этом устройстве → в store движка (и дальше в облако)
+  function syncLocal(){
+    if(!syncApi || !syncApi.enabled()) return;
+    var changed = false, seen = {};
+    function put(rid, rec){
+      var sig = JSON.stringify(rec);
+      if(meta.sig[rid] === sig) return;
+      var t = nextT(Number(meta.t[rid]) || 0);
+      meta.t[rid] = t; meta.sig[rid] = sig; changed = true;
+      syncApi.save(rid, rec, t);
+    }
+    if(meta.sig.settings !== undefined || !settingsEmpty()) put("settings", setRec()); // пустые настройки нового устройства чужие не затирают
+    devices.forEach(function(d){ var rid = "dev-" + d.id; seen[rid] = true; put(rid, devRec(d)); });
+    Object.keys(meta.sig).forEach(function(rid){
+      if(rid.indexOf("dev-") !== 0 || seen[rid]) return;
+      var t = nextT(Number(meta.t[rid]) || 0);   // карточку удалили здесь — тумбстоун
+      meta.t[rid] = t; delete meta.sig[rid]; changed = true;
+      syncApi.remove(rid, t);
+    });
+    if(changed){ saveMeta(); syncApi.cloudSoon(); }
+  }
+
+  // сменился код синхронизации (подключились / создали новый): отправить всё, что есть, с прежними метками
+  function resyncAll(){
+    if(!syncApi || !syncApi.enabled()) return;
+    function push(rid, rec){
+      var t = Number(meta.t[rid]) || nextT(0);
+      meta.t[rid] = t; meta.sig[rid] = JSON.stringify(rec);
+      syncApi.save(rid, rec, t);
+    }
+    if(meta.sig.settings !== undefined || !settingsEmpty()) push("settings", setRec());
+    devices.forEach(function(d){ push("dev-" + d.id, devRec(d)); });
+    saveMeta();
+    syncLocal();
+    syncApi.cloudSoon();
+  }
+
+  // чужие записи из облака (my.js отдаёт снимок store: [{id, c, t, dead}])
+  function applyRemote(recs){
+    if(!recs || !recs.length) return;
+    var devChanged = false, setChanged = false, metaChanged = false;
+    recs.forEach(function(r){
+      if(!r || typeof r.id !== "string" || !isFinite(r.t)) return;
+      var rid = r.id, rt = Number(r.t);
+      if((Number(meta.t[rid]) || 0) >= rt) return;           // у нас то же или новее
+      if(rid === "settings"){
+        var c = r.c;
+        if(r.dead || !c || typeof c !== "object") return;
+        settings.region = typeof c.region === "string" && regionByKey(c.region) ? c.region : "eu";
+        settings.clientId = String(c.clientId || "");
+        settings.secret = String(c.secret || "");
+        settings.uid = String(c.uid || "");
+        lsSet(LS_SETTINGS, settings);
+        tokenCache = null;
+        meta.t.settings = rt; meta.sig.settings = JSON.stringify(setRec());
+        setChanged = true; metaChanged = true;
+        return;
+      }
+      if(rid.indexOf("dev-") !== 0) return;
+      var id = rid.slice(4), d = findDev(id);
+      if(r.dead){
+        if(d){ devices = devices.filter(function(x){ return x.id !== id; }); devChanged = true; }
+        meta.t[rid] = rt; delete meta.sig[rid]; metaChanged = true;
+        return;
+      }
+      var cd = r.c;
+      if(!validDevRec(cd, id)) return;
+      if(!d){
+        var dup = null;
+        devices.forEach(function(x){ if(!dup && x.devId === String(cd.devId) && x.id !== id) dup = x; });
+        if(dup){
+          // одна розетка добавлена на двух устройствах под разными id: на всех устройствах остаётся карточка с меньшим id
+          if(dup.id < id){
+            var tt = nextT(rt);
+            meta.t[rid] = tt; delete meta.sig[rid]; metaChanged = true;
+            if(syncApi && syncApi.enabled()) syncApi.remove(rid, tt);
+            return;
+          }
+          devices = devices.filter(function(x){ return x !== dup; });
+          var td = nextT(Number(meta.t["dev-" + dup.id]) || 0);
+          meta.t["dev-" + dup.id] = td; delete meta.sig["dev-" + dup.id]; metaChanged = true;
+          if(syncApi && syncApi.enabled()) syncApi.remove("dev-" + dup.id, td);
+          d = { id: id, name: "", devId: "", code: "", on: dup.on, online: dup.online, t: dup.t, timer: dup.timer, note: dup.note, err: "" };
+        } else {
+          d = { id: id, name: "", devId: "", code: "", on: null, online: null, t: 0, timer: null, note: "", err: "" };
+        }
+        devices.push(d);
+      } else if(d.devId !== String(cd.devId)){
+        d.on = null; d.online = null; d.err = ""; d.timer = null; d.note = "";
+      }
+      d.name = String(cd.name || "Розетка");
+      d.devId = String(cd.devId);
+      d.code = String(cd.code || "");
+      meta.t[rid] = rt; meta.sig[rid] = JSON.stringify(devRec(d));
+      devChanged = true; metaChanged = true;
+    });
+    if(devChanged) persistDevices();
+    if(metaChanged) saveMeta();
+    if(!devChanged && !setChanged) return;
+    if(screen.name === "main" && $(ROOT_ID)){
+      render();
+      if(configured()) refreshAll(true);
+    }
+  }
 
   function regionByKey(k){
     for(var i = 0; i < REGIONS.length; i++) if(REGIONS[i].key === k) return REGIONS[i];
@@ -854,7 +994,16 @@
 
   // вход на вкладку из my.js: всегда начинается со списка
   window.SocketsTabMod = {
+    // 1.1: мост к облаку из my.js (см. «РОЗЕТКИ: СИНХРОНИЗАЦИЯ»)
+    attachSync: function(api){
+      syncApi = api;
+      syncLocal();            // то, что уже было на этом устройстве, но ещё не уходило
+      try{ api.pull(); }catch(e){}
+    },
+    applyRemote: applyRemote,
+    resyncAll: resyncAll,
     render: function(){
+      if(syncApi){ try{ syncApi.pull(); }catch(e){} }   // открыли вкладку — подтянуть чужие правки
       screen = { name: "main" };
       delArmId = "";
       statusText = ""; statusCls = "";

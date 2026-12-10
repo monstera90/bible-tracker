@@ -1,6 +1,7 @@
 /* ===========================================================================
    my.js
    Основная логика приложения «График чтения Библии»
+   Версия: 187.3 (10.12) — данные «Розеток» (sockets.js 1.1: настройки Tuya из шестерёнки и карточки розеток) ездят между устройствами одного аккаунта в зашифрованном виде: раздел «РОЗЕТКИ: СИНХРОНИЗАЦИЯ» (personal binding «sockets», ветка облака `sockets` и маячок `sockets_meta` внесены в `CLOUD_RESERVED_SUBTREES`; сверка рядом с `deskCloudSyncSoon` — после `doCloudSync`, при возврате сети и в приложение; смена кода синхронизации — `socketsSyncScope_v1`). Ключи `socketsSettings_v1`, `socketsDevices_v1`, `socketsSyncMeta_v1`, `socketsSyncScope_v1` внесены в `EXPORT_REGISTRY.exclude`. Откат: my.js 187.2 и sockets.js 1.0.
    Версия: 187.2 (10.12) — «Карта дней года»: при входе сетка всегда прокручивается вниз, к сегодняшнему дню (раньше иногда оставалась вверху: одной прокрутки в requestAnimationFrame не хватало, пока контейнер не получил высоту). Позиция теперь выставляется повторно (сразу, на следующих кадрах, по таймерам и при изменении размера ленты) до первого касания человека или ~1,5 с; возврат из дня («назад») по-прежнему на прежнее место. Откат: my.js 187.1.
    Версия: 186.1 (10.12) — виджеты «Конструктора виджетов» (widgets.js 7.19) ездят между устройствами аккаунта: каждый виджет — запись state `__qrWidget:<id>` (облако, Wi-Fi-канал `state`, архив). Новое: `stateHasWidgets` / `refreshWidgetsFromState` (после слияния state в `rerenderAllFromState` виджеты с других устройств подтягиваются в конструктор и оболочку), зависимости `stateList/stateGet/stateSet/stateCommit` в `ensureWidgets`, запуск модуля при старте и тогда, когда локального `qrWidgets_v1` ещё нет, а виджеты в state уже есть; `qrWidgets_v1` в EXPORT_REGISTRY остаётся в exclude (теперь это только локальная копия). Откат: my.js 186.0.
    Версия: 187.1 (10.12) — правка задачи: поле больше не режется на узел-на-строку и `.ed-para` (флаг `TASK_EDIT_RED_LINE` = false, `taskEditFill`), весь текст — один текстовый узел; чинит «хвостики» выделения, встававшие не у краёв выделения на многострочном тексте. Красная строка в правке пока не показывается (в обычном виде есть). Откат: my.js 187.0.
@@ -4631,6 +4632,9 @@
     "claudeInbox": true,                    // 05.12: «ящик запросов агенту» (раздел «ЯЩИК ЗАПРОСОВ АГЕНТУ» рядом с claudeRemoteHandle),
                                              // /syncs/<syncId>/claudeInbox/<id задачи> = {t, n} — крошечные записи, которые основное устройство
                                              // читает отдельно (в том числе оболочка APK без страницы); в общий state НЕ подмешиваются
+    "sockets": true,                        // 10.12: «Розетки» (sockets.js 1.1, раздел «РОЗЕТКИ: СИНХРОНИЗАЦИЯ»), /syncs/<syncId>/sockets/{settings|dev-<id>} = {c,t},
+                                             // c зашифровано личным ключом; свой цикл движка, в общий state НЕ подмешивается
+    "sockets_meta": true,                   // маячок того же store (<name>_meta)
     "automationProfiles": true,             // 07.12: профили автоматизаций устройств (вкладка «Автоматизация», раздел «АВТОМАТИЗАЦИЯ: ПРОФИЛИ В ОБЛАКЕ»),
                                              // /syncs/<syncId>/automationProfiles/<id устройства> = {v, t, b} (b — зашифрованный JSON); в общий state НЕ подмешивается
     "state_meta": true                      // 27.09 (см. CLOUD_STATE_MARKER_KEY выше) — маячок самого
@@ -5019,6 +5023,7 @@
       retryUnresolvedYoutubeLinks();
       touchDeviceRegistry(); // отмечаемся живым устройством для реестра файлов
       deskCloudSyncSoon(3500); // раскладка «Стола» (desk.js 7.0): pull → сверка → push, чужие страницы — на стол
+      socketsCloudSyncSoon(3500); // «Розетки»: настройки и карточки с других устройств
       syncFileRegistry("desk"); // картинки «Стола» — тот же реестр файлов, вид "desk"
       syncFileRegistry("tvideo"); // видео через интернет не ходят (isVideoCloudBlocked): вызов оставлен, он сразу выходит
       syncFileRegistry("tfile");  // файлы из задач и заметок (taskfiles.js): только небольшие, при включённой облачной галочке
@@ -5079,6 +5084,7 @@
     doCloudSync();
     personalShadowCloudSyncSoon(3000); // шаг 6: догнать теневой store личных задач (накопленные офлайн правки)
     deskCloudSyncSoon(3500); // раскладка «Стола»: правки, сделанные без сети
+    socketsCloudSyncSoon(3500); // «Розетки»: правки, сделанные без сети
     if(MdEditor && MdEditor.retryNotesPushOnReconnect) MdEditor.retryNotesPushOnReconnect();
     // Общие задачи — свой независимый от syncId цикл (см. refreshJointTasksData/syncGroupTasksNow
     // выше), поэтому подхватываем reconnect отдельным вызовом, а не через doCloudSync.
@@ -5190,6 +5196,7 @@
     try{ drainWidgetMood(); }catch(e){} // настроения, отмеченные кнопками карточки «Как настроение?» в виджете
     widgetsFeedTouch(); // карточки «задачи» и «события календаря» в виджетах: время ушло вперёд
     try{ deskCloudSyncSoon(1500); }catch(e){} // раскладка «Стола» с других устройств
+    try{ socketsCloudSyncSoon(1500); }catch(e){} // «Розетки» с других устройств
     try{ claudeAfterMerge(); }catch(e){} // основное устройство: число агентов и запросы, пришедшие пока приложение было свёрнуто
   };
   // запуск: число агентов основного устройства и запросы, ждущие в облаке (state к этому времени уже загружен и слит с облаком)
@@ -8299,6 +8306,80 @@
     if(window.SocketsTabMod) window.SocketsTabMod.render();
   }
 
+  // ===================== РОЗЕТКИ: СИНХРОНИЗАЦИЯ =====================
+  // sockets.js 1.1. Настройки Tuya и карточки розеток — личные записи движка (тот же createPersonalBinding, что у «Стола»):
+  //   /syncs/<syncId>/sockets/settings   = {c:{region,clientId,secret,uid}, t}
+  //   /syncs/<syncId>/sockets/dev-<id>   = {c:{id,name,devId,code}, t}      — по записи на карточку; удаление — тумбстоун.
+  // Шифрование личным ключом SHA-256(syncId) (syncengine_personalcrypto.js), как у остальных личных данных; ветка внесена в CLOUD_RESERVED_SUBTREES.
+  // Состояние розеток и таймеры не синхронизируются (у каждого устройства свои). Смена области (код синхронизации): localStorage socketsSyncScope_v1.
+  var SOCKETS_CLOUD_BRANCH = "sockets";
+  var SOCKETS_SCOPE_KEY = "socketsSyncScope_v1";
+  var socketsBinding = null;
+  function socketsErrText(err){ return err && err.message ? err.message : String(err); }
+  function getSocketsBinding(){
+    if(socketsBinding) return socketsBinding;
+    if(!window.SyncEnginePersonalBinding || !window.SyncEnginePersonalCrypto){
+      throw new Error("syncengine_personalbinding.js / syncengine_personalcrypto.js не загружены (index.html)");
+    }
+    var rt = getSyncEngineRuntime();
+    socketsBinding = window.SyncEnginePersonalBinding.createPersonalBinding({
+      engine: rt.engine,
+      transport: rt.transport,
+      makeHooks: window.SyncEnginePersonalCrypto.makePersonalHooks,
+      getSyncId: function(){ return syncId; },
+      name: "sockets",
+      keyPrefix: "sockets:", // формально обязателен контрактом binding'а; записи пишутся напрямую по id (settings / dev-…), state не участвует
+      syncsPath: FIREBASE_SYNCS_PATH,
+      cloudBranch: SOCKETS_CLOUD_BRANCH,
+      isCloudEnabled: function(){ return true; },
+      canSync: isNetworkAvailable, // режим оффлайн: ни push, ни сверок с облаком
+      onRemoteChange: function(){ socketsReadStore(); },
+      onCloudSynced: function(){ socketsReadStore(); },
+      log: syncEngineLog
+    });
+    return socketsBinding;
+  }
+  // store → вкладка «Розетки»: все записи (и тумбстоуны), победителя по метке выбирает sockets.js
+  function socketsReadStore(){
+    try{
+      return getSocketsBinding().snapshot().then(function(r){
+        if(r && r.ok && r.value && r.value.records && r.value.records.length && window.SocketsTabMod) window.SocketsTabMod.applyRemote(r.value.records);
+      });
+    }catch(err){
+      syncEngineLog("Розетки: чтение store — " + socketsErrText(err));
+      return Promise.resolve();
+    }
+  }
+  function socketsCheckScope(){
+    var cur = syncId || "local", prev = null;
+    try{ prev = localStorage.getItem(SOCKETS_SCOPE_KEY); }catch(e){}
+    if(prev === cur) return;
+    try{ localStorage.setItem(SOCKETS_SCOPE_KEY, cur); }catch(e2){}
+    if(prev === null && cur === "local") return; // первый запуск без синхронизации: пересылать нечего
+    try{ if(window.SocketsTabMod) window.SocketsTabMod.resyncAll(); }catch(e3){ syncEngineLog("Розетки: повторная отправка — " + socketsErrText(e3)); }
+  }
+  function socketsCloudSyncSoon(delayMs){
+    if(!syncId || isOfflineMode()) return;
+    try{
+      socketsCheckScope();
+      getSocketsBinding().scheduleCloudSync(delayMs);
+    }catch(err){
+      syncEngineLog("Розетки: сверка с облаком — " + socketsErrText(err));
+    }
+  }
+  var socketsSyncApi = {
+    enabled: function(){ return !!syncId; },
+    save: function(id, c, t){ try{ socketsCheckScope(); return getSocketsBinding().save(id, c, t); }catch(err){ syncEngineLog("Розетки: запись — " + socketsErrText(err)); return Promise.resolve(); } },
+    remove: function(id, t){ try{ return getSocketsBinding().remove(id, t); }catch(err){ syncEngineLog("Розетки: удаление — " + socketsErrText(err)); return Promise.resolve(); } },
+    cloudSoon: function(){ socketsCloudSyncSoon(300); },
+    pull: function(){ socketsCloudSyncSoon(0); }
+  };
+  // подключаем с небольшой задержкой: к этому моменту должны подняться движок и транспорт, а syncId — прочитаться
+  setTimeout(function(){
+    try{ if(window.SocketsTabMod && window.SocketsTabMod.attachSync) window.SocketsTabMod.attachSync(socketsSyncApi); }
+    catch(err){ syncEngineLog("Розетки: подключение синхронизации — " + socketsErrText(err)); }
+  }, 1500);
+
   // ===================== СИСТЕМА =====================
   // Вкладка «Система» (set2s_15, кнопка settingsTabSet2Btn15, язычок режима колеса: в стеке набора 1 самый нижний): функции, связанные с работой
   // всей системы телефона (сейчас — усиление громкости). Вынесена в system.js; звук усиливает оболочка (мост версии 20).
@@ -9736,6 +9817,10 @@
         "claudeResumeRetry_v1": "счётчик повторов «доделки» задачи в прежнем диалоге агента (my.js claudeResumeRetryNext): только на этом устройстве",
         "todayAutoSentLog_v1": "журнал отправок задач агентам по часам для блока «Автоматизации» на экране «Сегодня» (my.js autoSendLogAdd): только на этом устройстве",
         "automationDeviceName_v1": "название этого устройства в профилях автоматизации (у каждого устройства своё)",
+        "socketsSettings_v1": "ключи Tuya вкладки «Розетки» (ездят между устройствами через облако в зашифрованном виде, в архив не кладутся)",
+        "socketsDevices_v1": "карточки розеток (ездят между устройствами через облако; состояние и таймеры — только на этом устройстве)",
+        "socketsSyncMeta_v1": "метки записей «Розеток» для синхронизации: только на этом устройстве",
+        "socketsSyncScope_v1": "к какому коду синхронизации относятся отправленные данные «Розеток»: только на этом устройстве",
         "claudeInboxPending_v1": "записи «ящика запросов агенту», ещё не ушедшие в облако (my.js claudeInboxNotify): только на этом устройстве",
         "bibleDebugMode_v1": "технический режим отладки",
         "bibleDebugPersistLog_v1": "журнал отладки"
