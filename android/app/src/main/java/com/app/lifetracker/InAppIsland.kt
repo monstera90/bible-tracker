@@ -1,4 +1,5 @@
 package com.app.lifetracker
+// Версия: 30.4 (10.12) — видео из заметок и задач (плеер заметки, окно просмотра задачи; [AppVideo]) на острове: карточка «видео» с названием файла, «Заметки/Задачи · играет/пауза · место / длина»; справа на капсуле — место в ролике, кнопки «Пауза/Играть» и «Стоп» ведут в страницу. Нажатие на карточку открывает вкладку заметок. Видео вкладок-сайтов ([SiteMedia]) без изменений. Откат: InAppIsland.kt 30.3.
 // Версия: 30.3 (09.12) — «в приложении остров не раскрывается, вне приложения раскрывается»: убраны все различия между островом при открытом приложении и при свёрнутом. (1) Вырез камеры берётся одним способом — запомненный (`loadCutout`), как у свёрнутого острова; живой из WindowInsets — только если запомненного нет (раньше при открытом приложении остров зависел от каждой выдачи WindowInsets: пропавший на миг вырез сносил окно и сбрасывал раскрытие, `hideAfterCutoutLoss`). (2) Потеря выреза больше не прячет остров вслепую — остров пересчитывается тем же `refresh`, что и всегда. (3) При выходе приложения на экран окно острова ставится заново (как после «свернуть»), чтобы оно было выше всех окон и получало касания. (4) Журнал «bg»: строка «окно приложения получило касание у верха» с состоянием острова — по ней видно, куда уходят нажатия, если остров всё ещё не раскрывается. Откат: InAppIsland.kt 30.2.
 // Версия: 30.2 (09.12) — большой экран: капсула острова снова не выше строки состояния (высота и отступ сверху — `FloatingClockView.islandMetrics`, как у часов), крупный шрифт ограничен высотой капсулы, а не наоборот. Откат: InAppIsland.kt 30.1.
 // Версия: 30.1 (09.12)
@@ -1083,7 +1084,8 @@ class InAppIsland private constructor(private val appCtx: Context) {
         K_POMO -> "set2s_16"
         K_MUSIC -> "set2s_11"
         K_WORKOUT -> "workouts"
-        K_VIDEO -> SiteMedia.tabId.takeIf { it.isNotEmpty() }?.let { "utab_$it" }
+        K_VIDEO -> m.tabKey?.takeIf { it.isNotEmpty() } // видео из заметок и задач: вкладка задана самим занятием
+            ?: SiteMedia.tabId.takeIf { it.isNotEmpty() }?.let { "utab_$it" }
         K_DOWNLOAD -> m.tabKey?.takeIf { it.isNotEmpty() }
         K_AGENT -> m.tabKey?.takeIf { it.isNotEmpty() } ?: "set2s_10" // вкладка Claude: та, где работает агент (set2s_10_<id> для добавленных вкладок ряда)
         else -> null
@@ -1494,6 +1496,26 @@ class InAppIsland private constructor(private val appCtx: Context) {
             m.modeKey = "fl$floatOn"
             m.modeFn = { XiaomiIsland.videoModeBitmap(floatOn) }
             m.onMode = { SiteMedia.listener?.onToggleFloat() }
+            m.rank = IslandQueue.baseRank(K_VIDEO, playing = playing)
+            m.newerFirst = true
+            out.add(m)
+        }
+        val appVideo = if (outside) AppVideo.snapshot(android.os.SystemClock.elapsedRealtime()) else null
+        if (appVideo != null) { // видео из заметки или задачи играет в самой странице приложения (taskfiles.js)
+            val m = Item("appvideo", K_VIDEO)
+            val playing = appVideo.playing
+            val clock = AppVideo.clock(appVideo.posMs)
+            m.iconKey = "vi"
+            m.iconFn = { s -> XiaomiIsland.videoIconBitmap(s) }
+            m.time = clock
+            m.samples = listOf(timePattern(clock), if (appVideo.durMs >= 3_600_000L) "8:88:88" else "88:88")
+            m.big = if (appVideo.title.isNotBlank()) appVideo.title else "Видео"
+            m.sub = AppVideo.statusText(appVideo)
+            m.btnKey = "vi" + playing
+            m.btnFn = { XiaomiIsland.musicButtonBitmap(if (playing) 2 else 1) }
+            m.onToggle = { AppVideo.command(AppVideo.CMD_TOGGLE) }
+            m.onStop = { AppVideo.command(AppVideo.CMD_CLOSE) }
+            m.tabKey = appVideo.tabKey.takeIf { it.isNotEmpty() }
             m.rank = IslandQueue.baseRank(K_VIDEO, playing = playing)
             m.newerFirst = true
             out.add(m)

@@ -1,6 +1,7 @@
 /* ===========================================================================
    taskfiles.js
    Файлы, прикреплённые к задачам и заметкам: видео и любые другие (архивы, документы, звук и т.д.).
+   Версия: 2.0 (10.12) — структурная правка: видео из заметок и задач показывается на плавающем острове оболочки (как видео вкладок-сайтов): название файла, «Заметки/Задачи · играет/пауза · место / длина», кнопки «Пауза/Играть» и «Стоп». Плеер заметки и окно просмотра видео задачи сообщают состояние мостом `appVideoSet` / `appVideoEnd` (NativeBridge 35.0; место в ролике — раз в секунду, смена «играет/пауза» сразу), а кнопки острова возвращаются в `window.__ltAppVideoCmd` (`toggle` / `close`). На острове одно видео — запущенное последним; конец ролика, закрытие окна, уничтожение плеера, уход со страницы убирают карточку. Без оболочки ничего не меняется. Новое: `islandReport`, `islandEnd`, `bindViewerIsland`, `bindIslandPage`. Откат: taskfiles.js 1.1.
    Версия: 1.1 (09.12) — вложения в заметки «Моего блокнота». `mountNote(host, id, имя)` рисует вложение внутри заметки: у видео — простой
    плеер (кнопка «играть/пауза» и линия перемотки, больше ничего; кадр-обложка, файл подключается только при первом нажатии), у остальных
    файлов — карточка с той же пиктограммой, что у задач, и именем под ней. Нажатие на карточку — `open` (встроенными средствами, иначе
@@ -52,6 +53,7 @@
   function init(d) {
     if (d) Object.keys(d).forEach(function (k) { deps[k] = d[k]; });
     bindClicks();
+    bindIslandPage();
   }
   function esc(s) { return deps.escapeHtml(s == null ? "" : String(s)); }
   function log(msg) { try { deps.log("TaskFiles: " + msg); } catch (e) {} }
@@ -443,6 +445,83 @@
     if (wraps.length) hydrate(document);
   }
 
+  // ------------------------------------------------------------------ плавающий остров (оболочка APK)
+
+  // Состояние видео из заметок и задач — на плавающий остров оболочки (мост appVideoSet / appVideoEnd, NativeBridge 35.0): название,
+  // «играет/пауза», место в ролике. Так же остров показывает видео вкладок-сайтов. Кнопки острова («Пауза/Играть», «Стоп») возвращаются
+  // командами в window.__ltAppVideoCmd. На острове одно видео: то, что запущено последним; пауза уступившего место видео остров не трогает.
+  // Без оболочки (обычный браузер) моста нет — всё это ничего не делает.
+  var islandOwner = null; // кто сейчас на острове: { toggle(), stop() } — плеер заметки или окно просмотра видео задачи
+  var islandSentAt = 0;
+  var ISLAND_EVERY_MS = 1000; // место в ролике на остров — не чаще раза в секунду (смена «играет/пауза» уходит сразу)
+  function islandBridge() {
+    var b = global.LifeTrackerNative;
+    return (b && typeof b.appVideoSet === "function" && typeof b.appVideoEnd === "function") ? b : null;
+  }
+  // st: { name, source, tabKey, playing, pos (с), dur (с) }; force — без ограничения частоты
+  function islandReport(owner, st, force) {
+    var b = islandBridge();
+    if (!b) return;
+    if (st.playing) islandOwner = owner;
+    else if (islandOwner !== owner) return; // пауза того, кто уже уступил место другому видео (или закрыт с острова), остров не касается
+    var now = Date.now();
+    if (!force && now - islandSentAt < ISLAND_EVERY_MS) return;
+    islandSentAt = now;
+    var d = st.dur;
+    try {
+      b.appVideoSet(String(st.name || ""), String(st.source || ""), !!st.playing,
+        Math.max(0, Math.round((isFinite(st.pos) ? st.pos : 0) * 1000)),
+        (isFinite(d) && d > 0) ? Math.round(d * 1000) : 0,
+        String(st.tabKey || ""));
+    } catch (e) { log("остров: " + (e && e.message ? e.message : e)); }
+  }
+  function islandEnd(owner) {
+    if (islandOwner !== owner) return;
+    islandOwner = null;
+    var b = islandBridge();
+    if (b) { try { b.appVideoEnd(); } catch (e) {} }
+  }
+  // команда с кнопок острова
+  global.__ltAppVideoCmd = function (cmd) {
+    var o = islandOwner;
+    if (!o) return false;
+    try {
+      if (cmd === "toggle" && o.toggle) { o.toggle(); return true; }
+      if (cmd === "close" && o.stop) { o.stop(); return true; }
+    } catch (e) { log("команда острова: " + (e && e.message ? e.message : e)); }
+    return false;
+  };
+  // страница уходит (перезагрузка): остров не должен держать карточку видео, которого уже нет
+  var islandPageBound = false;
+  function bindIslandPage() {
+    if (islandPageBound) return;
+    islandPageBound = true;
+    global.addEventListener("pagehide", function () {
+      var b = islandBridge();
+      islandOwner = null;
+      if (b) { try { b.appVideoEnd(); } catch (e) {} }
+    });
+  }
+  // окно просмотра видео задачи: те же события, что у плеера заметки
+  function bindViewerIsland(owner, media, name) {
+    function rep(force) {
+      if (viewer !== owner) return; // окно уже закрыто: события снятого видео на остров не идут
+      islandReport(owner, { name: name, source: "Задачи", tabKey: "", playing: !media.paused && !media.ended, pos: media.currentTime, dur: media.duration }, force);
+    }
+    owner.toggle = function () {
+      if (media.paused) { var pr = media.play(); if (pr && pr.catch) pr.catch(function () {}); }
+      else media.pause();
+    };
+    owner.stop = function () { goBackOrClose(); };
+    media.addEventListener("play", function () { rep(true); });
+    media.addEventListener("pause", function () { rep(true); });
+    media.addEventListener("seeked", function () { rep(true); });
+    media.addEventListener("timeupdate", function () { rep(false); });
+    media.addEventListener("ended", function () { if (viewer === owner) islandEnd(owner); });
+    media.addEventListener("error", function () { islandEnd(owner); });
+    if (!media.paused) rep(true); // autoplay мог начаться до подписки
+  }
+
   // ------------------------------------------------------------------ открытие
 
   var viewer = null;
@@ -450,6 +529,7 @@
     var v = viewer;
     if (!v) return;
     viewer = null;
+    try { islandEnd(v); } catch (e0) {} // видео задачи закрыто — карточка с острова уходит
     try { var m = v.overlay.querySelector("video,audio"); if (m) { m.pause(); m.removeAttribute("src"); m.load(); } } catch (e) {}
     try { if (v.url) URL.revokeObjectURL(v.url); } catch (e2) {}
     if (v.overlay.parentNode) v.overlay.parentNode.removeChild(v.overlay);
@@ -497,6 +577,7 @@
     st.restore = function () { if (viewer === st) closeViewer(); };
     viewer = st;
     try { if (global.AppNav && typeof global.AppNav.push === "function") global.AppNav.push(st.restore); } catch (e) {}
+    if (kind === "video" && m) bindViewerIsland(st, m, name);
   }
   // кнопка «закрыть»: если запись в общем стеке «назад» наша — снимаем её историей, иначе закрываем напрямую
   function goBackOrClose() {
@@ -581,7 +662,12 @@
     var stage = root.querySelector(".note-video-stage"), video = root.querySelector("video"), poster = root.querySelector("img"),
         btn = root.querySelector(".note-video-btn"), seek = root.querySelector(".note-video-seek");
     var url = null, loading = null, dragging = false, pendingFrac = null, destroyed = false, failed = false, fileRef = null, playing = false;
-    var api = { pause: function () { try { video.pause(); } catch (e) {} }, destroy: null };
+    var api = { pause: function () { try { video.pause(); } catch (e) {} }, destroy: null, toggle: null, stop: null };
+    // остров оболочки: состояние берём у самого <video> (а не из флага playing, он обновляется событиями позже)
+    function island(force) {
+      if (destroyed) return;
+      islandReport(api, { name: name, source: "Заметки", tabKey: "set2s_1", playing: !video.paused && !video.ended, pos: video.currentTime, dur: video.duration }, force);
+    }
 
     // касания по плееру не должны двигать курсор редактора и листать вкладки приложения
     stopEvents(root, ["mousedown", "touchstart", "touchmove", "pointerdown", "contextmenu"]);
@@ -627,6 +713,8 @@
       });
     }
     function toggle() { if (playing) api.pause(); else play(); }
+    api.toggle = toggle;
+    api.stop = function () { api.pause(); islandEnd(api); }; // «Стоп» на острове: пауза и карточка уходит (в заметке видео остаётся на паузе)
 
     btn.addEventListener("click", function (e) { e.preventDefault(); e.stopPropagation(); toggle(); });
     stage.addEventListener("click", function (e) { e.preventDefault(); e.stopPropagation(); toggle(); });
@@ -652,11 +740,13 @@
       }
     });
     video.addEventListener("loadeddata", function () { poster.style.display = "none"; });
-    video.addEventListener("play", function () { activePlayer = api; setPlaying(true); });
+    video.addEventListener("play", function () { activePlayer = api; setPlaying(true); island(true); });
     video.addEventListener("playing", function () { poster.style.display = "none"; setPlaying(true); });
-    video.addEventListener("pause", function () { if (activePlayer === api) activePlayer = null; setPlaying(false); });
-    video.addEventListener("ended", function () { if (activePlayer === api) activePlayer = null; setPlaying(false); });
+    video.addEventListener("pause", function () { if (activePlayer === api) activePlayer = null; setPlaying(false); island(true); });
+    video.addEventListener("seeked", function () { island(true); });
+    video.addEventListener("ended", function () { if (activePlayer === api) activePlayer = null; setPlaying(false); islandEnd(api); });
     video.addEventListener("timeupdate", function () {
+      island(false);
       if (dragging) return;
       var d = video.duration;
       if (isFinite(d) && d > 0) seek.value = String(Math.round(video.currentTime / d * 1000));
@@ -665,6 +755,7 @@
       if (destroyed || failed || !url) return;
       failed = true;
       setPlaying(false);
+      islandEnd(api);
       // формат не поддержан встроенным плеером — системный выбор программы (как у задач)
       deps.toast("Встроенный плеер не открыл этот файл. Выберите программу.");
       if (fileRef) openExternal(fileRef, name);
@@ -679,6 +770,7 @@
     });
 
     api.destroy = function () {
+      islandEnd(api); // плеер заметки уничтожен (заметку закрыли, видео стёрли) — карточка с острова уходит
       destroyed = true;
       if (activePlayer === api) activePlayer = null;
       try { video.pause(); video.removeAttribute("src"); video.load(); } catch (e) {}

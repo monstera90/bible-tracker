@@ -1,4 +1,5 @@
 package com.app.lifetracker
+// Версия: 35.0 (10.12) — структурная правка: `appVideoSet` / `appVideoEnd` — видео из заметок и задач (taskfiles.js) сообщает странице-оболочке, что играет: остров рисует карточку видео с названием, «играет/пауза» и местом в ролике ([AppVideo]); кнопки острова возвращаются странице командой `window.__ltAppVideoCmd`. Версию моста не меняет — страница проверяет наличие методов. Откат: NativeBridge.kt 34.5.
 // Версия: 34.5 (09.12) — мост scheduledSendSet / scheduledSendCancel / scheduledSendArmed / scheduledSendTake: отправка простых задач по часам самой оболочкой (ScheduledSend.kt). Откат: NativeBridge.kt 34.4.
 // Версия: 34.4 (09.12) — `islandGet()` отдаёт `supported` (есть ли на телефоне системный остров: HyperOS или Android 16+; [IslandSettings.systemSupported]), `islandSetSystem` на неподдерживаемом телефоне ничего не меняет; `focusPage()` — клавиатурный фокус Android главному WebView (вкладка «Стол»: горячие клавиши без нажатия на стол). Версию моста не меняет — страница проверяет наличие метода. Откат: NativeBridge.kt 34.3.
 // Версия: 34.3 (08.12) — `openStaged(title)`: открыть подготовленный через beginStage файл системным выбором программы (файлы, прикреплённые к задачам; [FileSaver.buildViewIntent]). Откат: NativeBridge.kt 34.2.
@@ -73,6 +74,7 @@ package com.app.lifetracker
 import android.graphics.Color
 import android.net.Uri
 import android.os.Build
+import android.os.SystemClock
 import android.webkit.JavascriptInterface
 import androidx.core.content.pm.PackageInfoCompat
 import org.json.JSONObject
@@ -1870,6 +1872,36 @@ class NativeBridge(private val activity: MainActivity) {
     fun islandOpenOverlaySettings() {
         if (!activity.pageTrusted) return
         activity.runOnUiThread { InAppIsland.openOverlaySettings(activity.applicationContext) }
+    }
+
+    // ---------- видео из заметок и задач на плавающем острове (AppVideo; методы проверяются страницей) ----------
+
+    /**
+     * Видео из заметки или задачи играет / стоит на паузе (taskfiles.js; вызывается при смене состояния и раз в секунду, пока идёт).
+     * [source] — «Заметки» / «Задачи» (вторая строка карточки), [posMs] / [durMs] — место и длина ролика (длина 0 — неизвестна),
+     * [tabKey] — вкладка для нажатия на карточку (пусто — никуда). Остров сам заберёт состояние за полсекунды.
+     */
+    @JavascriptInterface
+    fun appVideoSet(title: String?, source: String?, playing: Boolean, posMs: Double, durMs: Double, tabKey: String?) {
+        if (!activity.pageTrusted) return
+        val key = (tabKey ?: "").trim()
+        val keyOk = key.length <= 60 && key.all { it in 'a'..'z' || it in 'A'..'Z' || it in '0'..'9' || it == '_' }
+        // команды острова («Пауза/Играть», «Стоп») уходят странице; в строку скрипта попадают только константы AppVideo
+        AppVideo.sender = { cmd -> activity.runPageJs("window.__ltAppVideoCmd && window.__ltAppVideoCmd('" + cmd + "')", null) }
+        AppVideo.set(
+            title ?: "", source ?: "", playing,
+            if (posMs.isNaN()) 0L else posMs.toLong(),
+            if (durMs.isNaN() || durMs.isInfinite()) 0L else durMs.toLong(),
+            if (keyOk) key else "",
+            SystemClock.elapsedRealtime()
+        )
+    }
+
+    /** Видео из заметки или задачи кончилось, закрыто или пропало вместе с плеером: карточка с острова уходит. */
+    @JavascriptInterface
+    fun appVideoEnd() {
+        if (!activity.pageTrusted) return
+        AppVideo.end()
     }
 
     // ---------- вкладка «Дополнительные возможности»: плавающие часы (FloatingClock; метод проверяется страницей) ----------

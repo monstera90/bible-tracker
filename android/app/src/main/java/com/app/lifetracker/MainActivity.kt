@@ -1,4 +1,5 @@
 package com.app.lifetracker
+// Версия: 21.2 (10.12) — страница загружается заново или Activity уничтожается: видео из заметок и задач на острове сбрасывается ([AppVideo.end]), чтобы карточка не висела без плеера. Откат: MainActivity.kt 21.1.
 // Версия: 21.1 (09.12) — убраны escalate и вывод окна поверх экрана блокировки (20.9): страница больше не нужна для отправки простой задачи по часам ([ScheduledSend]), а повторные пробуждения лечили симптом. [releaseSendHold] по-прежнему не зависит от истечения удержания. Откат: MainActivity.kt 21.0.
 // Версия: 21.0 (09.12) — [focusPageView]: клавиатурный фокус главному WebView (мост focusPage; вкладка «Стол»). Откат: MainActivity.kt 20.9.
 // Версия: 20.9 (09.12) — [wakePageForSend] принимает escalate: прошлая попытка разбудить страницу по сроку отправки задачи не удалась, экран погашен или заблокирован — окно выходит вперёд поверх экрана блокировки ([showOverLock]) и экран включается (TaskSendWake 3.0); [releaseSendHold] больше не зависит от истечения удержания (убирает окно поверх блокировки, паузит WebView и возвращает окно назад всегда). Откат: MainActivity.kt 20.8.
@@ -1023,6 +1024,7 @@ class MainActivity : ComponentActivity() {
         try { LanSync.stop() } catch (e: Exception) { }
         try { LanKeep.onActivityDestroyed(applicationContext) } catch (e: Exception) { }
         NotifyStore.appForeground = false
+        AppVideo.end() // команды острова не должны держать ссылку на уничтоженное окно
         inAppIsland.onActivityPaused(this) // страховка: Activity уходит насовсем, плашка не должна держать на неё ссылку
         handler.removeCallbacks(trialWatchdog)
         handler.removeCallbacks(keyboardPush)
@@ -1583,6 +1585,7 @@ class MainActivity : ComponentActivity() {
 
             override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
                 pageTrusted = url != null && server.isAppUrl(Uri.parse(url))
+                AppVideo.end() // плеера прежней страницы больше нет: карточка видео из заметок и задач на острове уходит
                 // Страница загружается заново: её состояние клавиатуры сброшено (высота 0, режим «поверх» выключен).
                 handler.removeCallbacks(keyboardPush)
                 pendingKeyboardCssPx = 0
