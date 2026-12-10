@@ -1,6 +1,7 @@
 /* ===========================================================================
    itemcards.js
    Версия: 57.2 (10.12) — привычка, отмеченная на другом устройстве (телефон), оставалась в виджете планшета: записи карточек из облака подтягивались и сливались с локальными ТОЛЬКО при входе на вкладку «QR-коды» (`cloudSyncOnEnter`), поэтому страница планшета не знала об отметке и слала оболочке старый `last`. Новое `watchCloud()`: подписка на приход записей карточек ставится при запуске и сверка с облаком делается при запуске и при возвращении в приложение (не чаще раза в минуту); слияние, как и раньше, идёт через `reconcileCloud` → `persistCards` → пересылка виджетам. Откат: itemcards.js 57.1.
+   Версия: 57.2 (10.12) — повторные отметки привычки: привычку можно отметить снова в тот же день (скан, двойное нажатие на карточку, двойное нажатие в виджете), но не чаще одного раза в 5 минут от последней отметки. Повторы хранятся отдельно (`reps` — времена в мс; ходят через облако, объединяются при сверке, уходят вместе с днём при снятии отметки) и видны только на экране «Сегодня» (`habitMarks` отдаёт их записями с `rep: true`, today.js рисует их как обычные карточки отметки); карта дней и `days` не меняются — один день, одна отметка. Скан: «Отмечено ещё раз» / «Только что отмечено — повтор не чаще раза в 5 минут»; «Отмена» скана снимает именно повторную отметку. Откат: itemcards.js 57.1.
    Версия: 57.1 (10.12)
    Версия: 57.0 (07.12) — карточка погоды: слой погоды после скана/нажатия — карточка размером с карточку задачи (ширина экрана, высота = ширина / `--tc-ratio`, корешок слева; `weatherInner`/`wxFit`, стили `.wx-*` в components.css 28.2) вместо прежнего окна. Каждый просмотр погоды (скан QR, нажатие на карточку во вкладке и в виджете, кнопка «Показать») пишется в журнал `itemCardsWeatherLog_v1` (время просмотра + снимок погоды на этот момент, до 250 записей / 120 дней, `wxLogAdd`/`wxLogSet`, запись без снимка стирается); `weatherMarks(dayTs)` отдаёт их ленте экрана «Сегодня» (today.js 7.3) — по карточке на каждый просмотр. Kotlin не менялся. Откат: itemcards.js 56.1.
    Версия: 56.1 (07.12) — экран «Сегодня»: `habitMarks(dayTs)` отдаёт отметки привычек за день (название, цвет карточки, значок, время отметки) — today.js рисует по ним карточку отметки в ленте дня. Откат: itemcards.js 56.0.
@@ -406,8 +407,20 @@ var PENDING_CLIMB_KEY = "pendingScanClimb_v1"; // очередь «окно яр
     Object.keys(ob).forEach(function(k){ if(!(offs[k] >= ob[k])) offs[k] = ob[k]; });
     Object.keys(nb).forEach(function(k){ if(!(ons[k] >= nb[k])) ons[k] = nb[k]; });
     var days = normHabitDays(habitDays(a).concat(habitDays(b))).filter(function(d){ return !(offs[d] > (ons[d] || 0)); });
-    return { days: days, offs: normStamps(offs), ons: habitOns({ ons: ons, offs: offs }) };
+    var reps = normReps(habitReps(a).concat(habitReps(b))).filter(function(ts){ return days.indexOf(isoOfTs(ts)) >= 0; }); // повторы снятого дня уходят вместе с ним
+    return { days: days, offs: normStamps(offs), ons: habitOns({ ons: ons, offs: offs }), reps: reps };
   }
+  // Повторные отметки в тот же день (только экран «Сегодня»): `reps` — времена (мс) отметок сверх первой за сутки. Карта дней их не видит (там один день — одна отметка).
+  // Повтор той же привычки — не чаще раза в 5 минут (от последней отметки: первой или повторной).
+  var HABIT_REPEAT_MS = 5 * 60 * 1000, HABIT_REPS_MAX = 600;
+  function normReps(a){
+    var seen = {}, out = [];
+    if(Array.isArray(a)) a.forEach(function(v){ v = Math.floor(Number(v)); if(isFinite(v) && v > 0 && !seen[v]){ seen[v] = 1; out.push(v); } });
+    out.sort(function(x, y){ return x - y; });
+    return out.length > HABIT_REPS_MAX ? out.slice(-HABIT_REPS_MAX) : out;
+  }
+  function habitReps(c){ return normReps(c && c.reps); }
+  function isoOfTs(ts){ var d = new Date(ts); return d.getFullYear() + "-" + pad2(d.getMonth() + 1) + "-" + pad2(d.getDate()); }
   function sameStamps(a, b){
     var ka = Object.keys(a), kb = Object.keys(b);
     if(ka.length !== kb.length) return false;
@@ -416,7 +429,7 @@ var PENDING_CLIMB_KEY = "pendingScanClimb_v1"; // очередь «окно яр
   }
   function sameHabitState(c, m){
     var d = habitDays(c);
-    return d.length === m.days.length && d.join(",") === m.days.join(",") && sameStamps(habitOffs(c), m.offs) && sameStamps(habitOns(c), m.ons);
+    return d.length === m.days.length && d.join(",") === m.days.join(",") && sameStamps(habitOffs(c), m.offs) && sameStamps(habitOns(c), m.ons) && habitReps(c).join(",") === m.reps.join(",");
   }
   function effColor(c){ return cardColor(c) || DEFAULT_CARD_COLOR; } // цвет, которым карточка рисуется: свой или сиреневый по умолчанию
   // нижняя «тень» карточки (цветной выступ снизу): тот же цвет, темнее на пятую часть (на глаз совпадает с образцами из макета)
@@ -550,6 +563,7 @@ var PENDING_CLIMB_KEY = "pendingScanClimb_v1"; // очередь «окно яр
       var hOffs = habitOffs(r), hOns = habitOns(r);
       if(Object.keys(hOffs).length) o.offs = hOffs;
       if(Object.keys(hOns).length) o.ons = hOns; // время отметки едет всегда: по нему лента «Сегодня» ставит отметку на место
+      var hReps = habitReps(r); if(hReps.length) o.reps = hReps; // повторные отметки за день (только лента «Сегодня»)
     }
     if(r.type === "pomodoro"){ var pcfg = pomoCfg(r); POMO_KEYS.forEach(function(k){ o[POMO_FIELD[k]] = pcfg[k]; }); } // интервалы помодоро
     if(r.type === "alarm"){ var ahm = alarmHM(r); o.alarmTime = ahm ? pad2(ahm.h) + ":" + pad2(ahm.m) : ""; o.alarmEvery = alarmEvery(r); o.alarmTimes = alarmTimes(r); }
@@ -613,8 +627,8 @@ var PENDING_CLIMB_KEY = "pendingScanClimb_v1"; // очередь «окно яр
         var mergedHabit = mergeHabitState(c, r);
         daysLocalGrew = !sameHabitState(c, mergedHabit);
         daysRemoteLacks = !sameHabitState(r, mergedHabit);
-        c.days = mergedHabit.days; c.offs = mergedHabit.offs; c.ons = mergedHabit.ons;
-        r.days = mergedHabit.days.slice(); r.offs = mergedHabit.offs; r.ons = mergedHabit.ons;
+        c.days = mergedHabit.days; c.offs = mergedHabit.offs; c.ons = mergedHabit.ons; c.reps = mergedHabit.reps.slice();
+        r.days = mergedHabit.days.slice(); r.offs = mergedHabit.offs; r.ons = mergedHabit.ons; r.reps = mergedHabit.reps.slice();
       }
       if(ru > lu){
         // пришла более новая версия: журнал срабатываний (remindDone) остаётся своим, если напоминание то же; иначе отсчёт заново
@@ -3478,17 +3492,42 @@ var PENDING_CLIMB_KEY = "pendingScanClimb_v1"; // очередь «окно яр
   // отметить сегодняшний день: true — отмечено сейчас, false — сегодня уже отмечено (или это не привычка)
   function markHabitToday(id){ return markHabitDay(id, todayIso()); }
   // отметить день iso (ГГГГ-ММ-ДД, не позже сегодня): true — отмечено сейчас, false — уже отмечен (или не привычка)
-  function markHabitDay(id, iso){
+  function markHabitDay(id, iso){ var k = markHabitDayEx(id, iso); return k === "new" || k === "rep"; }
+  // то же, но с видом результата: "new" — первая отметка дня, "rep" — повторная в тот же день (сегодня, не чаще раза в 5 минут; карта дней не меняется),
+  // "early" — сегодня уже отмечено совсем недавно (повтор рано), "" — отметить нельзя (не привычка, чужой день, уже отмечен прошлый день)
+  function markHabitTodayEx(id){ return markHabitDayEx(id, todayIso()); }
+  function markHabitDayEx(id, iso){
     var c = findCard(id);
-    if(!c || c.type !== "habit" || !/^\d{4}-\d{2}-\d{2}$/.test(String(iso)) || iso > todayIso()) return false;
+    if(!c || c.type !== "habit" || !/^\d{4}-\d{2}-\d{2}$/.test(String(iso)) || iso > todayIso()) return "";
     var days = habitDays(c);
-    if(days.indexOf(iso) >= 0) return false;
+    if(days.indexOf(iso) >= 0){
+      if(iso !== todayIso()) return ""; // повторные отметки — только за сегодня
+      var nowR = Date.now(), last = Number(habitOns(c)[iso]) || 0, reps = habitReps(c);
+      reps.forEach(function(ts){ if(ts > last && isoOfTs(ts) === iso) last = ts; });
+      if(last && nowR - last < HABIT_REPEAT_MS) return "early";
+      reps.push(nowR);
+      c.reps = normReps(reps);
+      c.updatedAt = nowR;
+      saveCards();
+      return "rep";
+    }
     days.push(iso);
     c.days = normHabitDays(days);
     var offsM = habitOffs(c), onsM = habitOns(c), nowM = Date.now();
     onsM[iso] = Math.max(nowM, (offsM[iso] || 0) + 1); // постановка новее прежнего снятия
     c.ons = habitOns({ ons: onsM, offs: offsM });
     c.updatedAt = nowM;
+    saveCards();
+    return "new";
+  }
+  // убрать повторные отметки, сделанные не раньше since (откат «Отмены» скана); true — что-то убрано
+  function removeHabitRepsSince(id, since){
+    var c = findCard(id);
+    if(!c || c.type !== "habit") return false;
+    var reps = habitReps(c), keep = reps.filter(function(ts){ return ts < since; });
+    if(keep.length === reps.length) return false;
+    c.reps = keep;
+    c.updatedAt = Date.now();
     saveCards();
     return true;
   }
@@ -3499,6 +3538,7 @@ var PENDING_CLIMB_KEY = "pendingScanClimb_v1"; // очередь «окно яр
     var days = habitDays(c);
     if(days.indexOf(iso) < 0) return false;
     c.days = normHabitDays(days.filter(function(d){ return d !== iso; }));
+    c.reps = habitReps(c).filter(function(ts){ return isoOfTs(ts) !== iso; }); // повторы этого дня уходят вместе с отметкой
     var offsM = habitOffs(c), onsM = habitOns(c), nowM = Date.now();
     offsM[iso] = Math.max(nowM, (onsM[iso] || 0) + 1); // снятие новее прежней постановки
     c.offs = normStamps(offsM);
@@ -3545,7 +3585,7 @@ var PENDING_CLIMB_KEY = "pendingScanClimb_v1"; // очередь «окно яр
       saveSyncInfo(syncInfo);
       saveCards();
     } else {
-      unmarkHabitDay(id, todayIso()); // «Отмена» скана: отметка снимается так же, как на карте дней (с «надгробием» для облака)
+      if(!removeHabitRepsSince(id, since)) unmarkHabitDay(id, todayIso()); // «Отмена» скана: повторная отметка снимается сама (день остаётся отмеченным); первая — : отметка снимается так же, как на карте дней (с «надгробием» для облака)
     }
     evLogUndo(title, since);
   }
@@ -3572,11 +3612,11 @@ var PENDING_CLIMB_KEY = "pendingScanClimb_v1"; // очередь «окно яр
     if(c.type === "habit"){ // скан привычки: один день — одна отметка, повторный скан в тот же день ничего не делает
       var hSince = Date.now();
       var hCreated = scanCreatedHabitId === c.id; scanCreatedHabitId = "";
-      var added = markHabitToday(c.id);
-      if(added) evLog(cardTitle(c)); // повторный скан в тот же день («Сегодня уже отмечено») в журнал второй раз не пишется
+      var hKind = markHabitTodayEx(c.id), added = hKind === "new" || hKind === "rep";
+      if(added) evLog(cardTitle(c)); // повторный скан раньше чем через 5 минут («Только что отмечено») в журнал не пишется
       scanDirty = true;
       var hTitle = cardTitle(c);
-      showCardOverlay(findCard(c.id) || c, added ? "Сегодня отмечено" : "Сегодня уже отмечено", (added || hCreated) ? function(){ undoHabitMark(c.id, hSince, hTitle, hCreated); } : null);
+      showCardOverlay(findCard(c.id) || c, hKind === "new" ? "Сегодня отмечено" : hKind === "rep" ? "Отмечено ещё раз" : hKind === "early" ? "Только что отмечено — повтор не чаще раза в 5 минут" : "Сегодня уже отмечено", (added || hCreated) ? function(){ undoHabitMark(c.id, hSince, hTitle, hCreated); } : null);
       return;
     }
     if(c.type === "task"){ handleScannedTask({ tab: c.icon, tag: taskTag(c.tag), text: c.title }); return; } // на случай кода по id карточки
@@ -3996,7 +4036,7 @@ var PENDING_CLIMB_KEY = "pendingScanClimb_v1"; // очередь «окно яр
 
   // Отметки привычек за день dayTs (начало дня, мс) для ленты экрана «Сегодня» (today.js): [{id, title, color, shade, svg, at}] — по одной на привычку,
   // отмеченную в этот день (любым способом: скан, нажатие, карта дней, виджет). Скрытые привычки не показываются. at — время отметки (`ons`), 0 — неизвестно
-  // или отмечено не в этот день (отметка задним числом): тогда карточка стоит в начале дня.
+  // или отмечено не в этот день (отметка задним числом): тогда карточка стоит в начале дня. Повторные отметки того же дня (`reps`) идут дополнительными записями с `rep: true`.
   function habitMarks(dayTs){
     var d = new Date(Number(dayTs) || Date.now()), out = [];
     var start = new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime(), end = new Date(d.getFullYear(), d.getMonth(), d.getDate() + 1).getTime();
@@ -4006,6 +4046,9 @@ var PENDING_CLIMB_KEY = "pendingScanClimb_v1"; // очередь «окно яр
       if(habitDays(c).indexOf(iso) < 0) return;
       var at = Number(habitOns(c)[iso]) || 0, hex = effColor(c);
       out.push({ id: c.id, title: cardTitle(c), color: hex, shade: cardShade(hex), svg: iconSvg("habit"), at: (at >= start && at < end) ? at : 0 });
+      habitReps(c).forEach(function(ts){ // повторные отметки в тот же день — отдельные карточки по своему времени
+        if(ts >= start && ts < end) out.push({ id: c.id, title: cardTitle(c), color: hex, shade: cardShade(hex), svg: iconSvg("habit"), at: ts, rep: true });
+      });
     });
     return out;
   }
