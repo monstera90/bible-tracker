@@ -1,6 +1,7 @@
 /* ===========================================================================
    my.js
    Основная логика приложения «График чтения Библии»
+   Версия: 187.2 (10.12) — «Карта дней года»: при входе сетка всегда прокручивается вниз, к сегодняшнему дню (раньше иногда оставалась вверху: одной прокрутки в requestAnimationFrame не хватало, пока контейнер не получил высоту). Позиция теперь выставляется повторно (сразу, на следующих кадрах, по таймерам и при изменении размера ленты) до первого касания человека или ~1,5 с; возврат из дня («назад») по-прежнему на прежнее место. Откат: my.js 187.1.
    Версия: 186.1 (10.12) — виджеты «Конструктора виджетов» (widgets.js 7.19) ездят между устройствами аккаунта: каждый виджет — запись state `__qrWidget:<id>` (облако, Wi-Fi-канал `state`, архив). Новое: `stateHasWidgets` / `refreshWidgetsFromState` (после слияния state в `rerenderAllFromState` виджеты с других устройств подтягиваются в конструктор и оболочку), зависимости `stateList/stateGet/stateSet/stateCommit` в `ensureWidgets`, запуск модуля при старте и тогда, когда локального `qrWidgets_v1` ещё нет, а виджеты в state уже есть; `qrWidgets_v1` в EXPORT_REGISTRY остаётся в exclude (теперь это только локальная копия). Откат: my.js 186.0.
    Версия: 187.1 (10.12) — правка задачи: поле больше не режется на узел-на-строку и `.ed-para` (флаг `TASK_EDIT_RED_LINE` = false, `taskEditFill`), весь текст — один текстовый узел; чинит «хвостики» выделения, встававшие не у краёв выделения на многострочном тексте. Красная строка в правке пока не показывается (в обычном виде есть). Откат: my.js 187.0.
     Версия: 187.0 (10.12) — структурная правка: фото и голосовые записи экрана «Сегодня» (today.js 22.0) синхронизируются между устройствами одного аккаунта по Wi-Fi / точке доступа, не через интернет. Новое в разделе обмена по Wi-Fi: канал записей `todaymedia` (метки и «надгробия» ведёт today.js: `TodayTab.lanIndex/lanGet/lanPut`) и файловый канал `tvoi` (вид реестра `tvoice`, адаптер `TodayTab.voiceAdapter`: звук голосовых из IndexedDB; метки файла — `lanFileStampHook("tvoice", …)`, в облако этот вид не регистрируется вовсе). Картинки фото едут прежним каналом `imgs`; после приёма файлов «Сегодня» перерисовывается (`onChanged` у каналов `imgs` и `tvoi`). `pickPhoto` даёт фото уникальное имя `today-…` (раньше имя из галереи — устройства с одинаковым «IMG_0001.jpg» затирали бы друг у друга файл при обмене). Откат: my.js 186.0.
@@ -25189,9 +25190,39 @@
       // сразу прокручиваем к текущей неделе (в самый низ сетки) — пояснение наверху ленты остаётся
       // скрыто, пока не прокрутить наверх вручную; при возврате из дня («назад») — на то место
       // сетки, где её оставили (keepScrollTop)
+      // Одного requestAnimationFrame мало: на входе во вкладку/из списка карт контейнер ещё может быть скрыт или без
+      // окончательной высоты (scrollHeight = 0 → оставались вверху). Поэтому ставим позицию несколько раз и при
+      // изменении размера ленты, пока человек сам не тронул её (касание, колесо, нажатие) или не прошло ~1,5 с.
+      var pinTop = (typeof keepScrollTop === "number") ? keepScrollTop : null;
+      var pinDone = false, pinRo = null, pinTimers = [];
+      var pinEvents = ["touchstart", "wheel", "pointerdown", "keydown"];
+      function pinApply(){
+        if(pinDone || !scrollHolder.isConnected) return;
+        var target = (pinTop === null) ? scrollHolder.scrollHeight : pinTop;
+        if(Math.abs(scrollHolder.scrollTop - target) > 1) scrollHolder.scrollTop = target;
+      }
+      function pinStop(){
+        if(pinDone) return;
+        pinDone = true;
+        pinTimers.forEach(function(t){ clearTimeout(t); });
+        if(pinRo){ try{ pinRo.disconnect(); }catch(e){} pinRo = null; }
+        pinEvents.forEach(function(ev){ scrollHolder.removeEventListener(ev, pinStop); });
+      }
+      pinEvents.forEach(function(ev){ scrollHolder.addEventListener(ev, pinStop, {passive: true}); });
+      pinApply();
       requestAnimationFrame(function(){
-        scrollHolder.scrollTop = (typeof keepScrollTop === "number") ? keepScrollTop : scrollHolder.scrollHeight;
+        pinApply();
+        requestAnimationFrame(pinApply);
       });
+      [60, 150, 300, 600, 1000].forEach(function(ms){ pinTimers.push(setTimeout(pinApply, ms)); });
+      pinTimers.push(setTimeout(pinStop, 1500));
+      if(typeof ResizeObserver === "function"){
+        try{
+          pinRo = new ResizeObserver(pinApply);
+          pinRo.observe(scrollHolder);
+          if(scrollHolder.lastElementChild) pinRo.observe(scrollHolder.lastElementChild);
+        }catch(e){ pinRo = null; }
+      }
     }
   }
 
