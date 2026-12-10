@@ -1,5 +1,6 @@
 /* ===========================================================================
    today.js
+   Версия: 23.1 (10.12) — (1) полоса дня не на 24 часа, а с 6:00 до 23:00; шире — только если ночью что-то есть (мероприятие, задача, трекер занятия) или это сегодня и сейчас ночь (пользователь не спит): тогда границы расходятся на целые часы до этого времени (но не дальше 0:00–24:00). (2) Подписи под полосой (категории с длительностью, «Свободно …») убраны полностью; остались только часовые отметки шкалы. (3) Карточка ИПКД стоит выше полосы: сверху ИПКД, под ним полоса дня. Откат: today.js 23.0.
    Версия: 23.0 (10.12) — структурная правка: цветная полоса дня (`#todayDayBar`, `paintDayBar`, `barSegs`) — тонкая шкала 24 часов над лентой «Сегодня» (на большом экране — в первой колонке под заголовком; едет вместе с лентой при свайпе дней). Мероприятия календаря (цвет — свой у мероприятия или цвет личного/общего календаря), задачи календаря и трекеры занятий (тренировка, помодоро, чтение; цвета те же, что в календаре) закрашивают свои минуты; скрытые мероприятия не учитываются; при наложении главнее трекер, затем мероприятие, затем задача. Пустые места шкалы — штриховка: видны свободные окна. Красная черта — «сейчас» (только на сегодняшнем дне), риски каждые 6 часов. Под шкалой — подписи по категориям с длительностью (баланс дня) и строка «Свободно … · самое длинное окно …» (на сегодня — только то, что впереди). Перерисовывается вместе с лентой (`paintAuto`, раз в 20 с). Данные — `CalendarTab.dayCards` / `dayTrackers` (calendar.js 19.7, поле `own`). Карточка ИПКД теперь встаёт под полосой. Откат: today.js 22.0.
    Версия: 22.0 (10.12) — структурная правка: (1) фото и голосовые записи экрана «Сегодня» ходят между устройствами одного аккаунта по Wi-Fi / точке доступа (без интернета, обмен lansync.js): записи — каналом `todaymedia` (метка времени у каждой записи, удаление — «надгробием»), звук голосовых — файловым каналом `tvoi` (`voiceAdapter`, как видео задач), сами картинки фото едут уже существующим каналом `imgs`. Метки — localStorage `todayMediaLan_v1` {"p:<id>"|"v:<id>": {t, d}}. Фото теперь сохраняется под уникальным именем (`today-…`), чтобы картинка с другого устройства не затёрла чужую с тем же именем из галереи. (2) На большом экране (от 788 px, несколько колонок) заголовок «Сегодня, 12 декабря» стоит в начале ПЕРВОЙ колонки, а не над всеми: `placeTitle` переносит `#todayTitle` внутрь ленты и обратно при сужении окна; карточка ИПКД встаёт под ним; при свайпе дней заголовок едет вместе с лентой. Откат: today.js 21.1.
    Версия: 21.1 (10.12) — (1) на большом экране лента идёт до самого низа окна, под нижний ряд кнопок (место под него больше не резервируется); длинная карточка ИПКД получает эту высоту. (2) Удержание на самой фотографии — крестик в её правом верхнем углу, нажатие по нему удаляет фото. Откат: today.js 21.0.
@@ -408,12 +409,6 @@
       ".today-daybar-ticks span{position:absolute;top:0;-webkit-transform:translateX(-50%);transform:translateX(-50%);}" +
       ".today-daybar-ticks span:first-child{-webkit-transform:none;transform:none;}" +
       ".today-daybar-ticks span:last-child{-webkit-transform:translateX(-100%);transform:translateX(-100%);}" +
-      ".today-daybar-legend{display:-webkit-flex;display:flex;-webkit-flex-wrap:wrap;flex-wrap:wrap;margin-top:.1em;font-size:calc(var(--task-font-size,14px) * .8);line-height:1.35;}" +
-      ".today-daybar-chip{display:-webkit-inline-flex;display:inline-flex;-webkit-align-items:center;align-items:center;min-width:0;max-width:100%;margin:0 .9em .2em 0;}" +
-      ".today-daybar-chip i{display:block;-webkit-flex:none;flex:none;width:.85em;height:.85em;margin-right:.4em;border-radius:3px;box-shadow:inset 0 0 0 1px rgba(0,0,0,.18);}" +
-      ".today-daybar-chip span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}" +
-      ".today-daybar-chip b{-webkit-flex:none;flex:none;margin-left:.4em;font-weight:600;white-space:nowrap;}" +
-      ".today-daybar-free{margin-top:.05em;font-size:calc(var(--task-font-size,14px) * .8);line-height:1.35;opacity:.8;}" +
       ".tc-ipkd-lhead{font-style:italic;font-weight:700;margin:0 0 .65em;padding-bottom:.55em;border-bottom:1px solid rgba(141,120,223,.28);}" +
       ".tc-ipkd-lbody{font-style:normal;}";
     document.head.appendChild(st);
@@ -2683,41 +2678,38 @@
       var d = new Date(day.start + mn * 60000);
       return p2(d.getHours()) + ":" + p2(d.getMinutes());
     }
-    function pct(mn){ return (Math.round(mn / N * 10000) / 100) + "%"; }
     var isToday = !viewTs, nowM = isToday ? Math.min(N, Math.max(0, Math.floor((now - day.start) / 60000))) : 0;
-    var ahead = 0, bestA = -1, bestL = 0, runA = -1;
-    for(i = nowM; i <= N; i++){
-      if(i < N && cell[i] === undefined){ ahead++; if(runA < 0) runA = i; }
-      else if(runA >= 0){ if(i - runA > bestL){ bestL = i - runA; bestA = runA; } runA = -1; }
+    // окно шкалы: по умолчанию 6:00–23:00; расширяется (целыми часами), только если ночью что-то есть
+    // (кусок мероприятия/задачи/трекера или — на сегодня — сейчас ночь, значит, не спим). Дальше 0:00–24:00 не идёт.
+    function hourMin(h){ return Math.round((new Date(day.y, day.mo, day.d, h).getTime() - day.start) / 60000); }
+    var WA = hourMin(6), WB = hourMin(23), lo = 6, hi = 23;
+    function reach(a, b){ // минуты [a, b) дня, занятые чем-то
+      if(a < WA) lo = Math.min(lo, Math.max(0, Math.floor(a / 60)));
+      if(b > WB) hi = Math.max(hi, Math.min(24, Math.ceil(b / 60)));
     }
-    function hourPos(h){ return pct(Math.round((new Date(day.y, day.mo, day.d, h).getTime() - day.start) / 60000)); }
+    segs.forEach(function(sg){ reach((sg.s - day.start) / 60000, (sg.e - day.start) / 60000); });
+    if(isToday){ if(nowM < WA) reach(nowM, nowM); else if(nowM >= WB) reach(nowM, nowM + 1); }
+    var WSTART = hourMin(lo), WEND = hi >= 24 ? N : hourMin(hi), WLEN = Math.max(1, WEND - WSTART);
+    function pct(mn){ return (Math.round((mn - WSTART) / WLEN * 10000) / 100) + "%"; }
+    function hourPos(h){ return pct(hourMin(h)); }
     var html = '<div class="today-daybar-track">';
     runs.forEach(function(r){
-      html += '<i class="today-daybar-seg" style="left:' + pct(r.a) + ';width:' + pct(r.b - r.a) + ';background:' + esc(r.color) + '" title="' + esc(lab(r.key) + " · " + hm(r.a) + "–" + hm(r.b)) + '"></i>';
+      var ra = Math.max(r.a, WSTART), rb = Math.min(r.b, WEND);
+      if(!(rb > ra)) return;
+      html += '<i class="today-daybar-seg" style="left:' + pct(ra) + ';width:' + (Math.round((rb - ra) / WLEN * 10000) / 100) + '%;background:' + esc(r.color) + '" title="' + esc(lab(r.key) + " · " + hm(r.a) + "–" + hm(r.b)) + '"></i>';
     });
-    [6, 12, 18].forEach(function(h){ html += '<i class="today-daybar-grid" style="left:' + hourPos(h) + '"></i>'; });
-    if(isToday) html += '<i class="today-daybar-now" style="left:' + pct(nowM) + '"></i>';
+    var ticks = [lo];
+    [6, 12, 18].forEach(function(h){ if(h - lo >= 2 && hi - h >= 2) ticks.push(h); });
+    ticks.push(hi);
+    ticks.forEach(function(h, k){ if(k > 0 && k < ticks.length - 1) html += '<i class="today-daybar-grid" style="left:' + hourPos(h) + '"></i>'; });
+    if(isToday && nowM >= WSTART && nowM <= WEND) html += '<i class="today-daybar-now" style="left:' + pct(nowM) + '"></i>';
     html += '</div><div class="today-daybar-ticks">';
-    [0, 6, 12, 18, 24].forEach(function(h){ html += '<span style="left:' + (h === 24 ? "100%" : hourPos(h)) + '">' + h + '</span>'; });
+    ticks.forEach(function(h, k){ html += '<span style="left:' + (k === ticks.length - 1 ? "100%" : (k === 0 ? "0%" : hourPos(h))) + '">' + h + '</span>'; });
     html += '</div>';
-    var keys = Object.keys(meta).sort(function(a, b){ return meta[b].min - meta[a].min; });
-    if(keys.length){
-      html += '<div class="today-daybar-legend">';
-      keys.slice(0, 8).forEach(function(k){
-        html += '<span class="today-daybar-chip"><i style="background:' + esc(meta[k].color) + '"></i><span>' + esc(lab(k)) + '</span><b>' + barDur(meta[k].min) + '</b></span>';
-      });
-      if(keys.length > 8) html += '<span class="today-daybar-chip"><span>ещё ' + (keys.length - 8) + '</span></span>';
-      html += '</div>';
-    }
-    var txt;
-    if(!(isToday ? ahead : free)) txt = isToday ? "Впереди свободного времени нет" : "Свободного времени нет";
-    else txt = (isToday ? "Свободно впереди " : "Свободно ") + barDur(isToday ? ahead : free) + (bestL >= 30 ? " · самое длинное окно " + hm(bestA) + "–" + hm(bestA + bestL) + " (" + barDur(bestL) + ")" : "");
-    if(!runs.length) txt = "Ничего не отмечено · " + txt;
-    html += '<div class="today-daybar-free">' + esc(txt) + '</div>';
     if(bar.__sig === html) return;
     bar.__sig = html;
     bar.innerHTML = html;
-    bar.setAttribute("aria-label", "Полоса дня: " + txt);
+    bar.setAttribute("aria-label", "Полоса дня");
   }
 
   function paintAuto(){
@@ -3126,8 +3118,9 @@
     }
     // первым в обёртке — выше колонки календаря (она float:right и вставлена первой), поэтому карточка на всю ширину, а колонка начинается под ней
     var ttl = document.getElementById("todayTitle"), dbar = document.getElementById(BAR_ID);
-    var after = (dbar && dbar.parentNode === g.parentNode) ? dbar : ((ttl && ttl.parentNode === g.parentNode) ? ttl : null); // под полосой дня; на большом экране заголовок лежит в ленте — полоса под ним
-    g.parentNode.insertBefore(row, after ? after.nextSibling : g.parentNode.firstChild);
+    // ИПКД — выше полосы дня (сверху ИПКД, под ним полоса); на большом экране заголовок лежит в ленте — ИПКД под ним
+    if(dbar && dbar.parentNode === g.parentNode) g.parentNode.insertBefore(row, dbar);
+    else g.parentNode.insertBefore(row, (ttl && ttl.parentNode === g.parentNode) ? ttl.nextSibling : g.parentNode.firstChild);
     if(g.parentNode.className.indexOf("today-has-ipkd") < 0) g.parentNode.className += " today-has-ipkd";
     applyOpenStates();
     relayout();
