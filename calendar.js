@@ -1,5 +1,6 @@
 /* ===========================================================================
    calendar.js
+   Версия: 19.7 (10.12) — `CalendarTab.dayCards` отдаёт ещё поле `own` — собственный цвет мероприятия ("#rrggbb", из палитры формы) или пусто (у задач и мероприятий с цветом календаря); нужно цветной полосе дня на экране «Сегодня» (today.js 23.0). Остальное без изменений. Откат: calendar.js 19.6.
    Версия: 19.6 (10.12) — `CalendarTab.addTask(title, at, tab)`: задача календаря без формы (быстрая задача из меню «+» экрана «Сегодня», today.js 20.0) — сама задача создаётся на вкладке `tab` (my.js отдаёт «Входящие»), запись календаря та же, что у задачи из формы (`kind:"task"`, личный календарь, начало = конец = at). Откат: calendar.js 19.5.
    Версия: 19.5 (09.12) — нажатие на дату дня в шапке недели открывает экран «Сегодня» этого дня (my.js 184.2, `openDayScreenFromCalendar`), а не заметку дня; сама шапка и обратный вызов `setOpenToday` те же. Откат: calendar.js 19.4.
    Версия: 19.4 (09.12) — в форме мероприятия палитра «Цвет события» (поле записи `color`, "#rrggbb"; пустой квадрат — цвет календаря): красит только это мероприятие, главнее цветов календаря, скрытых и прошедших (`evColorOf`, `evBlockCss`). У серии — вопрос «Только это» / «Это и все последующие». Откат: calendar.js 19.3.
@@ -2162,7 +2163,7 @@
   }
 
   // карточки сегодняшнего дня для экрана «Сегодня» (today.js): те же куски, что в колонке дня (`weekSegments(day, 1)`), без трекеров.
-  // [{id, at, end, title, cls (cal-c-… [cal-hid]), css (цвет прошедшего — как у блока календаря), past, task}] по возрастанию начала
+  // [{id, at, end, title, cls (cal-c-… [cal-hid]), css (цвет прошедшего — как у блока календаря), own (свой цвет мероприятия "#rrggbb" или ""), past, task}] по возрастанию начала
   function dayCardsList(dayTs){
     try{ if(window.__ltEnsureCalendarStore) window.__ltEnsureCalendarStore(); }catch(e){}
     importLegacy(); hiddenIds = null; loadColors(); applyUserColors();
@@ -2173,7 +2174,7 @@
       out.push({
         id: String(sg.ev.id), at: sg.at, end: sg.at + sg.dur, title: String(sg.ev.title || ""), task: isTask(sg.ev), tid: isTask(sg.ev) ? String(sg.ev.taskId) : "",
         cls: "cal-c-" + (isTask(sg.ev) ? "task" : calOf(sg.ev)) + (hid ? " cal-hid" : ""),
-        css: evBlockCss(sg.ev) || (over && usePastColor(hid) ? pastBlockCss() : ""), past: over,
+        css: evBlockCss(sg.ev) || (over && usePastColor(hid) ? pastBlockCss() : ""), own: evColorOf(sg.ev), past: over,
         mediaHtml: (!isTask(sg.ev) && Array.isArray(sg.ev.media) && sg.ev.media.length && TASKS && TASKS.mediaHtml) ? TASKS.mediaHtml(sg.ev.media) : ""
       });
     });

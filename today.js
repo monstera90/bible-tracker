@@ -1,5 +1,6 @@
 /* ===========================================================================
    today.js
+   Версия: 23.0 (10.12) — структурная правка: цветная полоса дня (`#todayDayBar`, `paintDayBar`, `barSegs`) — тонкая шкала 24 часов над лентой «Сегодня» (на большом экране — в первой колонке под заголовком; едет вместе с лентой при свайпе дней). Мероприятия календаря (цвет — свой у мероприятия или цвет личного/общего календаря), задачи календаря и трекеры занятий (тренировка, помодоро, чтение; цвета те же, что в календаре) закрашивают свои минуты; скрытые мероприятия не учитываются; при наложении главнее трекер, затем мероприятие, затем задача. Пустые места шкалы — штриховка: видны свободные окна. Красная черта — «сейчас» (только на сегодняшнем дне), риски каждые 6 часов. Под шкалой — подписи по категориям с длительностью (баланс дня) и строка «Свободно … · самое длинное окно …» (на сегодня — только то, что впереди). Перерисовывается вместе с лентой (`paintAuto`, раз в 20 с). Данные — `CalendarTab.dayCards` / `dayTrackers` (calendar.js 19.7, поле `own`). Карточка ИПКД теперь встаёт под полосой. Откат: today.js 22.0.
    Версия: 22.0 (10.12) — структурная правка: (1) фото и голосовые записи экрана «Сегодня» ходят между устройствами одного аккаунта по Wi-Fi / точке доступа (без интернета, обмен lansync.js): записи — каналом `todaymedia` (метка времени у каждой записи, удаление — «надгробием»), звук голосовых — файловым каналом `tvoi` (`voiceAdapter`, как видео задач), сами картинки фото едут уже существующим каналом `imgs`. Метки — localStorage `todayMediaLan_v1` {"p:<id>"|"v:<id>": {t, d}}. Фото теперь сохраняется под уникальным именем (`today-…`), чтобы картинка с другого устройства не затёрла чужую с тем же именем из галереи. (2) На большом экране (от 788 px, несколько колонок) заголовок «Сегодня, 12 декабря» стоит в начале ПЕРВОЙ колонки, а не над всеми: `placeTitle` переносит `#todayTitle` внутрь ленты и обратно при сужении окна; карточка ИПКД встаёт под ним; при свайпе дней заголовок едет вместе с лентой. Откат: today.js 21.1.
    Версия: 21.1 (10.12) — (1) на большом экране лента идёт до самого низа окна, под нижний ряд кнопок (место под него больше не резервируется); длинная карточка ИПКД получает эту высоту. (2) Удержание на самой фотографии — крестик в её правом верхнем углу, нажатие по нему удаляет фото. Откат: today.js 21.0.
    Версия: 21.0 (10.12) — структурная правка: в меню «+» экрана «Сегодня» (и экрана дня) новая плитка «Голосовая запись» (пиктограмма микрофона того же вида, что у остальных плиток). Нажатие на плитку сразу начинает запись с микрофона; в меню остаётся полоска с временем записи и двумя кнопками: «пауза/продолжить» и «стоп». Остановка (или закрытие меню во время записи) сохраняет запись. В ленте запись встаёт по времени НАЧАЛА записи (на другом дне — то же время суток этого дня) длинной узкой карточкой: слева кнопка «играть» (во время звучания она становится «паузой»), дальше полоса прогресса, которую можно перематывать, и длительность. Одновременно звучит одна запись. Удержание на карточке — справа крестик, нажатие на него удаляет запись без подтверждения (как у фото). Звук хранится в IndexedDB `todayVoiceDB_v1` (хранилище `clips`, ArrayBuffer), список записей — localStorage `todayVoices_v1` [{id, at, dur, mime}], только на этом устройстве (как фото и записи дневника). Новый вид в фильтре карточек — «Голосовые записи»; запись вкладывается внутрь мероприятия/помодоро, как фото. Нужны разрешение RECORD_AUDIO и ответ на запрос микрофона в MainActivity.kt (в этом же выпуске). Откат: today.js 20.0.
@@ -396,6 +397,23 @@
       "}" +
       "@media (min-width:1182px){.today-cards-tab{-webkit-column-count:3;column-count:3;}}" +
       "@media (min-width:1576px){.today-cards-tab{-webkit-column-count:4;column-count:4;}}" +
+      // цветная полоса дня (today.js 23.0): шкала 24 часов; пустые места — штриховка, «сейчас» — красная черта, подписи по категориям под шкалой
+      ".today-daybar{display:block;margin:0 0 .7em;padding:0 2px;box-sizing:border-box;-webkit-column-break-inside:avoid;break-inside:avoid;-webkit-column-break-after:avoid;break-after:avoid;}" +
+      ".today-daybar:empty{display:none;}" +
+      ".today-daybar-track{position:relative;height:14px;border-radius:7px;overflow:hidden;box-shadow:inset 0 0 0 1px rgba(128,128,128,.32);background:repeating-linear-gradient(135deg,rgba(128,128,128,.20) 0,rgba(128,128,128,.20) 4px,rgba(128,128,128,.07) 4px,rgba(128,128,128,.07) 8px);}" +
+      ".today-daybar-seg{position:absolute;top:0;bottom:0;display:block;}" +
+      ".today-daybar-grid{position:absolute;top:0;bottom:0;width:1px;margin-left:-.5px;background:rgba(0,0,0,.28);z-index:1;}" +
+      ".today-daybar-now{position:absolute;top:0;bottom:0;width:3px;margin-left:-1.5px;background:#e53935;box-shadow:0 0 0 1px rgba(255,255,255,.75);z-index:2;}" +
+      ".today-daybar-ticks{position:relative;height:1.35em;margin-top:2px;font-size:calc(var(--task-font-size,14px) * .7);line-height:1.35em;opacity:.7;}" +
+      ".today-daybar-ticks span{position:absolute;top:0;-webkit-transform:translateX(-50%);transform:translateX(-50%);}" +
+      ".today-daybar-ticks span:first-child{-webkit-transform:none;transform:none;}" +
+      ".today-daybar-ticks span:last-child{-webkit-transform:translateX(-100%);transform:translateX(-100%);}" +
+      ".today-daybar-legend{display:-webkit-flex;display:flex;-webkit-flex-wrap:wrap;flex-wrap:wrap;margin-top:.1em;font-size:calc(var(--task-font-size,14px) * .8);line-height:1.35;}" +
+      ".today-daybar-chip{display:-webkit-inline-flex;display:inline-flex;-webkit-align-items:center;align-items:center;min-width:0;max-width:100%;margin:0 .9em .2em 0;}" +
+      ".today-daybar-chip i{display:block;-webkit-flex:none;flex:none;width:.85em;height:.85em;margin-right:.4em;border-radius:3px;box-shadow:inset 0 0 0 1px rgba(0,0,0,.18);}" +
+      ".today-daybar-chip span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}" +
+      ".today-daybar-chip b{-webkit-flex:none;flex:none;margin-left:.4em;font-weight:600;white-space:nowrap;}" +
+      ".today-daybar-free{margin-top:.05em;font-size:calc(var(--task-font-size,14px) * .8);line-height:1.35;opacity:.8;}" +
       ".tc-ipkd-lhead{font-style:italic;font-weight:700;margin:0 0 .65em;padding-bottom:.55em;border-bottom:1px solid rgba(141,120,223,.28);}" +
       ".tc-ipkd-lbody{font-style:normal;}";
     document.head.appendChild(st);
@@ -2598,9 +2616,114 @@
     else if(el && el.parentNode) el.parentNode.removeChild(el);
   }
   // блок под сеткой карточек; пусто — блока нет (как у карточки «ИПКД»: ни заголовка, ни пустого места)
+  // ---- цветная полоса дня (today.js 23.0): тонкая шкала суток над лентой. Закрашены минуты мероприятий календаря, задач календаря и трекеров занятий;
+  // пустые места штрихуются — свободные окна видны сразу. Подписи по категориям с длительностью — баланс дня. Скрытые мероприятия не учитываются.
+  var BAR_ID = "todayDayBar";
+  var BAR_TRK = { workout: "Тренировка", pomodoro: "Помодоро", read: "Чтение" };
+  function barDur(m){
+    m = Math.round(m);
+    if(m < 60) return m + " мин";
+    var h = Math.floor(m / 60), r = m % 60;
+    return h + " ч" + (r ? " " + r + " мин" : "");
+  }
+  // куски дня: [{s, e, pri (чем больше — тем главнее при наложении), key, label, color, title}]
+  function barSegs(day){
+    var CT = window.CalendarTab, out = [], base = viewTs || Date.now(), list = [], trk = [];
+    if(!CT) return out;
+    try{ if(typeof CT.dayCards === "function") list = CT.dayCards(base) || []; }catch(e){ list = []; }
+    list.forEach(function(c){
+      if(!c || /\bcal-hid\b/.test(c.cls || "")) return;
+      var s = Math.max(Number(c.at) || 0, day.start), e = Math.min(Number(c.end) || 0, day.end);
+      if(!(e > s)) return;
+      if(c.task){ out.push({ s: s, e: e, pri: 1, key: "task", label: "Задачи", color: "var(--cal-task)", title: "" }); return; }
+      var own = /^#[0-9a-f]{6}$/i.test(c.own || "") ? String(c.own).toLowerCase() : "";
+      var shared = /\bcal-c-shared\b/.test(c.cls || "");
+      out.push({ s: s, e: e, pri: 2, key: own ? "own:" + own : (shared ? "shared" : "personal"), label: own ? "" : (shared ? "Общий календарь" : "Личный календарь"), color: own || (shared ? "var(--cal-shared)" : "var(--cal-personal)"), title: String(c.title || "") });
+    });
+    try{ if(typeof CT.dayTrackers === "function") trk = CT.dayTrackers(base) || []; }catch(e){ trk = []; }
+    trk.forEach(function(t){
+      if(!t) return;
+      var s = Math.max(Number(t.start) || 0, day.start), e = Math.min(Number(t.end) || 0, day.end);
+      if(!(e > s)) return;
+      var src = String(t.src || "").replace(/[^a-z0-9_-]/gi, "");
+      out.push({ s: s, e: e, pri: 3, key: "trk:" + src, label: BAR_TRK[src] || String(t.label || "Занятие"), color: "var(--cal-trk-" + src + ", var(--cal-trk))", title: "" });
+    });
+    return out;
+  }
+  function paintDayBar(){
+    var bar = document.getElementById(BAR_ID);
+    if(!bar) return;
+    var day = dayInfo(), now = Date.now(), span = day.end - day.start, N = Math.round(span / 60000), i;
+    if(!(N > 0)) return;
+    var segs = barSegs(day), cell = new Array(N);
+    segs.sort(function(a, b){ return a.pri - b.pri || a.s - b.s; });
+    segs.forEach(function(sg, k){
+      var a = Math.max(0, Math.floor((sg.s - day.start) / 60000)), b = Math.min(N, Math.ceil((sg.e - day.start) / 60000));
+      for(i = a; i < b; i++) cell[i] = k;
+    });
+    var runs = [], meta = {}, free = 0, cur = null;
+    for(i = 0; i < N; i++){
+      var sg = cell[i] === undefined ? null : segs[cell[i]];
+      if(!sg){ free++; cur = null; continue; }
+      var m = meta[sg.key] || (meta[sg.key] = { label: sg.label, color: sg.color, min: 0, titles: {} });
+      m.min++;
+      if(sg.title) m.titles[sg.title] = (m.titles[sg.title] || 0) + 1;
+      if(cur && cur.key === sg.key) cur.b = i + 1;
+      else{ cur = { key: sg.key, a: i, b: i + 1, color: sg.color }; runs.push(cur); }
+    }
+    function lab(key){
+      var m = meta[key];
+      if(m.label) return m.label;
+      var best = "", bn = -1, n = 0, t;
+      for(t in m.titles){ n++; if(m.titles[t] > bn){ bn = m.titles[t]; best = t; } }
+      return !n ? "Мероприятия" : (n > 1 ? best + " +" + (n - 1) : best);
+    }
+    function hm(mn){
+      if(mn >= N) return "24:00";
+      var d = new Date(day.start + mn * 60000);
+      return p2(d.getHours()) + ":" + p2(d.getMinutes());
+    }
+    function pct(mn){ return (Math.round(mn / N * 10000) / 100) + "%"; }
+    var isToday = !viewTs, nowM = isToday ? Math.min(N, Math.max(0, Math.floor((now - day.start) / 60000))) : 0;
+    var ahead = 0, bestA = -1, bestL = 0, runA = -1;
+    for(i = nowM; i <= N; i++){
+      if(i < N && cell[i] === undefined){ ahead++; if(runA < 0) runA = i; }
+      else if(runA >= 0){ if(i - runA > bestL){ bestL = i - runA; bestA = runA; } runA = -1; }
+    }
+    function hourPos(h){ return pct(Math.round((new Date(day.y, day.mo, day.d, h).getTime() - day.start) / 60000)); }
+    var html = '<div class="today-daybar-track">';
+    runs.forEach(function(r){
+      html += '<i class="today-daybar-seg" style="left:' + pct(r.a) + ';width:' + pct(r.b - r.a) + ';background:' + esc(r.color) + '" title="' + esc(lab(r.key) + " · " + hm(r.a) + "–" + hm(r.b)) + '"></i>';
+    });
+    [6, 12, 18].forEach(function(h){ html += '<i class="today-daybar-grid" style="left:' + hourPos(h) + '"></i>'; });
+    if(isToday) html += '<i class="today-daybar-now" style="left:' + pct(nowM) + '"></i>';
+    html += '</div><div class="today-daybar-ticks">';
+    [0, 6, 12, 18, 24].forEach(function(h){ html += '<span style="left:' + (h === 24 ? "100%" : hourPos(h)) + '">' + h + '</span>'; });
+    html += '</div>';
+    var keys = Object.keys(meta).sort(function(a, b){ return meta[b].min - meta[a].min; });
+    if(keys.length){
+      html += '<div class="today-daybar-legend">';
+      keys.slice(0, 8).forEach(function(k){
+        html += '<span class="today-daybar-chip"><i style="background:' + esc(meta[k].color) + '"></i><span>' + esc(lab(k)) + '</span><b>' + barDur(meta[k].min) + '</b></span>';
+      });
+      if(keys.length > 8) html += '<span class="today-daybar-chip"><span>ещё ' + (keys.length - 8) + '</span></span>';
+      html += '</div>';
+    }
+    var txt;
+    if(!(isToday ? ahead : free)) txt = isToday ? "Впереди свободного времени нет" : "Свободного времени нет";
+    else txt = (isToday ? "Свободно впереди " : "Свободно ") + barDur(isToday ? ahead : free) + (bestL >= 30 ? " · самое длинное окно " + hm(bestA) + "–" + hm(bestA + bestL) + " (" + barDur(bestL) + ")" : "");
+    if(!runs.length) txt = "Ничего не отмечено · " + txt;
+    html += '<div class="today-daybar-free">' + esc(txt) + '</div>';
+    if(bar.__sig === html) return;
+    bar.__sig = html;
+    bar.innerHTML = html;
+    bar.setAttribute("aria-label", "Полоса дня: " + txt);
+  }
+
   function paintAuto(){
     var g = grid();
     if(!g || !g.parentNode) return;
+    try{ paintDayBar(); }catch(e){} // полоса дня сама по себе: сбой в ней ленту не трогает
     var host = g.parentNode, box = document.getElementById(AUTO_ID);
     var items = collectAuto();
     pt("  сбор данных");
@@ -3002,8 +3125,9 @@
       row.className += " today-ipkd-has-long";
     }
     // первым в обёртке — выше колонки календаря (она float:right и вставлена первой), поэтому карточка на всю ширину, а колонка начинается под ней
-    var ttl = document.getElementById("todayTitle");
-    g.parentNode.insertBefore(row, (ttl && ttl.parentNode === g.parentNode) ? ttl.nextSibling : g.parentNode.firstChild); // на большом экране заголовок лежит в ленте — карточка под ним
+    var ttl = document.getElementById("todayTitle"), dbar = document.getElementById(BAR_ID);
+    var after = (dbar && dbar.parentNode === g.parentNode) ? dbar : ((ttl && ttl.parentNode === g.parentNode) ? ttl : null); // под полосой дня; на большом экране заголовок лежит в ленте — полоса под ним
+    g.parentNode.insertBefore(row, after ? after.nextSibling : g.parentNode.firstChild);
     if(g.parentNode.className.indexOf("today-has-ipkd") < 0) g.parentNode.className += " today-has-ipkd";
     applyOpenStates();
     relayout();
@@ -3093,7 +3217,7 @@
     // обёртка и сетка — те же классы, что у вкладки «Карточки предметов»: поля и ширина карточки совпадают
     c.innerHTML =
       '<h3 class="common-tab-title" id="todayTitle"></h3>' +
-      '<div class="mdeditor-tab item-cards-tab today-cards-tab"><div class="item-cards-grid" id="' + GRID_ID + '"></div></div>' +
+      '<div class="mdeditor-tab item-cards-tab today-cards-tab"><div class="today-daybar" id="todayDayBar"></div><div class="item-cards-grid" id="' + GRID_ID + '"></div></div>' +
       '<div class="mdeditor-fab-row fab-row-ext">' +
       '<button type="button" class="mdeditor-fab-btn" id="todayToggleBtn"></button>' +
       '<span class="today-flt-wrap"><button type="button" class="mdeditor-fab-btn" id="' + FLT_BTN_ID + '" aria-haspopup="menu" aria-expanded="false" aria-label="Какие карточки показывать">' + FLT_SVG + '</button></span>' +
