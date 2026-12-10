@@ -1,5 +1,7 @@
 /* ===========================================================================
    automation.js
+   Версия: 4.3 (10.12)
+   4.3 (10.12): у событий Wi-Fi под списком сетей — ручной ввод названия («Вручную» + «Задать», можно Enter). Сохранённые сети Android приложениям не отдаёт (с Android 10), поэтому в списке есть не все запомненные телефоном сети; введённое имя пишется в карточку как есть (регистр и пробелы важны — как в списке Wi-Fi телефона) и появляется в списке выбора. Ввод доступен и без геолокации. Откат: automation.js 4.2.
    Версия: 4.2 (09.12)
    4.2 (09.12): служба доступности включена, но работает неправильно (поле `service.stuck` в automationGet: система её не запустила, она не видит окон или не принимает жесты) — блок «Служба доступности» пишет «Работает неправильно» и просит выключить разрешение и включить снова (кнопки «Открыть настройки доступности» и, на Android 13+, «Данные о приложении»); у старых сборок APK поля нет — остаётся прежний вид. Оболочка сама показывает окно при входе в приложение и уведомление (AutomationSchedule.promptIfStuck / markStuck). Откат: automation.js 4.1.
    4.1 (07.12): у собственных карточек два новых события — «Подключение к сети Wi-Fi» и «Отключение от сети Wi-Fi»: под выбором события появляется список сетей («Сеть»; мост automationWifiList — текущая, виденные ранее, найденные поиском), подсказки про доступ к геолокации (без неё Android не называет сети; мост automationWifiRequestPermission, итог window.__ltOnWifiPermission) и кнопка «Обновить список». Выбранная сеть хранится в карточке (поле ssid), карточку без сети включить нельзя. Откат: automation.js 4.0.
@@ -182,6 +184,7 @@
       ".aut-line .lbl{min-width:104px;}" +
       ".aut-line input[type=time],.aut-line select{font:inherit;font-size:16px;padding:5px 8px;border-radius:10px;border:1px solid var(--wood,#8f7fb8);background:#fff;color:var(--ink,#3b3350);}" +
       ".aut-line select{flex:1;min-width:0;}" +
+      ".aut-line input[type=text]{flex:1;min-width:0;font:inherit;font-size:16px;padding:5px 8px;border-radius:10px;border:1px solid var(--wood,#8f7fb8);background:#fff;color:var(--ink,#3b3350);}" +
       ".aut-line input[type=time]:disabled{opacity:.45;}" +
       ".aut-days{display:flex;flex-wrap:wrap;gap:5px;margin:2px 0 6px;}" +
       ".aut-day{font:inherit;font-size:12px;font-weight:700;min-width:38px;padding:7px 4px;border-radius:9px;border:1px solid var(--wood,#8f7fb8);" +
@@ -400,6 +403,9 @@
       opts += '<option value="' + esc(names[i]) + '"' + (cd.ssid === names[i] ? " selected" : "") + '>' + esc(names[i]) + (info.current === names[i] ? " (сейчас)" : "") + '</option>';
     }
     var h = '<label class="aut-line"><span class="lbl">Сеть</span><select class="aut-cssid">' + opts + '</select></label>';
+    h += '<div class="aut-line"><span class="lbl">Вручную</span><input type="text" class="aut-cssid-man" maxlength="64" placeholder="Название сети" autocapitalize="off" autocomplete="off" spellcheck="false">' +
+      '<button type="button" class="aut-btn" data-act="wifi-manual">Задать</button></div>' +
+      '<div class="aut-hint" style="margin:0 0 6px;">В списке не все сети: сохранённые в телефоне Android приложениям не отдаёт. Нужной нет — впишите название точно, как в настройках Wi-Fi (регистр важен).</div>';
     var perm = info.perm || "none";
     if(perm === "none"){
       h += '<div class="aut-hint" style="margin:0 0 6px;">Чтобы называть сети Wi-Fi, Android требует доступ к геолокации. Приложение использует его только для имени сети.</div>' +
@@ -753,6 +759,15 @@
     for(var q = 0; q < list.length; q++) if(list[q].id === id){ idx = q; break; }
     if(idx < 0) return;
     var cd = list[idx];
+    if(act === "wifi-manual"){
+      var mi = cardEl.querySelector(".aut-cssid-man");
+      var nm = mi ? String(mi.value || "").trim().slice(0, 64) : "";
+      if(!nm){ setStatus("Впишите название сети.", "err"); return; }
+      cd.ssid = nm;
+      wifiAt = 0;
+      saveCustom(list, "Сеть задана: " + nm + ".");
+      return;
+    }
     if(act === "ctile-add"){
       var okt = false;
       try{ okt = !!b.automationTeach("c:" + id); }catch(e){}
@@ -981,6 +996,13 @@
     });
     root.addEventListener("keydown", function(ev){
       var t = ev.target;
+      if(ev.key === "Enter" && t && t.classList && t.classList.contains("aut-cssid-man")){
+        ev.preventDefault();
+        var mb = up(t, "data-c");
+        var mbtn = mb ? mb.querySelector('[data-act="wifi-manual"]') : null;
+        if(mbtn) mbtn.click();
+        return;
+      }
       if(ev.key === "Enter" && t && t.classList && t.classList.contains("aut-devname")){
         ev.preventDefault();
         var btn = root.querySelector('[data-act="name-save"]');
