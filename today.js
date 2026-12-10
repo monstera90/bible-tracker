@@ -1,5 +1,6 @@
 /* ===========================================================================
    today.js
+   Версия: 19.3 (10.12) — (1) ИПКД — одна карточка, а не две: на большом экране (где лента идёт колонками) короткая карточка не стоит рядом с длинной — вместо двух одна длинная: сверху первый абзац (то, с чего открывается ИПКД), под ним текст следующего абзаца; на узком экране всё как было (одна короткая). Правило для всех карточек экрана: одна запись — одна карточка. (2) Лента на большом экране (от 788 px) строится колонками по порядку: сначала заполняется первая колонка сверху вниз, потом вторая, потом третья (CSS-колонки `column-fill:auto` в `.today-cards-tab`), а прокрутка — по горизонтали, а не сверху вниз: если карточки не уместились в видимые колонки, справа продолжаются следующие. Высота ленты — от верха ленты до нижнего ряда кнопок (`fitHost`, пересчитывается при повороте, смене размера текста, перерисовке). (3) Красная линия «сейчас» и строка «N задач выполнено» больше не занимают всю ширину — это карточки внутри одной колонки, линия стоит в той колонке, где проходит «сейчас». «Домик» крутит ленту по горизонтали к колонке с красной линией; «назад» с карты возвращает на прежнее место по горизонтали. Узкий экран (до 788 px) и старый WebView без колонок — прежняя прокрутка сверху вниз. Откат: today.js 19.2, sw.js v0.39.568.
    Версия: 19.2 (10.12) — вложенность в ленте «Сегодня»: то, что сделано внутри мероприятия календаря или помодоро, показывается внутри его блока. Мероприятие (фиолетовый и любой другой блок) и помодоро становятся длинной карточкой: прежняя строка — её шапка (цвет тот же), под ней в рамке по времени идут карточки того, что отмечено между началом и концом: задачи (выполненные и нет), привычки, записи дневника, погода, отметки дня. Правила: (1) помодоро главнее календаря — отметка, попавшая в помодоро, лежит в помодоро; (2) если мероприятие пересекается с помодоро, оно остаётся обычной строкой над/рядом (помодоро в календарь и календарь в помодоро не вкладываются, а отметки вне помодоро идут просто в ленте); (3) пустая карточка (внутри ничего не отмечено) выглядит как раньше; (4) серия «N задач выполнено» рвётся на границе блока — в разных мероприятиях и помодоро задачи считаются отдельными сериями; (5) всё пересчитывается при каждой перерисовке ленты: поменяли время мероприятия или удалили его — карточки сами переезжают на новое место. Будущие и без времени отметки не вкладываются. Откат: today.js 19.1.
    Версия: 19.1 (09.12) — с карточки ИПКД убраны надписи «ИПКД» (шапка раскрытой карточки) и «Открыть ИПКД ›» (таблетка внизу). Всё остальное (текст, раскрытие, второе нажатие открывает вкладку ИПКД) без изменений. Откат: today.js 19.0.
    Версия: 18.5 (09.12) — карточка ИПКД на «Сегодня» стала современнее: мягкий фиолетовый градиент вместо плоского фона, прозрачная рамка и лёгкая тень, значок-капля с градиентом и ореолом, стрелка в круге, «Открыть ИПКД ›» таблеткой, в раскрытом виде и в длинной карточке — просторнее строки и крупная кавычка-водяной знак внизу слева. Размеры, высоты и поведение (fitCompact, раскрытие, нажатие) не менялись, только оформление (`.tc-ipkd`, `.tc-ipkd-long`). Откат: today.js 18.4.
@@ -325,19 +326,25 @@
       ".today-nest-body > .today-auto-tc,.today-nest-body > .today-auto-diary,.today-nest-body > .today-auto-wx{padding:2px 0 4px;}" +
       ".today-nest-body > .tc-wrap{padding:2px 0 4px;overflow:visible;}" +
       ".today-nest-body > div{overflow:visible;}" +
-      // сетка колонок, как у карточек на вкладках задач (modals.css, `.task-grid-list`): одна колонка; от 788 px ширины окна — две, от 1182 — три, от 1576 — четыре.
-      // Порядок карточек не меняется (время идёт слева направо, потом строкой ниже). Красная линия «сейчас» и строка «N задач выполнено» (внутри неё раскрываются
-      // задачи) занимают всю строку сетки. Ширину карточки fitCompact/fitWeather берут от её ячейки (clientWidth), при повороте/изменении окна пересчитывает relayout.
-      // Только в media-запросах: на узких экранах и в старом WebView (Android 5.0, без CSS Grid) лента остаётся прежней одной колонкой.
+      // колонки ленты (today.js 19.3): от 788 px ширины окна — две колонки, от 1182 — три, от 1576 — четыре. Карточки идут ПО ПОРЯДКУ: сначала заполняется
+      // первая колонка сверху вниз, потом вторая, потом третья (`column-fill:auto` при заданной высоте ленты — её ставит `fitHost`), дальше колонки продолжаются
+      // справа за краем окна — лента прокручивается по горизонтали. Красная линия и строка «N задач выполнено» — обычные карточки внутри одной колонки
+      // (на всю ширину они больше не растягиваются). Только в media-запросах: на узких экранах и в старом WebView лента остаётся одной колонкой сверху вниз.
       "@media (min-width:788px){" +
-        ".today-auto{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));column-gap:8px;align-items:start;}" +
-        ".today-auto > .today-now,.today-auto > .today-auto-grp{grid-column:1 / -1;}" +
-        // ИПКД: короткая карточка — в первой колонке, длинная (следующий абзац) — во второй; ячейки той же ширины, что у карточек ленты ниже
-        ".today-ipkd-row{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));column-gap:8px;align-items:start;}" +
+        ".today-cards-tab{-webkit-column-count:2;column-count:2;-webkit-column-gap:8px;column-gap:8px;-webkit-column-fill:auto;column-fill:auto;overflow-x:auto;overflow-y:hidden;-webkit-overflow-scrolling:touch;scrollbar-width:none;-ms-overflow-style:none;flex:0 0 auto;box-sizing:border-box;}" +
+        ".today-cards-tab::-webkit-scrollbar{display:none;width:0;height:0;}" +
+        ".today-cards-tab .item-cards-grid:empty{display:none;}" +
+        ".today-auto{display:block;}" +
+        ".today-cards-tab > .today-ipkd-row,.today-auto > *{-webkit-column-break-inside:avoid;page-break-inside:avoid;break-inside:avoid;}" +
+        // ИПКД — одна карточка: на большом экране вместо короткой стоит длинная (первый абзац сверху, под ним следующий)
+        ".today-ipkd-row{display:block;}" +
+        ".today-ipkd-has-long .today-ipkd-cell:not(.today-ipkd-cell-long){display:none;}" +
         ".today-ipkd-cell-long{display:block;}" +
       "}" +
-      "@media (min-width:1182px){.today-auto,.today-ipkd-row{grid-template-columns:repeat(3,minmax(0,1fr));}}" +
-      "@media (min-width:1576px){.today-auto,.today-ipkd-row{grid-template-columns:repeat(4,minmax(0,1fr));}}";
+      "@media (min-width:1182px){.today-cards-tab{-webkit-column-count:3;column-count:3;}}" +
+      "@media (min-width:1576px){.today-cards-tab{-webkit-column-count:4;column-count:4;}}" +
+      ".tc-ipkd-lhead{font-style:italic;font-weight:700;margin:0 0 .65em;padding-bottom:.55em;border-bottom:1px solid rgba(141,120,223,.28);}" +
+      ".tc-ipkd-lbody{font-style:normal;}";
     document.head.appendChild(st);
   }
   function grid(){ return document.getElementById(GRID_ID); }
@@ -1635,7 +1642,13 @@
     for(var i = 0; i < faces.length; i++){
       var face = faces[i], par = face.parentNode, W = widths[i];
       if(!(W > 0)) continue;
-      if(face.getAttribute("data-long")){ face.style.minHeight = Math.round(W / ratio) + "px"; continue; } // длинная карточка ИПКД: не меньше раскрытой, дальше растёт по тексту
+      if(face.getAttribute("data-long")){ // длинная карточка ИПКД: не меньше раскрытой, дальше растёт по тексту; выше колонки не бывает — тогда текст внутри прокручивается
+        face.style.minHeight = Math.round(W / ratio) + "px";
+        face.style.maxHeight = ""; face.style.overflowY = "";
+        var hh = hOn() ? host.clientHeight : 0;
+        if(hh > 80 && face.scrollHeight > hh - 22){ face.style.maxHeight = (hh - 22) + "px"; face.style.overflowY = "auto"; }
+        continue;
+      }
       var H = Math.max(Hmin, Math.round(W / ratio / 4)), H4 = Math.max(H * 3, Math.round(W / ratio));
       var open = face.classList.contains("tc-open"), reg = !!face.getAttribute("data-reg");
       var head = face.querySelector(".tc-head"), badge = face.querySelector(".tc-badge");
@@ -1684,7 +1697,32 @@
   // Лента строится не за один кадр (карточки, колонки, подгонка размеров), поэтому позицию ставим несколько раз;
   // как только человек сам коснулся экрана — больше не трогаем.
   function scrollHost(){ return document.getElementById("settingsTabContent"); }
-  function savedScroll(){ var c = scrollHost(); return c ? c.scrollTop : 0; }
+  // большой экран: лента — колонки с горизонтальной прокруткой (прокручивается сама `.today-cards-tab`, а не окно); иначе — как раньше, сверху вниз
+  function hOn(){ try{ return !!(window.matchMedia && window.matchMedia("(min-width:788px)").matches); }catch(e){ return false; } }
+  function hostEl(){ var g = grid(); return g ? g.parentNode : null; }
+  function scrollEl(){ var h = hOn() ? hostEl() : null; return h || scrollHost(); }
+  function scrollPos(el){ return (el && el !== scrollHost()) ? el.scrollLeft : (el ? el.scrollTop : 0); }
+  function scrollPut(el, v){ if(!el) return; if(el !== scrollHost()) el.scrollLeft = v; else el.scrollTop = v; }
+  function scrollSmooth(el, v){
+    if(!el) return;
+    var horiz = el !== scrollHost();
+    try{ el.scrollTo(horiz ? { left: v, behavior: "smooth" } : { top: v, behavior: "smooth" }); }catch(e){ scrollPut(el, v); }
+  }
+  // высота ленты на большом экране: от её верха до нижнего ряда кнопок — от неё колонки заполняются сверху вниз и уходят вправо
+  function fitHost(){
+    var host = hostEl(), c = scrollHost();
+    if(!host || !c) return;
+    if(!hOn()){ host.style.height = ""; return; }
+    if(anyCardEditing()) return; // правка в карточке (клавиатура меняет высоту окна): колонки не перестраиваем
+    if(c.scrollTop) c.scrollTop = 0;
+    var cr = c.getBoundingClientRect(), hr = host.getBoundingClientRect();
+    var fab = c.querySelector(".mdeditor-fab-row"), reserve = 52;
+    if(fab){ var fr = fab.getBoundingClientRect(); if(fr.height > 0) reserve = Math.max(0, cr.bottom - fr.top) + 6; }
+    var h = Math.floor(cr.bottom - hr.top - reserve);
+    if(!(h > 0)) return;
+    host.style.height = Math.max(160, h) + "px";
+  }
+  function savedScroll(){ return scrollPos(scrollEl()); }
   function restoreScroll(top){
     var c = scrollHost();
     if(!c || !(top > 0)) return;
@@ -1697,7 +1735,8 @@
       if(stop) return;
       var el = scrollHost();
       if(el !== c || !document.body.contains(c)){ halt(); return; } // ушли на другой экран
-      if(Math.abs(c.scrollTop - top) > 0.5) c.scrollTop = top;
+      var tg = scrollEl();
+      if(tg && Math.abs(scrollPos(tg) - top) > 0.5) scrollPut(tg, top);
     }
     apply();
     if(window.requestAnimationFrame) requestAnimationFrame(apply);
@@ -1994,12 +2033,23 @@
   function scrollToDiary(){
     var c = scrollHost(), w = diaryActiveId ? diaryWrap(diaryActiveId) : null;
     if(!c || !w) return;
+    if(hOn() && hostEl()){ // колонки: к колонке, где стоит запись
+      var hh = hostEl(), lf = Math.max(0, w.getBoundingClientRect().left - hh.getBoundingClientRect().left + hh.scrollLeft - 4);
+      scrollSmooth(hh, lf);
+      return;
+    }
     var top = Math.max(0, w.getBoundingClientRect().top - c.getBoundingClientRect().top + c.scrollTop - Math.round(c.clientHeight * 0.3));
     try{ c.scrollTo({ top: top, behavior: "smooth" }); }catch(e){ c.scrollTop = top; }
   }
   function scrollToNow(){
     var c = document.getElementById("settingsTabContent"), line = document.getElementById(NOW_ID);
     if(!c) return;
+    if(hOn() && hostEl()){ // колонки: к колонке, где проходит красная линия (линия — карточка внутри одной колонки)
+      var hh = hostEl(), lf = 0;
+      if(line) lf = Math.max(0, line.getBoundingClientRect().left - hh.getBoundingClientRect().left + hh.scrollLeft - 4);
+      scrollSmooth(hh, lf);
+      return;
+    }
     var top = 0;
     if(line) top = Math.max(0, line.getBoundingClientRect().top - c.getBoundingClientRect().top + c.scrollTop - Math.round(c.clientHeight * 0.35));
     try{ c.scrollTo({ top: top, behavior: "smooth" }); }catch(e){ c.scrollTop = top; }
@@ -2021,6 +2071,7 @@
   function relayoutRun(){
     var g = grid();
     if(g && api && api.applySize) api.applySize(g);
+    fitHost();
     sizeDiaryBtn();
     sizeAddTiles();
     fitCompact();
@@ -2073,10 +2124,18 @@
       long.setAttribute("data-k", "ipkd-long");
       long.setAttribute("data-nochev", "1");
       long.setAttribute("data-long", "1");
-      long.textContent = String(next);
+      // одна карточка вместо двух: сверху первый абзац (с него открывается ИПКД), под ним следующий
+      var lh = document.createElement("div"), lb = document.createElement("div");
+      lh.className = "tc-ipkd-lhead";
+      lb.className = "tc-ipkd-lbody";
+      lh.textContent = String(text).replace(/\s+/g, " ").trim();
+      lb.textContent = String(next);
+      long.appendChild(lh);
+      long.appendChild(lb);
       long.addEventListener("click", guarded(function(){ if(typeof ipkdGo === "function") ipkdGo(); }));
       cell2.appendChild(long);
       row.appendChild(cell2);
+      row.className += " today-ipkd-has-long";
     }
     // первым в обёртке — выше колонки календаря (она float:right и вставлена первой), поэтому карточка на всю ширину, а колонка начинается под ней
     g.parentNode.insertBefore(row, g.parentNode.firstChild);
