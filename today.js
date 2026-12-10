@@ -1,5 +1,6 @@
 /* ===========================================================================
    today.js
+   Версия: 22.0 (10.12) — структурная правка: (1) фото и голосовые записи экрана «Сегодня» ходят между устройствами одного аккаунта по Wi-Fi / точке доступа (без интернета, обмен lansync.js): записи — каналом `todaymedia` (метка времени у каждой записи, удаление — «надгробием»), звук голосовых — файловым каналом `tvoi` (`voiceAdapter`, как видео задач), сами картинки фото едут уже существующим каналом `imgs`. Метки — localStorage `todayMediaLan_v1` {"p:<id>"|"v:<id>": {t, d}}. Фото теперь сохраняется под уникальным именем (`today-…`), чтобы картинка с другого устройства не затёрла чужую с тем же именем из галереи. (2) На большом экране (от 788 px, несколько колонок) заголовок «Сегодня, 12 декабря» стоит в начале ПЕРВОЙ колонки, а не над всеми: `placeTitle` переносит `#todayTitle` внутрь ленты и обратно при сужении окна; карточка ИПКД встаёт под ним; при свайпе дней заголовок едет вместе с лентой. Откат: today.js 21.1.
    Версия: 21.1 (10.12) — (1) на большом экране лента идёт до самого низа окна, под нижний ряд кнопок (место под него больше не резервируется); длинная карточка ИПКД получает эту высоту. (2) Удержание на самой фотографии — крестик в её правом верхнем углу, нажатие по нему удаляет фото. Откат: today.js 21.0.
    Версия: 21.0 (10.12) — структурная правка: в меню «+» экрана «Сегодня» (и экрана дня) новая плитка «Голосовая запись» (пиктограмма микрофона того же вида, что у остальных плиток). Нажатие на плитку сразу начинает запись с микрофона; в меню остаётся полоска с временем записи и двумя кнопками: «пауза/продолжить» и «стоп». Остановка (или закрытие меню во время записи) сохраняет запись. В ленте запись встаёт по времени НАЧАЛА записи (на другом дне — то же время суток этого дня) длинной узкой карточкой: слева кнопка «играть» (во время звучания она становится «паузой»), дальше полоса прогресса, которую можно перематывать, и длительность. Одновременно звучит одна запись. Удержание на карточке — справа крестик, нажатие на него удаляет запись без подтверждения (как у фото). Звук хранится в IndexedDB `todayVoiceDB_v1` (хранилище `clips`, ArrayBuffer), список записей — localStorage `todayVoices_v1` [{id, at, dur, mime}], только на этом устройстве (как фото и записи дневника). Новый вид в фильтре карточек — «Голосовые записи»; запись вкладывается внутрь мероприятия/помодоро, как фото. Нужны разрешение RECORD_AUDIO и ответ на запрос микрофона в MainActivity.kt (в этом же выпуске). Откат: today.js 20.0.
    Версия: 20.0 (10.12) — структурная правка: в меню «+» экрана «Сегодня» (и экрана дня) три новые плитки того же вида, что плитка записи дневника (то же лицо карточки «Мой дневник», своя пиктограмма). (1) «Настроение»: плитка раскрывает в том же меню восемь плиток-смайлов (порядок как на вкладке «Настроение»), одно нажатие на смайл — отметка настроения (та же запись `moodlog:`, что ставит вкладка «Настроение» и виджет, `api.moodCommit`); отметка всегда на «сейчас», поэтому с другого дня экран возвращается на сегодня. (2) «Быстрая задача»: плитка раскрывает в меню поле ввода; Enter или галочка создают задачу на вкладке «Входящие» и задачу календаря на показанный день (`api.quickTask`, calendar.js `CalendarTab.addTask`): сегодня — на текущее время, другой день — на то же время суток этого дня; в ленте она сразу встаёт карточкой задачи календаря. (3) «Фото»: системный выбор картинки из галереи (`api.pickPhoto`: пережатие и сохранение в images/, как у скрепки задач) — в ленте карточка «Фото» по времени добавления (на другом дне — то же время суток этого дня); нажатие раскрывает под строкой саму фотографию (нажатие на фото — полноэкранный просмотр), удержание на строке — крестик, нажатие на него удаляет запись и файл (`api.photoDelete`). Записи фото — localStorage `todayPhotos_v1` [{id, at, img}], только на этом устройстве (как записи дневника); новый вид в фильтре и в «Виде карточек» — «Фото». Откат: today.js 19.3.
@@ -383,6 +384,8 @@
         ".today-cards-tab{-webkit-column-count:2;column-count:2;-webkit-column-gap:8px;column-gap:8px;-webkit-column-fill:auto;column-fill:auto;overflow-x:auto;overflow-y:hidden;-webkit-overflow-scrolling:touch;scrollbar-width:none;-ms-overflow-style:none;flex:0 0 auto;box-sizing:border-box;}" +
         ".today-cards-tab::-webkit-scrollbar{display:none;width:0;height:0;}" +
         ".today-cards-tab .item-cards-grid:empty{display:none;}" +
+        // заголовок дня — первый в первой колонке (placeTitle): колонка начинается под ним, остальные колонки — с самого верха ленты
+        ".today-cards-tab > #todayTitle{-webkit-column-break-inside:avoid;break-inside:avoid;-webkit-column-break-after:avoid;break-after:avoid;}" +
         ".today-auto{display:block;padding-bottom:0;}" +
         ".today-cards-tab.daycal-on::after{display:none;}" +
         ".today-cards-tab > .today-ipkd-row,.today-auto > *{-webkit-column-break-inside:avoid;page-break-inside:avoid;break-inside:avoid;}" +
@@ -1109,6 +1112,7 @@
     var list = photoLoad(), gone = null;
     list = list.filter(function(x){ if(x.id === id){ gone = x; return false; } return true; });
     photoSave(list);
+    if(gone) lanTouch("p:" + id, 1);
     if(gone && api && typeof api.photoDelete === "function"){ try{ api.photoDelete(gone.img); }catch(e){} }
   }
   // крестик на строке фото — по удержанию (как у записи дневника): нажатие удаляет запись и файл сразу, касание мимо прячет крестик
@@ -1177,6 +1181,7 @@
       var list = photoLoad();
       list.push(e);
       photoSave(list);
+      lanTouch("p:" + e.id, 0);
       tcOpen["photo:" + e.id] = 1;
       dflSeen["photo:" + e.id] = 1;
       paintAuto();
@@ -1253,6 +1258,187 @@
     }).catch(function(){});
   }
 
+  // ---- обмен по Wi-Fi / точке доступа (today.js 22.0): фото и голосовые записи сходятся между устройствами одного аккаунта без интернета.
+  // Всё общее (поиск устройств, шифрование, очерёдность) делает lansync.js; здесь — только то, что знает про эти записи. Подключает my.js (lanInit, каналы).
+  //  * записи (`todaymedia`): у каждой записи метка последнего изменения, побеждает большая; удаление — «надгробие» с меткой (чтобы удалённое не вернулось с третьего
+  //    устройства). Метки лежат отдельно от самих записей: localStorage `todayMediaLan_v1` {"p:<id>" (фото) | "v:<id>" (голосовая): {t, d}}. У записей, сделанных до этого
+  //    выпуска, метки нет — они считаются самыми старыми (t = 1), поэтому любое удаление сильнее.
+  //  * картинка фото — файл в images/: едет существующим каналом `imgs`; звук голосовой — файловым каналом `tvoi` (voiceAdapter ниже, id записи — «хэш» файла).
+  var LAN_STAMPS_KEY = "todayMediaLan_v1";
+  var LAN_DEAD_KEEP_MS = 180 * 86400000; // «надгробие» старше полугода забываем (устройство, не выходившее на связь дольше, вернёт запись — это лучше, чем копить их вечно)
+  var LAN_REC_RE = /^[pv]:[a-z0-9]{1,60}$/;
+  var VOICE_ID_RE = /^v[a-z0-9]{1,60}$/;
+  var lanHooks = { fileStamp: null, changed: null };
+  // hooks.fileStamp(id, dead) — метка файла звука для файлового канала (my.js lanFileStampHook); hooks.changed() — «изменилось, пора сверить»
+  function lanInit(h){ lanHooks = { fileStamp: h && h.fileStamp, changed: h && h.changed }; }
+  function lanStamps(){
+    var m = null;
+    try{ m = JSON.parse(localStorage.getItem(LAN_STAMPS_KEY) || "{}"); }catch(e){ m = null; }
+    return (m && typeof m === "object" && !Array.isArray(m)) ? m : {};
+  }
+  function lanStampsSave(m){
+    var cut = Date.now() - LAN_DEAD_KEEP_MS;
+    Object.keys(m).forEach(function(k){ if(m[k] && m[k].d && !(Number(m[k].t) > cut)) delete m[k]; });
+    try{ localStorage.setItem(LAN_STAMPS_KEY, JSON.stringify(m)); }catch(e){}
+  }
+  // запись добавлена (dead=0) или удалена (dead=1) на этом устройстве: метка строго новее прежней
+  function lanTouch(key, dead){
+    var m = lanStamps(), prev = m[key];
+    m[key] = { t: Math.max(Date.now(), prev ? (Number(prev.t) || 0) + 1 : 0), d: dead ? 1 : 0 };
+    lanStampsSave(m);
+    if(lanHooks.changed){ try{ lanHooks.changed(); }catch(e){} }
+  }
+  function lanFile(id, dead){
+    if(lanHooks.fileStamp){ try{ lanHooks.fileStamp(id, dead); }catch(e){} }
+  }
+  function lanLive(){
+    var out = {};
+    photoLoad().forEach(function(x){ out["p:" + x.id] = { k: "p", x: x }; });
+    voiceLoad().forEach(function(x){ out["v:" + x.id] = { k: "v", x: x }; });
+    return out;
+  }
+  // что есть у этого устройства: {ключ: [метка, удалено 0|1]}
+  function lanIndex(){
+    var st = lanStamps(), live = lanLive(), idx = {};
+    Object.keys(live).forEach(function(k){
+      var s1 = st[k];
+      idx[k] = [(s1 && !s1.d) ? (Number(s1.t) || 1) : 1, 0];
+    });
+    Object.keys(st).forEach(function(k){
+      if(st[k] && st[k].d && !live[k]) idx[k] = [Number(st[k].t) || 1, 1];
+    });
+    return idx;
+  }
+  function lanGet(ids){
+    var st = lanStamps(), live = lanLive(), out = [];
+    (ids || []).forEach(function(k){
+      if(typeof k !== "string" || !LAN_REC_RE.test(k)) return;
+      var e = live[k], s1 = st[k];
+      if(e){
+        var t = (s1 && !s1.d) ? (Number(s1.t) || 1) : 1;
+        if(e.k === "p") out.push({ id: k, t: t, d: 0, at: Number(e.x.at), img: String(e.x.img) });
+        else out.push({ id: k, t: t, d: 0, at: Number(e.x.at), dur: Number(e.x.dur) || 0, mime: String(e.x.mime || "audio/webm") });
+      }else if(s1 && s1.d){
+        out.push({ id: k, t: Number(s1.t) || 1, d: 1 });
+      }
+    });
+    return out;
+  }
+  function lanImgOk(n){
+    return typeof n === "string" && n.length > 0 && n.length <= 200 && n.charAt(0) !== "." && !/[\\\/\u0000-\u001f]/.test(n);
+  }
+  function lanMimeOk(m){
+    return (typeof m === "string" && m.length <= 80 && /^audio\/[a-z0-9.+\-]+(;[ a-z0-9=.\-]+)?$/i.test(m)) ? m : "audio/webm";
+  }
+  // принять записи соседа: применяется только то, у чего метка больше нашей (повтор безопасен); возвращает {applied: сколько применено}
+  function lanPut(recs){
+    var st = lanStamps(), live = lanLive(), applied = 0, dirty = false, photos = null, voices = null, goneVoices = [];
+    (recs || []).forEach(function(r){
+      if(!r || typeof r.id !== "string" || !LAN_REC_RE.test(r.id)) return;
+      var t = Number(r.t);
+      if(!isFinite(t) || !(t > 0)) return;
+      var key = r.id, id = key.slice(2), kind = key.charAt(0), mine = st[key];
+      var myT = mine ? (Number(mine.t) || 0) : (live[key] ? 1 : 0);
+      if(!(t > myT)) return;
+      if(r.d){
+        if(live[key]){
+          if(kind === "p"){ photos = photos || photoLoad(); photos = photos.filter(function(x){ return x.id !== id; }); }
+          else{ voices = voices || voiceLoad(); voices = voices.filter(function(x){ return x.id !== id; }); goneVoices.push(id); }
+        }
+        st[key] = { t: t, d: 1 };
+        dirty = true;
+        applied++;
+        return;
+      }
+      if(live[key]){ st[key] = { t: t, d: 0 }; dirty = true; return; } // запись уже есть — только метка
+      var at = Number(r.at);
+      if(!(at > 0)) return;
+      if(kind === "p"){
+        if(!lanImgOk(r.img)) return;
+        photos = photos || photoLoad();
+        photos.push({ id: id, at: at, img: r.img });
+      }else{
+        var dur = Number(r.dur);
+        voices = voices || voiceLoad();
+        voices.push({ id: id, at: at, dur: (isFinite(dur) && dur >= 0 && dur < 86400) ? dur : 0, mime: lanMimeOk(r.mime) });
+      }
+      st[key] = { t: t, d: 0 };
+      dirty = true;
+      applied++;
+    });
+    if(!dirty) return { applied: 0 };
+    if(photos) photoSave(photos);
+    if(voices) voiceSave(voices);
+    lanStampsSave(st);
+    goneVoices.forEach(function(id){
+      voiceRelease(id);
+      voiceDel(id);
+      lanFile(id, true); // и файл звука не должен вернуться с третьего устройства
+    });
+    if(applied && api && grid()) tasksChanged();
+    return { applied: applied };
+  }
+
+  // ---- звук голосовых для файлового канала `tvoi` (интерфейс как у адаптеров реестра файлов my.js): «хэш» файла — id записи, имя — id + расширение по типу звука
+  function voiceExt(mime){
+    var m = String(mime || "").toLowerCase();
+    return /mp4|aac|m4a/.test(m) ? "mp4" : (/ogg/.test(m) ? "ogg" : "webm");
+  }
+  function voiceMimeOfName(name){
+    var e = String(name || "").split(".").pop().toLowerCase();
+    return e === "mp4" ? "audio/mp4" : (e === "ogg" ? "audio/ogg" : "audio/webm");
+  }
+  function voiceKeys(){
+    return vdb().then(function(db){
+      return new Promise(function(res, rej){
+        var out = [], st = db.transaction(VOICE_STORE, "readonly").objectStore(VOICE_STORE);
+        var q = typeof st.openKeyCursor === "function" ? st.openKeyCursor() : st.openCursor();
+        q.onsuccess = function(){
+          var c = q.result;
+          if(c){ out.push(c.key); c.continue(); } else res(out);
+        };
+        q.onerror = function(){ rej(q.error || new Error("keys")); };
+      });
+    });
+  }
+  // освободить Audio записи (идёт воспроизведение — остановить), прежде чем убрать звук
+  function voiceRelease(id){
+    var s = vAudio[id];
+    if(!s) return;
+    try{ if(s.a){ s.a.pause(); s.a.removeAttribute("src"); s.a.load(); } }catch(e){}
+    try{ if(s.url) URL.revokeObjectURL(s.url); }catch(e){}
+    delete vAudio[id];
+  }
+  var voiceAdapter = {
+    // {id: "id.webm"} — звук, который есть на устройстве и у которого есть запись (тип звука берём из неё)
+    getLocalManifest: function(){
+      var meta = {};
+      voiceLoad().forEach(function(x){ meta[x.id] = x; });
+      return voiceKeys().then(function(keys){
+        var m = {};
+        keys.forEach(function(k){ if(typeof k === "string" && VOICE_ID_RE.test(k) && meta[k]) m[k] = k + "." + voiceExt(meta[k].mime); });
+        return m;
+      }).catch(function(){ return {}; });
+    },
+    readLocalBytes: function(id){
+      return voiceGet(id).then(function(row){
+        if(!row || !row.buf) throw new Error("нет звука");
+        return row.buf;
+      });
+    },
+    saveIncoming: function(id, name, bytes){
+      if(!VOICE_ID_RE.test(id)) return Promise.reject(new Error("плохой id"));
+      var buf = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength);
+      return voicePut({ id: id, buf: buf, mime: voiceMimeOfName(name) }).then(function(){
+        if(api && grid()) tasksChanged(); // запись могла прийти раньше звука — карточка теперь играет
+      });
+    },
+    removeLocal: function(id){
+      voiceRelease(id);
+      return voiceDel(id);
+    }
+  };
+
   // ---- запись: одна за раз; rec живёт, пока идёт запись (полоска в меню «+» — только её лицо)
   var rec = null, voiceMsg = "";
   function recMs(r){ return r.acc + ((!r.paused && r.seg) ? (Date.now() - r.seg) : 0); }
@@ -1319,6 +1505,8 @@
           var list = voiceLoad();
           list.push({ id: r.id, at: r.at, dur: Math.round(ms / 100) / 10, mime: r.mime || "audio/webm" });
           voiceSave(list);
+          lanTouch("v:" + r.id, 0);
+          lanFile(r.id, false);
           addClose();
           paintAuto();
           var w = voiceWrap(r.id);
@@ -1489,14 +1677,11 @@
     });
   }
   function voiceRemove(id){
-    var s = vAudio[id];
-    if(s){
-      try{ if(s.a){ s.a.pause(); s.a.removeAttribute("src"); s.a.load(); } }catch(e){}
-      try{ if(s.url) URL.revokeObjectURL(s.url); }catch(e){}
-      delete vAudio[id];
-    }
+    voiceRelease(id);
     voiceSave(voiceLoad().filter(function(x){ return x.id !== id; }));
     voiceDel(id);
+    lanTouch("v:" + id, 1);
+    lanFile(id, true);
   }
   // крестик на карточке записи — по удержанию (как у фото), нажатие удаляет запись и звук сразу, без вопросов; общий слот с крестиком фото — одновременно виден один
   function voiceShowCross(face, id){
@@ -2735,8 +2920,20 @@
     var tr0 = nowMs();
     try{ relayoutRun(); }finally{ var dt = nowMs() - tr0; if(dt >= 8 && !PT) ptLog("relayout " + Math.round(dt) + " мс"); }
   }
+  // заголовок дня: на большом экране (лента — колонки) он лежит в начале ленты и потому стоит над первой колонкой, а не над всеми; на узком — как раньше,
+  // отдельной строкой над лентой. Зовётся при построении дня и при каждой перекладке (поворот, изменение окна).
+  function placeTitle(){
+    var t = document.getElementById("todayTitle"), host = hostEl();
+    if(!t || !host || !host.parentNode) return;
+    if(hOn()){
+      if(t.parentNode !== host) host.insertBefore(t, host.firstChild);
+    }else if(t.parentNode === host){
+      host.parentNode.insertBefore(t, host);
+    }
+  }
   function relayoutRun(){
     var g = grid();
+    placeTitle(); // до fitHost: высота колонок считается от верха ленты, а заголовок теперь внутри неё
     if(g && api && api.applySize) api.applySize(g);
     fitHost();
     sizeDiaryBtn();
@@ -2805,7 +3002,8 @@
       row.className += " today-ipkd-has-long";
     }
     // первым в обёртке — выше колонки календаря (она float:right и вставлена первой), поэтому карточка на всю ширину, а колонка начинается под ней
-    g.parentNode.insertBefore(row, g.parentNode.firstChild);
+    var ttl = document.getElementById("todayTitle");
+    g.parentNode.insertBefore(row, (ttl && ttl.parentNode === g.parentNode) ? ttl.nextSibling : g.parentNode.firstChild); // на большом экране заголовок лежит в ленте — карточка под ним
     if(g.parentNode.className.indexOf("today-has-ipkd") < 0) g.parentNode.className += " today-has-ipkd";
     applyOpenStates();
     relayout();
@@ -2922,6 +3120,7 @@
     if(window.LTFullscreen) window.LTFullscreen.bind("todayFullscreenBtn");
     fsBind();
     document.getElementById("todayTitle").textContent = titleText();
+    placeTitle();
     fsApply(); // свой размер текста — до первой отрисовки карточек, чтобы они не перескакивали
     pt("каркас");
 
@@ -3015,7 +3214,8 @@
       orig: { viewTs: viewTs, dayMode: dayMode, rootToday: rootToday }, saved: { open: tcOpen, all: tcAllOpen },
       scroll: c.scrollTop, pos: c.style.position, ox: c.style.overflowX, copies: [], inc: []
     };
-    s.copies.push(swCopyOf(title, c, cr), swCopyOf(tab, c, cr));
+    if(tab.contains(title)) s.copies.push(swCopyOf(tab, c, cr)); // заголовок внутри ленты (большой экран): копия ленты уже с ним
+    else s.copies.push(swCopyOf(title, c, cr), swCopyOf(tab, c, cr));
     if(diaryEditing()){ try{ document.activeElement.blur(); }catch(err){} }
     fltClose();
     addClose();
@@ -3029,7 +3229,7 @@
     c2.style.overflowX = "hidden";
     s.copies.forEach(function(cp){ c2.appendChild(cp); });
     var t2 = document.getElementById("todayTitle"), b2 = c2.querySelector(".today-cards-tab");
-    if(t2) s.inc.push(t2);
+    if(t2 && !(b2 && b2.contains(t2))) s.inc.push(t2);
     if(b2) s.inc.push(b2);
     slide = s;
     slideTo(0, false);
@@ -3151,5 +3351,9 @@
     resume = { vt: viewTs, root: rootToday, top: savedScroll() };
   }
 
-  window.TodayTab = { render: renderEntry, renderDay: renderDay, leave: leave, tasksChanged: tasksChanged, refreshTask: refreshTask };
+  window.TodayTab = {
+    render: renderEntry, renderDay: renderDay, leave: leave, tasksChanged: tasksChanged, refreshTask: refreshTask,
+    // обмен по Wi-Fi (my.js: каналы `todaymedia` и `tvoi`)
+    lanInit: lanInit, lanIndex: lanIndex, lanGet: lanGet, lanPut: lanPut, voiceAdapter: voiceAdapter
+  };
 })();

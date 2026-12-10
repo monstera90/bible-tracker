@@ -2,6 +2,7 @@
    my.js
    Основная логика приложения «График чтения Библии»
    Версия: 186.1 (10.12) — виджеты «Конструктора виджетов» (widgets.js 7.19) ездят между устройствами аккаунта: каждый виджет — запись state `__qrWidget:<id>` (облако, Wi-Fi-канал `state`, архив). Новое: `stateHasWidgets` / `refreshWidgetsFromState` (после слияния state в `rerenderAllFromState` виджеты с других устройств подтягиваются в конструктор и оболочку), зависимости `stateList/stateGet/stateSet/stateCommit` в `ensureWidgets`, запуск модуля при старте и тогда, когда локального `qrWidgets_v1` ещё нет, а виджеты в state уже есть; `qrWidgets_v1` в EXPORT_REGISTRY остаётся в exclude (теперь это только локальная копия). Откат: my.js 186.0.
+   Версия: 187.0 (10.12) — структурная правка: фото и голосовые записи экрана «Сегодня» (today.js 22.0) синхронизируются между устройствами одного аккаунта по Wi-Fi / точке доступа, не через интернет. Новое в разделе обмена по Wi-Fi: канал записей `todaymedia` (метки и «надгробия» ведёт today.js: `TodayTab.lanIndex/lanGet/lanPut`) и файловый канал `tvoi` (вид реестра `tvoice`, адаптер `TodayTab.voiceAdapter`: звук голосовых из IndexedDB; метки файла — `lanFileStampHook("tvoice", …)`, в облако этот вид не регистрируется вовсе). Картинки фото едут прежним каналом `imgs`; после приёма файлов «Сегодня» перерисовывается (`onChanged` у каналов `imgs` и `tvoi`). `pickPhoto` даёт фото уникальное имя `today-…` (раньше имя из галереи — устройства с одинаковым «IMG_0001.jpg» затирали бы друг у друга файл при обмене). Откат: my.js 186.0.
    Версия: 186.0 (10.12) — структурная правка: экрану «Сегодня» (today.js 20.0, меню «+») отданы `moodChoices`/`moodCommit` (отметка настроения, mood.js 1.7), `quickTask(текст, время)` (задача во «Входящих» и задача календаря на это время, calendar.js 19.6 `CalendarTab.addTask`), `pickPhoto` (выбор картинки из галереи, пережатие и запись в images/ — тот же путь, что у формы календаря) и `photoDelete(имя)`. `calendarTasksApi.add` принимает третьим параметром вкладку задачи (без него — «Ожидание», как раньше). Откат: my.js 185.3.
    Версия: 185.3 (10.12) — задача, отданная агенту со второго устройства (в т.ч. со «Стола»), доходит до агента основного устройства, даже когда приложение на нём не открыто. Причина: основное устройство при закрытом приложении только будило страницу (`__ltAgentInboxWake`), а окно из фона система (MIUI) молча не пускала — оставалось уведомление «откройте приложение», и задача ждала, пока приложение откроют. Теперь запись ящика несёт зашифрованный текст (`x`: AES-256-GCM, ключ SHA-256(syncId) — `encryptGroupContent(syncId, {text})`, режим `m`), оболочка (AgentInbox.kt 2.0) сама отдаёт его очереди выбранного агента, а страница при следующем запуске только отмечает задачу и снимает запрос (`claudeInboxReconcile`, мост `agentInboxDone`/`agentInboxAck`), второй раз её не отправляя. Оболочке отдаются простые запросы (номер агента, без картинок, без «+N+», не «молния»); остальное, как раньше, делает страница. Основное устройство сообщает оболочке ещё и список агентов с отключёнными (`tabs`, `off` в `setAgentInboxWatch`), обновляется при переключении агента (`window.__ltAgentInboxWatchRefresh`). Откат: my.js 185.2, native-shell.js 2.1.
    Версия: 185.2 (10.12) — структурная правка: вкладка «Розетки» (`set2s_21`, кнопка `settingsTabSet2Btn21`, модуль `sockets.js`, `SocketsTabMod`): умные розетки Tuya, самая нижняя вкладка ряда «Инструменты». Подключена в `SET2_TAB_IDS`, `TOOLS_STACK_TABS` / `TOOLS_STACK_BTN_IDS`, ветка в `switchSettingsTab`. Запросы к облаку Tuya идут через новый мост оболочки (`socketsHttpStart` / `socketsHttpResult`, SocketsHttp.kt) — нужна пересборка APK. Откат: my.js 185.1.
@@ -8433,6 +8434,14 @@
     FILE_REGISTRY_ADAPTERS[kind] = adapters;
   }
   registerFileRegistryAdapter("desk", Desk.imageAdapter);
+  // Звук голосовых записей экрана «Сегодня» (today.js 22.0): только по Wi-Fi — в облачный реестр этот вид не попадает (registerFileInRegistry для него не зовётся)
+  if(window.TodayTab && window.TodayTab.lanInit && window.TodayTab.voiceAdapter){
+    registerFileRegistryAdapter("tvoice", window.TodayTab.voiceAdapter);
+    window.TodayTab.lanInit({
+      fileStamp: function(id, dead){ lanFileStampHook("tvoice", id, dead); },
+      changed: function(){ lanSyncSoon(); }
+    });
+  }
   // Видео и файлы, прикреплённые к задачам (taskfiles.js, 08.12): два вида реестра — «tvideo» и «tfile»; по Wi-Fi идут любого размера,
   // через облако — только небольшие и только при включённой облачной синхронизации (общий механизм реестра файлов)
   if(window.TaskFiles){
@@ -12593,7 +12602,8 @@
       if(MdEditor && MdEditor.markMediaReferencesDirty) MdEditor.markMediaReferencesDirty();
     },
     // выбор картинки в системном диалоге → пережатие → сохранение в images/ (OPFS), как у скрепки вкладок задач; Promise<имя|null>
-    pickImage: function(){
+    pickImage: function(opts){
+      var unique = !!(opts && opts.unique); // уникальное имя `today-<время><случайное>.<расширение>` (фото экрана «Сегодня»)
       return new Promise(function(resolve){
         var inp = document.createElement("input");
         inp.type = "file";
@@ -12610,7 +12620,12 @@
           var f = inp.files && inp.files[0];
           if(!f || !MdEditor || !MdEditor.prepareImageFile) return finish(null);
           MdEditor.prepareImageFile(f).then(function(prep){
-            return MdEditor.saveImageBytes(prep.name, prep.bytes, prep.type);
+            var nm = prep.name;
+            if(unique){
+              var ext = (/\.([A-Za-z0-9]{1,5})$/.exec(String(prep.name || "")) || [])[1] || ({"image/jpeg": "jpg", "image/png": "png", "image/webp": "webp", "image/gif": "gif"})[prep.type] || "jpg";
+              nm = "today-" + Date.now().toString(36) + Math.floor(Math.random() * 46656).toString(36) + "." + ext.toLowerCase();
+            }
+            return MdEditor.saveImageBytes(nm, prep.bytes, prep.type);
           }).then(function(name){ finish(name || null); }, function(){ finish(null); });
         });
         inp.addEventListener("cancel", function(){ finish(null); });
@@ -13740,7 +13755,7 @@
         if(id){ try{ todayDataChanged(); }catch(e){} }
         return id;
       },
-      pickPhoto: function(){ return calendarTasksApi.pickImage(); },
+      pickPhoto: function(){ return calendarTasksApi.pickImage({unique: true}); }, // имя уникальное: фото сходятся между устройствами по Wi-Fi, одинаковые «IMG_0001.jpg» затёрли бы друг друга
       photoDelete: function(name){
         if(!name || !MdEditor || !MdEditor.deleteImageFile) return;
         MdEditor.deleteImageFile(String(name)).catch(function(){});
@@ -33583,7 +33598,7 @@
   var lanExtraCache = null;
   function lanOn(){ return hasLanSyncBridge() && isLanSyncEnabled(); }
   function lanPokeSoon(){ try{ if(lanSyncCtl) lanSyncCtl.scheduleSync(400); }catch(e){} }
-  var LAN_FILE_KINDS = {images: "imgs", desk: "deskimg", tvideo: "tvid", tfile: "tfil"};
+  var LAN_FILE_KINDS = {images: "imgs", desk: "deskimg", tvideo: "tvid", tfile: "tfil", tvoice: "tvoi"};
   function lanFileStampsKey(kind){ return "bibleFilesLanStamps_" + kind + "_v1"; }
   function lanFileStampsRead(kind){
     try{
@@ -33605,7 +33620,7 @@
     if(typeof n !== "string" || !n || n.length > 200 || n.charAt(0) === "." || /[\\\/\u0000-\u001f]/.test(n)) return ""; // имя зашито в тексты заметок как есть: не переписываем, а отвергаем
     return n;
   }
-  function lanFileChannelsFor(LC, kind, isHash, safeName, verify, enabledFn){
+  function lanFileChannelsFor(LC, kind, isHash, safeName, verify, enabledFn, onChanged){
     return LC.fileChannels({
       name: LAN_FILE_KINDS[kind],
       isEnabled: function(){ return lanOn() && (!enabledFn || enabledFn()); },
@@ -33615,7 +33630,7 @@
       writeStamps: function(m){ lanFileStampsWrite(kind, m); },
       isHash: isHash, safeName: safeName, verify: verify,
       chunk: LAN_FILE_CHUNK, myLimit: lanMyFileLimit, peerLimit: lanPeerFileLimit, pull: lanPullFileChunked,
-      toB64: bytesToBase64Async, poke: lanPokeSoon,
+      toB64: bytesToBase64Async, poke: lanPokeSoon, onChanged: onChanged,
       log: syncEngineLog
     }).channels;
   }
@@ -33666,9 +33681,27 @@
         getBatch: 10,
         log: syncEngineLog
       }));
+      // фото и голосовые записи экрана «Сегодня»: записи (метки, «надгробия») — отдельным каналом, он идёт раньше файлов, чтобы у принятого звука уже была запись
+      if(window.TodayTab && window.TodayTab.lanIndex){
+        list = list.concat(LC.recordChannels({
+          name: "todaymedia",
+          isEnabled: lanOn,
+          index: function(){ return Promise.resolve(window.TodayTab.lanIndex()); },
+          get: function(ids){ return Promise.resolve(window.TodayTab.lanGet(ids)); },
+          put: function(recs){ return Promise.resolve(window.TodayTab.lanPut(recs)); },
+          weigh: function(){ return 250; },
+          getBatch: 100,
+          log: syncEngineLog
+        }));
+      }
       list = list.concat(lanFileChannelsFor(LC, "images", booksLanIsHash, lanImageSafeName, function(h, bytes){
         return sha256Hex(bytes.buffer).then(function(hex){ return hex === h; });
-      }));
+      }, null, todayDataChanged)); // картинка фото могла прийти позже её записи — «Сегодня» перерисовывается
+      if(window.TodayTab && window.TodayTab.voiceAdapter){
+        list = list.concat(lanFileChannelsFor(LC, "tvoice", function(h){ return typeof h === "string" && /^v[a-z0-9]{1,60}$/.test(h); }, function(n){
+          return (typeof n === "string" && /^v[a-z0-9]{1,60}\.(webm|mp4|ogg)$/.test(n)) ? n : "";
+        }, null, null, todayDataChanged));
+      }
       if(window.TaskFiles){
         // видео и файлы задач: id случайный (не хэш), байты идут потоком; каждый вид включается своей галочкой на вкладке «Синхронизация»
         var taskIdOk = function(h){ return typeof h === "string" && TaskFiles.ID_RE.test(h); };
