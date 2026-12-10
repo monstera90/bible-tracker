@@ -1,6 +1,7 @@
 /* ===========================================================================
    my.js
    Основная логика приложения «График чтения Библии»
+   Версия: 185.2 (10.12) — структурная правка: вкладка «Розетки» (`set2s_21`, кнопка `settingsTabSet2Btn21`, модуль `sockets.js`, `SocketsTabMod`): умные розетки Tuya, самая нижняя вкладка ряда «Инструменты». Подключена в `SET2_TAB_IDS`, `TOOLS_STACK_TABS` / `TOOLS_STACK_BTN_IDS`, ветка в `switchSettingsTab`. Запросы к облаку Tuya идут через новый мост оболочки (`socketsHttpStart` / `socketsHttpResult`, SocketsHttp.kt) — нужна пересборка APK. Откат: my.js 185.1.
    Версия: 185.1 (10.12) — нажатие на карточку видео из заметки на плавающем острове (оболочка шлёт ключ `set2s_1`, taskfiles.js 2.0) открывает вкладку «Мои заметки»: `set2s_1` добавлена в `ISLAND_OPEN_TABS`. Откат: my.js 185.0.
    Версия: 185.0 (09.12)
     Версия: 184.3 (09.12) — задача по часам больше не зависит от того, жива ли страница: простые отправки (текст без картинок, без «+N+», вне перерыва, есть агент, свободный к сроку) страница заранее сообщает оболочке (`claudeScheduledSync` → ScheduledSend.kt), в срок оболочка отправляет сама, как «Привет»; страница забирает итог (`claudeScheduledReconcile`) и отмечает задачу в работе так же, как при своей отправке (`claudeApplyScheduledDispatch`). `sendDueTaskToFreeClaude` не дублирует отправку, которую держит оболочка (забирает себе через 3 минуты, если оболочка не справилась). Остальные случаи — как раньше. Причина: срок отправки был виден только странице, а в фоне она недоступна. Откат: my.js 184.2.
@@ -2186,10 +2187,11 @@
   // работает как шестерёнка. Вкладки ряда сверху вниз: Поиск, Стол, Изменение размера изображения, Редактор фото, Разделение epub, Извлечение субтитров,
   // Извлечение информации из графиков, Заполнение бланков, Объединение заметок. Ключи и кнопки у них прежние (set2s_*/set2b_*), живут в наборе 1.
   var TOOLS_STACK_BTN_ID = "settingsTabToolsStackBtn";
-  var TOOLS_STACK_TABS = ["set2s_3", "set2s_14", "set2s_6", "set2s_18", "set2s_5", "set2b_4", "set2b_1", "set2b_2", "set2b_3"];
+  var TOOLS_STACK_TABS = ["set2s_3", "set2s_14", "set2s_6", "set2s_18", "set2s_5", "set2b_4", "set2b_1", "set2b_2", "set2b_3", "set2s_21"];
   var TOOLS_STACK_BTN_IDS = {
     set2s_3: "settingsTabSet2Btn3", set2s_14: "settingsTabSet2Btn14", set2s_6: "settingsTabSet2Btn6", set2s_18: "settingsTabSet2Btn18", set2s_5: "settingsTabSet2Btn5",
-    set2b_4: "settingsTabSet2GearBtn4", set2b_1: "settingsTabSet2GearBtn1", set2b_2: "settingsTabSet2GearBtn2", set2b_3: "settingsTabSet2GearBtn3"
+    set2b_4: "settingsTabSet2GearBtn4", set2b_1: "settingsTabSet2GearBtn1", set2b_2: "settingsTabSet2GearBtn2", set2b_3: "settingsTabSet2GearBtn3",
+    set2s_21: "settingsTabSet2Btn21"
   };
   function isToolsStackTab(tab){ return TOOLS_STACK_TABS.indexOf(tab) !== -1; }
   // ⚠️ ДВА РАЗНЫХ НАБОРА ВКЛАДОК В ОДНОМ БОКОВОМ РЯДУ. Нижний язычок «Задачи и активности» (settingsTabTasksStackBtn, пиктограмма — галочка, режим tasksStackMode)
@@ -2561,7 +2563,8 @@
     set2s_17: "settingsTabSet2Btn17",
     set2s_18: "settingsTabSet2Btn18",
     set2s_19: "settingsTabSet2Btn19",
-    set2s_20: "settingsTabSet2Btn20"
+    set2s_20: "settingsTabSet2Btn20",
+    set2s_21: "settingsTabSet2Btn21"
   };
   var SET2_EXTRA_TAB_IDS = {
     set2b_1: "settingsTabSet2GearBtn1", set2b_2: "settingsTabSet2GearBtn2", set2b_3: "settingsTabSet2GearBtn3",
@@ -8281,6 +8284,14 @@
   });
   var renderSettingsTabPhotoEdit = PhotoEdit.renderSettingsTabPhotoEdit;
 
+  // ===================== РОЗЕТКИ =====================
+  // Вкладка «Розетки» (set2s_21, кнопка settingsTabSet2Btn21, самая нижняя в стеке «Инструментов»): умные розетки Tuya — карточки с включением/выключением
+  // и отложенным срабатыванием. Вынесена в sockets.js; ключи Tuya живут только на устройстве (localStorage socketsSettings_v1),
+  // запросы к облаку идут через мост оболочки socketsHttpStart / socketsHttpResult.
+  function renderSettingsTabSockets(){
+    if(window.SocketsTabMod) window.SocketsTabMod.render();
+  }
+
   // ===================== СИСТЕМА =====================
   // Вкладка «Система» (set2s_15, кнопка settingsTabSet2Btn15, язычок режима колеса: в стеке набора 1 самый нижний): функции, связанные с работой
   // всей системы телефона (сейчас — усиление громкости). Вынесена в system.js; звук усиливает оболочка (мост версии 20).
@@ -13169,6 +13180,8 @@
     else if(tab === "set2s_14") renderSettingsTabDesk();
     // вкладка «Редактор фото» (set2s_18, под «Изменением размера изображения»): коррекция, резкость, обрезка, горизонт, см. photoedit.js
     else if(tab === "set2s_18") renderSettingsTabPhotoEdit();
+    // вкладка «Розетки» (set2s_21, самая нижняя в ряду «Инструменты»): умные розетки Tuya, см. sockets.js
+    else if(tab === "set2s_21") renderSettingsTabSockets();
     // седьмая боковая вкладка второго набора (set2s_7) — ЭТО БОЛЬШЕ НЕ ЗАГЛУШКА: список книг
     // (fb2/epub) из books/ (OPFS), тем же способом вынесена ДО общей проверки на
     // renderSettingsTabSet2Stub, что и остальные уже не-заглушки этого набора выше — см.

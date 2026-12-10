@@ -1,4 +1,5 @@
 package com.app.lifetracker
+// Версия: 35.1 (10.12) — `socketsHttpStart(reqJson)` / `socketsHttpResult(req)`: запросы вкладки «Розетки» (sockets.js) к облаку Tuya ([SocketsHttp]; облако не отдаёт CORS, страница сама обратиться не может). Версию моста не меняет — страница проверяет наличие методов. Откат: NativeBridge.kt 35.0.
 // Версия: 35.0 (10.12) — структурная правка: `appVideoSet` / `appVideoEnd` — видео из заметок и задач (taskfiles.js) сообщает странице-оболочке, что играет: остров рисует карточку видео с названием, «играет/пауза» и местом в ролике ([AppVideo]); кнопки острова возвращаются странице командой `window.__ltAppVideoCmd`. Версию моста не меняет — страница проверяет наличие методов. Откат: NativeBridge.kt 34.5.
 // Версия: 34.5 (09.12) — мост scheduledSendSet / scheduledSendCancel / scheduledSendArmed / scheduledSendTake: отправка простых задач по часам самой оболочкой (ScheduledSend.kt). Откат: NativeBridge.kt 34.4.
 // Версия: 34.4 (09.12) — `islandGet()` отдаёт `supported` (есть ли на телефоне системный остров: HyperOS или Android 16+; [IslandSettings.systemSupported]), `islandSetSystem` на неподдерживаемом телефоне ничего не меняет; `focusPage()` — клавиатурный фокус Android главному WebView (вкладка «Стол»: горячие клавиши без нажатия на стол). Версию моста не меняет — страница проверяет наличие метода. Откат: NativeBridge.kt 34.3.
@@ -2443,5 +2444,24 @@ class NativeBridge(private val activity: MainActivity) {
     fun widgetPin(widgetId: String?): String {
         if (!activity.pageTrusted || widgetId.isNullOrEmpty()) return "failed"
         return QrWidgets.requestPin(activity.applicationContext, widgetId)
+    }
+
+    // ---------- вкладка «Розетки» (sockets.js; SocketsHttp) ----------
+
+    /**
+     * Запрос к облаку Tuya (только адреса Tuya, https). [reqJson]: `{"method":"GET","url":"https://…","headers":{…},"body":"…"}`.
+     * Возвращает `{"ok":true,"req":"<номер>"}` или `{"ok":false,"error":"…"}`; ответ — `socketsHttpResult(req)`.
+     */
+    @JavascriptInterface
+    fun socketsHttpStart(reqJson: String?): String {
+        if (!activity.pageTrusted) return org.json.JSONObject().put("ok", false).put("error", "Страница не доверенная").toString()
+        return try { SocketsHttp.start(reqJson) } catch (e: Exception) { org.json.JSONObject().put("ok", false).put("error", "Не удалось начать запрос").toString() }
+    }
+
+    /** Ответ на запрос: `{"pending":true}`, пока идёт; затем `{"ok":true,"status":200,"body":"…"}` или `{"ok":false,"error":"…"}` (один раз). */
+    @JavascriptInterface
+    fun socketsHttpResult(req: String?): String {
+        if (!activity.pageTrusted) return org.json.JSONObject().put("ok", false).put("error", "Страница не доверенная").toString()
+        return try { SocketsHttp.result(req) } catch (e: Exception) { org.json.JSONObject().put("ok", false).put("error", "Нет ответа").toString() }
     }
 }

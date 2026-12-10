@@ -2,6 +2,7 @@
 <html lang="ru">
 <!-- index.html
    Версия: 45.1 (08.12)
+   Версия: 45.3 (10.12) — структурная правка: кнопка вкладки «Розетки» `settingsTabSet2Btn21` (set2s_21, ряд «Инструменты», самая нижняя; умные розетки Tuya) и подключён `sockets.js`. Откат: index.html 45.2.
    Версия: 45.2 (09.12) — без изменений в разметке: вложения в заметках (mdeditor.js 29.0, my.js 183.0, taskfiles.js 1.1). Откат: index.html 45.1.
    Версия: 45.1 (08.12) — подключён taskfiles.js (видео и файлы, прикреплённые к задачам, до my.js); скрепка задач принимает любые файлы. Откат: index.html 45.0.
    Версия: 44.3 (07.12) — подключён lansync.js (синхронизация устройств по Wi-Fi / точке доступа, до my.js). Откат: index.html 44.2.
@@ -672,6 +673,17 @@ window.addEventListener("error", function(e){
       <!-- Боковой ряд нижнего язычка «Инструменты» (settingsTabToolsStackBtn, my.js toolsStackMode). В DOM снизу вверх: Объединение заметок,
            Заполнение бланков, Извлечение информации из графиков, Извлечение субтитров, Разделение epub, Изменение размера изображения, Стол,
            QR-коды (на экране сверху вниз — наоборот). Показываются только в этом режиме. -->
+      <!-- «Розетки» (settingsTabSet2Btn21, "set2s_21", sockets.js SocketsTabMod): умные розетки Tuya. Вкладка бокового ряда «Инструменты», самая нижняя
+           (в DOM ряд идёт снизу вверх, поэтому кнопка стоит перед «Объединением заметок»). -->
+      <button class="settings-tab" id="settingsTabSet2Btn21" title="Розетки" style="display:none;">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+          <circle cx="12" cy="12" r="8.5"></circle>
+          <path d="M12 3.5v2.4"></path>
+          <path d="M12 18.1v2.4"></path>
+          <circle cx="9.2" cy="12" r="1.1" fill="currentColor" stroke="none"></circle>
+          <circle cx="14.8" cy="12" r="1.1" fill="currentColor" stroke="none"></circle>
+        </svg>
+      </button>
       <button class="settings-tab" id="settingsTabSet2GearBtn3" title="Объединение заметок" style="display:none;">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
           <path d="M6 4h7l4 4v12a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1z"></path>
@@ -1079,6 +1091,7 @@ window.addEventListener("error", function(e){
 <script src="imgresize.js"></script>
 <script src="desk.js"></script>
 <script src="photoedit.js"></script>
+<script src="sockets.js"></script>
 <script src="cardscan.js"></script>
 <script src="cardpdf.js"></script>
 <script src="itemcards.js"></script>
