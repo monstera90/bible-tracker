@@ -1,4 +1,5 @@
 package com.app.lifetracker
+// Версия: 6.4 (10.12) — привычка-карточка стопки (`Card.habit`, не группа «Привычки») скрывается и тогда, когда отмечена в приложении (`Card.doneDay` — последний отмеченный день от страницы), а не только двойным нажатием в этом виджете: отметка с другого устройства (телефон) раньше оставляла карточку в виджете планшета. Откат: QrPriority.kt 6.3.
 // Версия: 6.3 (02.12) — карточка «Таймеры из заметок» ([noteTimerGroup]) включается своей галочкой [Cfg.noteTimers] («Отображать таймеры, которые были запущены в заметках»), а не [Cfg.timers]. Откат: QrPriority.kt 6.2.
 // Версия: 6.2 (02.12) — карточка «Таймеры из заметок» ([NTIMER_SLOT_KEY] «ntm_0», [Snapshot.noteTimers], [noteTimerGroup]): таймеры, запущенные в заметках (id «NT…», [NTIMER_ID_PREFIX]), — отдельная карточка-группа с тем же приоритетом [SCORE_TIMER_ACTIVE], что у «Таймеров»; идут оба вида — обе наверху одна за другой (сначала «Таймеры»), листаются краями; [build] держит несколько «ведущих» таймерных карточек, [check] проверяет их все. Откат: QrPriority.kt 6.1.
 // Версия: 6.1 (19.11) — служебная карточка «Заряд телефона достиг 80 %» ([QrCharge.KEY], `Cfg.chargeDone`, [Snapshot.chargeLevel]): пока телефон на зарядке и заряд не ниже [CHARGE_DONE_PERCENT], стоит наверху стопки при любом режиме — ниже идущего таймера и карточек низкого заряда, выше «Как тренировка?» и «Как настроение?». Откат: QrPriority.kt 6.0.
@@ -767,6 +768,7 @@ object QrPriority {
 
     private fun isShown(c: Card, s: Snapshot, nextEv: String, nextTask: String): Boolean =
         !((c.after == "hide" || c.habit) && c.key in s.hiddenKeys) &&
+            !(c.habit && c.doneDay != 0 && c.doneDay == dayKeyOf(s.cal)) &&
             !(c.dyn == "task" && c.tid.isNotEmpty() && c.tid in s.doneTaskIds) &&
             dynShown(c, nextEv, nextTask)
 

@@ -1,4 +1,5 @@
 package com.app.lifetracker
+// Версия: 17.7 (10.12) — планшеты (наименьшая сторона экрана ≥ 600 dp, Xiaomi Pad и т. п.): карточка не заполняла слот — картинка лица в StackView не шире своей же ширины в пикселях (480), а слот планшета больше, поэтому передняя карточка была меньше слота, а из-за неё торчали задние. Теперь на больших экранах стопка берёт `layout/qr_widget_item_large.xml` (у картинки огромный `minWidth/minHeight`: ImageView всегда занимает всё, что отдал StackView, независимо от размера bitmap), поля вокруг карточки считаются точнее (допуск по пропорции 2 %, а не 8 %, иначе лицо растягивалось), радиус контура обрезки растёт до 36 dp (контур по-прежнему должен совпадать со скруглением лица, иначе из-под прозрачных углов выглядывают задние карточки). Телефоны: раскладка, допуск 8 % и предел радиуса 26 dp прежние. Привычки как обычные карточки (`habit`) тоже прячутся, если отмечены в приложении (поле `last`). Откат: QrWidgets.kt 17.6.
 // Версия: 17.6 (02.12) — таймеры из заметок («Таймеры из заметок», [QrPriority.NTIMER_SLOT_KEY]) теперь включаются своей галочкой «Отображать таймеры, которые были запущены в заметках» (`noteTimers` в JSON страницы → [Cfg.noteTimers]), а не галочкой «Отображать таймеры» ([Cfg.timers]); обе работают независимо ([Cfg.anyTimers] — «есть хоть одна из двух»: расписание перерисовок, группы). Откат: QrWidgets.kt 17.5.
 // Версия: 17.5 (02.12) — таймеры, запущенные в заметках (id «NT…»), — отдельная карточка «Таймеры из заметок» в стопке виджетов с галочкой «Показывать таймеры» ([QrPriority.NTIMER_SLOT_KEY]): [snapshot] берёт их из [CardTimers.activeWithPrefix] ([noteTimersOf]); нажатие на показанный таймер останавливает его ([stopTimer], [holdTimerRow]); число минут в кольце меняется ровно в срок ([nextTimerFlip]). Откат: QrWidgets.kt 17.4.
 // Версия: 17.4 (01.12)
@@ -357,7 +358,7 @@ private const val K_LASTOPEN = "lastopen"   // id виджета констру�
                         if (da != null) for (x in 0 until da.length()) da.optInt(x).let { if (it in 1..7) days.add(it) }
                         val after = c.optString("after", "none").let { if (it == "hide" || it == "end") it else "none" }
                         val tsec = c.optInt("tsec", 0).coerceIn(0, 359_999) // обычная карточка-таймер: заданное время, цвет и «скрытый» — для кольца, пока таймер идёт (в любом виджете)
-                        cards.add(Card(key, c.optString("code", ""), c.optString("title", ""), live, times, days, after, color = if (tsec > 0) parseColor(c.optString("tcol", ""), QrTimerFace.COLOR) else QrBattery.DEFAULT_FACE, sec = tsec, hid = tsec > 0 && c.optBoolean("thid", false), habit = c.optBoolean("habit", false), alarmId = c.optString("alarm", "").take(40), alarmSpec = parseAlarmSpec(c.optJSONObject("alarmSpec")), prio = QrPriority.normPrio(c.optString("prio", "normal"))))
+                        cards.add(Card(key, c.optString("code", ""), c.optString("title", ""), live, times, days, after, color = if (tsec > 0) parseColor(c.optString("tcol", ""), QrTimerFace.COLOR) else QrBattery.DEFAULT_FACE, sec = tsec, hid = tsec > 0 && c.optBoolean("thid", false), habit = c.optBoolean("habit", false), alarmId = c.optString("alarm", "").take(40), alarmSpec = parseAlarmSpec(c.optJSONObject("alarmSpec")), prio = QrPriority.normPrio(c.optString("prio", "normal")), doneDay = parseDayKey(c.optString("last", ""))))
                         if (cards.size >= MAX_CARDS) break
                     }
                 }
@@ -1787,6 +1788,19 @@ private const val K_LASTOPEN = "lastopen"   // id виджета констру�
     /** Высота картинки карточки / её ширина (≈1,06): к этой пропорции приводится область виджета. */
     private const val FACE_ASPECT = FACE_BODY + FACE_SHADE
 
+    /** Большой экран (планшет): наименьшая сторона ≥ 600 dp — то же правило, что в InAppIsland/FloatingClockView. На телефонах всё остаётся как было. */
+    internal fun isLargeScreen(ctx: Context): Boolean = try {
+        ctx.applicationContext.resources.configuration.smallestScreenWidthDp >= 600
+    } catch (e: Exception) {
+        false
+    }
+
+    /**
+     * Раскладка одной карточки стопки. На больших экранах — `qr_widget_item_large`: у картинки огромный `minWidth/minHeight`, и она всегда занимает всё место, которое отдал StackView
+     * (StackView мерит детей с AT_MOST, а ImageView без этого берёт размер своего bitmap — 480 px, меньше слота планшета). Остальное в раскладках одинаково: id и зоны те же.
+     */
+    internal fun itemLayout(ctx: Context): Int = if (isLargeScreen(ctx)) R.layout.qr_widget_item_large else R.layout.qr_widget_item
+
     /** Размер области, отданной виджету лаунчером: [ширина, высота] в dp; null — лаунчер не сообщил (тогда карточка занимает всю область). */
     private fun hostSizeDp(ctx: Context, mgr: AppWidgetManager, id: Int): FloatArray? {
         val o = try { mgr.getAppWidgetOptions(id) } catch (e: Exception) { null } ?: return null
@@ -1803,6 +1817,8 @@ private const val K_LASTOPEN = "lastopen"   // id виджета констру�
      */
     private fun applyHostLayout(ctx: Context, rv: RemoteViews, size: FloatArray?) {
         val d = ctx.resources.displayMetrics.density
+        val large = isLargeScreen(ctx)
+        val tol = if (large) 1.02f else 1.08f // на планшете слот не похож на пропорцию лица: лицо в слоте растянется, если не оставить поля
         var padX = 0
         var padY = 0
         var sideDp = DEFAULT_SIDE_DP
@@ -1811,21 +1827,26 @@ private const val K_LASTOPEN = "lastopen"   // id виджета констру�
             val h = size[1]
             sideDp = Math.min(w, h / FACE_ASPECT)
             val idealH = w * FACE_ASPECT
-            if (h > idealH * 1.08f) {
+            if (h > idealH * tol) {
                 padY = Math.round((h - idealH) / 2f * d)
-            } else if (h < idealH / 1.08f) {
+            } else if (h < idealH / tol) {
                 padX = Math.round((w - h / FACE_ASPECT) / 2f * d)
             }
         }
         rv.setViewPadding(R.id.qr_root, padX, padY, padX, padY)
-        val r = (Math.round(sideDp * FACE_RADIUS / 2f) * 2).coerceIn(16, 26)
+        val r = (Math.round(sideDp * FACE_RADIUS / 2f) * 2).coerceIn(16, if (large) 36 else 26)
         val res = when (r) {
             16 -> R.drawable.qr_widget_clip_16
             18 -> R.drawable.qr_widget_clip_18
             20 -> R.drawable.qr_widget_clip_20
             22 -> R.drawable.qr_widget_clip_22
             24 -> R.drawable.qr_widget_clip_24
-            else -> R.drawable.qr_widget_clip_26
+            26 -> R.drawable.qr_widget_clip_26
+            28 -> R.drawable.qr_widget_clip_28
+            30 -> R.drawable.qr_widget_clip_30
+            32 -> R.drawable.qr_widget_clip_32
+            34 -> R.drawable.qr_widget_clip_34
+            else -> R.drawable.qr_widget_clip_36
         }
         rv.setInt(R.id.qr_clip, "setBackgroundResource", res)
     }

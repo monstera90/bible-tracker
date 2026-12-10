@@ -1,4 +1,5 @@
 package com.app.lifetracker
+// Версия: 2.24 (10.12) — раскладку карточки стопки выбирает [QrWidgets.itemLayout]: на планшетах `qr_widget_item_large` (картинка занимает весь слот, а не свой размер в пикселях). На телефонах прежняя `qr_widget_item`. Откат: QrWidgetService.kt 2.23.
 // Версия: 2.23 (30.11) — после добавления карточки (особенно нового типа) виджет какое-то время не отвечал и не листался: карточки, картинки и группы фабрики теперь публикуются ОДНИМ неизменяемым снимком ([Factory.State]), а не тремя отдельными присвоениями (getViewAt на соседнем потоке видел новые карточки со старыми картинками/группами и отдавал лицо-заготовку группы, которую система кэшировала); getViewAt при сбое отдаёт заглушку, а не исключение (иначе система оставляла позицию «загружается» навсегда). Откат: QrWidgetService.kt 2.22.
 // Версия: 2.22 (19.11) — у служебной карточки «Заряд телефона достиг 80 %» ([QrCharge.KEY]) нет нажатия (как у карточек заряда). Откат: QrWidgetService.kt 2.21.
 // Версия: 2.22 (20.11) — нажатие на карточку «Книги»/«Заметки» несёт ещё `wid`, `slot` и `bkey` (полный ключ показанного элемента): ScanActivity запоминает открытый последним (QrWidgets.groupOpened). Откат: QrWidgetService.kt 2.21.
@@ -101,14 +102,14 @@ class QrWidgetService : RemoteViewsService() {
         } catch (e: Throwable) {
             // сбой на одной карточке не должен оставлять позицию стопки «загружающейся» навсегда: отдаём заглушку, следующая перезагрузка данных исправит
             QrWidgets.diagErr("getViewAt wid=" + widgetId + " pos=" + position + " УПАЛ", e)
-            RemoteViews(ctx.packageName, R.layout.qr_widget_item).also { it.setImageViewBitmap(R.id.qr_card_img, QrWidgets.skeletonBitmap()) }
+            RemoteViews(ctx.packageName, QrWidgets.itemLayout(ctx)).also { it.setImageViewBitmap(R.id.qr_card_img, QrWidgets.skeletonBitmap()) }
         }
 
         private fun buildView(position: Int, state: State): RemoteViews {
             val cards = state.cards
             val bitmaps = state.bitmaps
             val groupViews = state.groupViews
-            val rv = RemoteViews(ctx.packageName, R.layout.qr_widget_item)
+            val rv = RemoteViews(ctx.packageName, QrWidgets.itemLayout(ctx))
             val n = cards.size
             if (n == 0) {
                 QrWidgets.diag("svc-view:" + widgetId, "getViewAt wid=" + widgetId + " pos=" + position + ": карточек 0 — отдан скелет")
@@ -191,7 +192,7 @@ class QrWidgetService : RemoteViewsService() {
         }
 
         override fun getLoadingView(): RemoteViews? {
-            val rv = RemoteViews(ctx.packageName, R.layout.qr_widget_item)
+            val rv = RemoteViews(ctx.packageName, QrWidgets.itemLayout(ctx))
             QrWidgets.diag("svc-loading:" + widgetId, "getLoadingView wid=" + widgetId + ": система просит заглушку загрузки (карточек сейчас " + st.cards.size + ")")
             rv.setImageViewBitmap(R.id.qr_card_img, QrWidgets.skeletonBitmap())
             return rv

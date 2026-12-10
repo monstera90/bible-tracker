@@ -1,5 +1,6 @@
 /* ===========================================================================
    itemcards.js
+   Версия: 57.2 (10.12) — привычка, отмеченная на другом устройстве (телефон), оставалась в виджете планшета: записи карточек из облака подтягивались и сливались с локальными ТОЛЬКО при входе на вкладку «QR-коды» (`cloudSyncOnEnter`), поэтому страница планшета не знала об отметке и слала оболочке старый `last`. Новое `watchCloud()`: подписка на приход записей карточек ставится при запуске и сверка с облаком делается при запуске и при возвращении в приложение (не чаще раза в минуту); слияние, как и раньше, идёт через `reconcileCloud` → `persistCards` → пересылка виджетам. Откат: itemcards.js 57.1.
    Версия: 57.1 (10.12)
    Версия: 57.0 (07.12) — карточка погоды: слой погоды после скана/нажатия — карточка размером с карточку задачи (ширина экрана, высота = ширина / `--tc-ratio`, корешок слева; `weatherInner`/`wxFit`, стили `.wx-*` в components.css 28.2) вместо прежнего окна. Каждый просмотр погоды (скан QR, нажатие на карточку во вкладке и в виджете, кнопка «Показать») пишется в журнал `itemCardsWeatherLog_v1` (время просмотра + снимок погоды на этот момент, до 250 записей / 120 дней, `wxLogAdd`/`wxLogSet`, запись без снимка стирается); `weatherMarks(dayTs)` отдаёт их ленте экрана «Сегодня» (today.js 7.3) — по карточке на каждый просмотр. Kotlin не менялся. Откат: itemcards.js 56.1.
    Версия: 56.1 (07.12) — экран «Сегодня»: `habitMarks(dayTs)` отдаёт отметки привычек за день (название, цвет карточки, значок, время отметки) — today.js рисует по ним карточку отметки в ленте дня. Откат: itemcards.js 56.0.
@@ -661,6 +662,26 @@ var PENDING_CLIMB_KEY = "pendingScanClimb_v1"; // очередь «окно яр
     md.cardMetaPull().then(function(){
       if(reconcileCloud() && gridVisible()) renderGrid();
     });
+  }
+  // Фоновая сверка карточек с облаком (виджеты рабочего стола): отметка привычки с другого устройства должна дойти до страницы и до виджета, не дожидаясь входа на вкладку.
+  // Подписка ставится один раз (общая с cloudSyncOnEnter: `cloudListenerSet`); сама сверка — не чаще раза в минуту.
+  var watchCloudAt = 0;
+  function watchCloud(){
+    var md = getMdEditor();
+    if(standalone || !md || !md.cardMetaPull) return;
+    if(!cloudListenerSet && md.setCardMetaListener){
+      cloudListenerSet = true;
+      md.setCardMetaListener(function(){ if(reconcileCloud() && gridVisible()) renderGrid(); });
+    }
+    var now = Date.now();
+    if(now - watchCloudAt < 60000) return;
+    watchCloudAt = now;
+    try{ reconcileCloud(); }catch(e){}
+    try{
+      md.cardMetaPull().then(function(){
+        try{ if(reconcileCloud() && gridVisible()) renderGrid(); }catch(e){}
+      }, function(){});
+    }catch(e){}
   }
   function findCard(id){
     var list = loadCards();
@@ -4855,11 +4876,12 @@ var PENDING_CLIMB_KEY = "pendingScanClimb_v1"; // очередь «окно яр
     drainPendingCombos: drainPendingCombos,
     startStandaloneScan: startStandaloneScan,
     runScannedCode: runScannedCode,
-    onAppResume: function(){ cardsCache = null; if(gridVisible()) renderGrid(); pollShared(); }, // карточку могли сработать из виджета (окно ярлыка): состояние таймеров, будильников и привычек — заново
+    onAppResume: function(){ cardsCache = null; if(gridVisible()) renderGrid(); pollShared(); try{ watchCloud(); }catch(e){} }, // карточку могли сработать из виджета (окно ярлыка): состояние таймеров, будильников и привычек — заново
     widgetCards: widgetCardList,
     widgetFilters: widgetFilterList,
     widgetAlarms: widgetAlarmList,
     widgetHabits: widgetHabitList,
+    watchCloud: watchCloud, // фоновая сверка карточек с облаком (my.js: запуск приложения, если есть виджеты)
     habitMarks: habitMarks,
     weatherMarks: weatherMarks, // карточки просмотренной погоды за день — лента «Сегодня»
     weatherFit: wxFit,
