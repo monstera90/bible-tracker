@@ -1,5 +1,6 @@
 /* ===========================================================================
    today.js
+   Версия: 19.2 (10.12) — вложенность в ленте «Сегодня»: то, что сделано внутри мероприятия календаря или помодоро, показывается внутри его блока. Мероприятие (фиолетовый и любой другой блок) и помодоро становятся длинной карточкой: прежняя строка — её шапка (цвет тот же), под ней в рамке по времени идут карточки того, что отмечено между началом и концом: задачи (выполненные и нет), привычки, записи дневника, погода, отметки дня. Правила: (1) помодоро главнее календаря — отметка, попавшая в помодоро, лежит в помодоро; (2) если мероприятие пересекается с помодоро, оно остаётся обычной строкой над/рядом (помодоро в календарь и календарь в помодоро не вкладываются, а отметки вне помодоро идут просто в ленте); (3) пустая карточка (внутри ничего не отмечено) выглядит как раньше; (4) серия «N задач выполнено» рвётся на границе блока — в разных мероприятиях и помодоро задачи считаются отдельными сериями; (5) всё пересчитывается при каждой перерисовке ленты: поменяли время мероприятия или удалили его — карточки сами переезжают на новое место. Будущие и без времени отметки не вкладываются. Откат: today.js 19.1.
    Версия: 19.1 (09.12) — с карточки ИПКД убраны надписи «ИПКД» (шапка раскрытой карточки) и «Открыть ИПКД ›» (таблетка внизу). Всё остальное (текст, раскрытие, второе нажатие открывает вкладку ИПКД) без изменений. Откат: today.js 19.0.
    Версия: 18.5 (09.12) — карточка ИПКД на «Сегодня» стала современнее: мягкий фиолетовый градиент вместо плоского фона, прозрачная рамка и лёгкая тень, значок-капля с градиентом и ореолом, стрелка в круге, «Открыть ИПКД ›» таблеткой, в раскрытом виде и в длинной карточке — просторнее строки и крупная кавычка-водяной знак внизу слева. Размеры, высоты и поведение (fitCompact, раскрытие, нажатие) не менялись, только оформление (`.tc-ipkd`, `.tc-ipkd-long`). Откат: today.js 18.4.
    Версия: 18.4 (09.12) — карточка ИПКД на планшете (от 788 px, 2 и больше колонок): рядом с короткой карточкой (первый абзац) — длинная: следующий за ним абзац публикации, он один и длиннее. Это не стандартный размер, а развёрнутый — как у правимой карточки: текст целиком, высота не меньше раскрытой карточки (ширина колонки / --tc-ratio) и дальше по тексту (`.tc-ipkd-long`, `fitCompact` ставит минимум). Строка ИПКД стала сеткой с теми же колонками и зазором, что у ленты (короткая — в первой колонке, длинная — во второй, ячейки `.today-ipkd-cell`); на узком экране длинной карточки нет, всё как было. Нажатие на длинную открывает ИПКД. Данные — `api.ipkdPreviewPair` (my.js 184.1); без него работает как раньше. Откат: today.js 18.3.
@@ -312,6 +313,18 @@
       ".today-auto-wx .tc.tc-open{display:none;}" + // раскрытая погода: язычка над карточкой нет, всё то же есть внутри неё
       ".today-auto-wx .tc-reg-in{padding-top:0;}" +
       ".today-auto-wx .wx-card{cursor:pointer;}" +
+      // длинная карточка (today.js 19.2): мероприятие календаря или помодоро с вложенными отметками. Шапка — прежняя строка; заливка обёртки — того же цвета, что у шапки
+      ".today-auto > .today-nest{padding:0;overflow:visible;margin:2px 0 4px;}" +
+      ".today-nest{position:relative;box-sizing:border-box;width:100%;border-radius:14px;border:2px solid transparent;box-shadow:0 3px 0 var(--tc-shade,rgba(0,0,0,.16));overflow:visible;}" +
+      ".today-nest-ev{background:var(--cal-color,var(--wood));color:var(--cal-fg,var(--parchment));}" +
+      ".today-nest-ev.cal-hid{background:var(--cal-hid,var(--cal-color,var(--wood))) !important;color:var(--cal-hid-fg,var(--cal-fg,var(--parchment))) !important;}" +
+      ".today-nest-trk{background:var(--cal-trk,#2e9e6b);color:var(--cal-trk-fg,var(--parchment));}" +
+      ".today-nest-head .today-auto-tc{padding:0;}" +
+      ".today-nest-head .tc{background:transparent !important;border-color:transparent !important;box-shadow:none !important;border-radius:12px 12px 0 0;}" +
+      ".today-nest-body{margin:0 5px 5px;padding:3px 5px 1px;border-radius:10px;background:rgba(255,255,255,.2);}" +
+      ".today-nest-body > .today-auto-tc,.today-nest-body > .today-auto-diary,.today-nest-body > .today-auto-wx{padding:2px 0 4px;}" +
+      ".today-nest-body > .tc-wrap{padding:2px 0 4px;overflow:visible;}" +
+      ".today-nest-body > div{overflow:visible;}" +
       // сетка колонок, как у карточек на вкладках задач (modals.css, `.task-grid-list`): одна колонка; от 788 px ширины окна — две, от 1182 — три, от 1576 — четыре.
       // Порядок карточек не меняется (время идёт слева направо, потом строкой ниже). Красная линия «сейчас» и строка «N задач выполнено» (внутри неё раскрываются
       // задачи) занимают всю строку сетки. Ширину карточки fitCompact/fitWeather берут от её ячейки (clientWidth), при повороте/изменении окна пересчитывает relayout.
@@ -993,6 +1006,56 @@
     return viewTs ? [diaryItems, eventItems, trackerItems, habitItems, weatherItems, activityItems] : [helloItems, taskItems, diaryItems, eventItems, trackerItems, habitItems, weatherItems, activityItems];
   }
 
+  // ---- вложенность (today.js 19.2): что сделано внутри мероприятия календаря или помодоро — лежит внутри его длинной карточки.
+  // Помодоро главнее календаря: отметка внутри помодоро — в помодоро; мероприятие, пересекающееся с помодоро, остаётся обычной строкой (в помодоро оно не вкладывается,
+  // помодоро в него — тоже). Нет отметок внутри — карточка прежняя. Связь считается заново при каждой перерисовке, поэтому смена времени мероприятия сразу переносит карточки.
+  function nestable(it, now){
+    if(!it || it.up || it.noTime || !(it.at > 0) || it.at > now) return false;
+    return !!(it.taskId || it.kind === "task" || it.habit || it.diaryId || it.wx || it.stat); // сам трекер, мероприятие, «Привет» агентам и автоматизации — не вкладываются
+  }
+  function nestPick(list, at){
+    var best = null;
+    for(var i = 0; i < list.length; i++){
+      var c = list[i];
+      if(at >= c.s && at < c.e && (!best || c.s > best.s)) best = c; // из нескольких подходящих — начавшийся позже (самый «внутренний»)
+    }
+    return best;
+  }
+  function nestItems(items, now){
+    var pomos = [], evs = [];
+    items.forEach(function(it){
+      if(it.trk && it.trk.src === "pomodoro" && Number(it.trk.end) > Number(it.trk.start)) pomos.push({ it: it, s: Number(it.trk.start), e: Number(it.trk.end), kids: [] });
+      else if(it.ev && Number(it.ev.end) > Number(it.ev.at)) evs.push({ it: it, s: Number(it.ev.at), e: Number(it.ev.end), kids: [] });
+    });
+    if(!pomos.length && !evs.length) return items;
+    evs = evs.filter(function(x){
+      for(var i = 0; i < pomos.length; i++) if(x.s < pomos[i].e && x.e > pomos[i].s) return false; // пересекается с помодоро — обычная строка
+      return true;
+    });
+    if(!pomos.length && !evs.length) return items;
+    items.forEach(function(it){
+      if(!nestable(it, now)) return;
+      var c = nestPick(pomos, it.at) || nestPick(evs, it.at);
+      if(c) c.kids.push(it);
+    });
+    var n = 0;
+    pomos.concat(evs).forEach(function(c){
+      if(!c.kids.length) return;
+      var key = "nest" + (n++);
+      c.it.nestKey = key;
+      c.kids.forEach(function(k){ k.inside = key; });
+    });
+    if(!n) return items;
+    var out = [];
+    var kidsOf = {};
+    items.forEach(function(it){ if(it.inside){ (kidsOf[it.inside] = kidsOf[it.inside] || []).push(it); } });
+    items.forEach(function(it){
+      if(it.inside) return;
+      out.push(it);
+      if(it.nestKey && kidsOf[it.nestKey]) out = out.concat(kidsOf[it.nestKey]); // дети сразу за контейнером, в порядке времени
+    });
+    return out;
+  }
   var allHidden = false; // в ленте есть карточки, но фильтр скрыл их все
   function collectAuto(){
     var day = dayInfo(), now = Date.now(), all = [];
@@ -1013,7 +1076,7 @@
     all = all.filter(function(it){ return !it.taskId || !(it.taskId in bestPri) || (it.pri || 0) === bestPri[it.taskId]; });
     var shown = all.filter(function(it){ try{ return fltShows(it); }catch(e){ return true; } });
     allHidden = !!all.length && !shown.length; // всё есть, но выключено фильтром
-    return shown;
+    return nestItems(shown, now);
   }
   // ---- настоящие карточки задач под строками автоматизации
   function taskAliveNow(id){
@@ -1741,7 +1804,7 @@
       for(var gi = 0; gi < items.length;){
         if(!isDoneCard(items[gi], gi)){ gi++; continue; }
         var gj = gi;
-        while(gj + 1 < items.length && isDoneCard(items[gj + 1], gj + 1)) gj++;
+        while(gj + 1 < items.length && isDoneCard(items[gj + 1], gj + 1) && (items[gj + 1].inside || "") === (items[gi].inside || "")) gj++; // серия рвётся на границе мероприятия/помодоро
         if(gj > gi){ gStart[gi] = gj; gEnd[gj] = 1; }
         gi = gj + 1;
       }
@@ -1826,7 +1889,19 @@
         detail: it.kind === "hello" ? '' : '<div class="tc-more-t">' + esc(it.text) + '</div>'
       }) + '</div>';
     };
+    var nestOpen = ""; // ключ длинной карточки (мероприятие / помодоро), тело которой сейчас открыто
     items.forEach(function(it, i){
+      if(it.nestKey){ // длинная карточка: шапка — прежняя строка мероприятия/помодоро, под ней в рамке — отметки, сделанные в это время
+        if(!viewTs && !nowPut && it.at > nowTs){ html += NOW_HTML; nowPut = true; }
+        var h0 = html; html = '';
+        one(it, i);
+        var hdr = html; html = h0;
+        var isTrkN = !!it.trk, ncls = isTrkN ? '' : String(it.ev.cls || ''), nsty = isTrkN ? String(it.trk.css || '') : String(it.ev.css || '');
+        html += '<div class="today-nest ' + (isTrkN ? 'today-nest-trk' : 'today-nest-ev') + (ncls ? ' ' + esc(ncls) : '') + '"' + (nsty ? ' style="' + esc(nsty) + '"' : '') + '>' +
+          '<div class="today-nest-head">' + hdr + '</div><div class="today-nest-body">';
+        nestOpen = it.nestKey;
+        return;
+      }
       if(i in gStart){
         var gEndI = gStart[i], t0 = 0, t1 = 0;
         for(var k = i; k <= gEndI; k++){ var m = items[k]; if(m.noTime) continue; if(!t0) t0 = m.at; t1 = m.at; }
@@ -1841,6 +1916,7 @@
       }
       one(it, i);
       if(gEnd[i]) html += '</div></div></div>';
+      if(nestOpen){ var nx = items[i + 1]; if(!nx || nx.inside !== nestOpen){ html += '</div></div>'; nestOpen = ""; } }
     });
     if(!viewTs && !nowPut) html += NOW_HTML; // всё прошло — линия внизу
     var fresh = !box;
