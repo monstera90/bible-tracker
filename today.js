@@ -1,5 +1,6 @@
 /* ===========================================================================
    today.js
+   Версия: 21.1 (10.12) — (1) на большом экране лента идёт до самого низа окна, под нижний ряд кнопок (место под него больше не резервируется); длинная карточка ИПКД получает эту высоту. (2) Удержание на самой фотографии — крестик в её правом верхнем углу, нажатие по нему удаляет фото. Откат: today.js 21.0.
    Версия: 21.0 (10.12) — структурная правка: в меню «+» экрана «Сегодня» (и экрана дня) новая плитка «Голосовая запись» (пиктограмма микрофона того же вида, что у остальных плиток). Нажатие на плитку сразу начинает запись с микрофона; в меню остаётся полоска с временем записи и двумя кнопками: «пауза/продолжить» и «стоп». Остановка (или закрытие меню во время записи) сохраняет запись. В ленте запись встаёт по времени НАЧАЛА записи (на другом дне — то же время суток этого дня) длинной узкой карточкой: слева кнопка «играть» (во время звучания она становится «паузой»), дальше полоса прогресса, которую можно перематывать, и длительность. Одновременно звучит одна запись. Удержание на карточке — справа крестик, нажатие на него удаляет запись без подтверждения (как у фото). Звук хранится в IndexedDB `todayVoiceDB_v1` (хранилище `clips`, ArrayBuffer), список записей — localStorage `todayVoices_v1` [{id, at, dur, mime}], только на этом устройстве (как фото и записи дневника). Новый вид в фильтре карточек — «Голосовые записи»; запись вкладывается внутрь мероприятия/помодоро, как фото. Нужны разрешение RECORD_AUDIO и ответ на запрос микрофона в MainActivity.kt (в этом же выпуске). Откат: today.js 20.0.
    Версия: 20.0 (10.12) — структурная правка: в меню «+» экрана «Сегодня» (и экрана дня) три новые плитки того же вида, что плитка записи дневника (то же лицо карточки «Мой дневник», своя пиктограмма). (1) «Настроение»: плитка раскрывает в том же меню восемь плиток-смайлов (порядок как на вкладке «Настроение»), одно нажатие на смайл — отметка настроения (та же запись `moodlog:`, что ставит вкладка «Настроение» и виджет, `api.moodCommit`); отметка всегда на «сейчас», поэтому с другого дня экран возвращается на сегодня. (2) «Быстрая задача»: плитка раскрывает в меню поле ввода; Enter или галочка создают задачу на вкладке «Входящие» и задачу календаря на показанный день (`api.quickTask`, calendar.js `CalendarTab.addTask`): сегодня — на текущее время, другой день — на то же время суток этого дня; в ленте она сразу встаёт карточкой задачи календаря. (3) «Фото»: системный выбор картинки из галереи (`api.pickPhoto`: пережатие и сохранение в images/, как у скрепки задач) — в ленте карточка «Фото» по времени добавления (на другом дне — то же время суток этого дня); нажатие раскрывает под строкой саму фотографию (нажатие на фото — полноэкранный просмотр), удержание на строке — крестик, нажатие на него удаляет запись и файл (`api.photoDelete`). Записи фото — localStorage `todayPhotos_v1` [{id, at, img}], только на этом устройстве (как записи дневника); новый вид в фильтре и в «Виде карточек» — «Фото». Откат: today.js 19.3.
    Версия: 19.3 (10.12) — (1) ИПКД — одна карточка, а не две: на большом экране (где лента идёт колонками) короткая карточка не стоит рядом с длинной — вместо двух одна длинная: сверху первый абзац (то, с чего открывается ИПКД), под ним текст следующего абзаца; на узком экране всё как было (одна короткая). Правило для всех карточек экрана: одна запись — одна карточка. (2) Лента на большом экране (от 788 px) строится колонками по порядку: сначала заполняется первая колонка сверху вниз, потом вторая, потом третья (CSS-колонки `column-fill:auto` в `.today-cards-tab`), а прокрутка — по горизонтали, а не сверху вниз: если карточки не уместились в видимые колонки, справа продолжаются следующие. Высота ленты — от верха ленты до нижнего ряда кнопок (`fitHost`, пересчитывается при повороте, смене размера текста, перерисовке). (3) Красная линия «сейчас» и строка «N задач выполнено» больше не занимают всю ширину — это карточки внутри одной колонки, линия стоит в той колонке, где проходит «сейчас». «Домик» крутит ленту по горизонтали к колонке с красной линией; «назад» с карты возвращает на прежнее место по горизонтали. Узкий экран (до 788 px) и старый WebView без колонок — прежняя прокрутка сверху вниз. Откат: today.js 19.2, sw.js v0.39.568.
@@ -251,7 +252,9 @@
       ".today-auto-photo .tc-reg-in{padding-top:6px;}" +
       ".task-img-wrap.today-photo-img{display:flex;width:100%;height:auto;min-height:90px;margin:0;border-radius:14px;box-sizing:border-box;}" +
       ".task-img-wrap.today-photo-img svg{width:28px;height:28px;}" +
-      ".task-img-wrap.today-photo-img img{width:100%;height:auto;max-height:70vh;object-fit:contain;border-radius:14px;}" +
+      ".task-img-wrap.today-photo-img img{width:100%;height:auto;max-height:70vh;object-fit:contain;border-radius:14px;-webkit-touch-callout:none;-webkit-user-select:none;user-select:none;}" +
+      ".today-auto-photo .tc-reg-in{position:relative;}" +
+      ".tc-reg-in > .task-delete-btn.today-photo-x{position:absolute;z-index:6;background:var(--parchment);box-shadow:0 1px 4px rgba(0,0,0,.35);}" +
       ".tc > .task-delete-btn.today-photo-x{position:absolute;top:50%;right:6px;margin:-14px 0 0;z-index:6;background:var(--parchment);box-shadow:0 1px 4px rgba(0,0,0,.28);}" +
       // карточка записи в «Сегодняшней истории» — вид свёрнутой задачи (modals.css, `.task-body.task-card`), корешок салатовый, внизу справа только «удалить»
       ".today-auto > .today-auto-diary{padding:2px 0 4px;}" +
@@ -380,7 +383,8 @@
         ".today-cards-tab{-webkit-column-count:2;column-count:2;-webkit-column-gap:8px;column-gap:8px;-webkit-column-fill:auto;column-fill:auto;overflow-x:auto;overflow-y:hidden;-webkit-overflow-scrolling:touch;scrollbar-width:none;-ms-overflow-style:none;flex:0 0 auto;box-sizing:border-box;}" +
         ".today-cards-tab::-webkit-scrollbar{display:none;width:0;height:0;}" +
         ".today-cards-tab .item-cards-grid:empty{display:none;}" +
-        ".today-auto{display:block;}" +
+        ".today-auto{display:block;padding-bottom:0;}" +
+        ".today-cards-tab.daycal-on::after{display:none;}" +
         ".today-cards-tab > .today-ipkd-row,.today-auto > *{-webkit-column-break-inside:avoid;page-break-inside:avoid;break-inside:avoid;}" +
         // ИПКД — одна карточка: на большом экране вместо короткой стоит длинная (первый абзац сверху, под ним следующий)
         ".today-ipkd-row{display:block;}" +
@@ -1108,8 +1112,9 @@
     if(gone && api && typeof api.photoDelete === "function"){ try{ api.photoDelete(gone.img); }catch(e){} }
   }
   // крестик на строке фото — по удержанию (как у записи дневника): нажатие удаляет запись и файл сразу, касание мимо прячет крестик
-  var photoPress = null, photoCrossOff = null;
-  function photoShowCross(face, id){
+  var photoPress = null, photoImgPress = null, photoCrossOff = null;
+  // face — строка фото или (onImg) область под ней: тогда крестик в правом верхнем углу самой картинки
+  function photoShowCross(face, id, onImg){
     if(!face || !id || !face.isConnected) return;
     if(photoCrossOff) photoCrossOff();
     try{ if(navigator.vibrate) navigator.vibrate(12); }catch(err){}
@@ -1120,6 +1125,14 @@
     btn.setAttribute("aria-label", "Удалить фото");
     btn.innerHTML = CROSS_SVG;
     face.appendChild(btn);
+    var img = onImg ? face.querySelector(".today-photo-img img") : null;
+    if(onImg){
+      var box = face.getBoundingClientRect(), r = (img || face).getBoundingClientRect(), side = 0;
+      // object-fit:contain: высокая картинка уже своего элемента — крестик ставим на край видимой части
+      if(img && img.naturalHeight > 0) side = Math.max(0, (r.width - r.height * img.naturalWidth / img.naturalHeight) / 2);
+      btn.style.top = Math.round(r.top - box.top + 6) + "px";
+      btn.style.right = Math.round(box.right - r.right + side + 6) + "px";
+    }
     var gone = false;
     function off(){
       if(gone) return;
@@ -1130,6 +1143,7 @@
       if(photoCrossOff === off) photoCrossOff = null;
     }
     function outside(ev){
+      if(ev.type === "mousedown" && window.LTPress && window.LTPress.emulated()) return; // отпускание после удержания — не «касание мимо»
       if(ev.target === btn || (btn.contains && btn.contains(ev.target))) return;
       setTimeout(off, 300);
     }
@@ -2297,7 +2311,7 @@
     var horiz = el !== scrollHost();
     try{ el.scrollTo(horiz ? { left: v, behavior: "smooth" } : { top: v, behavior: "smooth" }); }catch(e){ scrollPut(el, v); }
   }
-  // высота ленты на большом экране: от её верха до нижнего ряда кнопок — от неё колонки заполняются сверху вниз и уходят вправо
+  // высота ленты на большом экране: от её верха до низа окна (лента проходит под нижним рядом кнопок) — от неё колонки заполняются сверху вниз и уходят вправо
   function fitHost(){
     var host = hostEl(), c = scrollHost();
     if(!host || !c) return;
@@ -2305,9 +2319,7 @@
     if(anyCardEditing()) return; // правка в карточке (клавиатура меняет высоту окна): колонки не перестраиваем
     if(c.scrollTop) c.scrollTop = 0;
     var cr = c.getBoundingClientRect(), hr = host.getBoundingClientRect();
-    var fab = c.querySelector(".mdeditor-fab-row"), reserve = 52;
-    if(fab){ var fr = fab.getBoundingClientRect(); if(fr.height > 0) reserve = Math.max(0, cr.bottom - fr.top) + 6; }
-    var h = Math.floor(cr.bottom - hr.top - reserve);
+    var h = Math.floor(cr.bottom - hr.top);
     if(!(h > 0)) return;
     host.style.height = Math.max(160, h) + "px";
   }
@@ -2595,6 +2607,17 @@
         sel: ".tc-photo", ms: 500,
         onLong: function(info){ var w = info.el && info.el.parentNode; if(w) photoShowCross(info.el, w.getAttribute("data-pid")); }
       }) : null;
+      photoImgPress = window.LTPress ? window.LTPress.bind(box, {
+        sel: ".today-photo-img", ms: 500,
+        onLong: function(info){
+          var w = info.el.closest(".today-auto-photo");
+          if(w) photoShowCross(info.el.parentNode, w.getAttribute("data-pid"), true);
+        }
+      }) : null;
+      // отпускание после удержания на фотографии не должно открывать просмотр (его обработчик висит на самом квадрате — гасим раньше, на захвате)
+      box.addEventListener("click", function(e){
+        if(e.target.closest && e.target.closest(".today-photo-img") && photoImgPress && photoImgPress.consume()){ e.stopPropagation(); e.preventDefault(); }
+      }, true);
       voicePress = window.LTPress ? window.LTPress.bind(box, {
         sel: ".tc-voice", ms: 500,
         onLong: function(info){ if(info.el) voiceShowCross(info.el, info.el.getAttribute("data-vid")); }
