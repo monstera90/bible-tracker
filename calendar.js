@@ -1,5 +1,6 @@
 /* ===========================================================================
    calendar.js
+   Версия: 19.6 (10.12) — `CalendarTab.addTask(title, at, tab)`: задача календаря без формы (быстрая задача из меню «+» экрана «Сегодня», today.js 20.0) — сама задача создаётся на вкладке `tab` (my.js отдаёт «Входящие»), запись календаря та же, что у задачи из формы (`kind:"task"`, личный календарь, начало = конец = at). Откат: calendar.js 19.5.
    Версия: 19.5 (09.12) — нажатие на дату дня в шапке недели открывает экран «Сегодня» этого дня (my.js 184.2, `openDayScreenFromCalendar`), а не заметку дня; сама шапка и обратный вызов `setOpenToday` те же. Откат: calendar.js 19.4.
    Версия: 19.4 (09.12) — в форме мероприятия палитра «Цвет события» (поле записи `color`, "#rrggbb"; пустой квадрат — цвет календаря): красит только это мероприятие, главнее цветов календаря, скрытых и прошедших (`evColorOf`, `evBlockCss`). У серии — вопрос «Только это» / «Это и все последующие». Откат: calendar.js 19.3.
    Версия: 19.3 (09.12)
@@ -2225,6 +2226,18 @@
     setTasks: function(t){ TASKS = t || null; },
     // my.js отдаёт открытие сегодняшней заметки (тап по сегодняшней дате в шапке недели)
     setOpenToday: function(fn){ OPEN_TODAY = typeof fn === "function" ? fn : null; },
+    // задача календаря без формы: задача на вкладке tab (нет — как у формы, «Ожидание») и запись календаря на время at; → id задачи или null
+    addTask: function(title, at, tab){
+      var ttl = String(title || "").replace(/\s+/g, " ").trim(), ts = Number(at);
+      if(!ttl || !(ts > 0) || !TASKS || typeof TASKS.add !== "function") return null;
+      var tid = null;
+      try{ tid = TASKS.add(ttl, [], tab); }catch(e){ tid = null; }
+      if(!tid) return null;
+      var tl = load();
+      tl.push({ id: newId(), title: ttl, start: ts, end: ts, repeat: "", cal: "personal", kind: "task", taskId: tid, updatedAt: Date.now() });
+      save(tl);
+      return tid;
+    },
     render: function(){ if(extForm) closeExtForm(); importLegacy(); loadMode(); weekStart = null; weekScrollKeep = null; lastSig = sigNow(); renderMain(); },
     // данные могли измениться снаружи (пришли чужие правки группы): перерисовать текущий экран, если список изменился.
     // Открытую форму не трогаем; прокрутка сохраняется. my.js зовёт только когда вкладка «Календарь» на экране.

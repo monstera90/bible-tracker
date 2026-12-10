@@ -1,5 +1,6 @@
 /* ===========================================================================
    mood.js
+   Версия: 1.7 (10.12) — наружу отданы `commitMood(key)` (отметка настроения одним выбором — та же запись, что ставит вкладка; после неё подсветка вкладки и карточка в виджете обновляются как обычно) и `moodChoices()` (настроения в порядке кнопок вкладки) — для меню «+» экрана «Сегодня» (today.js 20.0). Откат: mood.js 1.6.
    Версия: 1.6 (04.12) — единый экран карт (mapsnav.js 1.0): заголовок «Карты настроений» — выпадающий список (привычки, «Карта настроений», «Карта дней года»); `openMoodMap` (отдан наружу) открывает карту на месте, где бы ни находился список. Откат: mood.js 1.5.
    Версия: 1.5 (30.11) — «Карта настроений»: кнопка справа от заголовка вкладки «Настроение» переключает диаграмму на карту дней года с настроениями (`renderMoodMap`): внизу галочка и выбор цвета у каждого настроения, галочка «Показывать смайлы» (только цвета, если снята); настройки хранятся в `__moodMapCfg` (синхронизируются). `resetMoodTabView` — при входе на вкладку всегда открывается диаграмма.
    Версия: 1.4 (15.11) — `hasMoodMarkToday` (есть ли сегодня отметка настроения, в т.ч. из виджета; экспорт для подсветки вкладки «Настроение» в my.js 149.6).
@@ -510,16 +511,19 @@
   //     сохраняется и обновляет диаграмму выше, без отдельной кнопки
   //     подтверждения и без выбора нескольких вариантов сразу ---
 
+  // настроения в порядке кнопок отметки (сетка вкладки и меню «+» экрана «Сегодня»): [{key, emoji, label}]
+  var CHECKIN_ORDER = ["down", "joy", "calm", "sad", "anxiety", "anger", "sleepy", "dejected"];
+  function moodChoices(){
+    var byKey = {};
+    moodCategoriesResolved().forEach(function(c){ byKey[c.key] = c; });
+    return CHECKIN_ORDER.map(function(k){ return byKey[k]; }).filter(Boolean);
+  }
   function buildMoodCheckinBlockHtml(){
-    var cats = moodCategoriesResolved();
     // Порядок кнопок задан явно (ТЗ 28.09), слева направо по 3 в ряд:
     // 1) Внутренний мир, Радость, Спокойствие; 2) Грусть, Тревожность,
     // Раздражительность; 3) Сонливость, Подавленность. Порядок здесь — только для сетки кнопок,
     // порядок цветов/категорий (moodCategoriesResolved) не затрагивается.
-    var CHECKIN_ORDER = ["down", "joy", "calm", "sad", "anxiety", "anger", "sleepy", "dejected"];
-    var byKey = {};
-    cats.forEach(function(c){ byKey[c.key] = c; });
-    var ordered = CHECKIN_ORDER.map(function(k){ return byKey[k]; }).filter(Boolean);
+    var ordered = moodChoices();
     var items = ordered.map(function(c){
       return '<div class="mood-checkin-item" data-mood="' + c.key + '">' +
         '<span class="emoji">' + c.emoji + '</span><span class="label">' + c.label + '</span></div>';
@@ -948,7 +952,9 @@
       syncWidgetMood: syncWidgetMood,
       syncWidgetMoodSoon: syncWidgetMoodSoon,
       drainWidgetMood: drainWidgetMood,
-      hasMoodMarkToday: hasMoodMarkToday
+      hasMoodMarkToday: hasMoodMarkToday,
+      moodChoices: moodChoices,
+      commitMood: function(key){ if(CHECKIN_ORDER.indexOf(key) >= 0) commitMoodTabCheckin(key); }
     };
   }
 

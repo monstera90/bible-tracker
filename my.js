@@ -1,6 +1,7 @@
 /* ===========================================================================
    my.js
    Основная логика приложения «График чтения Библии»
+   Версия: 186.0 (10.12) — структурная правка: экрану «Сегодня» (today.js 20.0, меню «+») отданы `moodChoices`/`moodCommit` (отметка настроения, mood.js 1.7), `quickTask(текст, время)` (задача во «Входящих» и задача календаря на это время, calendar.js 19.6 `CalendarTab.addTask`), `pickPhoto` (выбор картинки из галереи, пережатие и запись в images/ — тот же путь, что у формы календаря) и `photoDelete(имя)`. `calendarTasksApi.add` принимает третьим параметром вкладку задачи (без него — «Ожидание», как раньше). Откат: my.js 185.3.
    Версия: 185.3 (10.12) — задача, отданная агенту со второго устройства (в т.ч. со «Стола»), доходит до агента основного устройства, даже когда приложение на нём не открыто. Причина: основное устройство при закрытом приложении только будило страницу (`__ltAgentInboxWake`), а окно из фона система (MIUI) молча не пускала — оставалось уведомление «откройте приложение», и задача ждала, пока приложение откроют. Теперь запись ящика несёт зашифрованный текст (`x`: AES-256-GCM, ключ SHA-256(syncId) — `encryptGroupContent(syncId, {text})`, режим `m`), оболочка (AgentInbox.kt 2.0) сама отдаёт его очереди выбранного агента, а страница при следующем запуске только отмечает задачу и снимает запрос (`claudeInboxReconcile`, мост `agentInboxDone`/`agentInboxAck`), второй раз её не отправляя. Оболочке отдаются простые запросы (номер агента, без картинок, без «+N+», не «молния»); остальное, как раньше, делает страница. Основное устройство сообщает оболочке ещё и список агентов с отключёнными (`tabs`, `off` в `setAgentInboxWatch`), обновляется при переключении агента (`window.__ltAgentInboxWatchRefresh`). Откат: my.js 185.2, native-shell.js 2.1.
    Версия: 185.2 (10.12) — структурная правка: вкладка «Розетки» (`set2s_21`, кнопка `settingsTabSet2Btn21`, модуль `sockets.js`, `SocketsTabMod`): умные розетки Tuya, самая нижняя вкладка ряда «Инструменты». Подключена в `SET2_TAB_IDS`, `TOOLS_STACK_TABS` / `TOOLS_STACK_BTN_IDS`, ветка в `switchSettingsTab`. Запросы к облаку Tuya идут через новый мост оболочки (`socketsHttpStart` / `socketsHttpResult`, SocketsHttp.kt) — нужна пересборка APK. Откат: my.js 185.1.
    Версия: 185.1 (10.12) — нажатие на карточку видео из заметки на плавающем острове (оболочка шлёт ключ `set2s_1`, taskfiles.js 2.0) открывает вкладку «Мои заметки»: `set2s_1` добавлена в `ISLAND_OPEN_TABS`. Откат: my.js 185.0.
@@ -12541,9 +12542,10 @@
     return toks ? (ttl ? toks + " " + ttl : toks) : ttl;
   }
   var calendarTasksApi = {
-    add: function(title, images){
-      var id = createTaskWithText("waiting", calendarTaskText(title, images));
-      try{ if(currentSettingsTab === "waiting") renderSettingsTabTask("waiting"); }catch(e){}
+    add: function(title, images, tab){
+      var home = (tab && TASK_MOVE_TARGET_TABS.indexOf(tab) >= 0 && tab !== "jointtasks") ? tab : "waiting"; // вкладка задачи: по умолчанию «Ожидание» (форма календаря), быстрая задача «Сегодня» — «Входящие»
+      var id = createTaskWithText(home, calendarTaskText(title, images));
+      try{ if(currentSettingsTab === home) renderSettingsTabTask(home); }catch(e){}
       return id;
     },
     // название и картинки задачи из её текста (форма задачи в календаре)
@@ -13702,6 +13704,22 @@
       taskArchiveMount: todayArchiveMount,
       // экран дня «Карты дней года»: что отмечено в день, открытие заметки (комментария дня и комментариев карты на экране больше нет — есть заметка «Дневник»)
       dayItems: dayActivityItems,
+      // меню «+» (today.js 20.0): настроение одним выбором, быстрая задача (во «Входящие» и в календарь на показанный день), фото из галереи
+      moodChoices: function(){ return Mood.moodChoices ? Mood.moodChoices() : []; },
+      moodCommit: function(key){ if(Mood.commitMood) Mood.commitMood(key); },
+      quickTask: function(text, at){
+        ensureCalendarStore();
+        var CT = window.CalendarTab;
+        if(!CT || typeof CT.addTask !== "function") return null;
+        var id = CT.addTask(text, at, "inbox");
+        if(id){ try{ todayDataChanged(); }catch(e){} }
+        return id;
+      },
+      pickPhoto: function(){ return calendarTasksApi.pickImage(); },
+      photoDelete: function(name){
+        if(!name || !MdEditor || !MdEditor.deleteImageFile) return;
+        MdEditor.deleteImageFile(String(name)).catch(function(){});
+      },
       openNote: function(name){
         switchSettingsTab("set2s_1");
         if(MdEditor && MdEditor.openNoteExternally) MdEditor.openNoteExternally(name);
