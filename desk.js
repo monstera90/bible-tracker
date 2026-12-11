@@ -1,5 +1,7 @@
 /* ===========================================================================
    desk.js
+   Версия: 16.3 (11.12) — «Запись» на столе: больше не окно ввода и не квадратная карточка. Нажатие на пиктограмму «Запись» сразу кладёт на стол пустую карточку — такую же, как запись на экране «Сегодня» (`.task-body.task-card`, салатовый корешок), размера карточки задачи (`FIT_W`, высота как у задачи, масштабируется целиком), с полем ввода и фокусом в нём. Текст сохраняется при вводе; потеря фокуса — карточка сворачивается (как свёрнутая задача, с обрезкой текста), пустая запись стирается. Нажатие на свёрнутую запись снова открывает правку. Правки: `mountNote`/`noteOpen`/`noteClose`, `addNoteCard`, `rectOf`/`worldBox`/жесты (запись масштабируется как задача), `isEditCls` (поле записи считается полем правки: карточку не таскает, касание мимо снимает фокус). Данные прежние: `type:"card", src:"text", txt`; прежние квадратные записи при загрузке получают размер карточки задачи. Нужен desk.js (+ sw.js). Откат: desk.js 16.2.
+
    Версия: 16.2 (11.12) — мерцание стола: на неподвижном столе (особенно при масштабе меньше 100 %) на доли секунды пропадали прямоугольные куски стола — и фон, и карточки, сквозь них светился светлый фон окна. Причина: слой текстуры `#deskTex` был размером «лист ± 2,5 ширины с краями, кратными плитке» (у вертикального экрана 8–13 Мпикс, у телефона с плотностью 3 — до 120 Мпикс при 2,5 Мпикс окна) и лежал в одном слое композитора с карточками под `will-change:transform` (15.0); композитор держал плитки такого слоя в памяти, а когда её не хватало, плитки выбрасывались и растеризовались заново — светлые прямоугольники по сетке плиток (на записи — серии по 1–5 кадров, останавливались только карточки со вращающимся значком агента: у них свои слои). Теперь слой текстуры — один и того же небольшого размера: столько ЦЕЛЫХ плиток, сколько нужно окну на самом мелком масштабе (`MIN_ZOOM`) плюс одна (в 3–4 раза меньше по площади); он стоит на целой плитке (ix, iy) и перескакивает на целую плитку `transform`-ом (`texPos`) — рисунок на экране тот же (проверено попиксельно на 80 видах: масштабы 0,5–5, сдвиги, своя текстура с «домашним» листом и встроенная), перерисовки нет. Слой вынесен в свой слой композитора (`will-change:transform` у `.desk-tex`), поэтому карточки и вращающиеся значки агентов его не задевают. Троттлинг 200 мс в `texLayout` убран (раскладка теперь дешёвая, `texLayAt` удалён). Нужен только desk.js (+ sw.js). Откат: desk.js 16.1.
 
    Версия: 16.1 (11.12) — кнопка «+» в нижнем ряду: две пиктограммы — «Новая задача» и «Запись» (обычная текстовая карточка на столе; `src:"text"`, текст в `txt`). Текст правится кнопкой «карандаш» у выбранной карточки.
@@ -394,6 +396,10 @@ var MAX_ZOOM = 5;
       if(it && it.type === "task" && !it.taskId) continue;
       if(it && it.type === "task" && it.fit === undefined) it.fit = it.w > 0.9; // прежние карточки с шириной «по умолчанию» подтягиваются к ширине карточки во вкладках задач
       if(it && it.type === "task" && it.fit) it.w = FIT_W; // у обычной карточки в записи — общая для всех устройств ширина (прежние записи хранили ширину колонки конкретного устройства)
+      if(it && it.type === "card" && it.src === "text"){ // запись: размер карточки задачи, как на экране «Сегодня»
+        if(it.fit === undefined){ it.fit = true; it.ar = TASK_AR; }
+        if(it.fit) it.w = FIT_W;
+      }
       if(it && it.type === "card" && !(CARD_SRC[it.src] === 1 && typeof it.ref === "string" && it.ref)) continue; // битая карточка
       if(it && it.id && isFinite(it.x) && isFinite(it.y) && it.w > 0 && it.ar > 0) clean.push(it);
     }
@@ -1084,9 +1090,14 @@ var MAX_ZOOM = 5;
     try{ return tasksApi && tasksApi.sig ? String(tasksApi.sig(taskId)) : ""; }catch(e){ return ""; }
   }
   // в карточке идёт правка текста (поле в фокусе): перерисовывать её нельзя — оборвётся ввод
+  // поле правки: у задачи — `.task-editable`, у записи на столе — textarea `.desk-note-edit`
+  function isEditCls(n){
+    var c = n && n.className;
+    return !!c && typeof c === "string" && (c.indexOf("task-editable") !== -1 || c.indexOf("desk-note-edit") !== -1);
+  }
   function taskCardEditing(el){
     var ae = document.activeElement;
-    return !!(el && ae && el.contains(ae) && ae.className && String(ae.className).indexOf("task-editable") !== -1);
+    return !!(el && ae && el.contains(ae) && isEditCls(ae));
   }
   function remountTaskCard(it){
     var el = itemEl(it.id);
@@ -1131,14 +1142,15 @@ var MAX_ZOOM = 5;
   // палец лёг в поле правки задачи: там свайп двигает каретку/выделение, карточку не таскаем
   function inTaskEditor(target, root){
     for(var n = target; n && n !== root; n = n.parentNode){
-      if(n.className && String(n.className).indexOf("task-editable") !== -1) return true;
+      if(isEditCls(n)) return true;
     }
     return false;
   }
   // поле правки, в которое попал палец, пустое (новая задача, текст ещё не набран): каретку двигать не во что — такое касание таскает карточку
   function editorEmptyAt(target, root){
     for(var n = target; n && n !== root; n = n.parentNode){
-      if(n.className && String(n.className).indexOf("task-editable") !== -1){
+      if(isEditCls(n)){
+        if(n.tagName === "TEXTAREA") return !String(n.value || "").replace(/\s/g, "");
         if(n.querySelector && n.querySelector("img")) return false;
         return !String(n.textContent || "").replace(/[\s\u200b\ufeff]/g, "");
       }
@@ -1149,7 +1161,7 @@ var MAX_ZOOM = 5;
   // Сам стол перехватывает касания (preventDefault), поэтому браузер фокус не снимает — снимаем вручную.
   function blurTaskEditorOutside(){
     var ae = document.activeElement, st = stageEl();
-    if(!ae || !st || !ae.className || String(ae.className).indexOf("task-editable") === -1) return;
+    if(!ae || !st || !isEditCls(ae)) return;
     if(!st.contains(ae)) return;
     try{ ae.blur(); }catch(e){}
   }
@@ -1157,9 +1169,11 @@ var MAX_ZOOM = 5;
   var EDIT_DRAG_HOLD_MS = 350; // нажатие в поле правки дольше этого — выделение текста, а не перенос карточки
   function editorHasSelection(){
     try{
+      var a0 = document.activeElement;
+      if(a0 && a0.tagName === "TEXTAREA" && isEditCls(a0)) return a0.selectionStart !== a0.selectionEnd; // поле записи: выделение в textarea для getSelection не видно
       var sel = window.getSelection && window.getSelection(), ae = document.activeElement;
       if(!sel || sel.isCollapsed || !sel.rangeCount) return false;
-      return !!(ae && ae.className && String(ae.className).indexOf("task-editable") !== -1);
+      return !!isEditCls(ae);
     }catch(e){ return false; }
   }
   function isTaskContent(target){
@@ -1814,6 +1828,13 @@ var MAX_ZOOM = 5;
       "#deskTabRoot .desk-task > .desk-handle{-webkit-transform:scale(var(--desk-inv,1));transform:scale(var(--desk-inv,1));-webkit-transform-origin:100% 100%;transform-origin:100% 100%;}" +
       // на столе карточку двигаем сами: родной скролл браузера по касанию задачи «уводил» жест на одну ось (только вверх-вниз или влево-вправо)
       "#deskTabRoot .desk-task,#deskTabRoot .desk-task *{-ms-touch-action:none;touch-action:none;}" +
+      "#deskTabRoot .desk-note .desk-note-edit{-ms-touch-action:auto;touch-action:auto;-webkit-user-select:text;user-select:text;-webkit-touch-callout:default;}" +
+      "#deskTabRoot .desk-note .task-body.task-card{position:relative;cursor:pointer;-webkit-tap-highlight-color:transparent;padding-bottom:0 !important;}" +
+      "#deskTabRoot .desk-note .task-body.task-card > .task-actions{top:auto !important;margin:auto 0 0;}" +
+      "#deskTabRoot .desk-note .task-body.task-card > .comment-card-strip.today-diary-strip{background:#9cdb4e;}" +
+      "#deskTabRoot .desk-note .task-body.task-card > .task-text-view{white-space:pre-wrap;}" +
+      "#deskTabRoot .desk-note .desk-note-edit{box-sizing:border-box;display:block;flex:1 0 auto;width:100%;min-height:1.5em;margin:0;padding:5px var(--tc-pad-r,14px) 0 var(--tc-pad-l,23px);border:0;border-radius:0;outline:none;background:transparent;resize:none;overflow:hidden;font:inherit;color:inherit;line-height:inherit;-webkit-appearance:none;appearance:none;}" +
+      "#deskTabRoot .desk-note .desk-note-edit::placeholder{color:var(--ink-soft,#888);opacity:.7;}" +
       "#deskTabRoot .desk-task .task-editable,#deskTabRoot .desk-task .task-editable *{-ms-touch-action:auto;touch-action:auto;}" +
       "#deskTabRoot .desk-tp{position:absolute;left:0;top:0;right:0;bottom:0;z-index:25;display:none;background:rgba(0,0,0,.35);}" +
       "#deskTabRoot .desk-tp.on{display:block;}" +
@@ -2051,7 +2072,7 @@ var MAX_ZOOM = 5;
       var its = pg.items || [], mk = pg.marks || [], i, e, w, h, x, y;
       for(i = 0; i < its.length; i++){
         e = its[i];
-        w = (e.type === "task" && e.fit) ? fitCardW(sz.w) : (e.w || 0) * sz.w;
+        w = (scaledItem(e) && e.fit) ? fitCardW(sz.w) : (e.w || 0) * sz.w;
         h = w * (e.ar || 0);
         x = (e.x || 0) * sz.w; y = (e.y || 0) * sz.w;
         if(x < x0) x0 = x; if(y < y0) y0 = y;
@@ -2163,8 +2184,10 @@ var MAX_ZOOM = 5;
     var h = h0 * (w / B);
     return { x: it.x * W, y: it.y * W, w: w, h: h }; // ровно там, где записано: на показе ничего не подгоняется
   }
+  // масштабируется целиком, как задача: карточка задачи и запись (`src:"text"`)
+  function scaledItem(it){ return !!it && (it.type === "task" || (it.type === "card" && it.src === "text")); }
   function rectOf(it, W, H){
-    if(it.type === "task") return taskRect(it, W, H);
+    if(scaledItem(it)) return taskRect(it, W, H);
     var w = it.w * W;
     if(w > MAX_ITEM_W * W) w = MAX_ITEM_W * W;
     if(w < 1) w = 1;
@@ -2226,6 +2249,12 @@ var MAX_ZOOM = 5;
       if(tasksApi && tasksApi.rowHtml) el.innerHTML = tasksApi.rowHtml(it.taskId);
       return el;
     }
+    if(isTextCard(it)){ // запись: карточка как у задачи (касания — её собственные: правка текста), разметку ставит mountNote
+      el.className = "desk-item desk-task desk-note";
+      el.setAttribute("data-task", "1");
+      el.setAttribute("data-note", "1");
+      return el;
+    }
     if(it.type === "card"){
       el.className = "desk-item desk-card";
       el.setAttribute("data-card", "1");
@@ -2246,7 +2275,7 @@ var MAX_ZOOM = 5;
       var el = kids[i];
       if(!el.getAttribute || !el.getAttribute("data-id")) continue; // слой рисунков
       var isSel = el.getAttribute("data-id") === selId;
-      el.className = "desk-item" + (el.getAttribute("data-task") ? " desk-task" : "") + (el.getAttribute("data-card") ? " desk-card" : "") + (isSel ? " sel" : "");
+      el.className = "desk-item" + (el.getAttribute("data-task") ? " desk-task" : "") + (el.getAttribute("data-note") ? " desk-note" : "") + (el.getAttribute("data-card") ? " desk-card" : "") + (isSel ? " sel" : "");
       var h = null, ch = el.childNodes;
       for(var k = 0; k < ch.length; k++) if(ch[k].className === "desk-handle") h = ch[k];
       if(isSel && !h){
@@ -2543,22 +2572,114 @@ var MAX_ZOOM = 5;
   // ---------------------------------------------------------------- карточки на столе
   function cardOf(it){ return !!it && it.type === "card"; }
   function isTextCard(it){ return !!it && it.type === "card" && it.src === "text"; }
-  // Запись: обычная карточка с текстом (лицо как у остальных карточек, цвет дневника), время — когда создана.
-  function textCardNode(it){
-    var n = document.createElement("div");
-    n.className = "item-card desk-text";
-    n.innerHTML = '<div class="item-card-front"><div class="item-card-title"></div><div class="item-card-date"></div></div>';
-    var f = n.firstChild, d = it.at > 0 ? new Date(it.at) : null;
-    f.firstChild.textContent = it.txt || it.t || "Запись";
-    f.lastChild.textContent = d ? (d.getHours() < 10 ? "0" : "") + d.getHours() + ":" + (d.getMinutes() < 10 ? "0" : "") + d.getMinutes() : "";
-    return n;
+  // ---- запись на столе: карточка как запись на экране «Сегодня» (today.js `mountDiaryEditor`), размера карточки задачи.
+  // Свёрнутая — высота = ширина / --tc-ratio, текст обрезан; правка — поле растёт по тексту, но не ниже свёрнутой.
+  var noteActive = ""; // id записи, которую правят сейчас
+  function noteWrapOf(el){
+    var kids = el.childNodes;
+    for(var i = 0; i < kids.length; i++) if(kids[i].className === "desk-note-wrap") return kids[i];
+    var w = document.createElement("div");
+    w.className = "desk-note-wrap";
+    el.insertBefore(w, el.firstChild);
+    return w;
   }
-  function addTextCard(txt){
+  function noteFit(body){
+    if(!body) return;
+    var w = body.offsetWidth;
+    if(!(w > 0)) return;
+    var ratio = parseFloat(window.getComputedStyle(document.documentElement).getPropertyValue("--tc-ratio")) || 2.113;
+    var h = Math.round(w / ratio);
+    if(body.classList.contains("task-card-open")){
+      body.style.height = "";
+      body.style.minHeight = h + "px";
+      var ta = body.querySelector(".desk-note-edit");
+      if(ta){ ta.style.height = "auto"; ta.style.height = ta.scrollHeight + "px"; }
+      return;
+    }
+    body.style.minHeight = "";
+    body.style.height = h + "px";
+    var view = body.querySelector(".task-text-view");
+    if(!view) return;
+    var cs = window.getComputedStyle(view);
+    var lh = parseFloat(cs.lineHeight);
+    if(!(lh > 0)) lh = (parseFloat(cs.fontSize) || 14) * 1.5;
+    var lines = Math.max(1, Math.floor((view.clientHeight - 5) / lh));
+    view.style.webkitLineClamp = String(lines);
+    view.style.lineClamp = String(lines);
+  }
+  function noteReflow(id){
+    var it = findItem(id), el = itemEl(id), sz = stageSize();
+    if(!it || !el || !(sz.w > 0)) return;
+    applyRect(el, rectOf(it, sz.w, sz.h));
+  }
+  function mountNote(id){
+    var it = findItem(id), el = itemEl(id);
+    if(!isTextCard(it) || !el) return null;
+    var wrap = noteWrapOf(el);
+    wrap.innerHTML =
+      '<div class="task-body task-card">' +
+        '<span class="comment-card-strip today-diary-strip"></span>' +
+        '<div class="task-text-view task-text-clamped"></div>' +
+        '<div class="task-actions"><span class="task-actions-l"></span><span class="task-actions-r"></span></div>' +
+      '</div>';
+    var body = wrap.firstChild, view = body.querySelector(".task-text-view");
+    view.textContent = it.txt || "";
+    body.addEventListener("click", function(ev){
+      if(ev.target && ev.target.closest && ev.target.closest("button, textarea")) return;
+      noteOpen(id);
+    });
+    noteFit(body);
+    noteReflow(id);
+    return body;
+  }
+  function noteOpen(id){
+    var it = findItem(id), el = itemEl(id);
+    if(!isTextCard(it) || !el) return;
+    var wrap = noteWrapOf(el), body = wrap.querySelector(".task-body");
+    if(!body || body.classList.contains("task-card-open")) return;
+    var view = body.querySelector(".task-text-view");
+    if(!view) return;
+    noteActive = id;
+    var ta = document.createElement("textarea");
+    ta.className = "desk-note-edit";
+    ta.rows = 1;
+    ta.value = it.txt || "";
+    ta.placeholder = "Что произошло?";
+    body.classList.add("task-card-open");
+    body.replaceChild(ta, view);
+    noteFit(body);
+    noteReflow(id);
+    ta.addEventListener("input", function(){
+      var cur = findItem(id);
+      if(!cur) return;
+      cur.txt = ta.value; cur.t = String(ta.value || "").slice(0, 60); // сохраняем при вводе: закроют приложение — текст не потеряется
+      noteFit(body);
+      noteReflow(id);
+      saveSoon();
+    });
+    ta.addEventListener("blur", function(){ noteClose(id, body); });
+    try{ ta.focus({ preventScroll: true }); }catch(e){ try{ ta.focus(); }catch(e2){} }
+    try{ ta.setSelectionRange(ta.value.length, ta.value.length); }catch(e3){}
+  }
+  // свернуть: текст сохранён; пустая запись стирается
+  function noteClose(id, body){
+    if(noteActive === id) noteActive = "";
+    if(!body || !document.body.contains(body)) return; // карточку убрали вместе с перерисовкой стола: текст уже сохранён при вводе
+    var it = findItem(id), ta = body.querySelector(".desk-note-edit");
+    if(!it || !ta) return;
+    var text = String(ta.value || "").replace(/\s+$/, "");
+    if(!text.trim()){ deleteItem(id); return; }
+    it.txt = text; it.t = text.slice(0, 60);
+    saveNow();
+    mountNote(id);
+  }
+  // Новая запись: пустая карточка сразу на столе, в правке (из нажатия — клавиатура открывается сразу). Не написали текст — запись стирается.
+  function addNoteCard(){
     var pg = page();
     if(pg.items.length >= MAX_ITEMS){ toast("На странице уже " + MAX_ITEMS + " элементов."); return; }
-    var sz = stageSize(), hr = sz.w > 0 ? sz.h / sz.w : 1.3, w = NEW_W;
-    var pos = findSlot(w, w * CARD_AR, hr), id = uid();
-    var it = { id: id, type: "card", src: "text", ref: id, t: txt.slice(0, 60), txt: txt, at: Date.now(), x: pos.x, y: pos.y, w: w, ar: CARD_AR };
+    var sz = stageSize(), hr = sz.w > 0 ? sz.h / sz.w : 1.3;
+    var pos = findTaskSlot(pg, hr), id = uid();
+    var it = { id: id, type: "card", src: "text", ref: id, t: "", txt: "", at: Date.now(), x: pos.x, y: pos.y, w: FIT_W, ar: TASK_AR, fit: true };
     pg.items.push(it);
     var sh = sheetEl();
     if(sh){
@@ -2566,14 +2687,14 @@ var MAX_ZOOM = 5;
       applyRect(el, rectOf(it, sz.w, sz.h));
       el.style.zIndex = String(pg.items.length);
       sh.appendChild(el);
-      fillCard(it.id);
+      mountNote(id);
+      noteOpen(id);
     }
     saveNow();
     updateBar();
-    toast("Запись добавлена", 1800);
   }
   function fitCardEl(el){
-    if(!el || !deps || !deps.fitCardText) return;
+    if(!el || !deps || !deps.fitCardText || el.getAttribute("data-note")) return;
     try{ deps.fitCardText(el); }catch(e){}
   }
   function refitCard(id){
@@ -2615,7 +2736,7 @@ var MAX_ZOOM = 5;
       fitCardEl(el2);
       syncCardsLiveSoon();
     }
-    if(it.src === "text"){ put(textCardNode(it)); return; } // своя запись: лицо рисуем сами
+    if(it.src === "text"){ mountNote(id); return; } // своя запись: карточка как у задачи
     if(!deps || !deps.cardNode){ put(missingCardNode(it, false)); return; }
     var done = false;
     deps.cardNode(it.src, it.ref, function(node, wait){
@@ -3139,9 +3260,8 @@ var MAX_ZOOM = 5;
     dlgState = st;
     var cur = "";
     if(st.mode === "edit"){ var m = findMark(st.id); cur = m ? m.t : ""; }
-    if(st.mode === "plainedit"){ var pit = findItem(st.id); cur = pit ? (pit.txt || "") : ""; }
     ta.value = cur;
-    ta.placeholder = st.mode === "task" ? "Текст задачи" : (st.mode === "plain" || st.mode === "plainedit") ? "Что произошло?" : "Текст";
+    ta.placeholder = st.mode === "task" ? "Текст задачи" : "Текст";
     var cap = q("deskDlgCap"), pr = q("deskDlgProj");
     if(cap){ cap.style.display = "none"; cap.textContent = ""; }
     if(pr){ pr.style.display = "none"; pr.value = ""; }
@@ -3217,15 +3337,6 @@ var MAX_ZOOM = 5;
     var txt = ta ? String(ta.value || "").replace(/\s+$/, "") : "";
     closeTextDlg();
     if(!st || !txt.replace(/\s/g, "")) return;
-    if(st.mode === "plain"){ addTextCard(txt); return; }
-    if(st.mode === "plainedit"){
-      var pit = findItem(st.id);
-      if(!isTextCard(pit)) return;
-      pit.txt = txt; pit.t = txt.slice(0, 60);
-      fillCard(pit.id);
-      saveNow();
-      return;
-    }
     var sz = stageSize();
     if(st.mode === "edit"){
       var m = findMark(st.id);
@@ -3657,7 +3768,7 @@ var MAX_ZOOM = 5;
     if(!btn || !menu) return;
     btn.addEventListener("click", function(e){ e.stopPropagation(); setPlusOpen(!plusOpen); });
     q("deskPlusTask").addEventListener("click", function(e){ e.stopPropagation(); setPlusOpen(false); openNewTask(); });
-    q("deskPlusNote").addEventListener("click", function(e){ e.stopPropagation(); setPlusOpen(false); openTextDlg({ mode: "plain" }); });
+    q("deskPlusNote").addEventListener("click", function(e){ e.stopPropagation(); setPlusOpen(false); addNoteCard(); });
     if(st){
       var closePlus = function(){ if(plusOpen) setPlusOpen(false); };
       st.addEventListener("touchstart", closePlus, true);
@@ -3672,7 +3783,7 @@ var MAX_ZOOM = 5;
     var tb = q("deskTextEditBtn");
     if(tb) tb.addEventListener("click", function(){
       var it = selId ? findItem(selId) : null;
-      if(isTextCard(it)) openTextDlg({ mode: "plainedit", id: it.id });
+      if(isTextCard(it)) noteOpen(it.id);
     });
   }
   function setTexOpen(on){
@@ -4112,7 +4223,7 @@ var MAX_ZOOM = 5;
       var it = findItem(g.id);
       if(!it) return;
       var s = dist(pts[0], pts[1]) / g.d0;
-      var ar1 = it.type === "task" ? g.r0.h / g.r0.w : it.ar; // у задачи — её настоящая пропорция (масштабируется целиком, как картинка)
+      var ar1 = scaledItem(it) ? g.r0.h / g.r0.w : it.ar; // у задачи — её настоящая пропорция (масштабируется целиком, как картинка)
       var maxW = MAX_ITEM_W * sz.w, minW = MIN_W * sz.w;
       var w = Math.max(minW, Math.min(maxW, g.r0.w * s));
       var h = w * ar1;
@@ -4120,7 +4231,7 @@ var MAX_ZOOM = 5;
       var x = limPos(cx - w / 2, sz.w);
       var y = limPos(cy - h / 2, sz.w);
       var rr = { x: x, y: y, w: w, h: h };
-      if(it.type === "task") it.fit = false; // ширину задали руками
+      if(scaledItem(it)) it.fit = false; // ширину задали руками
       setItemFromRect(it, rr, sz);
       var el = itemEl(g.id); if(el) applyRect(el, rr);
       g.moved = true;
@@ -4165,7 +4276,7 @@ var MAX_ZOOM = 5;
         el3.style.webkitTransform = ftr; el3.style.transform = ftr;
         g.last = r3;
       }
-    } else if(it3.type === "task"){ // масштаб карточки задачи целиком, как у картинки (по диагонали), левый верхний угол стоит
+    } else if(scaledItem(it3)){ // масштаб карточки задачи целиком, как у картинки (по диагонали), левый верхний угол стоит
       var wt0 = g.r0.w, ht0 = g.r0.h, art = ht0 / wt0;
       var sct = 1 + (dx * wt0 + dy * ht0) / (wt0 * wt0 + ht0 * ht0);
       var maxWt = MAX_ITEM_W * sz.w;
@@ -4229,9 +4340,9 @@ var MAX_ZOOM = 5;
     if(carry || !el || isHandle(target)) return false;
     var it = findItem(el.getAttribute("data-id"));
     if(!it) return false;
-    if(it.type === "task"){
+    if(it.type === "task" || isTextCard(it)){
       if(target && target.closest && target.closest(CARRY_SKIP_SEL)) return false;
-      if(inTaskEditor(target, el) || el.querySelector(".task-editable")) return false; // идёт правка: двойной клик — работа с текстом
+      if(inTaskEditor(target, el) || el.querySelector(".task-editable, .desk-note-edit")) return false; // идёт правка: двойной клик — работа с текстом
     }
     return true;
   }
@@ -4282,7 +4393,7 @@ var MAX_ZOOM = 5;
   function mouseTaskDown(e, tel){
     if(carry) return;
     if(e.target && e.target.closest && e.target.closest(CARRY_SKIP_SEL)){ lastPress = null; return; }
-    if(inTaskEditor(e.target, tel) || tel.querySelector(".task-editable")){ lastPress = null; return; } // правка: мышь работает с текстом
+    if(inTaskEditor(e.target, tel) || tel.querySelector(".task-editable, .desk-note-edit")){ lastPress = null; return; } // правка: мышь работает с текстом
     var tid = tel.getAttribute("data-id"), it = findItem(tid), sz = stageSize();
     if(!it || sz.w <= 0) return;
     if(selId !== tid || selMark){
@@ -4567,7 +4678,7 @@ var MAX_ZOOM = 5;
         if(placePress){ var ppd = placePress; placePress = null; gesture = null; finishPlace(ppd.pt); return; }
       }
       if(!e.touches || e.touches.length === 0){
-        if(gesture && gesture.type === "move" && gesture.moved && findItem(gesture.id) && findItem(gesture.id).type === "task") noClickUntil = Date.now() + 400; // «клик» после отпускания пальца — не нажатие в карточке
+        if(gesture && gesture.type === "move" && gesture.moved && findItem(gesture.id) && scaledItem(findItem(gesture.id))) noClickUntil = Date.now() + 400; // «клик» после отпускания пальца — не нажатие в карточке
         taskTouch = null;
       }
       if(e.touches && e.touches.length === 1 && gesture && gesture.type === "mpinch"){
