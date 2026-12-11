@@ -1,5 +1,7 @@
 /* ===========================================================================
    desk.js
+   Версия: 16.2 (11.12) — мерцание стола: на неподвижном столе (особенно при масштабе меньше 100 %) на доли секунды пропадали прямоугольные куски стола — и фон, и карточки, сквозь них светился светлый фон окна. Причина: слой текстуры `#deskTex` был размером «лист ± 2,5 ширины с краями, кратными плитке» (у вертикального экрана 8–13 Мпикс, у телефона с плотностью 3 — до 120 Мпикс при 2,5 Мпикс окна) и лежал в одном слое композитора с карточками под `will-change:transform` (15.0); композитор держал плитки такого слоя в памяти, а когда её не хватало, плитки выбрасывались и растеризовались заново — светлые прямоугольники по сетке плиток (на записи — серии по 1–5 кадров, останавливались только карточки со вращающимся значком агента: у них свои слои). Теперь слой текстуры — один и того же небольшого размера: столько ЦЕЛЫХ плиток, сколько нужно окну на самом мелком масштабе (`MIN_ZOOM`) плюс одна (в 3–4 раза меньше по площади); он стоит на целой плитке (ix, iy) и перескакивает на целую плитку `transform`-ом (`texPos`) — рисунок на экране тот же (проверено попиксельно на 80 видах: масштабы 0,5–5, сдвиги, своя текстура с «домашним» листом и встроенная), перерисовки нет. Слой вынесен в свой слой композитора (`will-change:transform` у `.desk-tex`), поэтому карточки и вращающиеся значки агентов его не задевают. Троттлинг 200 мс в `texLayout` убран (раскладка теперь дешёвая, `texLayAt` удалён). Нужен только desk.js (+ sw.js). Откат: desk.js 16.1.
+
    Версия: 16.1 (11.12) — кнопка «+» в нижнем ряду: две пиктограммы — «Новая задача» и «Запись» (обычная текстовая карточка на столе; `src:"text"`, текст в `txt`). Текст правится кнопкой «карандаш» у выбранной карточки.
    Версия: 16.0 (09.12)
    Версия: 15.0 (09.12) — структурная правка: четыре исправления «Стола». (1) Стол догонял другое устройство с задержкой в 2–5 с. Отправка: правка уходит в облако сразу после записи (`SYNC_DELAY_MS` 80 мс вместо 300 мс; новая `fastCloud`: дожидается записи страниц в хранилище и просит my.js отправить их напрямую `deskSyncApi.pushFast`, а не через сверку «сначала спросить облако, потом отправить»; обычная сверка идёт следом как страховка). Приём: открытый стол спрашивает облако раз в секунду (`PULL_WATCH_MS` 1000 вместо 3000; запрос — дешёвый «маячок», задачи спрашиваются каждый третий раз); чужая правка, пришедшая во время жеста или ввода текста, ждёт 250 мс вместо 1200 мс и применяется сразу после отпускания пальца (`flushPendingSoon` из `endGesture`). Если чужая правка только сдвинула или растянула предметы (набор и порядок предметов тот же, `itemsKey`), страница не пересобирается, а предметы переставляются на месте (`relayout`) — раньше любая чужая правка разбирала и собирала весь стол заново. (2) Мерцание фона при сдвиге: слой `#deskZoom` двигали transform-ом, но браузер не выносил его в отдельный слой композитора, поэтому на каждый кадр сдвига заново растеризовалось всё окно целиком вместе с большим фоном (замер в Chromium: 3 растеризации на кадр, 720 за 240 кадров); пока плитки перерисовывались, сквозь них проглядывал светлый фон окна — это и были «блики». Теперь у `.desk-zoom` стоит `will-change:transform`: при сдвиге ничего не перерисовывается (замер: 25 растеризаций за весь прогон), резкость при масштабе не страдает. (3) Мутный фон на телефоне: узкий вертикальный лист показывает из широкого снимка лишь середину, и при потолке 2560 px по длинной стороне высоты хватало меньше чем на экран (картинка растягивалась в 1,3 раза). Теперь `BG_FIT`: длинная сторона до 4096 px и не больше 12 млн пикселей (`maxPixels`), jpeg 0,92; готовый файл не тяжелее 6 МБ (`maxBytes`: при превышении качество, затем размер понижаются), иначе он не уходил на другие устройства (лимит облачной пересылки 7 МБ). Ранее добавленные фоны остаются в прежнем размере — для чёткости их нужно добавить заново. (4) Библиотека фонов теряла картинки: запись `texlib` целиком заменялась более свежей, поэтому картинка, добавленная на одном устройстве, пропадала из списка, если на другом в это время добавили или убрали другую (и список обрезался до 10). Теперь библиотека сливается как множество (`texLibMerge`): свои и чужие id объединяются, удаление — отдельная запись `data.texgone` (id → метка), ничто не теряется при одновременных правках; на слиянии список не обрезается (`TEX_LIB_KEEP` 40, добавлять по-прежнему можно до `TEX_LIB_MAX` 10); удалённая картинка не возвращается через фон страницы, на который запись ещё не дошла (`texLibIds`). Нужны desk.js, my.js 184.0 (+ sw.js). Откат: desk.js 14.10 и my.js 183.0.
@@ -278,7 +280,7 @@ var MAX_ZOOM = 5;
       "#deskTabRoot .desk-tx svg{display:block;width:24px;height:24px;margin:5px auto 0;}" +
       "#deskTabRoot .desk-txn{position:absolute;left:0;right:0;bottom:2px;font-size:10px;line-height:12px;text-align:center;color:#fff;text-shadow:0 0 3px rgba(0,0,0,.95),0 0 2px rgba(0,0,0,.95);pointer-events:none;}" +
       "#deskTabRoot .desk-tx.plain .desk-txn{color:#555;text-shadow:none;}" +
-      "#deskTabRoot .desk-tex{position:absolute;left:0;top:0;width:0;height:0;display:none;pointer-events:none;background-repeat:repeat;-webkit-user-select:none;user-select:none;}" +
+      "#deskTabRoot .desk-tex{position:absolute;left:0;top:0;width:0;height:0;display:none;pointer-events:none;background-repeat:repeat;will-change:transform;-webkit-user-select:none;user-select:none;}" +
       "#deskTabRoot .desk-texhome{position:absolute;left:0;top:0;width:0;height:0;display:none;pointer-events:none;background-repeat:no-repeat;background-size:100% 100%;-webkit-user-select:none;user-select:none;}";
   }
 
@@ -338,8 +340,8 @@ var MAX_ZOOM = 5;
   var texCustomWait = {};
   var texShown = "";          // `tex`, который сейчас лежит на слое #deskTex
   var texReq = 0;             // номер последнего запроса показа (поздний ответ на устаревший запрос отбрасывается)
-  var texLay = "";            // подпись последней раскладки слоя
-  var texLayAt = 0;
+  var texLay = "";            // подпись последней раскладки слоя (размер, плитка, фаза)
+  var texPos = "";            // 16.2: на какой целой плитке (ix,iy) сейчас стоит слой
   var texThumbRun = false;
   var texThumbs = {};         // id своей текстуры → data:URL миниатюры для окошка
   var texDelArm = "";         // id своей текстуры, у которой «×» взведён (второе нажатие удалит)
@@ -3460,7 +3462,7 @@ var MAX_ZOOM = 5;
     if(el){ el.style.display = "none"; el.style.backgroundImage = "none"; }
     var hm = q("deskTexHome");
     if(hm){ hm.style.display = "none"; hm.style.backgroundImage = "none"; }
-    texShown = ""; texLay = "";
+    texShown = ""; texLay = ""; texPos = "";
   }
   function texShow(cur, url){
     var el = q("deskTex");
@@ -3472,18 +3474,21 @@ var MAX_ZOOM = 5;
       if(cc && cc.raw){ hm.style.backgroundImage = 'url("' + cc.raw + '")'; hm.style.display = "block"; }
       else { hm.style.display = "none"; hm.style.backgroundImage = "none"; }
     }
-    texShown = cur; texLay = "";
+    texShown = cur; texLay = ""; texPos = "";
     texLayout(true);
   }
-  // Слой лежит внутри #deskZoom под листом, поэтому двигается и масштабируется вместе со столом. Плитка привязана к началу листа; слой
-  // шире листа во все стороны (бесконечный стол), его края кратны плитке — шов в пределах слоя не виден.
+  // Слой лежит внутри #deskZoom под листом, поэтому двигается и масштабируется вместе со столом. Плитка привязана к началу листа.
+  // 16.1: слой — не «весь бесконечный стол», а столько ЦЕЛЫХ плиток, сколько нужно окну на самом мелком масштабе (MIN_ZOOM), плюс одна
+  // (окно редко стоит ровно по сетке). Раньше слой был «лист ± 2,5 ширины», края кратны плитке: у вертикального экрана это 8–13 Мпикс
+  // (у телефона с плотностью 3 — до 120 Мпикс при 2,5 Мпикс окна), и композитор держал в памяти плитки такого слоя вместе с карточками;
+  // когда памяти не хватало, часть плиток пропадала — светлые прямоугольники на столе. Теперь слой всегда одного размера, стоит на
+  // целых плитках (ix, iy) и перескакивает на целую плитку transform-ом: рисунок на экране тот же, а перерисовки нет. Свой слой
+  // композитора ему даёт will-change в CSS: карточки (и вечно вращающиеся значки агентов) его не трогают, он — их.
   function texLayout(force){
     var el = q("deskTex");
     if(!el || !texShown) return;
-    var now = Date.now();
-    if(!force && now - texLayAt < 200) return; // при щипке и сдвиге слой с запасом уже покрывает окно
-    var sz = stageSize();
-    if(!(sz.w > 0)) return;
+    var sz = stageSize(), vs = viewSize();
+    if(!(sz.w > 0) || !(vs.w > 0) || !(vs.h > 0)) return;
     var W = sz.w, H = sz.h, tw, th, ox = 0, oy = 0, imgId = texImgId(texShown);
     if(imgId){
       var c = texCustom[imgId];
@@ -3496,23 +3501,31 @@ var MAX_ZOOM = 5;
       if(!def) return;
       tw = th = def.s * W / TEX_REF_W;
     }
-    texLayAt = now;
-    var wb = worldBox(), m = 2.5 * W;
-    var L = Math.floor((wb.x0 - m) / tw) * tw, T = Math.floor((wb.y0 - m) / th) * th;
-    var R = Math.ceil((wb.x1 + m) / tw) * tw, B = Math.ceil((wb.y1 + m) / th) * th;
-    var sig = [texShown, tw.toFixed(1), th.toFixed(1), ox.toFixed(1), oy.toFixed(1), L.toFixed(0), T.toFixed(0), R.toFixed(0), B.toFixed(0)].join("|");
-    if(sig === texLay) return;
-    texLay = sig;
-    var st = el.style;
-    st.left = L.toFixed(1) + "px"; st.top = T.toFixed(1) + "px";
-    st.width = (R - L).toFixed(1) + "px"; st.height = (B - T).toFixed(1) + "px";
-    st.backgroundSize = tw.toFixed(2) + "px " + th.toFixed(2) + "px";
-    st.backgroundPosition = ox.toFixed(2) + "px " + oy.toFixed(2) + "px";
-    var hm = q("deskTexHome");
-    if(hm && imgId && texCustom[imgId] && hm.style.display === "block"){ // «домашний» лист — полноразмерное изображение поверх плитки, ровно на месте её первой четверти
-      var hs = hm.style, c0 = texCustom[imgId], sc0 = Math.max(W / c0.w, H / c0.h);
-      hs.left = ox.toFixed(2) + "px"; hs.top = oy.toFixed(2) + "px";
-      hs.width = (c0.w * sc0).toFixed(2) + "px"; hs.height = (c0.h * sc0).toFixed(2) + "px";
+    if(!(tw > 0) || !(th > 0)) return;
+    var nx = Math.ceil(vs.w / MIN_ZOOM / tw) + 1, ny = Math.ceil(vs.h / MIN_ZOOM / th) + 1;
+    var st = el.style, laid = false;
+    var sig = [texShown, tw.toFixed(1), th.toFixed(1), ox.toFixed(1), oy.toFixed(1), nx, ny].join("|");
+    if(sig !== texLay){
+      texLay = sig; laid = true;
+      st.left = "0px"; st.top = "0px";
+      st.width = (nx * tw).toFixed(1) + "px"; st.height = (ny * th).toFixed(1) + "px";
+      st.backgroundSize = tw.toFixed(2) + "px " + th.toFixed(2) + "px";
+      st.backgroundPosition = ox.toFixed(2) + "px " + oy.toFixed(2) + "px";
+      var hm = q("deskTexHome");
+      if(hm && imgId && texCustom[imgId] && hm.style.display === "block"){ // «домашний» лист — полноразмерное изображение поверх плитки, ровно на месте её первой четверти
+        var hs = hm.style, c0 = texCustom[imgId], sc0 = Math.max(W / c0.w, H / c0.h);
+        hs.left = ox.toFixed(2) + "px"; hs.top = oy.toFixed(2) + "px";
+        hs.width = (c0.w * sc0).toFixed(2) + "px"; hs.height = (c0.h * sc0).toFixed(2) + "px";
+      }
+    }
+    // слой стоит на целой плитке, в которую попадает левый верхний угол окна; окно целиком лежит в nx × ny плиток от неё
+    var z = Z.z > 0 ? Z.z : 1;
+    var ix = Math.floor((-Z.tx / z) / tw), iy = Math.floor((-Z.ty / z) / th);
+    var pos = ix + "," + iy;
+    if(force === true || laid || pos !== texPos){
+      texPos = pos;
+      var tf = "translate3d(" + (ix * tw).toFixed(2) + "px," + (iy * th).toFixed(2) + "px,0)";
+      st.webkitTransform = tf; st.transform = tf;
     }
   }
   function applyTexture(){
@@ -4769,7 +4782,7 @@ var MAX_ZOOM = 5;
     texOpen = false;
     plusOpen = false;
     texDelArm = "";
-    texShown = ""; texLay = ""; texReq++; // слой #deskTex создаётся заново — прежние «уже показано» больше не верны (баг 14.7: после выхода со стола фон не возвращался)
+    texShown = ""; texLay = ""; texPos = ""; texReq++; // слой #deskTex создаётся заново — прежние «уже показано» больше не верны (баг 14.7: после выхода со стола фон не возвращался)
     barTouch = false;
     dlgState = null;
     placeMode = false;
