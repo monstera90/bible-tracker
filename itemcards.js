@@ -1,5 +1,6 @@
 /* ===========================================================================
    itemcards.js
+   Версия: 57.3 (11.12) — нажатие на карточку «Мой дневник» в виджете рабочего стола открывает экран «Сегодня» (вкладка set2s_20), а не создаёт заметку дня. Окно ярлыка, открытое нажатием на виджет (`runScannedCode`), помечает нажатие (`widgetTapRun`); `openTodayFromScan` в этом случае зовёт оболочку с служебным id `todayscreen` (`TODAY_SCREEN_ID`, проходит проверку оболочки: 4–32 букв и цифр), а my.js `openCardFromNative` по нему переключает вкладку на «Сегодня». Скан QR-кода «Мой дневник» камерой и нажатие на карточку в сетке «QR-коды» не менялись — по-прежнему создают заметку дня. Откат: itemcards.js 57.2.
    Версия: 57.2 (10.12) — привычка, отмеченная на другом устройстве (телефон), оставалась в виджете планшета: записи карточек из облака подтягивались и сливались с локальными ТОЛЬКО при входе на вкладку «QR-коды» (`cloudSyncOnEnter`), поэтому страница планшета не знала об отметке и слала оболочке старый `last`. Новое `watchCloud()`: подписка на приход записей карточек ставится при запуске и сверка с облаком делается при запуске и при возвращении в приложение (не чаще раза в минуту); слияние, как и раньше, идёт через `reconcileCloud` → `persistCards` → пересылка виджетам. Откат: itemcards.js 57.1.
    Версия: 57.2 (10.12) — повторные отметки привычки: привычку можно отметить снова в тот же день (скан, двойное нажатие на карточку, двойное нажатие в виджете), но не чаще одного раза в 5 минут от последней отметки. Повторы хранятся отдельно (`reps` — времена в мс; ходят через облако, объединяются при сверке, уходят вместе с днём при снятии отметки) и видны только на экране «Сегодня» (`habitMarks` отдаёт их записями с `rep: true`, today.js рисует их как обычные карточки отметки); карта дней и `days` не меняются — один день, одна отметка. Скан: «Отмечено ещё раз» / «Только что отмечено — повтор не чаще раза в 5 минут»; «Отмена» скана снимает именно повторную отметку. Откат: itemcards.js 57.1.
    Версия: 57.1 (10.12)
@@ -140,6 +141,8 @@ var PENDING_CLIMB_KEY = "pendingScanClimb_v1"; // очередь «окно яр
   var TODAY_CODE = "lt://v1/today";
   var REMINDER_CODE = "lt://v1/reminder";
   var TODAY_NATIVE_ID = "today"; // служебный id для входа из оболочки (не совпадает с id карточек: в них нет буквы «o»)
+  var TODAY_SCREEN_ID = "todayscreen"; // служебный id: нажатие на «Мой дневник» в виджете — открыть экран «Сегодня» (разбирает my.js `openCardFromNative`)
+  var widgetTapRun = false; // true, пока окно ярлыка разбирает код, пришедший с нажатия на карточку виджета (`runScannedCode`)
   var HABIT_TITLE_MAX = 40; // название привычки: в форме и в коде
   var TIMER_QR_TITLE_MAX = 40; // название в коде таймера: длиннее — код плотнее и хуже читается на малой наклейке
   // Текст QR карточки. Таймер несёт время и название в самом коде (lt://v1/timer/<секунды>/<название>): любое устройство
@@ -3636,8 +3639,9 @@ var PENDING_CLIMB_KEY = "pendingScanClimb_v1"; // очередь «окно яр
   function openTodayFromScan(id){
     evLog("Мой дневник");
     if(standalone){
-      // окно ярлыка: открываем приложение тем же входом (mode "note"), заметку создаст страница приложения
-      if(nativeScan && nativeScan.openInApp){ try{ nativeScan.openInApp(id || TODAY_NATIVE_ID, "note"); }catch(e){} }
+      // окно ярлыка: открываем приложение тем же входом (mode "note"); с нажатия на карточку виджета — экран «Сегодня», иначе заметку дня создаст страница приложения
+      var openId = widgetTapRun ? TODAY_SCREEN_ID : (id || TODAY_NATIVE_ID);
+      if(nativeScan && nativeScan.openInApp){ try{ nativeScan.openInApp(openId, "note"); }catch(e){} }
       leaveStandalone();
       return;
     }
@@ -3932,6 +3936,7 @@ var PENDING_CLIMB_KEY = "pendingScanClimb_v1"; // очередь «окно яр
     }
     if(mode === "note" && id === COMBO_NATIVE_ID){ drainPendingCombos(true); return; } // «Комбинированный» из окна ярлыка: задача и «открыть»
     if(mode === "note" && id === TASK_NATIVE_ID){ drainPendingTasks(); return; } // «Создавать задачу», отсканированный в окне ярлыка
+    if(mode === "note" && id === TODAY_SCREEN_ID){ if(deps.openTodayTab){ try{ deps.openTodayTab(); }catch(e){} } return; } // «Мой дневник» в виджете: экран «Сегодня»
     if(mode === "note" && id === TODAY_NATIVE_ID){ createDatedNoteWhenReady(0); return; } // общий код «Мой дневник» из окна ярлыка
     reloadCards();
     var c = findCard(id);
@@ -3963,7 +3968,8 @@ var PENDING_CLIMB_KEY = "pendingScanClimb_v1"; // очередь «окно яр
       if(nativeScan && nativeScan.close){ try{ nativeScan.close(); }catch(e){} }
       return;
     }
-    handleScanned(text);
+    widgetTapRun = true; // окно ярлыка открыто нажатием на карточку виджета (скан камерой сюда не попадает)
+    try{ handleScanned(text); } finally { widgetTapRun = false; }
   }
 
   // ---------- для «Конструктора виджетов» (widgets.js) ----------
