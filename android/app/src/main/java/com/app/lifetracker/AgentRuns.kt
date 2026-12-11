@@ -1,4 +1,5 @@
 package com.app.lifetracker
+// Версия: 5.0 (11.12)
 // Версия: 4.2 (07.12) — [resolveUncommitted]: успешный коммит fix.zip снимает красные плашки «!» (ошибка после «Claude думает», fix.zip мог не закоммититься) той же вкладки, а ручной коммит из «Загрузок» — всех: они больше не висят и не держат очередь fix.zip. Откат: AgentRuns.kt 4.1.
 // Версия: 4.1 (07.12) — красный крестик «токены кончились» сам закрывается через [TOKEN_STOP_CLOSE_MS] (10 с): уходит из острова и перестаёт держать очередь fix.zip ([fixBusy]) — следующая задача сразу идёт другому агенту, решения человека ждать не нужно. Сам агент остаётся занятым ([tabBusy]) до времени снятия лимита: его задачу (+N+) страница доделает ему же в тот же диалог, автопродление работает как раньше. Откат: AgentRuns.kt 4.0.
 // Версия: 4.0 (05.12)
@@ -48,6 +49,7 @@ object AgentRuns {
     const val ST_NOTHING = 2 // коммитить было нечего
     const val ST_ERROR = 3
     const val ST_NO_TOKENS = 4 // у Claude кончились токены: задача не выполнена (крестик)
+    const val TOKENS_SEND_PREFIX = "токены кончились: " // начало ошибки send_task.js: задача не ушла из-за окна Claude Pro
     const val ST_NEXT = 5 // у Claude кончились инструменты, нужно нажать «Далее» (треугольник в круге)
     const val ST_ASK = 6 // Claude задал вопрос и ждёт ответа человека (кружок с «?»; нажатие открывает чат агента)
 
@@ -220,7 +222,28 @@ object AgentRuns {
             r.idleSince = 0L
             // итог отправки мог прийти позже fix.zip (страница тормозила): запуск уже на скачивании/коммите — назад на «Claude думает» не возвращаем
             if (r.step <= STEP_THINK) setStep(r, STEP_THINK, -1f, now)
-        } else fail(r, msg.ifEmpty { "не удалось отправить задачу" }, now)
+        } else if (msg.startsWith(TOKENS_SEND_PREFIX)) noTokensAtSend(r, now)
+        else fail(r, msg.ifEmpty { "не удалось отправить задачу" }, now)
+    }
+
+    /**
+     * Задача не ушла: после «Отправить» claude.ai показал окно «Продолжайте общаться с Claude Pro» (send_task.js закрыл его).
+     * Это не сбой, а кончившиеся токены: крестик «Задача не выполнена» вместо «!». Сообщения в чате нет — «Дальше» после снятия лимита
+     * слать некуда, поэтому автопродление выключено и отметка +N+ не ставится; агент помечается как ждущий токены.
+     */
+    private fun noTokensAtSend(r: Run, now: Long) {
+        trackTokens(r.tabId, "tokens", false, now, 0L)
+        r.state = ST_NO_TOKENS
+        r.resumeAt = resumeTime(r.tabId, 0L, now)
+        r.autoRenew = false
+        r.renewTries = 0
+        r.renewAt = 0L
+        r.renewKind = RENEW_NONE
+        r.stopSent = true
+        r.text = ""
+        r.finishedAt = now
+        r.changedAt = now
+        mark(r, M_TOKENS, now)
     }
 
     /**

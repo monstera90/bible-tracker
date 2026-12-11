@@ -1,4 +1,5 @@
 package com.app.lifetracker
+// Версия: 3.0 (11.12)
 // Версия: 2.2 (07.12) — тест [AgentRuns.resolveUncommitted]: после успешного коммита красная плашка «!» той же вкладки закрывается и не держит очередь, чужая вкладка и идущие запуски не трогаются. Откат: AgentRunsTest.kt 2.1.
 // Версия: 2.2 (07.12) — тесты автозакрытия красного крестика «токены кончились» через 10 с: плашка уходит из острова, очередь fix.zip свободна, агент занят до снятия лимита, плашка возвращается, когда Claude снова пишет. Откат: AgentRunsTest.kt 2.1.
 // Версия: 2.1 (05.12)
@@ -44,6 +45,17 @@ class AgentRunsTest {
         assertEquals(AgentRuns.ST_DONE, r.state)
         assertEquals(AgentRuns.STEP_COMMIT, r.step)
         assertEquals("Закоммичено", AgentRuns.title(r))
+    }
+
+    @Test fun paywallAtSendIsTokensNotError() {
+        val r = AgentRuns.start("main", "pw", 0L)
+        AgentRuns.taskResult("pw", false, AgentRuns.TOKENS_SEND_PREFIX + "Бесплатные сообщения снова станут доступны в 15:30", 10L)
+        assertEquals(AgentRuns.ST_NO_TOKENS, r.state)
+        assertFalse(r.autoRenew)
+        assertTrue(AgentRuns.tokensOutUntil("main", 11L) > 11L)
+        val e = AgentRuns.start("main", "err", 20L)
+        AgentRuns.taskResult("err", false, "нет входа", 30L)
+        assertEquals(AgentRuns.ST_ERROR, e.state)
     }
 
     @Test fun progressNeverGoesBack() {

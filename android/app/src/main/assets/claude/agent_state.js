@@ -1,4 +1,5 @@
 /* agent_state.js
+   Версия: 2.0 (11.12)
    Версия: 1.5 (01.12) — баг: токены кончились, а приложение считало, что кончились инструменты, и без конца нажимало «Далее». Причина: лимит токенов искался только при закрытом поле ввода (канал `!canType()`), а при открытом поле (плашка лимита + «Продолжить» / кнопка в чате) чат сходил за «tools»; к тому же TOOLS_RE ловил «reached … length» из сообщения о длине диалога. Теперь плашка лимита токенов ищется всегда и раньше «tools» (строки про инструменты / приостановленный ответ в «токены» не берутся). Откат: agent_state.js 1.4.
    Версия: 1.4 (29.11) — status() отдаёт stall: сколько мс ответ идёт («Стоп» на экране), а текст последнего ответа не меняется. Оболочка (ClaudeTab) по нему видит зависший поток (пропала сеть, страница скрыта) и перезагружает чат. Откат: agent_state.js 1.3.
    Версия: 1.3 (29.11) — kind "ask": Claude закончил ответ вопросом (последняя строка последнего ответа кончается на «?») или показал карточку с вариантами ответа (две и больше кнопок с короткими подписями в последнем ответе, в тексте есть «?»). status() отдаёт ask — начало строки вопроса (для проверки). Откат: agent_state.js 1.2.
@@ -37,7 +38,14 @@
   var ASK_END_RE = /[?？][\s"'»”’)\]*_.!]*$/;
   // плашка бесплатного тарифа: поле ввода остаётся доступным, но сообщения не уходят до указанного времени
   var FREE_RE = new RegExp(
-    "(бесплатн\\S*\\s+сообщени\\S*|free\\s+messages?)[^.\\n]{0,40}(недоступн|unavailable|not available)", "i");
+    "(бесплатн\\S*\\s+сообщени\\S*|free\\s+messages?)[^.\\n]{0,40}(недоступн|unavailable|not available|снова\\s+(станут\\s+)?доступн|available\\s+again)", "i");
+
+  // окно-предложение «Продолжайте общаться с Claude Pro» (бесплатные сообщения кончились): закрываем его и считаем, что токены кончились
+  var PAY_RE = /(claude\s*pro|план(ом)?\s+pro|plan\s+pro|pro\s+plan|upgrade\s+to\s+pro|перейти\s+на\s+pro|продолжайте\s+общаться|keep\s+chatting|out\s+of\s+free\s+messages|free\s+messages?|бесплатн\S*\s+сообщени)/i;
+  var PAY_LIMIT_RE = /(бесплатн\S*\s+сообщени|free\s+messages?|лимит|limit|снова\s+(станут\s+)?доступн|available\s+again|reset)/i;
+  var PAY_CLOSE_RE = /^(не\s+сейчас|not\s+now|maybe\s+later|позже|закрыть|close|dismiss|×|✕|x)$/i;
+  var PAY_HOLD_MS = 6 * 3600000; // время снятия не прочитано — окно держит «токены» столько (или пока Claude снова не начнёт писать)
+  var pay = null;           // {line, at, until} — окно было показано и закрыто
 
   var sig = "", sigAt = 0, stallAt = 0;
   var kind = "", cand = "", candN = 0, seq = 0, quietUntil = 0, gen = false, lastLine = "", resetAt = 0, askLine = "";
@@ -150,10 +158,60 @@
     return (t > now && t < now + 48 * HOUR) ? t : 0;
   }
 
+  // видимое окно-предложение Pro: диалог с текстом про Pro / бесплатные сообщения
+  function paywallDialog(){
+    var list = document.querySelectorAll('[role="dialog"],[role="alertdialog"],[aria-modal="true"]');
+    for(var i = list.length - 1; i >= 0; i--){
+      var d = list[i];
+      if(!visible(d)) continue;
+      var t = txt(d);
+      if(t && t.length < 3000 && PAY_RE.test(t) && PAY_LIMIT_RE.test(t)) return d;
+    }
+    return null;
+  }
+  // строка окна, где сказано, когда сообщения снова будут доступны («Бесплатные сообщения снова станут доступны в 15:30, …»)
+  function paywallLine(d){
+    var t = "";
+    try{ t = String(d.innerText || d.textContent || ""); }catch(e){}
+    var lines = t.split(/\n+/).map(function(l){ return l.trim(); }).filter(Boolean);
+    for(var i = 0; i < lines.length; i++) if(/\d{1,2}[:.]\d{2}|\d+\s*(час|hour|hr|мин|min)/i.test(lines[i]) && PAY_LIMIT_RE.test(lines[i])) return lines[i].slice(0, MAX_LINE);
+    for(var j = 0; j < lines.length; j++) if(PAY_LIMIT_RE.test(lines[j])) return lines[j].slice(0, MAX_LINE);
+    return (lines[0] || "Claude Pro").slice(0, MAX_LINE);
+  }
+  // закрыть окно: «Не сейчас» / крестик; не нашли кнопку — Escape
+  function closePaywall(d){
+    var best = null, list = d.querySelectorAll('button,[role="button"],a');
+    for(var i = 0; i < list.length; i++){
+      var b = list[i];
+      if(!visible(b)) continue;
+      var t = txt(b), al = String(b.getAttribute("aria-label") || "");
+      if(/^(не\s+сейчас|not\s+now|maybe\s+later|позже)$/i.test(t)){ best = b; break; }
+      if(!best && (PAY_CLOSE_RE.test(t) || /close|закры/i.test(al))) best = b;
+    }
+    if(best){ fire(best); return; }
+    try{
+      ["keydown", "keyup"].forEach(function(type){
+        document.dispatchEvent(new KeyboardEvent(type, { key: "Escape", code: "Escape", keyCode: 27, which: 27, bubbles: true, cancelable: true }));
+      });
+    }catch(e){}
+  }
+  // окно показано — запоминаем строку и время снятия, закрываем; закрытое окно держит «токены» до снятия лимита
+  function checkPaywall(){
+    var d = paywallDialog();
+    if(d){
+      var line = paywallLine(d), r = parseResetAt(line), now = Date.now();
+      pay = { line: line, at: now, until: r || now + PAY_HOLD_MS, resetAt: r };
+      closePaywall(d);
+    }
+    if(pay && Date.now() >= pay.until) pay = null;
+    return pay;
+  }
+
   function readKind(){
     lastLine = "";
     askLine = "";
     if(!inChat() || generating()) return "";
+    if(pay){ lastLine = pay.line; return "tokens"; } // окно Pro было и закрыто — токены кончились
     var fl = noticeLine(FREE_RE); // раньше всего: поле ввода при этом доступно, и без этой проверки чат сошёл бы за «ждёт Далее»
     if(fl){ lastLine = fl; return "tokens"; }
     // лимит токенов — раньше «tools» и независимо от поля ввода: при лимите поле часто остаётся доступным, а рядом может быть кнопка «Продолжить»
@@ -170,12 +228,14 @@
   function tick(){
     lastTickAt = Date.now();
     try{
+      checkPaywall();
       gen = inChat() && generating();
+      if(gen && pay && lastTickAt - pay.at > 20000) pay = null; // Claude снова пишет ответ — лимит снят
       if(gen){ var sg = replySig(); if(sg !== sig || !sigAt){ sig = sg; sigAt = lastTickAt; } stallAt = lastTickAt - sigAt; }
       else { sig = ""; sigAt = 0; stallAt = 0; }
       var k = Date.now() < quietUntil ? "" : readKind();
       if(k === cand) candN++; else { cand = k; candN = 1; }
-      if(candN >= (k === "ask" ? ASK_TICKS : k ? STABLE_TICKS : 1) && k !== kind){ kind = k; seq++; resetAt = k === "tokens" ? parseResetAt(lastLine) : 0; }
+      if(candN >= (k === "ask" ? ASK_TICKS : k ? STABLE_TICKS : 1) && k !== kind){ kind = k; seq++; resetAt = k === "tokens" ? ((pay && pay.resetAt) || parseResetAt(lastLine)) : 0; }
     }catch(e){}
   }
 
@@ -184,6 +244,8 @@
   window.__ltAgent = {
     // Зовёт оболочка при свёрнутом приложении: страница скрыта, её таймеры замедлены (до раза в минуту) — тик делаем по просьбе оболочки, если свой запоздал.
     kick: function(){ if(Date.now() - lastTickAt > POLL_MS * 1.5) tick(); },
+    // окно Pro (send_task.js спрашивает после нажатия «Отправить»): {line, at, resetAt} или null; видимое окно тут же закрывается
+    paywall: function(){ try{ var p = checkPaywall(); return p ? { line: p.line, at: p.at, resetAt: p.resetAt } : null; }catch(e){ return null; } },
     status: function(){ return { seq: seq, kind: kind, gen: gen, chat: inChat(), resetAt: resetAt, ask: kind === "ask" ? askLine : "", stall: gen ? stallAt : 0 }; },
     next: function(){
       var ok = false;
