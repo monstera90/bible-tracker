@@ -1,4 +1,5 @@
 package com.app.lifetracker
+// Версия: 31.0 (11.12) — остров снова не нажимался при открытом приложении (рисовался, но касания не доходили). Вероятная причина: его окно было TYPE_APPLICATION_OVERLAY, а у Xiaomi/HyperOS окна SystemUI (строка состояния, жест шторки) лежат выше таких окон и могут забирать касания у самого верха экрана, где стоит капсула. Теперь, когда подключена служба доступности «LifeTracker: автоматизация», окно острова (и кружки) ставится окном службы TYPE_ACCESSIBILITY_OVERLAY: оно выше строки состояния и всех окон «поверх всех», разрешение «Поверх других приложений» ему не нужно. Служба не включена — всё как раньше (окно «поверх всех»). Окно переставляется само при подключении и отключении службы (журнал «bg»). Новое: приложение просит включить службу доступности (`askAccessibilityOnce`): при открытом приложении показывает подсказку и открывает настройки доступности, не чаще раза в сутки и сразу после обновления APK; пока не выдано «Поверх других приложений», не спрашивает (сначала просится оно). Откат: InAppIsland.kt 30.6.
 // Версия: 30.6 (11.12) — убрана временная проверка «остров не раскрывается в приложении» (`probe`): всплывающее сообщение при нажатии на остров в открытом приложении больше не показывается (журнал `dlog` остался). Откат: InAppIsland.kt 30.5.
 // Версия: 30.5 (10.12) — ВРЕМЕННАЯ проверка «остров не раскрывается в приложении»: при открытом приложении после нажатия всплывает сообщение, что получил остров (`probe`). Откат: InAppIsland.kt 30.4.
 // Версия: 30.4 (10.12) — видео из заметок и задач (плеер заметки, окно просмотра задачи; [AppVideo]) на острове: карточка «видео» с названием файла, «Заметки/Задачи · играет/пауза · место / длина»; справа на капсуле — место в ролике, кнопки «Пауза/Играть» и «Стоп» ведут в страницу. Нажатие на карточку открывает вкладку заметок. Видео вкладок-сайтов ([SiteMedia]) без изменений. Откат: InAppIsland.kt 30.3.
@@ -117,6 +118,7 @@ class InAppIsland private constructor(private val appCtx: Context) {
     companion object {
         private const val TABLET_TEXT_SCALE = 1.4f // планшет (виртуальный вырез): цифры и название в свёрнутой капсуле крупнее в столько раз; высота капсулы не меняется, растёт только ширина
         private const val MIN_TIME_SAMPLE = "8:88" // образец времени секундомера (М:СС): по нему считается наименьшая ширина свёрнутой капсулы
+        private const val ASK_A11Y_EVERY_MS = 24L * 60L * 60L * 1000L // как часто повторно просить включить службу доступности
         private const val ASK_EVERY_MS = 12L * 60L * 60L * 1000L // как часто повторно просить разрешение «Поверх других приложений»
         private const val IDLE_STOP_TICKS = 20 // в фоне: столько тиков (по 0,5 с) без плашки — и цикл останавливается до следующего вызова службы
 
@@ -515,7 +517,7 @@ class InAppIsland private constructor(private val appCtx: Context) {
     }
 
     private fun isUpright(): Boolean = try {
-        wm().defaultDisplay.rotation == Surface.ROTATION_0
+        appWm().defaultDisplay.rotation == Surface.ROTATION_0
     } catch (e: Exception) {
         false
     }
@@ -572,20 +574,44 @@ class InAppIsland private constructor(private val appCtx: Context) {
         }
     }
 
-    private fun wm() = appCtx.getSystemService(Context.WINDOW_SERVICE) as WindowManager
+    /** Окна острова стоят окном службы доступности (TYPE_ACCESSIBILITY_OVERLAY): выше строки состояния и всех окон «поверх всех». */
+    private var a11y = false
 
-    private fun canOverlay(): Boolean = try {
+    private fun appWm() = appCtx.getSystemService(Context.WINDOW_SERVICE) as WindowManager
+
+    /** Менеджер окон для окон острова: у службы доступности (окно службы) или обычный приложения. */
+    private fun wm(): WindowManager {
+        if (a11y) {
+            try {
+                (AutomationAccessibilityService.instance?.getSystemService(Context.WINDOW_SERVICE) as? WindowManager)?.let { return it }
+            } catch (e: Exception) {
+                // служба отключается: окно снимется обычным менеджером
+            }
+        }
+        return appWm()
+    }
+
+    private fun a11yConnected(): Boolean = AutomationAccessibilityService.instance != null
+
+    /** Разрешение «Поверх других приложений» выдано (без учёта службы доступности). */
+    private fun overlayGranted(): Boolean = try {
         Build.VERSION.SDK_INT < 23 || Settings.canDrawOverlays(appCtx)
     } catch (e: Exception) {
         false
     }
 
+    /** Остров может жить в своём окне: есть служба доступности или разрешение «Поверх других приложений». */
+    private fun canOverlay(): Boolean = a11yConnected() || overlayGranted()
+
     /** Ставит слой в нужное место: своё окно поверх всех (нажимается) или, без разрешения, decorView. */
     private fun attach() {
         val want = if (canOverlay()) 2 else 1
+        val wantA11y = want == 2 && a11yConnected()
         if (want == 1 && activity == null) return // без разрешения и без приложения на экране плашке негде жить
-        if (attached && mode == want) return
+        if (attached && mode == want && a11y == wantA11y) return
+        if (attached && mode == 2 && a11y != wantA11y) dlog("окно острова переставляется: служба доступности " + (if (wantA11y) "подключилась" else "отключилась"))
         detach()
+        a11y = wantA11y // до addView: от него зависят менеджер окон и тип окна
         mode = want // сначала режим: от него зависят отступы и размер окна
         fixPillMargin()
         applyProgress(progress)
@@ -835,7 +861,8 @@ class InAppIsland private constructor(private val appCtx: Context) {
     }
 
     private fun windowType(): Int =
-        if (Build.VERSION.SDK_INT >= 26) WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY else WindowManager.LayoutParams.TYPE_PHONE
+        if (a11y) WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY
+        else if (Build.VERSION.SDK_INT >= 26) WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY else WindowManager.LayoutParams.TYPE_PHONE
 
     /**
      * Размер окна с картинкой: большое (рамка всего движения) — во время анимации и пока карточка раскрыта; маленькое —
@@ -964,6 +991,29 @@ class InAppIsland private constructor(private val appCtx: Context) {
         shownCardEnd = null
         shownStrip = null
         cardMusicStyle = null
+    }
+
+    /**
+     * Просит включить службу доступности «LifeTracker: автоматизация»: с ней остров стоит окном службы — выше строки состояния — и всегда нажимается.
+     * Показывает подсказку и открывает настройки доступности; не чаще раза в сутки и сразу после обновления APK. Сначала должно быть выдано
+     * «Поверх других приложений» (его просит [askOverlayOnce]), чтобы две страницы настроек не открывались друг за другом.
+     */
+    private fun askAccessibilityOnce() {
+        val act = activity ?: return // страница открывается только при открытом приложении
+        if (act.isFinishing || a11yConnected() || !overlayGranted()) return
+        if (AutomationAccessibilityService.isEnabledInSettings(appCtx)) return // включена, система вот-вот её соединит
+        val prefs = prefs()
+        val now = System.currentTimeMillis()
+        val last = prefs.getLong("askedA11yAt", 0L)
+        val upd = try { appCtx.packageManager.getPackageInfo(appCtx.packageName, 0).lastUpdateTime } catch (e: Exception) { 0L }
+        val updated = upd != 0L && prefs.getLong("askedA11yForUpdate", 0L) != upd
+        if (!updated && last in 1..now && now - last < ASK_A11Y_EVERY_MS) return
+        prefs.edit().putLong("askedA11yAt", now).putLong("askedA11yForUpdate", upd).apply()
+        try {
+            android.widget.Toast.makeText(appCtx, "Включите службу «" + appCtx.getString(R.string.automation_service_label) + "» — тогда остров всегда нажимается", android.widget.Toast.LENGTH_LONG).show()
+            appCtx.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        } catch (e: Exception) {
+        }
     }
 
     /**
@@ -1786,6 +1836,7 @@ class InAppIsland private constructor(private val appCtx: Context) {
         lastAgentKeys = agentKeys
         if (!expanded && !animating) healCollapsed()
         askOverlayOnce()
+        askAccessibilityOnce()
         if (expanded && mode == 1 && System.currentTimeMillis() - expandedAt > 6000L) collapse() // без окна поверх всех «мимо» не поймать — по таймеру
         bindCompact(items)
         bindCard(items)
