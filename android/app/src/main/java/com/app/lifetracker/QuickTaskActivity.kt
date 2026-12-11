@@ -1,5 +1,5 @@
 package com.app.lifetracker
-// Версия: 1.1 (14.10) — размеры кнопок как в строке задачи приложения (кнопка 22, пиктограмма 15, кружки 19, промежуток 6 dp) × множитель `sc` из QuickTaskStore.iconScale.
+// Версия: 2.0 (11.12)
 
 import android.app.DatePickerDialog
 import android.app.TimePickerDialog
@@ -23,6 +23,7 @@ import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
 import android.widget.EditText
 import android.widget.FrameLayout
+import android.widget.HorizontalScrollView
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
@@ -62,6 +63,11 @@ class QuickTaskActivity : ComponentActivity() {
     private var flag: String? = null
     private var work: String? = null
     private var remindAt: Long = 0L
+
+    /** Выбранный проект (необязательно): задача сразу привязывается к нему. */
+    private var projectId: String? = null
+    private var projects: List<QuickTaskStore.Project> = emptyList()
+    private val projectChips = ArrayList<Pair<String, TextView>>()
 
     /** true — задача сохранена или отменена: черновик не нужен. */
     private var finished = false
@@ -122,7 +128,7 @@ class QuickTaskActivity : ComponentActivity() {
         // Окно ушло с экрана (кнопка «Домой», входящий звонок): текст не теряем — сохраняем черновик и закрываемся,
         // чтобы в системе не оставалось невидимого окна. Следующее открытие ярлыка вернёт черновик (30 минут).
         if (!finished && !isFinishing && !isChangingConfigurations) {
-            QuickTaskStore.saveDraft(applicationContext, edit.text.toString(), flag, work, remindAt)
+            QuickTaskStore.saveDraft(applicationContext, edit.text.toString(), flag, work, remindAt, projectId)
             finished = true
             finishAndRemoveTask()
         }
@@ -164,6 +170,8 @@ class QuickTaskActivity : ComponentActivity() {
         card.setPadding(dp(14), dp(12), dp(8), dp(6))
         card.isClickable = true // тап по самому окну не должен доходить до затемнения
         root.addView(card, cardParams())
+
+        buildProjectRow()
 
         edit = EditText(this).apply {
             hint = "Новая задача"
@@ -215,6 +223,67 @@ class QuickTaskActivity : ComponentActivity() {
         }
         row.addView(clockHolder, gapParams(ViewGroup.LayoutParams.WRAP_CONTENT, sdp(22f)))
         row.addView(iconButton(R.drawable.ic_qt_check, "Сохранить", true) { save() })
+    }
+
+    /**
+     * Ряд последних проектов над полем ввода (необязательно): нажатие выбирает проект, повторное — снимает выбор.
+     * Выбранной задаче при сохранении проставляется привязка к проекту. Нет проектов — ряда нет.
+     */
+    private fun buildProjectRow() {
+        projects = QuickTaskStore.recentProjects(applicationContext).take(6)
+        if (projects.isEmpty()) return
+        val scroll = HorizontalScrollView(this).apply {
+            isHorizontalScrollBarEnabled = false
+            overScrollMode = View.OVER_SCROLL_NEVER
+            isFillViewport = false
+        }
+        val line = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        scroll.addView(line, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        projects.forEachIndexed { i, p ->
+            val chip = TextView(this).apply {
+                text = p.name
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+                maxLines = 1
+                ellipsize = android.text.TextUtils.TruncateAt.END
+                maxWidth = dp(170)
+                gravity = Gravity.CENTER
+                setPadding(dp(12), dp(5), dp(12), dp(5))
+                isClickable = true
+                contentDescription = "Проект: " + p.name
+                setOnClickListener {
+                    projectId = if (projectId == p.id) null else p.id
+                    updateProjectChips()
+                }
+            }
+            projectChips.add(p.id to chip)
+            line.addView(chip, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                if (i > 0) leftMargin = dp(6)
+            })
+        }
+        card.addView(scroll, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+            bottomMargin = dp(4)
+        })
+        updateProjectChips()
+    }
+
+    private fun updateProjectChips() {
+        val r = dp(14).toFloat()
+        for ((id, chip) in projectChips) {
+            val on = id == projectId
+            chip.background = GradientDrawable().apply {
+                cornerRadius = r
+                if (on) {
+                    setColor(pal.accent)
+                } else {
+                    setColor(Color.TRANSPARENT)
+                    setStroke(dp(1), pal.groove)
+                }
+            }
+            chip.setTextColor(if (on) pal.card else pal.inkSoft)
+        }
     }
 
     /**
@@ -447,7 +516,7 @@ class QuickTaskActivity : ComponentActivity() {
         }
         val ctx = applicationContext
         val id = QuickTaskStore.newTaskId()
-        QuickTaskStore.add(ctx, id, text, flag, work, remindAt)
+        QuickTaskStore.add(ctx, id, text, flag, work, remindAt, projectId)
         if (remindAt > System.currentTimeMillis()) {
             // Напоминание должно сработать и пока приложение закрыто: ставим его в нативный список сразу.
             // Страница позже пришлёт полный снимок (уже с этой задачей), id совпадает.
@@ -460,7 +529,8 @@ class QuickTaskActivity : ComponentActivity() {
         }
         finished = true
         QuickTaskStore.clearDraft(ctx)
-        Toast.makeText(ctx, "Задача добавлена в Inbox", Toast.LENGTH_SHORT).show()
+        val projName = projects.firstOrNull { it.id == projectId }?.name
+        Toast.makeText(ctx, if (projName != null) "Задача добавлена в проект «" + projName + "»" else "Задача добавлена в Inbox", Toast.LENGTH_SHORT).show()
         finishAndRemoveTask()
     }
 
@@ -478,6 +548,9 @@ class QuickTaskActivity : ComponentActivity() {
         flag = d.flag
         work = d.work
         remindAt = if (d.remindAt > System.currentTimeMillis()) d.remindAt else 0L
+        // проект из черновика — только если он всё ещё среди предложенных
+        projectId = if (d.projectId != null && projects.any { it.id == d.projectId }) d.projectId else null
+        updateProjectChips()
     }
 
     private fun toast(text: String) {

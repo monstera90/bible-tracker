@@ -1,5 +1,5 @@
 package com.app.lifetracker
-// Версия: 1.1 (14.10) — `iconScale`: множитель размера значков задачи из ключа iconScale присланного страницей JSON.
+// Версия: 2.0 (11.12)
 
 import android.content.Context
 import android.graphics.Color
@@ -42,13 +42,14 @@ object QuickTaskStore {
         return sb.toString()
     }
 
-    /** flag: null | "red" | "yellow"; work: null | "work" | "check"; remindAt: мс или 0 (без напоминания). */
-    fun add(ctx: Context, id: String, text: String, flag: String?, work: String?, remindAt: Long) = synchronized(lock) {
+    /** flag: null | "red" | "yellow"; work: null | "work" | "check"; remindAt: мс или 0 (без напоминания); projectId: id проекта или null. */
+    fun add(ctx: Context, id: String, text: String, flag: String?, work: String?, remindAt: Long, projectId: String? = null) = synchronized(lock) {
         val arr = readArray(ctx, K_PENDING)
         val o = JSONObject().put("id", id).put("text", text).put("createdAt", System.currentTimeMillis())
         if (flag != null) o.put("flag", flag)
         if (work != null) o.put("work", work)
         if (remindAt > 0L) o.put("remindAt", remindAt)
+        if (!projectId.isNullOrEmpty()) o.put("projectId", projectId)
         arr.put(o)
         prefs(ctx).edit().putString(K_PENDING, arr.toString()).commit()
     }
@@ -122,6 +123,30 @@ object QuickTaskStore {
         return if (v.isNaN()) 1f else v.toFloat().coerceIn(0.7f, 1.6f)
     }
 
+    /** Проект для выбора в окне: id задачи-проекта и её название. */
+    class Project(val id: String, val name: String)
+
+    /**
+     * Последние проекты (новые сверху), их присылает страница в том же JSON, что и цвета темы (ключ projects:
+     * [{id, name}]). Пока страница не прислала — пусто, и ряд проектов в окне не показывается.
+     */
+    fun recentProjects(ctx: Context): List<Project> {
+        val o = try {
+            JSONObject(prefs(ctx).getString(K_THEME, "{}") ?: "{}")
+        } catch (e: Exception) {
+            return emptyList()
+        }
+        val a = o.optJSONArray("projects") ?: return emptyList()
+        val out = ArrayList<Project>()
+        for (i in 0 until a.length()) {
+            val p = a.optJSONObject(i) ?: continue
+            val id = p.optString("id", "")
+            val name = p.optString("name", "").trim()
+            if (id.isNotEmpty() && name.isNotEmpty()) out.add(Project(id, name))
+        }
+        return out
+    }
+
     /** "#rrggbb", "#rgb" или "rgb(r, g, b)"; иначе null. */
     fun parseCssColor(source: String?): Int? {
         val value = source?.trim() ?: return null
@@ -144,16 +169,17 @@ object QuickTaskStore {
 
     // ---------------------------------------------------------------- черновик окна
 
-    class Draft(val text: String, val flag: String?, val work: String?, val remindAt: Long)
+    class Draft(val text: String, val flag: String?, val work: String?, val remindAt: Long, val projectId: String?)
 
-    fun saveDraft(ctx: Context, text: String, flag: String?, work: String?, remindAt: Long) {
-        if (text.isBlank() && flag == null && work == null && remindAt <= 0L) {
+    fun saveDraft(ctx: Context, text: String, flag: String?, work: String?, remindAt: Long, projectId: String? = null) {
+        if (text.isBlank() && flag == null && work == null && remindAt <= 0L && projectId == null) {
             clearDraft(ctx)
             return
         }
         val o = JSONObject().put("text", text).put("savedAt", System.currentTimeMillis()).put("remindAt", remindAt)
         if (flag != null) o.put("flag", flag)
         if (work != null) o.put("work", work)
+        if (projectId != null) o.put("projectId", projectId)
         prefs(ctx).edit().putString(K_DRAFT, o.toString()).apply()
     }
 
@@ -167,7 +193,8 @@ object QuickTaskStore {
                 o.optString("text", ""),
                 o.optString("flag", "").ifEmpty { null },
                 o.optString("work", "").ifEmpty { null },
-                o.optLong("remindAt", 0L)
+                o.optLong("remindAt", 0L),
+                o.optString("projectId", "").ifEmpty { null }
             )
         } catch (e: Exception) {
             null
