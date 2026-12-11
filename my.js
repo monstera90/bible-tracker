@@ -1,6 +1,7 @@
 /* ===========================================================================
    my.js
    Основная логика приложения «График чтения Библии»
+   Версия: 187.5 (11.12) — «Стол»: плашка выбора режима («fix.zip» / «Обычная задача»), открываемая удержанием неактивного чемоданчика, появляется над этой кнопкой, а не по центру экрана. Вид самой плашки не менялся. Параметр `opts.anchor` у `openClaudeTaskModePicker` (плашка ставится серединой над якорем, не помещается сверху — под него, всегда в пределах экрана) и третий аргумент `anchorEl` у `sendTaskToFreeClaude`; якорь передаёт только карточка «Стола» (`tabKey === "desk"` в `bindTaskRowActions`), на остальных вкладках и в окне «Все задачи проекта» плашка по-прежнему по центру. Откат: my.js 187.4.
    Версия: 187.4 (10.12) — при запуске приложения, если есть виджеты, включается фоновая сверка карточек с облаком (`ensureItemCards().watchCloud()`, itemcards.js 57.2): отметка привычки с другого устройства доходит до виджета планшета, не дожидаясь входа на вкладку «QR-коды». Откат: my.js 187.3.
    Версия: 187.3 (10.12) — данные «Розеток» (sockets.js 1.1: настройки Tuya из шестерёнки и карточки розеток) ездят между устройствами одного аккаунта в зашифрованном виде: раздел «РОЗЕТКИ: СИНХРОНИЗАЦИЯ» (personal binding «sockets», ветка облака `sockets` и маячок `sockets_meta` внесены в `CLOUD_RESERVED_SUBTREES`; сверка рядом с `deskCloudSyncSoon` — после `doCloudSync`, при возврате сети и в приложение; смена кода синхронизации — `socketsSyncScope_v1`). Ключи `socketsSettings_v1`, `socketsDevices_v1`, `socketsSyncMeta_v1`, `socketsSyncScope_v1` внесены в `EXPORT_REGISTRY.exclude`. Откат: my.js 187.2 и sockets.js 1.0.
    Версия: 187.2 (10.12) — «Карта дней года»: при входе сетка всегда прокручивается вниз, к сегодняшнему дню (раньше иногда оставалась вверху: одной прокрутки в requestAnimationFrame не хватало, пока контейнер не получил высоту). Позиция теперь выставляется повторно (сразу, на следующих кадрах, по таймерам и при изменении размера ленты) до первого касания человека или ~1,5 с; возврат из дня («назад») по-прежнему на прежнее место. Откат: my.js 187.1.
@@ -27262,13 +27263,13 @@
   }
   // долгое нажатие на неактивный чемоданчик: задача уходит свободному агенту (вкладке Claude без задач последние 5 ч 1 мин).
   // Режим («fix.zip» / «Обычная задача») спрашивается той же второй плашкой; вкладка выбирается после выбора режима. after() — перерисовка строки
-  function sendTaskToFreeClaude(id, after){
+  function sendTaskToFreeClaude(id, after, anchorEl){
     var mod = window.ClaudeTabMod;
     if(claudeRemoteActive()){ // агентов отдаёт основное устройство: свободного выберет оно (запрос с n = 0)
       var mkr = claudeTaskMarkTarget(getTaskById(id));
       openClaudeTaskModePicker(function(mode){
         if(claudeRemoteSubmit(id, (mkr && mode === "fix") ? mkr.n : 0, mode, false) && typeof after === "function") after();
-      }, mkr ? {title: "Агент " + mkr.n + " не доделал задачу", fixLabel: "Доделать (fix.zip, тот же диалог)"} : undefined);
+      }, {title: mkr ? "Агент " + mkr.n + " не доделал задачу" : undefined, fixLabel: mkr ? "Доделать (fix.zip, тот же диалог)" : undefined, anchor: anchorEl || null});
       return;
     }
     if(!mod || typeof mod.pickFreeTab !== "function" || typeof mod.canSendTask !== "function" || !mod.canSendTask()){
@@ -27300,7 +27301,7 @@
       if(mk && mode === "fix") tabId = mk.tabId;
       if(!tabId){ if(deferToFree(mode) && typeof after === "function") after(); return; }
       if(sendTaskToClaude(id, tabId, mode) && typeof after === "function") after();
-    }, mk ? {title: "Агент " + mk.n + " не доделал задачу", fixLabel: "Доделать (fix.zip, тот же диалог)"} : undefined);
+    }, {title: mk ? "Агент " + mk.n + " не доделал задачу" : undefined, fixLabel: mk ? "Доделать (fix.zip, тот же диалог)" : undefined, anchor: anchorEl || null});
   }
   // кнопка-молния слева от сундучка (вкладка «Задачи в работе»): выбрать агента и режим и отправить задачу ему сразу, не вставая в очередь.
   // after() — перерисовка строки после успешной отправки
@@ -27422,6 +27423,22 @@
     });
     ov.appendChild(box);
     document.body.appendChild(ov);
+    // opts.anchor (кнопка-чемоданчик на «Столе»): плашка встаёт серединой над кнопкой, нет места сверху — под ней; от краёв экрана — не ближе 8px.
+    // Вид плашки тот же (стили .claude-pick), меняется только место
+    if(opts && opts.anchor && opts.anchor.getBoundingClientRect){
+      try{
+        var ar = opts.anchor.getBoundingClientRect(), vw = document.documentElement.clientWidth || window.innerWidth, vh = document.documentElement.clientHeight || window.innerHeight;
+        var bw = box.offsetWidth, bh = box.offsetHeight, gap = 8, edge = 8;
+        var left = Math.min(Math.max(ar.left + ar.width / 2 - bw / 2, edge), Math.max(edge, vw - bw - edge));
+        var top = ar.top - gap - bh;
+        if(top < edge) top = ar.bottom + gap;
+        top = Math.min(Math.max(top, edge), Math.max(edge, vh - bh - edge));
+        box.style.position = "absolute";
+        box.style.left = Math.round(left) + "px";
+        box.style.top = Math.round(top) + "px";
+        box.style.margin = "0";
+      }catch(e){}
+    }
   }
   // картинки задачи для отправки в Claude: «![[имя]]» в тексте → файлы из images/ (base64). Promise<{images, missing, skipped}>:
   // missing — файла нет на этом устройстве, skipped — не влезло в лимит (10 штук, 16 МБ вместе)
@@ -30777,7 +30794,7 @@
         var cur = getTaskById(id);
         if(cur && getTaskWorkState(cur) === "off"){ // неактивный чемоданчик: удержание — отправить свободному агенту
           flushPendingTaskEdits();
-          sendTaskToFreeClaude(id, function(){ taskKeepListStill(body, afterWorktasksChange); });
+          sendTaskToFreeClaude(id, function(){ taskKeepListStill(body, afterWorktasksChange); }, tabKey === "desk" ? worktasksBtn : null);
           return;
         }
         taskKeepListStill(body, function(){
