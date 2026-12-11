@@ -1,4 +1,5 @@
 /* auto_next.js
+   Версия: 1.2 (11.12) — разбор времени снятия лимита как в agent_state.js 2.1 («resets 3pm», день недели, «завтра», «через 45 минут»). Откат: auto_next.js 1.1.
    Версия: 1.1 (29.11) — kick(): тик по просьбе оболочки при свёрнутом приложении. Откат: auto_next.js 1.0.
    Версия: 1.0 (21.10)
    Скрипт вкладки Claude (ClaudeTab.kt вставляет его в страницу claude.ai после загрузки; перед ним
@@ -57,20 +58,38 @@
     return "";
   }
 
-  // время снятия лимита из текста плашки: «в 17:00», «5:00 PM», «через 3 часа»; нет разбора — 5 часов
+  // день недели из строки плашки («Mon 9:00», «в пятницу в 10:00»): 0 (вс) … 6 (сб) как у Date.getDay(), -1 — не назван
+  function weekdayOf(line){
+    var en = /\b(sun(day)?|mon(day)?|tue(s|sday)?|wed(nesday)?|thu(r|rs|rsday)?|fri(day)?|sat(urday)?)\b/i.exec(line);
+    if(en){ return {sun:0, mon:1, tue:2, wed:3, thu:4, fri:5, sat:6}[en[1].slice(0, 3).toLowerCase()]; }
+    var ru = /(^|[^а-яё])(воскресень\S*|воскр|вс|понедельник\S*|пн|вторник\S*|вт|сред[аыу]|ср|четверг\S*|чт|пятниц\S*|пт|суббот\S*|сб)(?![а-яё])/i.exec(line);
+    if(ru){
+      var w = ru[2].toLowerCase();
+      return w.indexOf("вос") === 0 || w === "вс" ? 0 : w.indexOf("по") === 0 || w === "пн" ? 1 : w.indexOf("вт") === 0 ? 2 :
+             w.indexOf("ср") === 0 ? 3 : w.indexOf("че") === 0 || w === "чт" ? 4 : w.indexOf("пя") === 0 || w === "пт" ? 5 : 6;
+    }
+    return -1;
+  }
+  // время снятия лимита из текста плашки: «в 17:00», «5:00 PM», «resets 3pm», «Mon 9:00», «завтра в 9:00», «через 3 часа»; нет разбора — 5 часов
   function parseReset(line){
     var now = Date.now(), t = 0, m;
-    if((m = /(\d{1,2})[:.](\d{2})\s*([AaPp][Mm])?/.exec(line))){
-      var h = +m[1], mi = +m[2];
+    if((m = /(\d{1,2})[:.](\d{2})\s*([AaPp])\.?[Mm]?\.?/.exec(line) || /(\d{1,2})()\s*([AaPp])\.?[Mm]\b/.exec(line) || /(\d{1,2})[:.](\d{2})()/.exec(line))){
+      var h = +m[1], mi = +m[2] || 0;
       if(m[3]){ var pm = /p/i.test(m[3]); if(pm && h < 12) h += 12; if(!pm && h === 12) h = 0; }
       if(h < 24 && mi < 60){
         var d = new Date(); d.setHours(h, mi, 0, 0);
-        t = d.getTime(); if(t <= now) t += 24 * HOUR;
+        var wd = weekdayOf(line);
+        if(wd >= 0){ d.setDate(d.getDate() + (wd - d.getDay() + 7) % 7); if(d.getTime() <= now) d.setDate(d.getDate() + 7); }
+        else if(/\btomorrow\b|завтра/i.test(line)){ d.setDate(d.getDate() + 1); }
+        else if(d.getTime() <= now){ d.setDate(d.getDate() + 1); }
+        t = d.getTime();
       }
     } else if((m = /(\d+)\s*(hours?|hrs?|час)/i.exec(line))){
       t = now + (+m[1]) * HOUR;
       var mm = /(\d+)\s*(minutes?|mins?|мин)/i.exec(line);
       if(mm) t += (+mm[1]) * 60000;
+    } else if((m = /(\d+)\s*(minutes?|mins?|мин)/i.exec(line))){
+      t = now + (+m[1]) * 60000;
     }
     if(!t || t < now + 60000 || t > now + 6 * HOUR) t = now + 5 * HOUR;
     return t + 60000; // запас в минуту

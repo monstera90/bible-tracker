@@ -1,4 +1,5 @@
 /* agent_state.js
+   Версия: 2.1 (11.12) — время снятия лимита: понимает «resets 3pm» (час без минут), день недели («Mon 9:00», «в пятницу в 10:00»), «завтра / tomorrow» и «через 45 минут». Раньше при дне недели бралось ближайшее «9:00» — на недельном лимите приложение просыпалось на сутки раньше; час без минут не читался совсем. Откат: agent_state.js 2.0.
    Версия: 2.0 (11.12)
    Версия: 1.5 (01.12) — баг: токены кончились, а приложение считало, что кончились инструменты, и без конца нажимало «Далее». Причина: лимит токенов искался только при закрытом поле ввода (канал `!canType()`), а при открытом поле (плашка лимита + «Продолжить» / кнопка в чате) чат сходил за «tools»; к тому же TOOLS_RE ловил «reached … length» из сообщения о длине диалога. Теперь плашка лимита токенов ищется всегда и раньше «tools» (строки про инструменты / приостановленный ответ в «токены» не берутся). Откат: agent_state.js 1.4.
    Версия: 1.4 (29.11) — status() отдаёт stall: сколько мс ответ идёт («Стоп» на экране), а текст последнего ответа не меняется. Оболочка (ClaudeTab) по нему видит зависший поток (пропала сеть, страница скрыта) и перезагружает чат. Откат: agent_state.js 1.3.
@@ -140,20 +141,38 @@
     return false;
   }
 
-  // время снятия лимита из строки плашки: «до 22:00», «until 5:00 PM», «через 3 часа»; не распознано — 0 (приложение возьмёт запасной срок)
+  // день недели из строки плашки («Mon 9:00», «в пятницу в 10:00»): 0 (вс) … 6 (сб) как у Date.getDay(), -1 — не назван
+  function weekdayOf(line){
+    var en = /\b(sun(day)?|mon(day)?|tue(s|sday)?|wed(nesday)?|thu(r|rs|rsday)?|fri(day)?|sat(urday)?)\b/i.exec(line);
+    if(en){ return {sun:0, mon:1, tue:2, wed:3, thu:4, fri:5, sat:6}[en[1].slice(0, 3).toLowerCase()]; }
+    var ru = /(^|[^а-яё])(воскресень\S*|воскр|вс|понедельник\S*|пн|вторник\S*|вт|сред[аыу]|ср|четверг\S*|чт|пятниц\S*|пт|суббот\S*|сб)(?![а-яё])/i.exec(line);
+    if(ru){
+      var w = ru[2].toLowerCase();
+      return w.indexOf("вос") === 0 || w === "вс" ? 0 : w.indexOf("по") === 0 || w === "пн" ? 1 : w.indexOf("вт") === 0 ? 2 :
+             w.indexOf("ср") === 0 ? 3 : w.indexOf("че") === 0 || w === "чт" ? 4 : w.indexOf("пя") === 0 || w === "пт" ? 5 : 6;
+    }
+    return -1;
+  }
+  // время снятия лимита из строки плашки: «до 22:00», «until 5:00 PM», «resets 3pm», «Mon 9:00», «завтра в 9:00», «через 3 часа», «in 45 min»; не распознано — 0 (приложение возьмёт запасной срок)
   function parseResetAt(line){
     var now = Date.now(), t = 0, m, HOUR = 3600000;
-    if((m = /(\d{1,2})[:.](\d{2})\s*([AaPp][Mm])?/.exec(line))){
-      var h = +m[1], mi = +m[2];
+    if((m = /(\d{1,2})[:.](\d{2})\s*([AaPp])\.?[Mm]?\.?/.exec(line) || /(\d{1,2})()\s*([AaPp])\.?[Mm]\b/.exec(line) || /(\d{1,2})[:.](\d{2})()/.exec(line))){
+      var h = +m[1], mi = +m[2] || 0;
       if(m[3]){ var pm = /p/i.test(m[3]); if(pm && h < 12) h += 12; if(!pm && h === 12) h = 0; }
       if(h < 24 && mi < 60){
         var d = new Date(); d.setHours(h, mi, 0, 0);
-        t = d.getTime(); if(t <= now) t += 24 * HOUR;
+        var wd = weekdayOf(line);
+        if(wd >= 0){ d.setDate(d.getDate() + (wd - d.getDay() + 7) % 7); if(d.getTime() <= now) d.setDate(d.getDate() + 7); }
+        else if(/\btomorrow\b|завтра/i.test(line)){ d.setDate(d.getDate() + 1); }
+        else if(d.getTime() <= now){ d.setDate(d.getDate() + 1); }
+        t = d.getTime();
       }
     } else if((m = /(\d+)\s*(hours?|hrs?|час)/i.exec(line))){
       t = now + (+m[1]) * HOUR;
       var mm = /(\d+)\s*(minutes?|mins?|мин)/i.exec(line);
       if(mm) t += (+mm[1]) * 60000;
+    } else if((m = /(\d+)\s*(minutes?|mins?|мин)/i.exec(line))){
+      t = now + (+m[1]) * 60000;
     }
     return (t > now && t < now + 48 * HOUR) ? t : 0;
   }
