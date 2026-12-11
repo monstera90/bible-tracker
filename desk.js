@@ -1,5 +1,6 @@
 /* ===========================================================================
    desk.js
+   Версия: 16.1 (11.12) — кнопка «+» в нижнем ряду: две пиктограммы — «Новая задача» и «Запись» (обычная текстовая карточка на столе; `src:"text"`, текст в `txt`). Текст правится кнопкой «карандаш» у выбранной карточки.
    Версия: 16.0 (09.12)
    Версия: 15.0 (09.12) — структурная правка: четыре исправления «Стола». (1) Стол догонял другое устройство с задержкой в 2–5 с. Отправка: правка уходит в облако сразу после записи (`SYNC_DELAY_MS` 80 мс вместо 300 мс; новая `fastCloud`: дожидается записи страниц в хранилище и просит my.js отправить их напрямую `deskSyncApi.pushFast`, а не через сверку «сначала спросить облако, потом отправить»; обычная сверка идёт следом как страховка). Приём: открытый стол спрашивает облако раз в секунду (`PULL_WATCH_MS` 1000 вместо 3000; запрос — дешёвый «маячок», задачи спрашиваются каждый третий раз); чужая правка, пришедшая во время жеста или ввода текста, ждёт 250 мс вместо 1200 мс и применяется сразу после отпускания пальца (`flushPendingSoon` из `endGesture`). Если чужая правка только сдвинула или растянула предметы (набор и порядок предметов тот же, `itemsKey`), страница не пересобирается, а предметы переставляются на месте (`relayout`) — раньше любая чужая правка разбирала и собирала весь стол заново. (2) Мерцание фона при сдвиге: слой `#deskZoom` двигали transform-ом, но браузер не выносил его в отдельный слой композитора, поэтому на каждый кадр сдвига заново растеризовалось всё окно целиком вместе с большим фоном (замер в Chromium: 3 растеризации на кадр, 720 за 240 кадров); пока плитки перерисовывались, сквозь них проглядывал светлый фон окна — это и были «блики». Теперь у `.desk-zoom` стоит `will-change:transform`: при сдвиге ничего не перерисовывается (замер: 25 растеризаций за весь прогон), резкость при масштабе не страдает. (3) Мутный фон на телефоне: узкий вертикальный лист показывает из широкого снимка лишь середину, и при потолке 2560 px по длинной стороне высоты хватало меньше чем на экран (картинка растягивалась в 1,3 раза). Теперь `BG_FIT`: длинная сторона до 4096 px и не больше 12 млн пикселей (`maxPixels`), jpeg 0,92; готовый файл не тяжелее 6 МБ (`maxBytes`: при превышении качество, затем размер понижаются), иначе он не уходил на другие устройства (лимит облачной пересылки 7 МБ). Ранее добавленные фоны остаются в прежнем размере — для чёткости их нужно добавить заново. (4) Библиотека фонов теряла картинки: запись `texlib` целиком заменялась более свежей, поэтому картинка, добавленная на одном устройстве, пропадала из списка, если на другом в это время добавили или убрали другую (и список обрезался до 10). Теперь библиотека сливается как множество (`texLibMerge`): свои и чужие id объединяются, удаление — отдельная запись `data.texgone` (id → метка), ничто не теряется при одновременных правках; на слиянии список не обрезается (`TEX_LIB_KEEP` 40, добавлять по-прежнему можно до `TEX_LIB_MAX` 10); удалённая картинка не возвращается через фон страницы, на который запись ещё не дошла (`texLibIds`). Нужны desk.js, my.js 184.0 (+ sw.js). Откат: desk.js 14.10 и my.js 183.0.
    Версия: 14.10 (09.12) — горячие клавиши (Ctrl+N, Ctrl+←/→/↑/↓, Ctrl+1…9, Ctrl+F) работают сразу после перехода на «Стол», без нажатия на сам стол. Причина: при переходе с другой вкладки клавиатурный фокус оставался вне стола (в поле ввода уходящей вкладки, в WebView сайта или Claude, или нигде), а такие клавиши не срабатывают, пока курсор в поле ввода, и не доходят до страницы, пока фокус не у неё; фокус возвращался только касанием стола (оно снимало правку и отдавало фокус странице). Теперь `grabKeyboardFocus` при открытии стола снимает фокус с чужого поля ввода, ставит фокус на сам стол (`#deskTabRoot`, tabindex=-1, без рамки) и просит оболочку (мост `focusPage`) отдать клавиатурный фокус главному WebView; повторно — через 150 мс, когда уходящая вкладка уже убрана. Откат: desk.js 14.9.
@@ -124,7 +125,7 @@ var MAX_ZOOM = 5;
   var EDGE_PAN_STEP = 14;       // px за шаг (16 мс) у самого края
   var NEW_W = 0.3;              // ширина новой картинки, доля ширины стола
   var CARD_AR = 1.06;           // высота элемента-карточки / ширина: тело карточки 1,02 + цветной выступ снизу 0,04
-  var CARD_SRC = { item: 1, book: 1, note: 1 }; // откуда карточка: карточки вкладки «QR-коды», книги, заметки
+  var CARD_SRC = { item: 1, book: 1, note: 1, text: 1 }; // откуда карточка: карточки вкладки «QR-коды», книги, заметки
   var PICK_TABS = [["item", "Карточки"], ["book", "Книги"], ["note", "Заметки"]];
   var MISSING_RETRY_MS = 1500;  // заметки на холодном старте ещё не загружены — перерисовываем карточку через столько мс
   var MISSING_RETRIES = 8;
@@ -158,6 +159,9 @@ var MAX_ZOOM = 5;
   };
 
   ICON.addTask = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M9 3h6v3H9z"></path><path d="M8 5H6a1 1 0 0 0-1 1v14a1 1 0 0 0 1 1h6"></path><path d="M16 5h2a1 1 0 0 1 1 1v5"></path><path d="M8 11h6M8 15h3"></path><path d="M18 14.5v6M15 17.5h6"></path></svg>';
+  ICON.plus = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8.5"></circle><path d="M12 8v8M8 12h8"></path></svg>';
+  ICON.taskq = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="4" width="16" height="16" rx="3"></rect><path d="M8 12.2l2.8 2.8L16 9.5"></path></svg>';
+  ICON.pen = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20l4-1 11-11-3-3L5 16z"></path></svg>';
   ICON.newTask = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="3.5" width="17" height="17" rx="3"></rect><path d="M12 8v8M8 12h8"></path></svg>';
   ICON.gather = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="2.4"></circle><rect x="3" y="3" width="5.2" height="5.2" rx="1.2"></rect><rect x="15.8" y="3" width="5.2" height="5.2" rx="1.2"></rect><rect x="3" y="15.8" width="5.2" height="5.2" rx="1.2"></rect><rect x="15.8" y="15.8" width="5.2" height="5.2" rx="1.2"></rect></svg>';
   ICON.addCard = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="2.5" y="4" width="13" height="13.5" rx="2.2"></rect><path d="M2.5 15h13" stroke-opacity=".5"></path><path d="M19 15v6M16 18h6"></path></svg>';
@@ -588,7 +592,7 @@ var MAX_ZOOM = 5;
     var its = pg.items || [], k = [], i, it;
     for(i = 0; i < its.length; i++){
       it = its[i];
-      k.push(it.id + "|" + (it.type || "") + "|" + (it.taskId || "") + "|" + (it.src || "") + "|" + (it.ref || ""));
+      k.push(it.id + "|" + (it.type || "") + "|" + (it.taskId || "") + "|" + (it.src || "") + "|" + (it.ref || "") + (it.src === "text" ? "|" + (it.txt || "") : ""));
     }
     return k.join(",");
   }
@@ -1828,6 +1832,10 @@ var MAX_ZOOM = 5;
       "#deskTabRoot .desk-item.desk-card .item-card{pointer-events:none;cursor:default;}" +
       "#deskTabRoot .desk-item.desk-card .item-card-remind-btn{display:none;}" +
       "#deskTabRoot .desk-card .desk-missing{background:#9e9e9e;--card-shade:#7b7b7b;}" +
+      "#deskTabRoot .desk-card .desk-text{background:#9cdb4e;--card-shade:#78b03a;}" +
+      "#deskTabRoot .desk-plus{position:absolute;left:0;bottom:calc(var(--fab-size,30px) + var(--fab-gap,8px) * 2 + 4px);z-index:7;display:none;gap:var(--fab-gap,8px);box-sizing:border-box;padding:6px;border-radius:10px;border:1px solid var(--groove-shadow,rgba(0,0,0,.35));background:#fffef8;box-shadow:0 2px 8px rgba(0,0,0,.35);}" +
+      "#deskTabRoot .desk-plus.on{display:flex;}" +
+      "#deskTabRoot .desk-plus.up{bottom:calc(var(--fab-size,30px) * 2 + var(--fab-gap,8px) * 3 + 4px);}" +
       "#deskTabRoot .desk-card .desk-book{background:#dcd6cc;box-shadow:0 calc(var(--item-card-w,112px) * 0.04) 0 var(--cover-shade,#8d8576);}" +
       "#deskTabRoot .desk-card .desk-book img{display:block;width:100%;height:100%;object-fit:cover;}" +
       "#deskTabRoot .desk-book-cap{position:absolute;left:0;right:0;bottom:0;padding:calc(var(--item-card-w,112px) * 0.14) calc(var(--item-card-w,112px) * 0.06) calc(var(--item-card-w,112px) * 0.05);" +
@@ -1931,6 +1939,10 @@ var MAX_ZOOM = 5;
         '</div>' +
         '<div class="desk-pal" id="deskPalette">' + paletteHtml() + '</div>' +
         '<div class="desk-texpop" id="deskTexPop">' + texPopHtml() + '</div>' +
+        '<div class="desk-plus" id="deskPlusMenu" role="menu">' +
+          '<button type="button" class="desk-ib" id="deskPlusTask" role="menuitem" title="Новая задача" aria-label="Новая задача">' + ICON.taskq + '</button>' +
+          '<button type="button" class="desk-ib" id="deskPlusNote" role="menuitem" title="Запись" aria-label="Запись">' + ICON.pen + '</button>' +
+        '</div>' +
         '<div class="desk-fs" id="deskFontBar"><div id="deskFontPop" style="display:none;"></div>' +
           '<input type="range" class="fontsize-bar-range" id="deskFontRange" min="-6" max="12" step="1" value="0" aria-label="Размер шрифта задач">' +
           '<span class="fontsize-bar-val" id="deskFontVal"></span></div>' +
@@ -1955,7 +1967,8 @@ var MAX_ZOOM = 5;
           '<div class="desk-sp"></div>' +
           '<div class="desk-tools" id="deskPageTools">' +
             '<button type="button" class="desk-ib" id="deskDrawBtn" title="Рисование">' + ICON.draw + '</button>' +
-            '<button type="button" class="desk-ib" id="deskNewTaskBtn" title="Новая задача (в проект этого стола)">' + ICON.newTask + '</button>' +
+            '<button type="button" class="desk-ib" id="deskPlusBtn" title="Добавить: задачу или запись" aria-expanded="false">' + ICON.plus + '</button>' +
+            '<button type="button" class="desk-ib" id="deskNewTaskBtn" title="Новая задача (в проект этого стола)" style="display:none;">' + ICON.newTask + '</button>' +
             '<button type="button" class="desk-ib" id="deskAddTaskBtn" title="Добавить задачу на стол" style="display:none;">' + ICON.addTask + '</button>' +
             '<button type="button" class="desk-ib" id="deskGatherBtn" title="Собрать задачи проекта вокруг указанного места" style="display:none;">' + ICON.gather + '</button>' +
             '<button type="button" class="desk-ib" id="deskAddImgBtn" title="Добавить картинки">' + ICON.addImg + '</button>' +
@@ -1965,6 +1978,7 @@ var MAX_ZOOM = 5;
             '<button type="button" class="desk-ib" id="deskDelPageBtn" title="Удалить страницу">' + ICON.trash + '</button>' +
           '</div>' +
           '<div class="desk-tools" id="deskItemTools" style="display:none;">' +
+            '<button type="button" class="desk-ib" id="deskTextEditBtn" title="Изменить текст" style="display:none;">' + ICON.text + '</button>' +
             '<button type="button" class="desk-ib" id="deskFrontBtn" title="На передний план">' + ICON.front + '</button>' +
             '<button type="button" class="desk-ib" id="deskBackBtn" title="На задний план">' + ICON.back + '</button>' +
             '<button type="button" class="desk-ib" id="deskDelItemBtn" title="Удалить картинку">' + ICON.trash + '</button>' +
@@ -2248,7 +2262,9 @@ var MAX_ZOOM = 5;
     if((selId || selMark) && texOpen){ texOpen = false; syncTexUi(); } // кнопки страницы (и «Текстура») скрыты, пока выбран предмет
     barPoke();
     var selIt = selId ? findItem(selId) : null, db = q("deskDelItemBtn");
-    if(db) db.title = (selIt && (selIt.type === "task" || selIt.type === "card")) ? "Убрать со стола" : "Удалить картинку";
+    if(db) db.title = isTextCard(selIt) ? "Удалить запись" : (selIt && (selIt.type === "task" || selIt.type === "card")) ? "Убрать со стола" : "Удалить картинку";
+    var teb = q("deskTextEditBtn");
+    if(teb) teb.style.display = isTextCard(selIt) ? "" : "none";
     var sm = selMark ? findMark(selMark) : null;
     var eb = q("deskMarkEditBtn");
     if(eb) eb.style.display = (sm && sm.k === "text") ? "" : "none";
@@ -2524,6 +2540,36 @@ var MAX_ZOOM = 5;
 
   // ---------------------------------------------------------------- карточки на столе
   function cardOf(it){ return !!it && it.type === "card"; }
+  function isTextCard(it){ return !!it && it.type === "card" && it.src === "text"; }
+  // Запись: обычная карточка с текстом (лицо как у остальных карточек, цвет дневника), время — когда создана.
+  function textCardNode(it){
+    var n = document.createElement("div");
+    n.className = "item-card desk-text";
+    n.innerHTML = '<div class="item-card-front"><div class="item-card-title"></div><div class="item-card-date"></div></div>';
+    var f = n.firstChild, d = it.at > 0 ? new Date(it.at) : null;
+    f.firstChild.textContent = it.txt || it.t || "Запись";
+    f.lastChild.textContent = d ? (d.getHours() < 10 ? "0" : "") + d.getHours() + ":" + (d.getMinutes() < 10 ? "0" : "") + d.getMinutes() : "";
+    return n;
+  }
+  function addTextCard(txt){
+    var pg = page();
+    if(pg.items.length >= MAX_ITEMS){ toast("На странице уже " + MAX_ITEMS + " элементов."); return; }
+    var sz = stageSize(), hr = sz.w > 0 ? sz.h / sz.w : 1.3, w = NEW_W;
+    var pos = findSlot(w, w * CARD_AR, hr), id = uid();
+    var it = { id: id, type: "card", src: "text", ref: id, t: txt.slice(0, 60), txt: txt, at: Date.now(), x: pos.x, y: pos.y, w: w, ar: CARD_AR };
+    pg.items.push(it);
+    var sh = sheetEl();
+    if(sh){
+      var el = makeItemEl(it);
+      applyRect(el, rectOf(it, sz.w, sz.h));
+      el.style.zIndex = String(pg.items.length);
+      sh.appendChild(el);
+      fillCard(it.id);
+    }
+    saveNow();
+    updateBar();
+    toast("Запись добавлена", 1800);
+  }
   function fitCardEl(el){
     if(!el || !deps || !deps.fitCardText) return;
     try{ deps.fitCardText(el); }catch(e){}
@@ -2567,6 +2613,7 @@ var MAX_ZOOM = 5;
       fitCardEl(el2);
       syncCardsLiveSoon();
     }
+    if(it.src === "text"){ put(textCardNode(it)); return; } // своя запись: лицо рисуем сами
     if(!deps || !deps.cardNode){ put(missingCardNode(it, false)); return; }
     var done = false;
     deps.cardNode(it.src, it.ref, function(node, wait){
@@ -3090,8 +3137,9 @@ var MAX_ZOOM = 5;
     dlgState = st;
     var cur = "";
     if(st.mode === "edit"){ var m = findMark(st.id); cur = m ? m.t : ""; }
+    if(st.mode === "plainedit"){ var pit = findItem(st.id); cur = pit ? (pit.txt || "") : ""; }
     ta.value = cur;
-    ta.placeholder = st.mode === "task" ? "Текст задачи" : "Текст";
+    ta.placeholder = st.mode === "task" ? "Текст задачи" : (st.mode === "plain" || st.mode === "plainedit") ? "Что произошло?" : "Текст";
     var cap = q("deskDlgCap"), pr = q("deskDlgProj");
     if(cap){ cap.style.display = "none"; cap.textContent = ""; }
     if(pr){ pr.style.display = "none"; pr.value = ""; }
@@ -3167,6 +3215,15 @@ var MAX_ZOOM = 5;
     var txt = ta ? String(ta.value || "").replace(/\s+$/, "") : "";
     closeTextDlg();
     if(!st || !txt.replace(/\s/g, "")) return;
+    if(st.mode === "plain"){ addTextCard(txt); return; }
+    if(st.mode === "plainedit"){
+      var pit = findItem(st.id);
+      if(!isTextCard(pit)) return;
+      pit.txt = txt; pit.t = txt.slice(0, 60);
+      fillCard(pit.id);
+      saveNow();
+      return;
+    }
     var sz = stageSize();
     if(st.mode === "edit"){
       var m = findMark(st.id);
@@ -3563,12 +3620,55 @@ var MAX_ZOOM = 5;
     left = Math.max(gap, Math.min(rr.width - pw - gap, left));
     pop.style.left = Math.round(left) + "px";
   }
+  // «+»: окошко с двумя значками — «Новая задача» и «Запись»; стоит над кнопкой, не выходит за края стола
+  var plusOpen = false;
+  function setPlusOpen(on){
+    var menu = q("deskPlusMenu"), btn = q("deskPlusBtn"), root = rootEl();
+    if(!menu || !btn) return;
+    on = !!on;
+    if(on && texOpen){ texOpen = false; syncTexUi(); }
+    if(on && paletteOpen){ paletteOpen = false; syncDrawUi(); }
+    plusOpen = on;
+    menu.className = "desk-plus" + (on ? " on" : "") + (drawOpen ? " up" : "");
+    btn.className = "desk-ib" + (on ? " on" : "");
+    btn.setAttribute("aria-expanded", on ? "true" : "false");
+    if(on && root){
+      var rr = root.getBoundingClientRect(), br = btn.getBoundingClientRect(), pw = menu.offsetWidth, gap = 8;
+      var left = br.left + br.width / 2 - rr.left - pw / 2;
+      left = Math.max(gap, Math.min(rr.width - pw - gap, left));
+      menu.style.left = Math.round(left) + "px";
+    }
+  }
+  function bindPlus(){
+    var btn = q("deskPlusBtn"), menu = q("deskPlusMenu"), st = stageEl(), root = rootEl();
+    if(!btn || !menu) return;
+    btn.addEventListener("click", function(e){ e.stopPropagation(); setPlusOpen(!plusOpen); });
+    q("deskPlusTask").addEventListener("click", function(e){ e.stopPropagation(); setPlusOpen(false); openNewTask(); });
+    q("deskPlusNote").addEventListener("click", function(e){ e.stopPropagation(); setPlusOpen(false); openTextDlg({ mode: "plain" }); });
+    if(st){
+      var closePlus = function(){ if(plusOpen) setPlusOpen(false); };
+      st.addEventListener("touchstart", closePlus, true);
+      st.addEventListener("mousedown", closePlus, true);
+    }
+    var bar = root ? root.querySelector(".desk-bar") : null;
+    if(bar) bar.addEventListener("click", function(e){ // другая кнопка ряда — окошко закрывается
+      var n = e.target;
+      while(n && n !== bar){ if(n === btn) return; n = n.parentNode; }
+      if(plusOpen) setPlusOpen(false);
+    }, true);
+    var tb = q("deskTextEditBtn");
+    if(tb) tb.addEventListener("click", function(){
+      var it = selId ? findItem(selId) : null;
+      if(isTextCard(it)) openTextDlg({ mode: "plainedit", id: it.id });
+    });
+  }
   function setTexOpen(on){
     on = !!on;
     if(on){
       if(paletteOpen){ paletteOpen = false; syncDrawUi(); }
       if(closeFontUi) closeFontUi();
     }
+    if(on) setPlusOpen(false);
     texOpen = on;
     if(!on && texDelArm){ texDelArm = ""; if(texDelTimer){ clearTimeout(texDelTimer); texDelTimer = null; } texRebuildPop(); }
     syncTexUi();
@@ -4554,6 +4654,7 @@ var MAX_ZOOM = 5;
     q("deskPrevBtn").addEventListener("click", function(){ gotoPage(data.cur - 1, -1); });
     q("deskNextBtn").addEventListener("click", function(){ gotoPage(data.cur + 1, 1); });
     q("deskAddPageBtn").addEventListener("click", addPage);
+    bindPlus();
     q("deskAddTaskBtn").addEventListener("click", openTaskPick);
     q("deskNewTaskBtn").addEventListener("click", openNewTask);
     q("deskGatherBtn").addEventListener("click", function(){ if(placeMode) endPlace(); else startPlace(); });
@@ -4625,7 +4726,7 @@ var MAX_ZOOM = 5;
       if(!selId) return;
       if(armed === "item"){ disarm(); deleteItem(selId); return; }
       var selDel = findItem(selId);
-      arm("item", "deskDelItemBtn", (selDel && selDel.type === "card") ? "Нажмите ещё раз — карточка уберётся со стола" : (selDel && selDel.type === "task") ? "Нажмите ещё раз — карточка уйдёт со стола (в списке задач останется)" : "Нажмите ещё раз — картинка удалится");
+      arm("item", "deskDelItemBtn", isTextCard(selDel) ? "Нажмите ещё раз — запись удалится" : (selDel && selDel.type === "card") ? "Нажмите ещё раз — карточка уберётся со стола" : (selDel && selDel.type === "task") ? "Нажмите ещё раз — карточка уйдёт со стола (в списке задач останется)" : "Нажмите ещё раз — картинка удалится");
     });
     bindMarkUi();
     bindPicker();
@@ -4666,6 +4767,7 @@ var MAX_ZOOM = 5;
     drawOpen = false;
     paletteOpen = false;
     texOpen = false;
+    plusOpen = false;
     texDelArm = "";
     texShown = ""; texLay = ""; texReq++; // слой #deskTex создаётся заново — прежние «уже показано» больше не верны (баг 14.7: после выхода со стола фон не возвращался)
     barTouch = false;
