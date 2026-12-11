@@ -8,7 +8,8 @@
    8 слотов - каждый со скрепкой, но скрепка здесь не открывает выбор
    файла, а раскрывает поле для ввода ссылки на гугл-документ (клик по
    скрепке ещё раз/потеря фокуса — сворачивает обратно). Ссылки хранятся
-   в localStorage - переживают закрытие вкладки и перезапуск приложения.
+   в state приложения (`__workbooks`) - переживают закрытие вкладки и перезапуск, а порядок слотов и ссылки одинаковы
+   на всех устройствах аккаунта (облако/Wi-Fi/архив, см. loadStore ниже).
    Кнопка "Начать" реально скачивает каждый документ
    (.../export?format=docx, CORS на docs.google.com проверен вручную -
    работает), распаковывает через MiniZip (minizip.js), разбирает таблицы
@@ -64,37 +65,57 @@
     var lastXlsxBlob = null;
     var lastXlsxFilename = "Сводная_таблица.xlsx";
 
-    function loadLinks(){
+    // С 11.12 ссылки, их порядок (слоты) и кэш имён лежат в state (`__workbooks` = {c: строка JSON {l:[ссылки], n:[имена]}, t})
+    // и ездят через облако/Wi-Fi/архив — как `__hiddenTabs`: поменяли порядок карточек или ссылку на одном устройстве — то же
+    // самое на всех устройствах аккаунта (слияние по последнему t). Значение — строка, а не массив: Firebase отбрасывает
+    // пустые массивы/пустые строки, и очистка слотов не дошла бы до других устройств. Старое хранилище — localStorage
+    // (LINKS_KEY/NAMES_KEY) — читается только один раз для переноса (t=1: любое настоящее изменение на другом устройстве новее).
+    var deps_readRecord = deps.readRecord || function(){ return null; };
+    var deps_writeRecord = deps.writeRecord || function(){};
+
+    function padArr(arr){
+      if(!Array.isArray(arr)) arr = [];
+      arr = arr.map(function(v){ return typeof v === "string" ? v : ""; });
+      while(arr.length < LINKS_COUNT) arr.push("");
+      return arr.slice(0, LINKS_COUNT);
+    }
+
+    function readLegacy(key){
       try{
-        var raw = localStorage.getItem(LINKS_KEY);
-        var arr = raw ? JSON.parse(raw) : [];
-        if(!Array.isArray(arr)) arr = [];
-        while(arr.length < LINKS_COUNT) arr.push("");
-        return arr.slice(0, LINKS_COUNT);
-      }catch(e){
-        return new Array(LINKS_COUNT).fill("");
+        var raw = localStorage.getItem(key);
+        return raw ? JSON.parse(raw) : null;
+      }catch(e){ return null; }
+    }
+
+    // {l: [...], n: [...]} — из state, а если там записи ещё нет, то из старого localStorage (с переносом в state)
+    function loadStore(){
+      var rec = deps_readRecord();
+      if(rec && typeof rec.c === "string"){
+        try{
+          var o = JSON.parse(rec.c);
+          if(o && typeof o === "object") return { l: padArr(o.l), n: padArr(o.n) };
+        }catch(e){}
       }
-    }
-
-    function saveLinks(links){
-      try{ localStorage.setItem(LINKS_KEY, JSON.stringify(links)); }catch(e){}
-    }
-
-    function loadNames(){
-      try{
-        var raw = localStorage.getItem(NAMES_KEY);
-        var arr = raw ? JSON.parse(raw) : [];
-        if(!Array.isArray(arr)) arr = [];
-        while(arr.length < LINKS_COUNT) arr.push("");
-        return arr.slice(0, LINKS_COUNT);
-      }catch(e){
-        return new Array(LINKS_COUNT).fill("");
+      var legacyLinks = padArr(readLegacy(LINKS_KEY));
+      var legacyNames = padArr(readLegacy(NAMES_KEY));
+      if(legacyLinks.some(function(x){ return x; })){
+        persistStore(legacyLinks, legacyNames, 1);
       }
+      return { l: legacyLinks, n: legacyNames };
     }
 
-    function saveNames(names){
-      try{ localStorage.setItem(NAMES_KEY, JSON.stringify(names)); }catch(e){}
+    function persistStore(links, names, forcedT){
+      var json = JSON.stringify({ l: padArr(links), n: padArr(names) });
+      var rec = deps_readRecord();
+      if(forcedT == null && rec && rec.c === json) return; // ничего не изменилось - не будим синхронизацию
+      deps_writeRecord(json, forcedT != null ? forcedT : Date.now());
+      try{ localStorage.removeItem(LINKS_KEY); localStorage.removeItem(NAMES_KEY); }catch(e){}
     }
+
+    function loadLinks(){ return loadStore().l; }
+    function saveLinks(links){ persistStore(links, loadStore().n); }
+    function loadNames(){ return loadStore().n; }
+    function saveNames(names){ persistStore(loadStore().l, names); }
 
     // ID документа отдельно от готового .../export?format=docx URL - нужен
     // и для mobilebasic-страницы ниже (у неё свой путь).
@@ -454,8 +475,30 @@
       refreshDownloadBtn(); // покажет "Скачать" активной, если файл уже был собран ранее
     }
 
+    // После слияния с облаком (rerenderAllFromState в my.js): порядок слотов или ссылки могли прийти с другого устройства.
+    // Если вкладка сейчас открыта и поле ссылки не редактируется — перерисовываем её из свежего state.
+    function refreshFromState(){
+      var tab = document.querySelector("#settingsTabContent .workbooks-tab");
+      if(!tab) return;
+      var editing = false;
+      Array.prototype.forEach.call(tab.querySelectorAll(".workbooks-link-inline-input"), function(inp){
+        if(inp.style.display !== "none") editing = true;
+      });
+      if(editing) return;
+      var store = loadStore();
+      var changed = false;
+      for(var i = 0; i < LINKS_COUNT; i++){
+        var inp2 = document.getElementById("workbooksLinkInput" + i);
+        if(!inp2 || inp2.value !== store.l[i]){ changed = true; break; }
+      }
+      if(!changed) return;
+      lastXlsxBlob = null; // слоты другие - прежний результат им не соответствует
+      renderSettingsTabWorkbooks();
+    }
+
     return {
-      renderSettingsTabWorkbooks: renderSettingsTabWorkbooks
+      renderSettingsTabWorkbooks: renderSettingsTabWorkbooks,
+      refreshFromState: refreshFromState
     };
   }
 

@@ -1,6 +1,7 @@
 /* ===========================================================================
    my.js
    Основная логика приложения «График чтения Библии»
+   Версия: 188.2 (11.12) — вкладка «Извлечение информации из графиков» (workbooks.js 2.0): порядок карточек (слотов) и ссылки на документы синхронизируются между устройствами аккаунта: лежат в `state["__workbooks"]` ({c: строка JSON {l: ссылки, n: имена}, t}) и ездят через облако, Wi-Fi и архив, как `__hiddenTabs`; после слияния с облаком открытая вкладка перерисовывается (`Workbooks.refreshFromState` из `rerenderAllFromState`), если поле ссылки в этот момент не редактируется. Старые localStorage `workbooksLinks`/`workbooksLinkNames` один раз переносятся в state (t=1). Откат: my.js 188.1.
    Версия: 188.1 (11.12) — нажатие на карточку «Мой дневник» в виджете рабочего стола открывает экран «Сегодня»: `openCardFromNative` по служебному id `todayscreen` (itemcards.js 57.3) открывает вкладку `set2s_20` (`TODAY_TAB_KEY`, через `openSettingsTabDirect` — работает и на холодном старте) вместо создания заметки дня; в деп itemcards добавлен `openTodayTab`. Откат: my.js 188.0.
    Версия: 188.0 (11.12)
    Версия: 187.7 (11.12) — форма «Быстрая задача» экрана «Сегодня» (today.js 23.4) такая же, как окно «Создать новую задачу» у значка приложения: `quickTask(текст, время, {flag, work, remindAt})` кладёт созданной задаче приоритет (`c.flag`), чемоданчик (`c.inWork`) и напоминание (`c.remindAt`, затем `Notifications.schedule()`); новый `reminderDialog(опции)` отдаёт today.js плашку даты и времени (`Notifications.openReminderDialog`). Откат: my.js 187.6.
@@ -3997,6 +3998,7 @@
     claudeAfterMerge(); // «основное устройство» для агентов: запросы с других устройств и число агентов
     deskTasksChanged(); // карточки задач на «Столе» после слияния с облаком: номер агента, галочка и т. п. пришли с другого устройства
     refreshBooksViewModeFromState(); // режим показа списка книг — тоже из облака
+    if(Workbooks && Workbooks.refreshFromState) Workbooks.refreshFromState(); // порядок карточек и ссылки «Извлечения информации из графиков» — тоже из облака
     refreshTabOrderFromState(); // порядок язычков тоже приходит из облака вместе с state
     refreshWidgetsFromState(); // виджеты конструктора тоже приходят вместе с state (облако, Wi-Fi)
     // Если сейчас открыта одна из вкладок задач
@@ -7898,9 +7900,17 @@
   // Логика вкладки "Извлечение информации из графиков" (первая нижняя вкладка второго набора,
   // settingsTabSet2GearBtn1 / "set2b_1") вынесена в отдельный файл workbooks.js (см. index.html и
   // sw.js) — по тому же образцу, что и Mood выше.
+  // Ссылки на документы, их порядок (слоты) и кэш имён лежат в state (`__workbooks` = {c: строка JSON, t}) — ездят через
+  // облако, Wi-Fi и архив: порядок карточек и ссылки одинаковы на всех устройствах аккаунта.
   var Workbooks = window.initWorkbooksModule({
     escapeHtml: escapeHtml,
-    PAPERCLIP_ICON_SVG: PAPERCLIP_ICON_SVG
+    PAPERCLIP_ICON_SVG: PAPERCLIP_ICON_SVG,
+    readRecord: function(){ return state["__workbooks"] || null; },
+    writeRecord: function(json, t){
+      state["__workbooks"] = {c: json, t: t};
+      saveLocalStateNow();
+      scheduleCloudPush();
+    }
   });
   var renderSettingsTabWorkbooks = Workbooks.renderSettingsTabWorkbooks;
 
@@ -9775,8 +9785,8 @@
         "s89DocumentLink": "ссылка на документ S-89",
         "s89DocumentName": "имя документа S-89",
         "s89StartYear": "год начала S-89",
-        "workbooksLinks": "ссылки workbooks (только локально, в облако не идут)",
-        "workbooksLinkNames": "имена ссылок workbooks",
+        "workbooksLinks": "ссылки workbooks — старое хранилище, читается только для переноса в state (`__workbooks`)",
+        "workbooksLinkNames": "имена ссылок workbooks — старое хранилище, читается только для переноса в state (`__workbooks`)",
         "flibustaOpdsUrl_v1": "настройка flibusta (OPDS)",
         "flibustaProxyTemplate_v1": "настройка flibusta (прокси)",
         "bibleSettingsFabVisible_v1": "переключатель интерфейса",
