@@ -1,5 +1,6 @@
 /* ===========================================================================
    s89fill.js
+   Версия: 2.1 (11.12) — «Скачать»: прежний бланк с тем же именем в целевой папке заменяется новым (data-lt-replace), без «(1)», «(2)». Откат: s89fill.js 2.0.
    Версия: 2.0 (08.12)
    Вкладка "Заполнение бланков S-89" (settingsTabSet2GearBtn2 / "set2b_2").
    Полностью в браузере: берёт подложку (шаблон-картинку, локальный файл)
@@ -577,6 +578,7 @@ window.initS89FillModule = function(deps){
         var a = document.createElement("a");
         a.href = url;
         a.download = item.name;
+        a.setAttribute("data-lt-replace", "1"); // оболочка заменит прежний файл с таким именем
         document.body.appendChild(a);
         a.click();
         document.body.removeChild(a);

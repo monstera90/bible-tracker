@@ -1,5 +1,6 @@
 /* ===========================================================================
    native-shell.js
+   Версия: 2.3 (11.12) — ссылка с атрибутом `data-lt-replace="1"` сохраняется с заменой: прежний файл с тем же именем в целевой папке удаляется (мост `beginSaveReplace`), без «(1)», «(2)». На старом APK без моста — как раньше. Откат: native-shell.js 2.2.
    Версия: 2.2 (10.12) — `LTNotify.agentInboxDone()` / `agentInboxAck(ids)`: итоги запросов агенту со второго устройства, которые оболочка выполнила сама, без страницы (AgentInbox.kt); `setAgentInboxWatch(cfg)` теперь несёт ещё `tabs` (id агентов по порядку) и `off` (отключённые). Откат: native-shell.js 2.1.
    Версия: 2.1 (08.12) — `window.LTOpenFileExternal(file, name)`: файл из задачи открывается системным выбором программы (мост `openStaged`). Откат: native-shell.js 2.0.
    Версия: 2.0 (05.12) — структурная правка: `LTNotify.setAgentInboxWatch(cfg)` — основное устройство сообщает оболочке, где искать «ящик запросов агенту» в облаке (my.js, `claudeInboxWatchPush`); оболочка заглядывает в него в уже работающем фоновом опросе и будит страницу. На старом APK (нет моста `setAgentInboxWatch`) метод возвращает false, всё работает по-прежнему. Откат: native-shell.js 1.2.
@@ -91,9 +92,9 @@
   // Несколько сохранений подряд (s89: PNG по одному) идут по очереди, чтобы не держать в памяти сразу все куски.
   var saveQueue = Promise.resolve();
 
-  function saveBlob(blob, name) {
+  function saveBlob(blob, name, replace) {
     var job = saveQueue.then(function () {
-      var id = N.beginSave(name || "file");
+      var id = (replace && has("beginSaveReplace")) ? N.beginSaveReplace(name || "file") : N.beginSave(name || "file");
       if (!id) throw new Error("не удалось создать файл в «Загрузках»");
       return writeChunks(id, blob).then(function () {
         var result = parseResult(N.finishSave(id));
@@ -147,9 +148,13 @@
     return "file";
   }
 
-  function nativeDownload(href, name) {
+  function wantsReplace(a) {
+    try { return !!(a && a.getAttribute && a.getAttribute("data-lt-replace") === "1"); } catch (e) { return false; }
+  }
+
+  function nativeDownload(href, name, replace) {
     return blobForUrl(href).then(function (blob) {
-      return saveBlob(blob, name);
+      return saveBlob(blob, name, replace);
     }).then(function (result) {
       logDebug("сохранён файл «" + (result.name || name) + "», " + (result.bytes || 0) + " байт");
       try {
@@ -167,7 +172,7 @@
     HTMLAnchorElement.prototype.click = function () {
       var href = downloadTarget(this);
       if (href) {
-        nativeDownload(href, fileNameFor(this));
+        nativeDownload(href, fileNameFor(this), wantsReplace(this));
         return;
       }
       return origClick.apply(this, arguments);
@@ -182,7 +187,7 @@
       if (!href) return;
       ev.preventDefault();
       ev.stopPropagation();
-      nativeDownload(href, fileNameFor(a));
+      nativeDownload(href, fileNameFor(a), wantsReplace(a));
     }, true);
   }
 

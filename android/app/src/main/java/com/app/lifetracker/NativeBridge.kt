@@ -1,4 +1,5 @@
 package com.app.lifetracker
+// Версия: 35.4 (11.12) — мост `beginSaveReplace(name)`: как beginSave, но прежний файл с тем же именем в целевой папке удаляется (без «(1)», «(2)»); им пользуются вкладки с графиками. Откат: NativeBridge.kt 35.3.
 // Версия: 35.3 (11.12) — мост `claudeTaskFileBegin` / `claudeTaskFileAppend` / `claudeTaskFileFinish` / `claudeTaskFileCancel`: файлы задачи (видео, документы…) передаются оболочке кусками и уходят агенту в чат вместе с архивом ([ClaudeTaskFiles]). Версию моста не меняет — страница проверяет наличие метода. Откат: NativeBridge.kt 35.2.
 // Версия: 35.2 (10.12) — мост agentInboxDone / agentInboxAck: итоги запросов агенту со второго устройства, которые оболочка выполнила сама, без страницы ([AgentInbox]); страница отмечает по ним задачи и снимает запрос, не отправляя его второй раз. Откат: NativeBridge.kt 35.1.
 // Версия: 35.1 (10.12) — `socketsHttpStart(reqJson)` / `socketsHttpResult(req)`: запросы вкладки «Розетки» (sockets.js) к облаку Tuya ([SocketsHttp]; облако не отдаёт CORS, страница сама обратиться не может). Версию моста не меняет — страница проверяет наличие методов. Откат: NativeBridge.kt 35.0.
@@ -324,6 +325,13 @@ class NativeBridge(private val activity: MainActivity) {
     fun beginSave(name: String?): String {
         if (!activity.pageTrusted) return ""
         return activity.fileSaver.beginSave(name)
+    }
+
+    /** Как [beginSave], но файл с тем же именем в целевой папке сначала удаляется: новый встаёт на его место. */
+    @JavascriptInterface
+    fun beginSaveReplace(name: String?): String {
+        if (!activity.pageTrusted) return ""
+        return activity.fileSaver.beginSave(name, true)
     }
 
     /** Очередной кусок файла (base64 без префикса). false: запись не удалась, сессия отменена. */

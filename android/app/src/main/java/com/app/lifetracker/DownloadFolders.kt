@@ -1,4 +1,5 @@
 package com.app.lifetracker
+// Версия: 1.1 (11.12) — `createDocument(..., replace)`: при replace=true документ с тем же именем в папке сначала удаляется. Откат: DownloadFolders.kt 1.0.
 // Версия: 1.0 (22.11) — ТЗ «скачивание файлов» (TZ_downloads.md 1.1), этап 4: настройки «Сохранение загрузок» (папки по типам файлов и «свои форматы»), права на папки, запись файла в папку.
 
 import android.content.Context
@@ -361,8 +362,31 @@ object DownloadFolders {
     }
 
     /** Создаёт пустой документ в дереве для потоковой записи ([FileSaver]); null — не вышло. */
-    fun createDocument(ctx: Context, tree: Uri, name: String): Uri? {
+    /** Удаляет в корне папки документы с точно таким именем (для замены прежнего файла). */
+    private fun deleteNamed(ctx: Context, tree: Uri, name: String) {
+        try {
+            val children = DocumentsContract.buildChildDocumentsUriUsingTree(tree, DocumentsContract.getTreeDocumentId(tree))
+            val ids = ArrayList<String>()
+            ctx.contentResolver.query(
+                children,
+                arrayOf(DocumentsContract.Document.COLUMN_DOCUMENT_ID, DocumentsContract.Document.COLUMN_DISPLAY_NAME),
+                null, null, null
+            )?.use { c ->
+                while (c.moveToNext()) {
+                    if ((c.getString(1) ?: "") == name) ids.add(c.getString(0))
+                }
+            }
+            for (id in ids) {
+                try { DocumentsContract.deleteDocument(ctx.contentResolver, DocumentsContract.buildDocumentUriUsingTree(tree, id)) } catch (e: Exception) { }
+            }
+        } catch (e: Exception) {
+            // не вышло — createDocument возьмёт свободное имя
+        }
+    }
+
+    fun createDocument(ctx: Context, tree: Uri, name: String, replace: Boolean = false): Uri? {
         return try {
+            if (replace) deleteNamed(ctx, tree, name)
             val parent = DocumentsContract.buildDocumentUriUsingTree(tree, DocumentsContract.getTreeDocumentId(tree))
             val taken = listNames(ctx, tree)
             val finalName = DownloadLogic.uniqueName(name) { taken.contains(it) }

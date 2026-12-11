@@ -1,9 +1,11 @@
 package com.app.lifetracker
+// Версия: 2.2 (11.12) — `beginSave(name, replace)`: при replace=true файл с тем же именем в целевой папке (папка пользователя или «Загрузки») сначала удаляется, и новый встаёт на его место, без «(1)», «(2)». Нужен вкладкам с графиками (xlsx, бланки S-89). Откат: FileSaver.kt 2.1.
 // Версия: 2.1 (08.12) — `buildViewIntent`: системный выбор программы для файла из задачи (мост openStaged). Откат: FileSaver.kt 2.0.
 // Версия: 2.0 (22.11) — ТЗ «скачивание файлов» (TZ_downloads.md 1.1), этап 4 (6.7): место сохранения выбирает `DownloadTarget.resolve` (папка пользователя по типу файла, иначе «Загрузки»); в ответе `finish` — `where` и `note`. Откат: FileSaver.kt 1.0.
 
 import android.content.ClipData
 import android.content.ContentResolver
+import android.content.ContentUris
 import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
@@ -92,7 +94,7 @@ class FileSaver(private val context: Context) {
      * Начало сохранения: в папку пользователя, если она выбрана для этого типа файла (и доступна), иначе в «Загрузки».
      * Возвращает идентификатор сессии или "" при ошибке. Папка не открылась — файл идёт в «Загрузки» с пометкой в результате.
      */
-    fun beginSave(rawName: String?): String {
+    fun beginSave(rawName: String?, replace: Boolean = false): String {
         return try {
             val name = sanitizeName(rawName)
             val mime = mimeForName(name)
@@ -100,13 +102,13 @@ class FileSaver(private val context: Context) {
             val target = try { DownloadTarget.resolve(context, name, DlSource.USER) } catch (e: Exception) { null }
             val folder = target?.folder
             if (folder != null) {
-                val fid = beginSaveFolder(folder, name, mime)
+                val fid = beginSaveFolder(folder, name, mime, replace)
                 if (fid.isNotEmpty()) return fid
                 note = DownloadTarget.NOTE_FOLDER_LOST
             } else if (target != null) {
                 note = target.note
             }
-            val id = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) beginSaveMediaStore(name, mime) else beginSaveLegacy(name, mime)
+            val id = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) beginSaveMediaStore(name, mime, replace) else beginSaveLegacy(name, mime, replace)
             if (id.isNotEmpty() && note.isNotEmpty()) sessions[id]?.note = note
             id
         } catch (e: Exception) {
@@ -115,16 +117,17 @@ class FileSaver(private val context: Context) {
     }
 
     /** Запись в папку пользователя: обычным файлом, если путь доступен («Доступ ко всем файлам»), иначе документом SAF. "" — не вышло. */
-    private fun beginSaveFolder(folder: DownloadFolders.Folder, name: String, mime: String): String {
+    private fun beginSaveFolder(folder: DownloadFolders.Folder, name: String, mime: String, replace: Boolean = false): String {
         val dir = DownloadFolders.directDir(context, folder.treeUri)
         if (dir != null) {
+            if (replace) deleteOldFile(dir, name)
             val file = createUniqueFile(dir, name) ?: return ""
             val out = FileOutputStream(file).buffered(1 shl 16)
             val id = "s" + counter.incrementAndGet()
             sessions[id] = Session(Mode.SAVE, file.name, mime, out, null, file, where = folder.label)
             return id
         }
-        val doc = DownloadFolders.createDocument(context, folder.treeUri, name) ?: return ""
+        val doc = DownloadFolders.createDocument(context, folder.treeUri, name, replace) ?: return ""
         val out = try { resolver.openOutputStream(doc, "w") } catch (e: Exception) { null }
         if (out == null) {
             try { DocumentsContract.deleteDocument(resolver, doc) } catch (e: Exception) { }
@@ -136,7 +139,8 @@ class FileSaver(private val context: Context) {
     }
 
     /** Android 10+: запись через MediaStore, разрешений не нужно. */
-    private fun beginSaveMediaStore(name: String, mime: String): String {
+    private fun beginSaveMediaStore(name: String, mime: String, replace: Boolean = false): String {
+        if (replace) deleteOldInDownloads(name)
         val values = ContentValues().apply {
             put(MediaStore.Downloads.DISPLAY_NAME, name)
             put(MediaStore.Downloads.MIME_TYPE, mime)
@@ -158,17 +162,48 @@ class FileSaver(private val context: Context) {
      * Android 5-9: файл создаётся прямо в общей папке «Загрузки». На 6-9 сначала нужно разрешение на запись
      * (на 5.x выдаётся при установке). Вызывается из потока моста: ожидание ответа пользователя блокирует только его.
      */
-    private fun beginSaveLegacy(name: String, mime: String): String {
+    private fun beginSaveLegacy(name: String, mime: String, replace: Boolean = false): String {
         val granted = ContextCompat.checkSelfPermission(context, Manifest.permission.WRITE_EXTERNAL_STORAGE) ==
             PackageManager.PERMISSION_GRANTED
         if (!granted && MainActivity.instance?.requestStoragePermissionBlocking() != true) return ""
         val dir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
         if (!dir.isDirectory && !dir.mkdirs()) return ""
+        if (replace) deleteOldFile(dir, name)
         val file = createUniqueFile(dir, name) ?: return ""
         val out = FileOutputStream(file).buffered(1 shl 16)
         val id = "s" + counter.incrementAndGet()
         sessions[id] = Session(Mode.SAVE, file.name, mime, out, null, file)
         return id
+    }
+
+    /** Удаляет прежний файл с таким именем (обычная папка). Не вышло — createUniqueFile возьмёт «(1)», как раньше. */
+    private fun deleteOldFile(dir: File, name: String) {
+        try {
+            val old = File(dir, name)
+            if (old.isFile) old.delete()
+        } catch (e: Exception) {
+            // не удалили — новый файл получит номер
+        }
+    }
+
+    /** Android 10+: удаляет из «Загрузок» запись MediaStore с таким именем (свои записи приложения; чужие система не отдаёт или не даёт удалить). */
+    private fun deleteOldInDownloads(name: String) {
+        try {
+            resolver.query(
+                MediaStore.Downloads.EXTERNAL_CONTENT_URI,
+                arrayOf(MediaStore.Downloads._ID),
+                "${MediaStore.Downloads.DISPLAY_NAME}=? AND ${MediaStore.Downloads.RELATIVE_PATH}=?",
+                arrayOf(name, Environment.DIRECTORY_DOWNLOADS + "/"),
+                null
+            )?.use { c ->
+                while (c.moveToNext()) {
+                    val uri = ContentUris.withAppendedId(MediaStore.Downloads.EXTERNAL_CONTENT_URI, c.getLong(0))
+                    try { resolver.delete(uri, null, null) } catch (e: Exception) { }
+                }
+            }
+        } catch (e: Exception) {
+            // не вышло — файл получит номер от MediaStore, как раньше
+        }
     }
 
     /** Свободное имя в папке: «имя.ext», затем «имя (1).ext», «имя (2).ext» (как делает MediaStore). */

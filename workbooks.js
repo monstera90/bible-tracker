@@ -293,6 +293,7 @@
       var a = document.createElement("a");
       a.href = url;
       a.download = lastXlsxFilename;
+      a.setAttribute("data-lt-replace", "1"); // оболочка заменит прежний файл с таким именем
       document.body.appendChild(a);
       a.click();
       document.body.removeChild(a);
