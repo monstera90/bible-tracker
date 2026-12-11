@@ -1,4 +1,5 @@
 // lansync.js
+// Версия: 1.4 (11.12) — файлы (видео, картинки) доходили до второго устройства, только когда на первом открывали приложение. Причины: (1) просьба «сверься» (после добавления файла, `poke` от соседа), пришедшая во время уже идущей сверки с тем же устройством, молча терялась (`syncAll` пропускал занятое устройство), а следующая плановая сверка была через минуту, причём «сошедшееся» устройство плановой не считалось; (2) просьба, пришедшая во время приёма чужих данных, тоже терялась; (3) принимающее устройство само никогда не шло за файлом, который упомянут в тексте задачи, но ещё не лежит у него. Теперь: `scheduleSync(задержка, force)` ставит метку «есть неотданное» (`dirtyAt`): пока сверка с устройством не началась ПОСЛЕ метки, оно считается «пора» (опрос раз в 5 с) и после занятого обмена сверка повторяется сразу; `force` не гасится приёмом чужих данных; `want()` — «в задаче есть файл, которого нет у меня»: сверка со всеми найденными и с теми, кто найдётся в ближайшие 3 минуты, не чаще раза в 20 с (при повторных безрезультатных просьбах интервал растёт до 10 мин), `wantResolved()` — файл пришёл, интервал сбрасывается. Откат: lansync.js 1.3.
 // Версия: 1.3 (08.12)
 // Версия: 1.2 (08.12) — работа при заблокированном экране (оболочка: LanKeep.kt). Новое: зависимость `isStandby` (фоновое дежурство включено: приём не останавливается, когда страница скрыта — оболочка сама будит
 // страницу по запросу другого устройства, в окнах сверки и на зарядке); `kick()` — «страница проснулась: опроси оболочку сейчас»; в статусе `busy` (идёт обмен) и `pending` (найденных устройств,
@@ -42,6 +43,10 @@
   var HINTS_EVERY_MS = 90000;
   var HINT_REPUBLISH_MS = 5 * 60000;
   var LOCAL_CHANGE_DELAY_MS = 1500;
+  var DIRTY_WINDOW_MS = 30 * 60000; // сколько метка «есть неотданное» (dirtyAt) остаётся в силе для устройств, которые найдутся позже
+  var WANT_WINDOW_MS = 3 * 60000;   // сколько после просьбы want() ждём устройства, которых пока не слышно (спят — оболочка их будит стуком)
+  var WANT_GAP_MIN_MS = 20000;      // не чаще: просьба «нет файла» приходит при каждой отрисовке списка
+  var WANT_GAP_MAX_MS = 10 * 60000;
 
   function errText(e) { return e && e.message ? e.message : String(e); }
 
@@ -76,6 +81,10 @@
     var lastError = '';
     var lastHintKey = '';
     var lastHintAt = 0;
+    var dirtyAt = 0;                // когда последний раз просили сверить (force): устройство, с которым сверка началась раньше этой метки, «не досверено»
+    var wantAt = 0;                 // когда последний раз просили сходить за файлом (want)
+    var lastWantAt = 0;
+    var wantGap = WANT_GAP_MIN_MS;
     var status = { running: false, peers: 0, lastOkAt: 0, lastError: '', busy: 0, pending: 0 };
 
     function nat() {
@@ -210,6 +219,9 @@
         var t = now();
         if (lastFail[p.id] && t - lastFail[p.id] < RETRY_AFTER_FAIL_MS) return;
         var due = !lastOk[p.id] || t - lastOk[p.id] > RESYNC_MS;
+        // просили сверить (после добавления файла, poke соседа), а сверка с этим устройством с тех пор не начиналась; или ждём файл, а сверки после просьбы не было
+        if (!due && dirtyAt && lastOk[p.id] < dirtyAt && t - dirtyAt < DIRTY_WINDOW_MS) due = true;
+        if (!due && wantAt && lastOk[p.id] < wantAt && t - wantAt < WANT_WINDOW_MS) due = true;
         if (!due) return;
         // два устройства видят друг друга одновременно: первым идёт то, у которого id «меньше»; второе ждёт и, если к нему не пришли, идёт само
         if (me > p.id && t - firstSeen[p.id] < YIELD_TO_PEER_MS && !lastOk[p.id]) return;
@@ -218,14 +230,30 @@
     }
 
     // Что-то изменилось на этом устройстве — сверить со всеми найденными (с небольшой задержкой, чтобы собрать серию правок).
-    function scheduleSync(delayMs) {
-      if (!running || applying > 0) return;
+    // force — просьба не от приёма чужих данных (новый файл, poke соседа): её не гасит идущий приём и она не теряется, если с устройством как раз идёт обмен.
+    function scheduleSync(delayMs, force) {
+      if (!running) return;
+      if (applying > 0 && !force) return;
+      if (force) dirtyAt = now();
       if (syncTimer) clearT(syncTimer);
       syncTimer = setT(function () {
         syncTimer = null;
         syncAll();
       }, delayMs === undefined ? LOCAL_CHANGE_DELAY_MS : delayMs);
     }
+
+    // В задаче, заметке или карточке есть файл, которого нет на этом устройстве: сходить за ним к устройствам рядом, не дожидаясь плановой сверки.
+    function want() {
+      if (!running) return false;
+      var t = now();
+      if (t - lastWantAt < wantGap) return false;
+      lastWantAt = t;
+      wantAt = t;
+      wantGap = Math.min(wantGap * 2, WANT_GAP_MAX_MS);
+      setT(poll, 0); // опрос найденных устройств; «пора» для них теперь по wantAt
+      return true;
+    }
+    function wantResolved() { wantGap = WANT_GAP_MIN_MS; }
 
     function syncAll() {
       if (!running) return Promise.resolve();
@@ -255,11 +283,15 @@
           tailNativeLog();
         } else {
           delete lastFail[peer.id];
-          lastOk[peer.id] = now();
+          lastOk[peer.id] = t0; // момент НАЧАЛА сверки: просьба, пришедшая во время неё, осталась «неотданной» (см. dirtyAt)
           lastError = '';
           log('LAN: сверка с ' + peer.id + ' (' + peer.ip + ') прошла за ' + (now() - t0) + ' мс');
         }
         emitStatus();
+        // за время сверки просили ещё раз (новый файл, poke) — повторяем сразу, а не через минуту
+        if (!failed && running && dirtyAt > t0) {
+          setT(function () { if (running && !busy[peer.id]) syncWith(peer); }, 200);
+        }
       });
     }
 
@@ -377,6 +409,8 @@
     return {
       refresh: refresh,
       scheduleSync: scheduleSync,
+      want: want,
+      wantResolved: wantResolved,
       syncAll: syncAll,
       onRequest: onRequest,
       onResponse: onResponse,

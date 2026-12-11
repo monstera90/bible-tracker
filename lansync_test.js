@@ -253,6 +253,33 @@ function mk(net, id, store, enabled, extra) {
     assert.ok(st.lastOkAt > 0);
   });
 
+  await t('просьба сверить во время идущего обмена не теряется (файл добавили, пока шла сверка)', async function () {
+    var net = makeNet(), sa = { a: { v: 1, t: 10 } }, sb = {};
+    var slow = { name: 'slow', export: function () { return wait(400).then(function () { return {}; }); }, ingest: function () { return Promise.resolve(null); } };
+    var A = mk(net, 'devA', sa, true, [slow]), B = mk(net, 'devB', sb, true, [{ name: 'slow', export: function () { return Promise.resolve({}); }, ingest: function () { return Promise.resolve(null); } }]);
+    A.ctl.refresh(); B.ctl.refresh(); await wait(1500);
+    await A.ctl.syncAll(); await wait(1500);        // устройства уже сошлись: плановая сверка (раз в минуту) далеко
+    var first = A.ctl.syncAll();                    // идёт долгая сверка
+    await wait(150);
+    sa.late = { v: 7, t: 50 };                      // пока она идёт, появилось новое
+    A.ctl.scheduleSync(0, true);                    // просьба «сверь»: раньше молча пропускалась (устройство занято)
+    await first; await wait(1200);
+    assert.ok(sb.late, 'новое, появившееся во время сверки, дошло до соседа без ожидания плановой минуты');
+  });
+
+  await t('want(): сходить за файлом сразу, хотя сверка только что прошла; не чаще раза в 20 с', async function () {
+    var net = makeNet(), sa = { a: { v: 1, t: 10 } }, sb = {};
+    var A = mk(net, 'devA', sa), B = mk(net, 'devB', sb);
+    A.ctl.refresh(); B.ctl.refresh(); await wait(1500);
+    await A.ctl.syncAll(); await wait(100);         // сошлись, lastOk свежий — плановой сверки ещё минуту не будет
+    sa.file = { v: 'f', t: 99 };                     // «файл появился у соседа», сверку никто не запускал
+    assert.strictEqual(A.ctl.want(), true);
+    await wait(600);
+    assert.ok(sb.file, 'want() запустил сверку сразу');
+    assert.strictEqual(A.ctl.want(), false, 'повторная просьба сразу — игнорируется');
+    A.ctl.wantResolved();
+  });
+
   console.log(fails ? 'FAILS=' + fails : 'ALL OK');
   process.exit(fails ? 1 : 0);
 })();

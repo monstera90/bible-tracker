@@ -1,6 +1,7 @@
 /* ===========================================================================
    my.js
    Основная логика приложения «График чтения Библии»
+   Версия: 187.8 (11.12) — вложения (картинки и видео задач, заметок) доходили до другого устройства, только когда на исходном открывали приложение; по Wi-Fi они должны сходиться сразу. Три причины и правки. (1) Просьба «сверься» (после добавления файла, `poke` соседа) терялась, если в этот момент уже шла сверка с тем же устройством или приём чужих данных: `lanSyncSoon(true)` / `lanPokeSoon` теперь «настойчивые» (lansync.js 1.4: метка `dirtyAt`, повтор сразу после занятого обмена), следующей плановой сверки через минуту больше не ждём. (2) Принимающее устройство само никогда не шло за файлом, который упомянут в тексте, но у него ещё не лежит: `window.__ltLanWantFiles` (его зовут `hydrateTaskImages` и taskfiles.js через `onMissing`) просит lansync.js сходить к устройствам рядом сразу (`want`, не чаще раза в 20 с, при безрезультатных просьбах интервал растёт до 10 мин; пока оболочка будит спящее устройство стуком, ждём его до 3 минут). (3) Картинка, пришедшая по Wi-Fi, не заменяла заглушку-скрепку в задаче (повторную подстановку вызывал только облачный путь `syncFileRegistry`): теперь её зовёт и адаптер картинок (mdeditor.js 29.2), и приём файлов по Wi-Fi (`lanFileArrived`, lanchannels.js 1.2 передаёт имена принятых файлов). Нужны lansync.js 1.4, lanchannels.js 1.2, mdeditor.js 29.2, taskfiles.js 2.1, sw.js. Оболочку (APK) менять не нужно. Откат: my.js 187.7.
    Версия: 187.7 (11.12) — форма «Быстрая задача» экрана «Сегодня» (today.js 23.4) такая же, как окно «Создать новую задачу» у значка приложения: `quickTask(текст, время, {flag, work, remindAt})` кладёт созданной задаче приоритет (`c.flag`), чемоданчик (`c.inWork`) и напоминание (`c.remindAt`, затем `Notifications.schedule()`); новый `reminderDialog(опции)` отдаёт today.js плашку даты и времени (`Notifications.openReminderDialog`). Откат: my.js 187.6.
    Версия: 187.6 (11.12) — видео и любые другие файлы задачи («⟦id|имя⟧», taskfiles.js) теперь уходят агенту вместе с репозиторием и текстом задачи (раньше оставалась только пометка «[вложение: имя]»). Файл читается из хранилища задач и передаётся оболочке кусками (`ClaudeTabMod.uploadTaskFile`, мосты `claudeTaskFile*`), в чат прикрепляется рядом с архивом и картинками; в тексте метка заменяется на «[приложен файл: имя]». Лимиты: до 5 файлов, 30 МБ на файл, 60 МБ вместе (больше — файл не прикладывается, в тексте так и сказано, подсказка называет причину). Как и у картинок, задача не уходит, пока файл не появился на этом устройстве (ждёт синхронизации до 20 мин), и если прочитать/передать файл не удалось. Режимы «fix.zip» и «Обычная задача», очередь, задача со второго устройства и «+N+» работают так же; простые запросы со второго устройства и отправка по часам, которые оболочка выполняет сама, для задач с файлами не используются — их ведёт страница. На старой оболочке без мостов файл, как раньше, заменяется пометкой, а подсказка просит обновить приложение. Откат: my.js 187.5.
    Версия: 187.5 (11.12) — «Стол»: плашка выбора режима («fix.zip» / «Обычная задача»), открываемая удержанием неактивного чемоданчика, появляется над этой кнопкой, а не по центру экрана. Вид самой плашки не менялся. Параметр `opts.anchor` у `openClaudeTaskModePicker` (плашка ставится серединой над якорем, не помещается сверху — под него, всегда в пределах экрана) и третий аргумент `anchorEl` у `sendTaskToFreeClaude`; якорь передаёт только карточка «Стола» (`tabKey === "desk"` в `bindTaskRowActions`), на остальных вкладках и в окне «Все задачи проекта» плашка по-прежнему по центру. Откат: my.js 187.4.
@@ -1353,6 +1354,7 @@
             if(!url){
               if(window.Debug) window.Debug.log("hydrateTaskImages: файла \"" + name + "\" пока нет локально (getImageBlobUrl вернул пусто) — ставлю task-img-missing, ждём syncFileRegistry/__retryTaskImageHydration");
               wrap.classList.add("task-img-missing");
+              try{ if(window.__ltLanWantFiles) window.__ltLanWantFiles(); }catch(eWant){} // картинки нет здесь — сходить за ней по Wi-Fi сразу (lansync.js 1.4)
               return;
             }
             wrap.innerHTML = '<img src="' + url + '" alt="' + escapeHtml(name) + '">';
@@ -8540,6 +8542,7 @@
       log: function(m){ if(window.Debug) window.Debug.log(m); },
       onAdded: function(kind, id, name, size){ registerFileInRegistry(kind, id, name, size); },
       onRemoved: function(kind, id){ registerFileDeletion(kind, id); },
+      onMissing: function(){ if(window.__ltLanWantFiles) window.__ltLanWantFiles(); }, // в задаче файл, которого нет здесь: сходить за ним по Wi-Fi сразу
       // тексты задач, комментариев И заметок: файл стирается, только если на него не осталось ни одной ссылки; null — заметки ещё не загружены
       getAllTexts: function(excludeNoteId){
         var notes = (MdEditor && MdEditor.getAllNoteTexts) ? MdEditor.getAllNoteTexts(excludeNoteId) : [];
@@ -33447,9 +33450,21 @@ try{ if(localStorage.getItem("qrWidgets_v1") || stateHasWidgets()){ ensureItemCa
     lanSyncRefreshSoon();
   }
   // Изменение на этом устройстве (вызывается из scheduleCloudPush): пора сверить с устройствами рядом.
-  function lanSyncSoon(){
+  function lanSyncSoon(force){
     if(!lanSyncCtl) return;
-    try{ lanSyncCtl.scheduleSync(); }catch(e){}
+    try{ lanSyncCtl.scheduleSync(undefined, force === true); }catch(e){}
+  }
+  // В задаче/заметке/карточке есть файл, которого нет на этом устройстве (187.7): сходить за ним к устройствам рядом сразу, не дожидаясь плановой
+  // сверки раз в минуту (lansync.js 1.4: `want`, не чаще раза в 20 с). Зовут места, где рисуется «нет файла» (hydrateTaskImages, taskfiles.js, заметки).
+  window.__ltLanWantFiles = function(){
+    try{ if(lanSyncCtl && hasLanSyncBridge() && isLanSyncEnabled()) lanSyncCtl.want(); }catch(e){}
+  };
+  // Файл пришёл по Wi-Fi: картинка в задаче заменяет заглушку-скрепку (раньше это делал только облачный путь), интервал просьб сбрасывается.
+  function lanFileArrived(names){
+    try{ if(lanSyncCtl) lanSyncCtl.wantResolved(); }catch(e){}
+    try{
+      if(window.__retryTaskImageHydration) (names || []).forEach(function(n){ if(n) window.__retryTaskImageHydration(n); });
+    }catch(e){}
   }
   // Оболочка (LanKeep → MainActivity.wakePageForLan) будит страницу в свёрнутом приложении: пришёл запрос другого устройства, открылось окно сверки
   // или телефон на зарядке. on=true — страница бодрствует, опросить список найденных устройств сразу; on=false — удержание кончилось, страница снова уснёт.
@@ -33848,7 +33863,7 @@ try{ if(localStorage.getItem("qrWidgets_v1") || stateHasWidgets()){ ensureItemCa
   //  * не входит: общие задачи группы (у участников группы разные коды аккаунта, а ключ связи строится на коде — нужна правка оболочки).
   var lanExtraCache = null;
   function lanOn(){ return hasLanSyncBridge() && isLanSyncEnabled(); }
-  function lanPokeSoon(){ try{ if(lanSyncCtl) lanSyncCtl.scheduleSync(400); }catch(e){} }
+  function lanPokeSoon(){ try{ if(lanSyncCtl) lanSyncCtl.scheduleSync(400, true); }catch(e){} } // poke соседа («у меня есть то, чего нет у тебя») не гасится приёмом чужих данных и не теряется при идущем обмене
   var LAN_FILE_KINDS = {images: "imgs", desk: "deskimg", tvideo: "tvid", tfile: "tfil", tvoice: "tvoi"};
   function lanFileStampsKey(kind){ return "bibleFilesLanStamps_" + kind + "_v1"; }
   function lanFileStampsRead(kind){
@@ -33864,7 +33879,7 @@ try{ if(localStorage.getItem("qrWidgets_v1") || stateHasWidgets()){ ensureItemCa
       var m = lanFileStampsRead(kind), prev = m[hash];
       m[hash] = {t: Math.max(Date.now(), prev ? (prev.t | 0) + 1 : 0), d: dead ? 1 : 0};
       lanFileStampsWrite(kind, m);
-      lanSyncSoon();
+      lanSyncSoon(true); // новый/удалённый файл: просьба не теряется, даже если с соседом как раз идёт обмен
     }catch(e){}
   }
   function lanImageSafeName(n){
@@ -33947,7 +33962,7 @@ try{ if(localStorage.getItem("qrWidgets_v1") || stateHasWidgets()){ ensureItemCa
       }
       list = list.concat(lanFileChannelsFor(LC, "images", booksLanIsHash, lanImageSafeName, function(h, bytes){
         return sha256Hex(bytes.buffer).then(function(hex){ return hex === h; });
-      }, null, todayDataChanged)); // картинка фото могла прийти позже её записи — «Сегодня» перерисовывается
+      }, null, function(names){ todayDataChanged(); lanFileArrived(names); })); // картинка фото могла прийти позже её записи — «Сегодня» перерисовывается
       if(window.TodayTab && window.TodayTab.voiceAdapter){
         list = list.concat(lanFileChannelsFor(LC, "tvoice", function(h){ return typeof h === "string" && /^v[a-z0-9]{1,60}$/.test(h); }, function(n){
           return (typeof n === "string" && /^v[a-z0-9]{1,60}\.(webm|mp4|ogg)$/.test(n)) ? n : "";
@@ -33957,8 +33972,8 @@ try{ if(localStorage.getItem("qrWidgets_v1") || stateHasWidgets()){ ensureItemCa
         // видео и файлы задач: id случайный (не хэш), байты идут потоком; каждый вид включается своей галочкой на вкладке «Синхронизация»
         var taskIdOk = function(h){ return typeof h === "string" && TaskFiles.ID_RE.test(h); };
         var taskNameOk = function(n){ return (typeof n === "string" && n && n.length <= 130 && n.charAt(0) !== "." && !/[\\\/\u0000-\u001f]/.test(n)) ? n : ""; };
-        list = list.concat(lanFileChannelsFor(LC, "tvideo", taskIdOk, taskNameOk, null, getLanVideoEnabled));
-        list = list.concat(lanFileChannelsFor(LC, "tfile", taskIdOk, taskNameOk, null, getLanFilesEnabled));
+        list = list.concat(lanFileChannelsFor(LC, "tvideo", taskIdOk, taskNameOk, null, getLanVideoEnabled, lanFileArrived));
+        list = list.concat(lanFileChannelsFor(LC, "tfile", taskIdOk, taskNameOk, null, getLanFilesEnabled, lanFileArrived));
       }
       list = list.concat(lanFileChannelsFor(LC, "desk", function(h){ return typeof h === "string" && /^[A-Za-z0-9_\-]{1,80}$/.test(h); }, function(n){
         return (typeof n === "string" && /^[A-Za-z0-9_\-]{1,80}$/.test(n)) ? n : "";

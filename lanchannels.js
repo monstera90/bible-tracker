@@ -1,4 +1,5 @@
 // lanchannels.js
+// Версия: 1.2 (11.12) — `onChanged(имена)`: после приёма файлов вызывающему передаётся список имён принятых файлов (по ним картинка в задаче заменяет заглушку-скрепку). Остальное — как в 1.1. Откат: lanchannels.js 1.1.
 // Версия: 1.1 (08.12) — файловые каналы умеют потоковую передачу: если у адаптера есть readLocalSlice / beginIncoming (а у вызывающего pullStream),
 // большой файл (видео, архив) отдаётся и принимается кусками, без загрузки целиком в память (файлы задач, taskfiles.js). Остальное — как в 1.0.
 // Версия: 1.0 (08.12)
@@ -139,7 +140,7 @@
     var chunk = o.chunk || 1536 * 1024;
     function on() { return !!(typeof o.isEnabled === 'function' ? o.isEnabled() : true); }
     function myLimit() { return typeof o.myLimit === 'function' ? o.myLimit() : Infinity; }
-    function changed() { if (typeof o.onChanged === 'function') { try { o.onChanged(); } catch (e) { /* ignore */ } } }
+    function changed(names) { if (typeof o.onChanged === 'function') { try { o.onChanged(names || []); } catch (e) { /* ignore */ } } }
     var cache = { h: '', buf: null, at: 0 }; // последний прочитанный файл: куски одного файла не читаем заново
 
     // Метки: новая метка на этом устройстве строго новее прежней
@@ -218,7 +219,7 @@
           if (rd[h] && (rd[h].t | 0) >= myT) return;
           needPoke = true;
         });
-        var got = 0;
+        var got = 0, gotNames = [];
         var ad = o.adapter();
         var streaming = !!(ad && typeof ad.beginIncoming === 'function' && typeof o.pullStream === 'function');
         // Потоковый приём (большие файлы: видео и т.п.): куски пишутся в файл по мере прихода, в памяти — только один кусок.
@@ -232,7 +233,7 @@
           function write(bytes) { return Promise.resolve(sink.write(bytes)); }
           return Promise.resolve(o.pullStream(ctx, o.name + 'get', { h: h }, { begin: begin, write: write })).then(function (ok) {
             if (!ok) { if (sink) { try { sink.abort(); } catch (e) { /* ignore */ } } return null; }
-            return Promise.resolve(sink.finish()).then(function () { setStamp(h, f.t | 0, 0); got++; });
+            return Promise.resolve(sink.finish()).then(function () { setStamp(h, f.t | 0, 0); got++; gotNames.push(o.safeName(f.n)); });
           }).catch(function (e) {
             if (sink) { try { sink.abort(); } catch (e2) { /* ignore */ } }
             throw e;
@@ -255,13 +256,13 @@
             return okP.then(function (ok) {
               if (!ok) throw new Error('хэш не совпал');
               return o.adapter().saveIncoming(h, o.safeName(f.n), bytes);
-            }).then(function () { setStamp(h, f.t | 0, 0); got++; });
+            }).then(function () { setStamp(h, f.t | 0, 0); got++; gotNames.push(o.safeName(f.n)); });
           }).catch(function (e) {
             if (e && e.lanNet) throw e; // связь оборвалась — сверка прерывается
             log('LAN ' + o.name + ': не удалось принять «' + f.n + '» — ' + errText(e));
           });
         }).then(function () {
-          if (got) { log('LAN ' + o.name + ': получено ' + got); changed(); }
+          if (got) { log('LAN ' + o.name + ': получено ' + got); changed(gotNames); }
           // у нас есть то, чего нет у соседа: пусть сам начнёт сверку и докачает
           return needPoke ? ctx.request(o.name + 'poke', {}) : null;
         });
