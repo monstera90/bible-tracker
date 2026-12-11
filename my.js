@@ -1,6 +1,7 @@
 /* ===========================================================================
    my.js
    Основная логика приложения «График чтения Библии»
+   Версия: 187.7 (11.12) — форма «Быстрая задача» экрана «Сегодня» (today.js 23.4) такая же, как окно «Создать новую задачу» у значка приложения: `quickTask(текст, время, {flag, work, remindAt})` кладёт созданной задаче приоритет (`c.flag`), чемоданчик (`c.inWork`) и напоминание (`c.remindAt`, затем `Notifications.schedule()`); новый `reminderDialog(опции)` отдаёт today.js плашку даты и времени (`Notifications.openReminderDialog`). Откат: my.js 187.6.
    Версия: 187.6 (11.12) — видео и любые другие файлы задачи («⟦id|имя⟧», taskfiles.js) теперь уходят агенту вместе с репозиторием и текстом задачи (раньше оставалась только пометка «[вложение: имя]»). Файл читается из хранилища задач и передаётся оболочке кусками (`ClaudeTabMod.uploadTaskFile`, мосты `claudeTaskFile*`), в чат прикрепляется рядом с архивом и картинками; в тексте метка заменяется на «[приложен файл: имя]». Лимиты: до 5 файлов, 30 МБ на файл, 60 МБ вместе (больше — файл не прикладывается, в тексте так и сказано, подсказка называет причину). Как и у картинок, задача не уходит, пока файл не появился на этом устройстве (ждёт синхронизации до 20 мин), и если прочитать/передать файл не удалось. Режимы «fix.zip» и «Обычная задача», очередь, задача со второго устройства и «+N+» работают так же; простые запросы со второго устройства и отправка по часам, которые оболочка выполняет сама, для задач с файлами не используются — их ведёт страница. На старой оболочке без мостов файл, как раньше, заменяется пометкой, а подсказка просит обновить приложение. Откат: my.js 187.5.
    Версия: 187.5 (11.12) — «Стол»: плашка выбора режима («fix.zip» / «Обычная задача»), открываемая удержанием неактивного чемоданчика, появляется над этой кнопкой, а не по центру экрана. Вид самой плашки не менялся. Параметр `opts.anchor` у `openClaudeTaskModePicker` (плашка ставится серединой над якорем, не помещается сверху — под него, всегда в пределах экрана) и третий аргумент `anchorEl` у `sendTaskToFreeClaude`; якорь передаёт только карточка «Стола» (`tabKey === "desk"` в `bindTaskRowActions`), на остальных вкладках и в окне «Все задачи проекта» плашка по-прежнему по центру. Откат: my.js 187.4.
    Версия: 187.4 (10.12) — при запуске приложения, если есть виджеты, включается фоновая сверка карточек с облаком (`ensureItemCards().watchCloud()`, itemcards.js 57.2): отметка привычки с другого устройства доходит до виджета планшета, не дожидаясь входа на вкладку «QR-коды». Откат: my.js 187.3.
@@ -13837,14 +13838,30 @@
       // меню «+» (today.js 20.0): настроение одним выбором, быстрая задача (во «Входящие» и в календарь на показанный день), фото из галереи
       moodChoices: function(){ return Mood.moodChoices ? Mood.moodChoices() : []; },
       moodCommit: function(key){ if(Mood.commitMood) Mood.commitMood(key); },
-      quickTask: function(text, at){
+      quickTask: function(text, at, opts){
         ensureCalendarStore();
         var CT = window.CalendarTab;
         if(!CT || typeof CT.addTask !== "function") return null;
         var id = CT.addTask(text, at, "inbox");
+        if(id && opts){
+          // приоритет, чемоданчик и напоминание из формы (как у задачи из окна ярлыка, pullNativeQuickTasks)
+          try{
+            var qt = getTaskById(id);
+            if(qt && qt.c){
+              if(opts.flag === "red" || opts.flag === "yellow") qt.c.flag = opts.flag;
+              if(opts.work === "work" || opts.work === "check") qt.c.inWork = opts.work;
+              var withRemind = typeof opts.remindAt === "number" && isFinite(opts.remindAt) && opts.remindAt > 0;
+              if(withRemind) qt.c.remindAt = opts.remindAt;
+              saveTaskData(id, qt.c);
+              if(withRemind){ try{ Notifications.schedule(); }catch(e2){} }
+            }
+          }catch(e){}
+        }
         if(id){ try{ todayDataChanged(); }catch(e){} }
         return id;
       },
+      // плашка даты и времени для часов формы «Быстрая задача» (notifications.js, openReminderDialog)
+      reminderDialog: function(o){ Notifications.openReminderDialog(o || {}); },
       pickPhoto: function(){ return calendarTasksApi.pickImage({unique: true}); }, // имя уникальное: фото сходятся между устройствами по Wi-Fi, одинаковые «IMG_0001.jpg» затёрли бы друг друга
       photoDelete: function(name){
         if(!name || !MdEditor || !MdEditor.deleteImageFile) return;

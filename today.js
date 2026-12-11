@@ -1,5 +1,6 @@
 /* ===========================================================================
    today.js
+   Версия: 23.4 (11.12) — форма «Быстрая задача» в меню «+» стала такой же, как окно «Создать новую задачу» при долгом нажатии на значок приложения (QuickTaskActivity): поле «Новая задача» на две строки без заголовка и рамки, ниже ряд кнопок — ✕ (отмена), копировать, кружок приоритета (тап: красный → жёлтый → красный, удержание — снять), чемоданчик «в работе» (тап: в работе → нужно проверить → в работе, удержание — снять), часы-напоминание (первый тап «сегодня + 30 минут», дальше плашка даты и времени, удержание — снять), ✓ (сохранить). Кнопки — те же `.task-icon-btn`/`.task-flag-dot`, что в строке задачи. Приоритет, чемоданчик и напоминание уходят в `api.quickTask(текст, время, {flag, work, remindAt})`; плашка напоминания — `api.reminderDialog` (нужен my.js 187.7); без неё кнопки-часов в форме нет. Откат: today.js 23.3.
    Версия: 23.3 (11.12) — в меню «+» новая плитка «Мероприятие» (`newEvent`, нужен calendar.js 19.8). Откат: today.js 23.2.
    Версия: 23.2 (11.12) — на большом экране (колонки) раскрытая группа «N задач выполнено» и длинная карточка мероприятия/помодоро с вложенными отметками больше не уезжают в следующую колонку целиком, оставляя пустое место внизу предыдущей: эти два контейнера теперь можно разрезать по колонкам, а неразрывными остались шапка (она не остаётся одна в низу колонки) и каждая отдельная карточка внутри. У разрезанной длинной карточки заливка, рамка и тень рисуются заново в каждой колонке (`box-decoration-break:clone`). Узкий экран и старый WebView без колонок не затронуты. Откат: today.js 23.1.
    Версия: 23.1 (10.12) — (1) полоса дня не на 24 часа, а с 6:00 до 23:00; шире — только если ночью что-то есть (мероприятие, задача, трекер занятия) или это сегодня и сейчас ночь (пользователь не спит): тогда границы расходятся на целые часы до этого времени (но не дальше 0:00–24:00). (2) Подписи под полосой (категории с длительностью, «Свободно …») убраны полностью; остались только часовые отметки шкалы. (3) Карточка ИПКД стоит выше полосы: сверху ИПКД, под ним полоса дня. Откат: today.js 23.0.
@@ -230,12 +231,13 @@
       ".today-add-menu:not(.today-add-mood):not(.today-add-quick):not(.today-add-voice){max-width:min(86vw, calc(var(--today-add-tile, 56px) * 2 + 20px));}" +
       ".today-add-menu.today-add-mood{max-width:min(86vw, calc(var(--today-add-tile, 56px) * 4 + 40px));justify-content:flex-end;}" +
       ".today-diary-btn .item-card-icon.today-add-emoji{display:flex;align-items:center;justify-content:center;font-size:calc(var(--item-card-w, 56px) * .4);line-height:1;font-family:\"Segoe UI Emoji\",\"Noto Color Emoji\",\"Apple Color Emoji\",sans-serif;}" +
-      ".today-quick{width:min(86vw,320px);box-sizing:border-box;padding:8px 8px 8px 12px;background:var(--parchment);border:1px solid var(--groove-shadow);border-radius:12px;box-shadow:0 6px 18px rgba(0,0,0,.28);}" +
-      ".today-quick-t{margin:0 0 6px;font-family:\"Segoe UI\",\"Tahoma\",sans-serif;font-size:12.5px;color:var(--ink);opacity:.7;}" +
-      ".today-quick-row{display:flex;align-items:flex-end;}" +
-      ".today-quick-in{flex:1 1 auto;min-width:0;box-sizing:border-box;margin:0 8px 0 0;padding:8px 10px;border:1px solid var(--groove-shadow);border-radius:9px;background:#fffef8;color:var(--ink);resize:none;overflow-y:auto;" +
+      ".today-quick{width:min(86vw,320px);box-sizing:border-box;padding:12px 8px 6px 14px;background:var(--parchment);border:1px solid var(--groove-shadow);border-radius:18px;box-shadow:0 6px 18px rgba(0,0,0,.28);}" +
+      ".today-quick-in{display:block;width:100%;box-sizing:border-box;margin:0;padding:4px 6px 8px 2px;border:0;border-radius:0;background:none;color:var(--ink);resize:none;overflow-y:auto;outline:none;" +
         "font-family:\"Palatino Linotype\",Georgia,serif;font-size:var(--task-font-size,15px);line-height:1.35;}" +
-      ".today-quick-ok{position:static !important;flex:0 0 auto;margin:0 !important;}" +
+      ".today-quick-in::placeholder{color:var(--ink);opacity:.5;}" +
+      ".today-quick-row{display:flex;align-items:center;}" +
+      ".today-quick-row .today-quick-x{margin-left:0;}" +
+      ".today-quick-sp{flex:1 1 auto;min-width:0;}" +
       // ---- голосовая запись (today.js 21.0): полоска записи в меню «+» и узкая карточка с плеером в ленте
       ".today-voice{display:flex;align-items:center;width:min(86vw,320px);box-sizing:border-box;padding:8px 8px 8px 12px;background:var(--parchment);border:1px solid var(--groove-shadow);border-radius:12px;box-shadow:0 6px 18px rgba(0,0,0,.28);}" +
       ".today-voice-dot{flex:0 0 auto;width:10px;height:10px;margin-right:9px;border-radius:50%;background:#e5534b;-webkit-animation:todayVoiceBlink 1s ease-in-out infinite;animation:todayVoiceBlink 1s ease-in-out infinite;}" +
@@ -797,38 +799,111 @@
     });
     sizeAddTiles();
   }
-  // «Быстрая задача»: поле ввода в меню; Enter или галочка — задача во «Входящих» и в календаре на показанный день
+  // «Быстрая задача»: та же форма, что окно «Создать новую задачу» у значка приложения (QuickTaskActivity): поле «Новая задача» и ряд кнопок
+  // ✕ · копировать · приоритет · «в работе» · напоминание · ✓. Enter или ✓ — задача во «Входящих» и в календаре на показанный день
+  var QT_SVG = {
+    close: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 6L18 18M18 6L6 18"></path></svg>',
+    copy: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M9.5 8H18.5A1.5 1.5 0 0 1 20 9.5V19.5A1.5 1.5 0 0 1 18.5 21H9.5A1.5 1.5 0 0 1 8 19.5V9.5A1.5 1.5 0 0 1 9.5 8ZM16 8V5A1 1 0 0 0 15 4H5A1 1 0 0 0 4 5V16A1 1 0 0 0 5 17H8"></path></svg>',
+    work: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M9 7V5A2 2 0 0 1 11 3H13A2 2 0 0 1 15 5V7M5 7H19A2 2 0 0 1 21 9V17A2 2 0 0 1 19 19H5A2 2 0 0 1 3 17V9A2 2 0 0 1 5 7ZM3 12H21"></path></svg>',
+    clock: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8.5"></circle><path d="M12 7.5V12l3 2"></path></svg>',
+    check: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12L9 17L20 6"></path></svg>'
+  };
   function quickTaskPanel(menu){
     menu.innerHTML = "";
     menu.className = "today-add-menu today-add-quick";
-    var dayAt = shownDayAt(), d = new Date(dayAt);
+    var dayAt = shownDayAt();
+    var flag = null, work = null, remindAt = 0;
+    var canClock = !!(api && typeof api.reminderDialog === "function");
     var box = document.createElement("div");
     box.className = "today-quick";
     box.innerHTML =
-      '<div class="today-quick-t">Задача на ' + (viewTs ? d.getDate() + " " + MONTHS[d.getMonth()] : "сегодня") + '</div>' +
-      '<div class="today-quick-row"><textarea class="today-quick-in" rows="1" placeholder="Что сделать?" enterkeyhint="done"></textarea>' +
-      '<button type="button" class="mdeditor-fab-btn today-quick-ok" title="Добавить" aria-label="Добавить задачу">' + icon("check") + '</button></div>';
+      '<textarea class="today-quick-in" rows="2" placeholder="Новая задача" enterkeyhint="done"></textarea>' +
+      '<div class="today-quick-row">' +
+        '<button type="button" class="task-icon-btn today-quick-x" title="Отмена" aria-label="Отмена">' + QT_SVG.close + '</button>' +
+        '<span class="today-quick-sp"></span>' +
+        '<button type="button" class="task-icon-btn today-quick-copy" title="Копировать" aria-label="Копировать">' + QT_SVG.copy + '</button>' +
+        '<button type="button" class="task-flag-dot today-quick-flag" title="Приоритет" aria-label="Приоритет"><span class="task-flag-dot-inner"></span></button>' +
+        '<button type="button" class="task-icon-btn task-worktasks-btn today-quick-work" title="В работе" aria-label="В работе">' + QT_SVG.work + '</button>' +
+        (canClock ? '<button type="button" class="task-icon-btn task-reminder-btn today-quick-clock" title="Напоминание" aria-label="Напоминание"></button>' : '') +
+        '<button type="button" class="task-icon-btn today-quick-ok" title="Добавить" aria-label="Добавить задачу">' + QT_SVG.check + '</button>' +
+      '</div>';
     menu.appendChild(box);
     addKeepInView();
     var ta = box.querySelector(".today-quick-in"), ok = box.querySelector(".today-quick-ok");
-    function fit(){ ta.style.height = "auto"; ta.style.height = Math.min(ta.scrollHeight, 140) + "px"; }
+    var xBtn = box.querySelector(".today-quick-x"), copyBtn = box.querySelector(".today-quick-copy");
+    var flagBtn = box.querySelector(".today-quick-flag"), workBtn = box.querySelector(".today-quick-work");
+    var clockBtn = box.querySelector(".today-quick-clock");
+    function paintFlag(){ flagBtn.className = "task-flag-dot today-quick-flag" + (flag ? " flag-" + flag : ""); }
+    function paintWork(){ workBtn.className = "task-icon-btn task-worktasks-btn today-quick-work" + (work === "work" ? " active" : work === "check" ? " needs-check" : ""); }
+    function paintClock(){
+      if(!clockBtn) return;
+      if(!(remindAt > 0)){ clockBtn.className = "task-icon-btn task-reminder-btn today-quick-clock"; clockBtn.innerHTML = QT_SVG.clock; return; }
+      var at = new Date(remindAt), now = new Date();
+      var same = at.getFullYear() === now.getFullYear() && at.getMonth() === now.getMonth() && at.getDate() === now.getDate();
+      var m = at.getMinutes();
+      clockBtn.className = "task-icon-btn task-reminder-btn today-quick-clock active has-time" + (same ? "" : " has-date");
+      clockBtn.innerHTML = (same ? "" : '<span class="rb-date">' + at.getDate() + '</span>') + '<span class="rb-time">' + at.getHours() + ":" + (m < 10 ? "0" : "") + m + '</span>';
+    }
+    paintFlag(); paintWork(); paintClock();
+    function fit(){ ta.style.height = "auto"; ta.style.height = Math.min(Math.max(ta.scrollHeight, 0), 140) + "px"; }
     function submit(){
       var txt = String(ta.value || "").replace(/\s+/g, " ").trim();
       if(!txt){ focusNoScroll(ta); return; }
       var id = null;
-      try{ id = api.quickTask(txt, dayAt); }catch(e){ id = null; }
+      try{ id = api.quickTask(txt, dayAt, { flag: flag, work: work, remindAt: remindAt }); }catch(e){ id = null; }
       addClose();
       if(!id) return;
       if(!fltOn("tasks")){ delete fltLoad().tasks; fltSave(); fltPaintBtn(); } // скрытая фильтром задача была бы невидимой
       paintAuto();
     }
+    // удержание (и правый клик) снимает значение, как у кнопок строки задачи и окна ярлыка
+    function holdClear(btn, clear){
+      return window.LTPress ? window.LTPress.bind(btn, { ms: 450, blockAll: true, onLong: clear }) : null;
+    }
+    var flagHold = holdClear(flagBtn, function(){ flag = null; paintFlag(); });
+    var workHold = holdClear(workBtn, function(){ work = null; paintWork(); });
+    var clockHold = clockBtn ? holdClear(clockBtn, function(){ remindAt = 0; paintClock(); }) : null;
     box.addEventListener("click", function(e){ e.stopPropagation(); });
+    // нажатие на кнопки не отнимает фокус у поля: клавиатура не прыгает
+    Array.prototype.slice.call(box.querySelectorAll("button")).forEach(function(b){
+      b.addEventListener("mousedown", function(e){ e.preventDefault(); });
+    });
     ta.addEventListener("input", fit);
     ta.addEventListener("keydown", function(e){
       if((e.key === "Enter" || e.keyCode === 13) && !e.shiftKey){ e.preventDefault(); submit(); }
       else if(e.key === "Escape"){ e.preventDefault(); addClose(); }
     });
-    ok.addEventListener("mousedown", function(e){ e.preventDefault(); }); // фокус остаётся в поле, клавиатура не прыгает
+    xBtn.addEventListener("click", function(e){ e.stopPropagation(); addClose(); });
+    copyBtn.addEventListener("click", function(e){
+      e.stopPropagation();
+      var t = String(ta.value || "").trim();
+      if(t && window.LTCopyText) window.LTCopyText(t);
+    });
+    flagBtn.addEventListener("click", function(e){
+      e.stopPropagation();
+      if(flagHold && flagHold.consume()) return;
+      flag = flag === "red" ? "yellow" : "red";
+      paintFlag();
+    });
+    workBtn.addEventListener("click", function(e){
+      e.stopPropagation();
+      if(workHold && workHold.consume()) return;
+      work = work == null ? "work" : work === "work" ? "check" : "work";
+      paintWork();
+    });
+    if(clockBtn) clockBtn.addEventListener("click", function(e){
+      e.stopPropagation();
+      if(clockHold && clockHold.consume()) return;
+      // нет напоминания — плашка сразу ставит «сегодня + 30 минут»; дальше дата и время меняются в ней
+      try{
+        api.reminderDialog({
+          anchorEl: clockBtn,
+          currentTs: remindAt > 0 ? remindAt : null,
+          onSave: function(ts){ remindAt = ts; paintClock(); },
+          onClear: function(){ remindAt = 0; paintClock(); }
+        });
+      }catch(err){}
+    });
     ok.addEventListener("click", function(e){ e.stopPropagation(); submit(); });
     fit();
     focusNoScroll(ta);
@@ -871,6 +946,7 @@
       if(!addMenu) return;
       var t = e.target;
       if(t && t.closest && t.closest(".today-add-menu")) return;
+      if(t && t.closest && t.closest(".app-reminder-bar")) return; // плашка даты и времени у часов формы «Быстрая задача» — не «мимо» меню
       if(rec && !rec.closing) return; // идёт запись: нажатие мимо её не прерывает — только «стоп»
       addClose();
     });
