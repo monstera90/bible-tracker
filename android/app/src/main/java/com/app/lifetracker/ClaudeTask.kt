@@ -1,4 +1,5 @@
 package com.app.lifetracker
+// Версия: 1.6 (11.12) — файлы задачи (видео, документы и любые другие, не картинки) уходят агенту в чат вместе с архивом и картинками. Файл передаётся странице-оболочке кусками ([ClaudeTaskFiles]: begin → append → finish, до 30 МБ на файл), в списке вложений задачи он идёт записью {name, mime, ref} вместо {name, mime, b64}; [ClaudeTaskImages.save] подбирает такой файл по ref. Откат: ClaudeTask.kt 1.5.
 // Версия: 1.5 (07.12) — [ClaudeTaskZip.downloadRetrying]: скачивание архива репозитория повторяется (4 раза с паузами 4/12/30/60 с). Раньше один сбой связи (телефон долго простоял в Doze, GitHub ответил 5xx/429) сразу давал красный «!» в острове на шаге «Репозиторий», а задача «доделать в том же диалоге» терялась. Откат: ClaudeTask.kt 1.4.
 // Версия: 1.4 (29.11) — итог отправки «Привета» ([AgentHello]) в [ClaudeTaskResults.add] идёт в [AgentHello.onResult], а не странице и не плашке агента: «Привет» агента не занимает. Откат: ClaudeTask.kt 1.3.
 // Версия: 1.3 (27.11) — [ClaudeTaskResults.begin/end]: задача, которая уже отправляется, второй раз не принимается (повторный вызов моста с тем же id не ставит вторую отправку в очередь). Откат: ClaudeTask.kt 1.2.
@@ -98,21 +99,100 @@ fun ClaudeTaskZip.downloadRetrying(cache: File, reqId: String, delaysMs: LongArr
     throw last ?: IOException("не удалось скачать архив")
 }
 
+/**
+ * Файлы задачи (видео, документы…), которые страница передаёт оболочке кусками: begin → append (base64) … → finish, дальше файл упоминается
+ * в списке вложений по ссылке ref ([ClaudeTaskImages.save]). Целиком файл в памяти и в одном вызове моста не живёт — поэтому годится и для видео.
+ */
+object ClaudeTaskFiles {
+    const val MAX_ONE_BYTES = 30L * 1024 * 1024   // столько принимает чат claude.ai на один файл
+    const val MAX_TOTAL_BYTES = 60L * 1024 * 1024
+    private const val DIR = "claude_task_refs"
+    private const val KEEP_MS = 3L * 24 * 3600 * 1000
+    private const val SESSION_MAX_MS = 60L * 60 * 1000
+    private val REF_RE = Regex("^f[0-9a-z]{4,40}$")
+
+    private class Sess(val file: File, val out: java.io.OutputStream, val at: Long) { var bytes = 0L }
+    private val sessions = java.util.concurrent.ConcurrentHashMap<String, Sess>()
+    private val counter = java.util.concurrent.atomic.AtomicLong(0)
+
+    private fun dir(cache: File): File = File(cache, DIR).also { it.mkdirs() }
+
+    /** Начало передачи файла. Возвращает ссылку (ref) или пустую строку при ошибке. */
+    fun begin(cache: File): String {
+        return try {
+            val now = System.currentTimeMillis()
+            // брошенные передачи (страница закрылась посреди файла) и забытые файлы — прочь
+            sessions.entries.toList().forEach { if (now - it.value.at > SESSION_MAX_MS) cancel(it.key) }
+            val d = dir(cache)
+            d.listFiles()?.forEach { if (now - it.lastModified() > KEEP_MS && !sessions.values.any { s -> s.file == it }) it.delete() }
+            val ref = "f" + java.lang.Long.toString(now, 36) + java.lang.Long.toString(counter.incrementAndGet(), 36)
+            val f = File(d, "$ref.bin")
+            sessions[ref] = Sess(f, FileOutputStream(f).buffered(1 shl 16), now)
+            ref
+        } catch (e: Exception) {
+            ""
+        }
+    }
+
+    /** Очередной кусок (base64 без префикса). false — передача прервана (нет сессии, нет места, файл больше лимита): файл удалён. */
+    fun append(ref: String?, b64: String?): Boolean {
+        val s = sessions[ref ?: return false] ?: return false
+        return try {
+            val bytes = Base64.decode(b64 ?: "", Base64.DEFAULT)
+            if (s.bytes + bytes.size > MAX_ONE_BYTES) throw IOException("файл слишком большой")
+            s.out.write(bytes)
+            s.bytes += bytes.size
+            true
+        } catch (e: Exception) {
+            cancel(ref)
+            false
+        }
+    }
+
+    /** Конец передачи. JSON {"ok":true,"ref":"…","bytes":N} или {"ok":false,"error":"…"}. */
+    fun finish(ref: String?): String {
+        val s = sessions.remove(ref ?: return fail("нет передачи")) ?: return fail("нет передачи")
+        return try {
+            s.out.flush()
+            s.out.close()
+            JSONObject().put("ok", true).put("ref", ref).put("bytes", s.bytes).toString()
+        } catch (e: Exception) {
+            try { s.file.delete() } catch (x: Exception) { }
+            fail(e.message ?: "ошибка записи")
+        }
+    }
+
+    fun cancel(ref: String?) {
+        val s = sessions.remove(ref ?: return) ?: return
+        try { s.out.close() } catch (e: Exception) { }
+        try { s.file.delete() } catch (e: Exception) { }
+    }
+
+    /** Файл по ссылке (только законченные передачи); null — нет такого. */
+    fun take(cache: File, ref: String): File? {
+        if (!REF_RE.matches(ref) || sessions.containsKey(ref)) return null
+        val f = File(dir(cache), "$ref.bin")
+        return if (f.isFile) f else null
+    }
+
+    private fun fail(msg: String): String = JSONObject().put("ok", false).put("error", msg).toString()
+}
+
 /** Картинка задачи, которая прикрепляется в чате рядом с архивом. */
 class ClaudeTaskImage(val name: String, val mime: String, val file: File)
 
 /** Картинки задачи: страница присылает JSON-массив [{name, mime, b64}], здесь они сохраняются файлами в кэше приложения. */
 object ClaudeTaskImages {
-    private const val MAX_COUNT = 10
+    private const val MAX_COUNT = 15 // до 10 картинок и до 5 файлов (в чате не больше 20 вложений, один слот занимает архив)
     private const val MAX_ONE_BYTES = 12L * 1024 * 1024
     private const val MAX_TOTAL_BYTES = 24L * 1024 * 1024
 
     /** Имя файла для чата: без путей и управляющих знаков, с расширением (по типу, если своего нет). */
-    private fun cleanName(raw: String, mime: String, idx: Int): String {
+    private fun cleanName(raw: String, mime: String, idx: Int, isFile: Boolean = false): String {
         var n = raw.replace(Regex("[\\\\/:*?\"<>|\\p{Cntrl}]"), "_").trim().take(120)
-        if (n.isEmpty()) n = "image" + (idx + 1)
+        if (n.isEmpty()) n = (if (isFile) "file" else "image") + (idx + 1)
         if (!Regex("\\.[A-Za-z0-9]{2,5}$").containsMatchIn(n)) {
-            n += when (mime) {
+            n += if (isFile) ".bin" else when (mime) {
                 "image/jpeg" -> ".jpg"
                 "image/webp" -> ".webp"
                 "image/gif" -> ".gif"
@@ -131,9 +211,25 @@ object ClaudeTaskImages {
         val d = File(cache, "claude_task").also { it.mkdirs() }
         val out = ArrayList<ClaudeTaskImage>()
         var total = 0L
+        var fileTotal = 0L
         try {
             for (i in 0 until minOf(arr.length(), MAX_COUNT)) {
                 val o = arr.optJSONObject(i) ?: continue
+                val ref = o.optString("ref", "")
+                if (ref.isNotEmpty()) { // файл задачи, переданный кусками ([ClaudeTaskFiles]): копируем в кэш отправки
+                    val src = ClaudeTaskFiles.take(cache, ref) ?: throw IOException("файл задачи не найден (мог быть удалён системой)")
+                    val size = src.length()
+                    if (size <= 0L) continue
+                    if (size > ClaudeTaskFiles.MAX_ONE_BYTES) throw IOException("файл слишком большой")
+                    fileTotal += size
+                    if (fileTotal > ClaudeTaskFiles.MAX_TOTAL_BYTES) throw IOException("файлы слишком большие")
+                    var fmime = o.optString("mime", "").lowercase()
+                    if (!Regex("^[a-z0-9.+-]+/[a-z0-9.+-]+$").matches(fmime)) fmime = "application/octet-stream"
+                    val ff = File(d, reqId + "_i" + i + ".bin")
+                    src.copyTo(ff, overwrite = true) // ref-файл остаётся: очередь может повторить отправку; убирается по возрасту
+                    out.add(ClaudeTaskImage(cleanName(o.optString("name", ""), fmime, i, true), fmime, ff))
+                    continue
+                }
                 val b64 = o.optString("b64", "")
                 if (b64.isEmpty()) continue
                 val bytes = try { Base64.decode(b64, Base64.DEFAULT) } catch (e: IllegalArgumentException) { throw IOException("картинка повреждена") }

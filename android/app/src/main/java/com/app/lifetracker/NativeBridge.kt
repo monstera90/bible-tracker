@@ -1,4 +1,5 @@
 package com.app.lifetracker
+// Версия: 35.3 (11.12) — мост `claudeTaskFileBegin` / `claudeTaskFileAppend` / `claudeTaskFileFinish` / `claudeTaskFileCancel`: файлы задачи (видео, документы…) передаются оболочке кусками и уходят агенту в чат вместе с архивом ([ClaudeTaskFiles]). Версию моста не меняет — страница проверяет наличие метода. Откат: NativeBridge.kt 35.2.
 // Версия: 35.2 (10.12) — мост agentInboxDone / agentInboxAck: итоги запросов агенту со второго устройства, которые оболочка выполнила сама, без страницы ([AgentInbox]); страница отмечает по ним задачи и снимает запрос, не отправляя его второй раз. Откат: NativeBridge.kt 35.1.
 // Версия: 35.1 (10.12) — `socketsHttpStart(reqJson)` / `socketsHttpResult(req)`: запросы вкладки «Розетки» (sockets.js) к облаку Tuya ([SocketsHttp]; облако не отдаёт CORS, страница сама обратиться не может). Версию моста не меняет — страница проверяет наличие методов. Откат: NativeBridge.kt 35.0.
 // Версия: 35.0 (10.12) — структурная правка: `appVideoSet` / `appVideoEnd` — видео из заметок и задач (taskfiles.js) сообщает странице-оболочке, что играет: остров рисует карточку видео с названием, «играет/пауза» и местом в ролике ([AppVideo]); кнопки острова возвращаются странице командой `window.__ltAppVideoCmd`. Версию моста не меняет — страница проверяет наличие методов. Откат: NativeBridge.kt 34.5.
@@ -1152,6 +1153,37 @@ class NativeBridge(private val activity: MainActivity) {
     fun claudeSendTaskPlain(tabId: String?, reqId: String?, text: String?, imagesJson: String?): Boolean {
         if (!activity.pageTrusted) return false
         return try { activity.claudeTab.sendTask(tabId, reqId, text, imagesJson, true) } catch (e: Exception) { false }
+    }
+
+    /**
+     * Файл задачи (видео, документ…) для агента, передача кусками: begin → append(ссылка, base64) … → finish. Возвращает ссылку (ref) или пустую строку при ошибке.
+     * Потом файл указывается в списке вложений задачи записью {name, mime, ref} (до 30 МБ на файл, до 60 МБ вместе).
+     */
+    @JavascriptInterface
+    fun claudeTaskFileBegin(): String {
+        if (!activity.pageTrusted) return ""
+        return try { ClaudeTaskFiles.begin(activity.applicationContext.cacheDir) } catch (e: Exception) { "" }
+    }
+
+    /** Очередной кусок файла (base64 без префикса). false — передача прервана, файл удалён. */
+    @JavascriptInterface
+    fun claudeTaskFileAppend(ref: String?, b64: String?): Boolean {
+        if (!activity.pageTrusted) return false
+        return try { ClaudeTaskFiles.append(ref, b64) } catch (e: Exception) { false }
+    }
+
+    /** Конец передачи файла: JSON {"ok":true,"ref":"…","bytes":N} или {"ok":false,"error":"…"}. */
+    @JavascriptInterface
+    fun claudeTaskFileFinish(ref: String?): String {
+        if (!activity.pageTrusted) return "{\"ok\":false,\"error\":\"нет доступа\"}"
+        return try { ClaudeTaskFiles.finish(ref) } catch (e: Exception) { "{\"ok\":false,\"error\":\"ошибка\"}" }
+    }
+
+    /** Отмена передачи файла: недописанный файл удаляется. */
+    @JavascriptInterface
+    fun claudeTaskFileCancel(ref: String?) {
+        if (!activity.pageTrusted) return
+        try { ClaudeTaskFiles.cancel(ref) } catch (e: Exception) { }
     }
 
     /** Итоги фоновых отправок: JSON-массив [{id, ok, msg}], очередь очищается. */

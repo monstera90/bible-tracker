@@ -1,6 +1,7 @@
 /* ===========================================================================
    my.js
    Основная логика приложения «График чтения Библии»
+   Версия: 187.6 (11.12) — видео и любые другие файлы задачи («⟦id|имя⟧», taskfiles.js) теперь уходят агенту вместе с репозиторием и текстом задачи (раньше оставалась только пометка «[вложение: имя]»). Файл читается из хранилища задач и передаётся оболочке кусками (`ClaudeTabMod.uploadTaskFile`, мосты `claudeTaskFile*`), в чат прикрепляется рядом с архивом и картинками; в тексте метка заменяется на «[приложен файл: имя]». Лимиты: до 5 файлов, 30 МБ на файл, 60 МБ вместе (больше — файл не прикладывается, в тексте так и сказано, подсказка называет причину). Как и у картинок, задача не уходит, пока файл не появился на этом устройстве (ждёт синхронизации до 20 мин), и если прочитать/передать файл не удалось. Режимы «fix.zip» и «Обычная задача», очередь, задача со второго устройства и «+N+» работают так же; простые запросы со второго устройства и отправка по часам, которые оболочка выполняет сама, для задач с файлами не используются — их ведёт страница. На старой оболочке без мостов файл, как раньше, заменяется пометкой, а подсказка просит обновить приложение. Откат: my.js 187.5.
    Версия: 187.5 (11.12) — «Стол»: плашка выбора режима («fix.zip» / «Обычная задача»), открываемая удержанием неактивного чемоданчика, появляется над этой кнопкой, а не по центру экрана. Вид самой плашки не менялся. Параметр `opts.anchor` у `openClaudeTaskModePicker` (плашка ставится серединой над якорем, не помещается сверху — под него, всегда в пределах экрана) и третий аргумент `anchorEl` у `sendTaskToFreeClaude`; якорь передаёт только карточка «Стола» (`tabKey === "desk"` в `bindTaskRowActions`), на остальных вкладках и в окне «Все задачи проекта» плашка по-прежнему по центру. Откат: my.js 187.4.
    Версия: 187.4 (10.12) — при запуске приложения, если есть виджеты, включается фоновая сверка карточек с облаком (`ensureItemCards().watchCloud()`, itemcards.js 57.2): отметка привычки с другого устройства доходит до виджета планшета, не дожидаясь входа на вкладку «QR-коды». Откат: my.js 187.3.
    Версия: 187.3 (10.12) — данные «Розеток» (sockets.js 1.1: настройки Tuya из шестерёнки и карточки розеток) ездят между устройствами одного аккаунта в зашифрованном виде: раздел «РОЗЕТКИ: СИНХРОНИЗАЦИЯ» (personal binding «sockets», ветка облака `sockets` и маячок `sockets_meta` внесены в `CLOUD_RESERVED_SUBTREES`; сверка рядом с `deskCloudSyncSoon` — после `doCloudSync`, при возврате сети и в приложение; смена кода синхронизации — `socketsSyncScope_v1`). Ключи `socketsSettings_v1`, `socketsDevices_v1`, `socketsSyncMeta_v1`, `socketsSyncScope_v1` внесены в `EXPORT_REGISTRY.exclude`. Откат: my.js 187.2 и sockets.js 1.0.
@@ -27474,28 +27475,94 @@
     if(typeof MdEditor === "undefined" || !MdEditor.getImageBlobUrl) return Promise.resolve(false);
     return MdEditor.getImageBlobUrl(name).then(function(u){ return !!u; }).catch(function(){ return false; });
   }
-  function claudeWaitTaskImages(id, names){
+  // файл задачи («⟦id|имя⟧») лежит на этом устройстве
+  function claudeFileIsLocal(tok){
+    if(!window.TaskFiles || !TaskFiles.hasFile) return Promise.resolve(false);
+    return TaskFiles.hasFile(tok.id).then(function(ok){ return !!ok; }).catch(function(){ return false; });
+  }
+  // toks — файлы задачи [{id, name}], которые тоже должны быть на этом устройстве (необязательно)
+  function claudeWaitTaskImages(id, names, toks){
+    toks = toks || [];
     return new Promise(function(resolve, reject){
       var started = Date.now(), toasted = false, lastSync = 0;
       function fail(msg){ var e = new Error(msg); e.waitFail = true; reject(e); }
       function check(){
         if(!claudeTaskMapLoad()[id]){ var ce = new Error("cancelled"); ce.cancelled = true; reject(ce); return; } // сундучок сбросили, пока ждали
-        Promise.all(names.map(claudeImageIsLocal)).then(function(res){
-          var miss = names.filter(function(n, i){ return !res[i]; });
+        var allNames = names.concat(toks.map(function(t){ return t.name; }));
+        Promise.all(names.map(claudeImageIsLocal).concat(toks.map(claudeFileIsLocal))).then(function(res){
+          var miss = allNames.filter(function(n, i){ return !res[i]; });
           if(!miss.length){ resolve(); return; }
-          if(!syncId || !getFileSyncEnabled()){ fail("картинки «" + miss.join("», «") + "» нет на этом устройстве, а синхронизация файлов выключена"); return; }
-          if(Date.now() - started > CLAUDE_IMG_WAIT_MAX_MS){ fail("картинка «" + miss[0] + "» так и не синхронизировалась за " + Math.round(CLAUDE_IMG_WAIT_MAX_MS / 60000) + " мин"); return; }
-          if(!toasted){ toasted = true; showShortToast("Жду, пока синхронизируется картинка задачи — без неё агенту не отправляю", 5000); }
+          if(!syncId || !getFileSyncEnabled()){ fail("вложения «" + miss.join("», «") + "» нет на этом устройстве, а синхронизация файлов выключена"); return; }
+          if(Date.now() - started > CLAUDE_IMG_WAIT_MAX_MS){ fail("вложение «" + miss[0] + "» так и не синхронизировалось за " + Math.round(CLAUDE_IMG_WAIT_MAX_MS / 60000) + " мин"); return; }
+          if(!toasted){ toasted = true; showShortToast("Жду, пока синхронизируется вложение задачи — без него агенту не отправляю", 5000); }
           if(Date.now() - lastSync >= CLAUDE_IMG_WAIT_SYNC_MS){
             lastSync = Date.now();
-            try{ syncFileRegistry("images", undefined, {force: true}); }catch(e){}
-            try{ if(isGroupTaskId(id)) syncGroupImageRegistry(); }catch(e){}
+            if(names.length){
+              try{ syncFileRegistry("images", undefined, {force: true}); }catch(e){}
+              try{ if(isGroupTaskId(id)) syncGroupImageRegistry(); }catch(e){}
+            }
+            if(toks.length){
+              try{ syncFileRegistry("tvideo", undefined, {force: true}); }catch(e){}
+              try{ syncFileRegistry("tfile", undefined, {force: true}); }catch(e){}
+            }
           }
           setTimeout(check, CLAUDE_IMG_WAIT_POLL_MS);
         });
       }
       check();
     });
+  }
+  // файлы задачи (видео, документы…): метки «⟦id|имя⟧» в тексте → [{id, name}] без повторов
+  function claudeTaskFileTokens(text){
+    var out = [], seen = {}, re = /\u27e6([a-z0-9]{8,24})\|([^\u27e6\u27e7\n]*)\u27e7/g, m;
+    while((m = re.exec(String(text || "")))){
+      if(!seen[m[1]]){ seen[m[1]] = 1; out.push({id: m[1], name: m[2]}); }
+    }
+    return out;
+  }
+  var CLAUDE_FILE_MAX_COUNT = 5, CLAUDE_FILE_MAX_ONE = 30 * 1024 * 1024, CLAUDE_FILE_MAX_TOTAL = 60 * 1024 * 1024; // под лимиты чата claude.ai и оболочки (ClaudeTaskFiles)
+  function claudeFileMime(name, blobType){
+    if(blobType) return blobType;
+    var ext = (/\.([A-Za-z0-9]+)$/.exec(name) || [])[1];
+    ext = ext ? ext.toLowerCase() : "";
+    return ({ mp4: "video/mp4", m4v: "video/mp4", webm: "video/webm", mov: "video/quicktime", mkv: "video/x-matroska", avi: "video/x-msvideo", "3gp": "video/3gpp",
+      mp3: "audio/mpeg", m4a: "audio/mp4", wav: "audio/wav", ogg: "audio/ogg", flac: "audio/flac", pdf: "application/pdf", zip: "application/zip",
+      txt: "text/plain", md: "text/markdown", csv: "text/csv", json: "application/json", html: "text/html", xml: "application/xml",
+      doc: "application/msword", docx: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+      xls: "application/vnd.ms-excel", xlsx: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+      ppt: "application/vnd.ms-powerpoint", pptx: "application/vnd.openxmlformats-officedocument.presentationml.presentation" })[ext] || "application/octet-stream";
+  }
+  // имя в чате: у двух файлов с одинаковым именем второй получает «_2», иначе чат принял бы только один
+  function claudeUniqueFileName(name, used){
+    var base = name, ext = "", dot = name.lastIndexOf(".");
+    if(dot > 0){ base = name.slice(0, dot); ext = name.slice(dot); }
+    var n = name, k = 1;
+    while(used[n.toLowerCase()]){ k++; n = base + "_" + k + ext; }
+    used[n.toLowerCase()] = 1;
+    return n;
+  }
+  // файлы задачи → оболочка (кусками, не целиком). Promise<{files: [{id, name, mime, ref}], missing: [имена], skipped: [{name, why}]}>:
+  // missing — не удалось прочитать/передать (задача не отправляется), skipped — не влезло в лимит (файл не прикладывается, в тексте так и сказано)
+  function collectTaskFilesForClaude(toks){
+    var files = [], missing = [], skipped = [], total = 0, used = {};
+    var mod = window.ClaudeTabMod;
+    var chain = Promise.resolve();
+    toks.forEach(function(tok){
+      chain = chain.then(function(){
+        if(!window.TaskFiles || !TaskFiles.getFile || !mod || typeof mod.uploadTaskFile !== "function"){ missing.push(tok.name); return; }
+        return TaskFiles.getFile(tok.id).then(function(f){
+          if(!f){ missing.push(tok.name); return; }
+          if(!f.size){ skipped.push({name: tok.name, why: "пустой файл"}); return; }
+          if(f.size > CLAUDE_FILE_MAX_ONE){ skipped.push({name: tok.name, why: "больше 30 МБ"}); return; }
+          if(files.length >= CLAUDE_FILE_MAX_COUNT || total + f.size > CLAUDE_FILE_MAX_TOTAL){ skipped.push({name: tok.name, why: "лимит 5 файлов, 60 МБ вместе"}); return; }
+          return mod.uploadTaskFile(f).then(function(ref){
+            total += f.size;
+            files.push({id: tok.id, name: claudeUniqueFileName(tok.name || "file", used), mime: claudeFileMime(tok.name, f.type), ref: ref});
+          });
+        }).catch(function(){ missing.push(tok.name); });
+      });
+    });
+    return chain.then(function(){ return { files: files, missing: missing, skipped: skipped }; });
   }
   function collectTaskImagesForClaude(names){
     var images = [], missing = [], skipped = [], total = 0;
@@ -27539,9 +27606,10 @@
     var plain = mode === "plain" || claudeIsHelloText(task.c.text || ""); // «Обычная задача»: без архива репозитория и без автокоммита
     // +N+ в начале текста — отметка «агент N не доработал»: агенту она не нужна, а fix.zip уходит именно ему и в тот же диалог
     var mk = plain ? null : claudeTaskMarkTarget(task);
-    var rawText = claudeMarkStrip(String(task.c.text || "")).trim();
-    // видео и файлы из задачи агенту не передаются — остаётся пометка с именем
-    rawText = rawText.replace(/\u27e6[a-z0-9]{8,24}\|([^\u27e6\u27e7\n]*)\u27e7/g, function(m, nm){ return "[вложение: " + nm + "]"; });
+    var rawFull = claudeMarkStrip(String(task.c.text || "")).trim(); // с метками файлов «⟦id|имя⟧»
+    var fileToks = claudeTaskFileTokens(rawFull);
+    // пока файл не приложен (старая оболочка, прямая отправка без картинок) — в тексте остаётся пометка с именем; приложенные файлы подписываются ниже
+    var rawText = rawFull.replace(/\u27e6[a-z0-9]{8,24}\|([^\u27e6\u27e7\n]*)\u27e7/g, function(m, nm){ return "[вложение: " + nm + "]"; });
     var resume = false;
     if(mk){
       tabId = mk.tabId;
@@ -27583,7 +27651,11 @@
       return false;
     }
     // обычная задача и очередь принимают картинки одним методом моста; для fix.zip на старой оболочке картинки — отдельный метод
-    var withImages = imgNames.length > 0 && !!mod && (useQueue || plain || (typeof mod.canSendImages === "function" && mod.canSendImages()));
+    // файлы задачи (видео, документы…) идут тем же списком вложений, что и картинки, но записью {name, mime, ref}: сами байты оболочка получает кусками
+    var imgPath = !!mod && (useQueue || plain || (typeof mod.canSendImages === "function" && mod.canSendImages()));
+    var filesOn = fileToks.length > 0 && imgPath && typeof mod.canSendFiles === "function" && mod.canSendFiles();
+    var withImages = (imgNames.length > 0 || filesOn) && imgPath;
+    if(fileToks.length && !filesOn) showShortToast("Файлы задачи не отправятся: обновите приложение", 5000);
     // "sent" — ушла сразу, "queued" — ждёт, "" — не принята
     var dispatch = function(text, images){
       if(useQueue) return resume ? mod.queueTaskResume(tabId, id, text, images) : mod.queueTask(tabId, id, text, images, plain);
@@ -27618,23 +27690,34 @@
     }
     if(withImages){
       // картинки читаются из images/ в фоне; сбой на любом шаге возвращает сундучок через onClaudeTaskResult
-      claudeWaitTaskImages(id, imgNames).then(function(){ return collectTaskImagesForClaude(imgNames); }).then(function(res){
-        if(!claudeTaskMapLoad()[id]) return; // пока читались картинки, сундучок сбросили — задача не уходит
+      claudeWaitTaskImages(id, imgNames, filesOn ? fileToks : []).then(function(){ return collectTaskImagesForClaude(imgNames); }).then(function(res){
+        return (filesOn ? collectTaskFilesForClaude(fileToks) : Promise.resolve({files: [], missing: [], skipped: []})).then(function(fr){ return {res: res, fr: fr}; });
+      }).then(function(x){
+        var res = x.res, fr = x.fr;
+        if(!claudeTaskMapLoad()[id]) return; // пока читались картинки и файлы, сундучок сбросили — задача не уходит
         if(res.missing.length){ onClaudeTaskResult(id, false, "не удалось прочитать картинки: " + res.missing.join(", ") + " — задача не отправлена"); return; } // с недостающей картинкой не отправляем никогда
-        var attached = {};
+        if(fr.missing.length){ onClaudeTaskResult(id, false, "не удалось прочитать или передать файлы: " + fr.missing.join(", ") + " — задача не отправлена"); return; } // и с недостающим файлом тоже
+        var attached = {}, attachedF = {};
         res.images.forEach(function(im){ attached[im.name.toLowerCase()] = 1; });
-        var text = rawText.replace(/!\[\[([^\[\]\n]+)\]\]/g, function(m, nm){
+        fr.files.forEach(function(f){ attachedF[f.id] = f.name; });
+        var skipWhy = {};
+        fr.skipped.forEach(function(sk){ skipWhy[sk.name] = sk.why; });
+        var text = rawFull.replace(/!\[\[([^\[\]\n]+)\]\]/g, function(m, nm){
           nm = nm.trim();
           return attached[nm.toLowerCase()] ? "[приложено изображение: " + nm + "]" : "[изображение " + nm + " не приложено]";
+        }).replace(/\u27e6([a-z0-9]{8,24})\|([^\u27e6\u27e7\n]*)\u27e7/g, function(m, tid, nm){
+          if(attachedF[tid]) return "[приложен файл: " + attachedF[tid] + "]";
+          return "[вложение: " + nm + (skipWhy[nm] ? " — не приложено: " + skipWhy[nm] : " — не приложено") + "]";
         }).trim();
         var bad = res.missing.concat(res.skipped);
         if(bad.length) showShortToast("Не приложены картинки: " + bad.join(", ") + (res.skipped.length ? " (лимит 10 шт., 16 МБ)" : " (нет на этом устройстве)"), 6000);
-        var st2 = dispatch(text, res.images);
+        if(fr.skipped.length) showShortToast("Не приложены файлы: " + fr.skipped.map(function(sk){ return sk.name + " (" + sk.why + ")"; }).join(", "), 6000);
+        var st2 = dispatch(text, res.images.concat(fr.files.map(function(f){ return {name: f.name, mime: f.mime, ref: f.ref}; })));
         if(!st2) onClaudeTaskResult(id, false, "не удалось начать отправку");
         else if(st2 === "queued") claudeTaskMarkQueued(id, qKind);
       }).catch(function(e){
         if(e && e.cancelled) return;
-        onClaudeTaskResult(id, false, e && e.waitFail ? e.message : "не удалось собрать картинки: " + (e && e.message ? e.message : e));
+        onClaudeTaskResult(id, false, e && e.waitFail ? e.message : "не удалось собрать вложения: " + (e && e.message ? e.message : e));
       });
     }
     return true;
@@ -27663,7 +27746,7 @@
     saveTaskData(id, c);
     // простой запрос (номер агента, текст без картинок, не «+N+», не «молния») оболочка основного устройства выполнит сама, без страницы: текст едет в записи ящика зашифрованным
     var inboxText = "";
-    if(n > 0 && !immediate && !mk && !claudeTaskImageNames(rawText).length){
+    if(n > 0 && !immediate && !mk && !claudeTaskImageNames(rawText).length && !claudeTaskFileTokens(rawText).length){ // с картинками и файлами задачу отправляет страница основного устройства
       inboxText = rawText.replace(/\u27e6[a-z0-9]{8,24}\|([^\u27e6\u27e7\n]*)\u27e7/g, function(m, nm){ return "[вложение: " + nm + "]"; }).trim();
       if(!inboxText || inboxText.length > 20000) inboxText = "";
     }
@@ -28438,7 +28521,9 @@
       var planMode = claudeTaskPlanned(cur) ? (cur.c.claudePlan.mode === "plain" ? "plain" : "fix") : claudeLastMode();
       var plain = planMode === "plain" || claudeIsHelloText(cur.c.text || "");
       if(!plain && claudeTaskMarkTarget(cur)) return; // «+N+»: своему агенту в тот же диалог — страницей
-      var raw = claudeMarkStrip(String(cur.c.text || "")).trim().replace(/\u27e6[a-z0-9]{8,24}\|([^\u27e6\u27e7\n]*)\u27e7/g, function(m, nm){ return "[вложение: " + nm + "]"; });
+      var raw = claudeMarkStrip(String(cur.c.text || "")).trim();
+      if(claudeTaskFileTokens(raw).length) return; // файлы задачи собирает страница
+      raw = raw.replace(/\u27e6[a-z0-9]{8,24}\|([^\u27e6\u27e7\n]*)\u27e7/g, function(m, nm){ return "[вложение: " + nm + "]"; });
       if(!raw || claudeTaskImageNames(raw).length) return; // картинки собирает страница
       if(!plain && claudeAfterRest(at, "fix") > at + 1000) return; // срок попадает в перерыв «Агенты не должны работать» — страницей
       var tab = claudeSchedPickTab(at, virt);

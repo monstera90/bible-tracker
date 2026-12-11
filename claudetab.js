@@ -1,5 +1,6 @@
 /* ===========================================================================
    claudetab.js
+   Версия: 3.15 (11.12) — файлы задачи (видео, документы и любые другие) уходят агенту вместе с архивом и картинками: `canSendFiles()` (в оболочке есть мосты `claudeTaskFile*`) и `uploadTaskFile(file)` → Promise со ссылкой `ref` (файл передаётся оболочке кусками по 384 КБ, не целиком; в списке вложений `sendTask`/`queueTask` он идёт записью {name, mime, ref} вместо {name, mime, b64}). Откат: claudetab.js 3.14.
    Версия: 3.14 (10.12) — список агентов и отключённых (серых) уходит оболочке для запросов со второго устройства, которые она выполняет без страницы (my.js `__ltAgentInboxWatchRefresh`, AgentInbox.kt 2.0): вызывается при добавлении/удалении вкладки (`saveTabs`) и при переключении агента (`toggleOff`). Откат: claudetab.js 3.13.
    Версия: 3.13 (09.12) — отправка простых задач по часам самой оболочкой, без страницы (ScheduledSend.kt, мост `scheduledSend*`): `canScheduleSend` / `scheduledSet` / `scheduledCancel` / `scheduledArmed` / `scheduledTake`, `pickFreeTabAt(at, skip, virt)` (какой агент будет свободен к сроку), `noteDispatched` («последний раз» и итог отправки, сделанной оболочкой, — как у `queueTask`); `onBeforePoll` — страница забирает ящик оболочки раньше, чем итоги отправок; `onLastSent` — «последний раз» агента изменился. Откат: claudetab.js 3.12.
    Версия: 3.12 (07.12) — график «Агенты не должны работать»: `ClaudeTabMod.restEndAt(t)` / `afterRest(t)` — конец перерыва, в который попадает ЛЮБОЙ момент t (не только «сейчас»; перерывы встык и через полночь учтены, как в AgentSchedule.kt). По ним my.js ставит на часы у задач время, когда агент реально начнёт работать (после перерыва), а не момент сброса токенов. Откат: claudetab.js 3.11.
@@ -1229,6 +1230,42 @@
     var b = window.LifeTrackerNative;
     return !!(canSendTask() && typeof b.claudeSendTaskPlain === "function");
   }
+  // файлы задачи (видео, документы…): оболочка принимает их кусками (мосты claudeTaskFile*)
+  function canSendFiles(){
+    var b = window.LifeTrackerNative;
+    return !!(canSendTask() && typeof b.claudeTaskFileBegin === "function" && typeof b.claudeTaskFileAppend === "function" &&
+      typeof b.claudeTaskFileFinish === "function" && typeof b.claudeTaskFileCancel === "function");
+  }
+  // передать File оболочке кусками; Promise со ссылкой ref (её кладут в список вложений: {name, mime, ref}). Файл целиком в память не читается
+  var TASK_FILE_CHUNK = 384 * 1024; // кратно 3: куски base64 склеиваются без «хвостов»
+  function uploadTaskFile(file){
+    return new Promise(function(resolve, reject){
+      var b = window.LifeTrackerNative, ref = "";
+      try{ ref = canSendFiles() ? String(b.claudeTaskFileBegin() || "") : ""; }catch(e){ ref = ""; }
+      if(!ref){ reject(new Error("оболочка не приняла файл")); return; }
+      var off = 0, size = file.size;
+      function fail(err){ try{ b.claudeTaskFileCancel(ref); }catch(e){} reject(err); }
+      function next(){
+        if(off >= size){
+          var r = null;
+          try{ r = JSON.parse(String(b.claudeTaskFileFinish(ref) || "")); }catch(e){ r = null; }
+          if(r && r.ok) resolve(ref); else fail(new Error((r && r.error) || "ошибка передачи файла"));
+          return;
+        }
+        var end = Math.min(off + TASK_FILE_CHUNK, size), fr = new FileReader();
+        fr.onload = function(){
+          var u = String(fr.result || ""), i = u.indexOf(","), ok = false;
+          try{ ok = !!b.claudeTaskFileAppend(ref, i >= 0 ? u.slice(i + 1) : ""); }catch(e){ ok = false; }
+          if(!ok){ fail(new Error("запись файла прервана (нет места или файл слишком большой)")); return; }
+          off = end;
+          setTimeout(next, 0);
+        };
+        fr.onerror = function(){ fail(fr.error || new Error("не удалось прочитать файл")); };
+        fr.readAsDataURL(file.slice(off, end));
+      }
+      next();
+    });
+  }
   // очередь задач (оболочка держит её сама: страница в фоне засыпает, а агенты работают дальше)
   function canQueue(){
     var b = window.LifeTrackerNative;
@@ -1360,7 +1397,7 @@
   }
   function taskPollStart(){ if(!taskPollTimer) taskPollTimer = setInterval(taskPoll, 2000); }
   // true — оболочка приняла задачу (дальше всё в фоне; итог — onTaskResult)
-  // images — необязательный массив [{name, mime, b64}]: картинки задачи, которые уйдут в чат вместе с архивом
+  // images — необязательный массив [{name, mime, b64}] (картинки) и [{name, mime, ref}] (файлы, переданные через uploadTaskFile): всё уйдёт в чат вместе с архивом
   // plain — «Обычная задача»: текст и картинки уходят как есть, без архива репозитория; автокоммит в этом чате не работает
   function sendTask(tabId, taskId, text, images, plain){
     var b = window.LifeTrackerNative;
@@ -1528,7 +1565,7 @@
   }
 
   var api = { hasColumn: hasColumn, onRowChange: null, focusTab: focusTab, render: render, toggleAgents: toggleAgents, onSwitch: onSwitch, hide: hide,
-    tabIds: tabIds, pickFreeTab: pickFreeTab, nextFreeAt: nextFreeAt, tokenWaitEnd: tokenWaitEnd, isOff: isOff, toggleOff: toggleOff, canSendTask: canSendTask, netOnline: netOnline, canSendImages: canSendImages, canSendPlain: canSendPlain, sendTask: sendTask, canQueue: canQueue, canResume: canResume, queueTask: queueTask, queueTaskResume: queueTaskResume, queueState: queueState, queueCancel: queueCancel, queueRelease: queueRelease, restState: restState, restEndAt: restEndAt, afterRest: afterRest, pollResults: pollResults, ensureStyle: ensureStyle, tabIconHtml: tabIconHtml, onTaskResult: null, onTaskCommit: null, onTaskStop: null };
+    tabIds: tabIds, pickFreeTab: pickFreeTab, nextFreeAt: nextFreeAt, tokenWaitEnd: tokenWaitEnd, isOff: isOff, toggleOff: toggleOff, canSendTask: canSendTask, netOnline: netOnline, canSendImages: canSendImages, canSendFiles: canSendFiles, uploadTaskFile: uploadTaskFile, canSendPlain: canSendPlain, sendTask: sendTask, canQueue: canQueue, canResume: canResume, queueTask: queueTask, queueTaskResume: queueTaskResume, queueState: queueState, queueCancel: queueCancel, queueRelease: queueRelease, restState: restState, restEndAt: restEndAt, afterRest: afterRest, pollResults: pollResults, ensureStyle: ensureStyle, tabIconHtml: tabIconHtml, onTaskResult: null, onTaskCommit: null, onTaskStop: null };
   api.canScheduleSend = canScheduleSend; api.scheduledSet = scheduledSet; api.scheduledCancel = scheduledCancel; api.scheduledArmed = scheduledArmed; api.scheduledTake = scheduledTake;
   api.pickFreeTabAt = pickFreeTabAt; api.noteDispatched = noteDispatched; api.onBeforePoll = null; api.onLastSent = null;
   window.ClaudeTabMod = api;
