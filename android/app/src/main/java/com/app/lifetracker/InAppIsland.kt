@@ -1,4 +1,5 @@
 package com.app.lifetracker
+// Версия: 30.6 (11.12) — убрана временная проверка «остров не раскрывается в приложении» (`probe`): всплывающее сообщение при нажатии на остров в открытом приложении больше не показывается (журнал `dlog` остался). Откат: InAppIsland.kt 30.5.
 // Версия: 30.5 (10.12) — ВРЕМЕННАЯ проверка «остров не раскрывается в приложении»: при открытом приложении после нажатия всплывает сообщение, что получил остров (`probe`). Откат: InAppIsland.kt 30.4.
 // Версия: 30.4 (10.12) — видео из заметок и задач (плеер заметки, окно просмотра задачи; [AppVideo]) на острове: карточка «видео» с названием файла, «Заметки/Задачи · играет/пауза · место / длина»; справа на капсуле — место в ролике, кнопки «Пауза/Играть» и «Стоп» ведут в страницу. Нажатие на карточку открывает вкладку заметок. Видео вкладок-сайтов ([SiteMedia]) без изменений. Откат: InAppIsland.kt 30.3.
 // Версия: 30.3 (09.12) — «в приложении остров не раскрывается, вне приложения раскрывается»: убраны все различия между островом при открытом приложении и при свёрнутом. (1) Вырез камеры берётся одним способом — запомненный (`loadCutout`), как у свёрнутого острова; живой из WindowInsets — только если запомненного нет (раньше при открытом приложении остров зависел от каждой выдачи WindowInsets: пропавший на миг вырез сносил окно и сбрасывал раскрытие, `hideAfterCutoutLoss`). (2) Потеря выреза больше не прячет остров вслепую — остров пересчитывается тем же `refresh`, что и всегда. (3) При выходе приложения на экран окно острова ставится заново (как после «свернуть»), чтобы оно было выше всех окон и получало касания. (4) Журнал «bg»: строка «окно приложения получило касание у верха» с состоянием острова — по ней видно, куда уходят нажатия, если остров всё ещё не раскрывается. Откат: InAppIsland.kt 30.2.
@@ -335,22 +336,6 @@ class InAppIsland private constructor(private val appCtx: Context) {
     /** Журнал нажатий на остров: попадает в журнал «bg» вместе с записями видео (пока видео играет в фоне). */
     private fun dlog(text: String) {
         try { SiteMedia.log("остров: " + text) } catch (e: Exception) { }
-    }
-
-    private val probeText = StringBuilder()
-    private val probeShow = Runnable {
-        val text = probeText.toString()
-        probeText.setLength(0)
-        try { android.widget.Toast.makeText(appCtx, text, android.widget.Toast.LENGTH_LONG).show() } catch (e: Exception) { }
-    }
-
-    /** ВРЕМЕННО: собирает события одного нажатия и показывает их одним сообщением (только при открытом приложении). */
-    private fun probe(text: String) {
-        if (activity == null) return
-        if (probeText.isNotEmpty()) probeText.append(" → ")
-        probeText.append(text)
-        handler.removeCallbacks(probeShow)
-        handler.postDelayed(probeShow, 900L)
     }
 
     /** Начертание нужного веса (как у системного острова: название 400, время 700); на старых Android — обычное/жирное. */
@@ -1169,7 +1154,6 @@ class InAppIsland private constructor(private val appCtx: Context) {
                     curItems.isEmpty() -> "нет занятий"
                     else -> "?"
                 }
-                probe("касание: $why, окно $mode")
                 dlog("DOWN armed=$tapArmed why=$why card=${card.visibility == View.VISIBLE} pillAlpha=${pill.alpha} item=${tapItem?.key} first=${curItems.firstOrNull()?.key} exp=$expanded anim=$animating prog=$progress pillVis=${pill.visibility == View.VISIBLE} inPill=${inPill(ev.x, ev.y)} xy=${ev.x.toInt()},${ev.y.toInt()} mode=$mode attached=$attached win=${winLp?.width}x${winLp?.height}@${winLp?.x},${winLp?.y} pill=${pill.left},${pill.top},${pill.right},${pill.bottom}")
                 tapX = ev.x
                 tapY = ev.y
@@ -1193,7 +1177,6 @@ class InAppIsland private constructor(private val appCtx: Context) {
                     stepPill(if (sdx < 0) 1 else -1)
                     return
                 }
-                probe(if (fire) "отпущено: нажатие" else "отпущено: не нажатие")
                 dlog("UP fire=$fire armed=${tapArmed} item=${m?.key} exp=$expanded anim=$animating inPill=${inPill(ev.x, ev.y)}")
                 tapArmed = false
                 if (fire && m != null) {
@@ -1201,7 +1184,6 @@ class InAppIsland private constructor(private val appCtx: Context) {
                 }
             }
             MotionEvent.ACTION_CANCEL -> {
-                probe("система отменила касание")
                 dlog("CANCEL armed=$tapArmed exp=$expanded anim=$animating")
                 swipeArmed = false
                 handler.removeCallbacks(longStopTask)
@@ -1234,7 +1216,6 @@ class InAppIsland private constructor(private val appCtx: Context) {
             layer.getLocationOnScreen(loc)
             if (!inPill(ev.rawX - loc[0], ev.rawY - loc[1])) return false
             fbActive = true
-            probe("ушло в приложение")
             dlog("касание дошло до окна приложения, не до окна острова: берём сами xy=${ev.rawX.toInt()},${ev.rawY.toInt()} win=${winLp?.width}x${winLp?.height}@${winLp?.x},${winLp?.y}")
         }
         if (!fbActive) return false
@@ -1296,13 +1277,11 @@ class InAppIsland private constructor(private val appCtx: Context) {
             return
         }
         dlog("expand($key): ok, items=" + curItems.size + " selFound=" + (selItem() != null))
-        probe("раскрываю")
         animateTo(1f, 420L, OvershootInterpolator(1.1f))
     }
 
     private fun collapse() {
         if (!expanded) return
-        probe("сворачиваю")
         expanded = false
         // свёрнутой остаётся то занятие, что было в карточке (в том числе после смахивания): оно становится главным в капсуле
         val shown = selKey
