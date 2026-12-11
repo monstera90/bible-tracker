@@ -1,5 +1,6 @@
 /* ===========================================================================
    calendar.js
+   Версия: 19.8 (11.12) — `CalendarTab.newOver(начало, onClose)`: форма нового мероприятия поверх экрана (меню «+» на «Сегодня»). Откат: calendar.js 19.7.
    Версия: 19.7 (10.12) — `CalendarTab.dayCards` отдаёт ещё поле `own` — собственный цвет мероприятия ("#rrggbb", из палитры формы) или пусто (у задач и мероприятий с цветом календаря); нужно цветной полосе дня на экране «Сегодня» (today.js 23.0). Остальное без изменений. Откат: calendar.js 19.6.
    Версия: 19.6 (10.12) — `CalendarTab.addTask(title, at, tab)`: задача календаря без формы (быстрая задача из меню «+» экрана «Сегодня», today.js 20.0) — сама задача создаётся на вкладке `tab` (my.js отдаёт «Входящие»), запись календаря та же, что у задачи из формы (`kind:"task"`, личный календарь, начало = конец = at). Откат: calendar.js 19.5.
    Версия: 19.5 (09.12) — нажатие на дату дня в шапке недели открывает экран «Сегодня» этого дня (my.js 184.2, `openDayScreenFromCalendar`), а не заметку дня; сама шапка и обратный вызов `setOpenToday` те же. Откат: calendar.js 19.4.
@@ -2220,7 +2221,27 @@
     return true;
   }
 
+  // форма НОВОГО мероприятия поверх окна (меню «+» экрана «Сегодня»): начало — preset (мс); false — формы не будет
+  function newOverWindow(preset, onClose){
+    if(extForm) return false;
+    try{ if(window.__ltEnsureCalendarStore) window.__ltEnsureCalendarStore(); }catch(e){}
+    importLegacy(); hiddenIds = null; loadTrackersOn(); loadColors(); applyUserColors(); loadZoom();
+    var n = document.getElementById("settingsTabContent");
+    while(n && n !== document.body && !(n.classList && n.classList.contains("settings-modal-box"))) n = n.parentNode;
+    if(!n || n === document.body) return false;
+    var ov = document.createElement("div");
+    ov.className = "cal-dayform";
+    n.appendChild(ov);
+    extForm = { el: ov, prevScreen: screen, owner: null, onClose: function(){
+      dayCols.slice().forEach(function(c){ c.refresh(); });
+      if(typeof onClose === "function"){ try{ onClose(); }catch(e){} }
+    } };
+    try{ openForm(null, null, preset); }catch(err){ closeExtForm(); return false; }
+    return true;
+  }
+
   window.CalendarTab = {
+    newOver: function(preset, onClose){ return newOverWindow(preset, onClose); },
     // my.js отдаёт хранилище (см. шапку); зовётся до первого render
     setStore: function(store){ STORE = store || null; },
     // my.js отдаёт работу с задачами «Ожидания» (см. шапку)

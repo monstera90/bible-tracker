@@ -1,5 +1,6 @@
 /* ===========================================================================
    today.js
+   Версия: 23.3 (11.12) — в меню «+» новая плитка «Мероприятие» (`newEvent`, нужен calendar.js 19.8). Откат: today.js 23.2.
    Версия: 23.2 (11.12) — на большом экране (колонки) раскрытая группа «N задач выполнено» и длинная карточка мероприятия/помодоро с вложенными отметками больше не уезжают в следующую колонку целиком, оставляя пустое место внизу предыдущей: эти два контейнера теперь можно разрезать по колонкам, а неразрывными остались шапка (она не остаётся одна в низу колонки) и каждая отдельная карточка внутри. У разрезанной длинной карточки заливка, рамка и тень рисуются заново в каждой колонке (`box-decoration-break:clone`). Узкий экран и старый WebView без колонок не затронуты. Откат: today.js 23.1.
    Версия: 23.1 (10.12) — (1) полоса дня не на 24 часа, а с 6:00 до 23:00; шире — только если ночью что-то есть (мероприятие, задача, трекер занятия) или это сегодня и сейчас ночь (пользователь не спит): тогда границы расходятся на целые часы до этого времени (но не дальше 0:00–24:00). (2) Подписи под полосой (категории с длительностью, «Свободно …») убраны полностью; остались только часовые отметки шкалы. (3) Карточка ИПКД стоит выше полосы: сверху ИПКД, под ним полоса дня. Откат: today.js 23.0.
    Версия: 23.0 (10.12) — структурная правка: цветная полоса дня (`#todayDayBar`, `paintDayBar`, `barSegs`) — тонкая шкала 24 часов над лентой «Сегодня» (на большом экране — в первой колонке под заголовком; едет вместе с лентой при свайпе дней). Мероприятия календаря (цвет — свой у мероприятия или цвет личного/общего календаря), задачи календаря и трекеры занятий (тренировка, помодоро, чтение; цвета те же, что в календаре) закрашивают свои минуты; скрытые мероприятия не учитываются; при наложении главнее трекер, затем мероприятие, затем задача. Пустые места шкалы — штриховка: видны свободные окна. Красная черта — «сейчас» (только на сегодняшнем дне), риски каждые 6 часов. Под шкалой — подписи по категориям с длительностью (баланс дня) и строка «Свободно … · самое длинное окно …» (на сегодня — только то, что впереди). Перерисовывается вместе с лентой (`paintAuto`, раз в 20 с). Данные — `CalendarTab.dayCards` / `dayTrackers` (calendar.js 19.7, поле `own`). Карточка ИПКД теперь встаёт под полосой. Откат: today.js 22.0.
@@ -133,6 +134,7 @@
     smile: '<circle cx="12" cy="12" r="8.5"></circle><path d="M8.5 14c1 1.6 2.2 2.3 3.5 2.3s2.5-.7 3.5-2.3"></path><path d="M9.5 10h.01M14.5 10h.01"></path>',
     photo: '<rect x="3" y="5" width="18" height="14" rx="2.5"></rect><circle cx="8.5" cy="10" r="1.6"></circle><path d="M21 16l-5-5-8 8"></path>',
     taskq: '<rect x="4" y="4" width="16" height="16" rx="3"></rect><path d="M8 12.2l2.8 2.8L16 9.5"></path>',
+    calAdd: '<rect x="4" y="5" width="16" height="15" rx="2.5"></rect><path d="M4 10h16M8.5 3v4M15.5 3v4M12 12.5v5M9.5 15h5"></path>',
     mic: '<rect x="9" y="3.5" width="6" height="11" rx="3"></rect><path d="M5.5 11.5a6.5 6.5 0 0 0 13 0"></path><path d="M12 18v3"></path>',
     stop: '<rect x="6.5" y="6.5" width="11" height="11" rx="2"></rect>',
     play: '<path d="M8 5.5v13l11-6.5z"></path>'
@@ -697,10 +699,28 @@
     } },
     { k: "mood", t: "Настроение", icon: "smile", need: "moodCommit", panel: function(menu){ moodPanel(menu); } },
     { k: "task", t: "Быстрая задача", icon: "taskq", need: "quickTask", panel: function(menu){ quickTaskPanel(menu); } },
+    { k: "event", t: "Мероприятие", icon: "calAdd", can: function(){ return !!(window.CalendarTab && window.CalendarTab.newOver); }, run: function(){ newEvent(); } },
     { k: "photo", t: "Фото из галереи", icon: "photo", need: "pickPhoto", run: function(){ addPhoto(); } },
     { k: "voice", t: "Голосовая запись", icon: "mic", can: function(){ return voiceCan(); }, panel: function(menu){ voicePanel(menu); } }
   ];
   var addMenu = null, addBound = false;
+  // «Мероприятие»: форма календаря на показанный день, начало — ближайший следующий час (после 23:00 — 23:00)
+  function newEvent(){
+    var d = new Date(shownDayAt());
+    d.setHours(Math.min(23, d.getHours() + 1), 0, 0, 0);
+    function count(task){
+      try{ return window.CalendarTab.dayCards(d.getTime()).filter(function(c){ return !!c.task === task; }).length; }catch(e){ return 0; }
+    }
+    var evs = count(false), tasks = count(true);
+    window.CalendarTab.newOver(d.getTime(), function(){
+      // добавленное, но скрытое фильтром, было бы невидимым
+      var show = [];
+      if(count(false) > evs && !fltOn("ev")) show.push("ev");
+      if(count(true) > tasks && !fltOn("tasks")) show.push("tasks");
+      if(show.length){ show.forEach(function(k){ delete fltLoad()[k]; }); fltSave(); fltPaintBtn(); }
+      paintAuto();
+    });
+  }
   function addClose(){
     if(rec && !rec.closing) voiceFinish(); // меню закрылось во время записи — запись не теряем, а сохраняем
     if(addMenu && addMenu.parentNode) addMenu.parentNode.removeChild(addMenu);
