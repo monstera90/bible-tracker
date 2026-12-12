@@ -1,5 +1,6 @@
 /* ===========================================================================
    desk.js
+   Версия: 16.4 (12.12) — плавный сдвиг стола, как прокрутка списка задач. Что было: на каждое касание пальца `applyZoom` заново считал границы (`clampZoom` → `panRange` → `worldBox` по всем предметам и рисункам), пересобирал раскладку текстуры (`texLayout`: строка-подпись, чтение `clientWidth`), переписывал `innerHTML` значка «NN %» и перед этим `localPoint` читал `getBoundingClientRect` — запись стилей и тут же чтение размеров на каждом касании заставляли браузер пересчитывать стили/раскладку страницы с живыми карточками задач, кадры не укладывались в 8 мс экрана 120 Гц (на записи сдвиг шёл рывками: 0, –44, 0, –93 px за кадр записи), а после отпускания пальца стол останавливался мгновенно, без инерции, в отличие от списков. Теперь: (1) касание только запоминает положение пальца (`panFinger`, границы считаются один раз на жест и кэшируются), а в слой пишется ОДИН `translate3d` за кадр (`viewFlush` в `requestAnimationFrame`); раскладка, чтение размеров и перерисовка значка в сдвиге не участвуют (`badgeSync` пишет только при изменении, `texHop` лишь переставляет слой текстуры на целую плитку); прямоугольник стола на время жеста берётся из кэша (`rectCache`). (2) Инерция: после отпускания стол продолжает ехать с затуханием (`flingBegin`/`flingStep`, экспоненциальное торможение, постоянная `FLING_TAU` 0,32 с, остановка у естественной границы листа, касание стола останавливает), как у прокрутки списков. (3) Замер: в журнал «Стол» пишутся первые 12 сдвигов — число кадров, средний и худший интервал, число кадров дольше 20 мс и худшая длительность обработки касания; если рывки останутся, по этим строкам видно, где именно. Данные, синхронизация и жесты карточек не затронуты. Нужен desk.js (+ sw.js). Откат: desk.js 16.3.
    Версия: 16.3 (11.12) — «Запись» на столе: больше не окно ввода и не квадратная карточка. Нажатие на пиктограмму «Запись» сразу кладёт на стол пустую карточку — такую же, как запись на экране «Сегодня» (`.task-body.task-card`, салатовый корешок), размера карточки задачи (`FIT_W`, высота как у задачи, масштабируется целиком), с полем ввода и фокусом в нём. Текст сохраняется при вводе; потеря фокуса — карточка сворачивается (как свёрнутая задача, с обрезкой текста), пустая запись стирается. Нажатие на свёрнутую запись снова открывает правку. Правки: `mountNote`/`noteOpen`/`noteClose`, `addNoteCard`, `rectOf`/`worldBox`/жесты (запись масштабируется как задача), `isEditCls` (поле записи считается полем правки: карточку не таскает, касание мимо снимает фокус). Данные прежние: `type:"card", src:"text", txt`; прежние квадратные записи при загрузке получают размер карточки задачи. Нужен desk.js (+ sw.js). Откат: desk.js 16.2.
 
    Версия: 16.2 (11.12) — мерцание стола: на неподвижном столе (особенно при масштабе меньше 100 %) на доли секунды пропадали прямоугольные куски стола — и фон, и карточки, сквозь них светился светлый фон окна. Причина: слой текстуры `#deskTex` был размером «лист ± 2,5 ширины с краями, кратными плитке» (у вертикального экрана 8–13 Мпикс, у телефона с плотностью 3 — до 120 Мпикс при 2,5 Мпикс окна) и лежал в одном слое композитора с карточками под `will-change:transform` (15.0); композитор держал плитки такого слоя в памяти, а когда её не хватало, плитки выбрасывались и растеризовались заново — светлые прямоугольники по сетке плиток (на записи — серии по 1–5 кадров, останавливались только карточки со вращающимся значком агента: у них свои слои). Теперь слой текстуры — один и того же небольшого размера: столько ЦЕЛЫХ плиток, сколько нужно окну на самом мелком масштабе (`MIN_ZOOM`) плюс одна (в 3–4 раза меньше по площади); он стоит на целой плитке (ix, iy) и перескакивает на целую плитку `transform`-ом (`texPos`) — рисунок на экране тот же (проверено попиксельно на 80 видах: масштабы 0,5–5, сдвиги, своя текстура с «домашним» листом и встроенная), перерисовки нет. Слой вынесен в свой слой композитора (`will-change:transform` у `.desk-tex`), поэтому карточки и вращающиеся значки агентов его не задевают. Троттлинг 200 мс в `texLayout` убран (раскладка теперь дешёвая, `texLayAt` удалён). Нужен только desk.js (+ sw.js). Откат: desk.js 16.1.
@@ -2154,18 +2155,23 @@ var MAX_ZOOM = 5;
   function applyZoom(noClamp){
     var el = q("deskZoom");
     if(!el) return;
+    if(viewRaf){ if(window.cancelAnimationFrame) window.cancelAnimationFrame(viewRaf); viewRaf = 0; } // 16.4: вид пишется ниже целиком
+    if(noClamp !== true){ flingStop(); panFx = null; panTrack = null; } // щипок, сброс, смена страницы гасят инерцию; фоновая перерисовка — нет
     sizeBoard();
     if(noClamp === true) Z.z = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, Z.z)); else clampZoom();
     var tr = (!zoomed() && Math.abs(Z.tx) < 0.5 && Math.abs(Z.ty) < 0.5) ? "" : "translate(" + Z.tx.toFixed(1) + "px," + Z.ty.toFixed(1) + "px) scale(" + Z.z.toFixed(4) + ")";
     el.style.webkitTransform = tr;
     el.style.transform = tr;
     texLayout(false); // поверхность лежит в этом же слое: двигается и масштабируется вместе со столом и карточками
-    var b = q("deskZoomBadge");
-    if(b){
-      b.style.display = (zoomed() || plateShifted()) ? "block" : "none";
-      b.innerHTML = Math.round(Z.z * 100) + "%";
-    }
+    badgeApply((zoomed() || plateShifted()), Math.round(Z.z * 100) + "%");
     saveViewSoon();
+  }
+  // 16.4: значок «NN %» переписывается только когда что-то изменилось (раньше — на каждое касание: правка DOM и перерисовка)
+  function badgeApply(show, txt){
+    var b = q("deskZoomBadge");
+    if(!b) return;
+    if(b.__shown !== show){ b.__shown = show; b.style.display = show ? "block" : "none"; }
+    if(b.__txt !== txt){ b.__txt = txt; b.innerHTML = txt; }
   }
   function resetZoom(){ Z.z = 1; Z.tx = 0; Z.ty = 0; applyZoom(); }
 
@@ -3613,6 +3619,7 @@ var MAX_ZOOM = 5;
       tw = th = def.s * W / TEX_REF_W;
     }
     if(!(tw > 0) || !(th > 0)) return;
+    texTw = tw; texTh = th; // 16.4: texHop (сдвиг стола) обходится без пересчёта раскладки
     var nx = Math.ceil(vs.w / MIN_ZOOM / tw) + 1, ny = Math.ceil(vs.h / MIN_ZOOM / th) + 1;
     var st = el.style, laid = false;
     var sig = [texShown, tw.toFixed(1), th.toFixed(1), ox.toFixed(1), oy.toFixed(1), nx, ny].join("|");
@@ -3637,6 +3644,20 @@ var MAX_ZOOM = 5;
       texPos = pos;
       var tf = "translate3d(" + (ix * tw).toFixed(2) + "px," + (iy * th).toFixed(2) + "px,0)";
       st.webkitTransform = tf; st.transform = tf;
+    }
+  }
+  var texTw = 0, texTh = 0;
+  // 16.4: при сдвиге слою текстуры нужна только перестановка на целую плитку; размеры плитки известны с последней раскладки
+  function texHop(){
+    var el = q("deskTex");
+    if(!el || !texShown || !(texTw > 0) || !(texTh > 0) || el.style.display === "none") return;
+    var z = Z.z > 0 ? Z.z : 1;
+    var ix = Math.floor((-Z.tx / z) / texTw), iy = Math.floor((-Z.ty / z) / texTh);
+    var pos = ix + "," + iy;
+    if(pos !== texPos){
+      texPos = pos;
+      var tf = "translate3d(" + (ix * texTw).toFixed(2) + "px," + (iy * texTh).toFixed(2) + "px,0)";
+      el.style.webkitTransform = tf; el.style.transform = tf;
     }
   }
   function applyTexture(){
@@ -4092,8 +4113,11 @@ var MAX_ZOOM = 5;
   function isHandle(target){
     return !!(target && target.className && String(target.className).indexOf("desk-handle") !== -1);
   }
+  // 16.4: на время жеста пальцем прямоугольник стола не меняется — читаем его один раз (чтение размеров между записями стилей
+  // на каждом касании заставляло браузер пересчитывать раскладку)
+  var rectCache = null, rectCacheAt = 0;
   function localPoint(p){
-    var r = stageEl().getBoundingClientRect();
+    var r = (rectCache && nowMs() - rectCacheAt < 20000) ? rectCache : stageEl().getBoundingClientRect();
     var rx = p.clientX - r.left, ry = p.clientY - r.top;
     // x, y — в координатах стола (с учётом масштаба), rx, ry — на экране относительно стола
     return { x: (rx - Z.tx) / Z.z, y: (ry - Z.ty) / Z.z, rx: rx, ry: ry };
@@ -4158,6 +4182,122 @@ var MAX_ZOOM = 5;
   function rawDist(a, b){ var dx = a.rx - b.rx, dy = a.ry - b.ry; return Math.sqrt(dx * dx + dy * dy); }
   function zoomTo(z, tx, ty){ Z.z = z; Z.tx = tx; Z.ty = ty; applyZoom(); }
 
+  // ---------------------------------------------------------------- 16.4: плавный сдвиг стола и инерция
+  // Сдвиг пальцем — самый частый жест стола, и он должен укладываться в кадр экрана 120 Гц (8 мс). Поэтому в обработчике касания
+  // делается только арифметика (положение пальца → Z.tx/Z.ty, с границами, посчитанными один раз на жест), а слой двигается
+  // одной записью transform за кадр. Никаких чтений размеров и правок DOM между касаниями.
+  var FLING_TAU = 0.32;          // постоянная торможения инерции, с (путь ≈ скорость × FLING_TAU)
+  var FLING_MIN_V = 150;         // медленнее (px/с) — инерции нет
+  var FLING_MAX_V = 6000;        // быстрее — обрезается
+  var FLING_STOP_V = 22;         // инерция заканчивается, когда скорость упала до этого
+  var viewRaf = 0, flingRaf = 0, fling = null, panFx = null, panTrack = null, fps = null, fpsLogged = 0;
+  function nowMs(){ return (window.performance && window.performance.now) ? window.performance.now() : Date.now(); }
+  function rafOf(fn){ return window.requestAnimationFrame ? window.requestAnimationFrame(fn) : setTimeout(function(){ fn(nowMs()); }, 8); }
+  function panFxMake(){ panFx = { nat: panRange(false), mar: panRange(true) }; return panFx; }
+  function clampN(v, a, b){ return v < a ? a : (v > b ? b : v); }
+  // запись вида в слой: один transform + (редко) перестановка текстуры + значок
+  function viewWrite(){
+    var el = q("deskZoom");
+    if(!el) return false;
+    var tr = "translate3d(" + Z.tx.toFixed(2) + "px," + Z.ty.toFixed(2) + "px,0) scale(" + Z.z.toFixed(4) + ")";
+    el.style.webkitTransform = tr;
+    el.style.transform = tr;
+    texHop();
+    var n = (panFx || panFxMake()).nat;
+    badgeApply((zoomed() || Z.tx < n.x0 - 0.5 || Z.tx > n.x1 + 0.5 || Z.ty < n.y0 - 0.5 || Z.ty > n.y1 + 0.5), Math.round(Z.z * 100) + "%");
+    saveViewSoon();
+    return true;
+  }
+  function viewFlush(){
+    viewRaf = 0;
+    viewWrite();
+    fpsTick();
+  }
+  // палец ведёт стол: tx, ty — желаемое положение
+  function panFinger(tx, ty){
+    var c = panFx || panFxMake(), r = c.mar;
+    if(flingRaf) flingStop();
+    Z.tx = clampN(tx, r.x0, r.x1);
+    Z.ty = clampN(ty, r.y0, r.y1);
+    var t = nowMs();
+    if(!panTrack) panTrack = [];
+    if(!fps) fpsBegin();
+    panTrack.push({ t: t, x: Z.tx, y: Z.ty });
+    while(panTrack.length > 2 && t - panTrack[0].t > 140) panTrack.shift();
+    if(!viewRaf) viewRaf = rafOf(viewFlush);
+  }
+  // палец отпущен: если стол ехал — продолжаем с затуханием
+  function flingBegin(){
+    var s = panTrack;
+    panTrack = null;
+    if(!s || s.length < 2 || !q("deskZoom")){ fpsEnd("сдвиг"); return false; }
+    var last = s[s.length - 1], t1 = nowMs();
+    if(t1 - last.t > 90){ fpsEnd("сдвиг"); return false; } // палец постоял перед отпусканием — как у прокрутки, инерции нет
+    var first = s[0], i;
+    for(i = 0; i < s.length - 1; i++){ if(last.t - s[i].t <= 110){ first = s[i]; break; } }
+    var dt = last.t - first.t;
+    if(!(dt >= 8)){ fpsEnd("сдвиг"); return false; }
+    var vx = (last.x - first.x) / dt * 1000, vy = (last.y - first.y) / dt * 1000, v = Math.sqrt(vx * vx + vy * vy);
+    if(!(v >= FLING_MIN_V)){ fpsEnd("сдвиг"); return false; }
+    if(v > FLING_MAX_V){ vx = vx * FLING_MAX_V / v; vy = vy * FLING_MAX_V / v; }
+    var c = panFx || panFxMake(), n = c.nat, m = c.mar;
+    // инерция не вытаскивает лист за естественные границы; если палец уже оттянул его дальше — дальше не едем, но можно вернуться
+    var rng = {
+      x0: Math.max(m.x0, Math.min(n.x0, Z.tx)), x1: Math.min(m.x1, Math.max(n.x1, Z.tx)),
+      y0: Math.max(m.y0, Math.min(n.y0, Z.ty)), y1: Math.min(m.y1, Math.max(n.y1, Z.ty))
+    };
+    if(rng.x1 - rng.x0 < 0.5) vx = 0;
+    if(rng.y1 - rng.y0 < 0.5) vy = 0;
+    if(Math.sqrt(vx * vx + vy * vy) < FLING_MIN_V){ fpsEnd("сдвиг"); return false; }
+    fling = { vx: vx, vy: vy, rng: rng, t: t1 };
+    if(viewRaf){ if(window.cancelAnimationFrame) window.cancelAnimationFrame(viewRaf); viewRaf = 0; viewWrite(); }
+    flingRaf = rafOf(flingStep);
+    return true;
+  }
+  function flingStep(ts){
+    flingRaf = 0;
+    var f = fling;
+    if(!f) return;
+    if(!q("deskZoom")){ flingStop(); return; }
+    var t = (typeof ts === "number" && ts > 0) ? ts : nowMs();
+    var dt = (t - f.t) / 1000;
+    f.t = t;
+    if(!(dt > 0)) dt = 0.008;
+    if(dt > 0.05) dt = 0.05;
+    var k = Math.exp(-dt / FLING_TAU), r = f.rng;
+    var nx = Z.tx + f.vx * FLING_TAU * (1 - k), ny = Z.ty + f.vy * FLING_TAU * (1 - k);
+    f.vx *= k; f.vy *= k;
+    if(nx < r.x0){ nx = r.x0; f.vx = 0; } else if(nx > r.x1){ nx = r.x1; f.vx = 0; }
+    if(ny < r.y0){ ny = r.y0; f.vy = 0; } else if(ny > r.y1){ ny = r.y1; f.vy = 0; }
+    Z.tx = nx; Z.ty = ny;
+    viewWrite();
+    fpsTick();
+    if(Math.sqrt(f.vx * f.vx + f.vy * f.vy) < FLING_STOP_V){ flingStop(); return; }
+    flingRaf = rafOf(flingStep);
+  }
+  function flingStop(){
+    var was = !!fling;
+    fling = null;
+    if(flingRaf){ if(window.cancelAnimationFrame) window.cancelAnimationFrame(flingRaf); flingRaf = 0; }
+    if(was){ panFx = null; fpsEnd("инерция"); }
+  }
+  // замер плавности: в журнал — первые 12 сдвигов (интервал между кадрами записи вида и самая долгая обработка касания)
+  function fpsBegin(){ fps = { last: 0, n: 0, sum: 0, worst: 0, slow: 0, work: 0 }; }
+  function fpsTick(){
+    if(!fps) return;
+    var t = nowMs();
+    if(fps.last){ var d = t - fps.last; fps.n++; fps.sum += d; if(d > fps.worst) fps.worst = d; if(d > 20) fps.slow++; }
+    fps.last = t;
+  }
+  function fpsWork(ms){ if(fps && ms > fps.work) fps.work = ms; }
+  function fpsEnd(kind){
+    var f = fps;
+    fps = null;
+    if(!f || f.n < 6 || fpsLogged >= 12) return;
+    fpsLogged++;
+    dlog(kind + ": кадров " + f.n + ", средний интервал " + (f.sum / f.n).toFixed(1) + " мс, худший " + f.worst.toFixed(0) + " мс, дольше 20 мс: " + f.slow + (f.work ? ", самая долгая обработка касания " + f.work.toFixed(1) + " мс" : ""));
+  }
+
   function setItemFromRect(it, r, sz){
     it.x = r.x / sz.w;
     it.y = r.y / sz.w;
@@ -4215,7 +4355,7 @@ var MAX_ZOOM = 5;
     if(g.type === "pan"){
       var pp = pts[0];
       if(Math.abs(pp.rx - g.sx) > 4 || Math.abs(pp.ry - g.sy) > 4) g.moved = true;
-      if(g.moved) zoomTo(Z.z, g.tx0 + (pp.rx - g.sx), g.ty0 + (pp.ry - g.sy));
+      if(g.moved) panFinger(g.tx0 + (pp.rx - g.sx), g.ty0 + (pp.ry - g.sy)); // 16.4: лёгкий путь (без раскладки и чтения размеров)
       return;
     }
     if(g.type === "pinch"){
@@ -4248,7 +4388,7 @@ var MAX_ZOOM = 5;
       if(Math.abs(dx) > 8 || Math.abs(dy) > 8) g.moved = true;
       // лист выше окна, а палец пошёл больше вниз/вверх, чем вбок — это сдвиг листа, а не листание страницы
       if(g.moved && !g.panY && canPanY() && Math.abs(dy) > Math.abs(dx)) g.panY = true;
-      if(g.panY) zoomTo(Z.z, Z.tx, g.ty0 + (p.ry - g.sry));
+      if(g.panY) panFinger(Z.tx, g.ty0 + (p.ry - g.sry));
       return;
     }
     var it3 = findItem(g.id);
@@ -4309,10 +4449,10 @@ var MAX_ZOOM = 5;
       return;
     }
     if(g.type === "zoom") return;
-    if(g.type === "pan"){ if(!g.moved) clearSel(); return; }
+    if(g.type === "pan"){ if(!g.moved) clearSel(); else flingBegin(); return; }
     if(g.type === "swipe"){
       if(!g.moved){ clearSel(); return; } // тап по пустому месту — снять выбор
-      if(g.panY) return; // лист двигали по вертикали — страницу не листаем
+      if(g.panY){ flingBegin(); return; } // лист двигали по вертикали — страницу не листаем; дальше он едет по инерции
       if(Math.abs(g.dx) >= SWIPE_MIN && Math.abs(g.dx) > Math.abs(g.dy) * 1.5){
         if(g.dx < 0) gotoPage(data.cur + 1, 1); else gotoPage(data.cur - 1, -1);
       }
@@ -4572,6 +4712,9 @@ var MAX_ZOOM = 5;
     }
     st.addEventListener("touchstart", function(e){
       lastTouchAt = Date.now();
+      flingStop(); // 16.4: касание останавливает инерцию
+      panFx = null; panTrack = null;
+      try{ rectCache = st.getBoundingClientRect(); rectCacheAt = nowMs(); }catch(er){ rectCache = null; }
       barTouch = e.touches.length === 1 && inBarStrip(e.touches[0]); // 14.6: полоса нижнего ряда, а ряд шире окна — это жест ряда, не стола
       if(barTouch) return;
       if(e.touches.length > 2){ outsideBlur = null; placePress = null; return; }
@@ -4664,10 +4807,11 @@ var MAX_ZOOM = 5;
       }
       if(!gesture) return;
       if(e.cancelable) e.preventDefault();
-      moveGesture(pointsOf(e));
+      if(fps){ var mt0 = nowMs(); moveGesture(pointsOf(e)); fpsWork(nowMs() - mt0); } else moveGesture(pointsOf(e));
     }, { passive: false });
     function touchDone(e){
       lastTouchAt = Date.now();
+      if(!e.touches || e.touches.length === 0) rectCache = null; // 16.4
       if(barTouch){ if(!e.touches || e.touches.length === 0) barTouch = false; return; }
       if(!e.touches || e.touches.length === 0){
         deskHoldCancel();
@@ -4713,6 +4857,7 @@ var MAX_ZOOM = 5;
     st.addEventListener("touchend", touchDone, { passive: true });
     st.addEventListener("touchcancel", function(){
       lastTouchAt = Date.now();
+      rectCache = null; panTrack = null; // 16.4
       if(barTouch){ barTouch = false; return; }
       deskHoldCancel();
       deskHoldFired = false;
