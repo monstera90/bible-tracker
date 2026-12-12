@@ -1,4 +1,5 @@
 package com.app.lifetracker
+// Версия: 2.1 (12.12) — нажатие на звонящую карточку больше не открывает приложение: только гасит текущий звонок (`tapIntent` → CardAlarmReceiver.ACTION_TAP → `silence`), будильник и его повторы остаются. Откат: CardAlarms.kt 2.0.
 // Версия: 2.0 (25.11)
 // Версия: 1.4 (24.11) — будильники ставятся заново и звонят сразу после включения телефона, ещё до первой разблокировки (Direct Boot): состояние лежит в хранилище, доступном до разблокировки (`prefs`, с переносом из старого), обновление виджетов безопасно при заблокированном телефоне (`notifyWidgets`). Откат: CardAlarms.kt 1.3.
 // Версия: 1.3 (21.11) — нажатие на карточку-будильник: одно заглушает звонок (повторы остаются — `silence`), два подряд выключают будильник совсем; завести можно и одним, и двумя (`tapDecision`, общее для виджета и приложения). Откат: CardAlarms.kt 1.2.
@@ -328,6 +329,16 @@ object CardAlarms {
         return PendingIntent.getBroadcast(ctx, ("alarmdismiss$id").hashCode(), intent, Compat.pendingFlags())
     }
 
+    /** Нажатие на звонящую карточку: приложение не открывается, звонок гасится, будильник и повторы остаются. */
+    private fun tapIntent(ctx: Context, id: String): PendingIntent {
+        val intent = Intent(ctx, CardAlarmReceiver::class.java).apply {
+            action = CardAlarmReceiver.ACTION_TAP
+            data = Uri.parse("ltcardalarm://tap/$id")
+            putExtra(CardAlarmReceiver.EXTRA_ID, id)
+        }
+        return PendingIntent.getBroadcast(ctx, ("alarmtap$id").hashCode(), intent, Compat.pendingFlags())
+    }
+
     private fun openApp(ctx: Context): PendingIntent {
         val intent = Intent(ctx, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
@@ -409,7 +420,7 @@ object CardAlarms {
                 .setAutoCancel(true)
                 .setWhen(a.nextAt())
                 .setShowWhen(true)
-                .setContentIntent(openApp(ctx))
+                .setContentIntent(tapIntent(ctx, a.id)) // не открывает приложение
                 .setDeleteIntent(dismissIntent(ctx, a.id))
             if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
                 // каналов нет: звук и вибрацию задаёт само уведомление (канал на Android 8+ делает то же)
