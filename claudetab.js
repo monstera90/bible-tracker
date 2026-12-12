@@ -1,5 +1,6 @@
 /* ===========================================================================
    claudetab.js
+   Версия: 3.16 (12.12) — экран «Агенты», в самом низу: заголовок «Отправить всем агентам», под ним поле для текста и кнопка «Отправить». Текст уходит каждому агенту обычной задачей (без архива репозитория) в новый диалог через очередь оболочки (`queueTask`, режим «plain»): свободному агенту — сразу, занятому — когда освободится (очередь живёт в оболочке и идёт сама). Не получают текст агенты, выключенные вручную (серые) и те, у кого ждут токены (`tokenWaitEnd`); экран пишет, кому и почему не ушло. Набранный текст не пропадает при переходе в «i» и назад, после отправки поле очищается. Итоги этих отправок разбирает сам экран (`allOwn` в `taskPoll`), а не `my.js`, иначе на каждого агента всплывал бы тост. Откат: claudetab.js 3.15.
    Версия: 3.15 (11.12) — файлы задачи (видео, документы и любые другие) уходят агенту вместе с архивом и картинками: `canSendFiles()` (в оболочке есть мосты `claudeTaskFile*`) и `uploadTaskFile(file)` → Promise со ссылкой `ref` (файл передаётся оболочке кусками по 384 КБ, не целиком; в списке вложений `sendTask`/`queueTask` он идёт записью {name, mime, ref} вместо {name, mime, b64}). Откат: claudetab.js 3.14.
    Версия: 3.14 (10.12) — список агентов и отключённых (серых) уходит оболочке для запросов со второго устройства, которые она выполняет без страницы (my.js `__ltAgentInboxWatchRefresh`, AgentInbox.kt 2.0): вызывается при добавлении/удалении вкладки (`saveTabs`) и при переключении агента (`toggleOff`). Откат: claudetab.js 3.13.
    Версия: 3.13 (09.12) — отправка простых задач по часам самой оболочкой, без страницы (ScheduledSend.kt, мост `scheduledSend*`): `canScheduleSend` / `scheduledSet` / `scheduledCancel` / `scheduledArmed` / `scheduledTake`, `pickFreeTabAt(at, skip, virt)` (какой агент будет свободен к сроку), `noteDispatched` («последний раз» и итог отправки, сделанной оболочкой, — как у `queueTask`); `onBeforePoll` — страница забирает ящик оболочки раньше, чем итоги отправок; `onLastSent` — «последний раз» агента изменился. Откат: claudetab.js 3.12.
@@ -192,7 +193,11 @@
       ".claude-hello-chip,.claude-hello-add{position:relative;display:block;box-sizing:border-box;width:100%;margin:0;padding:6px 0;border-radius:8px;border:1px solid var(--wood,#5b4a8a);background:var(--tab-bg,var(--parchment,#f4f0f8));color:var(--wood,#5b4a8a);font-size:12px;line-height:1.2;text-align:center;font-variant-numeric:tabular-nums;cursor:pointer;box-shadow:1px 2px 4px rgba(0,0,0,.25);-webkit-tap-highlight-color:transparent;}" +
       ".claude-hello-add{font-size:17px;font-weight:700;line-height:1.1;}" +
       ".claude-hello-chip input,.claude-hello-add input{position:absolute;top:0;left:0;width:100%;height:100%;margin:0;padding:0;border:0;opacity:0;cursor:pointer;z-index:1;}" +
-      ".claude-hello-x{position:absolute;z-index:2;top:-8px;right:-5px;width:20px;height:20px;padding:0;margin:0;border-radius:50%;border:1px solid var(--wood,#5b4a8a);background:var(--wood,#5b4a8a);color:var(--parchment,#f4f0f8);font-size:13px;line-height:16px;text-align:center;cursor:pointer;-webkit-tap-highlight-color:transparent;}";
+      ".claude-hello-x{position:absolute;z-index:2;top:-8px;right:-5px;width:20px;height:20px;padding:0;margin:0;border-radius:50%;border:1px solid var(--wood,#5b4a8a);background:var(--wood,#5b4a8a);color:var(--parchment,#f4f0f8);font-size:13px;line-height:16px;text-align:center;cursor:pointer;-webkit-tap-highlight-color:transparent;}" +
+      // «Отправить всем агентам»: поле текста внизу экрана «Агенты»
+      ".claude-all-text{display:block;box-sizing:border-box;width:100%;min-height:96px;margin:8px 0 10px;padding:10px 12px;border-radius:12px;border:1px solid var(--wood,#5b4a8a);background:var(--tab-bg,var(--parchment,#f4f0f8));color:var(--wood,#5b4a8a);font:inherit;font-size:15px;line-height:1.4;resize:vertical;box-shadow:1px 2px 5px rgba(0,0,0,.2);}" +
+      ".claude-all-text::placeholder{color:var(--wood,#5b4a8a);opacity:.55;}" +
+      ".claude-all-text:focus{outline:2px solid var(--wood,#5b4a8a);outline-offset:1px;}";
     document.head.appendChild(st);
   }
 
@@ -831,6 +836,55 @@
     if(!ok && msg){ msg.textContent = "Предыдущий коммит ещё идёт."; }
     paintCommit();
   }
+  // ---------- «Отправить всем агентам» ----------
+  // Внизу экрана «Агенты»: поле и кнопка «Отправить». Текст уходит каждому агенту обычной задачей (без архива репозитория) в новый диалог через очередь
+  // оболочки: свободному агенту — сразу, занятому — когда он освободится (очередь живёт в оболочке и идёт сама, пока страница спит).
+  // Не получают: агенты, выключенные вручную (серые), и те, у кого ждут токены (tokenWaitEnd) — экран пишет, кому и почему не ушло.
+  var allDraft = "", allMsg = "", allBase = "", allFails = [], allOwn = {}; // allOwn: id задачи → агент; итог таких задач разбирает этот экран
+  function allCompose(){
+    allMsg = allBase + (allFails.length ? (" Не удалось отправить: " + allFails.join("; ") + ".") : "");
+    var el = document.getElementById("claudeAllMsg");
+    if(el) el.textContent = allMsg;
+  }
+  function allSend(){
+    var ta = document.getElementById("claudeAllText");
+    if(ta) allDraft = ta.value;
+    var text = String(allDraft || "").trim();
+    allFails = [];
+    if(!text){ allBase = "Введите текст."; allCompose(); return; }
+    if(!canQueue()){ allBase = "Нужна обновлённая оболочка приложения."; allCompose(); return; }
+    if(!netOnline()){ allBase = "Нет интернета — не отправлено."; allCompose(); return; }
+    var now = Date.now(), stamp = now.toString(36), sent = [], waiting = [], tok = [], off = [], bad = [];
+    tabIds().forEach(function(id, i){
+      if(isOff(id)){ off.push(id); return; }
+      if(tokenWaitEnd(id) > now){ tok.push(id); return; }
+      var rid = "agentsall" + stamp + "x" + i, st = queueTask(id, rid, text, [], true);
+      if(st === "sent") sent.push(id);
+      else if(st === "queued") waiting.push(id);
+      else { bad.push(id); return; }
+      allOwn[rid] = id;
+    });
+    function names(a){ return a.map(agentName).join(", "); }
+    var parts = [], skip = [];
+    if(!sent.length && !waiting.length) parts.push("Никому не отправлено.");
+    if(sent.length) parts.push("Отправляю: " + names(sent) + ".");
+    if(waiting.length) parts.push("Ждут, пока агент освободится: " + names(waiting) + ".");
+    if(tok.length) skip.push(names(tok) + " — токены ещё не обновились");
+    if(off.length) skip.push(names(off) + " — выключен вручную");
+    if(bad.length) skip.push(names(bad) + " — оболочка не приняла задачу");
+    if(skip.length) parts.push("Пропущены: " + skip.join("; ") + ".");
+    allBase = parts.join(" ");
+    if(sent.length || waiting.length){ allDraft = ""; if(ta) ta.value = ""; } // ушло — поле очищаем; не ушло никому — текст остаётся
+    allCompose();
+  }
+  // итог отправки одной такой задачи (taskPoll): не ушла — дописываем в сообщение под кнопкой
+  function allResult(id, ok, msg){
+    var tab = allOwn[id];
+    delete allOwn[id];
+    if(ok || !tab) return;
+    allFails.push(agentName(tab) + (msg ? " — " + msg : ""));
+    allCompose();
+  }
   // ---------- график «Агенты не должны работать» ----------
   // Перерыв по дням недели (ПН…ВС): начало и конец. В перерыв задачи fix.zip не отдаются агентам, а ждут в очереди оболочки (ClaudeQueue) и уходят
   // по одной, когда перерыв кончится — оболочка делает это сама, и при погашенном экране. Обычные задачи, «Привет» и чаты перерывом не ограничены.
@@ -1113,6 +1167,7 @@
     stopAgentsTimer();
     agentsOpen = true;
     agentsMsg = "";
+    allBase = ""; allFails = []; allMsg = "";
     lastAgentsHtml = "";
     commitSince = 0;
     if(commitPoll){ clearTimeout(commitPoll); commitPoll = null; }
@@ -1129,6 +1184,10 @@
         '<div class="claude-rest-grid" id="claudeRestGrid"></div>' +
         '<div class="claude-agents-msg" id="claudeRestStatus"></div>' +
         '<div class="claude-agents-msg" id="claudeHelloSchedStatus"></div>' +
+        '<h4 class="claude-rest-title">Отправить всем агентам</h4>' +
+        '<textarea class="claude-all-text" id="claudeAllText" rows="4" maxlength="100000" placeholder="Текст для всех агентов"></textarea>' +
+        '<button type="button" class="claude-pick-mode" id="claudeAllBtn">Отправить</button>' +
+        '<div class="claude-agents-msg" id="claudeAllMsg"></div>' +
       '</div>' +
       '<div class="mdeditor-fab-row">' +
         '<button type="button" class="mdeditor-fab-btn" id="claudeAgentsInfoBtn" title="Информация">' + ICON_INFO + '</button>' +
@@ -1136,6 +1195,10 @@
       '</div>';
     document.getElementById("claudeHelloAllBtn").addEventListener("click", function(){ agentsMsg = ""; sendHelloAll(); });
     document.getElementById("claudeCommitBtn").addEventListener("click", commitFix);
+    var allTa = document.getElementById("claudeAllText");
+    allTa.value = allDraft; // набранное не пропадает при переходе в «i» и обратно
+    allTa.addEventListener("input", function(){ allDraft = allTa.value; });
+    document.getElementById("claudeAllBtn").addEventListener("click", allSend);
     document.getElementById("claudeAgentsList").addEventListener("click", function(e){
       var t = e.target;
       while(t && t !== this && !(t.getAttribute && t.getAttribute("data-id"))) t = t.parentNode;
@@ -1165,6 +1228,7 @@
         item(ICON_AGENTS, "«Агенты не должны работать»: под каждым днём недели — начало и конец перерыва (по умолчанию ПН–ПТ с 15:00 до 21:00). Нажмите на время, чтобы изменить, на название дня — чтобы выключить или включить перерыв в этот день. В перерыв задачи fix.zip, отправленные агентам или поставленные на это время, не уходят сразу, а встают в очередь и с концом перерыва отправляются по одной по мере продвижения очереди. Это работает и при заблокированном телефоне. Переписываться с агентами в чатах, отправлять «Обычную задачу» и «Привет» можно в любое время.") +
         item(ICON_SEND, "«Привет» по расписанию: нажмите «+» под днём недели и выберите время — в это время в этот день недели «Привет» уйдёт всем агентам сам, в фоне, при свёрнутом приложении и заблокированном телефоне. Приложение открывать не нужно: оно держит страницы агентов в фоне и отправляет «Привет» само, экран не включается. Для этого нужно разрешение «Поверх других приложений» (на Xiaomi/HyperOS — ещё «Автозапуск» и «Всплывающие окна в фоне»). После перезагрузки телефона расписание восстанавливает приложение; на Xiaomi/HyperOS это надёжно только с виджетом «Стопка QR-карточек» на рабочем столе — добавьте его, иначе откройте приложение один раз после включения телефона. Если приложение остановлено принудительно («Остановить» в настройках Android), будильники пропадают — это ограничение системы: откройте приложение, и расписание восстановится. Агент, который работает над задачей или у которого кончились токены, получит «Привет» позже — повтор идёт до 2 часов. Если время пропущено, потому что телефон был выключен (не больше 2 часов назад), «Привет» уйдёт при следующем запуске. Итог последней отправки виден под графиком.") +
         item(ICON_SEND, "«Закоммитить fix.zip»: берёт самый свежий fix.zip из папки «Загрузки» и коммитит его в репозиторий так же, как автокоммит (настройки и токен — те же). Итог виден под кнопкой. Если у приложения нет доступа ко всем файлам, откроется экран настроек: выдайте доступ и нажмите кнопку ещё раз.") +
+        item(ICON_SEND, "«Отправить всем агентам» (внизу экрана): впишите текст и нажмите «Отправить» — он уйдёт каждому агенту обычной задачей в новый диалог, без архива репозитория. Свободному агенту — сразу, занятому — когда освободится. Не получат текст агенты, выключенные вручную (серые), и те, у кого ждут токены; под кнопкой написано, кому и почему не ушло. После отправки поле очищается.") +
         item(ICON_PLUS, "У каждого агента своя кнопка. «Привет» (не закрашена) — нажмите, и «Привет» уйдёт только этому агенту. Закрашена — «Привет» ушёл (или агенту дали задачу), на кнопке время, когда токены сбросятся; повторно её нажать нельзя.") +
       '</div>' +
       '<div class="mdeditor-fab-row">' +
@@ -1391,6 +1455,7 @@
         if(lm[fl.tab] === fl.t){ if(fl.prev) lm[fl.tab] = fl.prev; else delete lm[fl.tab]; lastSave(lm); }
       }
       delete taskInflight[r.id];
+      if(allOwn[r.id]){ allResult(r.id, !!r.ok, String(r.msg || "")); return; } // «Отправить всем агентам»: итог показывает экран «Агенты», без тоста на каждого
       try{ if(typeof api.onTaskResult === "function") api.onTaskResult(r.id, !!r.ok, String(r.msg || "")); }catch(e){}
     });
     if(taskPendingCount <= 0 && taskPollTimer){ clearInterval(taskPollTimer); taskPollTimer = null; taskPendingCount = 0; }
