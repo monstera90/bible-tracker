@@ -1,5 +1,11 @@
 /* ===========================================================================
    desk.js
+   Версия: 16.5 (12.12) — мерцание карточек при масштабе меньше 100 % и при щипке: слой `#deskZoom` растеризовался в масштабе 1,
+   и при 50 % плиток требовалось в несколько раз больше, чем занимает окно (замер в Chromium на макете: 14 МБ против 4 МБ) — телефон
+   не успевал их держать, карточки пропадали кусками. Теперь уменьшение делает внутренний `#deskWorld` (не слой композитора),
+   а `#deskZoom` получает z / rk (`rkPick`, `rkSync`); текстура считается в тех же координатах. В щипке возможна лёгкая
+   размытость, через 0,2 с после отпускания стол перерисовывается резко. Нужен desk.js (+ sw.js). Откат: desk.js 16.4.
+
    Версия: 16.4 (12.12) — плавный сдвиг стола, как прокрутка списка задач. Что было: на каждое касание пальца `applyZoom` заново считал границы (`clampZoom` → `panRange` → `worldBox` по всем предметам и рисункам), пересобирал раскладку текстуры (`texLayout`: строка-подпись, чтение `clientWidth`), переписывал `innerHTML` значка «NN %» и перед этим `localPoint` читал `getBoundingClientRect` — запись стилей и тут же чтение размеров на каждом касании заставляли браузер пересчитывать стили/раскладку страницы с живыми карточками задач, кадры не укладывались в 8 мс экрана 120 Гц (на записи сдвиг шёл рывками: 0, –44, 0, –93 px за кадр записи), а после отпускания пальца стол останавливался мгновенно, без инерции, в отличие от списков. Теперь: (1) касание только запоминает положение пальца (`panFinger`, границы считаются один раз на жест и кэшируются), а в слой пишется ОДИН `translate3d` за кадр (`viewFlush` в `requestAnimationFrame`); раскладка, чтение размеров и перерисовка значка в сдвиге не участвуют (`badgeSync` пишет только при изменении, `texHop` лишь переставляет слой текстуры на целую плитку); прямоугольник стола на время жеста берётся из кэша (`rectCache`). (2) Инерция: после отпускания стол продолжает ехать с затуханием (`flingBegin`/`flingStep`, экспоненциальное торможение, постоянная `FLING_TAU` 0,32 с, остановка у естественной границы листа, касание стола останавливает), как у прокрутки списков. (3) Замер: в журнал «Стол» пишутся первые 12 сдвигов — число кадров, средний и худший интервал, число кадров дольше 20 мс и худшая длительность обработки касания; если рывки останутся, по этим строкам видно, где именно. Данные, синхронизация и жесты карточек не затронуты. Нужен desk.js (+ sw.js). Откат: desk.js 16.3.
    Версия: 16.3 (11.12) — «Запись» на столе: больше не окно ввода и не квадратная карточка. Нажатие на пиктограмму «Запись» сразу кладёт на стол пустую карточку — такую же, как запись на экране «Сегодня» (`.task-body.task-card`, салатовый корешок), размера карточки задачи (`FIT_W`, высота как у задачи, масштабируется целиком), с полем ввода и фокусом в нём. Текст сохраняется при вводе; потеря фокуса — карточка сворачивается (как свёрнутая задача, с обрезкой текста), пустая запись стирается. Нажатие на свёрнутую запись снова открывает правку. Правки: `mountNote`/`noteOpen`/`noteClose`, `addNoteCard`, `rectOf`/`worldBox`/жесты (запись масштабируется как задача), `isEditCls` (поле записи считается полем правки: карточку не таскает, касание мимо снимает фокус). Данные прежние: `type:"card", src:"text", txt`; прежние квадратные записи при загрузке получают размер карточки задачи. Нужен desk.js (+ sw.js). Откат: desk.js 16.2.
 
@@ -1812,6 +1818,7 @@ var MAX_ZOOM = 5;
         "-ms-touch-action:none;touch-action:none;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;-webkit-tap-highlight-color:transparent;}" +
       "#deskTabRoot .desk-stage.placing{cursor:crosshair;}" +
       "#deskTabRoot .desk-zoom{position:absolute;left:0;top:0;right:0;bottom:0;-webkit-transform-origin:0 0;transform-origin:0 0;will-change:transform;}" +
+      "#deskTabRoot .desk-world{position:absolute;left:0;top:0;right:0;bottom:0;-webkit-transform-origin:0 0;transform-origin:0 0;}" +
       "#deskTabRoot .desk-zoom-badge{position:absolute;top:8px;right:8px;z-index:7;display:none;padding:5px 10px;border-radius:14px;font-size:13px;font-weight:700;background:rgba(0,0,0,.65);color:#fff;-webkit-tap-highlight-color:transparent;}" +
       "#deskTabRoot .desk-sheet{position:absolute;left:0;top:0;right:0;bottom:0;}" +
       "#deskTabRoot .desk-item{position:absolute;box-sizing:border-box;background:#fff;box-shadow:0 2px 7px rgba(0,0,0,.38);}" +
@@ -1952,7 +1959,7 @@ var MAX_ZOOM = 5;
     ensureStyle();
     c.innerHTML =
       '<div id="' + ROOT_ID + '">' +
-        '<div class="desk-stage" id="deskStage"><div class="desk-zoom" id="deskZoom"><div class="desk-tex" id="deskTex"></div><div class="desk-texhome" id="deskTexHome"></div><div class="desk-sheet" id="deskSheet"></div></div>' +
+        '<div class="desk-stage" id="deskStage"><div class="desk-zoom" id="deskZoom"><div class="desk-tex" id="deskTex"></div><div class="desk-texhome" id="deskTexHome"></div><div class="desk-world" id="deskWorld"><div class="desk-sheet" id="deskSheet"></div></div></div>' +
           '<div class="desk-zoom-badge" id="deskZoomBadge">100%</div>' +
           '<div class="desk-empty" id="deskEmpty">Стол пуст.<br>Кнопка с картинкой и «+» — выложить фото, кнопка с карточкой и «+» — выложить карточку, книгу или заметку.</div>' +
           '<div class="desk-proj" id="deskProjLbl"></div>' +
@@ -2151,6 +2158,36 @@ var MAX_ZOOM = 5;
     Z.ty = v[2] * W;
     return true;
   }
+  // 16.5: композитор растеризует слой `#deskZoom` (will-change) не мельче масштаба 1: при 50 % в память шли плитки вчетверо большей
+  // площади, чем окно, их не хватало — карточки пропадали кусками. Поэтому уменьшение до rk делает внутренний, не композиторный
+  // `#deskWorld`, а слою остаётся z / rk (в покое ≥ 1). Итог на экране тот же: z.
+  var rk = 1, rkTimer = 0;
+  function rkSync(){
+    var w = q("deskWorld");
+    if(!w) return false;
+    if(w.__k === rk) return false;
+    w.__k = rk;
+    var tf = rk === 1 ? "" : "scale(" + rk + ")";
+    w.style.webkitTransform = tf; w.style.transform = tf;
+    return true;
+  }
+  function rkWant(){ return Math.max(MIN_ZOOM, Math.min(1, Z.z)); }
+  function rkPick(){
+    var pinch = !!(gesture && gesture.type === "zoom");
+    // в щипке rk меняется не больше одного раза (сразу до наименьшего), чтобы не перерисовывать стол на каждом кадре
+    if(!pinch) rk = rkWant();
+    else if(Z.z < rk * 0.999) rk = MIN_ZOOM;
+    if(pinch) rkLater();
+  }
+  // после щипка — один раз перерисовать резко, в настоящем масштабе
+  function rkLater(){
+    if(rkTimer) clearTimeout(rkTimer);
+    rkTimer = setTimeout(function(){
+      rkTimer = 0;
+      if(gesture || fling){ rkLater(); return; }
+      if(Math.abs(rk - rkWant()) > 0.001) applyZoom(true);
+    }, 180);
+  }
   // noClamp — вид только перерисовывается (фоновая перерисовка, смена содержимого): сдвиг не «поправляется», окно остаётся там, где его оставили
   function applyZoom(noClamp){
     var el = q("deskZoom");
@@ -2159,7 +2196,9 @@ var MAX_ZOOM = 5;
     if(noClamp !== true){ flingStop(); panFx = null; panTrack = null; } // щипок, сброс, смена страницы гасят инерцию; фоновая перерисовка — нет
     sizeBoard();
     if(noClamp === true) Z.z = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, Z.z)); else clampZoom();
-    var tr = (!zoomed() && Math.abs(Z.tx) < 0.5 && Math.abs(Z.ty) < 0.5) ? "" : "translate(" + Z.tx.toFixed(1) + "px," + Z.ty.toFixed(1) + "px) scale(" + Z.z.toFixed(4) + ")";
+    rkPick(); rkSync();
+    var sc = Z.z / rk;
+    var tr = (Math.abs(sc - 1) < 0.0005 && Math.abs(Z.tx) < 0.5 && Math.abs(Z.ty) < 0.5) ? "" : "translate(" + Z.tx.toFixed(1) + "px," + Z.ty.toFixed(1) + "px) scale(" + sc.toFixed(4) + ")";
     el.style.webkitTransform = tr;
     el.style.transform = tr;
     texLayout(false); // поверхность лежит в этом же слое: двигается и масштабируется вместе со столом и карточками
@@ -3622,18 +3661,18 @@ var MAX_ZOOM = 5;
     texTw = tw; texTh = th; // 16.4: texHop (сдвиг стола) обходится без пересчёта раскладки
     var nx = Math.ceil(vs.w / MIN_ZOOM / tw) + 1, ny = Math.ceil(vs.h / MIN_ZOOM / th) + 1;
     var st = el.style, laid = false;
-    var sig = [texShown, tw.toFixed(1), th.toFixed(1), ox.toFixed(1), oy.toFixed(1), nx, ny].join("|");
+    var sig = [texShown, tw.toFixed(1), th.toFixed(1), ox.toFixed(1), oy.toFixed(1), nx, ny, rk].join("|"); // слой текстуры — в координатах #deskZoom (стол × rk)
     if(sig !== texLay){
       texLay = sig; laid = true;
       st.left = "0px"; st.top = "0px";
-      st.width = (nx * tw).toFixed(1) + "px"; st.height = (ny * th).toFixed(1) + "px";
-      st.backgroundSize = tw.toFixed(2) + "px " + th.toFixed(2) + "px";
-      st.backgroundPosition = ox.toFixed(2) + "px " + oy.toFixed(2) + "px";
+      st.width = (nx * tw * rk).toFixed(1) + "px"; st.height = (ny * th * rk).toFixed(1) + "px";
+      st.backgroundSize = (tw * rk).toFixed(2) + "px " + (th * rk).toFixed(2) + "px";
+      st.backgroundPosition = (ox * rk).toFixed(2) + "px " + (oy * rk).toFixed(2) + "px";
       var hm = q("deskTexHome");
       if(hm && imgId && texCustom[imgId] && hm.style.display === "block"){ // «домашний» лист — полноразмерное изображение поверх плитки, ровно на месте её первой четверти
         var hs = hm.style, c0 = texCustom[imgId], sc0 = Math.max(W / c0.w, H / c0.h);
-        hs.left = ox.toFixed(2) + "px"; hs.top = oy.toFixed(2) + "px";
-        hs.width = (c0.w * sc0).toFixed(2) + "px"; hs.height = (c0.h * sc0).toFixed(2) + "px";
+        hs.left = (ox * rk).toFixed(2) + "px"; hs.top = (oy * rk).toFixed(2) + "px";
+        hs.width = (c0.w * sc0 * rk).toFixed(2) + "px"; hs.height = (c0.h * sc0 * rk).toFixed(2) + "px";
       }
     }
     // слой стоит на целой плитке, в которую попадает левый верхний угол окна; окно целиком лежит в nx × ny плиток от неё
@@ -3642,7 +3681,7 @@ var MAX_ZOOM = 5;
     var pos = ix + "," + iy;
     if(force === true || laid || pos !== texPos){
       texPos = pos;
-      var tf = "translate3d(" + (ix * tw).toFixed(2) + "px," + (iy * th).toFixed(2) + "px,0)";
+      var tf = "translate3d(" + (ix * tw * rk).toFixed(2) + "px," + (iy * th * rk).toFixed(2) + "px,0)";
       st.webkitTransform = tf; st.transform = tf;
     }
   }
@@ -3656,7 +3695,7 @@ var MAX_ZOOM = 5;
     var pos = ix + "," + iy;
     if(pos !== texPos){
       texPos = pos;
-      var tf = "translate3d(" + (ix * texTw).toFixed(2) + "px," + (iy * texTh).toFixed(2) + "px,0)";
+      var tf = "translate3d(" + (ix * texTw * rk).toFixed(2) + "px," + (iy * texTh * rk).toFixed(2) + "px,0)";
       el.style.webkitTransform = tf; el.style.transform = tf;
     }
   }
@@ -4199,7 +4238,8 @@ var MAX_ZOOM = 5;
   function viewWrite(){
     var el = q("deskZoom");
     if(!el) return false;
-    var tr = "translate3d(" + Z.tx.toFixed(2) + "px," + Z.ty.toFixed(2) + "px,0) scale(" + Z.z.toFixed(4) + ")";
+    if(rkSync()) texLayout(false);
+    var tr = "translate3d(" + Z.tx.toFixed(2) + "px," + Z.ty.toFixed(2) + "px,0) scale(" + (Z.z / rk).toFixed(4) + ")";
     el.style.webkitTransform = tr;
     el.style.transform = tr;
     texHop();
@@ -4651,7 +4691,7 @@ var MAX_ZOOM = 5;
           var ov = "";
           try{ ov = window.getComputedStyle(el).overflowY; }catch(er){}
           if(ov === "hidden" || ov === "clip") reset = true;
-        } else if(el === root || (root.contains(el) && (el.className + "").indexOf("desk-zoom") !== -1)) reset = true;
+        } else if(el === root || (root.contains(el) && (el.className + "").indexOf("desk-zoom") !== -1 || el.id === "deskWorld")) reset = true;
       }
       if(!reset) return;
       if(scrollGuardLogged < 6){
