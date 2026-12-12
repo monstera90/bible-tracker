@@ -1,4 +1,5 @@
 package com.app.lifetracker
+// Версия: 1.5 (12.12) — режим «fixit.zip» (проект swipeglide): запись очереди имеет признак `fixit` (хранится, уходит в [ClaudeTabs.sendTask], в [stateJson] mode = "fixit"). По поведению fixit — тот же fix.zip: общая очередь, один архив на всех агентов, перерыв «Агенты не должны работать», пауза после коммита. Старые сохранённые записи без поля читаются как раньше. Откат: ClaudeQueue.kt 1.4.
 // Версия: 1.4 (09.12) — [preload]: сохранённая очередь и график перерывов поднимаются БЕЗ вкладок Claude. Раньше очередь читалась только при создании [ClaudeTabs], а служба без ждущих задач не запускалась, чтобы их создать: свежий процесс (система убила приложение ночью, потом сработал будильник конца перерыва / пробуждение) не видел ждущих задач ([fixWaiting] ложно), службу не запускал — и задачи стояли в очереди, пока человек не откроет приложение. Теперь [AgentKeepAlive.ensure] зовёт [preload] до решения «жить или нет». Откат: ClaudeQueue.kt 1.3.
 // Версия: 1.3 (04.12) — нет интернета ([NetState]): задачи из очереди не уходят агентам, а ждут; с возвращением сети (или на ближайшем шаге) уходят сами. Задача, у которой связь пропала в момент отправки, остаётся в очереди, а не падает ошибкой. Откат: ClaudeQueue.kt 1.2.
 // Версия: 1.2 (02.12) — запись очереди может быть «доделкой в том же диалоге» (`resume`, +N+ у задачи): при постановке остановленные запуски этой задачи закрываются ([AgentRuns.supersede]), иначе красный крестик держал бы агента, а в [ClaudeTabs.sendTask] уходит признак `resume`. Хранится и переживает перезапуск. Откат: ClaudeQueue.kt 1.1.
@@ -14,7 +15,7 @@ import java.io.File
 
 /** Правила очереди без Android — проверяются JVM-тестами ([ClaudeQueueTest]). */
 object ClaudeQueueLogic {
-    class Entry(val reqId: String, val tabId: String, val plain: Boolean) {
+    class Entry(val reqId: String, val tabId: String, val plain: Boolean, val fixit: Boolean = false) { // fixit — тоже «не plain»: в очереди ведёт себя как fix.zip
         /** Отправка уже началась (запуск агента вот-вот заведётся): агент и очередь fix.zip заняты. */
         @Volatile var sending = false
     }
@@ -58,6 +59,7 @@ object ClaudeQueueLogic {
 object ClaudeQueue {
     const val MODE_FIX = "fix"
     const val MODE_PLAIN = "plain"
+    const val MODE_FIXIT = "fixit"
     const val ST_SENT = "sent"
     const val ST_QUEUED = "queued"
 
@@ -67,8 +69,8 @@ object ClaudeQueue {
     private const val TICK_MS = 1_500L
     private const val MAX_ITEMS = 40
 
-    private class Item(val reqId: String, val tabId: String, val plain: Boolean, val text: String, val hasImages: Boolean, val at: Long, val resume: Boolean = false) {
-        val entry = ClaudeQueueLogic.Entry(reqId, tabId, plain)
+    private class Item(val reqId: String, val tabId: String, val plain: Boolean, val text: String, val hasImages: Boolean, val at: Long, val resume: Boolean = false, val fixit: Boolean = false) {
+        val entry = ClaudeQueueLogic.Entry(reqId, tabId, plain, fixit && !plain)
     }
 
     private val lock = Any()
@@ -145,7 +147,7 @@ object ClaudeQueue {
      * Принять задачу: [ST_SENT] — ушла сразу (или уже уходит), [ST_QUEUED] — ждёт своей очереди, пустая строка — не принята.
      * Та же задача, отправленная ещё раз, вторым экземпляром не встаёт: прежняя запись заменяется (место — в конце очереди).
      */
-    fun submit(t: ClaudeTabs, tabId: String?, reqId: String?, text: String?, imagesJson: String?, plain: Boolean, resume: Boolean = false): String {
+    fun submit(t: ClaudeTabs, tabId: String?, reqId: String?, text: String?, imagesJson: String?, plain: Boolean, resume: Boolean = false, fixit: Boolean = false): String {
         val rid = reqId ?: return ""
         val tid = (tabId ?: ClaudeTab.MAIN_ID).ifEmpty { ClaudeTab.MAIN_ID }
         if (!t.canAccept(tid, rid, text)) return ""
@@ -160,7 +162,7 @@ object ClaudeQueue {
             }
             if (items.size >= MAX_ITEMS) return ""
             if (hasImages && !writeImages(rid, imagesJson!!)) return ""
-            items.add(Item(rid, tid, plain, body, hasImages, System.currentTimeMillis(), resume && !plain))
+            items.add(Item(rid, tid, plain, body, hasImages, System.currentTimeMillis(), resume && !plain, fixit && !plain))
             persist()
         }
         if (resume && !plain) AgentRuns.supersede(rid) // красный крестик этой задачи агента больше не держит
@@ -192,7 +194,7 @@ object ClaudeQueue {
     fun stateJson(): String {
         val arr = JSONArray()
         synchronized(lock) {
-            for (i in items) arr.put(JSONObject().put("id", i.reqId).put("tab", i.tabId).put("mode", if (i.plain) MODE_PLAIN else MODE_FIX).put("sending", i.entry.sending))
+            for (i in items) arr.put(JSONObject().put("id", i.reqId).put("tab", i.tabId).put("mode", if (i.plain) MODE_PLAIN else if (i.fixit) MODE_FIXIT else MODE_FIX).put("sending", i.entry.sending))
         }
         return arr.toString()
     }
@@ -256,7 +258,7 @@ object ClaudeQueue {
                     return@Thread
                 }
                 val images = if (i.hasImages) readImages(i.reqId) else null
-                ok = t.sendTask(i.tabId, i.reqId, i.text, images, i.plain, i.resume)
+                ok = t.sendTask(i.tabId, i.reqId, i.text, images, i.plain, i.resume, i.fixit)
             } catch (e: Exception) {
                 ok = false
             }
@@ -295,7 +297,7 @@ object ClaudeQueue {
     private fun persist() {
         val c = ctx ?: return
         val arr = JSONArray()
-        for (i in items) arr.put(JSONObject().put("id", i.reqId).put("tab", i.tabId).put("plain", i.plain).put("text", i.text).put("img", i.hasImages).put("at", i.at).put("resume", i.resume))
+        for (i in items) arr.put(JSONObject().put("id", i.reqId).put("tab", i.tabId).put("plain", i.plain).put("text", i.text).put("img", i.hasImages).put("at", i.at).put("resume", i.resume).put("fixit", i.fixit))
         try { c.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString(KEY_ITEMS, arr.toString()).apply() } catch (e: Exception) { }
     }
 
@@ -311,7 +313,7 @@ object ClaudeQueue {
                 val id = o.optString("id", "")
                 val text = o.optString("text", "")
                 if (id.isEmpty() || text.isEmpty() || items.any { it.reqId == id }) continue
-                items.add(Item(id, o.optString("tab", ClaudeTab.MAIN_ID).ifEmpty { ClaudeTab.MAIN_ID }, o.optBoolean("plain", false), text, o.optBoolean("img", false), o.optLong("at", 0L), o.optBoolean("resume", false)))
+                items.add(Item(id, o.optString("tab", ClaudeTab.MAIN_ID).ifEmpty { ClaudeTab.MAIN_ID }, o.optBoolean("plain", false), text, o.optBoolean("img", false), o.optLong("at", 0L), o.optBoolean("resume", false), o.optBoolean("fixit", false)))
             }
         } catch (e: Exception) { }
     }

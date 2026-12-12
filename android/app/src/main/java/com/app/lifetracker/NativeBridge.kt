@@ -1,4 +1,5 @@
 package com.app.lifetracker
+// Версия: 35.5 (12.12) — проект swipeglide (архив fixit.zip): `claudeQueueTaskMode(tabId, reqId, text, imagesJson, mode, resume)` (mode "fix" | "fixit" | "plain"), `autoCommitFixitGet` / `autoCommitFixitSave` (настройки блока «Автокоммит fixit.zip», токен общий с autoCommitSetToken), `commitFixitZip` / `commitFixitZipState` (кнопка «Закоммитить fixit.zip»). Версию моста не меняет — страница проверяет наличие методов. Откат: NativeBridge.kt 35.4.
 // Версия: 35.4 (11.12) — мост `beginSaveReplace(name)`: как beginSave, но прежний файл с тем же именем в целевой папке удаляется (без «(1)», «(2)»); им пользуются вкладки с графиками. Откат: NativeBridge.kt 35.3.
 // Версия: 35.3 (11.12) — мост `claudeTaskFileBegin` / `claudeTaskFileAppend` / `claudeTaskFileFinish` / `claudeTaskFileCancel`: файлы задачи (видео, документы…) передаются оболочке кусками и уходят агенту в чат вместе с архивом ([ClaudeTaskFiles]). Версию моста не меняет — страница проверяет наличие метода. Откат: NativeBridge.kt 35.2.
 // Версия: 35.2 (10.12) — мост agentInboxDone / agentInboxAck: итоги запросов агенту со второго устройства, которые оболочка выполнила сама, без страницы ([AgentInbox]); страница отмечает по ним задачи и снимает запрос, не отправляя его второй раз. Откат: NativeBridge.kt 35.1.
@@ -1222,6 +1223,18 @@ class NativeBridge(private val activity: MainActivity) {
         return try { ClaudeQueue.submit(activity.claudeTab, tabId, reqId, text, imagesJson, false, true) } catch (e: Exception) { "" }
     }
 
+    /**
+     * Очередь с явным режимом: [mode] "fix" (fix.zip, bible-tracker), "fixit" (fixit.zip, swipeglide) или "plain" («Обычная задача»); [resume] — доделать в прежнем диалоге
+     * (только fix / fixit). Остальное как у [claudeQueueTask]. Возвращает "sent" | "queued" | "".
+     */
+    @JavascriptInterface
+    fun claudeQueueTaskMode(tabId: String?, reqId: String?, text: String?, imagesJson: String?, mode: String?, resume: Boolean): String {
+        if (!activity.pageTrusted) return ""
+        val plain = mode == "plain"
+        val fixit = mode == "fixit"
+        return try { ClaudeQueue.submit(activity.claudeTab, tabId, reqId, text, imagesJson, plain, resume && !plain, fixit) } catch (e: Exception) { "" }
+    }
+
     /** Остановки «токены кончились» у задач (красный крестик в острове), которых страница ещё не видела: JSON-массив [{id, tab, t}], очередь очищается. */
     @JavascriptInterface
     fun claudeTaskStops(): String {
@@ -1545,6 +1558,23 @@ class NativeBridge(private val activity: MainActivity) {
         if (!activity.pageTrusted) return "{}"
         return try {
             val last = JSONObject(AutoCommit.stateJson(activity.applicationContext)).optJSONObject("last") ?: JSONObject()
+            JSONObject().put("busy", AutoCommit.manualRunning()).put("last", last).toString()
+        } catch (e: Exception) { "{}" }
+    }
+
+    /** «Закоммитить fixit.zip»: самый свежий fixit.zip из «Загрузок» коммитится в репозиторий swipeglide (настройки блока fixit, токен общий). Итог — в [commitFixitZipState]. */
+    @JavascriptInterface
+    fun commitFixitZip(): Boolean {
+        if (!activity.pageTrusted) return false
+        return try { AutoCommit.commitFromDownloads(activity, true) } catch (e: Exception) { false }
+    }
+
+    /** Ход ручного коммита fixit.zip: JSON {busy, last: {time, status, text}} — «Последний результат» блока fixit. */
+    @JavascriptInterface
+    fun commitFixitZipState(): String {
+        if (!activity.pageTrusted) return "{}"
+        return try {
+            val last = JSONObject(AutoCommit.fixitStateJson(activity.applicationContext)).optJSONObject("last") ?: JSONObject()
             JSONObject().put("busy", AutoCommit.manualRunning()).put("last", last).toString()
         } catch (e: Exception) { "{}" }
     }
@@ -2208,6 +2238,20 @@ class NativeBridge(private val activity: MainActivity) {
     fun autoCommitSave(owner: String?, repo: String?, branch: String?, enabled: Boolean): Boolean {
         if (!activity.pageTrusted) return false
         return try { AutoCommit.save(activity.applicationContext, owner, repo, branch, enabled); true } catch (e: Exception) { false }
+    }
+
+    /** «Автокоммит fixit.zip (swipeglide)»: состояние блока. JSON как у [autoCommitGet]; tokenSet — общий токен. */
+    @JavascriptInterface
+    fun autoCommitFixitGet(): String {
+        if (!activity.pageTrusted) return "{}"
+        return try { AutoCommit.fixitStateJson(activity.applicationContext) } catch (e: Exception) { "{}" }
+    }
+
+    /** Сохраняет owner / repo / branch (пусто → main) и переключатель «Автокоммит fixit.zip». Токен задаётся [autoCommitSetToken] (общий). */
+    @JavascriptInterface
+    fun autoCommitFixitSave(owner: String?, repo: String?, branch: String?, enabled: Boolean): Boolean {
+        if (!activity.pageTrusted) return false
+        return try { AutoCommit.saveFixit(activity.applicationContext, owner, repo, branch, enabled); true } catch (e: Exception) { false }
     }
 
     /** Записывает токен GitHub в защищённое хранилище (пустая строка стирает). false — хранилище недоступно. */

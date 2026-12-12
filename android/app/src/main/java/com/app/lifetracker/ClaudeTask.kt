@@ -1,4 +1,5 @@
 package com.app.lifetracker
+// Версия: 1.7 (12.12) — архив репозитория может быть не только bible-tracker: [download] / [downloadRetrying] принимают адрес (по умолчанию [URL_MAIN], bible-tracker не тронут); для задач fixit.zip (swipeglide) адрес берётся из настроек ([AutoCommit.fixitArchiveUrl]), имя вложения [FILE_NAME_FIXIT]. Откат: ClaudeTask.kt 1.6.
 // Версия: 1.6 (11.12) — файлы задачи (видео, документы и любые другие, не картинки) уходят агенту в чат вместе с архивом и картинками. Файл передаётся странице-оболочке кусками ([ClaudeTaskFiles]: begin → append → finish, до 30 МБ на файл), в списке вложений задачи он идёт записью {name, mime, ref} вместо {name, mime, b64}; [ClaudeTaskImages.save] подбирает такой файл по ref. Откат: ClaudeTask.kt 1.5.
 // Версия: 1.5 (07.12) — [ClaudeTaskZip.downloadRetrying]: скачивание архива репозитория повторяется (4 раза с паузами 4/12/30/60 с). Раньше один сбой связи (телефон долго простоял в Doze, GitHub ответил 5xx/429) сразу давал красный «!» в острове на шаге «Репозиторий», а задача «доделать в том же диалоге» терялась. Откат: ClaudeTask.kt 1.4.
 // Версия: 1.4 (29.11) — итог отправки «Привета» ([AgentHello]) в [ClaudeTaskResults.add] идёт в [AgentHello.onResult], а не странице и не плашке агента: «Привет» агента не занимает. Откат: ClaudeTask.kt 1.3.
@@ -22,6 +23,8 @@ object ClaudeTaskZip {
     const val URL_MAIN = "https://github.com/monstera90/bible-tracker/archive/refs/heads/main.zip"
     /** Под этим именем архив прикрепляется в чате (так его называет и сам GitHub). */
     const val FILE_NAME = "bible-tracker-main.zip"
+    /** Имя вложения для задач swipeglide (так называет архив и сам GitHub: <repo>-<ветка>.zip). */
+    const val FILE_NAME_FIXIT = "swipeglide-main.zip"
     private const val DIR = "claude_task"
     private const val MAX_BYTES = 120L * 1024 * 1024
     private const val KEEP_MS = 24L * 3600 * 1000
@@ -30,7 +33,7 @@ object ClaudeTaskZip {
 
     /** Скачивает архив в кэш приложения (блокирует поток — вызывать не из потока интерфейса). */
     @Throws(IOException::class)
-    fun download(cache: File, reqId: String): File {
+    fun download(cache: File, reqId: String, url: String = URL_MAIN): File {
         val d = dir(cache)
         // старые недокачанные и забытые файлы — прочь
         d.listFiles()?.forEach { if (System.currentTimeMillis() - it.lastModified() > KEEP_MS) it.delete() }
@@ -38,7 +41,7 @@ object ClaudeTaskZip {
         val out = File(d, "$reqId.zip")
         var conn: HttpURLConnection? = null
         try {
-            conn = (URL(URL_MAIN).openConnection() as HttpURLConnection).apply {
+            conn = (URL(url).openConnection() as HttpURLConnection).apply {
                 connectTimeout = 15000
                 readTimeout = 30000
                 instanceFollowRedirects = true // github.com → codeload.github.com, оба https
@@ -85,11 +88,11 @@ private val ZIP_RETRY_DELAYS_MS = longArrayOf(4_000L, 12_000L, 30_000L, 60_000L)
  * Не повторяются только ошибки, которые от повтора не уйдут (архив слишком большой). Блокирует поток (до ~2 минут) — не из потока интерфейса.
  */
 @Throws(IOException::class)
-fun ClaudeTaskZip.downloadRetrying(cache: File, reqId: String, delaysMs: LongArray = ZIP_RETRY_DELAYS_MS): File {
+fun ClaudeTaskZip.downloadRetrying(cache: File, reqId: String, delaysMs: LongArray = ZIP_RETRY_DELAYS_MS, url: String = ClaudeTaskZip.URL_MAIN): File {
     var last: IOException? = null
     for (i in 0..delaysMs.size) {
         try {
-            return download(cache, reqId)
+            return download(cache, reqId, url)
         } catch (e: IOException) {
             last = e
             if ((e.message ?: "").contains("слишком большой") || i >= delaysMs.size) break

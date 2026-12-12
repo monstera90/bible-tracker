@@ -1,4 +1,5 @@
 package com.app.lifetracker
+// Версия: 1.1 (12.12) — запись может быть задачей fixit.zip (swipeglide): поле `fixit` хранится и уходит в очередь ([ClaudeQueue.submit]); старые записи без поля читаются как раньше. Откат: ScheduledSend.kt 1.0.
 
 // Версия: 1.0 (09.12) — отправка «простых» задач агенту по часам делает оболочка, без страницы.
 // Почему: срок отправки раньше был виден только странице (TaskSendWake лишь будил её), а страница в фоне недоступна: WebView на паузе,
@@ -37,7 +38,7 @@ object ScheduledSend {
     private val ID_RE = Regex("^[A-Za-z0-9]{1,64}$")
     private val lock = Any()
 
-    private class Item(val id: String, val at: Long, val tab: String, val plain: Boolean, val text: String)
+    private class Item(val id: String, val at: Long, val tab: String, val plain: Boolean, val text: String, val fixit: Boolean = false)
 
     private fun prefs(c: Context) = c.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 
@@ -51,7 +52,7 @@ object ScheduledSend {
                 val o = arr.optJSONObject(i) ?: continue
                 val id = o.optString("id")
                 if (!ID_RE.matches(id)) continue
-                out.add(Item(id, o.optLong("at", 0L), o.optString("tab").ifEmpty { ClaudeTab.MAIN_ID }, o.optBoolean("plain", false), o.optString("text")))
+                out.add(Item(id, o.optLong("at", 0L), o.optString("tab").ifEmpty { ClaudeTab.MAIN_ID }, o.optBoolean("plain", false), o.optString("text"), o.optBoolean("fixit", false)))
             }
         } catch (e: Exception) { }
         return out
@@ -59,7 +60,7 @@ object ScheduledSend {
 
     private fun armedToJson(list: List<Item>): String {
         val arr = JSONArray()
-        for (i in list) arr.put(JSONObject().put("id", i.id).put("at", i.at).put("tab", i.tab).put("plain", i.plain).put("text", i.text))
+        for (i in list) arr.put(JSONObject().put("id", i.id).put("at", i.at).put("tab", i.tab).put("plain", i.plain).put("text", i.text).put("fixit", i.fixit))
         return arr.toString()
     }
 
@@ -83,7 +84,7 @@ object ScheduledSend {
                 val at = o.optLong("at", 0L)
                 val text = o.optString("text")
                 if (!ID_RE.matches(id) || at <= now || text.isBlank() || text.length > MAX_TEXT) continue
-                incoming.add(Item(id, at, o.optString("tab").ifEmpty { ClaudeTab.MAIN_ID }, o.optBoolean("plain", false), text))
+                incoming.add(Item(id, at, o.optString("tab").ifEmpty { ClaudeTab.MAIN_ID }, o.optBoolean("plain", false), text, o.optBoolean("fixit", false)))
                 if (incoming.size >= MAX_ITEMS) break
             }
         } catch (e: Exception) {
@@ -195,7 +196,7 @@ object ScheduledSend {
         var failed = false
         for (i in due) {
             val st = try {
-                if (tabs == null) "" else ClaudeQueue.submit(tabs, i.tab, i.id, i.text, null, i.plain)
+                if (tabs == null) "" else ClaudeQueue.submit(tabs, i.tab, i.id, i.text, null, i.plain, false, i.fixit)
             } catch (e: Throwable) { "" }
             states.add(st)
             if (st.isEmpty()) failed = true
@@ -205,7 +206,7 @@ object ScheduledSend {
             val left = readArmed(app).filter { a -> due.none { d -> d.id == a.id && d.at == a.at } }
             val done = readDone(app)
             for (k in due.indices) {
-                done.put(JSONObject().put("id", due[k].id).put("at", due[k].at).put("tab", due[k].tab).put("plain", due[k].plain).put("st", states[k]).put("sentAt", now))
+                done.put(JSONObject().put("id", due[k].id).put("at", due[k].at).put("tab", due[k].tab).put("plain", due[k].plain).put("fixit", due[k].fixit).put("st", states[k]).put("sentAt", now))
             }
             val trimmed = JSONArray()
             val from = maxOf(0, done.length() - MAX_ITEMS)

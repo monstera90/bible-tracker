@@ -1,4 +1,5 @@
 package com.app.lifetracker
+// Версия: 2.3 (12.12) — второй проект «swipeglide»: архив `fixit.zip` (имена `fixit (1).zip`, `fixit-1.zip`) коммитится в репозиторий из настроек fixit_* ([isFixitZipName], [fixitStateJson], [saveFixit], [fixitArchiveUrl]); токен общий. `fix.zip` и `fixit.zip` никогда не путаются: каждое имя проверяется своим регулярным выражением, а zip без имени после автонажатия относится к тому виду, которого ждёт запуск ([intercept] expectedFixit). Ручной коммит [commitFromDownloads] берёт fix.zip или fixit.zip по параметру. Откат: AutoCommit.kt 2.2.
 // Версия: 2.2 (07.12) — после успешного коммита (и «нечего коммитить») красные плашки «!» вкладки закрываются ([AgentRuns.resolveUncommitted]); ручной коммит закрывает все. Откат: AutoCommit.kt 2.1.
 // Версия: 2.1 (05.12)
 // Версия: 2.0 (01.12) — ручной коммит: [commitFromDownloads] берёт самый свежий fix.zip из папки «Загрузки» и коммитит его той же цепочкой (кнопка «Закоммитить fix.zip» на экране «Агенты»; мост commitFixZip / commitFixZipState). [process] принимает run = null (без плашки в острове). Откат: AutoCommit.kt 1.5.
@@ -53,6 +54,14 @@ object AutoCommit {
     private const val K_LAST_TIME = "last_time"
     private const val K_LAST_STATUS = "last_status"
     private const val K_LAST_TEXT = "last_text"
+    // второй проект (swipeglide, архив fixit.zip): свои ключи; токен общий (K_TOKEN)
+    private const val K_F_ENABLED = "fixit_enabled"
+    private const val K_F_OWNER = "fixit_owner"
+    private const val K_F_REPO = "fixit_repo"
+    private const val K_F_BRANCH = "fixit_branch"
+    private const val K_F_LAST_TIME = "fixit_last_time"
+    private const val K_F_LAST_STATUS = "fixit_last_status"
+    private const val K_F_LAST_TEXT = "fixit_last_text"
     private const val MAX_DOWNLOAD_BYTES = 150L * 1024 * 1024
 
     private val main = Handler(Looper.getMainLooper())
@@ -62,6 +71,11 @@ object AutoCommit {
     private val FIX_NAME = Regex("^fix(?:\\s*\\(\\d+\\)|-\\d+)?\\.zip$", RegexOption.IGNORE_CASE)
 
     fun isFixZipName(name: String?): Boolean = name != null && FIX_NAME.matches(name.trim())
+
+    /** `fixit.zip`, а также `fixit (1).zip` и `fixit-1.zip`. Имя `fix.zip` сюда не подходит, а `fixit.zip` не подходит под [isFixZipName]. */
+    private val FIXIT_NAME = Regex("^fixit(?:\\s*\\(\\d+\\)|-\\d+)?\\.zip$", RegexOption.IGNORE_CASE)
+
+    fun isFixitZipName(name: String?): Boolean = name != null && FIXIT_NAME.matches(name.trim())
 
     // ---------- настройки ----------
 
@@ -100,6 +114,52 @@ object AutoCommit {
     private fun token(ctx: Context): String = try { secure(ctx)?.getString(K_TOKEN, "") ?: "" } catch (e: Throwable) { "" }
 
     fun enabled(ctx: Context): Boolean = plain(ctx).getBoolean(K_ENABLED, true)
+
+    /** Автокоммит fixit.zip (swipeglide): по умолчанию выключен, пока человек не введёт owner / repo и не включит. */
+    fun fixitEnabled(ctx: Context): Boolean = plain(ctx).getBoolean(K_F_ENABLED, false)
+
+    private fun enabledFor(ctx: Context, fixit: Boolean): Boolean = if (fixit) fixitEnabled(ctx) else enabled(ctx)
+
+    /** Состояние блока «Автокоммит fixit.zip (swipeglide)» для страницы; токен не отдаётся (флаг tokenSet — общий). */
+    fun fixitStateJson(ctx: Context): String {
+        val p = plain(ctx)
+        return JSONObject()
+            .put("enabled", fixitEnabled(ctx))
+            .put("owner", p.getString(K_F_OWNER, "") ?: "")
+            .put("repo", p.getString(K_F_REPO, "") ?: "")
+            .put("branch", p.getString(K_F_BRANCH, "main") ?: "main")
+            .put("tokenSet", token(ctx).isNotEmpty())
+            .put("secureOk", secure(ctx) != null)
+            .put("last", JSONObject()
+                .put("time", p.getLong(K_F_LAST_TIME, 0L))
+                .put("status", p.getString(K_F_LAST_STATUS, "") ?: "")
+                .put("text", p.getString(K_F_LAST_TEXT, "") ?: ""))
+            .toString()
+    }
+
+    fun saveFixit(ctx: Context, owner: String?, repo: String?, branch: String?, enabled: Boolean) {
+        val b = branch?.trim().orEmpty().ifEmpty { "main" }
+        plain(ctx).edit()
+            .putString(K_F_OWNER, owner?.trim().orEmpty())
+            .putString(K_F_REPO, repo?.trim().orEmpty())
+            .putString(K_F_BRANCH, b)
+            .putBoolean(K_F_ENABLED, enabled)
+            .apply()
+    }
+
+    /**
+     * Адрес архива ветки swipeglide для задач fixit.zip: https://github.com/<owner>/<repo>/archive/refs/heads/<branch>.zip.
+     * null — owner или repo не заданы. Репозиторий публичный, токен для скачивания не нужен.
+     */
+    fun fixitArchiveUrl(ctx: Context): String? {
+        val p = plain(ctx)
+        val owner = p.getString(K_F_OWNER, "")?.trim().orEmpty()
+        val repo = p.getString(K_F_REPO, "")?.trim().orEmpty()
+        val branch = p.getString(K_F_BRANCH, "main")?.trim().orEmpty().ifEmpty { "main" }
+        if (owner.isEmpty() || repo.isEmpty()) return null
+        fun seg(s: String) = java.net.URLEncoder.encode(s, "UTF-8").replace("+", "%20")
+        return "https://github.com/" + seg(owner) + "/" + seg(repo) + "/archive/refs/heads/" + branch.split('/').joinToString("/") { seg(it) } + ".zip"
+    }
 
     /** Состояние для страницы: токен не отдаётся, только `tokenSet`. */
     fun stateJson(ctx: Context): String {
@@ -161,16 +221,19 @@ object AutoCommit {
         }
     }
 
-    private fun record(ctx: Context, status: String, text: String) {
-        plain(ctx).edit().putLong(K_LAST_TIME, System.currentTimeMillis()).putString(K_LAST_STATUS, status).putString(K_LAST_TEXT, text).apply()
+    private fun record(ctx: Context, status: String, text: String, fixit: Boolean = false) {
+        val e = plain(ctx).edit()
+        if (fixit) e.putLong(K_F_LAST_TIME, System.currentTimeMillis()).putString(K_F_LAST_STATUS, status).putString(K_F_LAST_TEXT, text)
+        else e.putLong(K_LAST_TIME, System.currentTimeMillis()).putString(K_LAST_STATUS, status).putString(K_LAST_TEXT, text)
+        e.apply()
     }
 
-    /** Включено ли автоскачивание карточки fix.zip (auto_fix.js): переключатель включён и токен задан. */
-    fun autoClickReady(ctx: Context): Boolean = enabled(ctx) && token(ctx).isNotEmpty()
+    /** Включено ли автоскачивание карточки fix.zip (или fixit.zip, если [fixit]) (auto_fix.js): переключатель своего блока включён и токен задан. */
+    fun autoClickReady(ctx: Context, fixit: Boolean = false): Boolean = enabledFor(ctx, fixit) && token(ctx).isNotEmpty()
 
-    /** Ошибка автоскачивания со страницы (скрипт не нашёл карточку или кнопку) — в «Последний результат». */
-    fun recordNote(ctx: Context, text: String) {
-        record(ctx, "error", text)
+    /** Ошибка автоскачивания со страницы (скрипт не нашёл карточку или кнопку) — в «Последний результат» своего блока. */
+    fun recordNote(ctx: Context, text: String, fixit: Boolean = false) {
+        record(ctx, "error", text, fixit)
     }
 
     private fun toast(activity: Context, text: String) {
@@ -179,9 +242,9 @@ object AutoCommit {
         }
     }
 
-    private fun fail(activity: Context, reason: String, run: AgentRuns.Run? = null) {
+    private fun fail(activity: Context, reason: String, run: AgentRuns.Run? = null, fixit: Boolean = false) {
         run?.let { AgentRuns.fail(it, reason) }
-        record(activity, "error", reason)
+        record(activity, "error", reason, fixit)
         toast(activity, "Ошибка: $reason")
     }
 
@@ -193,14 +256,18 @@ object AutoCommit {
      */
     fun intercept(
         activity: Context, view: WebView, name: String?, url: String?, userAgent: String?, mime: String?, cookies: CookieManager,
-        expected: Boolean = false, tabId: String = ClaudeTab.MAIN_ID, reqHint: String = ""
+        expected: Boolean = false, tabId: String = ClaudeTab.MAIN_ID, reqHint: String = "", expectedFixit: Boolean = false
     ): Boolean {
         // expected — скрипт автоскачивания только что нажал на карточку fix.zip: zip без имени (WebView его часто не передаёт) тоже берём.
         val zipLike = (mime?.contains("zip", ignoreCase = true) == true) || (name?.endsWith(".zip", ignoreCase = true) == true) || (name?.startsWith("download", ignoreCase = true) == true)
-        if (!isFixZipName(name) && !(expected && zipLike)) return false
+        // Вид архива: по имени (fix.zip / fixit.zip — разные регулярные выражения, друг под друга не подходят); zip без имени — того вида, которого ждёт запуск ([expectedFixit]).
+        val named = isFixZipName(name) || isFixitZipName(name)
+        if (!named && !(expected && zipLike)) return false
+        val fixit = if (named) isFixitZipName(name) else expectedFixit
+        val label = if (fixit) "fixit.zip" else "fix.zip"
         // Временный лог (ТЗ, раздел 1): какой из способов реально приходит — только схема и хост, без пути и параметров.
-        Log.d(TAG, "fix.zip: scheme=" + schemeOf(url) + " host=" + hostOf(url) + " mime=" + mime + " sdk=" + Build.VERSION.SDK_INT)
-        if (!enabled(activity) || url.isNullOrBlank()) return false
+        Log.d(TAG, label + ": scheme=" + schemeOf(url) + " host=" + hostOf(url) + " mime=" + mime + " sdk=" + Build.VERSION.SDK_INT)
+        if (!enabledFor(activity, fixit) || url.isNullOrBlank()) return false
         if (token(activity).isEmpty()) {
             toast(activity, "Задайте токен GitHub в настройках")
             return false
@@ -209,10 +276,10 @@ object AutoCommit {
         // Сообщаем скрипту автоскачивания (auto_fix.js), что файл забрало приложение: вторую кнопку «Скачать» он нажимать не будет.
         try { view.evaluateJavascript("window.__ltFixDl=Date.now();", null) } catch (e: Exception) { }
         // плашка агента в острове: fix.zip пришёл — шаг 3 (скачивание); дальше шаг 4 (коммит) в [process]
-        val run = AgentRuns.beginFix(tabId, reqHint = reqHint) // reqHint — задача, чей чат открыт на странице: fix.zip идёт ровно в её запуск
+        val run = AgentRuns.beginFix(tabId, reqHint = reqHint, fixit = fixit) // reqHint — задача, чей чат открыт на странице: fix.zip идёт ровно в её запуск
         InAppIsland.ensureBackground(activity)
         val got = { bytes: ByteArray?, err: String? ->
-            if (bytes == null) fail(activity, err ?: "не удалось получить файл", run) else worker.execute { process(activity, bytes, run) }
+            if (bytes == null) fail(activity, err ?: "не удалось получить файл", run, fixit) else worker.execute { process(activity, bytes, run, fixit) }
         }
         when {
             u.startsWith("blob:", ignoreCase = true) -> {
@@ -231,11 +298,11 @@ object AutoCommit {
                 } catch (e: java.net.SocketTimeoutException) {
                     got(null, "нет сети (таймаут)")
                 } catch (e: Exception) {
-                    got(null, "скачивание fix.zip не удалось: " + (e.message ?: e.javaClass.simpleName))
+                    got(null, "скачивание " + label + " не удалось: " + (e.message ?: e.javaClass.simpleName))
                 }
             }
             else -> {
-                AgentRuns.fail(run, "неподдерживаемая ссылка на fix.zip")
+                AgentRuns.fail(run, "неподдерживаемая ссылка на " + label)
                 return false
             }
         }
@@ -277,28 +344,29 @@ object AutoCommit {
 
     // ---------- распаковка и коммит ----------
 
-    private fun process(activity: Context, bytes: ByteArray, run: AgentRuns.Run?) {
+    private fun process(activity: Context, bytes: ByteArray, run: AgentRuns.Run?, fixit: Boolean = false) {
         if (run != null) AgentRuns.setStep(run, AgentRuns.STEP_COMMIT, 0f) // шаг 4: коммит (ручной коммит — run = null, плашки нет)
         val p = plain(activity)
-        val owner = p.getString(K_OWNER, "")?.trim().orEmpty()
-        val repo = p.getString(K_REPO, "")?.trim().orEmpty()
-        val branch = p.getString(K_BRANCH, "main")?.trim().orEmpty().ifEmpty { "main" }
+        // fix.zip — в репозиторий блока «Автокоммит fix.zip», fixit.zip — в репозиторий блока fixit (swipeglide); токен общий
+        val owner = p.getString(if (fixit) K_F_OWNER else K_OWNER, "")?.trim().orEmpty()
+        val repo = p.getString(if (fixit) K_F_REPO else K_REPO, "")?.trim().orEmpty()
+        val branch = p.getString(if (fixit) K_F_BRANCH else K_BRANCH, "main")?.trim().orEmpty().ifEmpty { "main" }
         val tk = token(activity)
-        if (tk.isEmpty()) { fail(activity, "не задан токен GitHub", run); return }
-        if (owner.isEmpty() || repo.isEmpty()) { fail(activity, "в настройках не заданы owner и repo", run); return }
+        if (tk.isEmpty()) { fail(activity, "не задан токен GitHub", run, fixit); return }
+        if (owner.isEmpty() || repo.isEmpty()) { fail(activity, if (fixit) "в блоке «Автокоммит fixit.zip» не заданы owner и repo" else "в настройках не заданы owner и repo", run, fixit); return }
 
         val content = try {
             GitHubCommit.readZip(bytes)
         } catch (e: java.io.IOException) {
-            fail(activity, "повреждённый архив (" + (e.message ?: "ошибка чтения") + ")", run); return
+            fail(activity, "повреждённый архив (" + (e.message ?: "ошибка чтения") + ")", run, fixit); return
         } catch (e: Exception) {
-            fail(activity, "повреждённый архив", run); return
+            fail(activity, "повреждённый архив", run, fixit); return
         }
         if (content.entries.isEmpty()) {
-            fail(activity, if (content.skipped.isEmpty()) "архив пуст или повреждён" else "в архиве нет допустимых файлов (небезопасных путей: ${content.skipped.size})", run)
+            fail(activity, if (content.skipped.isEmpty()) "архив пуст или повреждён" else "в архиве нет допустимых файлов (небезопасных путей: ${content.skipped.size})", run, fixit)
             return
         }
-        val message = "fix.zip " + SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US).format(Date())
+        val message = (if (fixit) "fixit.zip " else "fix.zip ") + SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US).format(Date())
         when (val r = GitHubCommit.commit(GitHubCommit.Config(tk, owner, repo, branch), content.entries, message) { d, t -> if (run != null) AgentRuns.progress(run, d.toFloat() / t) }) {
             is GitHubCommit.Result.Committed -> {
                 val skip = if (content.skipped.isEmpty()) "" else "; пропущено небезопасных путей: ${content.skipped.size}"
@@ -307,16 +375,16 @@ object AutoCommit {
                     AgentRuns.done(run, "${r.files} файлов, ${r.sha.take(7)}")
                     try { noteTaskCommit(activity, run.reqId, run.tabId) } catch (e: Exception) { }
                 }
-                record(activity, "ok", "${r.files} файлов, ${r.sha.take(7)}$skip")
+                record(activity, "ok", "${r.files} файлов, ${r.sha.take(7)}$skip", fixit)
                 toast(activity, "Закоммичено: ${r.files} файлов" + (if (content.skipped.isEmpty()) "" else "\nПропущено небезопасных путей: ${content.skipped.size}"))
             }
             is GitHubCommit.Result.NothingToCommit -> {
                 AgentRuns.resolveUncommitted(run?.tabId, run?.id ?: -1L)
                 if (run != null) AgentRuns.nothing(run)
-                record(activity, "nothing", "Нечего коммитить")
+                record(activity, "nothing", "Нечего коммитить", fixit)
                 toast(activity, "Нечего коммитить")
             }
-            is GitHubCommit.Result.Failed -> fail(activity, r.reason, run)
+            is GitHubCommit.Result.Failed -> fail(activity, r.reason, run, fixit)
         }
     }
 
@@ -328,10 +396,10 @@ object AutoCommit {
     fun manualRunning(): Boolean = manualBusy.get()
 
     /** Самый свежий `fix.zip` (в том числе `fix (1).zip`) среди обычных файлов папки «Загрузки»; null — такого нет. */
-    private fun findFixZip(): File? {
+    private fun findFixZip(fixit: Boolean = false): File? {
         val dir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
         val files = try { dir.listFiles() } catch (e: Exception) { null }
-        return files?.filter { it.isFile && isFixZipName(it.name) }?.maxByOrNull { it.lastModified() }
+        return files?.filter { it.isFile && (if (fixit) isFixitZipName(it.name) else isFixZipName(it.name)) }?.maxByOrNull { it.lastModified() }
     }
 
     /**
@@ -339,13 +407,13 @@ object AutoCommit {
      * Работает в фоне; итог — в «Последний результат» ([record]) и тостом, страница видит его через [stateJson] и [manualRunning].
      * @return true — запущено; false — предыдущий ручной коммит ещё идёт.
      */
-    fun commitFromDownloads(activity: MainActivity): Boolean {
+    fun commitFromDownloads(activity: MainActivity, fixit: Boolean = false): Boolean {
         if (!manualBusy.compareAndSet(false, true)) return false
         worker.execute {
             try {
-                manualCommit(activity)
+                manualCommit(activity, fixit)
             } catch (e: Throwable) {
-                fail(activity, "ошибка: " + (e.message ?: e.javaClass.simpleName))
+                fail(activity, "ошибка: " + (e.message ?: e.javaClass.simpleName), null, fixit)
             } finally {
                 manualBusy.set(false)
             }
@@ -353,20 +421,21 @@ object AutoCommit {
         return true
     }
 
-    private fun manualCommit(activity: MainActivity) {
+    private fun manualCommit(activity: MainActivity, fixit: Boolean = false) {
+        val label = if (fixit) "fixit.zip" else "fix.zip"
         if (!AllFilesAccess.granted(activity.applicationContext)) {
             // без доступа ко всем файлам чужой файл из «Загрузок» не прочитать: открываем запрос, дальше — повторное нажатие
             main.post { try { activity.requestAllFilesAccess() } catch (e: Exception) { } }
-            fail(activity, "нужен доступ ко всем файлам: выдайте его на открывшемся экране и нажмите кнопку ещё раз")
+            fail(activity, "нужен доступ ко всем файлам: выдайте его на открывшемся экране и нажмите кнопку ещё раз", null, fixit)
             return
         }
-        val file = findFixZip()
-        if (file == null) { fail(activity, "fix.zip в папке «Загрузки» не найден"); return }
-        if (file.length() > MAX_DOWNLOAD_BYTES) { fail(activity, "fix.zip слишком большой"); return }
+        val file = findFixZip(fixit)
+        if (file == null) { fail(activity, label + " в папке «Загрузки» не найден", null, fixit); return }
+        if (file.length() > MAX_DOWNLOAD_BYTES) { fail(activity, label + " слишком большой", null, fixit); return }
         val bytes = try { file.readBytes() } catch (e: Exception) {
-            fail(activity, "не удалось прочитать fix.zip: " + (e.message ?: e.javaClass.simpleName)); return
+            fail(activity, "не удалось прочитать " + label + ": " + (e.message ?: e.javaClass.simpleName), null, fixit); return
         }
-        process(activity, bytes, null)
+        process(activity, bytes, null, fixit)
     }
 
     // ---------- blob: на Android 5.0–5.1 ----------

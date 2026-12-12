@@ -1,6 +1,7 @@
 /* ===========================================================================
    my.js
    Основная логика приложения «График чтения Библии»
+    Версия: 188.3 (12.12) — структурная правка: третий режим задачи «fixit.zip» (проект swipeglide, мобильная клавиатура) во второй плашке сундучка рядом с «fix.zip» и «Обычная задача». Задача уходит агенту с архивом репозитория swipeglide (адрес — из блока «Автокоммит fixit.zip» на вкладке загрузок), агент отдаёт fixit.zip, приложение скачивает его и коммитит в репозиторий swipeglide. Режим едет через очередь оболочки, расписание «по часам», план, запросы со второго устройства (`claudeReq.mode`, ящик `m`); в очереди fixit — тот же «Очередь fix.zip / fixit.zip», что и fix.zip (один архив на всех агентов). fix.zip и «Обычная задача» не менялись. Откат: my.js 188.2.
    Версия: 188.2 (11.12) — вкладка «Извлечение информации из графиков» (workbooks.js 2.0): порядок карточек (слотов) и ссылки на документы синхронизируются между устройствами аккаунта: лежат в `state["__workbooks"]` ({c: строка JSON {l: ссылки, n: имена}, t}) и ездят через облако, Wi-Fi и архив, как `__hiddenTabs`; после слияния с облаком открытая вкладка перерисовывается (`Workbooks.refreshFromState` из `rerenderAllFromState`), если поле ссылки в этот момент не редактируется. Старые localStorage `workbooksLinks`/`workbooksLinkNames` один раз переносятся в state (t=1). Откат: my.js 188.1.
    Версия: 188.1 (11.12) — нажатие на карточку «Мой дневник» в виджете рабочего стола открывает экран «Сегодня»: `openCardFromNative` по служебному id `todayscreen` (itemcards.js 57.3) открывает вкладку `set2s_20` (`TODAY_TAB_KEY`, через `openSettingsTabDirect` — работает и на холодном старте) вместо создания заметки дня; в деп itemcards добавлен `openTodayTab`. Откат: my.js 188.0.
    Версия: 188.0 (11.12)
@@ -26928,11 +26929,14 @@
     }
     try{ localStorage.setItem(CLAUDE_TASK_MAP_KEY, JSON.stringify(m)); }catch(e){}
   }
+  // режим отправки: «plain» | «fixit» | «fix» (всё остальное — fix); очередь — «plain» | «fix» (fixit стоит в общей очереди fix.zip)
+  function claudeModeNorm(m){ return m === "plain" ? "plain" : (m === "fixit" ? "fixit" : "fix"); }
+  function claudeModeQueue(m){ return m === "plain" ? "plain" : "fix"; }
   // q — «fix» | «plain», если задача ждёт в очереди оболочки (ещё не отправлена); у отправленной поля нет
   function claudeTaskMapSet(id, tabId, prev, q, resume, mode){
     var m = claudeTaskMapLoad();
     m[id] = {tab: tabId, prev: prev === undefined ? false : prev, t: Date.now()}; // новая отправка — отметка «закоммичено» (done) сбрасывается
-    if(mode === "fix" || mode === "plain") m[id].m = mode; // режим отправки: по нему выполняемая fix.zip показывается в «Очереди fix.zip»
+    if(mode === "fix" || mode === "plain" || mode === "fixit") m[id].m = mode; // режим отправки: по нему выполняемая fix.zip показывается в «Очереди fix.zip»
     if(q === "fix" || q === "plain") m[id].q = q;
     if(resume) m[id].resume = true; // отправлена доделываться в прежний диалог (+N+)
     claudeTaskMapSave(m);
@@ -26961,7 +26965,7 @@
     if(!task) return false;
     at = claudeAfterRest(at, mode); // часы показывают, когда агент реально начнёт: в перерыв fix.zip не уходят
     var c = task.c, had = claudeTaskPlanned(task);
-    c.claudePlan = {mode: mode === "plain" ? "plain" : "fix", prev: had ? c.claudePlan.prev : (c.inWork || false), at: at, t: had && c.claudePlan.t ? c.claudePlan.t : Date.now()};
+    c.claudePlan = {mode: claudeModeNorm(mode), prev: had ? c.claudePlan.prev : (c.inWork || false), at: at, t: had && c.claudePlan.t ? c.claudePlan.t : Date.now()};
     c.inWork = "work";
     c.remindAt = at;
     saveTaskData(id, c);
@@ -27306,7 +27310,7 @@
     var sendNow = (claudeBoltAvailable() && !(isGroupTaskId(id) && isGroupTasksReadOnly()))
       ? '<button type="button" class="task-icon-btn task-sendnow-btn" data-id="' + id + '" title="Отправить сразу выбранному агенту (мимо очереди, в любое время)">' + SEND_NOW_ICON_SVG + '</button>' : '';
     return sendNow + '<button type="button" class="task-icon-btn task-worktasks-btn' + taskWorktasksBtnClass(task) + (n ? ' has-claude-num' : '') + (nr ? ' num-remote' : '') + (n && claudeTaskCommitted(id) ? ' committed' : '') + (qk ? ' is-queued' : '') + '" data-id="' + id + '" title="' +
-      (qk === "waitagent" ? 'Ждёт агента ' + wa.n + (wa.at ? ': уйдёт в ' + claudeClockText(wa.at) : '') + ' (тот же диалог, fix.zip)' : qk === "planned" ? 'В очереди: ждёт свободного агента' + (task.c.claudePlan.mode === "plain" ? '' : ' (fix.zip)') : qk === "remote" ? 'Ждёт отправки с основного устройства: Claude ' + n : qk ? 'В очереди: Claude ' + n + (qk === "fix" ? ' (fix.zip)' : '') : (n ? 'В работе: отправлено в Claude ' + n : (rp ? 'Ждёт отправки свободному агенту с основного устройства' : 'В работе'))) + '">' + (n ? '<span class="task-claude-num">' + n + '</span>' + (nr ? CLAUDE_PHONE_ICON_SVG : '') : TASK_MOVE_ICON_SVG("worktasks")) + '</button>';
+      (qk === "waitagent" ? 'Ждёт агента ' + wa.n + (wa.at ? ': уйдёт в ' + claudeClockText(wa.at) : '') + ' (тот же диалог, fix.zip)' : qk === "planned" ? 'В очереди: ждёт свободного агента' + (task.c.claudePlan.mode === "plain" ? '' : task.c.claudePlan.mode === "fixit" ? ' (fixit.zip)' : ' (fix.zip)') : qk === "remote" ? 'Ждёт отправки с основного устройства: Claude ' + n : qk ? 'В очереди: Claude ' + n + (qk === "fix" ? (((claudeTaskMapLoad()[id] || {}).m === "fixit") ? ' (fixit.zip)' : ' (fix.zip)') : '') : (n ? 'В работе: отправлено в Claude ' + n : (rp ? 'Ждёт отправки свободному агенту с основного устройства' : 'В работе'))) + '">' + (n ? '<span class="task-claude-num">' + n + '</span>' + (nr ? CLAUDE_PHONE_ICON_SVG : '') : TASK_MOVE_ICON_SVG("worktasks")) + '</button>';
   }
   // долгое нажатие на неактивный чемоданчик: задача уходит свободному агенту (вкладке Claude без задач последние 5 ч 1 мин).
   // Режим («fix.zip» / «Обычная задача») спрашивается той же второй плашкой; вкладка выбирается после выбора режима. after() — перерисовка строки
@@ -27315,7 +27319,7 @@
     if(claudeRemoteActive()){ // агентов отдаёт основное устройство: свободного выберет оно (запрос с n = 0)
       var mkr = claudeTaskMarkTarget(getTaskById(id));
       openClaudeTaskModePicker(function(mode){
-        if(claudeRemoteSubmit(id, (mkr && mode === "fix") ? mkr.n : 0, mode, false) && typeof after === "function") after();
+        if(claudeRemoteSubmit(id, (mkr && mode !== "plain") ? mkr.n : 0, mode, false) && typeof after === "function") after();
       }, {title: mkr ? "Агент " + mkr.n + " не доделал задачу" : undefined, fixLabel: mkr ? "Доделать (fix.zip, тот же диалог)" : undefined, anchor: anchorEl || null});
       return;
     }
@@ -27345,7 +27349,7 @@
     }
     openClaudeTaskModePicker(function(mode){
       var tabId = claudePickFreeTab(); // выбор мог занять время — берём свободного на момент отправки (агентов с недоделанными задачами — в последнюю очередь)
-      if(mk && mode === "fix") tabId = mk.tabId;
+      if(mk && mode !== "plain") tabId = mk.tabId;
       if(!tabId){ if(deferToFree(mode) && typeof after === "function") after(); return; }
       if(sendTaskToClaude(id, tabId, mode) && typeof after === "function") after();
     }, {title: mk ? "Агент " + mk.n + " не доделал задачу" : undefined, fixLabel: mk ? "Доделать (fix.zip, тот же диалог)" : undefined, anchor: anchorEl || null});
@@ -27434,8 +27438,8 @@
     document.body.appendChild(ov);
   }
   // типы задач во второй плашке (184.2): порядок кнопок. Новый тип — строка сюда ({key, label}) и обработка key в sendTaskToClaude / claudeRemoteSubmit / claudeRemoteHandle
-  // (сейчас везде два значения: «fix» — архив репозитория, ответ-архив fix.zip и автокоммит; «plain» — текст и картинки как есть)
-  var CLAUDE_TASK_MODES = [{key: "fix", label: "fix.zip"}, {key: "plain", label: "Обычная задача"}];
+  // (сейчас три значения: «fix» — архив репозитория bible-tracker, ответ-архив fix.zip и автокоммит; «fixit» — то же для swipeglide, ответ-архив fixit.zip; «plain» — текст и картинки как есть)
+  var CLAUDE_TASK_MODES = [{key: "fix", label: "fix.zip"}, {key: "fixit", label: "fixit.zip"}, {key: "plain", label: "Обычная задача"}];
   // вторая плашка (в том же стиле): режим отправки. «fix.zip» — всё как раньше (архив репозитория, ответ-архив, коммит);
   // «Обычная задача» — текст и картинки как есть, без репозитория и автокоммита. onPick(mode) после выбора
   function openClaudeTaskModePicker(onPick, opts){
@@ -27650,6 +27654,7 @@
     var task = getTaskById(id), mod = window.ClaudeTabMod;
     if(!task) return false;
     var plain = mode === "plain" || claudeIsHelloText(task.c.text || ""); // «Обычная задача»: без архива репозитория и без автокоммита
+    var fixit = mode === "fixit" && !plain; // проект swipeglide: архив его репозитория, ответ fixit.zip
     // +N+ в начале текста — отметка «агент N не доработал»: агенту она не нужна, а fix.zip уходит именно ему и в тот же диалог
     var mk = plain ? null : claudeTaskMarkTarget(task);
     var rawFull = claudeMarkStrip(String(task.c.text || "")).trim(); // с метками файлов «⟦id|имя⟧»
@@ -27675,8 +27680,12 @@
     if(!textOnly && !imgNames.length){ showShortToast("У задачи нет текста — отправлять нечего", 2600); return false; }
     // очередь оболочки: свободному агенту (а у fix.zip — ещё и свободной очереди fix.zip) задача уходит сразу, иначе ждёт и уходит сама;
     // на старой оболочке без очереди — как раньше, сразу
-    var useQueue = (!immediate || resume) && !!(mod && typeof mod.canQueue === "function" && mod.canQueue());
+    var useQueue = (!immediate || resume || fixit) && !!(mod && typeof mod.canQueue === "function" && mod.canQueue());
     var qKind = plain ? "plain" : "fix";
+    if(fixit && !(mod && typeof mod.canFixit === "function" && mod.canFixit())){
+      showShortToast("Задачи fixit.zip работают только в обновлённом приложении (APK)", 4000);
+      return false;
+    }
     if(!useQueue && claudeOffline()){ // прямая отправка без очереди — без интернета не уходит (очередь же держит задачу до появления сети)
       showShortToast("Нет интернета — задача не отправлена агенту", 4000);
       return false;
@@ -27704,7 +27713,7 @@
     if(fileToks.length && !filesOn) showShortToast("Файлы задачи не отправятся: обновите приложение", 5000);
     // "sent" — ушла сразу, "queued" — ждёт, "" — не принята
     var dispatch = function(text, images){
-      if(useQueue) return resume ? mod.queueTaskResume(tabId, id, text, images) : mod.queueTask(tabId, id, text, images, plain);
+      if(useQueue) return resume ? mod.queueTaskResume(tabId, id, text, images, fixit ? "fixit" : "") : mod.queueTask(tabId, id, text, images, plain, false, fixit ? "fixit" : "");
       return (typeof mod.sendTask === "function" && mod.sendTask(tabId, id, text, images, plain)) ? "sent" : "";
     };
     var st = "";
@@ -27718,7 +27727,7 @@
     var old = claudeTaskMapLoad()[id];
     var plan = claudeTaskPlanned(task) ? task.c.claudePlan : null; // запланированная задача уходит агенту: план и его срок снимаются
     var prev = old && old.prev !== undefined ? old.prev : (plan && plan.prev !== undefined ? plan.prev : (task.c.inWork || false)); // при повторной отправке помним состояние ДО первой
-    claudeTaskMapSet(id, tabId, prev, st === "queued" ? qKind : "", resume, qKind);
+    claudeTaskMapSet(id, tabId, prev, st === "queued" ? qKind : "", resume, plain ? "plain" : (fixit ? "fixit" : "fix"));
     if(task.c.claudePlan){
       if(task.c.remindAt === task.c.claudePlan.at) task.c.remindAt = null;
       delete task.c.claudePlan;
@@ -27786,7 +27795,7 @@
     if(n > cnt){ showShortToast("На основном устройстве нет агента " + n, 4000); return false; }
     var c = task.c;
     var prev = (c.claudeReq && c.claudeReq.prev !== undefined) ? c.claudeReq.prev : (c.inWork || false); // состояние ДО первой отправки
-    c.claudeReq = {n: n, mode: plain ? "plain" : "fix", imm: !!immediate, prev: prev, t: Date.now()};
+    c.claudeReq = {n: n, mode: claudeModeNorm(plain ? "plain" : mode), imm: !!immediate, prev: prev, t: Date.now()};
     c.inWork = "work";
     if(n > 0) c.claudeN = n; else delete c.claudeN; delete c.claudeDone;
     saveTaskData(id, c);
@@ -27839,7 +27848,7 @@
           var prev = req.prev === undefined ? false : req.prev;
           delete task.c.claudeReq;
           task.c.inWork = prev; // claudeApplyScheduledDispatch сама выставит «в работе» и запомнит «прежнее состояние»
-          if(!claudeApplyScheduledDispatch(id, tabId, r.plain ? "plain" : "fix", {st: r.st === "queued" ? "queued" : "sent", sentAt: sentAt || Date.now()})) return;
+          if(!claudeApplyScheduledDispatch(id, tabId, (r.plain ? "plain" : (r.fixit ? "fixit" : "fix")), {st: r.st === "queued" ? "queued" : "sent", sentAt: sentAt || Date.now()})) return;
           var n = (mod && typeof mod.tabIds === "function") ? mod.tabIds().indexOf(tabId) + 1 : 0;
           try{ if(window.EventLog) window.EventLog.add("Задача «" + label + "» с другого устройства поставлена в работу агенту Claude" + (n ? " " + n : "") + " без открытия приложения", {at: sentAt || Date.now(), key: "task-inbox:" + id + ":" + r.t}); }catch(e2){}
           claudeInboxClear(id);
@@ -27870,7 +27879,7 @@
     var task = getTaskById(id);
     if(!task || !task.c.claudeReq) return;
     var c = task.c, req = c.claudeReq;
-    var n = parseInt(req.n, 10) || 0, mode = req.mode === "plain" ? "plain" : "fix", imm = !!req.imm;
+    var n = parseInt(req.n, 10) || 0, mode = claudeModeNorm(req.mode), imm = !!req.imm;
     var prev = req.prev === undefined ? false : req.prev;
     function giveUp(msg){ // отправить не вышло: запрос снимается, чемоданчик возвращается как был (синхронизируется на другое устройство)
       delete c.claudeReq; delete c.claudeN; delete c.claudeDone; c.inWork = prev;
@@ -27955,7 +27964,7 @@
     try{
       if(!syncId || !claudeInboxIdOk(id) || !req || typeof req !== "object") return;
       var p = claudeInboxPendingLoad();
-      p[id] = {t: parseInt(req.t, 10) || Date.now(), n: parseInt(req.n, 10) || 0, m: req.mode === "plain" ? "plain" : "fix", s: Date.now()}; // s — когда записали запрос в задачу: ждём цикл синхронизации, начатый позже
+      p[id] = {t: parseInt(req.t, 10) || Date.now(), n: parseInt(req.n, 10) || 0, m: claudeModeNorm(req.mode), s: Date.now()}; // s — когда записали запрос в задачу: ждём цикл синхронизации, начатый позже
       if(text) p[id].tx = String(text); // только на этом устройстве: в облако уходит зашифрованным (claudeInboxFlush)
       claudeInboxPendingSave(p);
     }catch(e){}
@@ -27979,7 +27988,7 @@
         claudeInboxPutting[id] = true;
         // с текстом — оболочка основного устройства выполнит запрос без страницы; шифрование тем же ключом, что и у личных задач (SHA-256(syncId))
         var bodyP = rec.tx
-          ? encryptGroupContent(syncId, {text: rec.tx}).then(function(x){ return {t: rec.t, n: rec.n, m: rec.m === "plain" ? "plain" : "fix", x: x}; }).catch(function(){ return {t: rec.t, n: rec.n}; })
+          ? encryptGroupContent(syncId, {text: rec.tx}).then(function(x){ return {t: rec.t, n: rec.n, m: claudeModeNorm(rec.m), x: x}; }).catch(function(){ return {t: rec.t, n: rec.n}; })
           : Promise.resolve({t: rec.t, n: rec.n});
         bodyP.then(function(body){
           return fetchWithTimeout(claudeInboxUrl(id) + "?print=silent", {method: "PUT", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)}, 8000);
@@ -28250,7 +28259,7 @@
     var mod = window.ClaudeTabMod;
     if(!mod || typeof mod.queueRelease !== "function") return;
     var text = kind === "fix"
-      ? "Не ждать текущую задачу fix.zip? Очередь пойдёт дальше, даже если агент ещё не закончил."
+      ? "Не ждать текущую задачу fix.zip / fixit.zip? Очередь пойдёт дальше, даже если агент ещё не закончил."
       : "Не ждать агентов в очереди? Задачи уйдут, даже если агент ещё не закончил прежнюю.";
     openAppConfirmBar(text, function(){
       var n = mod.queueRelease(kind);
@@ -28260,7 +28269,7 @@
   }
   // разделитель очереди на вкладке «Задачи в работе»: kind — «plain» | «fix»
   function buildWorkQueueSectionHtml(kind, list, withSpacer){
-    var label = kind === "fix" ? "Очередь fix.zip" : "Очередь";
+    var label = kind === "fix" ? "Очередь fix.zip / fixit.zip" : "Очередь";
     return '<div class="task-queue-sep" data-queue="' + kind + '" title="' + label + ' (удерживайте — не ждать)"><span class="task-queue-sep-label">' + label + '</span><span class="task-queue-sep-line"></span></div>' +
       '<div class="task-list task-grid-list task-queue-list" data-queue="' + kind + '">' + list.map(function(t){ return buildTaskRowHtml(t); }).join("") + (withSpacer ? TASK_LIST_BOTTOM_SPACER_HTML : "") + '</div>';
   }
@@ -28274,8 +28283,8 @@
       var rec = m[t.id], off = getTaskWorkState(t) === "off";
       var q = (rec && (rec.q === "plain" || rec.q === "fix") && !off) ? rec.q : "";
       if(q){ out[q].push(t); return; }
-      if(!off && t.c.claudePlan && typeof t.c.claudePlan === "object"){ planned[t.c.claudePlan.mode === "plain" ? "plain" : "fix"].push(t); return; } // запланированные — за ждущими в оболочке
-      if(rec && rec.m === "fix" && !off && !rec.done && t.c.checked !== true && now - (rec.t || 0) < CLAUDE_FIX_RUN_MAX_MS){ running.push(t); return; }
+      if(!off && t.c.claudePlan && typeof t.c.claudePlan === "object"){ planned[claudeModeQueue(t.c.claudePlan.mode)].push(t); return; } // запланированные — за ждущими в оболочке
+      if(rec && (rec.m === "fix" || rec.m === "fixit") && !off && !rec.done && t.c.checked !== true && now - (rec.t || 0) < CLAUDE_FIX_RUN_MAX_MS){ running.push(t); return; }
       out.active.push(t);
     });
     var byTime = function(a, b){ return ((m[a.id] && m[a.id].t) || 0) - ((m[b.id] && m[b.id].t) || 0); };
@@ -28354,10 +28363,10 @@
   var autoSendHold = {};                         // id вкладки → когда отдали
   var autoSendWaitToast = {};                    // «id:срок» → показали ли «свободных агентов нет»
   function claudeLastMode(){
-    try{ return localStorage.getItem(CLAUDE_LAST_MODE_KEY) === "plain" ? "plain" : "fix"; }catch(e){ return "fix"; }
+    try{ return claudeModeNorm(localStorage.getItem(CLAUDE_LAST_MODE_KEY)); }catch(e){ return "fix"; }
   }
   function claudeLastModeSave(mode){
-    try{ localStorage.setItem(CLAUDE_LAST_MODE_KEY, mode === "plain" ? "plain" : "fix"); }catch(e){}
+    try{ localStorage.setItem(CLAUDE_LAST_MODE_KEY, claudeModeNorm(mode)); }catch(e){}
     claudeSchedTouch(); // режим по умолчанию изменился — у уже сообщённых оболочке задач он мог быть другим
   }
   function autoSendShortText(task){
@@ -28454,7 +28463,7 @@
     if(isGroupTaskId(id) && isGroupTasksReadOnly()) return finish("skip", "Задача " + q + " не отправлена агенту: общие задачи сейчас только для чтения");
     if(now - at > AUTO_SEND_LATE_MAX_MS) return finish("skip", "Задача " + q + " не отправлена агенту: время прошло больше суток назад");
     if(getTaskWorkState(cur) !== "off" && !claudeTaskPlanned(cur)) return finish("skip", "Задача " + q + " уже в работе — по часам повторно не отправляю");
-    var planMode = claudeTaskPlanned(cur) ? (cur.c.claudePlan.mode === "plain" ? "plain" : "fix") : claudeLastMode(); // запланированная уходит в том режиме, в каком её ставили
+    var planMode = claudeTaskPlanned(cur) ? claudeModeNorm(cur.c.claudePlan.mode) : claudeLastMode(); // запланированная уходит в том режиме, в каком её ставили
     if(!mod || typeof mod.pickFreeTab !== "function" || typeof mod.canSendTask !== "function" || !mod.canSendTask()){
       return finish("skip", "Отправка задачи агенту работает только в приложении (APK) с обновлённой оболочкой");
     }
@@ -28463,7 +28472,7 @@
       return true;
     });
     // недоделанная (+N+) задача по часам уходит своему агенту в тот же диалог, а не любому свободному
-    var mkDue = planMode === "fix" ? claudeTaskMarkTarget(cur) : null;
+    var mkDue = planMode !== "plain" ? claudeTaskMarkTarget(cur) : null;
     // токены своего агента ещё не сбросились (срок был поставлен по оценке) и/или сейчас перерыв «Агенты не должны работать»:
     // ждём и показываем на часах настоящее время — когда агент реально начнёт (токены вернутся, и перерыв кончится)
     var holdAt = 0;
@@ -28564,7 +28573,7 @@
       if(!cur || cur.c.checked === true) return;
       if(isGroupTaskId(id) && isGroupTasksReadOnly()) return;
       if(getTaskWorkState(cur) !== "off" && !claudeTaskPlanned(cur)) return;
-      var planMode = claudeTaskPlanned(cur) ? (cur.c.claudePlan.mode === "plain" ? "plain" : "fix") : claudeLastMode();
+      var planMode = claudeTaskPlanned(cur) ? claudeModeNorm(cur.c.claudePlan.mode) : claudeLastMode();
       var plain = planMode === "plain" || claudeIsHelloText(cur.c.text || "");
       if(!plain && claudeTaskMarkTarget(cur)) return; // «+N+»: своему агенту в тот же диалог — страницей
       var raw = claudeMarkStrip(String(cur.c.text || "")).trim();
@@ -28575,7 +28584,7 @@
       var tab = claudeSchedPickTab(at, virt);
       if(!tab) return; // к сроку свободного агента нет — страница подождёт освобождения
       virt[tab] = at;
-      out.push({id: id, at: at, tab: tab, plain: plain, text: raw});
+      out.push({id: id, at: at, tab: tab, plain: plain, fixit: !plain && planMode === "fixit", text: raw});
       owned[id] = true;
     });
     return {list: out, owned: owned};
@@ -28606,11 +28615,11 @@
   function claudeApplyScheduledDispatch(id, tabId, mode, pre){
     var task = getTaskById(id), mod = window.ClaudeTabMod;
     if(!task || !mod) return false;
-    var qKind = mode === "plain" ? "plain" : "fix";
+    var qKind = claudeModeQueue(mode);
     var old = claudeTaskMapLoad()[id];
     var plan = claudeTaskPlanned(task) ? task.c.claudePlan : null;
     var prev = old && old.prev !== undefined ? old.prev : (plan && plan.prev !== undefined ? plan.prev : (task.c.inWork || false));
-    claudeTaskMapSet(id, tabId, prev, pre.st === "queued" ? qKind : "", false, qKind);
+    claudeTaskMapSet(id, tabId, prev, pre.st === "queued" ? qKind : "", false, claudeModeNorm(mode));
     if(task.c.claudePlan){
       if(task.c.remindAt === task.c.claudePlan.at) task.c.remindAt = null;
       delete task.c.claudePlan;
@@ -28636,7 +28645,7 @@
         var id = String(r.id || ""), cur = getTaskById(id);
         if(!cur || cur.c.checked === true) return;            // задачи уже нет — оболочка отдала её агенту, отмечать нечего
         var label = autoSendShortText(cur), tabId = String(r.tab || ""), sentAt = Number(r.sentAt) || Date.now();
-        if(!claudeApplyScheduledDispatch(id, tabId, r.plain ? "plain" : "fix", {st: r.st, sentAt: sentAt})) return;
+        if(!claudeApplyScheduledDispatch(id, tabId, (r.plain ? "plain" : (r.fixit ? "fixit" : "fix")), {st: r.st, sentAt: sentAt})) return;
         try{ clearTaskReminder(id); }catch(e1){}
         var n = mod.tabIds().indexOf(tabId) + 1;
         try{

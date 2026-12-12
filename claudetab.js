@@ -1,5 +1,6 @@
 /* ===========================================================================
    claudetab.js
+   Версия: 3.17 (12.12) — проект swipeglide (архив fixit.zip): `canFixit()`, `queueTask(…, plain, resume, mode)` / `queueTaskResume(…, mode)` с mode = "fixit" (мост claudeQueueTaskMode); на экране «Агенты» — кнопка «Закоммитить fixit.zip» под кнопкой fix.zip (мост commitFixitZip / commitFixitZipState, итог — «Последний результат» блока fixit); queueState возвращает mode "fixit". Откат: claudetab.js 3.16.
    Версия: 3.16 (12.12) — экран «Агенты», в самом низу: заголовок «Отправить всем агентам», под ним поле для текста и кнопка «Отправить». Текст уходит каждому агенту обычной задачей (без архива репозитория) в новый диалог через очередь оболочки (`queueTask`, режим «plain»): свободному агенту — сразу, занятому — когда освободится (очередь живёт в оболочке и идёт сама). Не получают текст агенты, выключенные вручную (серые) и те, у кого ждут токены (`tokenWaitEnd`); экран пишет, кому и почему не ушло. Набранный текст не пропадает при переходе в «i» и назад, после отправки поле очищается. Итоги этих отправок разбирает сам экран (`allOwn` в `taskPoll`), а не `my.js`, иначе на каждого агента всплывал бы тост. Откат: claudetab.js 3.15.
    Версия: 3.15 (11.12) — файлы задачи (видео, документы и любые другие) уходят агенту вместе с архивом и картинками: `canSendFiles()` (в оболочке есть мосты `claudeTaskFile*`) и `uploadTaskFile(file)` → Promise со ссылкой `ref` (файл передаётся оболочке кусками по 384 КБ, не целиком; в списке вложений `sendTask`/`queueTask` он идёт записью {name, mime, ref} вместо {name, mime, b64}). Откат: claudetab.js 3.14.
    Версия: 3.14 (10.12) — список агентов и отключённых (серых) уходит оболочке для запросов со второго устройства, которые она выполняет без страницы (my.js `__ltAgentInboxWatchRefresh`, AgentInbox.kt 2.0): вызывается при добавлении/удалении вкладки (`saveTabs`) и при переключении агента (`toggleOff`). Откат: claudetab.js 3.13.
@@ -722,7 +723,7 @@
   // «Отправить всем «Привет»»: оболочка (AgentHello) шлёт «Привет» в новый чат каждого свободного агента. Агента это не занимает —
   // он по-прежнему считается незадействованным, — но у него сразу идёт окно токенов 5 ч 1 мин: через это время токены обновятся.
   var agentsOpen = false, agentsTimer = null, agentsMsg = "";
-  function stopAgentsTimer(){ if(agentsTimer){ clearInterval(agentsTimer); agentsTimer = null; } if(commitPoll){ clearTimeout(commitPoll); commitPoll = null; } }
+  function stopAgentsTimer(){ if(agentsTimer){ clearInterval(agentsTimer); agentsTimer = null; } if(commitPoll){ clearTimeout(commitPoll); commitPoll = null; } if(commitFixitPoll){ clearTimeout(commitFixitPoll); commitFixitPoll = null; } }
   function helloBridge(){
     var b = window.LifeTrackerNative;
     return (b && typeof b.claudeHelloAll === "function" && typeof b.claudeHelloState === "function") ? b : null;
@@ -775,6 +776,7 @@
     paintRestStatus();
     paintHelloStatus();
     paintCommit();
+    paintCommitFixit();
     markWaiting();
   }
   // only — id одного агента (кнопка «Привет» в его клетке); без него — всем, у кого «Привета» ещё нет
@@ -835,6 +837,41 @@
     try{ ok = !!b.commitFixZip(); }catch(e){ ok = false; }
     if(!ok && msg){ msg.textContent = "Предыдущий коммит ещё идёт."; }
     paintCommit();
+  }
+  // ---------- «Закоммитить fixit.zip» (проект swipeglide) ----------
+  // Как «Закоммитить fix.zip», но архив fixit.zip из «Загрузок» уходит в репозиторий блока «Автокоммит fixit.zip» (мост commitFixitZip / commitFixitZipState).
+  var commitFixitSince = 0, commitFixitPoll = null;
+  function commitFixitBridge(){
+    var b = window.LifeTrackerNative;
+    return (b && typeof b.commitFixitZip === "function" && typeof b.commitFixitZipState === "function") ? b : null;
+  }
+  function paintCommitFixit(){
+    var btn = document.getElementById("claudeCommitFixitBtn"), msg = document.getElementById("claudeCommitFixitMsg");
+    if(!btn || !msg) return;
+    var b = commitFixitBridge(), st = {};
+    if(b){ try{ st = JSON.parse(b.commitFixitZipState() || "{}") || {}; }catch(e){ st = {}; } }
+    var busy = !!st.busy;
+    btn.disabled = busy;
+    btn.textContent = busy ? "Коммичу…" : "Закоммитить fixit.zip";
+    if(busy){
+      if(!commitFixitPoll) commitFixitPoll = setTimeout(function(){ commitFixitPoll = null; paintCommitFixit(); }, 700);
+      return;
+    }
+    var last = st.last;
+    if(commitFixitSince && last && last.time >= commitFixitSince){
+      var t = String(last.text || "");
+      msg.textContent = last.status === "ok" ? ("Закоммичено: " + t + ".") : last.status === "nothing" ? "Нечего коммитить: всё из fixit.zip уже в репозитории." : ("Не удалось: " + t + ".");
+    }
+  }
+  function commitFixit(){
+    var b = commitFixitBridge(), msg = document.getElementById("claudeCommitFixitMsg");
+    if(!b){ if(msg) msg.textContent = "Нужна обновлённая оболочка приложения."; return; }
+    commitFixitSince = Date.now() - 1000;
+    if(msg) msg.textContent = "";
+    var ok = false;
+    try{ ok = !!b.commitFixitZip(); }catch(e){ ok = false; }
+    if(!ok && msg){ msg.textContent = "Предыдущий коммит ещё идёт."; }
+    paintCommitFixit();
   }
   // ---------- «Отправить всем агентам» ----------
   // Внизу экрана «Агенты»: поле и кнопка «Отправить». Текст уходит каждому агенту обычной задачей (без архива репозитория) в новый диалог через очередь
@@ -1171,6 +1208,8 @@
     lastAgentsHtml = "";
     commitSince = 0;
     if(commitPoll){ clearTimeout(commitPoll); commitPoll = null; }
+    commitFixitSince = 0;
+    if(commitFixitPoll){ clearTimeout(commitFixitPoll); commitFixitPoll = null; }
     c.innerHTML =
       '<h3 class="common-tab-title">Агенты Claude</h3>' +
       '<div class="task-info-body">' +
@@ -1178,6 +1217,8 @@
         '<div class="claude-agents-msg" id="claudeHelloMsg"></div>' +
         '<button type="button" class="claude-pick-mode" id="claudeCommitBtn">Закоммитить fix.zip</button>' +
         '<div class="claude-agents-msg" id="claudeCommitMsg"></div>' +
+        '<button type="button" class="claude-pick-mode" id="claudeCommitFixitBtn">Закоммитить fixit.zip</button>' +
+        '<div class="claude-agents-msg" id="claudeCommitFixitMsg"></div>' +
         '<div class="claude-agents-grid" id="claudeAgentsList"></div>' +
         '<h4 class="claude-rest-title">Агенты не должны работать</h4>' +
         '<div class="claude-agents-note">Сверху — начало перерыва, снизу — конец. Нажмите на день, чтобы включить или выключить перерыв в этот день. Кнопка «+» под днём — время, в которое в этот день недели всем агентам автоматически уйдёт «Привет» (нажмите на добавленное время, чтобы изменить, на «×» — убрать).</div>' +
@@ -1195,6 +1236,7 @@
       '</div>';
     document.getElementById("claudeHelloAllBtn").addEventListener("click", function(){ agentsMsg = ""; sendHelloAll(); });
     document.getElementById("claudeCommitBtn").addEventListener("click", commitFix);
+    document.getElementById("claudeCommitFixitBtn").addEventListener("click", commitFixit);
     var allTa = document.getElementById("claudeAllText");
     allTa.value = allDraft; // набранное не пропадает при переходе в «i» и обратно
     allTa.addEventListener("input", function(){ allDraft = allTa.value; });
@@ -1228,6 +1270,7 @@
         item(ICON_AGENTS, "«Агенты не должны работать»: под каждым днём недели — начало и конец перерыва (по умолчанию ПН–ПТ с 15:00 до 21:00). Нажмите на время, чтобы изменить, на название дня — чтобы выключить или включить перерыв в этот день. В перерыв задачи fix.zip, отправленные агентам или поставленные на это время, не уходят сразу, а встают в очередь и с концом перерыва отправляются по одной по мере продвижения очереди. Это работает и при заблокированном телефоне. Переписываться с агентами в чатах, отправлять «Обычную задачу» и «Привет» можно в любое время.") +
         item(ICON_SEND, "«Привет» по расписанию: нажмите «+» под днём недели и выберите время — в это время в этот день недели «Привет» уйдёт всем агентам сам, в фоне, при свёрнутом приложении и заблокированном телефоне. Приложение открывать не нужно: оно держит страницы агентов в фоне и отправляет «Привет» само, экран не включается. Для этого нужно разрешение «Поверх других приложений» (на Xiaomi/HyperOS — ещё «Автозапуск» и «Всплывающие окна в фоне»). После перезагрузки телефона расписание восстанавливает приложение; на Xiaomi/HyperOS это надёжно только с виджетом «Стопка QR-карточек» на рабочем столе — добавьте его, иначе откройте приложение один раз после включения телефона. Если приложение остановлено принудительно («Остановить» в настройках Android), будильники пропадают — это ограничение системы: откройте приложение, и расписание восстановится. Агент, который работает над задачей или у которого кончились токены, получит «Привет» позже — повтор идёт до 2 часов. Если время пропущено, потому что телефон был выключен (не больше 2 часов назад), «Привет» уйдёт при следующем запуске. Итог последней отправки виден под графиком.") +
         item(ICON_SEND, "«Закоммитить fix.zip»: берёт самый свежий fix.zip из папки «Загрузки» и коммитит его в репозиторий так же, как автокоммит (настройки и токен — те же). Итог виден под кнопкой. Если у приложения нет доступа ко всем файлам, откроется экран настроек: выдайте доступ и нажмите кнопку ещё раз.") +
+        item(ICON_SEND, "«Закоммитить fixit.zip»: то же для проекта swipeglide — самый свежий fixit.zip из папки «Загрузки» коммитится в репозиторий из блока «Автокоммит fixit.zip (swipeglide)» (настройки на вкладке загрузок, токен общий с fix.zip). Нужна для первого коммита swipeglide и если файл не пришёл сам.") +
         item(ICON_SEND, "«Отправить всем агентам» (внизу экрана): впишите текст и нажмите «Отправить» — он уйдёт каждому агенту обычной задачей в новый диалог, без архива репозитория. Свободному агенту — сразу, занятому — когда освободится. Не получат текст агенты, выключенные вручную (серые), и те, у кого ждут токены; под кнопкой написано, кому и почему не ушло. После отправки поле очищается.") +
         item(ICON_PLUS, "У каждого агента своя кнопка. «Привет» (не закрашена) — нажмите, и «Привет» уйдёт только этому агенту. Закрашена — «Привет» ушёл (или агенту дали задачу), на кнопке время, когда токены сбросятся; повторно её нажать нельзя.") +
       '</div>' +
@@ -1335,7 +1378,7 @@
     var b = window.LifeTrackerNative;
     return !!(canSendTask() && b && typeof b.claudeQueueTask === "function" && typeof b.claudeQueueState === "function" && typeof b.claudeQueueCancel === "function");
   }
-  // ждущие в очереди: массив [{id, tab, mode: "fix" | "plain", sending}] по порядку; null — спросить не удалось
+  // ждущие в очереди: массив [{id, tab, mode: "fix" | "fixit" | "plain", sending}] по порядку; null — спросить не удалось
   function queueState(){
     var b = window.LifeTrackerNative;
     if(!canQueue()) return null;
@@ -1503,14 +1546,22 @@
     var b = window.LifeTrackerNative;
     return !!(canQueue() && b && typeof b.claudeQueueTaskResume === "function");
   }
-  function queueTaskResume(tabId, taskId, text, images){ return queueTask(tabId, taskId, text, images, false, true); }
-  function queueTask(tabId, taskId, text, images, plain, resume){
+  // задачи проекта swipeglide (mode «fixit», архив fixit.zip) идут через отдельный мост claudeQueueTaskMode; без него (старая оболочка) не отправляются
+  function canFixit(){
+    var b = window.LifeTrackerNative;
+    return !!(canQueue() && b && typeof b.claudeQueueTaskMode === "function");
+  }
+  function queueTaskResume(tabId, taskId, text, images, mode){ return queueTask(tabId, taskId, text, images, false, true, mode); }
+  function queueTask(tabId, taskId, text, images, plain, resume, mode){
     var b = window.LifeTrackerNative;
     if(!canQueue() || typeof taskId !== "string" || !/^[A-Za-z0-9]{1,64}$/.test(taskId)) return "";
-    if(resume && !canResume()) return "";
+    var fixit = mode === "fixit" && !plain;
+    if(fixit && !canFixit()) return "";
+    if(resume && !fixit && !canResume()) return "";
     var st = "";
     try{
-      st = resume
+      if(fixit) st = String(b.claudeQueueTaskMode(String(tabId || MAIN), taskId, String(text || ""), JSON.stringify(images || []), "fixit", !!resume) || "");
+      else st = resume
         ? String(b.claudeQueueTaskResume(String(tabId || MAIN), taskId, String(text || ""), JSON.stringify(images || [])) || "")
         : String(b.claudeQueueTask(String(tabId || MAIN), taskId, String(text || ""), JSON.stringify(images || []), !!plain) || "");
     }catch(e){ st = ""; }
@@ -1630,7 +1681,7 @@
   }
 
   var api = { hasColumn: hasColumn, onRowChange: null, focusTab: focusTab, render: render, toggleAgents: toggleAgents, onSwitch: onSwitch, hide: hide,
-    tabIds: tabIds, pickFreeTab: pickFreeTab, nextFreeAt: nextFreeAt, tokenWaitEnd: tokenWaitEnd, isOff: isOff, toggleOff: toggleOff, canSendTask: canSendTask, netOnline: netOnline, canSendImages: canSendImages, canSendFiles: canSendFiles, uploadTaskFile: uploadTaskFile, canSendPlain: canSendPlain, sendTask: sendTask, canQueue: canQueue, canResume: canResume, queueTask: queueTask, queueTaskResume: queueTaskResume, queueState: queueState, queueCancel: queueCancel, queueRelease: queueRelease, restState: restState, restEndAt: restEndAt, afterRest: afterRest, pollResults: pollResults, ensureStyle: ensureStyle, tabIconHtml: tabIconHtml, onTaskResult: null, onTaskCommit: null, onTaskStop: null };
+    tabIds: tabIds, pickFreeTab: pickFreeTab, nextFreeAt: nextFreeAt, tokenWaitEnd: tokenWaitEnd, isOff: isOff, toggleOff: toggleOff, canSendTask: canSendTask, netOnline: netOnline, canSendImages: canSendImages, canSendFiles: canSendFiles, uploadTaskFile: uploadTaskFile, canSendPlain: canSendPlain, sendTask: sendTask, canQueue: canQueue, canResume: canResume, canFixit: canFixit, queueTask: queueTask, queueTaskResume: queueTaskResume, queueState: queueState, queueCancel: queueCancel, queueRelease: queueRelease, restState: restState, restEndAt: restEndAt, afterRest: afterRest, pollResults: pollResults, ensureStyle: ensureStyle, tabIconHtml: tabIconHtml, onTaskResult: null, onTaskCommit: null, onTaskStop: null };
   api.canScheduleSend = canScheduleSend; api.scheduledSet = scheduledSet; api.scheduledCancel = scheduledCancel; api.scheduledArmed = scheduledArmed; api.scheduledTake = scheduledTake;
   api.pickFreeTabAt = pickFreeTabAt; api.noteDispatched = noteDispatched; api.onBeforePoll = null; api.onLastSent = null;
   window.ClaudeTabMod = api;

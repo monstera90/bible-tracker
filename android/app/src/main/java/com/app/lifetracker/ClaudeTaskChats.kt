@@ -1,4 +1,5 @@
 package com.app.lifetracker
+// Версия: 2.2 (12.12) — [RESUME_TEXT_FIXIT] и [FIXIT_NOTE]: задача проекта swipeglide просит у агента `fixit.zip` (не fix.zip), в том числе при «доделать в том же диалоге». Откат: ClaudeTaskChats.kt 2.1.
 // Версия: 2.1 (07.12) — [forget]: оболочка забывает чат задачи, если claude.ai его больше не открывает (удалён): следующая «доделка» уйдёт в новый диалог, а не будет биться в закрытую дверь. Откат: ClaudeTaskChats.kt 2.0.
 // Версия: 2.0 (05.12)
 // Версия: 1.1 (02.12) — остановка несёт номер агента (`n`, как в острове): страница ставит +N+ по нему, если сама не нашла вкладку в своём списке. Откат: ClaudeTaskChats.kt 1.0.
@@ -13,6 +14,12 @@ import org.json.JSONObject
 object ClaudeTaskChats {
     /** Текст, который уходит агенту в прежний диалог вместе со свежим архивом репозитория. */
     const val RESUME_TEXT = "Доделай работу и примени диффы к обновленному репозиторию (прилагается). Отдай для скачивания fix.zip"
+
+    /** То же для проекта swipeglide: архив называется fixit.zip, не fix.zip. */
+    const val RESUME_TEXT_FIXIT = "Доделай работу и примени диффы к обновленному репозиторию swipeglide (прилагается swipeglide-main.zip). Отдай для скачивания fixit.zip (именно fixit.zip, не fix.zip): только изменённые и новые файлы целиком, пути от корня репозитория swipeglide."
+
+    /** Дописывается к тексту новой задачи swipeglide: чтобы агент назвал результат fixit.zip, а не fix.zip (проект bible-tracker использует fix.zip). */
+    const val FIXIT_NOTE = "Проект: swipeglide (мобильная клавиатура, прилагается swipeglide-main.zip). Результат отдай для скачивания архивом fixit.zip — именно fixit.zip, не fix.zip: только изменённые и новые файлы целиком, пути от корня репозитория swipeglide."
 
     class Chat(val tabId: String, val path: String)
 

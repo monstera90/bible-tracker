@@ -1,4 +1,5 @@
 package com.app.lifetracker
+// Версия: 1.2 (12.12) — репозиторий с хешем SHA-256 (swipeglide): идентификаторы объектов в коде нигде не предполагаются 40-значными (SHA берётся из ответов GitHub как есть); если Git Data API для такого репозитория отвечает ошибкой, причина показывается понятно (в тексте ошибки есть пометка про SHA-256), а не молчаливым сбоем. Откат: GitHubCommit.kt 1.1.
 // Версия: 1.1 (25.11) — `commit(..., onProgress)`: ход коммита (запросов сделано / всего) для кольца шага 4 в острове. Откат: GitHubCommit.kt 1.0.
 // Версия: 1.0 (24.11) — ТЗ «автокоммит fix.zip» (TASK_AUTO_COMMIT.md): разбор и проверка архива, коммит в ветку через Git Data API GitHub.
 
@@ -209,7 +210,9 @@ object GitHubCommit {
                 401 -> "токен GitHub отклонён (401)"
                 403 -> "доступ запрещён (403)" + (if (msg.isNotEmpty()) ": $msg" else "")
                 404 -> "репозиторий или ветка не найдены (404): проверьте owner/repo/branch и права токена"
-                else -> "GitHub ${r.code}" + (if (msg.isNotEmpty()) ": $msg" else "")
+                else -> "GitHub ${r.code}" + (if (msg.isNotEmpty()) ": $msg" else "") +
+                    // репозитории с хешем SHA-256 поддерживаются Git Data API не везде: если ошибка про формат объектов / хеш — подсказываем причину
+                    (if (Regex("sha-?256|object.?format|hash", RegexOption.IGNORE_CASE).containsMatchIn(msg)) " (возможно, репозиторий создан с хешем SHA-256: GitHub может не поддерживать для него этот способ коммита)" else "")
             }
             throw GhError(reason)
         }

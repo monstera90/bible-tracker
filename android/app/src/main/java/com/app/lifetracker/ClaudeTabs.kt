@@ -1,4 +1,5 @@
 package com.app.lifetracker
+// Версия: 3.6 (12.12) — [sendTask] с fixit = true (задача проекта swipeglide): скачивается архив репозитория swipeglide (адрес из настроек блока «Автокоммит fixit.zip»), агента просят отдать fixit.zip ([ClaudeTaskChats.FIXIT_NOTE] / [ClaudeTaskChats.RESUME_TEXT_FIXIT]); запуск в острове помечается fixit. Нет owner / repo — понятная ошибка. Откат: ClaudeTabs.kt 3.5.
 // Версия: 3.5 (07.12) — [sendTask]: архив репозитория скачивается с повторами ([downloadRetrying]); один сбой связи больше не убивает отправку «доделать в том же диалоге». Откат: ClaudeTabs.kt 3.4.
 // Версия: 3.4 (06.12) — причина «нет токенов» в [sendScheduledHello] берётся из [AgentHelloSchedule.WHY_NO_TOKENS]: по ней расписание откладывает «Привет» агенту без токенов. Откат: ClaudeTabs.kt 3.3.
 // Версия: 3.3 (05.12) — остановка «токены кончились» отключает автопродление запуска ([AgentRuns.Run.autoRenew]): задачу теперь ставит в очередь «ждёт агента N» страница (my.js 169.9) и в назначенное время отправляет в тот же диалог со свежим архивом; «Дальше» от автопродления в этот же момент мешало бы. Откат: ClaudeTabs.kt 3.2.
@@ -138,7 +139,7 @@ class ClaudeTabs(private val appCtx: Context) {
      * Сундучок у задачи: в фоне скачать свежий архив репозитория и отправить его вместе с текстом [text] в новый диалог вкладки [id]
      * (текущая вкладка не меняется). true — задача принята; итог (успех/причина сбоя) страница забирает через [ClaudeTaskResults] по [reqId].
      */
-    fun sendTask(id: String?, reqId: String?, text: String?, imagesJson: String? = null, plain: Boolean = false, resume: Boolean = false): Boolean {
+    fun sendTask(id: String?, reqId: String?, text: String?, imagesJson: String? = null, plain: Boolean = false, resume: Boolean = false, fixit: Boolean = false): Boolean {
         val rid = reqId ?: return false
         if (!REQ_RE.matches(rid)) return false
         if (!NetState.online(appCtx)) return false // нет интернета: агенту задачу не отправляем (очередь ждёт сети, страница скажет об этом)
@@ -157,12 +158,13 @@ class ClaudeTabs(private val appCtx: Context) {
             val ch = try { ClaudeTaskChats.get(appCtx, rid) } catch (e: Exception) { null }
             if (ch != null && ch.tabId == want) {
                 resumePath = ch.path
-                body = ClaudeTaskChats.RESUME_TEXT
+                body = if (fixit) ClaudeTaskChats.RESUME_TEXT_FIXIT else ClaudeTaskChats.RESUME_TEXT
                 imgJson = null // картинки задачи в том чате уже есть
             }
             AgentRuns.supersede(rid) // остановленный запуск этой задачи (красный крестик) больше не держит агента и очередь
         }
-        AgentRuns.start(want, rid, plain = plain) // плашка агента в острове: шаг 1; у обычной задачи один шаг — «Claude думает», потом галочка
+        if (fixit && !plain && resumePath == null) body = (body + "\n\n" + ClaudeTaskChats.FIXIT_NOTE).take(MAX_TASK_CHARS + 600) // новая задача swipeglide: имя архива-ответа — fixit.zip
+        AgentRuns.start(want, rid, plain = plain, fixit = fixit && !plain) // плашка агента в острове: шаг 1; у обычной задачи один шаг — «Claude думает», потом галочка
         InAppIsland.ensureBackground(appCtx)
         // один раз: без исключения из экономии батареи Doze замораживает агентов при долгом простое экрана; системное окно — только при открытом окне приложения
         val win = ClaudeRuntime.window
@@ -175,14 +177,22 @@ class ClaudeTabs(private val appCtx: Context) {
                     ClaudeTaskResults.add(rid, false, "не удалось принять картинки задачи: " + (e.message ?: "ошибка"))
                     return@Thread
                 }
+                // fixit.zip: архив репозитория swipeglide (адрес из настроек); bible-tracker скачивается как раньше
+                val zipUrl: String = if (fixit && !plain) {
+                    AutoCommit.fixitArchiveUrl(appCtx) ?: run {
+                        images.forEach { try { it.file.delete() } catch (x: Exception) { } }
+                        ClaudeTaskResults.add(rid, false, "в блоке «Автокоммит fixit.zip (swipeglide)» не заданы owner и repo")
+                        return@Thread
+                    }
+                } else ClaudeTaskZip.URL_MAIN
                 val zip: File? = if (plain) null else try {
-                    ClaudeTaskZip.downloadRetrying(appCtx.cacheDir, rid)
+                    ClaudeTaskZip.downloadRetrying(appCtx.cacheDir, rid, url = zipUrl)
                 } catch (e: Exception) {
                     images.forEach { try { it.file.delete() } catch (x: Exception) { } }
                     ClaudeTaskResults.add(rid, false, "не удалось скачать репозиторий: " + (e.message ?: "нет сети"))
                     return@Thread
                 }
-                ClaudeRuntime.ui { tab.enqueueTask(rid, body, zip, images, plain, resumePath) }
+                ClaudeRuntime.ui { tab.enqueueTask(rid, body, zip, images, plain, resumePath, fixit && !plain) }
             } catch (e: Exception) {
                 ClaudeTaskResults.add(rid, false, "не удалось отправить: " + (e.message ?: "ошибка"))
             }

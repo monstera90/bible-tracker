@@ -1,4 +1,5 @@
 package com.app.lifetracker
+// Версия: 5.1 (12.12) — запуск знает свой вид ([Run.fixit]): задача проекта swipeglide ждёт и принимает `fixit.zip` вместо `fix.zip` (шаг 3 называется «fixit.zip»); в остальном ведёт себя как fix.zip (очередь, ожидание, +N+, пауза после коммита). [awaitingFixit] / [peekFixit] подсказывают странице и перехвату скачивания, какой архив ждать. Откат: AgentRuns.kt 5.0.
 // Версия: 5.0 (11.12)
 // Версия: 4.2 (07.12) — [resolveUncommitted]: успешный коммит fix.zip снимает красные плашки «!» (ошибка после «Claude думает», fix.zip мог не закоммититься) той же вкладки, а ручной коммит из «Загрузок» — всех: они больше не висят и не держат очередь fix.zip. Откат: AgentRuns.kt 4.1.
 // Версия: 4.1 (07.12) — красный крестик «токены кончились» сам закрывается через [TOKEN_STOP_CLOSE_MS] (10 с): уходит из острова и перестаёт держать очередь fix.zip ([fixBusy]) — следующая задача сразу идёт другому агенту, решения человека ждать не нужно. Сам агент остаётся занятым ([tabBusy]) до времени снятия лимита: его задачу (+N+) страница доделает ему же в тот же диалог, автопродление работает как раньше. Откат: AgentRuns.kt 4.0.
@@ -160,7 +161,7 @@ object AgentRuns {
         s.save(sb.toString())
     }
 
-    class Run(val id: Long, val tabId: String, val reqId: String, val startedAt: Long, val plain: Boolean = false) {
+    class Run(val id: Long, val tabId: String, val reqId: String, val startedAt: Long, val plain: Boolean = false, @Volatile var fixit: Boolean = false) {
         @Volatile var step = STEP_REPO
         @Volatile var frac = -1f // доля шага 0..1; -1 — неизвестна (кольцо-загрузка)
         @Volatile var state = ST_RUN
@@ -191,8 +192,8 @@ object AgentRuns {
     private val seq = AtomicLong(0L)
 
     /** Задача ушла в работу: шаг 1. */
-    fun start(tabId: String, reqId: String, now: Long = System.currentTimeMillis(), plain: Boolean = false): Run {
-        val r = Run(seq.incrementAndGet(), tabId, reqId, now, plain)
+    fun start(tabId: String, reqId: String, now: Long = System.currentTimeMillis(), plain: Boolean = false, fixit: Boolean = false): Run {
+        val r = Run(seq.incrementAndGet(), tabId, reqId, now, plain, fixit && !plain)
         if (plain) r.step = STEP_THINK // у обычной задачи один шаг — «Claude думает»
         list.add(r)
         while (list.size > MAX_KEPT) {
@@ -251,8 +252,9 @@ object AgentRuns {
      * (например, задачу отправляли руками) — заводим запуск без задачи. Дальше он на шаге 3.
      * [reqHint] — id задачи, чей чат сейчас открыт на странице ([ClaudeTaskChats.reqOf]); пусто — чат не опознан.
      */
-    fun beginFix(tabId: String, now: Long = System.currentTimeMillis(), reqHint: String = ""): Run {
-        val r = fixTarget(tabId, reqHint, now) ?: start(tabId, "", now)
+    fun beginFix(tabId: String, now: Long = System.currentTimeMillis(), reqHint: String = "", fixit: Boolean = false): Run {
+        val r = fixTarget(tabId, reqHint, now) ?: start(tabId, "", now, fixit = fixit)
+        r.fixit = fixit // пришёл именно этот архив — по нему и называется запуск
         if (r.state != ST_RUN) { // остановленный запуск довели руками или он доработал сам — снова идёт
             r.state = ST_RUN
             r.text = ""
@@ -618,6 +620,12 @@ object AgentRuns {
      */
     fun awaitingFix(tabId: String): Boolean = list.any { !it.plain && it.tabId == tabId && it.state == ST_RUN && it.step == STEP_THINK }
 
+    /** Тот запуск вкладки, что ждёт ответ, — задача swipeglide (ждёт fixit.zip, а не fix.zip). Страница (auto_fix.js) по этому ищет карточку нужного имени. */
+    fun awaitingFixit(tabId: String): Boolean = list.any { !it.plain && it.fixit && it.tabId == tabId && it.state == ST_RUN && it.step == STEP_THINK }
+
+    /** Какой архив ждёт запуск, которому достанется пришедший zip без имени ([fixTarget]): true — fixit.zip. Ничего не меняет. */
+    fun peekFixit(tabId: String, reqHint: String = "", now: Long = System.currentTimeMillis()): Boolean = fixTarget(tabId, reqHint, now)?.fixit ?: false
+
     /** Агент (вкладка Claude [tabId]) занят: у него есть запуск, который не закончился. Новую задачу ему отправлять нельзя — она откроет новый чат поверх рабочего. */
     fun tabBusy(tabId: String, now: Long = System.currentTimeMillis()): Boolean {
         failStale(now)
@@ -764,17 +772,17 @@ object AgentRuns {
     fun title(r: Run): String = when (r.state) {
         ST_DONE -> if (r.plain) "Готово" else "Закоммичено"
         ST_NOTHING -> "Нечего коммитить"
-        ST_ERROR -> if (r.plain) "Ошибка" else "Ошибка · " + stepName(r.step)
+        ST_ERROR -> if (r.plain) "Ошибка" else "Ошибка · " + stepName(r.step, r.fixit)
         ST_NO_TOKENS -> "Задача не выполнена"
         ST_NEXT -> "Нужно нажать «Далее»"
         ST_ASK -> "Claude задал вопрос"
-        else -> stepName(r.step)
+        else -> stepName(r.step, r.fixit)
     }
 
-    private fun stepName(step: Int): String = when (step) {
+    private fun stepName(step: Int, fixit: Boolean = false): String = when (step) {
         STEP_REPO -> "Репозиторий"
         STEP_THINK -> "Claude думает"
-        STEP_DOWNLOAD -> "fix.zip"
+        STEP_DOWNLOAD -> if (fixit) "fixit.zip" else "fix.zip"
         else -> "Коммит"
     }
 

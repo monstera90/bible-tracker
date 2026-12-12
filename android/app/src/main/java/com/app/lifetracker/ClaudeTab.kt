@@ -1,4 +1,5 @@
 package com.app.lifetracker
+// Версия: 5.1 (12.12) — задача swipeglide (TaskJob.fixit): вложение называется swipeglide-main.zip, страница отправки получает `fixit`; перехват скачивания и автоскачивание ждут fixit.zip у запуска, которому оно принадлежит ([AgentRuns.peekFixit] / [AgentRuns.awaitingFixit]). Откат: ClaudeTab.kt 5.0.
 // Версия: 5.0 (12.12) — при разворачивании приложения мелькало окно, где работает агент, и только потом появлялось место, где человек был. Причина: [onAppVisible] сразу возвращал WebView агента из окна-насеста под главную страницу ([renderBehind]), а главная страница после возврата ещё не успела нарисоваться — сквозь неё несколько кадров был виден агент. Теперь WebView остаётся в насесте (он невидим и продолжает получать кадры), пока главное окно не сообщит, что страница нарисована ([ClaudeWindow.whenPageDrawn]), и только потом встаёт на место ([finishReturn]); страховка — [RETURN_MAX_MS]. Если человек зашёл на вкладку Claude раньше, [show] возвращает WebView сразу. Откат: ClaudeTab.kt 4.5.
 // Версия: 4.5 (10.12) — отправка задачи ждёт скрипт дольше (TASK_TIMEOUT_MS 4 → 10 мин): send_task.js 1.7 повторно прикрепляет архив, если он не загрузился или в чате помечен «Больше недоступно», и пишет агенту заново; раньше такая отправка обрывалась по таймауту. Откат: ClaudeTab.kt 4.4.
 // Версия: 4.4 (07.12) — «доделать в том же диалоге»: если claude.ai уводит с адреса прежнего чата на /new (чат удалён), оболочка забывает этот чат ([ClaudeTaskChats.forget]) — повтор задачи уйдёт в новый диалог. Откат: ClaudeTab.kt 4.3.
@@ -301,7 +302,7 @@ class ClaudeTab(private val appCtx: Context, val tabId: String = MAIN_ID) {
     }
 
     // ---------- отправка задачи в новый диалог ----------
-    private class TaskJob(val reqId: String, val text: String, val zip: File?, val images: List<ClaudeTaskImage> = emptyList(), val plain: Boolean = false, val resumePath: String? = null) {
+    private class TaskJob(val reqId: String, val text: String, val zip: File?, val images: List<ClaudeTaskImage> = emptyList(), val plain: Boolean = false, val resumePath: String? = null, val fixit: Boolean = false) {
         /** Адрес чата (/chat/…), который страница назвала после отправки (нужен у обычной задачи). */
         @Volatile var chatPath = ""
         @Volatile var gen = 0
@@ -326,8 +327,8 @@ class ClaudeTab(private val appCtx: Context, val tabId: String = MAIN_ID) {
     private var job: TaskJob? = null
 
     /** Поток интерфейса. Задачи одной вкладки идут по очереди: каждая — в свой новый чат. */
-    fun enqueueTask(reqId: String, text: String, zip: File?, images: List<ClaudeTaskImage> = emptyList(), plain: Boolean = false, resumePath: String? = null) {
-        taskQueue.addLast(TaskJob(reqId, text, zip, images, plain, resumePath))
+    fun enqueueTask(reqId: String, text: String, zip: File?, images: List<ClaudeTaskImage> = emptyList(), plain: Boolean = false, resumePath: String? = null, fixit: Boolean = false) {
+        taskQueue.addLast(TaskJob(reqId, text, zip, images, plain, resumePath, fixit))
         if (job == null) nextTask()
     }
 
@@ -905,7 +906,7 @@ class ClaudeTab(private val appCtx: Context, val tabId: String = MAIN_ID) {
                 if (j.done || j.gen != myGen) return@Thread
                 val imgs = JSONArray()
                 j.images.forEach { imgs.put(JSONObject().put("name", it.name).put("type", it.mime)) }
-                val cfg = JSONObject().put("reqId", j.reqId).put("text", j.text).put("name", if (zip != null) ClaudeTaskZip.FILE_NAME else "").put("plain", j.plain).put("resume", j.resumePath != null).put("images", imgs).put("attempt", j.attempt).toString()
+                val cfg = JSONObject().put("reqId", j.reqId).put("text", j.text).put("name", if (zip != null) (if (j.fixit) ClaudeTaskZip.FILE_NAME_FIXIT else ClaudeTaskZip.FILE_NAME) else "").put("plain", j.plain).put("fixit", j.fixit).put("resume", j.resumePath != null).put("images", imgs).put("attempt", j.attempt).toString()
                 ClaudeRuntime.ui {
                     if (!j.done && j.gen == myGen) view?.evaluateJavascript("window.__ltTaskStart(" + cfg + ")", null)
                 }
@@ -1077,7 +1078,7 @@ class ClaudeTab(private val appCtx: Context, val tabId: String = MAIN_ID) {
                     val taken = if (inPlainChat(v)) false else try {
                         // чат на странице известен (задача ушла в него из приложения) — fix.zip достанется запуску именно этой задачи, а не самому давнему запуску вкладки
                         val hint = try { ClaudeTaskChats.reqOf(appCtx, tabId, chatPathOf(v.url)) } catch (e: Exception) { "" }
-                        AutoCommit.intercept(appCtx, v, PageDownloadLogic.pageFileName(disposition, mime), url, ua, mime, cookieMgr(), expected, tabId, hint)
+                        AutoCommit.intercept(appCtx, v, PageDownloadLogic.pageFileName(disposition, mime), url, ua, mime, cookieMgr(), expected, tabId, hint, AgentRuns.peekFixit(tabId, hint))
                     } catch (e: Exception) { false }
                     if (!taken) {
                         try { window?.downloadPageFile(v, url, ua, disposition, mime, v.url, "set2s_10", cookieMgr()) } catch (e: Exception) { } // без окна файл со страницы не сохраняется: fix.zip забирает AutoCommit выше
@@ -1217,7 +1218,7 @@ class ClaudeTab(private val appCtx: Context, val tabId: String = MAIN_ID) {
                     } catch (e: Exception) { }
                 }
                 // Автоскачивание fix.zip (auto_fix.js): свежая настройка в страницу и ошибка скрипта — в «Последний результат».
-                v.evaluateJavascript("window.__ltFixCfg={enabled:" + (AutoCommit.autoClickReady(appCtx) && !inPlainChat(v)) + ",waiting:" + AgentRuns.awaitingFix(tabId) + "};(window.__ltFix?window.__ltFix.status():null)") { raw ->
+                v.evaluateJavascript("window.__ltFixCfg={enabled:" + (AutoCommit.autoClickReady(appCtx, AgentRuns.awaitingFixit(tabId)) && !inPlainChat(v)) + ",waiting:" + AgentRuns.awaitingFix(tabId) + ",fixit:" + AgentRuns.awaitingFixit(tabId) + "};(window.__ltFix?window.__ltFix.status():null)") { raw ->
                     try {
                         if (raw != null && raw.startsWith("{")) {
                             val o = JSONObject(raw)
@@ -1225,7 +1226,7 @@ class ClaudeTab(private val appCtx: Context, val tabId: String = MAIN_ID) {
                             if (sq != fixSeq) {
                                 fixSeq = sq
                                 val err = o.optString("error", "")
-                                if (err.isNotEmpty()) AutoCommit.recordNote(appCtx, err)
+                                if (err.isNotEmpty()) AutoCommit.recordNote(appCtx, err, AgentRuns.awaitingFixit(tabId))
                             }
                         }
                     } catch (e: Exception) { }
@@ -1248,7 +1249,7 @@ class ClaudeTab(private val appCtx: Context, val tabId: String = MAIN_ID) {
         } catch (e: Exception) {
             return
         }
-        v.evaluateJavascript("window.__ltFixCfg={enabled:" + (AutoCommit.autoClickReady(appCtx) && !inPlainChat(v)) + ",waiting:" + AgentRuns.awaitingFix(tabId) + "};\n" + script, null)
+        v.evaluateJavascript("window.__ltFixCfg={enabled:" + (AutoCommit.autoClickReady(appCtx, AgentRuns.awaitingFixit(tabId)) && !inPlainChat(v)) + ",waiting:" + AgentRuns.awaitingFix(tabId) + ",fixit:" + AgentRuns.awaitingFixit(tabId) + "};\n" + script, null)
     }
 
     /** Скрипт состояния чата (agent_state.js): токены кончились / инструменты кончились — для плашки агента в острове. */

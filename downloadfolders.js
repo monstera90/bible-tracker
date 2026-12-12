@@ -1,6 +1,7 @@
 /* ===========================================================================
    downloadfolders.js
-   Версия: 1.2 (24.11)
+   Версия: 1.3 (12.12)
+    1.3 (12.12): блок «Автокоммит fixit.zip (swipeglide)» под блоком fix.zip: owner / repo / branch, переключатель и «Последний результат» второго проекта (мост autoCommitFixitGet / autoCommitFixitSave); токен общий с fix.zip. Откат: downloadfolders.js 1.2.
    1.2 (24.11): в подсказке блока «Автокоммит» сказано про автоскачивание карточки fix.zip (auto_fix.js).
    1.1 (24.11): блок «Автокоммит fix.zip» внизу вкладки (ТЗ TASK_AUTO_COMMIT.md): токен GitHub, owner / repo / branch, переключатель и «Последний результат». Всё решает оболочка (AutoCommit.kt через мост: autoCommitGet / autoCommitSave / autoCommitSetToken); токен уходит в оболочку и страницей не хранится (ни в localStorage, ни в my.js). Откат: downloadfolders.js 1.0.
    1.0 (22.11): вкладка «Сохранение загрузок» (set2s_17, кнопка settingsTabSet2Btn17; рядом с «Системой» в ряду «Настройки и статистика»).
@@ -30,6 +31,10 @@
   function acBridge(){
     var b = window.LifeTrackerNative;
     return (b && typeof b.autoCommitGet === "function" && typeof b.autoCommitSave === "function" && typeof b.autoCommitSetToken === "function") ? b : null;
+  }
+  function fxBridge(){
+    var b = window.LifeTrackerNative;
+    return (b && typeof b.autoCommitFixitGet === "function" && typeof b.autoCommitFixitSave === "function") ? b : null;
   }
   function esc(s){
     return String(s == null ? "" : s).replace(/[&<>"']/g, function(c){
@@ -165,6 +170,52 @@
       '</div>';
   }
 
+  // Блок «Автокоммит fixit.zip (swipeglide)»: второй проект. Настройки свои (owner / repo / branch, переключатель, результат), токен — общий с блоком fix.zip.
+  function fxSection(keep){
+    var b = fxBridge();
+    if(!b){
+      return '<div class="dlf-h">Автокоммит fixit.zip (swipeglide)</div><div class="dlf-hint">Нужно обновить приложение (APK): блок работает только с обновлённой оболочкой.</div>';
+    }
+    var a = null;
+    try{ a = JSON.parse(b.autoCommitFixitGet() || "{}"); }catch(e){ a = null; }
+    if(!a) a = {};
+    var last = a.last || {};
+    var lastLine = "—";
+    if(last.time){
+      var mark = last.status === "ok" ? "✓ " : (last.status === "error" ? "✗ " : "");
+      lastLine = fmtTime(last.time) + " — " + mark + (last.text || last.status || "");
+    }
+    var owner = keep.owner != null ? keep.owner : (a.owner || "");
+    var repo = keep.repo != null ? keep.repo : (a.repo || "");
+    var branch = keep.branch != null ? keep.branch : (a.branch || "main");
+    var tokenHint = a.tokenSet ? "Токен общий с блоком fix.zip (задан). У него должен быть доступ и к репозиторию swipeglide (Contents: write)." : "Токен не задан: введите его в блоке «Автокоммит fix.zip» выше — он общий.";
+    return '<div class="dlf-h">Автокоммит fixit.zip (swipeglide)</div>' +
+      '<div class="dlf-hint">Задачи проекта swipeglide (мобильная клавиатура) уходят агенту с архивом этого репозитория, а в ответ агент отдаёт fixit.zip: приложение само скачивает его и коммитит в указанную ветку. fix.zip (bible-tracker) от этого не меняется. Пока owner и repo не заданы или переключатель выключен, задачи fixit.zip не отправляются.</div>' +
+      '<div class="dlf-row" id="fxBox">' +
+        '<div class="dlf-top"><div class="dlf-name">Автокоммит fixit.zip</div>' +
+        '<label class="dlf-switch"><span>Включено</span><input type="checkbox" id="fxEnabled"' + (a.enabled === true ? " checked" : "") + '></label></div>' +
+        '<div class="dlf-hint">' + esc(tokenHint) + '</div>' +
+        '<div class="dlf-add"><input type="text" id="fxOwner" placeholder="owner" value="' + esc(owner) + '" autocomplete="off" autocapitalize="off" spellcheck="false"></div>' +
+        '<div class="dlf-add"><input type="text" id="fxRepo" placeholder="repo" value="' + esc(repo) + '" autocomplete="off" autocapitalize="off" spellcheck="false"></div>' +
+        '<div class="dlf-add"><input type="text" id="fxBranch" placeholder="branch (main)" value="' + esc(branch) + '" autocomplete="off" autocapitalize="off" spellcheck="false"></div>' +
+        '<div class="dlf-btns"><button type="button" class="dlf-btn main" data-act="fx-save">Сохранить</button></div>' +
+        '<div class="dlf-over">Последний результат: ' + esc(lastLine) + '</div>' +
+      '</div>';
+  }
+  function fxRead(){
+    function v(id){ var el = document.getElementById(id); return el ? el.value : null; }
+    return { owner: v("fxOwner"), repo: v("fxRepo"), branch: v("fxBranch") };
+  }
+  function fxSave(){
+    var b = fxBridge(); if(!b) return;
+    var f = fxRead();
+    var cb = document.getElementById("fxEnabled");
+    var ok = false;
+    try{ ok = !!b.autoCommitFixitSave(f.owner || "", f.repo || "", f.branch || "", cb ? !!cb.checked : false); }catch(e){ ok = false; }
+    setStatus(ok ? "Настройки автокоммита fixit.zip сохранены." : "Не удалось сохранить настройки автокоммита fixit.zip.", ok ? "ok" : "err");
+    render();
+  }
+
   function acRead(){
     function v(id){ var el = document.getElementById(id); return el ? el.value : null; }
     return { owner: v("acOwner"), repo: v("acRepo"), branch: v("acBranch"), token: v("acToken") };
@@ -213,6 +264,7 @@
     if(oldInput) keepInput = oldInput.value;
     var acKeep = document.getElementById("acOwner") ? acRead() : {};
     var acTokenKeep = acKeep.token || "";
+    var fxKeep = document.getElementById("fxOwner") ? fxRead() : {};
     var rows = "";
     for(var i = 0; i < st.categories.length; i++) rows += catRow(st.categories[i], st);
     var rules = "";
@@ -238,6 +290,7 @@
           '<button type="button" class="dlf-btn main" data-act="add">Добавить формат</button></div>' +
         replaceHtml +
         acSection(acKeep) +
+        fxSection(fxKeep) +
         '<div class="dlf-status ' + statusCls + '" id="dlFoldersStatus">' + esc(statusText) + '</div>' +
       '</div>';
     var inp = document.getElementById("dlFoldersAddInput");
@@ -280,6 +333,7 @@
     if(!t || t.nodeType !== 1) return;
     var act = t.getAttribute("data-act");
     var key = keyOf(t);
+    if(act === "fx-save"){ fxSave(); return; }
     if(act === "ac-save"){ acSave(false); return; }
     if(act === "ac-clear"){ acSave(true); return; }
     if(act === "add"){ addRule(false); return; }
@@ -310,6 +364,7 @@
     var b = bridge(); if(!b) return;
     var t = ev.target;
     if(t && t.id === "acEnabled"){ acSave(false); return; }
+    if(t && t.id === "fxEnabled"){ fxSave(); return; }
     if(!t || !t.classList || !t.classList.contains("dlf-cb")) return;
     var key = keyOf(t);
     if(!key) return;

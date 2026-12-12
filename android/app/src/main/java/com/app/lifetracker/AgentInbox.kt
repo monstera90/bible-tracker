@@ -1,4 +1,5 @@
 package com.app.lifetracker
+// Версия: 2.1 (12.12) — запись ящика может быть задачей fixit.zip (swipeglide): режим `m` = "fixit" ([Entry.fixit]) уходит в очередь и в итог для страницы (поле `fixit`). Откат: AgentInbox.kt 2.0.
 // Версия: 2.0 (10.12) — запрос агенту со второго устройства основное устройство выполняет само, без страницы и без открытия приложения. Причина жалобы «агент не начинает, пока не открою приложение»: оболочка лишь будила страницу, а при закрытом приложении окно из фона система (MIUI) молча не пускала — оставалось уведомление «откройте приложение». Теперь запись ящика несёт зашифрованный текст задачи ({t, n, m, x}: x — AES-256-GCM, ключ SHA-256(syncId), как у личных задач), оболочка расшифровывает его и отдаёт очереди ([ClaudeQueue.submit]) выбранного агента — так же, как отправку по часам ([ScheduledSend]). Итог кладётся в ящик итогов ([doneJson]); страница при следующем запуске отмечает задачу и снимает запрос, не отправляя её второй раз ([ack]). Страница по-прежнему хозяин сложных случаев (картинки, «+N+», «молния», «любой свободный агент», отключённый агент, открытое приложение). Откат: AgentInbox.kt 1.0, AgentInboxTest.kt 1.0.
 // Версия: 1.0 (05.12) — «ящик запросов агенту»: задачу, отданную агенту со второго устройства, основное устройство забирало только когда приложение открывали (страница в свёрнутом приложении спит и в облако не ходит). Теперь второе устройство, отдавая задачу, кладёт в облако крошечную запись /syncs/<код>/claudeInbox/<id задачи> = {t, n}, а основное устройство раз в ~10 минут — в том же будильнике, что и опрос общих задач ([GroupWatcher], [NotifyReceiver.ACTION_POLL]) — спрашивает у облака только эту ветку (обычно «null», несколько байт). Есть запись — оболочка будит страницу ([TaskSendWake.wake] с [WAKE_JS]): страница синхронизируется, забирает запрос и отправляет задачу агенту обычным путём (claudeRemoteProcess в my.js), затем удаляет запись из ящика. Если окна нет, приложение открывается само (нужно «Поверх других приложений»), иначе — уведомление «откройте приложение». Откат: удалить файл и его вызовы из NotifyReceiver / GroupWatcher / NativeBridge, TaskSendWake.kt и MainActivity.kt прежних версий.
 
@@ -25,7 +26,7 @@ object AgentInboxLogic {
     const val MAX_WAKES = 4
 
     /** n — номер агента (0 — любой свободный: это решает страница), plain — обычная задача, x — зашифрованный текст (пусто — оболочка задачу не отправляет). */
-    class Entry(val id: String, val t: Long, val n: Int = 0, val x: String = "", val plain: Boolean = false) {
+    class Entry(val id: String, val t: Long, val n: Int = 0, val x: String = "", val plain: Boolean = false, val fixit: Boolean = false) {
         /** Новая отправка той же задачи (другая метка t) считается новой записью — счёт бужений начинается заново. */
         val key: String get() = "$id@$t"
     }
@@ -171,7 +172,7 @@ object AgentInbox {
 
     private fun addDone(ctx: Context, e: AgentInboxLogic.Entry, tab: String, st: String) = synchronized(lock) {
         val all = readDone(ctx)
-        all.put(JSONObject().put("id", e.id).put("t", e.t).put("tab", tab).put("plain", e.plain).put("st", st).put("sentAt", System.currentTimeMillis()))
+        all.put(JSONObject().put("id", e.id).put("t", e.t).put("tab", tab).put("plain", e.plain).put("fixit", e.fixit).put("st", st).put("sentAt", System.currentTimeMillis()))
         val trimmed = JSONArray()
         for (k in maxOf(0, all.length() - MAX_DONE) until all.length()) trimmed.put(all.get(k))
         prefs(ctx).edit().putString(K_DONE, trimmed.toString()).apply()
@@ -247,7 +248,7 @@ object AgentInbox {
         holdCpu(ctx, CPU_MS)
         val tabs = try { ClaudeRuntime.get(ctx) } catch (ex: Throwable) { null }
         if (tabs == null) return false
-        val st = try { ClaudeQueue.submit(tabs, tabId, e.id, text, null, e.plain) } catch (ex: Throwable) { "" }
+        val st = try { ClaudeQueue.submit(tabs, tabId, e.id, text, null, e.plain, false, e.fixit) } catch (ex: Throwable) { "" }
         if (st.isEmpty()) return false
         markHandled(ctx, e.key)
         addDone(ctx, e, tabId, st)
@@ -298,7 +299,7 @@ object AgentInbox {
                 val id = keys.next()
                 val o = obj.optJSONObject(id)
                 val t = o?.optLong("t", 0L) ?: 0L
-                entries.add(AgentInboxLogic.Entry(id, t, o?.optInt("n", 0) ?: 0, o?.optString("x") ?: "", o?.optString("m") == "plain"))
+                entries.add(AgentInboxLogic.Entry(id, t, o?.optInt("n", 0) ?: 0, o?.optString("x") ?: "", o?.optString("m") == "plain", o?.optString("m") == "fixit"))
             }
             val wakes = readWakes(ctx)
             val verdict = AgentInboxLogic.decide(entries, System.currentTimeMillis(), wakes)

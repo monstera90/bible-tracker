@@ -1,4 +1,5 @@
 /* auto_fix.js
+    Версия: 2.0 (12.12) — задачи проекта swipeglide: карточка называется fixit.zip (`fixit (1).zip`, `fixit-1.zip`); какое имя искать, подсказывает оболочка (`window.__ltFixCfg.fixit`). fix.zip и fixit.zip не путаются: регулярные выражения не пересекаются. Откат: auto_fix.js 1.9.
    Версия: 1.9 (03.12) — ожидание между нажатием на карточку fix.zip и нажатием «Скачать» сокращено вдвое: WAIT_CLICK_MS 4 с → 2 с, кнопка «Скачать» нажимается сразу, как только открылся просмотр (раньше ждали все 4 с), а ход ожидания проверяется каждые 250 мс (раньше раз в секунду). Откат: auto_fix.js 1.8.
    Версия: 1.8 (01.12) — после окончательной неудачи скрипт не бросает карточку навсегда: пока оболочка сообщает «агент ждёт fix.zip» (`waiting`) и та же карточка на месте, через 90 с попытки начинаются заново (раньше, если страница была скрыта в свёрнутом приложении, шаг 2 висел до ручного скачивания). Откат: auto_fix.js 1.7.
    Версия: 1.7 (01.12) — автоскачивание больше не сдаётся с первой неудачи. Раньше скрипт ждал страницу через setInterval/setTimeout с жёстким лимитом (≈3 с + 12×0,7 с + 6 с); если страница в это время тормозила (рядом шло полноэкранное видео другой вкладки — все страницы приложения делят один процесс рендера, или таймеры скрытой страницы замедлены), лимит истекал, скрипт записывал ошибку, переставлял baseline и больше карточку не трогал: просмотр fix.zip оставался открытым, шаг 2 в острове вис, пока файл не скачивали руками. Теперь: (1) ожидание ведёт tick() по часам (Date.now), а не отдельные таймеры, и его подталкивает kick() оболочки; каждая фаза получает свежее окно с момента, когда страница реально отозвалась; (2) неудача не ставит baseline — карточка остаётся «новой», повтор через 5/10/20/30/60 с (до MAX_TRIES попыток), кнопка «Скачать» ищется в том числе среди уже открытых элементов (просмотр мог остаться открытым с прошлой попытки); (3) подсказка оболочки window.__ltFixCfg.waiting (агент ждёт fix.zip на шаге 2): ответ мог закончиться между двумя тиками замедленной страницы — рост числа карточек тогда не считается историей; (4) страж зависшего busy (3 мин). Откат: auto_fix.js 1.6.
@@ -23,7 +24,13 @@
   "use strict";
   if(window.__ltFix) return;
 
-  var NAME_RE = /^fix(\s*\(\d+\)|-\d+)?\.zip$/i;
+  // fix.zip (bible-tracker) и fixit.zip (swipeglide) — разные имена: «fix…» не подходит под «fixit…» и наоборот. Какое ждём — подсказывает оболочка: __ltFixCfg.fixit
+  var NAME_FIX = /^fix(\s*\(\d+\)|-\d+)?\.zip$/i, NAME_FIXIT = /^fixit(\s*\(\d+\)|-\d+)?\.zip$/i;
+  var TITLE_FIX = /^fix(\s*\(\d+\)|-\d+)?(\.zip)?$/i, TITLE_FIXIT = /^fixit(\s*\(\d+\)|-\d+)?(\.zip)?$/i;
+  function wantFixit(){ var c = window.__ltFixCfg || {}; return !!c.fixit; }
+  function nameRe(){ return wantFixit() ? NAME_FIXIT : NAME_FIX; }
+  function titleRe(){ return wantFixit() ? TITLE_FIXIT : TITLE_FIX; }
+  function lbl(){ return wantFixit() ? "fixit.zip" : "fix.zip"; }
   var DL_RE = /(^|\s)(download|скачать|загрузить)(\s|$)|download|скачать/i;
   var POLL_MS = 1000;
 
@@ -53,13 +60,11 @@
     return !!document.querySelector('button[aria-label*="Stop" i], button[aria-label*="Останов" i]');
   }
 
-  var TITLE_RE = /^fix(\s*\(\d+\)|-\d+)?(\.zip)?$/i;
-
   function inCode(el){ return !!(el.closest && el.closest("code,pre")); }
   function hasTitle(root){
     var list = root.querySelectorAll("div,span,p,a,h1,h2,h3,h4");
     for(var i = 0; i < list.length; i++){
-      if(list[i].children.length === 0 && TITLE_RE.test(txt(list[i]))) return true;
+      if(list[i].children.length === 0 && titleRe().test(txt(list[i]))) return true;
     }
     return false;
   }
@@ -78,7 +83,7 @@
           if(hasTitle(e)){ if(out.indexOf(e) === -1) out.push(e); break; }
           e = e.parentElement;
         }
-      } else if(t.length <= 40 && NAME_RE.test(t)){
+      } else if(t.length <= 40 && nameRe().test(t)){
         var holder = el.parentElement || el;
         if(out.indexOf(holder) === -1 && !out.some(function(c){ return c.contains(el); })) out.push(holder);
       }
@@ -143,7 +148,7 @@
   function done(count){ baseline = count; sawGen = false; stable = 0; busy = false; resetRetry(); save(); }
   var lastFailCount = 0, lastFailAt = 0, REARM_MS = 90000;
   // Окончательная неудача не забывает карточку насовсем: пока агент всё ещё ждёт fix.zip (шаг 2), через REARM_MS попытки начинаются заново (tick).
-  function fail(msg, count){ errText = "автоскачивание fix.zip: " + msg; seq++; lastFailCount = count; lastFailAt = Date.now(); done(count); }
+  function fail(msg, count){ errText = "автоскачивание " + lbl() + ": " + msg; seq++; lastFailCount = count; lastFailAt = Date.now(); done(count); }
   // Диагностика для «Последнего результата»: рисует ли страница кадры (запаркованную за краем экрана Chromium не рисует) и видна ли она.
   var lastRaf = 0;
   function diag(){
@@ -279,7 +284,7 @@
       if(!enabled()){ baseline = -1; resetRetry(); busy = false; return; }
       if(busy){
         if(pend){ advance(); if(busy && Date.now() - busySince <= BUSY_MAX_MS) return; }
-        if(busy && Date.now() - busySince > BUSY_MAX_MS){ errText = "автоскачивание fix.zip: ожидание зависло, начинаю заново"; seq++; busy = false; pend = null; }
+        if(busy && Date.now() - busySince > BUSY_MAX_MS){ errText = "автоскачивание " + lbl() + ": ожидание зависло, начинаю заново"; seq++; busy = false; pend = null; }
         else if(busy) return;
       }
       if(location.pathname !== lastPath){ lastPath = location.pathname; lastFailCount = 0; baseline = -1; sawGen = false; stable = 0; resetRetry(); save(); }
@@ -313,7 +318,7 @@
       } else if(stable >= 4){
         sawGen = false; stable = 0; save();       // ответ закончился без файла
       }
-    }catch(e){ errText = "автоскачивание fix.zip: " + (e && e.message ? e.message : "ошибка"); seq++; busy = false; pend = null; }
+    }catch(e){ errText = "автоскачивание " + lbl() + ": " + (e && e.message ? e.message : "ошибка"); seq++; busy = false; pend = null; }
   }
 
   window.__ltFix = {
