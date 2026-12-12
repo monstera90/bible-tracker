@@ -1,4 +1,5 @@
 package com.app.lifetracker
+// Версия: 22.0 (12.12) — [whenPageDrawn]: сообщает вкладкам Claude, когда главная страница нарисована после возврата в приложение (postVisualStateCallback, API 23+, на старых — выдержка по времени; пока страница грузится — после onPageFinished; не дольше [PAGE_DRAWN_MAX_MS]). Нужно ClaudeTab 5.0: WebView агента возвращается из фонового окна-насеста под главную страницу только тогда, и при разворачивании не мелькает окно агента перед местом, где человек был. Откат: MainActivity.kt 21.2.
 // Версия: 21.2 (10.12) — страница загружается заново или Activity уничтожается: видео из заметок и задач на острове сбрасывается ([AppVideo.end]), чтобы карточка не висела без плеера. Откат: MainActivity.kt 21.1.
 // Версия: 21.1 (09.12) — убраны escalate и вывод окна поверх экрана блокировки (20.9): страница больше не нужна для отправки простой задачи по часам ([ScheduledSend]), а повторные пробуждения лечили симптом. [releaseSendHold] по-прежнему не зависит от истечения удержания. Откат: MainActivity.kt 21.0.
 // Версия: 21.0 (09.12) — [focusPageView]: клавиатурный фокус главному WebView (мост focusPage; вкладка «Стол»). Откат: MainActivity.kt 20.9.
@@ -149,6 +150,10 @@ class MainActivity : ComponentActivity() {
         // Сторож live-update: если пробная версия веб-части не подтвердила запуск (appReady) за это время после
         // загрузки страницы, откатываемся сразу, а не при следующем запуске.
         private const val TRIAL_TIMEOUT_MS = 30_000L
+
+        // Ждём, пока главная страница нарисуется после возврата ([whenPageDrawn]): дольше этого не ждём; после сигнала даём компоновщику ещё немного.
+        private const val PAGE_DRAWN_MAX_MS = 2_000L
+        private const val PAGE_DRAWN_SETTLE_MS = 120L
 
         // Веб-часть использует OPFS (navigator.storage.getDirectory, Chrome 86+): на более старом WebView хранилище не заработает.
         // На Android 5.0-7.x WebView обновляется через Google Play («Android System WebView» / Chrome).
@@ -335,6 +340,7 @@ class MainActivity : ComponentActivity() {
         override val webHost: FrameLayout get() = this@MainActivity.webHost
         override val siteSelectionMenu: SiteSelectionMenu get() = this@MainActivity.siteSelectionMenu
         override fun setSiteKeyboardOverlay(enabled: Boolean) { this@MainActivity.setSiteKeyboardOverlay(enabled) }
+        override fun whenPageDrawn(done: () -> Unit) { this@MainActivity.whenPageDrawn(done) }
         override fun forwardHotkey(combo: String) { this@MainActivity.forwardHotkey(combo) }
         override fun handleFileChooser(callback: ValueCallback<Array<Uri>>?, params: WebChromeClient.FileChooserParams?): Boolean =
             this@MainActivity.handleFileChooser(callback, params)
@@ -343,6 +349,41 @@ class MainActivity : ComponentActivity() {
             view: WebView, url: String?, userAgent: String?, contentDisposition: String?, mimeType: String?,
             referer: String?, originTab: String, cookies: android.webkit.CookieManager?
         ): Boolean = DownloadLauncher.handlePage(this@MainActivity, view, url, userAgent, contentDisposition, mimeType, referer, originTab, cookies)
+    }
+
+    /** Страница приложения загружена (onPageFinished) и не начала грузиться заново. */
+    private var mainPageLoaded = false
+    /** Просьба [whenPageDrawn], пришедшая, пока страница ещё грузилась: выполняется в onPageFinished. */
+    private var drawWaiter: (() -> Unit)? = null
+    private var drawSeq = 0L
+
+    /**
+     * Зовёт [done], когда главная страница нарисована: после возврата в приложение Chromium первые кадры ещё не рисует, и всё, что лежит под ним
+     * (WebView агента Claude), просвечивает. Ждём, пока страница загружена и её DOM отрисован ([WebView.postVisualStateCallback]), плюс короткая выдержка;
+     * не дождались за [PAGE_DRAWN_MAX_MS] — зовём всё равно. [done] вызывается один раз.
+     */
+    private fun whenPageDrawn(done: () -> Unit) {
+        var fired = false
+        val fire = Runnable {
+            if (fired) return@Runnable
+            fired = true
+            done()
+        }
+        handler.postDelayed(fire, PAGE_DRAWN_MAX_MS)
+        val ask: () -> Unit = {
+            if (Build.VERSION.SDK_INT >= 23) {
+                try {
+                    webView.postVisualStateCallback(++drawSeq, object : WebView.VisualStateCallback() {
+                        override fun onComplete(requestId: Long) { handler.postDelayed(fire, PAGE_DRAWN_SETTLE_MS) }
+                    })
+                } catch (e: Throwable) {
+                    handler.postDelayed(fire, PAGE_DRAWN_SETTLE_MS)
+                }
+            } else {
+                handler.postDelayed(fire, PAGE_DRAWN_SETTLE_MS * 3) // до API 23 сигнала нет — выдержка по времени
+            }
+        }
+        if (mainPageLoaded) ask() else drawWaiter = ask
     }
 
     /** Вкладка Claude (set2s_10): второй WebView поверх области содержимого; управляется мостом (claude*). Сами вкладки живут в процессе ([ClaudeRuntime]), здесь — они же. */
@@ -1597,6 +1638,7 @@ class MainActivity : ComponentActivity() {
 
             override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
                 pageTrusted = url != null && server.isAppUrl(Uri.parse(url))
+                mainPageLoaded = false
                 AppVideo.end() // плеера прежней страницы больше нет: карточка видео из заметок и задач на острове уходит
                 // Страница загружается заново: её состояние клавиатуры сброшено (высота 0, режим «поверх» выключен).
                 handler.removeCallbacks(keyboardPush)
@@ -1609,6 +1651,8 @@ class MainActivity : ComponentActivity() {
             }
 
             override fun onPageFinished(view: WebView?, url: String?) {
+                mainPageLoaded = true
+                drawWaiter?.let { drawWaiter = null; it() } // вкладки Claude ждали, пока страница загрузится ([whenPageDrawn])
                 if (pageTrusted && !trialWatchdogStarted && url != null && url.startsWith(WebAssetServer.START_URL)) {
                     trialWatchdogStarted = true
                     if (webUpdater.hasTrial()) handler.postDelayed(trialWatchdog, TRIAL_TIMEOUT_MS)

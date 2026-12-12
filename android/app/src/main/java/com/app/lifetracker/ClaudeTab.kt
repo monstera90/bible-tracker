@@ -1,4 +1,5 @@
 package com.app.lifetracker
+// Версия: 5.0 (12.12) — при разворачивании приложения мелькало окно, где работает агент, и только потом появлялось место, где человек был. Причина: [onAppVisible] сразу возвращал WebView агента из окна-насеста под главную страницу ([renderBehind]), а главная страница после возврата ещё не успела нарисоваться — сквозь неё несколько кадров был виден агент. Теперь WebView остаётся в насесте (он невидим и продолжает получать кадры), пока главное окно не сообщит, что страница нарисована ([ClaudeWindow.whenPageDrawn]), и только потом встаёт на место ([finishReturn]); страховка — [RETURN_MAX_MS]. Если человек зашёл на вкладку Claude раньше, [show] возвращает WebView сразу. Откат: ClaudeTab.kt 4.5.
 // Версия: 4.5 (10.12) — отправка задачи ждёт скрипт дольше (TASK_TIMEOUT_MS 4 → 10 мин): send_task.js 1.7 повторно прикрепляет архив, если он не загрузился или в чате помечен «Больше недоступно», и пишет агенту заново; раньше такая отправка обрывалась по таймауту. Откат: ClaudeTab.kt 4.4.
 // Версия: 4.4 (07.12) — «доделать в том же диалоге»: если claude.ai уводит с адреса прежнего чата на /new (чат удалён), оболочка забывает этот чат ([ClaudeTaskChats.forget]) — повтор задачи уйдёт в новый диалог. Откат: ClaudeTab.kt 4.3.
 // Версия: 4.3 (06.12) — у страницы Claude скруглён правый верхний угол на 14 dp (как у вкладок-сайтов, `UserTabs.roundTopRight`): раньше угол страницы был прямым, и у окна без скругления сверху терялся вид «карточки». Откат: ClaudeTab.kt 4.2.
@@ -97,6 +98,8 @@ class ClaudeTab(private val appCtx: Context, val tabId: String = MAIN_ID) {
         private const val KEY_PLAIN_CHATS = "plain_chats"
         private const val MAX_PLAIN_CHATS = 60
         private const val OFFSCREEN_X = 20000f
+        /** Дольше этого WebView не ждёт в насесте сигнала «главная страница нарисована» ([finishReturn] звать всё равно). */
+        private const val RETURN_MAX_MS = 2500L
         /** Безоконная отправка стоит без движения столько при погашенном экране — включаем экран приглушённо ([screenAssist]). */
         private const val SCREEN_ASSIST_AFTER_MS = 20_000L
         /** Экран, включённый страховкой, гаснет сам не позже чем через столько. */
@@ -164,6 +167,7 @@ class ClaudeTab(private val appCtx: Context, val tabId: String = MAIN_ID) {
         rT = (y * d).roundToInt()
         rW = wPx + 2 * crop
         rH = hPx
+        if (returnPending) cancelReturn(v) // человек зашёл на эту вкладку, пока WebView ждал в насесте возврата, — страница нужна сразу
         if (perch == null) {
             (v as? SiteWebView)?.setCrop(crop, crop)
             layoutShown(v)
@@ -558,14 +562,48 @@ class ClaudeTab(private val appCtx: Context, val tabId: String = MAIN_ID) {
     /** Приложение свёрнуто (MainActivity.onStop): страницам, у которых есть работа, нужно окно-насест. */
     fun onAppHidden() {
         val v = view ?: return
+        returnPending = false
+        returnSeq++ // отложенный возврат прошлого разворачивания больше не нужен
         syncRender(v)
     }
 
-    /** Приложение снова на экране (MainActivity.onStart): WebView возвращается из окна-насеста. */
+    /**
+     * Приложение снова на экране (MainActivity.onStart): WebView возвращается из окна-насеста. Если вкладка не открыта, он встаёт ПОД главную
+     * страницу ([renderBehind]), а она в первые кадры после возврата ещё не нарисована — сквозь неё мелькает окно агента, и только потом появляется
+     * место, где человек был. Поэтому WebView остаётся в насесте (невидим, кадры получает), пока главное окно не скажет «страница нарисована».
+     */
     fun onAppVisible() {
+        if (view == null) return
+        val w = window
+        if (perch != null && !shown && w != null) {
+            returnPending = true
+            val seq = ++returnSeq
+            val back = Runnable { if (seq == returnSeq && returnPending) finishReturn() }
+            handler.postDelayed(back, RETURN_MAX_MS) // страховка: сигнала нет — возвращаем всё равно
+            try { w.whenPageDrawn { handler.post(back) } } catch (e: Throwable) { handler.post(back) }
+            return
+        }
+        finishReturn()
+    }
+
+    /** Возврат из насеста отложен до того, как главная страница нарисуется ([onAppVisible]). */
+    private var returnPending = false
+    private var returnSeq = 0
+
+    /** WebView возвращается на место (после ожидания в насесте или сразу). */
+    private fun finishReturn() {
+        returnPending = false
+        returnSeq++
         val v = view ?: return
         perchOff(v)
         syncRender(v)
+    }
+
+    /** Отложенный возврат больше не нужен (вкладку открыли): WebView сразу уходит из насеста на место. */
+    private fun cancelReturn(v: WebView) {
+        returnPending = false
+        returnSeq++
+        perchOff(v)
     }
 
     /**
@@ -585,6 +623,8 @@ class ClaudeTab(private val appCtx: Context, val tabId: String = MAIN_ID) {
      */
     fun onWindowReleased() {
         shown = false
+        returnPending = false
+        returnSeq++ // сигнала от закрытого окна не будет
         val v = view ?: return
         (v as? SiteWebView)?.let { it.selectionListener = null; it.setCrop(0, 0); it.setHoles(emptyList(), 0f) }
         try { v.clearFocus() } catch (e: Exception) { }
@@ -648,7 +688,10 @@ class ClaudeTab(private val appCtx: Context, val tabId: String = MAIN_ID) {
         // Приложение свёрнуто, а у агента есть работа: WebView живёт в окне-насесте (там страница получает кадры), иначе возвращается на место.
         if (hiddenNow() && need) {
             if (perch != null || perchOn(v)) return
-        } else if (perch != null) perchOff(v)
+        } else if (perch != null) {
+            if (returnPending) return // возврат ждёт кадра главной страницы ([onAppVisible]): WebView пока остаётся в насесте
+            perchOff(v)
+        }
         if (host == null) return // окна нет, насеста тоже: WebView отцеплен, класть некуда
         if (shown) return
         if (need) {
