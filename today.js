@@ -1,5 +1,6 @@
 /* ===========================================================================
    today.js
+   Версия: 23.5 (12.12) — длинная карточка ИПКД на большом экране учитывает высоту заголовка дня: берёт не всю высоту ленты, а остаток первой колонки под «Сегодня, …», лишний текст прокручивается внутри карточки. Раньше она не помещалась под заголовком и уезжала во вторую колонку, оставляя первую пустой. Откат: today.js 23.4.
    Версия: 23.4 (11.12) — форма «Быстрая задача» в меню «+» стала такой же, как окно «Создать новую задачу» при долгом нажатии на значок приложения (QuickTaskActivity): поле «Новая задача» на две строки без заголовка и рамки, ниже ряд кнопок — ✕ (отмена), копировать, кружок приоритета (тап: красный → жёлтый → красный, удержание — снять), чемоданчик «в работе» (тап: в работе → нужно проверить → в работе, удержание — снять), часы-напоминание (первый тап «сегодня + 30 минут», дальше плашка даты и времени, удержание — снять), ✓ (сохранить). Кнопки — те же `.task-icon-btn`/`.task-flag-dot`, что в строке задачи. Приоритет, чемоданчик и напоминание уходят в `api.quickTask(текст, время, {flag, work, remindAt})`; плашка напоминания — `api.reminderDialog` (нужен my.js 187.7); без неё кнопки-часов в форме нет. Откат: today.js 23.3.
    Версия: 23.3 (11.12) — в меню «+» новая плитка «Мероприятие» (`newEvent`, нужен calendar.js 19.8). Откат: today.js 23.2.
    Версия: 23.2 (11.12) — на большом экране (колонки) раскрытая группа «N задач выполнено» и длинная карточка мероприятия/помодоро с вложенными отметками больше не уезжают в следующую колонку целиком, оставляя пустое место внизу предыдущей: эти два контейнера теперь можно разрезать по колонкам, а неразрывными остались шапка (она не остаётся одна в низу колонки) и каждая отдельная карточка внутри. У разрезанной длинной карточки заливка, рамка и тень рисуются заново в каждой колонке (`box-decoration-break:clone`). Узкий экран и старый WebView без колонок не затронуты. Откат: today.js 23.1.
@@ -343,6 +344,7 @@
       ".tc.tc-ipkd-long{line-height:1.5;padding:12px 16px 14px 18px;}" +
       ".tc-ipkd::before{content:\"“\";display:none;position:absolute;z-index:-1;left:8px;bottom:-24px;font:700 84px/1 Georgia,serif;color:rgba(141,120,223,.14);pointer-events:none;}" +
       ".tc-ipkd.tc-open::before,.tc-ipkd-long::before{display:block;}" +
+      ".tc-ipkd.tc-ipkd-long.is-clip::before{display:none;}" + // водяная кавычка выступает за низ карточки и добавляла бы лишнюю прокрутку
       ".tc-reg{height:0;overflow:hidden;-webkit-transition:height .22s ease;transition:height .22s ease;}" +
       ".tc-reg-in{padding-top:6px;}" +
       ".today-auto-task.is-done .tc{background-color:#c9ecb0;background-image:none;border-color:#9cdb4e;color:#26401a;}" +
@@ -2546,11 +2548,17 @@
     for(var i = 0; i < faces.length; i++){
       var face = faces[i], par = face.parentNode, W = widths[i];
       if(!(W > 0)) continue;
-      if(face.getAttribute("data-long")){ // длинная карточка ИПКД: не меньше раскрытой, дальше растёт по тексту; выше колонки не бывает — тогда текст внутри прокручивается
-        face.style.minHeight = Math.round(W / ratio) + "px";
+      if(face.getAttribute("data-long")){ // длинная карточка ИПКД: по тексту, но не выше остатка первой колонки под заголовком — тогда текст внутри прокручивается
+        var minH = Math.round(W / ratio);
         face.style.maxHeight = ""; face.style.overflowY = "";
-        var hh = hOn() ? host.clientHeight : 0;
-        if(hh > 80 && face.scrollHeight > hh - 22){ face.style.maxHeight = (hh - 22) + "px"; face.style.overflowY = "auto"; }
+        face.classList.remove("is-clip");
+        var avail = hOn() ? ipkdRoom(host, face) : 0;
+        if(avail > 0) minH = Math.min(minH, avail); // min-height сильнее max-height: на низком экране его тоже ужимаем
+        face.style.minHeight = minH + "px";
+        if(avail > 0 && face.scrollHeight > avail){
+          face.style.maxHeight = avail + "px"; face.style.overflowY = "auto";
+          face.classList.add("is-clip");
+        }
         continue;
       }
       var H = Math.max(Hmin, Math.round(W / ratio / 4)), H4 = Math.max(H * 3, Math.round(W / ratio));
@@ -2576,6 +2584,20 @@
         }
       }
     }
+  }
+  // сколько высоты остаётся длинной карточке ИПКД в первой колонке: вся лента минус заголовок дня над ней и отступы строки. Если карточка выше
+  // этого остатка хоть на пиксель, она неразрывна и целиком уезжает во вторую колонку, а под заголовком остаётся пустота
+  function ipkdRoom(host, face){
+    var hh = host.clientHeight, row = face.closest ? face.closest(".today-ipkd-row") : null;
+    if(!(hh > 80) || !row) return 0;
+    var used = 0, t = document.getElementById("todayTitle");
+    if(t && t.parentNode === host){
+      var mb = parseFloat(window.getComputedStyle(t).marginBottom) || 0;
+      used = t.getBoundingClientRect().bottom - host.getBoundingClientRect().top + mb;
+    }
+    var rcs = window.getComputedStyle(row);
+    used += (parseFloat(rcs.paddingTop) || 0) + (parseFloat(rcs.paddingBottom) || 0);
+    return Math.max(80, Math.floor(hh - used - 4));
   }
   // название и «сейчас» карточки погоды берём из её же разметки (api.weatherMarks отдаёт готовую карточку)
   function wxInfo(html){
