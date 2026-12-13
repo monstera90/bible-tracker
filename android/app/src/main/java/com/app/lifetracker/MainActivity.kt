@@ -1,4 +1,5 @@
 package com.app.lifetracker
+// Версия: 22.2 (13.12) — планшет: строка состояния была не цвета темы (бледно-розовая). На большом экране окно может не уходить под строку состояния (оконный режим, отступ сверху 0), тогда полоса [statusStrip] её не закрывает и цвет берётся из самого окна. Теперь на большом экране (наименьшая сторона от 600 dp) цвет темы ставится ещё и в `window.statusBarColor` ([applyWindowStatusBarColor]); на телефоне поведение прежнее. В журнал «dbg» пишется, какой отступ сверху получило окно. Откат: MainActivity.kt 22.1.
 // Версия: 22.1 (13.12)
 // Версия: 22.0 (12.12) — [whenPageDrawn]: сообщает вкладкам Claude, когда главная страница нарисована после возврата в приложение (postVisualStateCallback, API 23+, на старых — выдержка по времени; пока страница грузится — после onPageFinished; не дольше [PAGE_DRAWN_MAX_MS]). Нужно ClaudeTab 5.0: WebView агента возвращается из фонового окна-насеста под главную страницу только тогда, и при разворачивании не мелькает окно агента перед местом, где человек был. Откат: MainActivity.kt 21.2.
 // Версия: 21.2 (10.12) — страница загружается заново или Activity уничтожается: видео из заметок и задач на острове сбрасывается ([AppVideo.end]), чтобы карточка не висела без плеера. Откат: MainActivity.kt 21.1.
@@ -181,6 +182,7 @@ class MainActivity : ComponentActivity() {
      * прошлого запуска, а при самом первом запуске — цвет темы по умолчанию (как в theme.css).
      */
     private var backdropColor = DEFAULT_STATUS_COLOR
+    private var lastDbgBarsTop = -1
 
     /** Полноэкранный режим, запомненный с прошлого запуска: включается при создании окна, не дожидаясь загрузки страницы. */
     private var bootFullscreen = false
@@ -1103,9 +1105,29 @@ class MainActivity : ComponentActivity() {
             }
         }
         statusStrip.setBackgroundColor(shown)
+        applyWindowStatusBarColor(shown)
         WindowCompat.getInsetsController(window, root).isAppearanceLightStatusBars =
             ColorUtils.calculateLuminance(shown) > 0.5
         rememberBackdrop(color)
+    }
+
+    /**
+     * Большой экран (планшет, развёрнутый складной): окно не всегда уходит под строку состояния (оконный режим системы), отступ
+     * сверху тогда 0, полоса [statusStrip] строку не закрывает, и система красит её сама — цветом по умолчанию из темы Android
+     * (бледно-розовый). Здесь цвет темы отдаём самому окну: если система его учитывает — строка в цвете темы, если нет
+     * (окно под строкой, её закрывает полоса) — ничего не меняется. На телефоне (наименьшая сторона меньше 600 dp) не трогаем:
+     * там всё работает через полосу и прозрачную строку состояния.
+     */
+    @Suppress("DEPRECATION")
+    private fun applyWindowStatusBarColor(color: Int) {
+        try {
+            val large = resources.configuration.smallestScreenWidthDp >= 600
+            if (!large) return
+            window.addFlags(WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS)
+            window.statusBarColor = color
+        } catch (e: Exception) {
+            // цвет строки состояния окну не поставился: остаётся цвет полосы под ней
+        }
     }
 
     /** Читает запомненные с прошлого запуска цвет окна настроек и полноэкранный режим (до buildLayout). */
@@ -1571,6 +1593,10 @@ class MainActivity : ComponentActivity() {
             // В полноэкранном режиме верхняя полоса не нужна совсем: иначе под вырезом камеры остаётся
             // цветная полоса высотой с вырез (режим выреза shortEdges позволяет странице занять и его).
             setStripHeight(statusStrip, if (fullscreen) 0 else bars.top)
+            if (bars.top != lastDbgBarsTop) {
+                lastDbgBarsTop = bars.top
+                dbg("statusbar: sdk=${Build.VERSION.SDK_INT} sw=${resources.configuration.smallestScreenWidthDp}dp barsTop=${bars.top} fullscreen=$fullscreen")
+            }
             // Обычный режим: WebView сжимается до верха клавиатуры. Режим «поверх страницы» (вводит текст задачи/заметки):
             // WebView не сжимается, клавиатура перекрывает его низ, а страница получает её высоту и поднимает текст сама.
             val overlay = keyboardOverlay
