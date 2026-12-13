@@ -1,4 +1,5 @@
 package com.app.lifetracker
+// Версия: 1.6 (13.12) — следующий опрос ACTION_POLL ставится до запросов в сеть, а не после: обрыв долгого приёма больше не рвёт цепочку будильников. Откат: NotifyReceiver.kt 1.5.
 // Версия: 1.5 (05.12) — в опросе по будильнику ACTION_POLL перед общими задачами заглядываем в «ящик запросов агенту» ([AgentInbox.poll]): основное устройство при закрытом приложении замечает задачу, отданную агенту со второго устройства, и будит страницу. Откат: NotifyReceiver.kt 1.4.
 // Версия: 1.4 (22.11) — восстановление после перезагрузки вынесено в BootRestore.run (его же зовут виджет и вход в приложение: на Xiaomi BOOT_COMPLETED приложению часто не приходит). Откат: NotifyReceiver.kt 1.3.
 // Версия: 1.3 (04.11)
@@ -39,6 +40,8 @@ class NotifyReceiver : BroadcastReceiver() {
             }
             ACTION_POLL -> {
                 val pending = goAsync()
+                // следующий опрос — ДО сети: система может оборвать долгий приём (около 10 с), и тогда цепочка будильников пропала бы до открытия приложения
+                try { GroupWatcher.scheduleNextPoll(ctx) } catch (e: Exception) { }
                 Thread {
                     try {
                         try {
@@ -50,11 +53,7 @@ class NotifyReceiver : BroadcastReceiver() {
                     } catch (e: Exception) {
                         NotifyStore.logPoll(ctx, "сбой опроса: " + (e.message ?: e.javaClass.simpleName))
                     } finally {
-                        try {
-                            GroupWatcher.scheduleNextPoll(ctx)
-                        } finally {
-                            pending.finish()
-                        }
+                        pending.finish()
                     }
                 }.start()
             }

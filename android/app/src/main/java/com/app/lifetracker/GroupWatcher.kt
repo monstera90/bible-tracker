@@ -1,4 +1,5 @@
 package com.app.lifetracker
+// Версия: 1.2 (13.12) — пока включён «ящик запросов агенту», опрос раз в 2 минуты вместо 10. Откат: GroupWatcher.kt 1.1.
 // Версия: 1.1 (05.12) — будильник опроса держится и тогда, когда общей группы нет, но включено слежение за «ящиком запросов агенту» ([AgentInbox.active]): тот же будильник раз в ~10 минут служит обоим опросам ([NotifyReceiver.ACTION_POLL]). Без группы опрос общих задач больше не пишет в журнал «нет настроек группы» каждые 10 минут, если работает только ящик. Откат: GroupWatcher.kt без версии.
 
 import android.app.AlarmManager
@@ -31,6 +32,8 @@ object GroupWatcher {
 
     private const val REQUEST_POLL = 5002
     const val POLL_INTERVAL_MS = 10L * 60 * 1000
+    /** Основное устройство ждёт запросы агенту: заглядываем чаще. В режиме Doze система всё равно пускает такой будильник не чаще раза в ~9 минут. */
+    private const val INBOX_POLL_INTERVAL_MS = 2L * 60 * 1000
     private const val MAX_FETCH_PER_POLL = 30
     private const val TIMEOUT_MS = 7000
 
@@ -51,7 +54,7 @@ object GroupWatcher {
             am.cancel(pending)
             return
         }
-        ReminderScheduler.setAlarm(ctx, pending, System.currentTimeMillis() + POLL_INTERVAL_MS)
+        ReminderScheduler.setAlarm(ctx, pending, System.currentTimeMillis() + if (AgentInbox.active(ctx)) INBOX_POLL_INTERVAL_MS else POLL_INTERVAL_MS)
     }
 
     private fun httpGet(url: String): String {

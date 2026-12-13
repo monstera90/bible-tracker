@@ -1,4 +1,5 @@
 package com.app.lifetracker
+// Версия: 35.3 (13.12) — `setAgentInboxWatch` на основном устройстве один раз просит не ограничивать работу в фоне. Откат: NativeBridge.kt 35.2.
 // Версия: 35.6 (13.12)
 // Версия: 35.5 (12.12) — проект swipeglide (архив fixit.zip): `claudeQueueTaskMode(tabId, reqId, text, imagesJson, mode, resume)` (mode "fix" | "fixit" | "plain"), `autoCommitFixitGet` / `autoCommitFixitSave` (настройки блока «Автокоммит fixit.zip», токен общий с autoCommitSetToken), `commitFixitZip` / `commitFixitZipState` (кнопка «Закоммитить fixit.zip»). Версию моста не меняет — страница проверяет наличие методов. Откат: NativeBridge.kt 35.4.
 // Версия: 35.4 (11.12) — мост `beginSaveReplace(name)`: как beginSave, но прежний файл с тем же именем в целевой папке удаляется (без «(1)», «(2)»); им пользуются вкладки с графиками. Откат: NativeBridge.kt 35.3.
@@ -591,6 +592,8 @@ class NativeBridge(private val activity: MainActivity) {
         val ctx = activity.applicationContext
         if (!AgentInbox.setWatch(ctx, json)) return false
         GroupWatcher.scheduleNextPoll(ctx)
+        // основное устройство только принимает задачи и само их не отправляет — без этого окна его могли ни разу не спросить про экономию батареи
+        if (!json.isNullOrEmpty()) activity.runOnUiThread { try { AgentKeepAlive.askBatteryExemptionOnce(activity) } catch (e: Exception) { } }
         return true
     }
 
