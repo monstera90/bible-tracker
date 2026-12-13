@@ -1,5 +1,6 @@
 /* ===========================================================================
    today.js
+   Версия: 23.6 (13.12) — на экране «Сегодня» новая карточка «Год назад»: запись дневника ровно годовой давности (та же дата год назад; на 29 февраля — 28 февраля). Сверху строка со временем записи, по нажатию раскрывается полный текст. Одна запись — одна карточка; встаёт в ленту по времени суток записи. Только для самого экрана «Сегодня» (на экране дня с карты года не показывается). В фильтре «Что показывать» — вид «Год назад»; вид по умолчанию (свёрнутая/раскрытая) — как у записей дневника. Откат: today.js 23.5.
    Версия: 23.5 (12.12) — длинная карточка ИПКД на большом экране учитывает высоту заголовка дня: берёт не всю высоту ленты, а остаток первой колонки под «Сегодня, …», лишний текст прокручивается внутри карточки. Раньше она не помещалась под заголовком и уезжала во вторую колонку, оставляя первую пустой. Откат: today.js 23.4.
    Версия: 23.4 (11.12) — форма «Быстрая задача» в меню «+» стала такой же, как окно «Создать новую задачу» при долгом нажатии на значок приложения (QuickTaskActivity): поле «Новая задача» на две строки без заголовка и рамки, ниже ряд кнопок — ✕ (отмена), копировать, кружок приоритета (тап: красный → жёлтый → красный, удержание — снять), чемоданчик «в работе» (тап: в работе → нужно проверить → в работе, удержание — снять), часы-напоминание (первый тап «сегодня + 30 минут», дальше плашка даты и времени, удержание — снять), ✓ (сохранить). Кнопки — те же `.task-icon-btn`/`.task-flag-dot`, что в строке задачи. Приоритет, чемоданчик и напоминание уходят в `api.quickTask(текст, время, {flag, work, remindAt})`; плашка напоминания — `api.reminderDialog` (нужен my.js 187.7); без неё кнопки-часов в форме нет. Откат: today.js 23.3.
    Версия: 23.3 (11.12) — в меню «+» новая плитка «Мероприятие» (`newEvent`, нужен calendar.js 19.8). Откат: today.js 23.2.
@@ -548,6 +549,7 @@
     { k: "habit",    t: "Привычки" },
     { k: "weather",  t: "Погода" },
     { k: "diary",    t: "Записи дневника" },
+    { k: "yearAgo",  t: "Год назад", s: "запись дневника годовой давности", today: true },
     { k: "photo",    t: "Фото" },
     { k: "voice",    t: "Голосовые записи" },
     { k: "marks",    t: "Отметки дня", s: "главы, цели, заметки, настроение" },
@@ -593,6 +595,7 @@
     if(it.trk) return fltOn("activity");
     if(it.habit) return fltOn("habit");
     if(it.wx) return fltOn("weather");
+    if(it.yearAgo) return fltOn("yearAgo");
     if(it.diaryId) return fltOn("diary");
     if(it.photo) return fltOn("photo");
     if(it.voice) return fltOn("voice");
@@ -997,7 +1000,7 @@
     if(key.indexOf("task:") === 0) return taskKindNow(key.slice(5)) === "done" ? "taskdone" : "task"; // выполненная (отмеченная) — своя настройка
     if(key.indexOf("wx:") === 0) return "weather";
     if(key === "ipkd") return "ipkd";
-    if(key.indexOf("diary:") === 0) return "diary";
+    if(key.indexOf("diary:") === 0 || key.indexOf("yago:") === 0) return "diary";
     if(key.indexOf("photo:") === 0) return "photo";
     if(key.indexOf("stat:") === 0) return "marks";
     if(key.indexOf("auto:") === 0) return "auto";
@@ -1195,6 +1198,23 @@
       if(at < day.start || at >= day.end) return;
       if(!String(x.text || "").trim() && x.id !== diaryActiveId) return;
       out.push({ at: at, text: "", diaryId: String(x.id), up: false });
+    });
+    return out;
+  }
+
+  // ---- «Год назад»: запись дневника ровно годовой давности (только на самом экране «Сегодня»); читать можно, править нельзя — это взгляд в прошлое
+  function yearAgoItems(day, now){
+    var out = [];
+    var y = day.y - 1, last = new Date(y, day.mo + 1, 0).getDate();
+    var from = new Date(y, day.mo, Math.min(day.d, last)).getTime();
+    var to = new Date(y, day.mo, Math.min(day.d, last) + 1).getTime();
+    diaryLoad().forEach(function(x){
+      var at = Number(x.at);
+      if(at < from || at >= to) return;
+      if(!String(x.text || "").trim()) return;
+      var o = new Date(at);
+      var when = day.start + ((o.getHours() * 60 + o.getMinutes()) * 60 + o.getSeconds()) * 1000; // то же время суток, но сегодня
+      out.push({ at: when, text: "", yearAgo: { id: String(x.id), text: String(x.text), was: at }, up: false });
     });
     return out;
   }
@@ -1916,7 +1936,7 @@
   }
   // за прошлый день ни «Привета» агентам, ни задач агентам по часам нет — только то, что было
   function sources(){
-    return viewTs ? [diaryItems, photoItems, voiceItems, eventItems, trackerItems, habitItems, weatherItems, activityItems] : [helloItems, taskItems, diaryItems, photoItems, voiceItems, eventItems, trackerItems, habitItems, weatherItems, activityItems];
+    return viewTs ? [diaryItems, photoItems, voiceItems, eventItems, trackerItems, habitItems, weatherItems, activityItems] : [helloItems, taskItems, diaryItems, yearAgoItems, photoItems, voiceItems, eventItems, trackerItems, habitItems, weatherItems, activityItems];
   }
 
   // ---- вложенность (today.js 19.2): что сделано внутри мероприятия календаря или помодоро — лежит внутри его длинной карточки.
@@ -2949,6 +2969,14 @@
         html += '<div class="tc-wrap today-auto-photo" data-pid="' + esc(ph.id) + '">' + tcCard({
           key: "photo:" + ph.id, cls: "tc-photo", reg: true, icon: "photo", color: KIND.photo, time: tm, title: "Фото", range: tm || "Фото"
         }) + '<div class="tc-reg"><div class="tc-reg-in"><span class="task-img-wrap today-photo-img" data-img-name="' + esc(ph.img) + '">' + icon("photo") + '</span></div></div></div>';
+        return;
+      }
+      if(it.yearAgo){ // «Год назад»: строка со временем записи, в раскрытом виде — весь текст
+        var ya = it.yearAgo, yat = String(ya.text).replace(/\s+/g, " ").trim();
+        html += '<div class="today-auto-tc">' + tcCard({
+          key: "yago:" + ya.id, cls: "tc-yago", icon: "clock", color: KIND.diary, time: hhmm(ya.was), title: yat, meta: "год назад", range: hhmm(ya.was) + " · год назад",
+          detail: '<div class="tc-more-t" style="white-space:pre-wrap;">' + esc(ya.text) + '</div>'
+        }) + '</div>';
         return;
       }
       if(it.diaryId){
