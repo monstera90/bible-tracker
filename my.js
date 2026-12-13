@@ -1,6 +1,7 @@
 /* ===========================================================================
    my.js
    Основная логика приложения «График чтения Библии»
+   Версия: 190.0 (14.12) — «Стол» (desk.js 17.0): страницы-столы для вкладок задач — в `deskTasksApi` добавлены `listTasks(ключ вкладки)` (те же задачи, что показывает вкладка, `getTasksForTab`; общие задачи не берутся; `pid` — привязка к проекту) и `createFreshListTask(ключ)` (новая пустая задача, как кнопка «+» вкладки). Откат: my.js 189.2 и desk.js 16.6.
    Версия: 189.2 (13.12) — форме «Быстрая задача» экрана «Сегодня» (today.js 23.9) отданы `quickTaskProjects()` (последние проекты, тот же список, что `quickTaskProjectsForShell` для окна ярлыка) и параметр `projectId` в `quickTask(текст, время, {flag, work, remindAt, projectId})`: выбранный проект кладётся задаче в `c.nextForProjectId`, если проект ещё жив. Откат: my.js 189.1.
    Версия: 189.1 (13.12)
    Версия: 189.0 (13.12)
@@ -8062,6 +8063,23 @@
         out.push({ id: t.id, text: txt || "Без названия", flagClass: taskFlagClass(t.c.flag), has: !!String(t.c.text || "").trim() });
       });
       return out;
+    },
+    // 190.0: столы-«вкладки» (desk.js 17.0): страница стола может быть привязана не к проекту, а к вкладке задач (read, someday, council, waiting, red, next, inbox).
+    // listTasks — те же невыполненные задачи, что показывает сама вкладка (getTasksForTab), только личные (общие задачи на столе не показываются);
+    // pid — проект, к которому привязана задача (если у него есть своя страница стола, задача лежит там, а не на столе вкладки).
+    listTasks: function(key){
+      var out = [];
+      if(!key) return out;
+      getTasksForTab(key).forEach(function(t){
+        if(isGroupTaskId(t.id)) return;
+        var txt = String(t.c.text || "").replace(/!\[\[[^\]]*\]\]/g, " ").replace(/!\[[^\]]*\]\([^)]*\)/g, " ").replace(/[*_`#>]/g, "").replace(/\s+/g, " ").trim();
+        out.push({ id: t.id, text: txt || "Без названия", flagClass: taskFlagClass(t.c.flag), has: !!String(t.c.text || "").trim(), pid: t.c.nextForProjectId || null });
+      });
+      return out;
+    },
+    // новая пустая задача прямо со стола-вкладки: ровно как кнопка «+» на самой вкладке (createTask: у «Приоритетных» — Inbox с красной отметкой)
+    createFreshListTask: function(key){
+      return createTask(key);
     },
     // Проект страницы стола (desk.js 9.4): у каждой страницы стола свой проект. exists — запись есть (в любой вкладке, в том числе выполненный);
     // deleted — есть именно «надгробие» (задачу удалили; «записи нет» может значить «ещё не пришла»).
