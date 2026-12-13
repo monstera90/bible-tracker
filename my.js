@@ -1,6 +1,7 @@
 /* ===========================================================================
    my.js
    Основная логика приложения «График чтения Библии»
+   Версия: 190.1 (14.12) — «Все задачи проекта» на широких экранах: карточки в 2–4 колонки, как на вкладках задач. Откат: my.js 190.0.
    Версия: 190.0 (14.12) — «Стол» (desk.js 17.0): страницы-столы для вкладок задач — в `deskTasksApi` добавлены `listTasks(ключ вкладки)` (те же задачи, что показывает вкладка, `getTasksForTab`; общие задачи не берутся; `pid` — привязка к проекту) и `createFreshListTask(ключ)` (новая пустая задача, как кнопка «+» вкладки). Откат: my.js 189.2 и desk.js 16.6.
    Версия: 189.2 (13.12) — форме «Быстрая задача» экрана «Сегодня» (today.js 23.9) отданы `quickTaskProjects()` (последние проекты, тот же список, что `quickTaskProjectsForShell` для окна ярлыка) и параметр `projectId` в `quickTask(текст, время, {flag, work, remindAt, projectId})`: выбранный проект кладётся задаче в `c.nextForProjectId`, если проект ещё жив. Откат: my.js 189.1.
    Версия: 189.1 (13.12)
@@ -31610,7 +31611,7 @@
       var linkedHtml = linked.map(function(t){
         return '<div class="task-row" data-id="' + t.id + '"><div class="task-body" data-id="' + t.id + '"></div></div>';
       }).join("");
-      var areaHtml = projectNameHtml + '<div class="task-list">' + linkedHtml +
+      var areaHtml = projectNameHtml + '<div class="task-list task-grid-list">' + linkedHtml +
         (linked.length === 0 ? '' : TASK_LIST_BOTTOM_SPACER_HTML) + '</div>' +
         (linked.length === 0 ? '<div class="task-empty">Пока нет задач, привязанных к проекту.</div>' : '');
       container.innerHTML =
@@ -31753,6 +31754,7 @@
       // виде строка всегда обрезана, разворачивается только на время редактирования (тап).
       var isExpanded = false;
       taskCollapse(id);
+      setTaskRowWide(body, false);
       body.innerHTML =
         '<span class="task-text-view' + (taskInner && taskInner.hasImg ? ' task-has-img' : '') + (isExpanded ? '' : ' task-text-clamped') + '">' + textHtml + '</span>' +
         '<span class="task-actions">' +
@@ -31900,6 +31902,7 @@
       if(!body || !task) return;
       var expandAnchor = taskLiftIsOurs() ? taskRowAnchor(body) : null; // верх строки не должен сдвинуться при разворачивании (ТЗ 22.11)
       flushPendingTaskEdits();
+      setTaskRowWide(body, isBigTaskText(task.c.text) || !!expandedTaskIds[id]);
       var flagClass = taskFlagClass(task.c.flag);
       body.innerHTML =
         '<div class="task-editable" id="taskEditable_' + id + '" contenteditable="true" data-task-id="' + id + '"></div>' +
