@@ -1,4 +1,5 @@
 package com.app.lifetracker
+// Версия: 22.1 (13.12)
 // Версия: 22.0 (12.12) — [whenPageDrawn]: сообщает вкладкам Claude, когда главная страница нарисована после возврата в приложение (postVisualStateCallback, API 23+, на старых — выдержка по времени; пока страница грузится — после onPageFinished; не дольше [PAGE_DRAWN_MAX_MS]). Нужно ClaudeTab 5.0: WebView агента возвращается из фонового окна-насеста под главную страницу только тогда, и при разворачивании не мелькает окно агента перед местом, где человек был. Откат: MainActivity.kt 21.2.
 // Версия: 21.2 (10.12) — страница загружается заново или Activity уничтожается: видео из заметок и задач на острове сбрасывается ([AppVideo.end]), чтобы карточка не висела без плеера. Откат: MainActivity.kt 21.1.
 // Версия: 21.1 (09.12) — убраны escalate и вывод окна поверх экрана блокировки (20.9): страница больше не нужна для отправки простой задачи по часам ([ScheduledSend]), а повторные пробуждения лечили симптом. [releaseSendHold] по-прежнему не зависит от истечения удержания. Откат: MainActivity.kt 21.0.
@@ -1154,11 +1155,16 @@ class MainActivity : ComponentActivity() {
      * Android 5.0-9: системные панели по умолчанию закрашены (тема DeviceDefault), и наши полосы под ними не видны.
      * Делаем строку состояния прозрачной, чтобы был виден цвет шапки страницы. Панель навигации: на Android 8-9 тоже
      * прозрачная (значки темнеют через isAppearanceLightNavigationBars), на 5.0-7.1 тёмных значков нет — остаётся чёрной.
-     * На Android 10+ ничего не меняем: там поведение прежнее (тема values-v29).
+     * На Android 10-14 делаем прозрачной только строку состояния.
      */
     private fun setupLegacySystemBars() {
         val sdk = Build.VERSION.SDK_INT
-        if (sdk >= Build.VERSION_CODES.Q) return
+        if (sdk >= Build.VERSION_CODES.Q) {
+            // Android 10-14: окно само не делает строку состояния прозрачной, и цвет темы Android закрывает нашу полосу.
+            // На 15+ (API 35) прозрачность принудительная, там ничего не трогаем.
+            if (sdk < 35) window.statusBarColor = Color.TRANSPARENT
+            return
+        }
         window.clearFlags(
             WindowManager.LayoutParams.FLAG_TRANSLUCENT_STATUS or WindowManager.LayoutParams.FLAG_TRANSLUCENT_NAVIGATION
         )
