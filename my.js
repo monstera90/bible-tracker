@@ -1,6 +1,7 @@
 /* ===========================================================================
    my.js
    Основная логика приложения «График чтения Библии»
+   Версия: 189.2 (13.12) — форме «Быстрая задача» экрана «Сегодня» (today.js 23.9) отданы `quickTaskProjects()` (последние проекты, тот же список, что `quickTaskProjectsForShell` для окна ярлыка) и параметр `projectId` в `quickTask(текст, время, {flag, work, remindAt, projectId})`: выбранный проект кладётся задаче в `c.nextForProjectId`, если проект ещё жив. Откат: my.js 189.1.
    Версия: 189.1 (13.12)
    Версия: 189.0 (13.12)
     Версия: 188.3 (12.12) — структурная правка: третий режим задачи «fixit.zip» (проект swipeglide, мобильная клавиатура) во второй плашке сундучка рядом с «fix.zip» и «Обычная задача». Задача уходит агенту с архивом репозитория swipeglide (адрес — из блока «Автокоммит fixit.zip» на вкладке загрузок), агент отдаёт fixit.zip, приложение скачивает его и коммитит в репозиторий swipeglide. Режим едет через очередь оболочки, расписание «по часам», план, запросы со второго устройства (`claudeReq.mode`, ящик `m`); в очереди fixit — тот же «Очередь fix.zip / fixit.zip», что и fix.zip (один архив на всех агентов). fix.zip и «Обычная задача» не менялись. Откат: my.js 188.2.
@@ -13884,6 +13885,8 @@
               if(opts.work === "work" || opts.work === "check") qt.c.inWork = opts.work;
               var withRemind = typeof opts.remindAt === "number" && isFinite(opts.remindAt) && opts.remindAt > 0;
               if(withRemind) qt.c.remindAt = opts.remindAt;
+              // выбранный проект: задача остаётся во «Входящих» и привязана к проекту (как у окна ярлыка, pullNativeQuickTasks)
+              if(typeof opts.projectId === "string" && opts.projectId && deskTasksApi.projectAlive(opts.projectId)) qt.c.nextForProjectId = opts.projectId;
               saveTaskData(id, qt.c);
               if(withRemind){ try{ Notifications.schedule(); }catch(e2){} }
             }
@@ -13892,6 +13895,8 @@
         if(id){ try{ todayDataChanged(); }catch(e){} }
         return id;
       },
+      // последние проекты для ряда выбора над полем формы «Быстрая задача» (те же, что в окне ярлыка)
+      quickTaskProjects: function(){ return quickTaskProjectsForShell(); },
       // плашка даты и времени для часов формы «Быстрая задача» (notifications.js, openReminderDialog)
       reminderDialog: function(o){ Notifications.openReminderDialog(o || {}); },
       pickPhoto: function(){ return calendarTasksApi.pickImage({unique: true}); }, // имя уникальное: фото сходятся между устройствами по Wi-Fi, одинаковые «IMG_0001.jpg» затёрли бы друг друга

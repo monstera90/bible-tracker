@@ -1,5 +1,6 @@
 /* ===========================================================================
    today.js
+   Версия: 23.9 (13.12) — форма «Быстрая задача» ещё ближе к окну «Создать новую задачу» у значка приложения: над полем ряд последних проектов (до шести чипов, тап выбирает, повторный тап снимает; задача сразу привязывается к проекту, как у окна ярлыка), поле ввода 17 px системным шрифтом (как у окна ярлыка), подсказка «Новая задача» цветом `--ink-soft`. Нужен my.js 189.2 (`quickTaskProjects`, `projectId` в `quickTask`); без него ряда проектов нет. Откат: today.js 23.8.
    Версия: 23.8 (13.12) — поворот экрана на «Сегодня»: высота колонок ленты пересчитывалась в момент события, когда окно ещё было прежним (в портрете снизу обрезало, в ландшафте всё шло одной колонкой с вертикальной прокруткой). Теперь пересчёт повторяется, пока окно не осядет (resize, orientationchange, visualViewport, ResizeObserver по контейнеру вкладки). Откат: today.js 23.7.
    Версия: 23.7 (13.12) — трекеры занятий (чтение, тренировка) больше не стоят отдельной строкой рядом с мероприятием, а лежат внутри его длинной карточки вместе с выполненными задачами и отмеченными привычками, если время начала трекера приходится на время мероприятия (как уже сделано для вложенных отметок). Помодоро по-прежнему главнее календаря: мероприятие, пересекающееся с помодоро, остаётся обычной строкой, а трекеры в помодоро и помодоро в мероприятие не вкладываются. Вложение считается по времени начала трекера; пересчитывается при каждой перерисовке. Откат: today.js 23.6, sw.js v0.39.602.
    Версия: 23.6 (13.12) — на экране «Сегодня» новая карточка «Год назад»: запись дневника ровно годовой давности (та же дата год назад; на 29 февраля — 28 февраля). Сверху строка со временем записи, по нажатию раскрывается полный текст. Одна запись — одна карточка; встаёт в ленту по времени суток записи. Только для самого экрана «Сегодня» (на экране дня с карты года не показывается). В фильтре «Что показывать» — вид «Год назад»; вид по умолчанию (свёрнутая/раскрытая) — как у записей дневника. Откат: today.js 23.5.
@@ -237,8 +238,14 @@
       ".today-diary-btn .item-card-icon.today-add-emoji{display:flex;align-items:center;justify-content:center;font-size:calc(var(--item-card-w, 56px) * .4);line-height:1;font-family:\"Segoe UI Emoji\",\"Noto Color Emoji\",\"Apple Color Emoji\",sans-serif;}" +
       ".today-quick{width:min(86vw,320px);box-sizing:border-box;padding:12px 8px 6px 14px;background:var(--parchment);border:1px solid var(--groove-shadow);border-radius:18px;box-shadow:0 6px 18px rgba(0,0,0,.28);}" +
       ".today-quick-in{display:block;width:100%;box-sizing:border-box;margin:0;padding:4px 6px 8px 2px;border:0;border-radius:0;background:none;color:var(--ink);resize:none;overflow-y:auto;outline:none;" +
-        "font-family:\"Palatino Linotype\",Georgia,serif;font-size:var(--task-font-size,15px);line-height:1.35;}" +
-      ".today-quick-in::placeholder{color:var(--ink);opacity:.5;}" +
+        "font-family:Roboto,\"Segoe UI\",\"Helvetica Neue\",Arial,sans-serif;font-size:17px;line-height:1.3;}" +
+      ".today-quick-in::placeholder{color:var(--ink-soft);opacity:.59;}" +
+      // ряд последних проектов над полем (как в окне ярлыка): чипы 13px, рамка, выбранный — залит цветом значков
+      ".today-quick-projects{display:flex;flex-wrap:nowrap;align-items:center;margin:0 0 4px;overflow-x:auto;overflow-y:hidden;-webkit-overflow-scrolling:touch;scrollbar-width:none;}" +
+      ".today-quick-projects::-webkit-scrollbar{display:none;}" +
+      ".today-quick-chip{flex:0 0 auto;box-sizing:border-box;max-width:170px;margin:0 0 0 6px;padding:5px 12px;border:1px solid var(--groove-shadow);border-radius:14px;background:transparent;color:var(--ink-soft);font-family:Roboto,\"Segoe UI\",\"Helvetica Neue\",Arial,sans-serif;font-size:13px;line-height:1.25;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;cursor:pointer;}" +
+      ".today-quick-chip:first-child{margin-left:0;}" +
+      ".today-quick-chip.on{background:var(--wood);border-color:var(--wood);color:var(--parchment);}" +
       ".today-quick-row{display:flex;align-items:center;}" +
       ".today-quick-row .today-quick-x{margin-left:0;}" +
       ".today-quick-sp{flex:1 1 auto;min-width:0;}" +
@@ -819,7 +826,9 @@
     menu.innerHTML = "";
     menu.className = "today-add-menu today-add-quick";
     var dayAt = shownDayAt();
-    var flag = null, work = null, remindAt = 0;
+    var flag = null, work = null, remindAt = 0, projectId = null;
+    var projects = [];
+    try{ if(api && typeof api.quickTaskProjects === "function") projects = api.quickTaskProjects() || []; }catch(e){ projects = []; }
     var canClock = !!(api && typeof api.reminderDialog === "function");
     var box = document.createElement("div");
     box.className = "today-quick";
@@ -834,6 +843,30 @@
         (canClock ? '<button type="button" class="task-icon-btn task-reminder-btn today-quick-clock" title="Напоминание" aria-label="Напоминание"></button>' : '') +
         '<button type="button" class="task-icon-btn today-quick-ok" title="Добавить" aria-label="Добавить задачу">' + QT_SVG.check + '</button>' +
       '</div>';
+    // ряд последних проектов над полем (как в окне ярлыка): тап выбирает проект, повторный тап снимает выбор
+    var chips = [];
+    if(projects.length){
+      var prow = document.createElement("div");
+      prow.className = "today-quick-projects";
+      projects.slice(0, 6).forEach(function(p){
+        if(!p || !p.id || !p.name) return;
+        var chip = document.createElement("button");
+        chip.type = "button";
+        chip.className = "today-quick-chip";
+        chip.textContent = p.name;
+        chip.title = "Проект: " + p.name;
+        chip.setAttribute("aria-label", "Проект: " + p.name);
+        chip.addEventListener("click", function(e){
+          e.stopPropagation();
+          projectId = projectId === p.id ? null : p.id;
+          paintChips();
+        });
+        chips.push({ id: p.id, el: chip });
+        prow.appendChild(chip);
+      });
+      if(chips.length) box.insertBefore(prow, box.firstChild);
+    }
+    function paintChips(){ chips.forEach(function(c){ c.el.className = "today-quick-chip" + (c.id === projectId ? " on" : ""); }); }
     menu.appendChild(box);
     addKeepInView();
     var ta = box.querySelector(".today-quick-in"), ok = box.querySelector(".today-quick-ok");
@@ -857,7 +890,7 @@
       var txt = String(ta.value || "").replace(/\s+/g, " ").trim();
       if(!txt){ focusNoScroll(ta); return; }
       var id = null;
-      try{ id = api.quickTask(txt, dayAt, { flag: flag, work: work, remindAt: remindAt }); }catch(e){ id = null; }
+      try{ id = api.quickTask(txt, dayAt, { flag: flag, work: work, remindAt: remindAt, projectId: projectId }); }catch(e){ id = null; }
       addClose();
       if(!id) return;
       if(!fltOn("tasks")){ delete fltLoad().tasks; fltSave(); fltPaintBtn(); } // скрытая фильтром задача была бы невидимой
