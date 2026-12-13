@@ -1,5 +1,6 @@
 /* ===========================================================================
    claudetab.js
+   Версия: 3.19 (13.12)
    Версия: 3.18 (13.12)
    Версия: 3.17 (12.12) — проект swipeglide (архив fixit.zip): `canFixit()`, `queueTask(…, plain, resume, mode)` / `queueTaskResume(…, mode)` с mode = "fixit" (мост claudeQueueTaskMode); на экране «Агенты» — кнопка «Закоммитить fixit.zip» под кнопкой fix.zip (мост commitFixitZip / commitFixitZipState, итог — «Последний результат» блока fixit); queueState возвращает mode "fixit". Откат: claudetab.js 3.16.
    Версия: 3.16 (12.12) — экран «Агенты», в самом низу: заголовок «Отправить всем агентам», под ним поле для текста и кнопка «Отправить». Текст уходит каждому агенту обычной задачей (без архива репозитория) в новый диалог через очередь оболочки (`queueTask`, режим «plain»): свободному агенту — сразу, занятому — когда освободится (очередь живёт в оболочке и идёт сама). Не получают текст агенты, выключенные вручную (серые) и те, у кого ждут токены (`tokenWaitEnd`); экран пишет, кому и почему не ушло. Набранный текст не пропадает при переходе в «i» и назад, после отправки поле очищается. Итоги этих отправок разбирает сам экран (`allOwn` в `taskPoll`), а не `my.js`, иначе на каждого агента всплывал бы тост. Откат: claudetab.js 3.15.
@@ -1552,6 +1553,17 @@
     var b = window.LifeTrackerNative;
     return !!(canQueue() && b && typeof b.claudeQueueTaskMode === "function");
   }
+  // чего не хватает в настройках для задачи fixit.zip; пустая строка — всё готово (или спросить оболочку не удалось — тогда решает она сама)
+  function fixitProblem(){
+    var b = window.LifeTrackerNative, a = null;
+    try{ a = JSON.parse(b.autoCommitFixitGet() || "{}"); }catch(e){ return ""; }
+    if(!a || typeof a.owner !== "string") return "";
+    var miss = [];
+    if(!a.owner.trim() || !String(a.repo || "").trim()) miss.push("не сохранены owner и repo");
+    if(a.enabled !== true) miss.push("выключен переключатель");
+    if(a.tokenSet !== true) miss.push("не задан токен GitHub");
+    return miss.join(", ");
+  }
   function queueTaskResume(tabId, taskId, text, images, mode){ return queueTask(tabId, taskId, text, images, false, true, mode); }
   function queueTask(tabId, taskId, text, images, plain, resume, mode){
     var b = window.LifeTrackerNative;
@@ -1682,7 +1694,7 @@
   }
 
   var api = { hasColumn: hasColumn, onRowChange: null, focusTab: focusTab, render: render, toggleAgents: toggleAgents, onSwitch: onSwitch, hide: hide,
-    tabIds: tabIds, pickFreeTab: pickFreeTab, nextFreeAt: nextFreeAt, tokenWaitEnd: tokenWaitEnd, isOff: isOff, toggleOff: toggleOff, canSendTask: canSendTask, netOnline: netOnline, canSendImages: canSendImages, canSendFiles: canSendFiles, uploadTaskFile: uploadTaskFile, canSendPlain: canSendPlain, sendTask: sendTask, canQueue: canQueue, canResume: canResume, canFixit: canFixit, queueTask: queueTask, queueTaskResume: queueTaskResume, queueState: queueState, queueCancel: queueCancel, queueRelease: queueRelease, restState: restState, restEndAt: restEndAt, afterRest: afterRest, pollResults: pollResults, ensureStyle: ensureStyle, tabIconHtml: tabIconHtml, onTaskResult: null, onTaskCommit: null, onTaskStop: null };
+    tabIds: tabIds, pickFreeTab: pickFreeTab, nextFreeAt: nextFreeAt, tokenWaitEnd: tokenWaitEnd, isOff: isOff, toggleOff: toggleOff, fixitProblem: fixitProblem, canSendTask: canSendTask, netOnline: netOnline, canSendImages: canSendImages, canSendFiles: canSendFiles, uploadTaskFile: uploadTaskFile, canSendPlain: canSendPlain, sendTask: sendTask, canQueue: canQueue, canResume: canResume, canFixit: canFixit, queueTask: queueTask, queueTaskResume: queueTaskResume, queueState: queueState, queueCancel: queueCancel, queueRelease: queueRelease, restState: restState, restEndAt: restEndAt, afterRest: afterRest, pollResults: pollResults, ensureStyle: ensureStyle, tabIconHtml: tabIconHtml, onTaskResult: null, onTaskCommit: null, onTaskStop: null };
   api.canScheduleSend = canScheduleSend; api.scheduledSet = scheduledSet; api.scheduledCancel = scheduledCancel; api.scheduledArmed = scheduledArmed; api.scheduledTake = scheduledTake;
   api.pickFreeTabAt = pickFreeTabAt; api.noteDispatched = noteDispatched; api.onBeforePoll = null; api.onLastSent = null;
   window.ClaudeTabMod = api;

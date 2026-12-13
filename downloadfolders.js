@@ -1,6 +1,6 @@
 /* ===========================================================================
    downloadfolders.js
-   Версия: 1.3 (12.12)
+   Версия: 1.4 (13.12)
     1.3 (12.12): блок «Автокоммит fixit.zip (swipeglide)» под блоком fix.zip: owner / repo / branch, переключатель и «Последний результат» второго проекта (мост autoCommitFixitGet / autoCommitFixitSave); токен общий с fix.zip. Откат: downloadfolders.js 1.2.
    1.2 (24.11): в подсказке блока «Автокоммит» сказано про автоскачивание карточки fix.zip (auto_fix.js).
    1.1 (24.11): блок «Автокоммит fix.zip» внизу вкладки (ТЗ TASK_AUTO_COMMIT.md): токен GitHub, owner / repo / branch, переключатель и «Последний результат». Всё решает оболочка (AutoCommit.kt через мост: autoCommitGet / autoCommitSave / autoCommitSetToken); токен уходит в оболочку и страницей не хранится (ни в localStorage, ни в my.js). Откат: downloadfolders.js 1.0.
@@ -185,12 +185,18 @@
       var mark = last.status === "ok" ? "✓ " : (last.status === "error" ? "✗ " : "");
       lastLine = fmtTime(last.time) + " — " + mark + (last.text || last.status || "");
     }
-    var owner = keep.owner != null ? keep.owner : (a.owner || "");
-    var repo = keep.repo != null ? keep.repo : (a.repo || "");
+    // ещё ничего не сохранено — подставляем вероятные значения (owner как у fix.zip, репозиторий swipeglide); действуют только после «Сохранить»
+    var guess = !a.owner && !a.repo, fixOwner = "";
+    if(guess){
+      try{ fixOwner = JSON.parse(acBridge().autoCommitGet() || "{}").owner || ""; }catch(e){ fixOwner = ""; }
+    }
+    var owner = keep.owner != null ? keep.owner : (a.owner || fixOwner);
+    var repo = keep.repo != null ? keep.repo : (a.repo || (guess ? "swipeglide" : ""));
     var branch = keep.branch != null ? keep.branch : (a.branch || "main");
     var tokenHint = a.tokenSet ? "Токен общий с блоком fix.zip (задан). У него должен быть доступ и к репозиторию swipeglide (Contents: write)." : "Токен не задан: введите его в блоке «Автокоммит fix.zip» выше — он общий.";
     return '<div class="dlf-h">Автокоммит fixit.zip (swipeglide)</div>' +
       '<div class="dlf-hint">Задачи проекта swipeglide (мобильная клавиатура) уходят агенту с архивом этого репозитория, а в ответ агент отдаёт fixit.zip: приложение само скачивает его и коммитит в указанную ветку. fix.zip (bible-tracker) от этого не меняется. Пока owner и repo не заданы или переключатель выключен, задачи fixit.zip не отправляются.</div>' +
+      (guess ? '<div class="dlf-hint"><b>Настройки ещё не сохранены.</b> Проверьте owner и repo, включите переключатель и нажмите «Сохранить».</div>' : '') +
       '<div class="dlf-row" id="fxBox">' +
         '<div class="dlf-top"><div class="dlf-name">Автокоммит fixit.zip</div>' +
         '<label class="dlf-switch"><span>Включено</span><input type="checkbox" id="fxEnabled"' + (a.enabled === true ? " checked" : "") + '></label></div>' +
