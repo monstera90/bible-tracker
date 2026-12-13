@@ -1,4 +1,5 @@
 package com.app.lifetracker
+// Версия: 5.2 (13.12) — [attachRepo] принимает `fixit`: кнопка «ящик со стрелкой» даёт выбор между fix.zip и fixit.zip; для fixit.zip в диалог прикрепляется архив репозитория swipeglide (адрес из блока «Автокоммит fixit.zip», вложение swipeglide-main.zip), для fix.zip — bible-tracker, как раньше. Откат: ClaudeTab.kt 5.1.
 // Версия: 5.1 (12.12) — задача swipeglide (TaskJob.fixit): вложение называется swipeglide-main.zip, страница отправки получает `fixit`; перехват скачивания и автоскачивание ждут fixit.zip у запуска, которому оно принадлежит ([AgentRuns.peekFixit] / [AgentRuns.awaitingFixit]). Откат: ClaudeTab.kt 5.0.
 // Версия: 5.0 (12.12) — при разворачивании приложения мелькало окно, где работает агент, и только потом появлялось место, где человек был. Причина: [onAppVisible] сразу возвращал WebView агента из окна-насеста под главную страницу ([renderBehind]), а главная страница после возврата ещё не успела нарисоваться — сквозь неё несколько кадров был виден агент. Теперь WebView остаётся в насесте (он невидим и продолжает получать кадры), пока главное окно не сообщит, что страница нарисована ([ClaudeWindow.whenPageDrawn]), и только потом встаёт на место ([finishReturn]); страховка — [RETURN_MAX_MS]. Если человек зашёл на вкладку Claude раньше, [show] возвращает WebView сразу. Откат: ClaudeTab.kt 4.5.
 // Версия: 4.5 (10.12) — отправка задачи ждёт скрипт дольше (TASK_TIMEOUT_MS 4 → 10 мин): send_task.js 1.7 повторно прикрепляет архив, если он не загрузился или в чате помечен «Больше недоступно», и пишет агенту заново; раньше такая отправка обрывалась по таймауту. Откат: ClaudeTab.kt 4.4.
@@ -920,11 +921,16 @@ class ClaudeTab(private val appCtx: Context, val tabId: String = MAIN_ID) {
     @Volatile private var attaching = false
 
     /** Поток интерфейса. Скачивает архив с GitHub и прикрепляет его в открытом чате вкладки; сообщение не отправляет. Ход и итог — всплывающими подсказками. */
-    fun attachRepo(): Boolean {
+    fun attachRepo(fixit: Boolean = false): Boolean {
         val v = view
         if (v == null) { toast("Страница Claude ещё не загружена"); return false }
         if (attaching) { toast("Архив уже прикрепляется"); return false }
         if (taskActive()) { toast("Сейчас идёт отправка задачи — подождите"); return false }
+        // fixit.zip — архив репозитория swipeglide (адрес из настроек), fix.zip — bible-tracker
+        val zipUrl: String = if (fixit) {
+            AutoCommit.fixitArchiveUrl(appCtx) ?: run { toast("В блоке «Автокоммит fixit.zip (swipeglide)» не заданы owner и repo"); return false }
+        } else ClaudeTaskZip.URL_MAIN
+        val attachName = if (fixit) ClaudeTaskZip.FILE_NAME_FIXIT else ClaudeTaskZip.FILE_NAME
         attaching = true
         toast("Скачиваю репозиторий с GitHub…")
         val rid = "attach" + java.lang.Long.toString(System.currentTimeMillis(), 36)
@@ -932,7 +938,7 @@ class ClaudeTab(private val appCtx: Context, val tabId: String = MAIN_ID) {
             var zip: File? = null
             var err = ""
             try {
-                val file: File = try { ClaudeTaskZip.download(appCtx.cacheDir, rid) } catch (e: Exception) { throw IOException("не удалось скачать репозиторий: " + (e.message ?: "нет сети")) }
+                val file: File = try { ClaudeTaskZip.download(appCtx.cacheDir, rid, url = zipUrl) } catch (e: Exception) { throw IOException("не удалось скачать репозиторий: " + (e.message ?: "нет сети")) }
                 zip = file
                 val script = try {
                     appCtx.assets.open("claude/attach_repo.js").bufferedReader(Charsets.UTF_8).use { it.readText() }
@@ -949,7 +955,7 @@ class ClaudeTab(private val appCtx: Context, val tabId: String = MAIN_ID) {
                         if (n < raw.size) break
                     }
                 }
-                val cfg = JSONObject().put("name", ClaudeTaskZip.FILE_NAME).toString()
+                val cfg = JSONObject().put("name", attachName).toString()
                 runOnUiAndWait { cur -> cur.evaluateJavascript("window.__ltAttachStart(" + cfg + ")", null) }
                 // ждём итог от страницы (до 3 минут)
                 val end = System.currentTimeMillis() + 180_000L

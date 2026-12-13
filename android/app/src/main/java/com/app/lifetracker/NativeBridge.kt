@@ -1,4 +1,5 @@
 package com.app.lifetracker
+// Версия: 35.7 (13.12) — `claudeAttachRepoMode(mode)`: то же, что `claudeAttachRepo()`, но с выбором архива: "fix" — bible-tracker (fix.zip), "fixit" — swipeglide (fixit.zip). Версию моста не меняет — страница проверяет наличие метода; без него кнопка прикрепляет fix.zip. Откат: NativeBridge.kt 35.6.
 // Версия: 35.3 (13.12) — `setAgentInboxWatch` на основном устройстве один раз просит не ограничивать работу в фоне. Откат: NativeBridge.kt 35.2.
 // Версия: 35.6 (13.12)
 // Версия: 35.5 (12.12) — проект swipeglide (архив fixit.zip): `claudeQueueTaskMode(tabId, reqId, text, imagesJson, mode, resume)` (mode "fix" | "fixit" | "plain"), `autoCommitFixitGet` / `autoCommitFixitSave` (настройки блока «Автокоммит fixit.zip», токен общий с autoCommitSetToken), `commitFixitZip` / `commitFixitZipState` (кнопка «Закоммитить fixit.zip»). Версию моста не меняет — страница проверяет наличие методов. Откат: NativeBridge.kt 35.4.
@@ -1528,6 +1529,21 @@ class NativeBridge(private val activity: MainActivity) {
         var ok = false
         val latch = java.util.concurrent.CountDownLatch(1)
         activity.runOnUiThread { try { ok = activity.claudeTab.attachRepo() } catch (e: Exception) { } finally { latch.countDown() } }
+        latch.await(5, java.util.concurrent.TimeUnit.SECONDS)
+        return ok
+    }
+
+    /**
+     * Прикрепить архив к текущему диалогу текущей вкладки Claude с выбором: [mode] "fixit" — репозиторий swipeglide (fixit.zip),
+     * иначе bible-tracker (fix.zip). true — принято (ход и итог показывают подсказки); false — нельзя сейчас или не заданы owner и repo для fixit.
+     */
+    @JavascriptInterface
+    fun claudeAttachRepoMode(mode: String?): Boolean {
+        if (!activity.pageTrusted) return false
+        val fixit = mode == "fixit"
+        var ok = false
+        val latch = java.util.concurrent.CountDownLatch(1)
+        activity.runOnUiThread { try { ok = activity.claudeTab.attachRepo(fixit) } catch (e: Exception) { } finally { latch.countDown() } }
         latch.await(5, java.util.concurrent.TimeUnit.SECONDS)
         return ok
     }

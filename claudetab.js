@@ -1,5 +1,6 @@
 /* ===========================================================================
    claudetab.js
+   Версия: 3.20 (13.12) — кнопка «ящик со стрелкой вверх» (прикрепить архив репозитория к диалогу агента) больше не качает архив сразу: над кнопкой появляется плашка с выбором «fix.zip» (bible-tracker) или «fixit.zip» (swipeglide), и в диалог уходит выбранный архив (мост `claudeAttachRepoMode(mode)`; на старой оболочке без него кнопка работает как раньше — прикрепляет fix.zip). Плашка закрывается повторным нажатием на кнопку, выбором, нажатием мимо (на странице), через 10 с, при смене вкладки и повороте экрана; её прямоугольник добавляется к «окнам» (`claudeHoles`), иначе нативный claude.ai закрыл бы её. Откат: claudetab.js 3.19.
    Версия: 3.19 (13.12)
    Версия: 3.18 (13.12)
    Версия: 3.17 (12.12) — проект swipeglide (архив fixit.zip): `canFixit()`, `queueTask(…, plain, resume, mode)` / `queueTaskResume(…, mode)` с mode = "fixit" (мост claudeQueueTaskMode); на экране «Агенты» — кнопка «Закоммитить fixit.zip» под кнопкой fix.zip (мост commitFixitZip / commitFixitZipState, итог — «Последний результат» блока fixit); queueState возвращает mode "fixit". Откат: claudetab.js 3.16.
@@ -168,6 +169,8 @@
       ".claude-pick-modes{display:flex;flex-direction:column;gap:8px;min-width:200px;}" +
       ".claude-pick-mode{display:block;width:100%;box-sizing:border-box;padding:12px 14px;border-radius:12px;border:1px solid var(--wood,#5b4a8a);background:var(--tab-bg,var(--parchment,#f4f0f8));color:var(--wood,#5b4a8a);font:inherit;font-size:15px;line-height:1.2;text-align:center;box-shadow:1px 2px 5px rgba(0,0,0,.3);cursor:pointer;-webkit-appearance:none;appearance:none;-webkit-tap-highlight-color:transparent;}" +
       ".claude-pick-mode:active{background:var(--wood,#5b4a8a);color:var(--parchment,#f4f0f8);}" +
+      // плашка выбора архива над кнопкой «ящик со стрелкой» (fix.zip / fixit.zip)
+      ".claude-attach-menu{position:fixed;z-index:1700;display:flex;flex-direction:column;gap:6px;min-width:140px;box-sizing:border-box;padding:8px;border-radius:14px;background:var(--parchment,#f4f0f8);color:var(--wood,#5b4a8a);border:1px solid var(--wood,#5b4a8a);box-shadow:1px 2px 8px rgba(0,0,0,.35);}" +
       // второй экран: агенты и «Привет»
       ".claude-agents-note{font-size:13px;line-height:1.4;margin:0 0 10px;}" +
       ".claude-agents-msg{font-size:13px;line-height:1.4;margin:10px 0 0;min-height:1em;}" +
@@ -227,9 +230,76 @@
       btn.title = "Прикрепить репозиторий с GitHub к этому диалогу";
       btn.setAttribute("aria-label", btn.title);
       btn.innerHTML = ICON_ATTACH_REPO;
-      btn.addEventListener("click", function(){ try{ b.claudeAttachRepo(); }catch(e){} });
+      btn.addEventListener("click", function(){ toggleAttachMenu(btn); });
       row.insertBefore(btn, row.firstChild);
     }catch(e){}
+  }
+
+  // плашка над кнопкой «ящик со стрелкой»: какой архив прикрепить — fix.zip (bible-tracker) или fixit.zip (swipeglide)
+  var attachMenuTimer = null;
+  function attachMenuEl(){ return document.getElementById("claudeAttachMenu"); }
+  function attachMenuOutside(e){
+    var m = attachMenuEl(), btn = document.getElementById("claudeAttachRepoBtn");
+    if(m && m.contains(e.target)) return;
+    if(btn && btn.contains(e.target)) return; // это нажатие обработает сама кнопка (закроет плашку)
+    closeAttachMenu();
+  }
+  // noPush — не пересчитывать «окна» (вызов при уходе со страницы, когда claude.ai и так спрятан)
+  function closeAttachMenu(noPush){
+    if(attachMenuTimer){ clearTimeout(attachMenuTimer); attachMenuTimer = null; }
+    document.removeEventListener("pointerdown", attachMenuOutside, true);
+    var m = attachMenuEl();
+    if(!m) return;
+    if(m.parentNode) m.parentNode.removeChild(m);
+    lastRect = ""; // «окно» под плашку больше не нужно
+    if(noPush !== true) sizeAndPush();
+  }
+  function pickAttach(mode){
+    closeAttachMenu();
+    var b = bridge();
+    if(!b) return;
+    try{
+      if(typeof b.claudeAttachRepoMode === "function") b.claudeAttachRepoMode(mode);
+      else if(mode === "fix" && typeof b.claudeAttachRepo === "function") b.claudeAttachRepo();
+    }catch(e){}
+  }
+  function toggleAttachMenu(btn){
+    if(attachMenuEl()){ closeAttachMenu(); return; }
+    var b = bridge();
+    if(!b) return;
+    // старая оболочка без выбора архива: как раньше, сразу fix.zip
+    if(typeof b.claudeAttachRepoMode !== "function"){ try{ b.claudeAttachRepo(); }catch(e){} return; }
+    ensureStyle();
+    var m = document.createElement("div");
+    m.id = "claudeAttachMenu";
+    m.className = "claude-attach-menu";
+    [["fix", "fix.zip", "Архив bible-tracker"], ["fixit", "fixit.zip", "Архив swipeglide"]].forEach(function(o){
+      var it = document.createElement("button");
+      it.type = "button";
+      it.className = "claude-pick-mode";
+      it.textContent = o[1];
+      it.title = o[2];
+      it.addEventListener("click", function(){ pickAttach(o[0]); });
+      m.appendChild(it);
+    });
+    document.body.appendChild(m);
+    // над кнопкой, левым краем к ней, в пределах экрана
+    var r = btn.getBoundingClientRect(), mr = m.getBoundingClientRect();
+    var left = Math.max(8, Math.min(r.left, window.innerWidth - mr.width - 8));
+    m.style.left = Math.round(left) + "px";
+    m.style.bottom = Math.round(window.innerHeight - r.top + 6) + "px";
+    document.addEventListener("pointerdown", attachMenuOutside, true);
+    attachMenuTimer = setTimeout(function(){ closeAttachMenu(); }, 10000);
+    lastRect = "";
+    sizeAndPush(); // плашка лежит над нативным claude.ai: её прямоугольник уходит оболочке как «окно»
+  }
+  // прямоугольник плашки в том же виде, что у кнопок ряда («x,y,w,h»); пусто, если плашки нет
+  function attachMenuHole(){
+    var m = attachMenuEl();
+    if(!m) return "";
+    var r = m.getBoundingClientRect();
+    if(!(r.width > 0 && r.height > 0)) return "";
+    return [r.left, r.top, r.width, r.height].map(function(n){ return Math.round(n * 10) / 10; }).join(",");
   }
 
   // значки кнопок ряда — те же штрихи, что у остальных кнопок (16px, currentColor)
@@ -630,6 +700,7 @@
     screenSaved = null;
   }
   window.addEventListener("resize", layoutScreen);
+  window.addEventListener("resize", function(){ closeAttachMenu(); });
 
   // область под полем ввода растягивается до низа содержимого вкладки (под кнопки); прямоугольник и «окна» под кнопки отправляются оболочке
   function sizeAndPush(){
@@ -659,7 +730,7 @@
     var row = document.getElementById("siteFabRow");
     var holes = "";
     if(row){
-      if(holesOk(b)) holes = holesOf(row);
+      if(holesOk(b)) holes = [holesOf(row), attachMenuHole()].filter(Boolean).join(";");
       else{ // без «окон» нативный WebView лежит поверх страницы — сайт заканчивается над рядом кнопок
         var rr = row.getBoundingClientRect();
         if(rr.height > 0) bottom = Math.min(bottom, rr.top - 4);
@@ -1306,6 +1377,7 @@
   function hideNative(){
     var was = active;
     active = false;
+    closeAttachMenu(true);
     lastRect = "";
     stopTimer();
     var b = bridge();

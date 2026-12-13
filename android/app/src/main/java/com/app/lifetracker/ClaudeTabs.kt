@@ -1,4 +1,5 @@
 package com.app.lifetracker
+// Версия: 3.7 (13.12) — [attachRepo] с флагом `fixit` (выбор архива на кнопке «ящик со стрелкой»). Откат: ClaudeTabs.kt 3.6.
 // Версия: 3.6 (12.12) — [sendTask] с fixit = true (задача проекта swipeglide): скачивается архив репозитория swipeglide (адрес из настроек блока «Автокоммит fixit.zip»), агента просят отдать fixit.zip ([ClaudeTaskChats.FIXIT_NOTE] / [ClaudeTaskChats.RESUME_TEXT_FIXIT]); запуск в острове помечается fixit. Нет owner / repo — понятная ошибка. Откат: ClaudeTabs.kt 3.5.
 // Версия: 3.5 (07.12) — [sendTask]: архив репозитория скачивается с повторами ([downloadRetrying]); один сбой связи больше не убивает отправку «доделать в том же диалоге». Откат: ClaudeTabs.kt 3.4.
 // Версия: 3.4 (06.12) — причина «нет токенов» в [sendScheduledHello] берётся из [AgentHelloSchedule.WHY_NO_TOKENS]: по ней расписание откладывает «Привет» агенту без токенов. Откат: ClaudeTabs.kt 3.3.
@@ -286,7 +287,7 @@ class ClaudeTabs(private val appCtx: Context) {
     }
 
     /** Скачать архив репозитория и прикрепить его в открытом чате текущей вкладки (сообщение не отправляется). Поток интерфейса. */
-    fun attachRepo(): Boolean = cur().attachRepo()
+    fun attachRepo(fixit: Boolean = false): Boolean = cur().attachRepo(fixit)
 
     /** Состояние «Привета» по агентам для второго экрана вкладки: см. [AgentHello.stateJson]. */
     fun helloState(): String {
