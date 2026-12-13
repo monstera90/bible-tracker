@@ -1,4 +1,5 @@
 package com.app.lifetracker
+// Версия: 6.0 (13.12)
 // Версия: 5.1 (12.12) — запуск знает свой вид ([Run.fixit]): задача проекта swipeglide ждёт и принимает `fixit.zip` вместо `fix.zip` (шаг 3 называется «fixit.zip»); в остальном ведёт себя как fix.zip (очередь, ожидание, +N+, пауза после коммита). [awaitingFixit] / [peekFixit] подсказывают странице и перехвату скачивания, какой архив ждать. Откат: AgentRuns.kt 5.0.
 // Версия: 5.0 (11.12)
 // Версия: 4.2 (07.12) — [resolveUncommitted]: успешный коммит fix.zip снимает красные плашки «!» (ошибка после «Claude думает», fix.zip мог не закоммититься) той же вкладки, а ручной коммит из «Загрузок» — всех: они больше не висят и не держат очередь fix.zip. Откат: AgentRuns.kt 4.1.
@@ -75,6 +76,7 @@ object AgentRuns {
     const val RENEW_NONE = 0
     const val RENEW_RELOAD = 1 // перезагрузить страницу чата
     const val RENEW_SEND = 2 // отправить «Дальше»
+    const val CROSS_WAIT_MAX_MS = 10L * 60_000L // чужой проект ждёт скачивания / коммита соседнего не дольше этого: зависший шаг не держит обе очереди
     private const val MAX_KEPT = 20
 
     // отметки в жизни запуска — из них собирается запись в журнале событий приложения
@@ -132,9 +134,10 @@ object AgentRuns {
                 val at = p[3].toLongOrNull() ?: continue
                 if (tab.isEmpty() || now - at >= STOP_HOLD_MS) continue
                 val r = Run(seq.incrementAndGet(), tab, p[0], p[2].toLongOrNull() ?: at)
+                r.fixit = p.size > 4 && p[4] == "1"
                 r.step = STEP_THINK
                 r.state = ST_ERROR
-                r.text = "приложение перезапускалось, fix.zip мог не закоммититься"
+                r.text = "приложение перезапускалось, " + stepName(STEP_DOWNLOAD, r.fixit) + " мог не закоммититься"
                 r.finishedAt = at
                 r.changedAt = at
                 r.restored = true
@@ -156,7 +159,7 @@ object AgentRuns {
             val at = if (r.state == ST_RUN) r.changedAt else r.finishedAt
             if (sb.isNotEmpty()) sb.append('\n')
             sb.append(r.reqId.filter { it.isLetterOrDigit() }).append('\t').append(r.tabId.filter { it.isLetterOrDigit() })
-                .append('\t').append(r.startedAt).append('\t').append(at)
+                .append('\t').append(r.startedAt).append('\t').append(at).append('\t').append(if (r.fixit) '1' else '0')
         }
         s.save(sb.toString())
     }
@@ -253,7 +256,7 @@ object AgentRuns {
      * [reqHint] — id задачи, чей чат сейчас открыт на странице ([ClaudeTaskChats.reqOf]); пусто — чат не опознан.
      */
     fun beginFix(tabId: String, now: Long = System.currentTimeMillis(), reqHint: String = "", fixit: Boolean = false): Run {
-        val r = fixTarget(tabId, reqHint, now) ?: start(tabId, "", now, fixit = fixit)
+        val r = fixTarget(tabId, reqHint, now, fixit) ?: start(tabId, "", now, fixit = fixit)
         r.fixit = fixit // пришёл именно этот архив — по нему и называется запуск
         if (r.state != ST_RUN) { // остановленный запуск довели руками или он доработал сам — снова идёт
             r.state = ST_RUN
@@ -281,9 +284,10 @@ object AgentRuns {
      * 4) В последнюю очередь — снятые вручную. Раньше брался просто самый давний запуск вкладки, в том числе закрытый крестиком или снятый кнопкой «Не ждать»:
      *    он забирал fix.zip следующей задачи, а сама задача оставалась на шаге «Claude думает» и держала очередь, пока не истекали 45 минут.
      */
-    private fun fixTarget(tabId: String, reqHint: String, now: Long): Run? {
-        val mine = list.filter { !it.plain && it.tabId == tabId }
-        if (reqHint.isNotEmpty()) return mine.lastOrNull { it.reqId == reqHint && awaitsFix(it) }
+    private fun fixTarget(tabId: String, reqHint: String, now: Long, fixit: Boolean? = null): Run? {
+        val all = list.filter { !it.plain && it.tabId == tabId }
+        if (reqHint.isNotEmpty()) return all.lastOrNull { it.reqId == reqHint && awaitsFix(it) }
+        val mine = all.filter { fixit == null || it.fixit == fixit } // чат не опознан: архив одного проекта не забирает запуск другого
         mine.firstOrNull {
             !it.released && ((it.state == ST_RUN && it.step == STEP_THINK) ||
                 (!it.hidden && (it.state == ST_NO_TOKENS || it.state == ST_NEXT || it.state == ST_ASK)))
@@ -575,11 +579,12 @@ object AgentRuns {
      * Закрываются запуски вкладки [tabId] (null — любой вкладки, ручной коммит из «Загрузок»), кроме [exceptId]: уходят из острова
      * и перестают держать очередь fix.zip ([uncommitted]). Идущие и остановленные токенами / «Далее» / вопросом не трогаются. Возвращает, сколько закрыто.
      */
-    fun resolveUncommitted(tabId: String?, exceptId: Long = -1L): Int {
+    fun resolveUncommitted(tabId: String?, exceptId: Long = -1L, fixit: Boolean? = null): Int {
         var n = 0
         for (r in list) {
             if (r.id == exceptId || r.plain || r.state != ST_ERROR || r.step < STEP_THINK || r.released && r.hidden) continue
             if (tabId != null && r.tabId != tabId) continue
+            if (fixit != null && r.fixit != fixit) continue // коммит одного проекта не снимает ошибку другого
             r.hidden = true
             r.released = true
             n++
@@ -633,15 +638,18 @@ object AgentRuns {
     }
 
     /**
-     * Идёт задача fix.zip — любого агента, в том числе пришедшая без задачи из приложения. Занято от отправки (шаг 1, скачивание репозитория) до конца коммита;
-     * если у Claude кончились токены или инструменты — всё равно занято (следующая задача не идёт). Сразу после успешного коммита ещё [FIX_SETTLE_MS].
-     * Снятый вручную запуск ([releaseWaiting]) не держит, но пока он скачивает fix.zip или коммитит файлы, очередь ждёт в любом случае.
-     * Не закоммиченный fix.zip ([uncommitted]) — запуск с ошибкой после «Claude думает» или потерянный при перезапуске — тоже держит очередь, пока плашку не закроют.
+     * Занята ли очередь архива вида [fixit] (false — `fix.zip`, true — `fixit.zip`). Проекты не связаны, у каждого своя очередь.
+     * Свой проект: занято от отправки (шаг 1, скачивание репозитория) до конца коммита; если у Claude кончились токены или инструменты —
+     * всё равно занято (следующая задача не идёт). Сразу после успешного коммита ещё [FIX_SETTLE_MS].
+     * Снятый вручную запуск ([releaseWaiting]) не держит, но пока он скачивает архив или коммитит файлы, очередь ждёт в любом случае.
+     * Не закоммиченный архив ([uncommitted]) — запуск с ошибкой после «Claude думает» или потерянный при перезапуске — тоже держит очередь, пока плашку не закроют.
+     * Чужой проект: ждём только пока он нагружает приложение — шаги 1, 3, 4; пока его агент думает (или стоит), не ждём ([busyNow]).
      */
-    fun fixBusy(now: Long = System.currentTimeMillis()): Boolean {
+    fun fixBusy(now: Long = System.currentTimeMillis(), fixit: Boolean = false): Boolean {
         failStale(now)
         return list.any {
             if (it.plain) return@any false
+            if (it.fixit != fixit) return@any busyNow(it, now)
             when {
                 it.state == ST_RUN && (it.step == STEP_DOWNLOAD || it.step == STEP_COMMIT) -> true
                 holds(it, now) && !tokenStopClosed(it, now) || uncommitted(it, now) -> true // токены кончились и крестик закрылся сам — очередь идёт к другим агентам
@@ -650,6 +658,10 @@ object AgentRuns {
             }
         }
     }
+
+    /** Запуск прямо сейчас скачивает репозиторий, скачивает архив или коммитит. Застрявший дольше [CROSS_WAIT_MAX_MS] не в счёт. */
+    private fun busyNow(r: Run, now: Long): Boolean =
+        r.state == ST_RUN && r.step != STEP_THINK && now - r.changedAt < CROSS_WAIT_MAX_MS
 
     /**
      * Снять ожидание: запуски, у которых [match] верно и которые ещё ждут ответа Claude (шаг «думает») или остановлены, перестают держать агента и очередь.

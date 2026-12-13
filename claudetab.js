@@ -1,5 +1,6 @@
 /* ===========================================================================
    claudetab.js
+   Версия: 3.18 (13.12)
    Версия: 3.17 (12.12) — проект swipeglide (архив fixit.zip): `canFixit()`, `queueTask(…, plain, resume, mode)` / `queueTaskResume(…, mode)` с mode = "fixit" (мост claudeQueueTaskMode); на экране «Агенты» — кнопка «Закоммитить fixit.zip» под кнопкой fix.zip (мост commitFixitZip / commitFixitZipState, итог — «Последний результат» блока fixit); queueState возвращает mode "fixit". Откат: claudetab.js 3.16.
    Версия: 3.16 (12.12) — экран «Агенты», в самом низу: заголовок «Отправить всем агентам», под ним поле для текста и кнопка «Отправить». Текст уходит каждому агенту обычной задачей (без архива репозитория) в новый диалог через очередь оболочки (`queueTask`, режим «plain»): свободному агенту — сразу, занятому — когда освободится (очередь живёт в оболочке и идёт сама). Не получают текст агенты, выключенные вручную (серые) и те, у кого ждут токены (`tokenWaitEnd`); экран пишет, кому и почему не ушло. Набранный текст не пропадает при переходе в «i» и назад, после отправки поле очищается. Итоги этих отправок разбирает сам экран (`allOwn` в `taskPoll`), а не `my.js`, иначе на каждого агента всплывал бы тост. Откат: claudetab.js 3.15.
    Версия: 3.15 (11.12) — файлы задачи (видео, документы и любые другие) уходят агенту вместе с архивом и картинками: `canSendFiles()` (в оболочке есть мосты `claudeTaskFile*`) и `uploadTaskFile(file)` → Promise со ссылкой `ref` (файл передаётся оболочке кусками по 384 КБ, не целиком; в списке вложений `sendTask`/`queueTask` он идёт записью {name, mime, ref} вместо {name, mime, b64}). Откат: claudetab.js 3.14.
@@ -1403,11 +1404,11 @@
     }
     return ok;
   }
-  // «не ждать»: снять ожидание запусков, которые держат очередь mode ("fix" | "plain"); сколько снято
+  // «не ждать»: снять ожидание запусков, которые держат очередь mode ("fix" | "fixit" | "plain"); сколько снято
   function queueRelease(mode){
     var b = window.LifeTrackerNative;
     if(!canQueue() || typeof b.claudeQueueRelease !== "function") return 0;
-    try{ return Number(b.claudeQueueRelease(mode === "plain" ? "plain" : "fix")) || 0; }catch(e){ return 0; }
+    try{ return Number(b.claudeQueueRelease(mode === "plain" || mode === "fixit" ? mode : "fix")) || 0; }catch(e){ return 0; }
   }
   function tabIconHtml(n){ return ICON_CLAUDE + '<span class="claude-sub-num">' + n + '</span>'; }
 

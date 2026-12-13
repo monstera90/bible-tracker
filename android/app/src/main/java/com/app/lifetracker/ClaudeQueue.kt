@@ -1,4 +1,5 @@
 package com.app.lifetracker
+// Версия: 2.0 (13.12)
 // Версия: 1.5 (12.12) — режим «fixit.zip» (проект swipeglide): запись очереди имеет признак `fixit` (хранится, уходит в [ClaudeTabs.sendTask], в [stateJson] mode = "fixit"). По поведению fixit — тот же fix.zip: общая очередь, один архив на всех агентов, перерыв «Агенты не должны работать», пауза после коммита. Старые сохранённые записи без поля читаются как раньше. Откат: ClaudeQueue.kt 1.4.
 // Версия: 1.4 (09.12) — [preload]: сохранённая очередь и график перерывов поднимаются БЕЗ вкладок Claude. Раньше очередь читалась только при создании [ClaudeTabs], а служба без ждущих задач не запускалась, чтобы их создать: свежий процесс (система убила приложение ночью, потом сработал будильник конца перерыва / пробуждение) не видел ждущих задач ([fixWaiting] ложно), службу не запускал — и задачи стояли в очереди, пока человек не откроет приложение. Теперь [AgentKeepAlive.ensure] зовёт [preload] до решения «жить или нет». Откат: ClaudeQueue.kt 1.3.
 // Версия: 1.3 (04.12) — нет интернета ([NetState]): задачи из очереди не уходят агентам, а ждут; с возвращением сети (или на ближайшем шаге) уходят сами. Задача, у которой связь пропала в момент отправки, остаётся в очереди, а не падает ошибкой. Откат: ClaudeQueue.kt 1.2.
@@ -24,26 +25,31 @@ object ClaudeQueueLogic {
      * Какие задачи из [entries] (в порядке постановки) можно отправлять прямо сейчас.
      * — Агент получает задачи строго по порядку: пока у него есть более ранняя задача в очереди или он занят ([tabBusy]), следующая ждёт.
      * — Обычные задачи разных агентов друг друга не ждут.
-     * — fix.zip: идёт строго по порядку и по одной на все агенты — берётся только самая ранняя, и только когда [fixBusy] ложно.
-     *   Если она ждёт своего агента, остальные fix.zip ждут вместе с ней (порядок правок важен: следующая может опираться на предыдущую).
+     * — fix.zip и fixit.zip — две независимые очереди (проекты не связаны). Внутри каждой — строго по порядку и по одной на все агенты:
+     *   берётся только самая ранняя, и только когда [fixBusy] этого вида ложно. Если она ждёт своего агента, остальные того же вида ждут
+     *   вместе с ней (порядок правок важен: следующая может опираться на предыдущую).
+     * — Отправки двух проектов не начинаются одновременно: репозитории скачиваются по одному.
      * — Перерыв ([fixAllowed] ложно): fix.zip не берётся вообще и агента не занимает; обычные задачи идут как всегда.
      */
-    fun pickReady(entries: List<Entry>, tabBusy: (String) -> Boolean, fixBusy: () -> Boolean, fixAllowed: () -> Boolean = { true }): List<Entry> {
+    fun pickReady(entries: List<Entry>, tabBusy: (String) -> Boolean, fixBusy: (Boolean) -> Boolean, fixAllowed: () -> Boolean = { true }): List<Entry> {
         val taken = HashSet<String>() // агенты, у которых есть более ранняя задача (в очереди или уже уходит)
-        var fixHead = false           // самая ранняя fix.zip уже встретилась (идёт или ждёт)
-        for (e in entries) if (e.sending) { taken.add(e.tabId); if (!e.plain) fixHead = true }
-        val fixOk = fixAllowed()      // false — перерыв («Агенты не должны работать»): fix.zip не уходят
+        val heads = HashSet<Boolean>() // очереди (false — fix.zip, true — fixit.zip), чья самая ранняя задача уже встретилась
+        var starting = false           // fix.zip / fixit.zip уже уходит: вторую в этот момент не начинаем
+        for (e in entries) if (e.sending) { taken.add(e.tabId); if (!e.plain) { heads.add(e.fixit); starting = true } }
+        val fixOk = fixAllowed()      // false — перерыв («Агенты не должны работать»): fix.zip и fixit.zip не уходят
         val out = ArrayList<Entry>()
         for (e in entries) {
             if (e.sending) continue
-            if (!e.plain && !fixOk) continue // fix.zip в перерыв только ждёт: свой агент ей не закреплён, обычные задачи этого агента идут
+            if (!e.plain && !fixOk) continue // в перерыв только ждёт: свой агент ей не закреплён, обычные задачи этого агента идут
             val free = taken.add(e.tabId)
             if (e.plain) {
                 if (free && !tabBusy(e.tabId)) out.add(e)
             } else {
-                if (fixHead) continue
-                fixHead = true
-                if (free && !tabBusy(e.tabId) && !fixBusy()) out.add(e)
+                if (!heads.add(e.fixit)) continue
+                if (!starting && free && !tabBusy(e.tabId) && !fixBusy(e.fixit)) {
+                    out.add(e)
+                    starting = true
+                }
             }
         }
         return out
@@ -201,7 +207,7 @@ object ClaudeQueue {
 
     /**
      * «Не ждать»: снять ожидание запусков, которые держат очередь [mode] (например, агент ответил вопросом и fix.zip не пришлёт).
-     * Для fix.zip — все ждущие запуски fix.zip; для обычных — запуски агентов, у которых есть ждущая обычная задача.
+     * Для fix.zip / fixit.zip — все ждущие запуски этого вида; для обычных — запуски агентов, у которых есть ждущая обычная задача.
      * Запуск, который уже скачивает fix.zip или коммитит, не снимается. Возвращает, сколько запусков снято.
      */
     fun release(mode: String?): Int {
@@ -209,7 +215,8 @@ object ClaudeQueue {
             val waiting = synchronized(lock) { items.filter { it.plain && !it.entry.sending }.map { it.tabId }.toSet() }
             AgentRuns.releaseWaiting { it.tabId in waiting }
         } else {
-            AgentRuns.releaseWaiting { !it.plain }
+            val fixit = mode == MODE_FIXIT
+            AgentRuns.releaseWaiting { !it.plain && it.fixit == fixit }
         }
         if (n > 0) { tick(); kick() }
         return n
@@ -241,7 +248,7 @@ object ClaudeQueue {
             if (items.isEmpty()) return
             if (!NetState.online(ctx)) return // нет интернета: все задачи ждут, агентам ничего не уходит
             val byReq = items.associateBy { it.entry }
-            val picked = ClaudeQueueLogic.pickReady(items.map { it.entry }, { AgentRuns.tabBusy(it, now) }, { AgentRuns.fixBusy(now) }, { !AgentSchedule.isRest(now) })
+            val picked = ClaudeQueueLogic.pickReady(items.map { it.entry }, { AgentRuns.tabBusy(it, now) }, { AgentRuns.fixBusy(now, it) }, { !AgentSchedule.isRest(now) })
             picked.forEach { it.sending = true }
             picked.mapNotNull { byReq[it] }
         }

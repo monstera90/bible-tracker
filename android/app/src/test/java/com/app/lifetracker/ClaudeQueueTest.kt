@@ -1,4 +1,5 @@
 package com.app.lifetracker
+// Версия: 1.4 (13.12)
 // Версия: 1.3 (07.12) — тест: крестик «токены кончились» закрывается сам через 10 с — очередь fix.zip свободна, агент без токенов остаётся занятым. Откат: ClaudeQueueTest.kt 1.2.
 // Версия: 1.2 (30.11) — тесты перерыва «Агенты не должны работать»: fix.zip не уходят и агента не занимают, обычные задачи идут. Откат: ClaudeQueueTest.kt 1.1.
 // Версия: 1.1 (29.11) — тесты «не закоммиченный fix.zip держит очередь fix.zip» (ответ не пришёл, сбой коммита, перезапуск приложения). Откат: ClaudeQueueTest.kt 1.0.
@@ -274,5 +275,27 @@ class ClaudeQueueTest {
         AgentRuns.restore(st, 0L)
         AgentRuns.start("main", "p1", 1L, plain = true)
         assertEquals("", st.data)
+    }
+
+    @Test fun fixAndFixitHaveSeparateQueues() {
+        AgentRuns.clear()
+        val run = AgentRuns.start("main", "r1", 0L)
+        val q = listOf(ClaudeQueueLogic.Entry("x", "t2", false, fixit = true))
+        val busy = { t: Long -> ClaudeQueueLogic.pickReady(q, { false }, { AgentRuns.fixBusy(t, it) }).isEmpty() }
+        assertTrue(busy(1L)) // сосед скачивает репозиторий
+        AgentRuns.setStep(run, AgentRuns.STEP_THINK, -1f, 2L)
+        assertFalse(busy(3L)) // сосед думает — не ждём
+        assertTrue(AgentRuns.fixBusy(3L)) // своя очередь fix.zip занята
+        AgentRuns.setStep(run, AgentRuns.STEP_COMMIT, 0f, 4L)
+        assertTrue(busy(5L)) // сосед коммитит
+        assertFalse(busy(4L + AgentRuns.CROSS_WAIT_MAX_MS)) // зависший шаг чужую очередь не держит
+        AgentRuns.done(run, "", 6L)
+        assertFalse(busy(7L))
+    }
+
+    @Test fun fixAndFixitDoNotStartTogether() {
+        val q = listOf(ClaudeQueueLogic.Entry("a", "t1", false), ClaudeQueueLogic.Entry("b", "t2", false, fixit = true))
+        assertEquals(listOf("a"), ClaudeQueueLogic.pickReady(q, { false }, { false }).map { it.reqId })
+        assertEquals(listOf("b"), ClaudeQueueLogic.pickReady(q, { false }, { fixit -> !fixit }).map { it.reqId })
     }
 }

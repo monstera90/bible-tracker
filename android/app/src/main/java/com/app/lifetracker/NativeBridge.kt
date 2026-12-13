@@ -1,4 +1,5 @@
 package com.app.lifetracker
+// Версия: 35.6 (13.12)
 // Версия: 35.5 (12.12) — проект swipeglide (архив fixit.zip): `claudeQueueTaskMode(tabId, reqId, text, imagesJson, mode, resume)` (mode "fix" | "fixit" | "plain"), `autoCommitFixitGet` / `autoCommitFixitSave` (настройки блока «Автокоммит fixit.zip», токен общий с autoCommitSetToken), `commitFixitZip` / `commitFixitZipState` (кнопка «Закоммитить fixit.zip»). Версию моста не меняет — страница проверяет наличие методов. Откат: NativeBridge.kt 35.4.
 // Версия: 35.4 (11.12) — мост `beginSaveReplace(name)`: как beginSave, но прежний файл с тем же именем в целевой папке удаляется (без «(1)», «(2)»); им пользуются вкладки с графиками. Откат: NativeBridge.kt 35.3.
 // Версия: 35.3 (11.12) — мост `claudeTaskFileBegin` / `claudeTaskFileAppend` / `claudeTaskFileFinish` / `claudeTaskFileCancel`: файлы задачи (видео, документы…) передаются оболочке кусками и уходят агенту в чат вместе с архивом ([ClaudeTaskFiles]). Версию моста не меняет — страница проверяет наличие метода. Откат: NativeBridge.kt 35.2.
@@ -1256,7 +1257,7 @@ class NativeBridge(private val activity: MainActivity) {
         return try { ClaudeQueue.cancel(reqId) } catch (e: Exception) { false }
     }
 
-    /** «Не ждать»: снять ожидание запусков, которые держат очередь [mode] ("fix" или "plain"). Возвращает, сколько запусков снято. */
+    /** «Не ждать»: снять ожидание запусков, которые держат очередь [mode] ("fix", "fixit" или "plain"). Возвращает, сколько запусков снято. */
     @JavascriptInterface
     fun claudeQueueRelease(mode: String?): Int {
         if (!activity.pageTrusted) return 0

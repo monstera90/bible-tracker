@@ -1,4 +1,5 @@
 package com.app.lifetracker
+// Версия: 2.4 (13.12)
 // Версия: 2.3 (12.12) — второй проект «swipeglide»: архив `fixit.zip` (имена `fixit (1).zip`, `fixit-1.zip`) коммитится в репозиторий из настроек fixit_* ([isFixitZipName], [fixitStateJson], [saveFixit], [fixitArchiveUrl]); токен общий. `fix.zip` и `fixit.zip` никогда не путаются: каждое имя проверяется своим регулярным выражением, а zip без имени после автонажатия относится к тому виду, которого ждёт запуск ([intercept] expectedFixit). Ручной коммит [commitFromDownloads] берёт fix.zip или fixit.zip по параметру. Откат: AutoCommit.kt 2.2.
 // Версия: 2.2 (07.12) — после успешного коммита (и «нечего коммитить») красные плашки «!» вкладки закрываются ([AgentRuns.resolveUncommitted]); ручной коммит закрывает все. Откат: AutoCommit.kt 2.1.
 // Версия: 2.1 (05.12)
@@ -370,7 +371,7 @@ object AutoCommit {
         when (val r = GitHubCommit.commit(GitHubCommit.Config(tk, owner, repo, branch), content.entries, message) { d, t -> if (run != null) AgentRuns.progress(run, d.toFloat() / t) }) {
             is GitHubCommit.Result.Committed -> {
                 val skip = if (content.skipped.isEmpty()) "" else "; пропущено небезопасных путей: ${content.skipped.size}"
-                AgentRuns.resolveUncommitted(run?.tabId, run?.id ?: -1L) // архив в репозитории — старые плашки «!» не нужны
+                AgentRuns.resolveUncommitted(run?.tabId, run?.id ?: -1L, fixit) // архив в репозитории — старые плашки «!» не нужны
                 if (run != null) {
                     AgentRuns.done(run, "${r.files} файлов, ${r.sha.take(7)}")
                     try { noteTaskCommit(activity, run.reqId, run.tabId) } catch (e: Exception) { }
@@ -379,7 +380,7 @@ object AutoCommit {
                 toast(activity, "Закоммичено: ${r.files} файлов" + (if (content.skipped.isEmpty()) "" else "\nПропущено небезопасных путей: ${content.skipped.size}"))
             }
             is GitHubCommit.Result.NothingToCommit -> {
-                AgentRuns.resolveUncommitted(run?.tabId, run?.id ?: -1L)
+                AgentRuns.resolveUncommitted(run?.tabId, run?.id ?: -1L, fixit)
                 if (run != null) AgentRuns.nothing(run)
                 record(activity, "nothing", "Нечего коммитить", fixit)
                 toast(activity, "Нечего коммитить")
