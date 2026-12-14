@@ -1,5 +1,6 @@
 /* ===========================================================================
    desk.js
+   Версия: 17.2 (14.12) — вкладки задач больше не называются «Стол 3»/«Стол 4»: автоматическое имя проекта страницы («Стол N») не считается названием вкладки (`isAutoDeskName`, `listName`), а у столов вкладок такой проект переименовывается в стандартное название (`repairListProjects`, при старте и при смене задач; если проект держит и обычная стол-страница — вкладке заводится свой). Нужен my.js 191.2. Откат: desk.js 17.1.
    Версия: 17.1 (14.12) — названия столов вкладок и скрытые вкладки. (1) Стол вкладки назван по-русски («Входящие», «Следующий шаг», «Когда-нибудь», «Список для чтения/просмотра», «В ожидании», «ВСС», «Приоритетные задачи»), страницы расположены в этом порядке. (2) У каждого стола вкладки есть свой проект во вкладке «Projects» (`ensureProjects`; имя — как у вкладки); имя проекта — это и есть имя вкладки: переименовали проект — название вкладки (подпись на столе, сетка переноса задачи, «Скрытие вкладок») меняется на всех устройствах (`tabTitles` → my.js `applyDeskTabTitles`). Удалили проект — вкладка вернула стандартное имя и получила новый проект (`dropDeadPages`: стол вкладки не удаляется). Задачи этого проекта на столе вкладки не показываются: стол берёт задачи вкладки, а не проекта (`releaseTask`/`pageTaskIds` страницы вкладок пропускают). (3) Вкладка скрыта «глазом» («Скрытие вкладок») — её стол не показывается и не листается (`pageHidden`, `stepVisible`, `visibleNum`, `fixHiddenCurrent`; счётчик «N / M» и значок «стол N» считают только видимые), а её проект не показывается в списке проектов (my.js). Вернули вкладку — стол и проект возвращаются со всем, что на нём лежало. Нужны desk.js и my.js 191.0 (+ sw.js). Откат: desk.js 17.0 и my.js 190.1.
    Версия: 17.0 (14.12) — отдельные столы для вкладок задач. К столам проектов добавлено семь постоянных страниц: «Список чтения» (read), «Когда-нибудь» (someday), «ВСС» (council), «В ожидании» (waiting), «Приоритетные задачи» (red: красные и оранжевые), «Некст» (next) и «Инбокс» (inbox). Страница хранит ключ вкладки в `lst` (id страницы постоянный `ls-<ключ>`: на всех устройствах это одна и та же страница, дублей не будет) и работает так же, как страница проекта: задачи вкладки сами встают на стол (`placeProjectTasks`, источник — `srcTasks`: у проекта `projectTasks`, у вкладки `tasksApi.listTasks` = ровно то, что показывает вкладка), убранная со стола карточка сама не возвращается (`hidden`), кнопка «Собрать задачи» ставит недостающие вокруг точки, «+ задача» создаёт задачу сразу в этой вкладке (`createFreshListTask`: как «+» вкладки; у «Приоритетных» — красная отметка). Задача, ушедшая из вкладки (перенос, снята отметка, снято напоминание…), покидает и этот стол (`releaseListLeavers`; только карточки, которые встали «по принадлежности» к вкладке — метка `lb`; положенные руками из буфера остаются) и встаёт на стол новой вкладки. Одна задача — одна карточка на всём столе: задача, привязанная к проекту со своей страницей, лежит на странице проекта, а не вкладки. Картинки, записи, карточки, рисунки, текстуры — как на любой странице. Страницу вкладки нельзя удалить: корзина её очищает (задачи остаются во вкладке, убранные со стола не возвращаются сами, вернуть — «Собрать задачи»). Общие задачи (группа) на столе вкладок не показываются. Нужны desk.js и my.js 190.0 (+ sw.js). Откат: desk.js 16.6 и my.js 189.2.
    Версия: 16.6 (12.12) — после 16.5 карточки «сходили с ума» при щипке: `rk` менялся посреди жеста. Теперь в щипке слой
@@ -488,7 +489,9 @@ var MAX_ZOOM = 5;
   function cleanLst(v){ return (typeof v === "string" && listTitle(v)) ? v : ""; }
   function listPageId(k){ return "ls-" + k; }
   // 17.1: имя страницы вкладки — имя её проекта (его можно менять во вкладке «Projects»; вместе с ним меняется и название вкладки); проекта нет — стандартное
-  function listName(pg){ var n = (pg && pg.lst) ? projectName(pg) : ""; return n || listTitle(pg && pg.lst); }
+  // 17.2: «Стол 3», «Стол 4»… — автоматические имена проектов страниц; названием вкладки это быть не может (так «Входящие» превращались в «Стол 3»)
+  function isAutoDeskName(n){ return /^стол\s*\d+$/i.test(String(n == null ? "" : n).trim()); }
+  function listName(pg){ var n = (pg && pg.lst) ? projectName(pg) : ""; if(isAutoDeskName(n)) n = ""; return n || listTitle(pg && pg.lst); }
   // 17.1: вкладка скрыта «глазом» (вкладка «Скрытие вкладок») — её стол не показывается и не листается
   function pageHidden(pg){ try{ return !!(pg && pg.lst && tasksApi && tasksApi.tabHidden && tasksApi.tabHidden(pg.lst)); }catch(e){ return false; } }
   function stepVisible(from, dir){ for(var i = from + dir; i >= 0 && i < data.pages.length; i += dir) if(!pageHidden(data.pages[i])) return i; return -1; }
@@ -1056,6 +1059,31 @@ var MAX_ZOOM = 5;
     if(changed){ saveNow(); if(rootEl()) updateBar(); }
     return changed;
   }
+  // 17.2: у стола вкладки проект с автоматическим именем «Стол N» (заведён без имени) — возвращаем ему стандартное название вкладки.
+  // Если этот же проект держит и обычная страница стола, его не трогаем: вкладке заводим свой проект с названием вкладки.
+  function repairListProjects(){
+    if(!data || !tasksApi || !tasksApi.renameProject || !projReady()) return false;
+    var changed = false;
+    for(var i = 0; i < data.pages.length; i++){
+      var pg = data.pages[i];
+      if(!pg.lst || !pg.projectId) continue;
+      var nm = projectName(pg);
+      if(!nm || !isAutoDeskName(nm)) continue;
+      var shared = false;
+      for(var j = 0; j < data.pages.length; j++) if(!data.pages[j].lst && data.pages[j].projectId === pg.projectId){ shared = true; break; }
+      try{
+        if(shared){
+          var nid = tasksApi.createDeskProject(listTitle(pg.lst));
+          if(!nid) continue;
+          setPageProject(pg, nid);
+        }else if(!tasksApi.renameProject(pg.projectId, listTitle(pg.lst))) continue;
+      }catch(e){ dlog("не починил имя проекта вкладки: " + (e && e.message ? e.message : e)); continue; }
+      pg.t = Math.max(Date.now(), (pg.t || 0) + 1);
+      changed = true;
+    }
+    if(changed) saveNow();
+    return changed;
+  }
   // лишний пустой проект (страницу заменила чужая / стартовая заглушка ушла): убираем, если он нигде не нужен
   function dropEmptyProject(pid){
     if(!pid || !tasksApi || !tasksApi.removeDeskProject || !tasksApi.projectExists) return;
@@ -1220,6 +1248,7 @@ var MAX_ZOOM = 5;
       if(!data) data = loadData(); // стол не открывали, а задачи уже меняются: проекты и задачи страниц живут и без открытой вкладки
       var gone = dropDeadPages();
       ensureListPages();
+      repairListProjects(); // 17.2
       var removed = pruneTasks() || [];
       removed = removed.concat(releaseListLeavers()); // 17.0: задача ушла из вкладки — карточка уходит со стола вкладки
       placeProjectTasks();
@@ -5307,7 +5336,7 @@ var MAX_ZOOM = 5;
     grabKeyboardFocus();
     setTimeout(function(){ if(rootEl()) grabKeyboardFocus(); }, 150);
     // нетронутой стартовой странице проект заводим не сразу: за это время с другого устройства могут прийти настоящие страницы (они её заменят)
-    setTimeout(function(){ if(data && ensureProjects(true) && rootEl()) updateBar(); }, 2500);
+    setTimeout(function(){ if(data){ var rp = repairListProjects(); if((ensureProjects(true) || rp) && rootEl()) updateBar(); } }, 2500);
   }
 
   return {
