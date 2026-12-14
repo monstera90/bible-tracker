@@ -1,4 +1,5 @@
 package com.app.lifetracker
+// Версия: 2.3 (14.12) — Ctrl+Пробел (и Ctrl+Shift+Пробел) с физической клавиатуры не отдаётся странице: WebView забирал нажатие себе, и Android (13+) не переключал раскладку. Откат: SelectionMenuWebView.kt 2.2.
 // Версия: 2.2 (30.11) — удержание пальца на месте дольше долгого нажатия сообщает слушателю (`onLongPress`), если у вида задан `eraseSink` (вкладки-сайты): так круговое меню может убрать элемент страницы, а не только выделенный текст (ElementEraser.kt, SiteSelectionMenu 1.4). У видов без `eraseSink` (вкладка Claude) поведение прежнее. Откат: SelectionMenuWebView.kt 2.1.
 // Версия: 2.1 (16.11) — hotkeyForwarder: Ctrl+стрелки / Ctrl+1…9 / Ctrl+F с физической клавиатуры из WebView сайта уходят странице приложения. Откат: SelectionMenuWebView.kt 2.0.
 
@@ -80,7 +81,15 @@ open class SelectionMenuWebView(context: Context) : WebView(context) {
         return (if (ev.isShiftPressed) "ctrl+shift+" else "ctrl+") + key
     }
 
+    /**
+     * Ctrl+Пробел (с Shift — в обратную сторону) — системное переключение раскладки физической клавиатуры. Android (13+) выполняет его, только если приложение
+     * нажатие не обработало, а WebView обрабатывает любую клавишу. Поэтому такое нажатие не передаётся в `super`: `false` возвращает его системе.
+     */
+    private fun isLayoutSwitch(ev: KeyEvent): Boolean =
+        ev.keyCode == KeyEvent.KEYCODE_SPACE && ev.isCtrlPressed && !ev.isAltPressed && !ev.isMetaPressed
+
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        if (isLayoutSwitch(event)) return false
         val fwd = hotkeyForwarder
         if (fwd != null && event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
             val combo = hotkeyComboOf(event)
