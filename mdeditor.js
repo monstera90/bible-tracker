@@ -1,5 +1,6 @@
 /* ===========================================================================
    mdeditor.js
+   Версия: 29.3 (14.12) — кнопка «+» на экранах «Заметки-карточки» и «Список моих заметок» (`renderListScreen`) больше не создаёт заметку сразу: нажатие раскрывает плашку с пунктами «Заметка» и «Папка» (`mdNotesAddMenu`, тот же вид, что у меню воронки и PDF). «Заметка» — прежний диалог имени (`openNewNoteDialog`), «Папка» — такой же диалог для имени папки (`openNewFolderDialog` → `createFolderInPath`). Пустая папка хранится в `LTNoteCards` (my.js 191.1: `addFolder`/`listFolders`/`removeFolders`) и добавляется в дерево в `buildTreeFromNotes`; при удалении папки её запись убирается. Нужен my.js 191.1. Откат: mdeditor.js 29.2.
    Версия: 29.2 (11.12) — адаптер картинок (`saveIncoming`) после сохранения принятой картинки зовёт `window.__retryTaskImageHydration(имя)`: картинка в задаче/комментарии, пришедшая по Wi-Fi, заменяет заглушку-скрепку сразу (раньше это делал только облачный путь). Нужен my.js 187.8. Откат: mdeditor.js 29.1.
    Версия: 29.1 (10.12) — кнопки «+» и скрепка в нижнем ряду заметок объединены в одну: пиктограмма скрепки, по нажатию список «Файл» / «Таймер» (`mdEditorImageBtn` + `mdEditorPlusMenu`, выбор файла — `pickNoteFile`). Кнопки `mdEditorPlusBtn` больше нет. Откат: mdeditor.js 29.0.
    Версия: 29.0 (09.12) — структурная правка: в заметки можно прикреплять видео и любые другие файлы (taskfiles.js 1.1, то же хранилище и те же пиктограммы, что у задач). Скрепка в нижнем ряду теперь принимает любой файл: картинка идёт прежним путём (`![[имя]]`), всё остальное — `insertFileAtCursor`: файл сохраняется через `TaskFiles.addFile`, в текст на место курсора ложится запись «⟦id|имя⟧» отдельной строкой. В режиме «без кода» запись — виджет `NoteFileWidget` (`TaskFiles.mountNote`): у видео простой плеер (играть/пауза и линия перемотки), у остальных файлов карточка с пиктограммой и именем; нажатие открывает файл встроенными средствами, а если их нет — системный выбор программы. Строка из одних вложений получает `cm-md-file-line` (как у картинки), абзац после неё — красную строку. Удаление заметки стирает и её файлы (`TaskFiles.deleteForText`, если на них нет других ссылок); новая `getAllNoteTexts` отдаёт тексты заметок taskfiles.js. Нужны taskfiles.js 1.1, my.js 183.0, components.css. Откат: mdeditor.js 28.1.
@@ -2824,6 +2825,13 @@ window.initMdEditorModule = function(deps){
       var folder = getFolderNode(rec.path);
       folder.files.push({ name: rec.name, id: id });
     });
+    // пустые папки, созданные кнопкой «+» → «Папка» (у заметок их нет, поэтому хранятся отдельно — LTNoteCards в my.js)
+    try{
+      var folderApi = window.LTNoteCards;
+      if(folderApi && typeof folderApi.listFolders === "function"){
+        folderApi.listFolders().forEach(function(p){ getFolderNode(p); });
+      }
+    }catch(e){}
     return root;
   }
   // Цепочка имён папок от корня до узла — используется, чтобы после
@@ -3717,7 +3725,12 @@ window.initMdEditorModule = function(deps){
   var NOTES_PDF_ICON_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M14 3H7.5A1.5 1.5 0 0 0 6 4.5v15A1.5 1.5 0 0 0 7.5 21h9a1.5 1.5 0 0 0 1.5-1.5V7z"></path><path d="M14 3v4h4"></path><path d="M9 12.5h6"></path><path d="M9 15.5h6"></path><path d="M9 18h3"></path></svg>'; // та же, что у кнопки PDF вкладки «QR-коды» (itemcards.js PDF_ICON_SVG)
   var notesPdfBusy = false;
   var notesPdfMenuBound = false;
+  var notesAddMenuBound = false; // плашка «Заметка / Папка» у кнопки «+»: один слушатель на документ
   function isAndroid5Notes(){ return /Android [1-5]\./.test(navigator.userAgent || ""); } // Android 5: PDF не реализуется (решение заказчика, ТЗ 16.10.2026)
+  function closeNotesAddMenu(){
+    var m = document.getElementById("mdNotesAddMenu");
+    if(m) m.style.display = "none";
+  }
   function closeNotesPdfMenu(){
     if(notesPdfBusy) return; // во время сборки меню остаётся — на нём строка «Готовлю…»
     var m = document.getElementById("mdNotesPdfMenu");
@@ -4030,7 +4043,11 @@ window.initMdEditorModule = function(deps){
       html += '</div><button type="button" class="mdeditor-fab-btn' + (activeColor ? ' pressed' : '') + '" id="mdNotesFilterBtn" title="Фильтр по цвету">' + NOTES_FILTER_ICON_SVG + '</button></span>';
     }
     html += '<button type="button" class="mdeditor-fab-btn" id="mdNotesViewModeBtn" title="' + (cardsMode ? 'Список моих заметок' : 'Заметки-карточки') + '">' + (cardsMode ? NOTES_VIEW_LIST_ICON_SVG : NOTES_VIEW_CARDS_ICON_SVG) + '</button>';
-    html += '<button type="button" class="mdeditor-fab-btn" id="mdEditorNewNoteBtn" title="Новая заметка">' + PLUS_ICON_SVG + '</button>';
+    // «+» раскрывает плашку с двумя пунктами — «Заметка» и «Папка» (обёртка и вид — как у воронки и PDF); имя запрашивает уже выбранный диалог
+    html += '<span class="item-filter-wrap"><div class="item-type-menu item-filter-menu" id="mdNotesAddMenu" style="display:none;min-width:120px;">' +
+      '<button type="button" class="workbooks-run-btn" data-add="note">Заметка</button>' +
+      '<button type="button" class="workbooks-run-btn" data-add="folder">Папка</button>' +
+    '</div><button type="button" class="mdeditor-fab-btn" id="mdEditorNewNoteBtn" title="Добавить">' + PLUS_ICON_SVG + '</button></span>';
     // «Закладки» — сразу слева от «домика» (экран со списком закладок заметок и книг)
     html += '<button type="button" class="mdeditor-fab-btn" id="mdEditorBookmarksBtn" title="Закладки">' + BOOKMARK_ICON_SVG + '</button>';
     if(window.LTFullscreen) html += window.LTFullscreen.btnHtml("mdNotesFullscreenBtn"); // полноэкранный режим — сразу слева от «домика»
@@ -4062,6 +4079,7 @@ window.initMdEditorModule = function(deps){
         var sb1 = document.getElementById("mdNotesSizeBar");
         if(sb1) sb1.classList.remove("open");
         closeNoteColorMenu();
+        closeNotesAddMenu();
         var open = pdfMenu.style.display !== "flex";
         if(open) pdfMenu.style.display = "flex"; else closeNotesPdfMenu();
       });
@@ -4090,6 +4108,7 @@ window.initMdEditorModule = function(deps){
         var sb0 = document.getElementById("mdNotesSizeBar");
         if(sb0) sb0.classList.remove("open");
         closeNotesPdfMenu();
+        closeNotesAddMenu();
         colorMenu.style.display = open ? "flex" : "none";
       });
       colorMenu.addEventListener("click", function(e){
@@ -4119,6 +4138,7 @@ window.initMdEditorModule = function(deps){
       sizeBtn.addEventListener("click", function(){
         closeNoteColorMenu();
         closeNotesPdfMenu();
+        closeNotesAddMenu();
         var open = !sizeBar.classList.contains("open");
         sizeBar.classList.toggle("open", open);
         if(open){ sizeRange.value = String(getNotesCardsScale()); showSizeVal(); }
@@ -4160,8 +4180,32 @@ window.initMdEditorModule = function(deps){
     }
 
     var newNoteBtn = document.getElementById("mdEditorNewNoteBtn");
-    if(newNoteBtn){
-      newNoteBtn.addEventListener("click", function(){ openNewNoteDialog(node); });
+    var addMenu = document.getElementById("mdNotesAddMenu");
+    if(newNoteBtn && addMenu){
+      newNoteBtn.addEventListener("click", function(){
+        var open = addMenu.style.display !== "flex";
+        var sbAdd = document.getElementById("mdNotesSizeBar");
+        if(sbAdd) sbAdd.classList.remove("open");
+        closeNotesPdfMenu();
+        closeNoteColorMenu();
+        addMenu.style.display = open ? "flex" : "none";
+      });
+      addMenu.addEventListener("click", function(e){
+        var b = e.target.closest("button[data-add]");
+        if(!b) return;
+        addMenu.style.display = "none";
+        if(b.getAttribute("data-add") === "folder") openNewFolderDialog(node); else openNewNoteDialog(node); // имя спрашивает выбранный диалог
+      });
+      if(!notesAddMenuBound){
+        notesAddMenuBound = true;
+        document.addEventListener("pointerdown", function(e){
+          var m = document.getElementById("mdNotesAddMenu");
+          if(!m || m.style.display !== "flex") return;
+          var tg = e.target;
+          if(tg && tg.closest && tg.closest(".item-filter-wrap")) return;
+          m.style.display = "none";
+        }, true);
+      }
     }
 
     var bookmarksBtn = document.getElementById("mdEditorBookmarksBtn");
@@ -4421,6 +4465,68 @@ window.initMdEditorModule = function(deps){
     });
   }
 
+  // Диалог имени новой папки (кнопка «+» → «Папка»): тот же вид карточки, что у openNewNoteDialog. Имя — непустое, без «/»,
+  // не с точки (такие папки в списке скрыты) и не повторяет имя соседней папки (без учёта регистра).
+  function isFolderNameTaken(targetNode, name){
+    var low = String(name || "").toLowerCase();
+    var list = targetNode && targetNode.folders ? targetNode.folders : [];
+    return list.some(function(f){ return String(f.name || "").toLowerCase() === low; });
+  }
+  function openNewFolderDialog(targetNode){
+    var box = document.querySelector(".settings-modal-box");
+    if(!box) return;
+    var overlay = document.createElement("div");
+    overlay.className = "mdeditor-cleanup-overlay";
+    var card = document.createElement("div");
+    card.className = "mdeditor-cleanup-card";
+    card.innerHTML =
+      '<div class="mdeditor-cleanup-title">Имя новой папки</div>' +
+      '<input type="text" class="mdeditor-cleanup-input" id="mdEditorNewFolderInput">' +
+      '<div class="mdeditor-cleanup-actions">' +
+        '<button type="button" class="mdeditor-cleanup-cancel" id="mdEditorNewFolderCancel">Отмена</button>' +
+        '<button type="button" class="mdeditor-cleanup-cancel mdeditor-cleanup-primary" id="mdEditorNewFolderCreate">Создать</button>' +
+      '</div>';
+    overlay.appendChild(card);
+    box.appendChild(overlay);
+
+    function close(){ if(overlay.parentNode) overlay.parentNode.removeChild(overlay); }
+    overlay.addEventListener("click", function(ev){ if(ev.target === overlay) close(); });
+
+    var input = document.getElementById("mdEditorNewFolderInput");
+    input.focus();
+    input.addEventListener("input", function(){ input.style.borderColor = ""; });
+
+    function submit(){
+      var name = (input.value || "").trim();
+      if(!name) return;
+      if(name.indexOf("/") >= 0 || name.charAt(0) === "." || isFolderNameTaken(targetNode, name)){
+        input.style.borderColor = "var(--danger, #c0392b)";
+        return;
+      }
+      close();
+      createFolderInPath(name, targetNode);
+    }
+    document.getElementById("mdEditorNewFolderCancel").addEventListener("click", close);
+    document.getElementById("mdEditorNewFolderCreate").addEventListener("click", submit);
+    document.getElementById("mdEditorNewFolderCreate").addEventListener("mousedown", function(ev){ ev.preventDefault(); });
+    input.addEventListener("keydown", function(ev){
+      if(ev.key === "Enter"){ ev.preventDefault(); submit(); }
+      else if(ev.key === "Escape"){ ev.preventDefault(); close(); }
+    });
+  }
+
+  // Создаёт пустую папку внутри текущей: запись о ней хранит LTNoteCards (my.js), дерево перестраивается и список рисуется заново.
+  function createFolderInPath(name, targetNode){
+    var base = targetNode ? targetNode.path : "";
+    var path = base ? base + "/" + name : name;
+    var api = window.LTNoteCards;
+    if(api && typeof api.addFolder === "function") api.addFolder(path);
+    noteColorFilter = ""; // при фильтре по цвету папок в списке нет — сбрасываем, чтобы новая папка была видна
+    rebuildTree();
+    var container = document.getElementById("settingsTabContent");
+    if(container) renderListScreen(container);
+  }
+
   // ---------------------------------------------------------------------
   // Удаление заметки из общего списка — крестик, появляющийся вместе с
   // кнопкой закладки по долгому нажатию (см. renderListScreen выше, ТЗ
@@ -4508,6 +4614,7 @@ window.initMdEditorModule = function(deps){
       deleteNoteRecord(id, true);
     });
     revealedFolderDeleteRows.delete(it.node.path);
+    try{ if(window.LTNoteCards && typeof window.LTNoteCards.removeFolders === "function") window.LTNoteCards.removeFolders(it.node.path); }catch(e){} // запись пустой папки (и вложенных) больше не нужна
     rebuildTree();
     var container = document.getElementById("settingsTabContent");
     if(container) renderListScreen(container);

@@ -1,6 +1,7 @@
 /* ===========================================================================
    my.js
    Основная логика приложения «График чтения Библии»
+   Версия: 191.1 (14.12) — «Мои заметки»: пустые папки. Папка в хранилище заметок — лишь общий префикс `path`, поэтому пустую («+» → «Папка», mdeditor.js 29.3) прежде негде было держать. Теперь по записи на папку: state `__noteFolder:<хэш пути>` = {c: "v1:<путь>" (пусто после «v1:» — папка убрана), t}; ездит через облако и архив (слияние по последнему t). В `window.LTNoteCards` добавлены `addFolder(путь)`, `listFolders()`, `removeFolders(путь)` (убирает папку и вложенные). Откат: my.js 191.0.
    Версия: 191.0 (14.12) — «Стол» (desk.js 17.1): названия вкладок задач по-русски, имя проекта стола = название вкладки, скрытая «глазом» вкладка скрывает свой стол и проект. (1) `TASK_TAB_TITLES` — русские названия («Входящие», «Следующий шаг», «Когда-нибудь», «Список для чтения/просмотра», «В ожидании», «ВСС», «Приоритетные задачи»…). (2) У каждого стола вкладки есть проект во вкладке «Projects» (`createDeskProject(имя)`); его имя — название вкладки: `applyDeskTabTitles` берёт имена из `Desk.tabTitles()` и подставляет в `TASK_TAB_TITLES` и подсказки кнопок вкладок (при старте, после слияния с облаком, после прихода раскладки стола и при правке текста проекта в `setTaskText`); у проекта значок «вкладка» вместо «стол N», красным он не подсвечивается, к нему нельзя привязать задачу (`getProjectsForLink`). Удаление такого проекта предупреждает, что вкладка вернёт стандартное имя. (3) `deskTasksApi.tabHidden(ключ)` — вкладка скрыта «глазом»; `applyHiddenSettingsTabs` сообщает столу (`Desk.tabsVisibilityChanged`) и перерисовывает список проектов, а `getTasksForTab("projects")` не отдаёт проект стола скрытой вкладки (`projectHiddenByTab`). Нужны desk.js 17.1 и my.js (+ sw.js). Откат: my.js 190.1 и desk.js 17.0.
    Версия: 190.1 (14.12) — «Все задачи проекта» на широких экранах: карточки в 2–4 колонки, как на вкладках задач. Откат: my.js 190.0.
    Версия: 190.0 (14.12) — «Стол» (desk.js 17.0): страницы-столы для вкладок задач — в `deskTasksApi` добавлены `listTasks(ключ вкладки)` (те же задачи, что показывает вкладка, `getTasksForTab`; общие задачи не берутся; `pid` — привязка к проекту) и `createFreshListTask(ключ)` (новая пустая задача, как кнопка «+» вкладки). Откат: my.js 189.2 и desk.js 16.6.
@@ -16660,8 +16661,53 @@
       }catch(e){ again(); }
     })();
   }
+  // Пустые папки «Моих заметок» (кнопка «+» → «Папка», mdeditor.js): у заметок папка — только общий префикс `path`, пустую так не сохранить.
+  // По записи на папку: state `__noteFolder:<хэш пути>` = {c: "v1:<путь>" (пусто после «v1:» — папка убрана), t}; ездит через облако и архив (слияние по последнему t).
+  var NOTE_FOLDER_PREFIX = "__noteFolder:";
+  function noteFolderKey(path){
+    var a = 5381, b = 52711, s = String(path || "");
+    for(var i = 0; i < s.length; i++){ var ch = s.charCodeAt(i); a = ((a * 33) ^ ch) >>> 0; b = ((b * 31) + ch) >>> 0; }
+    return NOTE_FOLDER_PREFIX + a.toString(16) + b.toString(16); // два хэша — столкновение двух путей практически исключено
+  }
+  function noteFolderPath(rec){
+    if(!rec || typeof rec.c !== "string" || rec.c.indexOf("v1:") !== 0) return "";
+    return rec.c.slice(3);
+  }
+  function listNoteFolders(){
+    var out = [];
+    Object.keys(state).forEach(function(k){
+      if(k.indexOf(NOTE_FOLDER_PREFIX) !== 0) return;
+      var p = noteFolderPath(state[k]);
+      if(p) out.push(p);
+    });
+    return out;
+  }
+  function addNoteFolder(path){
+    path = String(path || "");
+    if(!path) return false;
+    if(noteFolderPath(state[noteFolderKey(path)]) === path) return true;
+    state[noteFolderKey(path)] = {c: "v1:" + path, t: Date.now()};
+    saveLocalStateNow();
+    scheduleCloudPush();
+    return true;
+  }
+  // папка удалена целиком: убираем её запись и записи вложенных папок (пустая запись «v1:» — чтобы удаление доехало через облако)
+  function removeNoteFolders(path){
+    path = String(path || "");
+    if(!path) return;
+    var changed = false;
+    Object.keys(state).forEach(function(k){
+      if(k.indexOf(NOTE_FOLDER_PREFIX) !== 0) return;
+      var p = noteFolderPath(state[k]);
+      if(p && (p === path || p.indexOf(path + "/") === 0)){ state[k] = {c: "v1:", t: Date.now()}; changed = true; }
+    });
+    if(changed){ saveLocalStateNow(); scheduleCloudPush(); }
+  }
   // всё, что нужно mdeditor.js для карточек-заметок (модуль создаётся раньше этих функций, поэтому через window)
   window.LTNoteCards = {
+    addFolder: addNoteFolder,
+    listFolders: listNoteFolders,
+    removeFolders: removeNoteFolders,
     getColor: getNoteCardColor,
     setColor: setNoteCardColor,
     getLook: getNoteCardLook,
