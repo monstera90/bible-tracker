@@ -1,5 +1,6 @@
 /* ===========================================================================
    today.js
+   Версия: 25.2 (14.12) — нажатие на карточку «Привет» агентам (отправлен, не отправлен, не всем, ждёт токенов, будет отправлен — любая) открывает экран «Агенты» (второй экран вкладки Claude): `data-open="agents"` на карточке → `api.openAgents()`. Раньше карточка не реагировала на нажатие (`nochev`, раскрывать нечего). Откат: today.js 25.1.
    Версия: 25.1 (14.12) — нижний отступ колонок ленты на большом экране стал одинаковым: у всех колонок под последней карточкой 8 px (как зазор между колонками). Раньше в первой колонке длинная карточка ИПКД заканчивалась с запасом около 13 px (4 px остатка + 9 px нижнего отступа строки), а во второй разрезаемая группа/мероприятие вплотную доходила до нижнего ряда. Теперь у `.today-cards-tab` нижний отступ 8 px, у `.today-ipkd-row` на большом экране нет своего нижнего отступа, а `ipkdRoom` вычитает отступ ленты. Откат: today.js 25.0.
    Версия: 25.0 (14.12) — структурная правка: записи «Что произошло» (дневник дня) синхронизируются между устройствами одного аккаунта (раньше жили только в localStorage этого устройства и до другого не доходили). Запись = личная запись движка `/syncs/<код>/diary/<id>` = {c:{at,text}, t} (шифруется личным ключом, как «Стол» и «Розетки»); удаление — тумбстоун. Метки `t`, то, что отправлено последним, и «стёртые здесь» ведёт этот файл (localStorage `todayDiarySyncMeta_v1`, формат самих записей `todayDiaryEntries_v1` не менялся — его читает itemcards.js). Отправка — через 1,2 с после правки и при уходе из приложения; чужая запись не затирает ту, что правят сейчас или ещё не отправлена. Новое в `window.TodayTab`: `attachSync`, `diaryApplyRemote`, `diaryResyncAll`. my.js 192.0 подключает ветку `diary` (облако и канал `diary` по Wi-Fi). Откат: today.js 24.3, my.js 191.5.
    Версия: 24.3 (14.12) — запись дневника добавили, поправили или удалили — виджеты пересинхронизируются (`diarySave` → `WidgetsTab.scheduleSync`): карточка «Мой дневник» в виджете прячется, когда за сегодня есть запись (itemcards.js 57.4). Откат: today.js 24.2.
@@ -83,6 +84,7 @@
      cardNode() — лицо карточки «Мой дневник»; run() — нажатие на неё;
      ipkdPreview() — Promise<string>: текст карточки ИПКД; "" — публикации нет или текст не нашёлся (карточки нет); ipkdPreviewPair() — (необязательно) Promise<{text, next}>: то же и следующий абзац для длинной карточки на планшете; openIpkd() — открыть вкладку ИПКД;
      applySize(el) — выставить колонки и ширину карточки для сетки el.
+     openAgents() — (необязательно) открыть экран «Агенты» вкладки Claude: нажатие на карточку «Привет» агентам; без него карточка, как раньше, не реагирует.
      agentTasksToday() — задачи агентам «по часам» на сегодня: [{id, at, label, state: "planned" | "waiting" | "sent" | "skip", n}] (необязательно).
      taskAlive(id), taskRowHtml(id), taskMount(id, onAfter), taskSig(id) — (необязательно) настоящая карточка задачи под язычком-надписью: та же задача, тот же код
      и те же кнопки, что на вкладках задач и на столе (my.js: buildTaskRowHtml + renderTaskRowView); сделано здесь — делается везде. Без них строка называет задачу в кавычках.
@@ -3176,6 +3178,7 @@
         key: "auto:" + (it.kind || "x") + ":" + it.at + ":" + (it.title || it.text), cls: it.up ? "tc-up" : (it.kind === "hello" ? (it.tone === "ok" ? "tc-hello-ok" : (it.tone === "bad" || it.tone === "warn") ? "tc-hello-bad" : "") : ""), icon: it.icon || "send", color: TONE[it.tone] || TONE.agent,
         time: tm, title: it.title || it.text, meta: it.status || "", range: tm + (it.status ? " · " + it.status : ""),
         nochev: it.kind === "hello", // «Привет» агентам: в раскрытом виде нечего добавить — только строка
+        attrs: (it.kind === "hello" && api && typeof api.openAgents === "function") ? ' data-open="agents"' : '', // нажатие открывает экран «Агенты»
         detail: it.kind === "hello" ? '' : '<div class="tc-more-t">' + esc(it.text) + '</div>'
       }) + '</div>';
     };
@@ -3234,6 +3237,7 @@
         var op = face.getAttribute("data-open");
         if(op === "habit"){ guarded(function(){ openHabitMap(face.getAttribute("data-hid")); })(); return; }
         if(op === "mood"){ guarded(function(){ openMoodMapHere(); })(); return; }
+        if(op === "agents"){ guarded(function(){ if(api && typeof api.openAgents === "function") api.openAgents(); })(); return; } // «Привет» агентам -> экран «Агенты»
         if(op === "note"){ guarded(function(){ var nm = face.getAttribute("data-note"); if(nm && api && typeof api.openNote === "function") api.openNote(nm); })(); return; }
         tcTap(face, nearChev(face, e));
       });

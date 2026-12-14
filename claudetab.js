@@ -1,5 +1,6 @@
 /* ===========================================================================
    claudetab.js
+   Версия: 3.22 (14.12) — `ClaudeTabMod.openAgents()`: открывает экран «Агенты» (не переключает обратно, если он уже открыт, в отличие от `toggleAgents`); зовёт my.js (`todayApiObject.openAgents`) по нажатию на карточку «Привет» на экране «Сегодня». Откат: claudetab.js 3.21.
    Версия: 3.21 (14.12)
    Версия: 3.20 (13.12) — кнопка «ящик со стрелкой вверх» (прикрепить архив репозитория к диалогу агента) больше не качает архив сразу: над кнопкой появляется плашка с выбором «fix.zip» (bible-tracker) или «fixit.zip» (swipeglide), и в диалог уходит выбранный архив (мост `claudeAttachRepoMode(mode)`; на старой оболочке без него кнопка работает как раньше — прикрепляет fix.zip). Плашка закрывается повторным нажатием на кнопку, выбором, нажатием мимо (на странице), через 10 с, при смене вкладки и повороте экрана; её прямоугольник добавляется к «окнам» (`claudeHoles`), иначе нативный claude.ai закрыл бы её. Откат: claudetab.js 3.19.
    Версия: 3.19 (13.12)
@@ -1359,6 +1360,11 @@
     if(!bridge()) return;
     if(agentsOpen) render(); else renderAgents();
   }
+  // открыть экран «Агенты» из другого места (нажатие на карточку «Привет» на экране «Сегодня»); уже открыт — остаётся как есть
+  function openAgents(){
+    if(!bridge()) return;
+    if(!agentsOpen) renderAgents();
+  }
 
   function startTimer(){
     if(timer) return;
@@ -1786,7 +1792,7 @@
     taskPendingCount++; taskPollStart();
   }
 
-  var api = { hasColumn: hasColumn, onRowChange: null, focusTab: focusTab, render: render, toggleAgents: toggleAgents, onSwitch: onSwitch, hide: hide,
+  var api = { hasColumn: hasColumn, onRowChange: null, focusTab: focusTab, render: render, toggleAgents: toggleAgents, openAgents: openAgents, onSwitch: onSwitch, hide: hide,
     tabIds: tabIds, pickFreeTab: pickFreeTab, nextFreeAt: nextFreeAt, tokenWaitEnd: tokenWaitEnd, isOff: isOff, toggleOff: toggleOff, fixitProblem: fixitProblem, canSendTask: canSendTask, netOnline: netOnline, canSendImages: canSendImages, canSendFiles: canSendFiles, uploadTaskFile: uploadTaskFile, canSendPlain: canSendPlain, sendTask: sendTask, canQueue: canQueue, canResume: canResume, canFixit: canFixit, queueTask: queueTask, queueTaskResume: queueTaskResume, queueState: queueState, queueCancel: queueCancel, queueRelease: queueRelease, restState: restState, restEndAt: restEndAt, afterRest: afterRest, pollResults: pollResults, ensureStyle: ensureStyle, tabIconHtml: tabIconHtml, onTaskResult: null, onTaskCommit: null, onTaskStop: null };
   api.canSendNow = canSendNow; api.sendNow = sendNow;
   api.canScheduleSend = canScheduleSend; api.scheduledSet = scheduledSet; api.scheduledCancel = scheduledCancel; api.scheduledArmed = scheduledArmed; api.scheduledTake = scheduledTake;

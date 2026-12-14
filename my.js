@@ -1,6 +1,7 @@
 /* ===========================================================================
    my.js
    Основная логика приложения «График чтения Библии»
+   Версия: 193.1 (14.12) — экран «Сегодня»: `openAgents` в объекте `todayApiObject` — нажатие на карточку «Привет» агентам открывает вкладку Claude и сразу её второй экран «Агенты» (`ClaudeTabMod.openAgents`, claudetab.js 3.22). Откат: my.js 193.0.
    Версия: 193.0 (14.12) — голосовые сообщения в задачах и комментариях: скрепка в правке карточки теперь раскрывает короткое меню «Файл» / «Голосовая запись» (`showTaskAttachMenu`; без записи голоса на устройстве — сразу выбор файла, как раньше). Запись идёт полоской taskfiles.js 3.1 (`TaskFiles.recordVoice`), готовый файл ложится в текст задачи обычным вложением «⟦id|Голосовое дд.мм чч.мм.weba⟧» (`attachTaskFile`, синхронизация как у файлов); пока идёт запись, правка карточки остаётся открытой (`taskAttachDialogOpen`). В карточке голосовое — красный квадрат с микрофоном, нажатие играет/ставит на паузу. Нужны taskfiles.js 3.1, components.css 28.7. Откат: my.js 192.0.
    Версия: 192.0 (14.12) — структурная правка: записи «Что произошло» на экране «Сегодня» (today.js 25.0) ездят между устройствами одного аккаунта (раньше не доходили до другого устройства вовсе — лежали только в localStorage). Новый раздел «ЗАПИСИ «ЧТО ПРОИЗОШЛО»: СИНХРОНИЗАЦИЯ» (тот же createPersonalBinding, что у «Стола» и «Розеток»): `/syncs/<код>/diary/<id>` = {c:{at,text}, t}, шифрование личным ключом; ветки `diary` и `diary_meta` внесены в CLOUD_RESERVED_SUBTREES. Сверка — после каждого doCloudSync, при возврате сети и приложения, при открытии экрана «Сегодня»; по Wi-Fi — канал `diary` рядом с `desk`. Нужны today.js 25.0 и my.js (+ sw.js). Откат: my.js 191.5, today.js 24.3.
    Версия: 191.5 (14.12)
@@ -14024,6 +14025,7 @@
       ipkdPreview: ipkdTodayPreview,
       ipkdPreviewPair: ipkdTodayPair,
       openIpkd: openIpkdFromBooks,
+      openAgents: function(){ try{ if(window.__ltOpenTab && window.__ltOpenTab("set2s_10") && window.ClaudeTabMod && typeof window.ClaudeTabMod.openAgents === "function") window.ClaudeTabMod.openAgents(); }catch(e){} }, // «Привет» агентам -> вкладка Claude, экран «Агенты»
       applySize: function(el){ ic.applySizeTo(el); },
       agentTasksToday: autoSendToday,
       habitMarks: function(dayTs){ return (ic && typeof ic.habitMarks === "function") ? ic.habitMarks(dayTs) : []; }, // отметки привычек за день — карточки в ленте «Сегодня»
