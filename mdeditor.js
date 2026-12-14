@@ -1,5 +1,6 @@
 /* ===========================================================================
    mdeditor.js
+   Версия: 31.0 (14.12) — структурная правка: в списке скрепки новый пункт «Задача» (`addNoteTaskAtCursor`): на место курсора ложится отдельная строка «- [ ] » (выделенный текст становится текстом задачи); в режиме «без кода» она сразу рисуется задачей с кнопками. Откат: mdeditor.js 30.2.
    Версия: 30.2 (14.12) — баг: у задач «- [ ] текст» в режиме «без кода» не показывались кнопки (причина — в components.css 28.9: общий `.task-actions` абсолютно позиционирован и уносил группу кнопок за пределы строки). Добавлена кнопка «Копировать» (`cm-md-task-copy-btn`, через `LTCopyText`), она теперь есть и у отмеченной задачи «[x]»; «В архив»/«Перенести» — только у неотмеченной. Нужен components.css 28.9. Откат: mdeditor.js 30.1.
    Версия: 30.1 (14.12) — «Заметки-карточки»: в меню долгого нажатия карточки заметки новая кнопка со стрелкой вправо (`.mdeditor-notemove-btn`, `openNoteMovePicker`): плашка-список всех папок, включая вложенные и пустые (корень — первым пунктом, текущая папка залита цветом), выбор переносит заметку (`moveNoteToFolder` — смена `path` записи). Откат: mdeditor.js 30.0.
    Версия: 30.0 (14.12) — структурная правка: в списке скрепки новый пункт «Голосовая запись» (`addNoteVoiceAtCursor`): запись ложится вложением на место курсора; если заметку за время записи закрыли — дописывается в её конец. Звук в заметке играет плеером; крестик по удержанию убирает запись из текста и стирает файл (`removeNoteAttachment`). Нужен taskfiles.js 3.0. Откат: mdeditor.js 29.3.
@@ -1798,6 +1799,20 @@ window.initMdEditorModule = function(deps){
       var ins = (before === "\n" ? "" : "\n") + noteTimerToken(newNoteTimerId(), r.seconds, r.title) + (after === "\n" ? "" : "\n");
       placeImageLink(target, ins, 0);
     });
+  }
+  // «+ → Задача»: на место курсора ложится строка «- [ ] » (та же разметка, что рисуется задачей с кнопками, см. TASK_LINE_RE). Выделенный
+  // текст становится текстом задачи. Строка всегда отдельная: перед ней и после неё при необходимости ставится перевод строки.
+  function addNoteTaskAtCursor(){
+    rememberImageInsertTarget();
+    var target = imageInsertTarget;
+    imageInsertTarget = null;
+    if(!target || !target.file){ setStatus("Не удалось добавить задачу: заметка не открыта.", true); return; }
+    var full = (cmView && openFile === target.file) ? cmView.state.doc.toString() : String(target.file.text || "");
+    var before = target.from > 0 ? full.charAt(target.from - 1) : "\n";
+    var after = full.charAt(target.to);
+    var sel = full.slice(target.from, target.to).replace(/\s*\n\s*/g, " ").trim();
+    var ins = (before === "\n" ? "" : "\n") + "- [ ] " + sel + (after === "" || after === "\n" ? "" : "\n");
+    placeImageLink(target, ins, 0);
   }
   // «+ → Голосовая запись»: полоска записи — в taskfiles.js; готовая запись вставляется как обычный файл туда, где сейчас курсор.
   function addNoteVoiceAtCursor(){
@@ -5337,12 +5352,13 @@ window.initMdEditorModule = function(deps){
             '</div>' +
             '<button type="button" class="mdeditor-fab-btn mdeditor-fab-btn-text" id="mdEditorFontSizeBtn" title="Размер шрифта">Аа</button>' +
           '</span>' +
-          // Скрепка — «Добавить в заметку»: список раскрывается над кнопкой — «Файл» (картинка, видео, любой файл) или «Таймер»
+          // Скрепка — «Добавить в заметку»: список раскрывается над кнопкой — «Файл» (картинка, видео, любой файл), «Голосовая запись», «Таймер» или «Задача»
           '<span class="item-filter-wrap"><div class="item-type-menu item-filter-menu" id="mdEditorPlusMenu" style="display:none;">' +
             '<button type="button" class="workbooks-run-btn" data-act="file">Файл</button>' +
             (window.TaskFiles && window.TaskFiles.canRecord() ? '<button type="button" class="workbooks-run-btn" data-act="voice">Голосовая запись</button>' : '') +
             '<button type="button" class="workbooks-run-btn" data-act="timer">Таймер</button>' +
-          '</div><button type="button" class="mdeditor-fab-btn" id="mdEditorImageBtn" title="Добавить в заметку: файл, голосовую запись или таймер">' + PAPERCLIP_ICON_SVG + '</button></span>' +
+            '<button type="button" class="workbooks-run-btn" data-act="task">Задача</button>' +
+          '</div><button type="button" class="mdeditor-fab-btn" id="mdEditorImageBtn" title="Добавить в заметку: файл, голосовую запись, таймер или задачу">' + PAPERCLIP_ICON_SVG + '</button></span>' +
           '<button type="button" class="mdeditor-fab-btn" id="mdEditorQrBtn" title="QR-код заметки">' + QR_ICON_SVG + '</button>' +
           '<button type="button" class="mdeditor-fab-btn" id="mdEditorModeBtn" title="Переключить режим кода">' + (codeMode ? EYE_ICON_SVG : CODE_ICON_SVG) + '</button>' +
           // полноэкранный режим — сразу слева от «домика»
@@ -5490,6 +5506,7 @@ window.initMdEditorModule = function(deps){
         if(act === "timer") addNoteTimerAtCursor();
         else if(act === "file") pickNoteFile();
         else if(act === "voice") addNoteVoiceAtCursor();
+        else if(act === "task") addNoteTaskAtCursor();
       });
       if(!plusMenuBound){
         plusMenuBound = true; // один слушатель на документ: экран перерисовывается часто
