@@ -1,5 +1,6 @@
 /* ===========================================================================
    components.css
+   Версия: 28.8 (14.12) — кнопка `.mdeditor-notemove-btn` («Переместить в папку», стрелка) оформлена как остальные кнопки меню карточки заметки; в `.note-card-actions` теперь пять кнопок (2 в ряд, три ряда). Откат: components.css 28.7.
    Версия: 28.7 (14.12) — голосовые сообщения в задачах (taskfiles.js 3.1, my.js 193.0): меню скрепки `.task-attach-menu` («Файл» / «Голосовая запись») и квадрат голосового `.task-file-voice` (красный микрофон; при воспроизведении — кольцо прогресса `--tv-p` и значок «пауза»/«играть»: `.task-voice-active`, `.task-voice-playing`). Откат: components.css 28.6.
    Версия: 28.6 (14.12) — плеер звука в заметке `.note-audio*` и полоска записи голоса `.note-rec*` (taskfiles.js 3.0). Откат: components.css 28.5.
    Версия: 28.5 (14.12) — убраны `.fclock-size`, `.fclock-size-head`, `.fclock-size-val`, `.fclock-size-range`: бегунка размера плавающих часов больше нет (размер меняется щипком на часах, my.js 191.4). Откат: components.css 28.4.
@@ -3927,6 +3928,7 @@
   .mdeditor-cover-pos-btn,
   .mdeditor-widget-btn,
   .mdeditor-notecard-btn,
+  .mdeditor-notemove-btn,
   .mdeditor-note-btn,
   .mdeditor-share-btn,
   .mdeditor-edit-btn{
@@ -3948,6 +3950,7 @@
   .mdeditor-cover-pos-btn svg,
   .mdeditor-widget-btn svg,
   .mdeditor-notecard-btn svg,
+  .mdeditor-notemove-btn svg,
   .mdeditor-note-btn svg,
   .mdeditor-share-btn svg,
   .mdeditor-edit-btn svg{ width:16px; height:16px; }
@@ -3955,6 +3958,7 @@
   .mdeditor-cover-pos-btn.visible,
   .mdeditor-widget-btn.visible,
   .mdeditor-notecard-btn.visible,
+  .mdeditor-notemove-btn.visible,
   .mdeditor-note-btn.visible,
   .mdeditor-share-btn.visible,
   .mdeditor-edit-btn.visible{ visibility:visible; }
@@ -3963,6 +3967,7 @@
     .mdeditor-cover-pos-btn:hover,
     .mdeditor-widget-btn:hover,
     .mdeditor-notecard-btn:hover,
+    .mdeditor-notemove-btn:hover,
     .mdeditor-note-btn:hover,
     .mdeditor-share-btn:hover,
     .mdeditor-edit-btn:hover{ background:var(--parchment-dark); }
@@ -5552,7 +5557,8 @@ html[data-theme="14"] .pdf-hl{
 .note-card .mdeditor-bookmark-btn svg,
 .note-card .mdeditor-delete-btn svg,
 .note-card .mdeditor-widget-btn svg,
-.note-card .mdeditor-notecard-btn svg{ color:inherit; }
+.note-card .mdeditor-notecard-btn svg,
+.note-card .mdeditor-notemove-btn svg{ color:inherit; }
 
 /* экран «Карточка заметки» (кнопка настроек на карточке заметки): образец карточки и палитра (та же, что в формах карточек QR) */
 .note-card-form{ display:flex; flex-direction:column; gap:14px; padding:10px 12px 90px; }

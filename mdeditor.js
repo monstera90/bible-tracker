@@ -1,5 +1,6 @@
 /* ===========================================================================
    mdeditor.js
+   Версия: 30.1 (14.12) — «Заметки-карточки»: в меню долгого нажатия карточки заметки новая кнопка со стрелкой вправо (`.mdeditor-notemove-btn`, `openNoteMovePicker`): плашка-список всех папок, включая вложенные и пустые (корень — первым пунктом, текущая папка залита цветом), выбор переносит заметку (`moveNoteToFolder` — смена `path` записи). Откат: mdeditor.js 30.0.
    Версия: 30.0 (14.12) — структурная правка: в списке скрепки новый пункт «Голосовая запись» (`addNoteVoiceAtCursor`): запись ложится вложением на место курсора; если заметку за время записи закрыли — дописывается в её конец. Звук в заметке играет плеером; крестик по удержанию убирает запись из текста и стирает файл (`removeNoteAttachment`). Нужен taskfiles.js 3.0. Откат: mdeditor.js 29.3.
    Версия: 29.3 (14.12) — кнопка «+» на экранах «Заметки-карточки» и «Список моих заметок» (`renderListScreen`) больше не создаёт заметку сразу: нажатие раскрывает плашку с пунктами «Заметка» и «Папка» (`mdNotesAddMenu`, тот же вид, что у меню воронки и PDF). «Заметка» — прежний диалог имени (`openNewNoteDialog`), «Папка» — такой же диалог для имени папки (`openNewFolderDialog` → `createFolderInPath`). Пустая папка хранится в `LTNoteCards` (my.js 191.1: `addFolder`/`listFolders`/`removeFolders`) и добавляется в дерево в `buildTreeFromNotes`; при удалении папки её запись убирается. Нужен my.js 191.1. Откат: mdeditor.js 29.2.
    Версия: 29.2 (11.12) — адаптер картинок (`saveIncoming`) после сохранения принятой картинки зовёт `window.__retryTaskImageHydration(имя)`: картинка в задаче/комментарии, пришедшая по Wi-Fi, заменяет заглушку-скрепку сразу (раньше это делал только облачный путь). Нужен my.js 187.8. Откат: mdeditor.js 29.1.
@@ -3816,6 +3817,7 @@ window.initMdEditorModule = function(deps){
   }
   var NOTE_WIDGET_ICON_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 4h6v6h-6z"></path><path d="M14 4h6v6h-6z"></path><path d="M4 14h6v6h-6z"></path><path d="M14 17h6"></path><path d="M17 14v6"></path></svg>'; // как у карточки книги (my.js BOOK_WIDGET_ICON_SVG)
   var NOTE_CARD_SETTINGS_ICON_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><line x1="4" y1="6" x2="20" y2="6"></line><line x1="4" y1="12" x2="20" y2="12"></line><line x1="4" y1="18" x2="20" y2="18"></line><circle cx="9" cy="6" r="2" fill="currentColor"></circle><circle cx="15" cy="12" r="2" fill="currentColor"></circle><circle cx="8" cy="18" r="2" fill="currentColor"></circle></svg>'; // «Настройки карточки»: форма с палитрой цвета (позже и другие настройки)
+  var NOTE_MOVE_ICON_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><line x1="4" y1="12" x2="19" y2="12"></line><polyline points="13 6 19 12 13 18"></polyline></svg>';
   function getNotesViewMode(){
     try{ return localStorage.getItem(NOTES_VIEW_KEY) === "cards" ? "cards" : "list"; }catch(e){ return "list"; }
   }
@@ -3868,7 +3870,7 @@ window.initMdEditorModule = function(deps){
   // ---------- «Заметки-карточки»: кнопки меню долгого удержания, цвет карточки и экран «Настройки карточки» ----------
   // «Показывать в виджете» и «Настройки карточки» раскрываются и прячутся вместе с кнопкой удаления
   function revealNoteExtraBtns(rowEl, on){
-    var b = rowEl.querySelectorAll(".mdeditor-widget-btn, .mdeditor-notecard-btn");
+    var b = rowEl.querySelectorAll(".mdeditor-widget-btn, .mdeditor-notecard-btn, .mdeditor-notemove-btn");
     for(var i = 0; i < b.length; i++) b[i].classList.toggle("visible", !!on);
   }
   // свой цвет заметки (выбирается на экране «Настройки карточки», хранится в my.js — LTNoteCards): заливка и цветной выступ снизу; без цвета — как раньше
@@ -4277,7 +4279,7 @@ window.initMdEditorModule = function(deps){
         row.innerHTML = (cardsMode ? '<div class="item-card-front"><div class="item-card-icon">' + iconSvg + '</div><div class="item-card-title"></div></div>' : iconSvg + '<span class="mdeditor-row-name"></span>') +
           (isNote ?
             (cardsMode
-              ? '<div class="note-card-actions"><button type="button" class="mdeditor-widget-btn" title="Показывать в виджете">' + NOTE_WIDGET_ICON_SVG + '</button><button type="button" class="mdeditor-notecard-btn" title="Настройки карточки">' + NOTE_CARD_SETTINGS_ICON_SVG + '</button><button type="button" class="mdeditor-bookmark-btn" title="Закладка">' + BOOKMARK_ICON_SVG + '</button><button type="button" class="mdeditor-delete-btn" title="Удалить">' + DELETE_ICON_SVG + '</button></div>'
+              ? '<div class="note-card-actions"><button type="button" class="mdeditor-widget-btn" title="Показывать в виджете">' + NOTE_WIDGET_ICON_SVG + '</button><button type="button" class="mdeditor-notecard-btn" title="Настройки карточки">' + NOTE_CARD_SETTINGS_ICON_SVG + '</button><button type="button" class="mdeditor-notemove-btn" title="Переместить в папку">' + NOTE_MOVE_ICON_SVG + '</button><button type="button" class="mdeditor-bookmark-btn" title="Закладка">' + BOOKMARK_ICON_SVG + '</button><button type="button" class="mdeditor-delete-btn" title="Удалить">' + DELETE_ICON_SVG + '</button></div>'
               : '<button type="button" class="mdeditor-delete-btn" title="Удалить">' + DELETE_ICON_SVG + '</button><button type="button" class="mdeditor-bookmark-btn" title="Закладка">' + BOOKMARK_ICON_SVG + '</button>') :
             '<button type="button" class="mdeditor-delete-btn" title="Удалить папку">' + DELETE_ICON_SVG + '</button>');
         row.querySelector(cardsMode ? ".item-card-title" : ".mdeditor-row-name").textContent = it.name;
@@ -4363,6 +4365,12 @@ window.initMdEditorModule = function(deps){
           if(it.type === "file") openNoteCardForm(it);
           return;
         }
+        var noteMoveBtn = e.target.closest(".mdeditor-notemove-btn");
+        if(noteMoveBtn){
+          press.reset();
+          if(it.type === "file") openNoteMovePicker(it, noteMoveBtn);
+          return;
+        }
         if(e.target.closest(".mdeditor-bookmark-btn")){
           toggleBookmarkNote(it.name);
           return;
@@ -4405,6 +4413,46 @@ window.initMdEditorModule = function(deps){
     }
   }
 
+  // Перенос заметки в другую папку (стрелка в меню долгого удержания карточки): плашка-список всех папок, включая вложенные и пустые
+  // (дерево из buildTreeFromNotes), первым пунктом — корень. Папка — лишь общий префикс path, поэтому перенос = смена path записи.
+  function collectFolderPaths(root){
+    var out = [];
+    (function walk(n){
+      n.folders.forEach(function(f){
+        if(String(f.path).charAt(0) === "\u0001") return; // служебные пути (скрытые записи) не показываем
+        out.push(f.path);
+        walk(f);
+      });
+    })(root);
+    out.sort(function(a, b){ return a.toLowerCase() < b.toLowerCase() ? -1 : (a.toLowerCase() > b.toLowerCase() ? 1 : 0); });
+    return out;
+  }
+  function moveNoteToFolder(id, newPath){
+    var rec = notesMap.get(id);
+    if(!rec || rec.deleted) return false;
+    newPath = newPath || "";
+    if((rec.path || "") === newPath) return false;
+    binding.save(id, { name: rec.name, path: newPath, text: rec.text });
+    rebuildTree();
+    var container = document.getElementById("settingsTabContent");
+    if(container) renderListScreen(container);
+    return true;
+  }
+  function openNoteMovePicker(it, anchorBtn){
+    if(!it || !window.AppConfirmBar || !window.AppConfirmBar.openGrid) return;
+    var rec = notesMap.get(it.id);
+    if(!rec || rec.deleted) return;
+    var cur = rec.path || "";
+    var items = [{ key: "\u0000root", title: "Без папки (корень)", text: "↑ Корень", current: cur === "" }];
+    collectFolderPaths(rootTree).forEach(function(pth){
+      var depth = pth.split("/").length - 1;
+      var last = pth.split("/").pop();
+      items.push({ key: pth, title: pth, text: (depth ? new Array(depth + 1).join("\u2003") + "↳ " : "") + last, current: pth === cur });
+    });
+    window.AppConfirmBar.openGrid(anchorBtn, items, function(key){
+      moveNoteToFolder(it.id, key === "\u0000root" ? "" : key);
+    }, { label: "Переместить в папку", text: "Переместить в:", column: true });
+  }
   // Нажатие на карточку-заметку (режим «Заметки-карточки»), как в виджете: одно нажатие (после ожидания NOTE_DOUBLE_MS) открывает заметку,
   // два подряд — убирают её из всех виджетов, куда она добавлена (LTNoteCards.dropFromWidgets)
   var NOTE_DOUBLE_MS = 400; // то же, что ScanActivity.HABIT_DOUBLE_MS в виджете
