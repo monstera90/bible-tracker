@@ -1,6 +1,7 @@
 /* ===========================================================================
    my.js
    Основная логика приложения «График чтения Библии»
+   Версия: 191.4 (14.12) — плавающие часы: бегунок «Размер плавающих часов» убран из настроек — размер меняется щипком (сведением и разведением двух пальцев) прямо на часах, не заходя в приложение, пока часы не зафиксированы (оболочка: FloatingClockService.kt 2.2). Вместо бегунка — короткая подсказка. Откат: my.js 191.3.
    Версия: 191.3 (14.12) — `api.taskEdit` для ленты «Сегодня»: тап по названию задачи сразу открывает правку текста. Откат: my.js 191.2, today.js 24.1.
    Версия: 191.2 (14.12) — «Стол»: вкладки задач снова называются по-русски, а не «Стол 3». Проект стола вкладки, заведённый с автоматическим именем «Стол N», получает название вкладки (`deskTasksApi.renameProject`, чинит desk.js 17.2); экран «Все задачи проекта» для проекта-вкладки показывает задачи самой вкладки (`getProjectLinkedTasks`). Нужны desk.js 17.2 и my.js (+ sw.js). Откат: my.js 191.1 и desk.js 17.1.
    Версия: 191.1 (14.12) — «Мои заметки»: пустые папки. Папка в хранилище заметок — лишь общий префикс `path`, поэтому пустую («+» → «Папка», mdeditor.js 29.3) прежде негде было держать. Теперь по записи на папку: state `__noteFolder:<хэш пути>` = {c: "v1:<путь>" (пусто после «v1:» — папка убрана), t}; ездит через облако и архив (слияние по последнему t). В `window.LTNoteCards` добавлены `addFolder(путь)`, `listFolders()`, `removeFolders(путь)` (убирает папку и вложенные). Откат: my.js 191.0.
@@ -13644,7 +13645,6 @@
     title.textContent = "Стиль плавающих часов";
     box.appendChild(title);
     var rows = [];
-    var sizeApi = null; // бегунок размера (ниже): у каждого стиля свой наибольший размер, при смене стиля он обновляется
     function mark(){
       for(var k = 0; k < rows.length; k++){
         var on = (k === cur);
@@ -13679,67 +13679,17 @@
         try{ res = JSON.parse(String(window.LifeTrackerNative.floatingClockSetStyle(i) || "{}")) || {}; }catch(e){ res = {}; }
         cur = typeof res.style === "number" ? res.style : i;
         mark();
-        if(sizeApi) sizeApi.update(res);
       });
       rows.push(row);
       box.appendChild(row);
     });
     mark();
-    // Бегунок размера: самый левый — наименьший (по умолчанию), высота окна равна высоте плавающего острова на этом экране;
-    // правее — крупнее, до предела, пока плашка помещается по ширине экрана (предел считает оболочка для выбранного стиля).
+    // Размер часов меняется щипком прямо на плавающих часах (оболочка: FloatingClockService), поэтому бегунка здесь нет — только подсказка
     if(hasFloatingClockSizeBridge()){
-      var sizeWrap = document.createElement("div");
-      sizeWrap.className = "fclock-size";
-      var sizeHead = document.createElement("div");
-      sizeHead.className = "fclock-size-head";
-      var sizeLabel = document.createElement("span");
-      sizeLabel.textContent = "Размер плавающих часов";
-      var sizeVal = document.createElement("span");
-      sizeVal.className = "fclock-size-val";
-      sizeHead.appendChild(sizeLabel);
-      sizeHead.appendChild(sizeVal);
-      var range = document.createElement("input");
-      range.type = "range";
-      range.className = "fclock-size-range";
-      range.step = "1";
-      range.setAttribute("aria-label", "Размер плавающих часов");
       var sizeNote = document.createElement("div");
       sizeNote.className = "fclock-lock-note";
-      sizeNote.textContent = "Наименьший размер — по высоте плавающего острова.";
-      sizeWrap.appendChild(sizeHead);
-      sizeWrap.appendChild(range);
-      sizeWrap.appendChild(sizeNote);
-      box.appendChild(sizeWrap);
-      var sizeMin = 100;
-      var paintSize = function(){
-        var v = parseInt(range.value, 10) || sizeMin;
-        sizeVal.textContent = v + " %";
-      };
-      var applySt = function(res){
-        if(!res || typeof res !== "object") return;
-        if(typeof res.sizeMin === "number") sizeMin = res.sizeMin;
-        if(typeof res.sizeMax === "number") range.max = String(Math.max(sizeMin, res.sizeMax));
-        range.min = String(sizeMin);
-        if(typeof res.size === "number") range.value = String(res.size);
-        paintSize();
-      };
-      applySt(st);
-      var sendTimer = 0;
-      var send = function(){
-        sendTimer = 0;
-        var res = {};
-        try{ res = JSON.parse(String(window.LifeTrackerNative.floatingClockSetSize(parseInt(range.value, 10) || sizeMin)) || "{}") || {}; }catch(e){ res = {}; }
-        if(typeof res.size === "number" && String(res.size) !== range.value){ range.value = String(res.size); paintSize(); }
-      };
-      range.addEventListener("input", function(){
-        paintSize();
-        if(!sendTimer) sendTimer = setTimeout(send, 90); // окно поверх приложений перерисовывается на ходу, но не на каждый пиксель бегунка
-      });
-      range.addEventListener("change", function(){
-        if(sendTimer){ clearTimeout(sendTimer); sendTimer = 0; }
-        send();
-      });
-      sizeApi = { update: applySt };
+      sizeNote.textContent = "Размер часов меняется прямо на них: сведите или разведите два пальца на часах. Работает, пока часы не зафиксированы; наименьший размер — по высоте плавающего острова.";
+      box.appendChild(sizeNote);
     }
     // «Зафиксировать положение часов» — галочка: часы перестают принимать нажатия и постоянно стоят в левом верхнем углу над системными часами
     if(hasFloatingClockLockBridge()){

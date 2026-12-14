@@ -1,4 +1,5 @@
 package com.app.lifetracker
+// Версия: 2.2 (14.12) — размер часов меняется щипком прямо на плашке (двумя пальцами: свести — меньше, развести — крупнее), не заходя в приложение; только пока часы не зафиксированы (зафиксированные жесты гасят, как и перетаскивание). Размер от 100 % до предела стиля ([FloatingClockView.maxPercent]), плашка растёт и уменьшается вокруг своего центра, итог запоминается ([FloatingClock.saveSizeQuiet]) вместе с положением. Свои два указателя вместо ScaleGestureDetector — у него минимальный разброс пальцев ~27 dp, а плашка по умолчанию ниже. Бегунок размера в настройках убран. Откат: FloatingClockService.kt 2.1.
 // Версия: 2.1 (07.12) — плашка встаёт ровно над системными часами планшета: их место берётся у системы через службу доступности ([AutomationAccessibilityService.findSystemClockRect]) и запоминается ([systemClockRect], ключ `sc_*`); плашка центруется по ним по обеим осям (без службы доступности — по последнему запомненному месту, а если его ещё не было — как раньше). Откат: FloatingClockService.kt 2.0.
 // Версия: 2.0 (07.12)
 // Версия: 1.3 (03.12) — слияние с островом: стиль «Остров» сообщает свой прямоугольник в [IslandMerge] (при показе, смене стиля, перетаскивании), и когда капсула острова касается плашки, обращённые края становятся прямыми. Откат: FloatingClockService.kt 1.2.
@@ -46,8 +47,9 @@ import kotlin.math.roundToInt
  * с белыми цифрами, светлая — белая с тёмными), а тонкая контрастная обводка не даёт плашке слиться с фоном. Высота плашки
  * и размер цифр считаются от высоты острова и выбранного размера, ширина зафиксирована по самому
  * широкому времени («88:88:88»), чтобы плашка не «дышала» при смене цифр. Формат — 24 или 12 часов, как в системе.
- * Размер — бегунок в настройках ([FloatingClock.size]): наименьший (по умолчанию) даёт окно высотой с плавающий остров этого
- * экрана ([FloatingClockView.islandMetrics]), дальше плашка растёт, пока помещается по ширине экрана.
+ * Размер ([FloatingClock.size]) меняется щипком двумя пальцами прямо на плашке (пока часы не зафиксированы): наименьший
+ * (по умолчанию) даёт окно высотой с плавающий остров этого экрана ([FloatingClockView.islandMetrics]), дальше плашка растёт,
+ * пока помещается по ширине экрана.
  *
  * Вид плашки — один из одиннадцати стилей ([FloatingClockView], выбор — [FloatingClock.style]); размер окна зависит от стиля.
  *
@@ -140,6 +142,14 @@ class FloatingClockService : Service() {
     private var startX = 0
     private var startY = 0
     private var moved = false
+
+    // щипок: размер часов двумя пальцами (только у незафиксированных часов)
+    private var pinching = false
+    private var pinchDone = false // жест уже был щипком: до следующего касания оставшийся палец окно не тащит
+    private var pinchStartDist = 1f
+    private var pinchStartPct = 100f
+    private var pinchMaxPct = 100
+    private var pinchApplied = 0
 
     private val tick = object : Runnable {
         override fun run() {
@@ -484,8 +494,63 @@ class FloatingClockService : Service() {
         }, delayMs)
     }
 
+    /** Начало щипка: второй палец лёг на окно (или рядом — пока первый палец на плашке, система отдаёт окну и его). */
+    private fun beginPinch(e: MotionEvent) {
+        val ctx = applicationContext
+        val d = resources.displayMetrics.density
+        // слишком близко лежащие пальцы дали бы огромный множитель от малейшего движения
+        pinchStartDist = max(16f * d, hypot(e.getX(0) - e.getX(1), e.getY(0) - e.getY(1)))
+        pinchStartPct = FloatingClock.size(ctx).toFloat()
+        pinchMaxPct = max(FloatingClockView.SIZE_MIN, FloatingClockView.maxPercent(ctx, FloatingClock.style(ctx)))
+        pinchApplied = pinchStartPct.roundToInt()
+        pinching = true
+        pinchDone = true
+        moved = false
+    }
+
+    /** Движение пальцев: размер = размер в начале щипка × (расстояние между пальцами / расстояние в начале). */
+    private fun updatePinch(e: MotionEvent) {
+        val dist = hypot(e.getX(0) - e.getX(1), e.getY(0) - e.getY(1))
+        val pct = (pinchStartPct * dist / pinchStartDist).roundToInt().coerceIn(FloatingClockView.SIZE_MIN, pinchMaxPct)
+        if (pct == pinchApplied) return
+        pinchApplied = pct
+        FloatingClock.saveSizeQuiet(applicationContext, pct)
+        resizeInPlace()
+    }
+
+    /** Конец щипка: размер уже сохранён, запоминаем и новое положение (плашка росла вокруг центра). */
+    private fun endPinch() {
+        if (!pinching) return
+        pinching = false
+        savePos()
+    }
+
+    /** Пересчитывает размер окна под текущий размер и оставляет плашку на месте: центр прежний, «Остров» — на высоте острова. */
+    private fun resizeInPlace() {
+        val v = view ?: return
+        val l = lp ?: return
+        val cx = l.x + l.width / 2f
+        val cy = l.y + l.height / 2f
+        val size = v.desiredSize(pillHeight())
+        val s = screenSize()
+        l.width = size.x
+        l.height = size.y
+        l.x = (cx - size.x / 2f).roundToInt().coerceIn(0, max(0, s.x - size.x))
+        l.y = if (FloatingClock.style(applicationContext) == FloatingClockView.STYLE_ISLAND) {
+            FloatingClockView.islandMetrics(this).y.coerceIn(0, max(0, s.y - size.y))
+        } else {
+            (cy - size.y / 2f).roundToInt().coerceIn(0, max(0, s.y - size.y))
+        }
+        try {
+            wm().updateViewLayout(v, l)
+        } catch (ex: Exception) {
+            // окно уходит
+        }
+        publishMerge()
+    }
+
     private fun onDrag(e: MotionEvent): Boolean {
-        if (FloatingClock.locked(applicationContext)) return true // зафиксирован: нажатия гасятся, окно не двигается
+        if (FloatingClock.locked(applicationContext)) return true // зафиксирован: нажатия гасятся, окно не двигается и не масштабируется
         val l = lp ?: return false
         val v = view ?: return false
         when (e.actionMasked) {
@@ -495,8 +560,21 @@ class FloatingClockService : Service() {
                 startX = l.x
                 startY = l.y
                 moved = false
+                pinching = false
+                pinchDone = false
+            }
+            MotionEvent.ACTION_POINTER_DOWN -> {
+                if (e.pointerCount == 2 && !pinching) {
+                    if (moved) savePos() // перетаскивание, уже начатое первым пальцем, не теряем
+                    beginPinch(e)
+                }
             }
             MotionEvent.ACTION_MOVE -> {
+                if (pinching) {
+                    if (e.pointerCount >= 2) updatePinch(e)
+                    return true
+                }
+                if (pinchDone) return true // после щипка оставшийся палец окно не тащит
                 val dx = e.rawX - downRawX
                 val dy = e.rawY - downRawY
                 if (!moved && hypot(dx, dy) > ViewConfiguration.get(this).scaledTouchSlop) moved = true
@@ -515,8 +593,9 @@ class FloatingClockService : Service() {
                     publishMerge() // касание острова меняется прямо во время перетаскивания
                 }
             }
+            MotionEvent.ACTION_POINTER_UP -> endPinch()
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
-                if (moved) savePos()
+                if (pinching) endPinch() else if (moved && !pinchDone) savePos()
             }
         }
         return true

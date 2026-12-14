@@ -1,4 +1,5 @@
 package com.app.lifetracker
+// Версия: 2.1 (14.12) — `saveSizeQuiet`: размер из щипка на плашке ([FloatingClockService]) сохраняется без перезапуска службы на каждый шаг. Бегунок размера в настройках убран (мост `floatingClockSetSize` оставлен для совместимости). Откат: FloatingClock.kt 2.0.
 // Версия: 2.0 (07.12)
 // Версия: 1.2 (02.12) — «Зафиксировать плавающий таймер» (`locked` / `setLocked`, поле `locked` в `stateJson`): окно не принимает нажатия и не двигается, стоит в левом верхнем углу над системными часами; 11-й стиль «Остров» (диапазон стилей 0..10). Откат: FloatingClock.kt 1.1.
 // Версия: 1.1 (01.12) — выбор из 10 стилей (`style` / `setStyle`, поле `style` и список `names` в `stateJson`), превью плашек картинками (`previewsJson`). Откат: FloatingClock.kt 1.0.
@@ -48,7 +49,7 @@ object FloatingClock {
     }
 
     /**
-     * Размер плавающих часов, %: 100 — наименьший (по умолчанию), высота окна равна высоте плавающего острова на этом экране;
+     * Размер плавающих часов, % (меняется щипком двумя пальцами на самой плашке): 100 — наименьший (по умолчанию), высота окна равна высоте плавающего острова на этом экране;
      * дальше пропорционально, до [FloatingClockView.maxPercent] — пока плашка помещается по ширине экрана.
      */
     fun size(ctx: Context): Int {
@@ -62,6 +63,12 @@ object FloatingClock {
         val p = percent.coerceIn(FloatingClockView.SIZE_MIN, FloatingClockView.SIZE_CAP)
         app.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putInt(KEY_SIZE, p).apply()
         if (FloatingClockService.running) FloatingClockService.refresh(app)
+    }
+
+    /** Запоминает размер, не трогая окно: его уже перестроил сам щипок на плашке (шаги идут десятки раз в секунду). */
+    fun saveSizeQuiet(ctx: Context, percent: Int) {
+        val p = percent.coerceIn(FloatingClockView.SIZE_MIN, FloatingClockView.SIZE_CAP)
+        ctx.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putInt(KEY_SIZE, p).apply()
     }
 
     /** Плавающий таймер зафиксирован: не принимает нажатия и стоит в левом верхнем углу над системными часами. */
