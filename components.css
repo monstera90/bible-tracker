@@ -1,5 +1,6 @@
 /* ===========================================================================
    components.css
+   Версия: 28.6 (14.12) — плеер звука в заметке `.note-audio*` и полоска записи голоса `.note-rec*` (taskfiles.js 3.0). Откат: components.css 28.5.
    Версия: 28.5 (14.12) — убраны `.fclock-size`, `.fclock-size-head`, `.fclock-size-val`, `.fclock-size-range`: бегунка размера плавающих часов больше нет (размер меняется щипком на часах, my.js 191.4). Откат: components.css 28.4.
    Версия: 28.4 (09.12) — вложения в заметках (mdeditor.js 29.0, taskfiles.js 1.1): строка из одних вложений `.cm-md-file-line`, плеер видео `.note-video*` (сцена, кнопка играть/пауза, линия перемотки), карточка файла `.note-file-card` с именем. Откат: components.css 28.3.
    Версия: 28.3 (09.12) — ползунок размера текста экрана «Сегодня» (`#todayFontSizeBar`, today.js 18.0) в окне без бокового ряда (`.notes-wide`) стоит так же, как ползунок «QR-кодов»: правый край — как у «домика» (в правило с `.item-cards-tab .fontsize-bar` добавлен `#todayFontSizeBar`). Откат: components.css 28.2.
@@ -5682,6 +5683,26 @@ html[data-theme="14"] .pdf-hl{
 .note-video-btn{ flex:0 0 auto; width:40px; height:40px; padding:0; border:none; border-radius:50%; background:transparent; color:#fff; display:flex; align-items:center; justify-content:center; cursor:pointer; }
 .note-video-btn svg{ width:24px; height:24px; display:block; }
 .note-video-seek{ flex:1 1 auto; min-width:0; width:100%; height:32px; margin:0; accent-color:#fff; touch-action:pan-y; cursor:pointer; }
+.note-audio{ display:block; width:100%; max-width:380px; -webkit-user-select:none; user-select:none; -webkit-touch-callout:none; }
+.note-audio-name{ display:block; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:12px; line-height:1.4; opacity:.7; }
+.note-audio-bar{ position:relative; display:flex; align-items:center; gap:8px; padding:4px 12px 4px 4px; background:var(--parchment); color:var(--ink); border:1px solid var(--groove-shadow); border-radius:12px; }
+.note-audio-btn{ flex:0 0 auto; width:38px; height:38px; padding:0; border:none; border-radius:50%; background:#e5534b; color:#fff; display:flex; align-items:center; justify-content:center; cursor:pointer; }
+.note-audio-btn svg{ width:22px; height:22px; display:block; }
+.note-audio-seek{ -webkit-appearance:none; appearance:none; flex:1 1 auto; min-width:0; width:100%; height:28px; margin:0; padding:0; border:0; background:transparent; outline:none; touch-action:pan-y; cursor:pointer; --na-p:0%; }
+.note-audio-seek::-webkit-slider-runnable-track{ height:5px; border-radius:3px; background:linear-gradient(to right,#e5534b 0,#e5534b var(--na-p),rgba(128,128,128,.3) var(--na-p),rgba(128,128,128,.3) 100%); }
+.note-audio-seek::-webkit-slider-thumb{ -webkit-appearance:none; appearance:none; width:15px; height:15px; margin-top:-5px; border-radius:50%; background:#e5534b; border:2px solid var(--parchment); }
+.note-audio-seek::-moz-range-track{ height:5px; border-radius:3px; background:rgba(128,128,128,.3); }
+.note-audio-seek::-moz-range-progress{ height:5px; border-radius:3px; background:#e5534b; }
+.note-audio-seek::-moz-range-thumb{ width:13px; height:13px; border-radius:50%; background:#e5534b; border:2px solid var(--parchment); }
+.note-audio-dur{ flex:0 0 auto; font-size:12px; font-weight:700; font-variant-numeric:tabular-nums; white-space:nowrap; opacity:.75; }
+.note-audio-x{ position:absolute; right:6px; top:50%; width:32px; height:32px; margin-top:-16px; padding:0; border:1px solid var(--groove-shadow); border-radius:50%; background:var(--parchment); color:#e5534b; font-size:16px; line-height:1; box-shadow:0 1px 4px rgba(0,0,0,.35); cursor:pointer; }
+.note-rec{ position:fixed; left:50%; bottom:calc(72px + env(safe-area-inset-bottom, 0px)); transform:translateX(-50%); z-index:10001; display:flex; align-items:center; gap:8px; width:86vw; max-width:320px; box-sizing:border-box; padding:8px 8px 8px 12px; background:var(--parchment); color:var(--ink); border:1px solid var(--groove-shadow); border-radius:12px; box-shadow:0 6px 18px rgba(0,0,0,.28); }
+.note-rec-dot{ flex:0 0 auto; width:10px; height:10px; border-radius:50%; background:#e5534b; animation:noteRecBlink 1s ease-in-out infinite; }
+.note-rec.paused .note-rec-dot{ animation:none; opacity:.35; }
+.note-rec-time{ flex:1 1 auto; min-width:0; font-size:14px; font-weight:700; font-variant-numeric:tabular-nums; }
+.note-rec .mdeditor-fab-btn{ position:static; flex:0 0 auto; margin:0; }
+.note-rec .mdeditor-fab-btn svg{ width:20px; height:20px; }
+@keyframes noteRecBlink{ 0%,100%{ opacity:1; } 50%{ opacity:.25; } }
 .note-file-card{ display:inline-flex; flex-direction:column; align-items:center; gap:4px; width:84px; margin:4px 10px 4px 0; vertical-align:top; cursor:pointer; line-height:normal; -webkit-user-select:none; user-select:none; -webkit-touch-callout:none; }
 .note-file-card .task-img-wrap{ width:60px; height:60px; margin:0; }
 .note-file-name{ display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; max-width:100%; overflow:hidden; font-size:12px; line-height:1.25; text-align:center; word-break:break-word; }

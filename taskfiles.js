@@ -1,6 +1,7 @@
 /* ===========================================================================
    taskfiles.js
    Файлы, прикреплённые к задачам и заметкам: видео и любые другие (архивы, документы, звук и т.д.).
+   Версия: 3.0 (14.12) — структурная правка: в заметках любой звук играет прямо в тексте узким плеером, как голосовые записи «Сегодня» («играть/пауза», полоса перемотки, длительность; удержание — крестик удаления), и добавлена запись голоса (`recordVoice`, пункт скрепки «Голосовая запись»). Запись — обычное вложение «⟦id|Голосовое дд.мм чч.мм.weba⟧» (вид `tfile`, синхронизируется как файлы); расширение `weba`, а не `webm`, чтобы не считаться видео. Нужен mdeditor.js 30.0, components.css 28.6. Откат: taskfiles.js 2.1.
    Версия: 2.1 (11.12) — квадрат файла, которого нет на этом устройстве, просит my.js сходить за ним по Wi-Fi сразу (зависимость `onMissing`, lansync.js 1.4 `want`), а не ждать плановой сверки. Нужен my.js 187.8. Откат: taskfiles.js 2.0.
    Версия: 2.0 (10.12) — структурная правка: видео из заметок и задач показывается на плавающем острове оболочки (как видео вкладок-сайтов): название файла, «Заметки/Задачи · играет/пауза · место / длина», кнопки «Пауза/Играть» и «Стоп». Плеер заметки и окно просмотра видео задачи сообщают состояние мостом `appVideoSet` / `appVideoEnd` (NativeBridge 35.0; место в ролике — раз в секунду, смена «играет/пауза» сразу), а кнопки острова возвращаются в `window.__ltAppVideoCmd` (`toggle` / `close`). На острове одно видео — запущенное последним; конец ролика, закрытие окна, уничтожение плеера, уход со страницы убирают карточку. Без оболочки ничего не меняется. Новое: `islandReport`, `islandEnd`, `bindViewerIsland`, `bindIslandPage`. Откат: taskfiles.js 1.1.
    Версия: 1.1 (09.12) — вложения в заметки «Моего блокнота». `mountNote(host, id, имя)` рисует вложение внутри заметки: у видео — простой
@@ -64,7 +65,7 @@
 
   var EXT = {
     video: "mp4 m4v mov webm mkv avi 3gp 3g2 mpg mpeg wmv flv ogv",
-    audio: "mp3 m4a aac ogg oga opus wav flac amr mid midi wma",
+    audio: "mp3 m4a aac ogg oga opus weba wav flac amr mid midi wma",
     image: "jpg jpeg png gif webp bmp svg heic heif avif",
     archive: "zip rar 7z tar gz tgz bz2 xz zst iso cab",
     pdf: "pdf",
@@ -743,7 +744,7 @@
       }
     });
     video.addEventListener("loadeddata", function () { poster.style.display = "none"; });
-    video.addEventListener("play", function () { activePlayer = api; setPlaying(true); island(true); });
+    video.addEventListener("play", function () { activePlayer = api; pauseAudios(null); setPlaying(true); island(true); });
     video.addEventListener("playing", function () { poster.style.display = "none"; setPlaying(true); });
     video.addEventListener("pause", function () { if (activePlayer === api) activePlayer = null; setPlaying(false); island(true); });
     video.addEventListener("seeked", function () { island(true); });
@@ -784,6 +785,306 @@
     return api;
   }
 
+  // ------------------------------------------------------------------ звук внутри заметок: узкий плеер, как у голосовых «Сегодня»
+
+  // Audio живёт отдельно от виджета редактора: CodeMirror уничтожает виджеты при прокрутке, а звук должен играть дальше.
+  // Когда плееров на экране не осталось, а заметку закрыли или запись из неё стёрли (opts.alive() = false), звук останавливается.
+  var AUDIO_MIME = { mp3: "audio/mpeg", m4a: "audio/mp4", aac: "audio/aac", ogg: "audio/ogg", oga: "audio/ogg", opus: "audio/ogg", weba: "audio/webm", wav: "audio/wav", flac: "audio/flac", amr: "audio/amr" };
+  var VOICE_NAME_RE = /^Голосовое [\d. ]+\.(weba|m4a|ogg)$/;
+  var audios = {}; // id → состояние звука
+
+  function fmtTime(sec) {
+    sec = Math.max(0, Math.round(isFinite(sec) ? sec : 0));
+    var h = Math.floor(sec / 3600), m = Math.floor(sec % 3600 / 60), s = sec % 60;
+    return (h ? h + ":" + (m < 10 ? "0" : "") : "") + m + ":" + (s < 10 ? "0" : "") + s;
+  }
+  function audioState(id, name) {
+    return audios[id] || (audios[id] = { id: id, name: name, a: null, url: "", file: null, views: [], loading: false, ready: false, failed: false, want: false, seekTo: null, alive: null });
+  }
+  function audioPaint(s) { s.views.forEach(function (v) { v.paint(); }); }
+  function audioRelease(id) {
+    var s = audios[id];
+    if (!s) return;
+    delete audios[id];
+    s.want = false;
+    if (s.a) { try { s.a.pause(); s.a.removeAttribute("src"); s.a.load(); } catch (e) {} }
+    try { if (s.url) URL.revokeObjectURL(s.url); } catch (e2) {}
+  }
+  function pauseAudios(exceptId) {
+    Object.keys(audios).forEach(function (k) {
+      if (k === exceptId) return;
+      var s = audios[k];
+      s.want = false;
+      if (s.a && !s.a.paused) { try { s.a.pause(); } catch (e) {} }
+    });
+  }
+  function audioOrphaned(s) {
+    if (s.views.length) return false;
+    try { return !(s.alive && s.alive()); } catch (e) { return true; }
+  }
+  function audioStart(s) {
+    if (!s.a) return;
+    if (activePlayer) activePlayer.pause(); // видео и звук вместе не играют
+    pauseAudios(s.id);
+    try { var pr = s.a.play(); if (pr && pr.catch) pr.catch(function () { audioPaint(s); }); } catch (e) {}
+  }
+  function audioFail(s) {
+    s.failed = true; s.ready = false;
+    audioPaint(s);
+    if (!s.want) return; // при простой загрузке молчим; программу предлагаем только после нажатия
+    s.want = false;
+    deps.toast("Встроенный плеер не открыл этот файл. Выберите программу.");
+    if (s.file) openExternal(s.file, s.name);
+  }
+  function audioLoad(s) {
+    if (s.a || s.loading || s.failed) return;
+    s.loading = true;
+    getFileById(s.id).then(function (f) {
+      s.loading = false;
+      if (audios[s.id] !== s || !f) return;
+      var type = AUDIO_MIME[extOf(s.name)] || f.type || "";
+      s.file = f;
+      try { s.file = new File([f], s.name, { type: type }); } catch (e) {}
+      var a = s.a = new Audio();
+      try { s.url = URL.createObjectURL(new Blob([f], { type: type })); } catch (e2) { s.url = URL.createObjectURL(f); }
+      a.preload = "metadata";
+      function ready() {
+        if (s.ready || audios[s.id] !== s) return;
+        s.ready = true;
+        if (s.seekTo != null && isFinite(a.duration) && a.duration > 0) { try { a.currentTime = s.seekTo * a.duration; } catch (e) {} }
+        s.seekTo = null;
+        audioPaint(s);
+        if (s.want) { s.want = false; audioStart(s); }
+      }
+      a.addEventListener("loadedmetadata", function () {
+        if (isFinite(a.duration) && a.duration > 0) { ready(); return; }
+        // у записи MediaRecorder в webm нет длительности — выясняем её перемоткой в конец (иначе не перематывается)
+        var once = false;
+        function back() {
+          if (once) return;
+          once = true;
+          a.removeEventListener("timeupdate", back);
+          try { a.currentTime = 0; } catch (e) {}
+          ready();
+        }
+        a.addEventListener("timeupdate", back);
+        setTimeout(back, 1500);
+        try { a.currentTime = 1e7; } catch (e) { back(); }
+      });
+      a.addEventListener("timeupdate", function () {
+        if (audios[s.id] !== s) return;
+        if (audioOrphaned(s)) { audioRelease(s.id); return; }
+        audioPaint(s);
+      });
+      a.addEventListener("play", function () { audioPaint(s); });
+      a.addEventListener("pause", function () { audioPaint(s); });
+      a.addEventListener("ended", function () { try { a.currentTime = 0; } catch (e) {} audioPaint(s); });
+      a.addEventListener("error", function () { if (audios[s.id] === s) audioFail(s); });
+      a.src = s.url;
+      try { a.load(); } catch (e3) {}
+    }).catch(function () { s.loading = false; });
+  }
+  function audioToggle(s) {
+    if (s.failed) { if (s.file) openExternal(s.file, s.name); return; }
+    if (s.ready && s.a) { if (s.a.paused) audioStart(s); else s.a.pause(); return; }
+    s.want = true;
+    audioLoad(s);
+  }
+
+  // opts: { alive() — запись всё ещё в открытой заметке; onDelete() — убрать запись из заметки }
+  function createAudio(host, id, name, opts) {
+    var root = document.createElement("span");
+    root.className = "note-audio";
+    root.setAttribute("data-lt-noctx", "1");
+    root.innerHTML =
+      (VOICE_NAME_RE.test(name) ? "" : '<span class="note-audio-name">' + esc(name) + '</span>') +
+      '<span class="note-audio-bar">' +
+        '<button type="button" class="note-audio-btn"></button>' +
+        '<input type="range" class="note-audio-seek" min="0" max="1000" step="1" value="0" title="Перемотка">' +
+        '<span class="note-audio-dur">…</span>' +
+      '</span>';
+    host.appendChild(root);
+    var btn = root.querySelector(".note-audio-btn"), seek = root.querySelector(".note-audio-seek"), dur = root.querySelector(".note-audio-dur");
+    var s = audioState(id, name), dragging = false, holdTimer = null, holdX = 0, holdY = 0, cross = null, heldAt = 0;
+    if (opts.alive) s.alive = opts.alive;
+    var view = {
+      paint: function () {
+        var a = s.a, d = a && isFinite(a.duration) && a.duration > 0 ? a.duration : 0, cur = a && s.ready ? (a.currentTime || 0) : 0;
+        var playing = !!(a && s.ready && !a.paused && !a.ended), want = playing ? "pause" : "play";
+        if (btn.getAttribute("data-st") !== want) {
+          btn.setAttribute("data-st", want);
+          btn.innerHTML = playing ? SVG_PAUSE : SVG_PLAY;
+          btn.title = playing ? "Пауза" : "Играть";
+          btn.setAttribute("aria-label", btn.title);
+        }
+        if (!dragging) {
+          var p = d > 0 ? Math.max(0, Math.min(1000, Math.round(cur / d * 1000))) : 0;
+          seek.value = String(p);
+          seek.style.setProperty("--na-p", (p / 10) + "%");
+        }
+        dur.textContent = s.failed ? "—" : (!s.ready ? "…" : ((cur > 0.05 || playing) ? fmtTime(cur) + " / " + fmtTime(d) : fmtTime(d)));
+      }
+    };
+    s.views.push(view);
+
+    stopEvents(root, ["mousedown", "touchstart", "touchmove", "pointerdown"]);
+    btn.addEventListener("click", function (e) {
+      e.preventDefault(); e.stopPropagation();
+      if (audios[id] !== s) { s = audioState(id, name); s.alive = opts.alive; s.views.push(view); }
+      audioToggle(s);
+    });
+    seek.addEventListener("input", function () {
+      dragging = true;
+      var frac = seek.value / 1000;
+      seek.style.setProperty("--na-p", (frac * 100) + "%");
+      if (s.ready && s.a && isFinite(s.a.duration) && s.a.duration > 0) { try { s.a.currentTime = frac * s.a.duration; } catch (e) {} }
+      else { s.seekTo = frac; audioLoad(s); }
+    });
+    ["change", "pointerup", "pointercancel"].forEach(function (t) { seek.addEventListener(t, function () { dragging = false; }); });
+
+    // удержание — крестик удаления (как у голосовых «Сегодня»): нажатие убирает запись сразу
+    function hideCross() {
+      if (!cross) return;
+      document.removeEventListener("pointerdown", outside, true);
+      if (cross.parentNode) cross.parentNode.removeChild(cross);
+      cross = null;
+    }
+    function outside(e) { if (cross && e.target !== cross) setTimeout(hideCross, 300); }
+    function showCross() {
+      if (cross || !opts.onDelete) return;
+      heldAt = Date.now();
+      try { if (navigator.vibrate) navigator.vibrate(12); } catch (e) {}
+      cross = document.createElement("button");
+      cross.type = "button";
+      cross.className = "note-audio-x";
+      cross.title = "Удалить запись";
+      cross.setAttribute("aria-label", "Удалить запись");
+      cross.textContent = "✕";
+      cross.addEventListener("click", function (e) {
+        e.preventDefault(); e.stopPropagation();
+        if (Date.now() - heldAt < 350) return; // отпускание того же долгого нажатия
+        hideCross();
+        audioRelease(id);
+        opts.onDelete();
+      });
+      root.querySelector(".note-audio-bar").appendChild(cross);
+      document.addEventListener("pointerdown", outside, true);
+    }
+    function holdEnd() { clearTimeout(holdTimer); holdTimer = null; }
+    root.addEventListener("pointerdown", function (e) {
+      if (e.target === seek || e.target === cross || e.button > 0) return;
+      holdEnd();
+      holdX = e.clientX; holdY = e.clientY;
+      holdTimer = setTimeout(showCross, 500);
+    });
+    root.addEventListener("pointermove", function (e) { if (holdTimer && (Math.abs(e.clientX - holdX) > 10 || Math.abs(e.clientY - holdY) > 10)) holdEnd(); });
+    ["pointerup", "pointercancel", "pointerleave"].forEach(function (t) { root.addEventListener(t, holdEnd); });
+    root.addEventListener("contextmenu", function (e) { e.preventDefault(); e.stopPropagation(); holdEnd(); showCross(); });
+    root.addEventListener("click", function (e) { e.stopPropagation(); });
+
+    view.paint();
+    audioLoad(s);
+
+    return {
+      destroy: function () {
+        holdEnd(); hideCross();
+        var i = s.views.indexOf(view);
+        if (i >= 0) s.views.splice(i, 1);
+        var st = s;
+        setTimeout(function () { // пауза — на пересборку виджета редактором
+          if (audios[id] !== st || st.views.length) return;
+          if (!st.a || st.a.paused || audioOrphaned(st)) audioRelease(id);
+        }, 300);
+        if (root.parentNode) root.parentNode.removeChild(root);
+      }
+    };
+  }
+
+  // ------------------------------------------------------------------ запись голоса
+
+  var recording = null;
+  var REC_PAUSE_SVG = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 5h4v14H7zM13 5h4v14h-4z" fill="currentColor"/></svg>';
+  var REC_STOP_SVG = '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="2" fill="currentColor"/></svg>';
+  var REC_MIC_SVG = '<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="9" y="3" width="6" height="12" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg>';
+
+  function canRecord() {
+    try { return !!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia && global.MediaRecorder); } catch (e) { return false; }
+  }
+  function voiceName(at, mime) {
+    function p(n) { return (n < 10 ? "0" : "") + n; }
+    var ext = /mp4/.test(mime) ? "m4a" : (/ogg/.test(mime) ? "ogg" : "weba");
+    return "Голосовое " + p(at.getDate()) + "." + p(at.getMonth() + 1) + " " + p(at.getHours()) + "." + p(at.getMinutes()) + "." + ext;
+  }
+  // Показывает полоску записи (время, пауза, стоп) и по «стоп» отдаёт готовый File в onFile.
+  function recordVoice(onFile) {
+    if (recording) return;
+    if (!canRecord()) { deps.toast("Запись голоса здесь недоступна."); return; }
+    var r = recording = { at: new Date(), chunks: [], acc: 0, seg: 0, paused: false, closing: false, mr: null, stream: null, tick: null };
+    pauseAudios(null);
+    if (activePlayer) activePlayer.pause();
+    var bar = document.createElement("div");
+    bar.className = "note-rec";
+    bar.innerHTML =
+      '<span class="note-rec-dot"></span><span class="note-rec-time">Включаю микрофон…</span>' +
+      '<button type="button" class="mdeditor-fab-btn note-rec-pause" title="Пауза" aria-label="Пауза" disabled>' + REC_PAUSE_SVG + '</button>' +
+      '<button type="button" class="mdeditor-fab-btn note-rec-stop" title="Стоп и сохранить" aria-label="Стоп и сохранить">' + REC_STOP_SVG + '</button>';
+    document.body.appendChild(bar);
+    var time = bar.querySelector(".note-rec-time"), pauseBtn = bar.querySelector(".note-rec-pause");
+    function elapsed() { return r.acc + (r.seg ? Date.now() - r.seg : 0); }
+    function paint() { if (r.mr) time.textContent = fmtTime(Math.floor(elapsed() / 1000)) + (r.paused ? " · пауза" : ""); }
+    function close() {
+      clearInterval(r.tick);
+      try { if (r.stream) r.stream.getTracks().forEach(function (t) { t.stop(); }); } catch (e) {}
+      if (bar.parentNode) bar.parentNode.removeChild(bar);
+      if (recording === r) recording = null;
+    }
+    function finish() {
+      if (r.closing) return;
+      r.closing = true;
+      var ms = elapsed();
+      function done() {
+        var mime = (r.mr && r.mr.mimeType) || "audio/webm";
+        close();
+        if (!r.chunks.length || ms < 400) return; // пустая или случайная запись не сохраняется
+        onFile(new File(r.chunks, voiceName(r.at, mime), { type: mime }));
+      }
+      if (r.mr && r.mr.state !== "inactive") {
+        r.mr.onstop = done;
+        try { r.mr.stop(); } catch (e) { done(); }
+      } else done();
+    }
+    bar.querySelector(".note-rec-stop").addEventListener("click", finish);
+    pauseBtn.addEventListener("click", function () {
+      if (!r.mr || r.closing) return;
+      try {
+        if (r.paused) { r.mr.resume(); r.paused = false; r.seg = Date.now(); }
+        else { r.mr.pause(); r.acc += Date.now() - r.seg; r.seg = 0; r.paused = true; }
+      } catch (e) {}
+      pauseBtn.innerHTML = r.paused ? REC_MIC_SVG : REC_PAUSE_SVG;
+      pauseBtn.title = r.paused ? "Продолжить запись" : "Пауза";
+      pauseBtn.setAttribute("aria-label", pauseBtn.title);
+      bar.classList.toggle("paused", r.paused);
+      paint();
+    });
+    navigator.mediaDevices.getUserMedia({ audio: true }).then(function (stream) {
+      r.stream = stream;
+      if (r.closing) { close(); return; } // «стоп» нажали раньше, чем ответил микрофон
+      var types = ["audio/webm;codecs=opus", "audio/webm", "audio/mp4", "audio/ogg;codecs=opus"], mime = "";
+      for (var i = 0; i < types.length && !mime; i++) if (global.MediaRecorder.isTypeSupported && global.MediaRecorder.isTypeSupported(types[i])) mime = types[i];
+      r.mr = mime ? new global.MediaRecorder(stream, { mimeType: mime }) : new global.MediaRecorder(stream);
+      r.mr.ondataavailable = function (ev) { if (ev.data && ev.data.size > 0) r.chunks.push(ev.data); };
+      r.mr.start(1000);
+      r.seg = Date.now();
+      r.tick = setInterval(paint, 250);
+      pauseBtn.disabled = false;
+      paint();
+    }).catch(function (e) {
+      log("микрофон: " + (e && e.message ? e.message : e));
+      close();
+      deps.toast("Нет доступа к микрофону");
+    });
+  }
+
   // Карточка файла (не видео, а также видео, которого ещё нет на устройстве): пиктограмма по виду файла + имя под ней
   function noteCardHtml(id, name) {
     return '<span class="note-file-card" title="' + esc(name) + '">' + squareHtml(id, name, false) +
@@ -792,9 +1093,10 @@
 
   // Рисует вложение в host (элемент виджета редактора). Возвращает функцию «убрать»: вызывать, когда виджет уничтожается.
   // Следит за появлением/удалением файла на устройстве (пришёл по Wi-Fi, стёрт): видео из карточки становится плеером и обратно.
-  function mountNote(host, id, name) {
+  function mountNote(host, id, name, opts) {
     name = name || "файл";
-    var isVideo = categoryOf(name) === "video";
+    opts = opts || {};
+    var cat = categoryOf(name), isVideo = cat === "video", isAudio = cat === "audio";
     var st = { dead: false, player: null, unsub: null };
     function showCard() {
       if (st.player) { st.player.destroy(); st.player = null; }
@@ -808,11 +1110,11 @@
       setTimeout(function () { if (!st.dead) hydrate(host); }, 0);
     }
     function sync() {
-      if (st.dead || !isVideo) return;
+      if (st.dead || !(isVideo || isAudio)) return;
       hasFile(id).then(function (ok) {
         if (st.dead) return;
-        if (ok && !st.player) { host.innerHTML = ""; st.player = createPlayer(host, id, name); }
-        else if (!ok && st.player) showCard();
+        if (ok && !st.player) { host.innerHTML = ""; st.player = isAudio ? createAudio(host, id, name, opts) : createPlayer(host, id, name); }
+        else if (!ok && st.player) { if (isAudio) audioRelease(id); showCard(); }
       });
     }
     showCard();
@@ -857,6 +1159,8 @@
     refresh: refresh,
     open: open,
     mountNote: mountNote,
+    canRecord: canRecord,
+    recordVoice: recordVoice,
     getFile: getFileById,
     hasFile: hasFile,
     isVideoName: function (name) { return categoryOf(name) === "video"; },

@@ -1,5 +1,6 @@
 /* ===========================================================================
    mdeditor.js
+   Версия: 30.0 (14.12) — структурная правка: в списке скрепки новый пункт «Голосовая запись» (`addNoteVoiceAtCursor`): запись ложится вложением на место курсора; если заметку за время записи закрыли — дописывается в её конец. Звук в заметке играет плеером; крестик по удержанию убирает запись из текста и стирает файл (`removeNoteAttachment`). Нужен taskfiles.js 3.0. Откат: mdeditor.js 29.3.
    Версия: 29.3 (14.12) — кнопка «+» на экранах «Заметки-карточки» и «Список моих заметок» (`renderListScreen`) больше не создаёт заметку сразу: нажатие раскрывает плашку с пунктами «Заметка» и «Папка» (`mdNotesAddMenu`, тот же вид, что у меню воронки и PDF). «Заметка» — прежний диалог имени (`openNewNoteDialog`), «Папка» — такой же диалог для имени папки (`openNewFolderDialog` → `createFolderInPath`). Пустая папка хранится в `LTNoteCards` (my.js 191.1: `addFolder`/`listFolders`/`removeFolders`) и добавляется в дерево в `buildTreeFromNotes`; при удалении папки её запись убирается. Нужен my.js 191.1. Откат: mdeditor.js 29.2.
    Версия: 29.2 (11.12) — адаптер картинок (`saveIncoming`) после сохранения принятой картинки зовёт `window.__retryTaskImageHydration(имя)`: картинка в задаче/комментарии, пришедшая по Wi-Fi, заменяет заглушку-скрепку сразу (раньше это делал только облачный путь). Нужен my.js 187.8. Откат: mdeditor.js 29.1.
    Версия: 29.1 (10.12) — кнопки «+» и скрепка в нижнем ряду заметок объединены в одну: пиктограмма скрепки, по нажатию список «Файл» / «Таймер» (`mdEditorImageBtn` + `mdEditorPlusMenu`, выбор файла — `pickNoteFile`). Кнопки `mdEditorPlusBtn` больше нет. Откат: mdeditor.js 29.0.
@@ -1795,6 +1796,41 @@ window.initMdEditorModule = function(deps){
       var ins = (before === "\n" ? "" : "\n") + noteTimerToken(newNoteTimerId(), r.seconds, r.title) + (after === "\n" ? "" : "\n");
       placeImageLink(target, ins, 0);
     });
+  }
+  // «+ → Голосовая запись»: полоска записи — в taskfiles.js; готовая запись вставляется как обычный файл туда, где сейчас курсор.
+  function addNoteVoiceAtCursor(){
+    if(!openFile || !window.TaskFiles) return;
+    var noteId = openFile.id;
+    window.TaskFiles.recordVoice(function(file){
+      if(openFile && openFile.id === noteId && screen === "editor"){
+        rememberImageInsertTarget();
+        insertFileAtCursor(file);
+        return;
+      }
+      // заметку за время записи закрыли — дописываем в конец, запись не теряется
+      window.TaskFiles.addFile(file).then(function(res){
+        if(!appendTextToNoteId(noteId, res.token)) window.TaskFiles.deleteForText(res.token);
+      }).catch(function(e){
+        setStatus("Не удалось сохранить запись: " + (e && e.message ? e.message : e), true);
+      });
+    });
+  }
+  // Крестик на плеере: убрать запись «⟦id|имя⟧» из текста (ближайшее к плееру вхождение) и стереть файл, если ссылок не осталось.
+  function removeNoteAttachment(view, host, id){
+    if(!openFile || view !== cmView) return;
+    var doc = view.state.doc.toString(), re = new RegExp("\u27e6" + id + "\\|[^\u27e6\u27e7\\n]*\u27e7", "g"), m, best = null, pos = 0;
+    try{ pos = view.posAtDOM(host); }catch(e){}
+    while((m = re.exec(doc))){
+      if(!best || Math.abs(m.index - pos) < Math.abs(best.index - pos)) best = m;
+    }
+    if(!best) return;
+    var from = best.index, to = from + best[0].length;
+    // запись стояла отдельной строкой — убираем и перевод строки
+    if((from === 0 || doc.charAt(from - 1) === "\n") && doc.charAt(to) === "\n") to++;
+    view.dispatch({ changes: { from: from, to: to, insert: "" } });
+    openFile.text = view.state.doc.toString();
+    editNoteRecordText(openFile.id, openFile.text);
+    window.TaskFiles.deleteForText(best[0]);
   }
   function insertImageAtCursor(file){
     var target = imageInsertTarget;
@@ -5175,6 +5211,7 @@ window.initMdEditorModule = function(deps){
       "Картинка: " + code("![[имя.png]]") + ". Скрепка → «Файл» вставляет картинку в то место, где стоит курсор.");
     html += row(btnIcon(PAPERCLIP_ICON_SVG),
       "Видео и файлы: тот же пункт «Файл» вставляет и видео, и архив, документ, звук — любой файл. Видео в заметке — плеер с кнопкой «играть/пауза» и линией перемотки. " +
+      "Звук — плеер прямо в тексте; долгое нажатие показывает крестик удаления. Скрепка → «Голосовая запись» — записать голосом. " +
       "Остальные файлы — значок с именем: нажатие открывает файл в приложении, если оно умеет, а если нет — предлагает выбрать программу. В тексте это " + code("⟦…⟧") + ". " +
       "Видео между устройствами передаются только по Wi-Fi.");
     html += row(btnIcon(PAPERCLIP_ICON_SVG),
@@ -5254,8 +5291,9 @@ window.initMdEditorModule = function(deps){
           // Скрепка — «Добавить в заметку»: список раскрывается над кнопкой — «Файл» (картинка, видео, любой файл) или «Таймер»
           '<span class="item-filter-wrap"><div class="item-type-menu item-filter-menu" id="mdEditorPlusMenu" style="display:none;">' +
             '<button type="button" class="workbooks-run-btn" data-act="file">Файл</button>' +
+            (window.TaskFiles && window.TaskFiles.canRecord() ? '<button type="button" class="workbooks-run-btn" data-act="voice">Голосовая запись</button>' : '') +
             '<button type="button" class="workbooks-run-btn" data-act="timer">Таймер</button>' +
-          '</div><button type="button" class="mdeditor-fab-btn" id="mdEditorImageBtn" title="Добавить в заметку: файл или таймер">' + PAPERCLIP_ICON_SVG + '</button></span>' +
+          '</div><button type="button" class="mdeditor-fab-btn" id="mdEditorImageBtn" title="Добавить в заметку: файл, голосовую запись или таймер">' + PAPERCLIP_ICON_SVG + '</button></span>' +
           '<button type="button" class="mdeditor-fab-btn" id="mdEditorQrBtn" title="QR-код заметки">' + QR_ICON_SVG + '</button>' +
           '<button type="button" class="mdeditor-fab-btn" id="mdEditorModeBtn" title="Переключить режим кода">' + (codeMode ? EYE_ICON_SVG : CODE_ICON_SVG) + '</button>' +
           // полноэкранный режим — сразу слева от «домика»
@@ -5402,6 +5440,7 @@ window.initMdEditorModule = function(deps){
         var act = b.getAttribute("data-act");
         if(act === "timer") addNoteTimerAtCursor();
         else if(act === "file") pickNoteFile();
+        else if(act === "voice") addNoteVoiceAtCursor();
       });
       if(!plusMenuBound){
         plusMenuBound = true; // один слушатель на документ: экран перерисовывается часто
@@ -6809,11 +6848,15 @@ window.initMdEditorModule = function(deps){
     NoteFileWidget.prototype = Object.create(WidgetType.prototype);
     NoteFileWidget.prototype.eq = function(o){ return o.id === this.id && o.name === this.name; };
     NoteFileWidget.prototype.ignoreEvent = function(){ return true; };
-    NoteFileWidget.prototype.toDOM = function(){
+    NoteFileWidget.prototype.toDOM = function(view){
       var host = document.createElement("span");
       host.className = "cm-md-file-wrap";
       try{
-        host._unmount = window.TaskFiles.mountNote(host, this.id, this.name);
+        var id = this.id, noteId = openFile ? openFile.id : null;
+        host._unmount = window.TaskFiles.mountNote(host, id, this.name, {
+          alive: function(){ return !!(cmView && openFile && openFile.id === noteId && cmView.state.doc.toString().indexOf("\u27e6" + id + "|") >= 0); },
+          onDelete: function(){ removeNoteAttachment(view, host, id); }
+        });
       }catch(e){ host.textContent = this.name; }
       return host;
     };
