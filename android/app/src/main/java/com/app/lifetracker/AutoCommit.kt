@@ -1,4 +1,5 @@
 package com.app.lifetracker
+// Версия: 2.5 (14.12) — удаление файлов архивом: `_DELETE.txt` в корне fix.zip / fixit.zip (см. GitHubCommit 1.3); архив, где есть только список удаления, больше не считается пустым; в итоге коммита пишется, сколько файлов удалено. Откат: AutoCommit.kt 2.4.
 // Версия: 2.4 (13.12)
 // Версия: 2.3 (12.12) — второй проект «swipeglide»: архив `fixit.zip` (имена `fixit (1).zip`, `fixit-1.zip`) коммитится в репозиторий из настроек fixit_* ([isFixitZipName], [fixitStateJson], [saveFixit], [fixitArchiveUrl]); токен общий. `fix.zip` и `fixit.zip` никогда не путаются: каждое имя проверяется своим регулярным выражением, а zip без имени после автонажатия относится к тому виду, которого ждёт запуск ([intercept] expectedFixit). Ручной коммит [commitFromDownloads] берёт fix.zip или fixit.zip по параметру. Откат: AutoCommit.kt 2.2.
 // Версия: 2.2 (07.12) — после успешного коммита (и «нечего коммитить») красные плашки «!» вкладки закрываются ([AgentRuns.resolveUncommitted]); ручной коммит закрывает все. Откат: AutoCommit.kt 2.1.
@@ -363,21 +364,22 @@ object AutoCommit {
         } catch (e: Exception) {
             fail(activity, "повреждённый архив", run, fixit); return
         }
-        if (content.entries.isEmpty()) {
+        if (content.entries.isEmpty() && content.deletions.isEmpty()) {
             fail(activity, if (content.skipped.isEmpty()) "архив пуст или повреждён" else "в архиве нет допустимых файлов (небезопасных путей: ${content.skipped.size})", run, fixit)
             return
         }
         val message = (if (fixit) "fixit.zip " else "fix.zip ") + SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US).format(Date())
-        when (val r = GitHubCommit.commit(GitHubCommit.Config(tk, owner, repo, branch), content.entries, message) { d, t -> if (run != null) AgentRuns.progress(run, d.toFloat() / t) }) {
+        when (val r = GitHubCommit.commit(GitHubCommit.Config(tk, owner, repo, branch), content.entries, message, content.deletions) { d, t -> if (run != null) AgentRuns.progress(run, d.toFloat() / t) }) {
             is GitHubCommit.Result.Committed -> {
                 val skip = if (content.skipped.isEmpty()) "" else "; пропущено небезопасных путей: ${content.skipped.size}"
                 AgentRuns.resolveUncommitted(run?.tabId, run?.id ?: -1L, fixit) // архив в репозитории — старые плашки «!» не нужны
+                val delNote = if (r.deleted > 0) ", удалено ${r.deleted}" else ""
                 if (run != null) {
-                    AgentRuns.done(run, "${r.files} файлов, ${r.sha.take(7)}")
+                    AgentRuns.done(run, "${r.files} файлов$delNote, ${r.sha.take(7)}")
                     try { noteTaskCommit(activity, run.reqId, run.tabId) } catch (e: Exception) { }
                 }
-                record(activity, "ok", "${r.files} файлов, ${r.sha.take(7)}$skip", fixit)
-                toast(activity, "Закоммичено: ${r.files} файлов" + (if (content.skipped.isEmpty()) "" else "\nПропущено небезопасных путей: ${content.skipped.size}"))
+                record(activity, "ok", "${r.files} файлов$delNote, ${r.sha.take(7)}$skip", fixit)
+                toast(activity, "Закоммичено: ${r.files} файлов$delNote" + (if (content.skipped.isEmpty()) "" else "\nПропущено небезопасных путей: ${content.skipped.size}"))
             }
             is GitHubCommit.Result.NothingToCommit -> {
                 AgentRuns.resolveUncommitted(run?.tabId, run?.id ?: -1L, fixit)

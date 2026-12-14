@@ -1,4 +1,5 @@
 package com.app.lifetracker
+// Версия: 1.1 (14.12) — тесты списка удаления `_DELETE.txt`.
 // Версия: 1.0 (24.11) — проверка путей и распаковки архива для автокоммита fix.zip (GitHubCommit).
 
 import org.junit.Assert.assertEquals
@@ -51,6 +52,32 @@ class GitHubCommitTest {
         val c = GitHubCommit.readZip(zip("a.txt" to "old", "a.txt" to "new"))
         assertEquals(1, c.entries.size)
         assertEquals("new", String(c.entries[0].bytes, Charsets.UTF_8))
+    }
+
+    @Test fun deleteListParsedAndNotCommitted() {
+        val list = "# комментарий\n\ntools/a.txt\r\n  docs/b.md  \n../evil\n.git/config\n_DELETE.txt\ntools/a.txt\n"
+        val c = GitHubCommit.readZip(zip("keep.txt" to "1", "_DELETE.txt" to list))
+        assertEquals(listOf("keep.txt"), c.entries.map { it.path })
+        assertEquals(listOf("tools/a.txt", "docs/b.md"), c.deletions)
+        assertEquals(listOf("../evil", ".git/config", "_DELETE.txt"), c.skipped)
+    }
+
+    @Test fun deleteListOnlyZipIsNotEmpty() {
+        val c = GitHubCommit.readZip(zip("_DELETE.txt" to "old.txt\n"))
+        assertTrue(c.entries.isEmpty())
+        assertEquals(listOf("old.txt"), c.deletions)
+    }
+
+    @Test fun fileInArchiveBeatsDeleteList() {
+        val c = GitHubCommit.readZip(zip("a.txt" to "new", "_DELETE.txt" to "a.txt\nb.txt\n"))
+        assertEquals(listOf("a.txt"), c.entries.map { it.path })
+        assertEquals(listOf("b.txt"), c.deletions)
+    }
+
+    @Test fun tooManyDeletionsIsError() {
+        val many = (1..(GitHubCommit.MAX_DELETIONS + 1)).joinToString("\n") { "f$it.txt" }
+        val failed = try { GitHubCommit.readZip(zip("_DELETE.txt" to many)); false } catch (e: java.io.IOException) { true }
+        assertTrue(failed)
     }
 
     @Test fun garbageIsEmptyOrError() {

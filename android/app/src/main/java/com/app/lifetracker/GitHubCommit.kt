@@ -1,4 +1,5 @@
 package com.app.lifetracker
+// Версия: 1.3 (14.12) — удаление файлов из репозитория: в корне архива можно положить служебный файл `_DELETE.txt` (по одному пути в строке, строки с «#» — комментарии); перечисленные файлы убираются из дерева коммита, а сам `_DELETE.txt` в репозиторий не попадает. Путь проходит ту же проверку [sanitizePath], что и файлы; удаляются только обычные файлы (не папки), которых нет в ветке — пропускаются молча; не больше [MAX_DELETIONS] путей; путь, который есть и в архиве, и в списке, не удаляется. Откат: GitHubCommit.kt 1.2.
 // Версия: 1.2 (12.12) — репозиторий с хешем SHA-256 (swipeglide): идентификаторы объектов в коде нигде не предполагаются 40-значными (SHA берётся из ответов GitHub как есть); если Git Data API для такого репозитория отвечает ошибкой, причина показывается понятно (в тексте ошибки есть пометка про SHA-256), а не молчаливым сбоем. Откат: GitHubCommit.kt 1.1.
 // Версия: 1.1 (25.11) — `commit(..., onProgress)`: ход коммита (запросов сделано / всего) для кольца шага 4 в острове. Откат: GitHubCommit.kt 1.0.
 // Версия: 1.0 (24.11) — ТЗ «автокоммит fix.zip» (TASK_AUTO_COMMIT.md): разбор и проверка архива, коммит в ветку через Git Data API GitHub.
@@ -33,16 +34,19 @@ import javax.net.ssl.SSLSocketFactory
 object GitHubCommit {
 
     const val MAX_ATTEMPTS = 3
+    /** Служебный файл в корне архива: пути для удаления из репозитория (по одному в строке). */
+    const val DELETE_LIST = "_DELETE.txt"
+    const val MAX_DELETIONS = 50
     private const val HOST = "api.github.com"
     private const val MAX_FILE_BYTES = 40L * 1024 * 1024
     private const val MAX_TOTAL_BYTES = 120L * 1024 * 1024
 
     class Config(val token: String, val owner: String, val repo: String, val branch: String)
     class Entry(val path: String, val bytes: ByteArray)
-    class ZipContent(val entries: List<Entry>, val skipped: List<String>)
+    class ZipContent(val entries: List<Entry>, val skipped: List<String>, val deletions: List<String> = emptyList())
 
     sealed class Result {
-        class Committed(val files: Int, val sha: String) : Result()
+        class Committed(val files: Int, val sha: String, val deleted: Int = 0) : Result()
         object NothingToCommit : Result()
         class Failed(val reason: String) : Result()
     }
@@ -82,6 +86,7 @@ object GitHubCommit {
     fun readZip(bytes: ByteArray): ZipContent {
         val out = LinkedHashMap<String, ByteArray>()
         val skipped = ArrayList<String>()
+        val deletions = LinkedHashSet<String>()
         var total = 0L
         val zin = ZipInputStream(ByteArrayInputStream(bytes))
         try {
@@ -103,20 +108,37 @@ object GitHubCommit {
                 }
                 total += buf.size()
                 if (total > MAX_TOTAL_BYTES) throw IOException("архив слишком большой")
+                if (path == DELETE_LIST) { // служебный список: в репозиторий не кладётся
+                    parseDeleteList(String(buf.toByteArray(), Charsets.UTF_8), deletions, skipped)
+                    continue
+                }
                 out[path] = buf.toByteArray()
             }
         } finally {
             try { zin.close() } catch (x: Exception) { }
         }
-        return ZipContent(out.map { Entry(it.key, it.value) }, skipped)
+        deletions.removeAll(out.keys) // файл и в архиве, и в списке удаления: побеждает архив
+        if (deletions.size > MAX_DELETIONS) throw IOException("в $DELETE_LIST больше $MAX_DELETIONS путей")
+        return ZipContent(out.map { Entry(it.key, it.value) }, skipped, deletions.toList())
+    }
+
+    /** Разбор `_DELETE.txt`: пустые строки и «#…» пропускаются, небезопасные пути уходят в [skipped]. */
+    private fun parseDeleteList(text: String, into: MutableSet<String>, skipped: MutableList<String>) {
+        for (raw in text.lineSequence()) {
+            val line = raw.replace("\uFEFF", "").trim()
+            if (line.isEmpty() || line.startsWith("#")) continue
+            val p = sanitizePath(line)
+            if (p == null || p == DELETE_LIST) { skipped.add(line); continue }
+            into.add(p)
+        }
     }
 
     // ---------- коммит ----------
 
     /** [onProgress] (сделано запросов, всего) — для кольца шага «коммит» в острове; не обязателен. */
-    fun commit(cfg: Config, entries: List<Entry>, message: String, onProgress: ((Int, Int) -> Unit)? = null): Result {
+    fun commit(cfg: Config, entries: List<Entry>, message: String, deletions: List<String> = emptyList(), onProgress: ((Int, Int) -> Unit)? = null): Result {
         return try {
-            run(cfg, entries, message, onProgress)
+            run(cfg, entries, deletions, message, onProgress)
         } catch (e: GhError) {
             Result.Failed(e.message ?: "ошибка GitHub")
         } catch (e: UnknownHostException) {
@@ -132,14 +154,15 @@ object GitHubCommit {
         }
     }
 
-    private fun run(cfg: Config, entries: List<Entry>, message: String, onProgress: ((Int, Int) -> Unit)?): Result {
+    private fun run(cfg: Config, entries: List<Entry>, deletions: List<String>, message: String, onProgress: ((Int, Int) -> Unit)?): Result {
         val http = Http(cfg.token)
-        val total = entries.size + 5 // ref, коммит, blob'ы, дерево, коммит, сдвиг ветки
+        val total = entries.size + deletions.size + 5 // ref, коммит, blob'ы, дерево, коммит, сдвиг ветки
         var made = 0
         val tick = { made++; onProgress?.invoke(minOf(made, total), total); Unit }
         val base = "/repos/" + segEnc(cfg.owner) + "/" + segEnc(cfg.repo)
         val refPath = "heads/" + cfg.branch.split('/').joinToString("/") { segEnc(it) }
         var blobShas: List<String>? = null
+        var existing: List<String>? = null
 
         for (attempt in 1..MAX_ATTEMPTS) {
             // 1. SHA последнего коммита ветки
@@ -160,11 +183,26 @@ object GitHubCommit {
                 }
                 blobShas = list
             }
+            // 3a. какие из файлов для удаления есть в ветке (чего нет или это не файл — молча пропускается)
+            if (existing == null) {
+                val found = ArrayList<String>(deletions.size)
+                for (d in deletions) {
+                    val r = http.call("GET", "$base/contents/" + d.split('/').joinToString("/") { segEnc(it) } + "?ref=" + segEnc(cfg.branch), null, allow404 = true)
+                    if (r.code == 200 && isFile(r.body)) found.add(d)
+                    tick()
+                }
+                existing = found
+            }
+            val toDelete: List<String> = existing ?: emptyList()
             // 4. новое дерево поверх базового
             val items = JSONArray()
             for (i in entries.indices) {
                 items.put(JSONObject().put("path", entries[i].path).put("mode", "100644").put("type", "blob").put("sha", blobShas[i]))
             }
+            for (d in toDelete) { // sha = null — удалить файл из дерева
+                items.put(JSONObject().put("path", d).put("mode", "100644").put("type", "blob").put("sha", JSONObject.NULL))
+            }
+            if (items.length() == 0) return Result.NothingToCommit
             val treeBody = JSONObject().put("base_tree", baseTree).put("tree", items)
             val newTree = http.call("POST", "$base/git/trees", treeBody.toString()).json().getString("sha")
             tick()
@@ -175,12 +213,16 @@ object GitHubCommit {
             val newCommit = http.call("POST", "$base/git/commits", commitBody.toString()).json().getString("sha")
             tick()
             val patch = http.call("PATCH", "$base/git/refs/$refPath", JSONObject().put("sha", newCommit).put("force", false).toString(), allow422 = true)
-            if (patch.code in 200..299) return Result.Committed(entries.size, newCommit)
+            if (patch.code in 200..299) return Result.Committed(entries.size, newCommit, toDelete.size)
             // 7. 422: ветка успела сдвинуться — всё с начала
             if (attempt == MAX_ATTEMPTS) throw GhError("ветка ${cfg.branch} постоянно меняется, исчерпаны попытки ($MAX_ATTEMPTS)")
         }
         throw GhError("исчерпаны попытки")
     }
+
+    /** Ответ `GET /contents/{путь}`: обычный файл — объект с type = file (у папки ответ — массив). */
+    private fun isFile(body: String): Boolean =
+        try { body.trimStart().startsWith("{") && JSONObject(body).optString("type") == "file" } catch (e: Exception) { false }
 
     private fun segEnc(s: String): String {
         val sb = StringBuilder()
@@ -201,10 +243,11 @@ object GitHubCommit {
     private class Http(private val token: String) {
 
         /** Ошибочные коды превращаются в [GhError] с причиной; [allow422] возвращает 422 как есть (для повтора при сдвиге ветки). */
-        fun call(method: String, path: String, body: String?, allow422: Boolean = false): Resp {
+        fun call(method: String, path: String, body: String?, allow422: Boolean = false, allow404: Boolean = false): Resp {
             val r = request(method, path, body)
             if (r.code in 200..299) return r
             if (r.code == 422 && allow422) return r
+            if (r.code == 404 && allow404) return r // файла для удаления в ветке нет
             val msg = try { JSONObject(r.body).optString("message", "") } catch (e: Exception) { "" }
             val reason = when (r.code) {
                 401 -> "токен GitHub отклонён (401)"
