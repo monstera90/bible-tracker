@@ -1,5 +1,6 @@
 /* ===========================================================================
    today.js
+   Версия: 24.2 (14.12) — тап по хвостику и рядом с ним (48 px левее) только раскрывает/сворачивает карточку. Тап левее, по названию: мероприятие и отметка с заметкой сразу открываются (раскрывать не нужно), задача в работе раскрывается в правку текста. Где править нечего (выполненные задачи, группы и прочее) — как раньше. Откат: today.js 24.1, my.js без api.taskEdit.
    Версия: 24.1 (14.12)
    Версия: 24.0 (14.12) — полоса дня («6 · 12 · 18 · 23») больше не прилипает к краю экрана: сверху отступ 8 px, по бокам 6 px вместо 2 px (`.today-daybar`). Откат: today.js 23.9.
    Версия: 23.9 (13.12) — форма «Быстрая задача» ещё ближе к окну «Создать новую задачу» у значка приложения: над полем ряд последних проектов (до шести чипов, тап выбирает, повторный тап снимает; задача сразу привязывается к проекту, как у окна ярлыка), поле ввода 17 px системным шрифтом (как у окна ярлыка), подсказка «Новая задача» цветом `--ink-soft`. Нужен my.js 189.2 (`quickTaskProjects`, `projectId` в `quickTask`); без него ряда проектов нет. Откат: today.js 23.8.
@@ -2515,14 +2516,34 @@
       reg.style.height = "0px";
     }
   }
-  // нажатие на компактную карточку: первое раскрывает; у «открывающей» второе открывает форму/заметку/вкладку, стрелка сворачивает; у остальных второе сворачивает
+  // тап «по хвостику»: сам значок, всё правее и немного левее него, в пределах строки карточки
+  function nearChev(face, e){
+    var c = face.querySelector(".tc-chev"), h = face.querySelector(".tc-head");
+    if(!c || !h) return false;
+    if(e.target && e.target.closest && e.target.closest(".tc-chev")) return true;
+    var cr = c.getBoundingClientRect(), hr = h.getBoundingClientRect();
+    return e.clientX >= cr.left - 48 && e.clientY >= hr.top - 8 && e.clientY <= hr.bottom + 8;
+  }
+  // тап по названию задачи в работе: раскрываем карточку и сразу правим текст (чужая «только чтение» — просто раскрыта)
+  function taskEditFromRow(wrap){
+    var id = wrap.getAttribute("data-tid");
+    if(!id || wrap.getAttribute("data-kind") !== "live" || !api || typeof api.taskEdit !== "function") return false;
+    regSet(wrap, true, true);
+    fitCompact();
+    guarded(function(){ api.taskEdit(id, function(){ afterCard(id); }); })();
+    return true;
+  }
+  // нажатие на компактную карточку. Хвостик (nearChev) только раскрывает и сворачивает. Мимо хвостика: мероприятие и заметка открываются сразу,
+  // задача в работе раскрывается в правку; ИПКД — первое раскрывает, второе открывает; остальные — раскрыть/свернуть
   function tcTap(face, viaChev){
     if(!face || face.getAttribute("data-nochev")) return;
     var key = face.getAttribute("data-k"), open = !!tcOpen[key];
-    if(face.getAttribute("data-reg")){ regSet(face.parentNode, !open); fitCompact(); return; } // строка погоды ⇄ язычок над карточкой: высота пересчитывается сразу
-    if(!open){ tcSetOpen(face, true); return; }
-    if(face.getAttribute("data-go") && !viaChev){ tcGo(face); return; }
-    tcSetOpen(face, false);
+    if(face.getAttribute("data-reg")){
+      if(!viaChev && !open && taskEditFromRow(face.parentNode)) return;
+      regSet(face.parentNode, !open); fitCompact(); return; // строка погоды ⇄ язычок над карточкой: высота пересчитывается сразу
+    }
+    if(face.getAttribute("data-go") && !viaChev && (open || key !== "ipkd")){ tcGo(face); return; }
+    tcSetOpen(face, !open);
   }
   function tcGo(face){
     var key = face.getAttribute("data-k");
@@ -3097,7 +3118,7 @@
         if(op === "habit"){ guarded(function(){ openHabitMap(face.getAttribute("data-hid")); })(); return; }
         if(op === "mood"){ guarded(function(){ openMoodMapHere(); })(); return; }
         if(op === "note"){ guarded(function(){ var nm = face.getAttribute("data-note"); if(nm && api && typeof api.openNote === "function") api.openNote(nm); })(); return; }
-        tcTap(face, !!(t.closest && t.closest(".tc-chev")));
+        tcTap(face, nearChev(face, e));
       });
       photoPress = window.LTPress ? window.LTPress.bind(box, {
         sel: ".tc-photo", ms: 500,
@@ -3288,8 +3309,7 @@
     ipkdGo = onTap;
     face.id = IPKD_ID;
     face.addEventListener("click", function(ev){
-      var t = ev.target;
-      tcTap(face, !!(t && t.closest && t.closest(".tc-chev")));
+      tcTap(face, nearChev(face, ev));
     });
     if(next){
       var cell2 = document.createElement("div");
