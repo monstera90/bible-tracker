@@ -1,6 +1,7 @@
 package com.app.lifetracker
 // Версия: 22.2 (13.12) — планшет: строка состояния была не цвета темы (бледно-розовая). На большом экране окно может не уходить под строку состояния (оконный режим, отступ сверху 0), тогда полоса [statusStrip] её не закрывает и цвет берётся из самого окна. Теперь на большом экране (наименьшая сторона от 600 dp) цвет темы ставится ещё и в `window.statusBarColor` ([applyWindowStatusBarColor]); на телефоне поведение прежнее. В журнал «dbg» пишется, какой отступ сверху получило окно. Откат: MainActivity.kt 22.1.
 // Версия: 22.1 (13.12)
+// Версия: 22.1 (14.12) — возврат из фона без пустого фиолетового экрана: перед сворачиванием (onPause) делается снимок того, что видно на месте страницы (PixelCopy, API 26+), а при возврате (onStart) он сразу ложится поверх WebView и плавно убирается, когда страница снова нарисована ([whenPageDrawn]). Раньше Chromium после паузы ~0,5–1 с не рисовал кадры, и поверх анимации открытия окна был виден только цвет фона, а интерфейс «выезжал» уже в середине анимации. На API ниже 26, при смене размера/поворота окна и пока страница ещё грузится снимок не используется (всё как раньше). Откат: MainActivity.kt 22.0.
 // Версия: 22.0 (12.12) — [whenPageDrawn]: сообщает вкладкам Claude, когда главная страница нарисована после возврата в приложение (postVisualStateCallback, API 23+, на старых — выдержка по времени; пока страница грузится — после onPageFinished; не дольше [PAGE_DRAWN_MAX_MS]). Нужно ClaudeTab 5.0: WebView агента возвращается из фонового окна-насеста под главную страницу только тогда, и при разворачивании не мелькает окно агента перед местом, где человек был. Откат: MainActivity.kt 21.2.
 // Версия: 21.2 (10.12) — страница загружается заново или Activity уничтожается: видео из заметок и задач на острове сбрасывается ([AppVideo.end]), чтобы карточка не висела без плеера. Откат: MainActivity.kt 21.1.
 // Версия: 21.1 (09.12) — убраны escalate и вывод окна поверх экрана блокировки (20.9): страница больше не нужна для отправки простой задачи по часам ([ScheduledSend]), а повторные пробуждения лечили симптом. [releaseSendHold] по-прежнему не зависит от истечения удержания. Откат: MainActivity.kt 21.0.
@@ -75,6 +76,8 @@ import android.webkit.WebResourceResponse
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.FrameLayout
+import android.widget.ImageView
+import android.view.PixelCopy
 import android.widget.LinearLayout
 import androidx.activity.ComponentActivity
 import androidx.activity.OnBackPressedCallback
@@ -836,6 +839,8 @@ class MainActivity : ComponentActivity() {
 
     override fun onStart() {
         super.onStart()
+        // Первый же кадр после возврата — снимок страницы, а не пустой фон (см. [captureResumeShot]).
+        showResumeShot()
         // WebView паузится только в onStop (см. ниже), а здесь гарантированно «просыпается» при любом возврате в приложение.
         webView.onResume()
         // Страницы агентов Claude возвращаются из фонового окна-насеста на своё место.
@@ -952,6 +957,8 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onPause() {
+        // Снимок — раньше всего остального: страница ещё на экране и __ltOnAppPause ниже её не тронул.
+        captureResumeShot()
         NotifyStore.appForeground = false
         inAppIsland.onActivityPaused(this)
         // Пока приложение было на экране, тик службы не перепоставлял уведомления таймеров — остров в шторке освежаем сразу.
@@ -992,6 +999,7 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onStop() {
+        dropResumeShot()
         wasStopped = true
         pageHealthSeq++ // проверка прошлого возврата больше не нужна
         // Окно скрыто: теперь можно остановить анимации и таймеры страницы (страница о паузе уже узнала в onPause).
@@ -1005,6 +1013,109 @@ class MainActivity : ComponentActivity() {
         // Включено «Продолжать при заблокированном экране»: служба дежурства берёт приём по Wi-Fi на себя (запрос соседнего устройства будит страницу).
         try { LanKeep.onAppHidden(applicationContext) } catch (e: Exception) { }
         super.onStop()
+    }
+
+    // ---- Снимок страницы на время возврата из фона ----
+    // После onStop WebView стоит на паузе, и Chromium при возврате ещё ~0,5–1 с не отдаёт кадр: окно уже открывается, а на месте страницы виден
+    // только цвет фона (фиолетовый), потом интерфейс появляется «на ходу». Чтобы этого не видеть, в onPause запоминаем то, что на экране
+    // на месте страницы, а в onStart сразу показываем это поверх WebView; когда страница нарисована — снимок плавно убираем.
+    private var resumeShotBmp: Bitmap? = null
+    private var resumeShotOk = false
+    private var resumeShotKey = ""
+    private var resumeShotView: ImageView? = null
+    private var resumeShotBusy = false // снимок на экране или ещё гаснет: новый снимок не делаем
+    private var resumeShotSeq = 0
+
+    private fun resumeShotKeyNow(): String {
+        val c = resources.configuration
+        return "${webHost.width}x${webHost.height}@${c.orientation}/${c.screenWidthDp}x${c.screenHeightDp}"
+    }
+
+    private fun captureResumeShot() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
+        if (isFinishing || isDestroyed || !::webHost.isInitialized || resumeShotBusy) return
+        val w = webHost.width
+        val h = webHost.height
+        if (w <= 0 || h <= 0 || !webHost.isShown || fullscreen) return
+        try {
+            resumeShotOk = false
+            var bmp = resumeShotBmp
+            if (bmp == null || bmp.isRecycled || bmp.width != w || bmp.height != h) {
+                bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+                resumeShotBmp = bmp
+            }
+            val loc = IntArray(2)
+            webHost.getLocationInWindow(loc)
+            val rect = android.graphics.Rect(loc[0], loc[1], loc[0] + w, loc[1] + h)
+            val key = resumeShotKeyNow()
+            val target = bmp!!
+            PixelCopy.request(window, rect, target, { result ->
+                if (result == PixelCopy.SUCCESS && !isDestroyed) {
+                    resumeShotKey = key
+                    resumeShotOk = true
+                }
+            }, handler)
+        } catch (e: Throwable) {
+            resumeShotOk = false // снимок — украшение: без него возврат идёт как раньше
+        }
+    }
+
+    private fun showResumeShot() {
+        if (resumeShotBusy || !resumeShotOk || !::webHost.isInitialized) return
+        val bmp = resumeShotBmp ?: return
+        if (bmp.isRecycled) return
+        // Размер/поворот окна изменились, либо страница ещё грузится (её ожидание занято вкладками Claude) — снимок не подходит.
+        if (!mainPageLoaded || resumeShotKeyNow() != resumeShotKey) return
+        try {
+            val iv = ImageView(this).apply {
+                setImageBitmap(bmp)
+                scaleType = ImageView.ScaleType.FIT_XY
+                isClickable = true // касания не должны уходить на страницу под снимком
+            }
+            webHost.addView(iv, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+            resumeShotView = iv
+            resumeShotBusy = true
+            val seq = ++resumeShotSeq
+            whenPageDrawn { hideResumeShot(seq) }
+            // Страховка: снимок не должен остаться навсегда, даже если страница так и не сообщила, что нарисована.
+            handler.postDelayed({ hideResumeShot(seq) }, PAGE_DRAWN_MAX_MS + 600L)
+        } catch (e: Throwable) {
+            dropResumeShot()
+        }
+    }
+
+    private fun hideResumeShot(seq: Int) {
+        if (seq != resumeShotSeq) return
+        val iv = resumeShotView ?: return
+        resumeShotView = null
+        iv.isClickable = false
+        iv.animate().alpha(0f).setDuration(120L).withEndAction {
+            try { webHost.removeView(iv) } catch (e: Exception) { }
+            iv.setImageDrawable(null)
+            if (seq == resumeShotSeq) resumeShotBusy = false
+        }.start()
+    }
+
+    /** Убрать снимок сразу, без анимации (приложение снова уходит в фон). */
+    private fun dropResumeShot() {
+        resumeShotSeq++
+        val iv = resumeShotView
+        resumeShotView = null
+        if (iv != null) {
+            try { iv.animate().cancel() } catch (e: Exception) { }
+            try { webHost.removeView(iv) } catch (e: Exception) { }
+            iv.setImageDrawable(null)
+        }
+        resumeShotBusy = false
+    }
+
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        // Системе не хватает памяти: снимок (несколько мегабайт) — первое, чем можно пожертвовать.
+        if (level >= android.content.ComponentCallbacks2.TRIM_MEMORY_MODERATE && !resumeShotBusy) {
+            resumeShotOk = false
+            resumeShotBmp = null
+        }
     }
 
     // ---- Самолечение белого экрана после возврата ----
