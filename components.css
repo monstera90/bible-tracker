@@ -1,5 +1,6 @@
 /* ===========================================================================
    components.css
+   Версия: 28.9 (14.12) — кнопки задач «- [ ] текст» в заметке (mdeditor.js 30.2) снова видны: `.cm-line .task-actions.cm-md-task-actions` — `position:static; float:right` вместо унаследованного от `.task-actions` `position:absolute`; `.cm-md-task-line` — `display:flow-root`. Откат: components.css 28.8.
    Версия: 28.8 (14.12) — кнопка `.mdeditor-notemove-btn` («Переместить в папку», стрелка) оформлена как остальные кнопки меню карточки заметки; в `.note-card-actions` теперь пять кнопок (2 в ряд, три ряда). Откат: components.css 28.7.
    Версия: 28.7 (14.12) — голосовые сообщения в задачах (taskfiles.js 3.1, my.js 193.0): меню скрепки `.task-attach-menu` («Файл» / «Голосовая запись») и квадрат голосового `.task-file-voice` (красный микрофон; при воспроизведении — кольцо прогресса `--tv-p` и значок «пауза»/«играть»: `.task-voice-active`, `.task-voice-playing`). Откат: components.css 28.6.
    Версия: 28.6 (14.12) — плеер звука в заметке `.note-audio*` и полоска записи голоса `.note-rec*` (taskfiles.js 3.0). Откат: components.css 28.5.
@@ -3702,7 +3703,7 @@
     padding-top:6px;
     padding-bottom:6px;
   }
-  .cm-md-task-line{ display:block; }
+  .cm-md-task-line{ display:flow-root; } /* flow-root — чтобы плавающая вправо группа кнопок оставалась внутри высоты строки */
   .cm-md-task-sep-top{ border-top:1px solid var(--groove-shadow); }
   .cm-md-task-sep-bottom{ border-bottom:1px solid var(--groove-shadow); }
   /* отмеченная ("[x]") задача — зачёркнутый, приглушённый текст, без
@@ -3712,7 +3713,16 @@
     color:var(--ink-soft);
     text-decoration:line-through;
   }
-  .cm-md-task-actions{ margin-left:8px; }
+  /* общий .task-actions (modals.css) — position:absolute; top:0; right:0 (для строки обычной задачи, где позицию выставляет fitTaskActions);
+     в заметке такой группе позиционироваться не от чего, и кнопки уходили за пределы строки (невидимы). Здесь — обычный float:right. */
+  .cm-line .task-actions.cm-md-task-actions{
+    position:static;
+    float:right;
+    top:auto;
+    right:auto;
+    margin-left:8px;
+    max-width:100%;
+  }
   /* ---------- строка-изображение в списке тем/папок (та же "отдельная
      папка" с картинками рядом с заметками, теперь видна в дереве, см.
      scanTree/renderListScreen в mdeditor.js) — используется тот же класс

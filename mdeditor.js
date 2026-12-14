@@ -1,5 +1,6 @@
 /* ===========================================================================
    mdeditor.js
+   Версия: 30.2 (14.12) — баг: у задач «- [ ] текст» в режиме «без кода» не показывались кнопки (причина — в components.css 28.9: общий `.task-actions` абсолютно позиционирован и уносил группу кнопок за пределы строки). Добавлена кнопка «Копировать» (`cm-md-task-copy-btn`, через `LTCopyText`), она теперь есть и у отмеченной задачи «[x]»; «В архив»/«Перенести» — только у неотмеченной. Нужен components.css 28.9. Откат: mdeditor.js 30.1.
    Версия: 30.1 (14.12) — «Заметки-карточки»: в меню долгого нажатия карточки заметки новая кнопка со стрелкой вправо (`.mdeditor-notemove-btn`, `openNoteMovePicker`): плашка-список всех папок, включая вложенные и пустые (корень — первым пунктом, текущая папка залита цветом), выбор переносит заметку (`moveNoteToFolder` — смена `path` записи). Откат: mdeditor.js 30.0.
    Версия: 30.0 (14.12) — структурная правка: в списке скрепки новый пункт «Голосовая запись» (`addNoteVoiceAtCursor`): запись ложится вложением на место курсора; если заметку за время записи закрыли — дописывается в её конец. Звук в заметке играет плеером; крестик по удержанию убирает запись из текста и стирает файл (`removeNoteAttachment`). Нужен taskfiles.js 3.0. Откат: mdeditor.js 29.3.
    Версия: 29.3 (14.12) — кнопка «+» на экранах «Заметки-карточки» и «Список моих заметок» (`renderListScreen`) больше не создаёт заметку сразу: нажатие раскрывает плашку с пунктами «Заметка» и «Папка» (`mdNotesAddMenu`, тот же вид, что у меню воронки и PDF). «Заметка» — прежний диалог имени (`openNewNoteDialog`), «Папка» — такой же диалог для имени папки (`openNewFolderDialog` → `createFolderInPath`). Пустая папка хранится в `LTNoteCards` (my.js 191.1: `addFolder`/`listFolders`/`removeFolders`) и добавляется в дерево в `buildTreeFromNotes`; при удалении папки её запись убирается. Нужен my.js 191.1. Откат: mdeditor.js 29.2.
@@ -6976,13 +6977,14 @@ window.initMdEditorModule = function(deps){
     //                        ОДНОСТОРОННИЙ, обратно такая задача уже не
     //                        возвращается и никак с исходной строкой не
     //                        связана (см. ТЗ).
-    function TaskActionsWidget(checkPos, text){
+    function TaskActionsWidget(checkPos, text, checked){
       this.checkPos = checkPos;
       this.text = text;
+      this.checked = !!checked;
     }
     TaskActionsWidget.prototype = Object.create(WidgetType.prototype);
     TaskActionsWidget.prototype.eq = function(other){
-      return other.checkPos === this.checkPos && other.text === this.text;
+      return other.checkPos === this.checkPos && other.text === this.text && other.checked === this.checked;
     };
     // как и у ImageWidget выше — клики/т.п. по кнопкам обрабатываются
     // самим виджетом напрямую, CodeMirror их трогать не должен (иначе
@@ -6992,31 +6994,49 @@ window.initMdEditorModule = function(deps){
       var self = this;
       var wrap = document.createElement("span");
       wrap.className = "task-actions cm-md-task-actions";
-      var doneBtn = document.createElement("button");
-      doneBtn.type = "button";
-      doneBtn.className = "task-icon-btn cm-md-task-done-btn";
-      doneBtn.title = "В архив";
-      doneBtn.innerHTML = CHECK_ICON_SVG;
-      doneBtn.addEventListener("click", function(ev){
+      // «Копировать» — у любой задачи-строки (в т.ч. отмеченной), как .task-copy-btn у обычной задачи
+      var copyBtn = document.createElement("button");
+      copyBtn.type = "button";
+      copyBtn.className = "task-icon-btn cm-md-task-copy-btn";
+      copyBtn.title = "Копировать";
+      copyBtn.innerHTML = COPY_ICON_SVG;
+      copyBtn.addEventListener("click", function(ev){
         ev.preventDefault();
-        if(createArchivedTaskWithText) createArchivedTaskWithText(self.text);
-        if(cmView){
-          cmView.dispatch({ changes: { from: self.checkPos, to: self.checkPos + 1, insert: "x" } });
+        if(!self.text) return;
+        try{ window.LTCopyText(self.text); }
+        catch(e){
+          try{ if(navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(self.text); }catch(e2){}
         }
       });
-      wrap.appendChild(doneBtn);
-      if(openTaskMoveTargetPicker){
-        var moveBtn = document.createElement("button");
-        moveBtn.type = "button";
-        moveBtn.className = "task-icon-btn cm-md-task-move-btn";
-        moveBtn.title = "Перенести";
-        moveBtn.innerHTML = ARROW_MOVE_ICON_SVG;
-        moveBtn.addEventListener("click", function(ev){
+      // «В архив» и «Перенести» — только у ещё не отмеченной задачи
+      if(!self.checked){
+        var doneBtn = document.createElement("button");
+        doneBtn.type = "button";
+        doneBtn.className = "task-icon-btn cm-md-task-done-btn";
+        doneBtn.title = "В архив";
+        doneBtn.innerHTML = CHECK_ICON_SVG;
+        doneBtn.addEventListener("click", function(ev){
           ev.preventDefault();
-          openTaskMoveTargetPicker(self.text);
+          if(createArchivedTaskWithText) createArchivedTaskWithText(self.text);
+          if(cmView){
+            cmView.dispatch({ changes: { from: self.checkPos, to: self.checkPos + 1, insert: "x" } });
+          }
         });
-        wrap.appendChild(moveBtn);
+        wrap.appendChild(doneBtn);
+        if(openTaskMoveTargetPicker){
+          var moveBtn = document.createElement("button");
+          moveBtn.type = "button";
+          moveBtn.className = "task-icon-btn cm-md-task-move-btn";
+          moveBtn.title = "Перенести";
+          moveBtn.innerHTML = ARROW_MOVE_ICON_SVG;
+          moveBtn.addEventListener("click", function(ev){
+            ev.preventDefault();
+            openTaskMoveTargetPicker(self.text);
+          });
+          wrap.appendChild(moveBtn);
+        }
       }
+      wrap.appendChild(copyBtn);
       return wrap;
     };
 
@@ -7295,10 +7315,10 @@ window.initMdEditorModule = function(deps){
       // у TaskActionsWidget выше), точкой в самом конце строки, чтобы
       // "подверстывались" к тексту тем же приёмом, что и .task-actions на
       // вкладках задач (float:right, см. components.css)
-      if(mTask && !taskChecked){
+      if(mTask){
         var widgetPos = lineFrom + lineText.length;
         builder.add(widgetPos, widgetPos, Decoration.widget({
-          widget: new TaskActionsWidget(lineFrom + mTask[1].length, mTask[4]),
+          widget: new TaskActionsWidget(lineFrom + mTask[1].length, mTask[4], taskChecked),
           side: 1
         }));
       }
