@@ -1,5 +1,6 @@
 /* ===========================================================================
    today.js
+   Версия: 25.0 (14.12) — структурная правка: записи «Что произошло» (дневник дня) синхронизируются между устройствами одного аккаунта (раньше жили только в localStorage этого устройства и до другого не доходили). Запись = личная запись движка `/syncs/<код>/diary/<id>` = {c:{at,text}, t} (шифруется личным ключом, как «Стол» и «Розетки»); удаление — тумбстоун. Метки `t`, то, что отправлено последним, и «стёртые здесь» ведёт этот файл (localStorage `todayDiarySyncMeta_v1`, формат самих записей `todayDiaryEntries_v1` не менялся — его читает itemcards.js). Отправка — через 1,2 с после правки и при уходе из приложения; чужая запись не затирает ту, что правят сейчас или ещё не отправлена. Новое в `window.TodayTab`: `attachSync`, `diaryApplyRemote`, `diaryResyncAll`. my.js 192.0 подключает ветку `diary` (облако и канал `diary` по Wi-Fi). Откат: today.js 24.3, my.js 191.5.
    Версия: 24.3 (14.12) — запись дневника добавили, поправили или удалили — виджеты пересинхронизируются (`diarySave` → `WidgetsTab.scheduleSync`): карточка «Мой дневник» в виджете прячется, когда за сегодня есть запись (itemcards.js 57.4). Откат: today.js 24.2.
    Версия: 24.2 (14.12) — тап по хвостику и рядом с ним (48 px левее) только раскрывает/сворачивает карточку. Тап левее, по названию: мероприятие и отметка с заметкой сразу открываются (раскрывать не нужно), задача в работе раскрывается в правку текста. Где править нечего (выполненные задачи, группы и прочее) — как раньше. Откат: today.js 24.1, my.js без api.taskEdit.
    Версия: 24.1 (14.12)
@@ -103,7 +104,7 @@
   var PHOTO_KEY = "todayPhotos_v1"; // [{id, at, img}] — фото, добавленные кнопкой «+» (img — имя файла в images/; только на этом устройстве)
   var VOICE_KEY = "todayVoices_v1"; // [{id, at, dur, mime}] — голосовые записи, сделанные кнопкой «+» (at — время начала записи, dur — секунд; звук лежит в IndexedDB; только на этом устройстве)
   var VOICE_DB = "todayVoiceDB_v1", VOICE_STORE = "clips";
-  var DIARY_KEY = "todayDiaryEntries_v1"; // [{id, at, text}] — записи «Сегодняшней истории» (только на этом устройстве)
+  var DIARY_KEY = "todayDiaryEntries_v1"; // [{id, at, text}] — записи «Сегодняшней истории»; между устройствами ездят через diarySync (метки — DIARY_META_KEY)
   var CROSS_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 6l12 12"></path><path d="M18 6L6 18"></path></svg>'; // тот же крестик, что у кнопки «удалить» задачи (my.js CROSS_SMALL_ICON_SVG)
   var MONTHS = ["января", "февраля", "марта", "апреля", "мая", "июня", "июля", "августа", "сентября", "октября", "ноября", "декабря"];
 
@@ -1208,12 +1209,119 @@
     if(!Array.isArray(a)) return [];
     return a.filter(function(x){ return x && x.id && Number(x.at) > 0; });
   }
-  function diarySave(list){
+  // noPush — запись пришла с другого устройства (diaryApplyRemote): обратно её отправлять не нужно
+  function diarySave(list, noPush){
     try{
-      if(list.length > 500) list = list.slice(list.length - 500);
+      if(list.length > 500) list = list.slice(list.length - 500); // обрезанные старые записи НЕ объявляются удалёнными (в diaryMeta.rm их нет)
       localStorage.setItem(DIARY_KEY, JSON.stringify(list));
     }catch(e){}
     try{ if(window.WidgetsTab && window.WidgetsTab.scheduleSync) window.WidgetsTab.scheduleSync(2000); }catch(e){} // карточка «Мой дневник» в виджете прячется, пока за сегодня есть запись
+    if(!noPush) diarySyncSoon();
+  }
+
+  // ---- синхронизация записей между устройствами одного аккаунта (25.0)
+  // Метки ведём здесь, формат записей не трогаем: t[id] — метка последней отправленной/принятой версии, sig[id] — её содержимое
+  // (по нему видно, что запись правили), rm[id] — запись стёрта на этом устройстве, облаку ещё не сообщили.
+  var DIARY_META_KEY = "todayDiarySyncMeta_v1";
+  var diarySync = null;      // { enabled(), save(id, c, t), remove(id, t), cloudSoon(), pull() } — отдаёт my.js («ЗАПИСИ «ЧТО ПРОИЗОШЛО»: СИНХРОНИЗАЦИЯ»)
+  var diaryMeta = null;
+  var diarySyncTimer = null;
+  function diaryPlain(o){ return (o && typeof o === "object" && !Array.isArray(o)) ? o : {}; }
+  function diaryMetaLoad(){
+    if(diaryMeta) return diaryMeta;
+    var o = null;
+    try{ o = JSON.parse(localStorage.getItem(DIARY_META_KEY) || "{}"); }catch(e){ o = null; }
+    o = diaryPlain(o);
+    diaryMeta = { t: diaryPlain(o.t), sig: diaryPlain(o.sig), rm: diaryPlain(o.rm) };
+    return diaryMeta;
+  }
+  function diaryMetaSave(){ try{ localStorage.setItem(DIARY_META_KEY, JSON.stringify(diaryMeta || { t: {}, sig: {}, rm: {} })); }catch(e){} }
+  function diaryIdOk(id){ return typeof id === "string" && /^[A-Za-z0-9_-]{1,64}$/.test(id); }
+  function diaryNextT(prev){ var n = Date.now(); return n > prev ? n : prev + 1; }
+  function diaryRec(e){ return { at: Number(e.at), text: String(e.text == null ? "" : e.text) }; }
+  // запись стёрта здесь: если облаку она когда-либо отправлялась — ему нужен тумбстоун
+  function diaryMarkRemoved(id){
+    var m = diaryMetaLoad();
+    if(m.sig[id] !== undefined || m.t[id]){ m.rm[id] = 1; diaryMetaSave(); }
+  }
+  function diarySyncSoon(){
+    if(!diarySync) return;
+    clearTimeout(diarySyncTimer);
+    diarySyncTimer = setTimeout(function(){ diarySyncTimer = null; diarySyncLocal(); }, 1200);
+  }
+  function diarySyncFlush(){
+    if(!diarySyncTimer) return;
+    clearTimeout(diarySyncTimer);
+    diarySyncTimer = null;
+    diarySyncLocal();
+  }
+  // изменения на этом устройстве → в store движка (и дальше в облако)
+  function diarySyncLocal(){
+    if(!diarySync || !diarySync.enabled()) return;
+    var m = diaryMetaLoad(), list = diaryLoad(), seen = {}, changed = false;
+    list.forEach(function(e){
+      var id = String(e.id);
+      seen[id] = true;
+      if(!diaryIdOk(id) || !String(e.text || "").trim()) return; // пустая запись (ещё не набрана) никуда не уходит
+      var rec = diaryRec(e), sig = JSON.stringify(rec);
+      if(m.sig[id] === sig) return;
+      var t = diaryNextT(Number(m.t[id]) || 0);
+      m.t[id] = t; m.sig[id] = sig; delete m.rm[id]; changed = true;
+      try{ diarySync.save(id, rec, t); }catch(err){}
+    });
+    Object.keys(m.rm).forEach(function(id){
+      changed = true;
+      if(seen[id]){ delete m.rm[id]; return; }
+      if(diaryIdOk(id) && (m.sig[id] !== undefined || m.t[id])){
+        var t = diaryNextT(Number(m.t[id]) || 0);
+        m.t[id] = t; delete m.sig[id];
+        try{ diarySync.remove(id, t); }catch(err2){}
+      }
+      delete m.rm[id];
+    });
+    if(changed){ diaryMetaSave(); try{ diarySync.cloudSoon(); }catch(err3){} }
+  }
+  // сменился код синхронизации (подключились / создали новый): отправить всё, что есть, с прежними метками
+  function diaryResyncAll(){
+    if(!diarySync || !diarySync.enabled()) return;
+    var m = diaryMetaLoad();
+    m.sig = {};
+    diaryMetaSave();
+    diarySyncLocal();
+    try{ diarySync.cloudSoon(); }catch(e){}
+  }
+  // записи с других устройств (my.js отдаёт снимок store: [{id, c, t, dead}])
+  function diaryApplyRemote(recs){
+    if(!recs || !recs.length) return;
+    var m = diaryMetaLoad(), list = null, changed = false, metaChanged = false;
+    recs.forEach(function(r){
+      if(!r || !diaryIdOk(r.id) || !isFinite(r.t)) return;
+      var id = r.id, rt = Number(r.t);
+      if((Number(m.t[id]) || 0) >= rt) return;      // у нас то же или новее
+      if(id === diaryActiveId) return;               // её правят прямо сейчас: ввод не затираем (наша версия уйдёт с новой меткой)
+      if(!list) list = diaryLoad();
+      var idx = -1;
+      for(var i = 0; i < list.length; i++) if(String(list[i].id) === id){ idx = i; break; }
+      if(idx >= 0 && String(list[idx].text || "").trim() && JSON.stringify(diaryRec(list[idx])) !== m.sig[id]) return; // здесь есть неотправленная правка — она новее, уйдёт сама
+      if(r.dead){
+        if(idx >= 0){ list.splice(idx, 1); changed = true; }
+        m.t[id] = rt; delete m.sig[id]; delete m.rm[id]; metaChanged = true;
+        return;
+      }
+      var c = r.c;
+      if(!c || typeof c !== "object") return;
+      var at = Number(c.at), text = String(c.text == null ? "" : c.text);
+      if(!(at > 0)) return;
+      if(idx >= 0){ list[idx].at = at; list[idx].text = text; }
+      else list.push({ id: id, at: at, text: text });
+      m.t[id] = rt; m.sig[id] = JSON.stringify({ at: at, text: text }); delete m.rm[id];
+      changed = true; metaChanged = true;
+    });
+    if(metaChanged) diaryMetaSave();
+    if(changed){
+      diarySave(list, true);
+      if(api && grid()) tasksChanged(); // перерисовка лентой; правку не прерывает (paintAuto)
+    }
   }
   function diaryGet(id){
     var list = diaryLoad();
@@ -1225,12 +1333,16 @@
     for(var i = 0; i < list.length; i++) if(list[i].id === id){ list[i].text = text; diarySave(list); return; }
   }
   function diaryRemove(id){
+    diaryMarkRemoved(String(id));
     diarySave(diaryLoad().filter(function(x){ return x.id !== id; }));
   }
   // пустые записи (кроме той, что правится сейчас) — след оборванной правки: стираем
   function diaryPurgeEmpty(){
     var list = diaryLoad(), keep = list.filter(function(x){ return String(x.text || "").trim() || x.id === diaryActiveId; });
-    if(keep.length !== list.length) diarySave(keep);
+    if(keep.length !== list.length){
+      list.forEach(function(x){ if(keep.indexOf(x) < 0) diaryMarkRemoved(String(x.id)); });
+      diarySave(keep);
+    }
   }
   function diaryItems(day, now){
     var out = [];
@@ -3703,6 +3815,7 @@
     var r = resume;
     resume = null;
     fsOpen = false; // ползунок размера текста при входе на экран закрыт
+    if(diarySync){ try{ diarySync.pull(); }catch(e0){} } // открыли экран — подтянуть записи с других устройств
     if(opt && opt.back && r && a){
       api = a;
       if(r.vt){ rootToday = !!r.root; showDay(a, r.vt); } else render(a);
@@ -3718,7 +3831,18 @@
     resume = { vt: viewTs, root: rootToday, top: savedScroll() };
   }
 
+  // уходим из приложения раньше, чем сработал таймер отправки, — отправляем сразу
+  document.addEventListener("visibilitychange", function(){ if(document.hidden) diarySyncFlush(); });
+  window.addEventListener("pagehide", diarySyncFlush);
+
   window.TodayTab = {
+    // 25.0: синхронизация записей между устройствами (my.js: «ЗАПИСИ «ЧТО ПРОИЗОШЛО»: СИНХРОНИЗАЦИЯ»)
+    attachSync: function(a){
+      diarySync = a;
+      diarySyncLocal();                       // то, что уже было на этом устройстве, но ещё не уходило
+      try{ a.pull(); }catch(e){}
+    },
+    diaryApplyRemote: diaryApplyRemote, diaryResyncAll: diaryResyncAll,
     render: renderEntry, renderDay: renderDay, leave: leave, tasksChanged: tasksChanged, refreshTask: refreshTask,
     // обмен по Wi-Fi (my.js: каналы `todaymedia` и `tvoi`)
     lanInit: lanInit, lanIndex: lanIndex, lanGet: lanGet, lanPut: lanPut, voiceAdapter: voiceAdapter

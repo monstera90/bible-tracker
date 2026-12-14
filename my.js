@@ -1,6 +1,7 @@
 /* ===========================================================================
    my.js
    Основная логика приложения «График чтения Библии»
+   Версия: 192.0 (14.12) — структурная правка: записи «Что произошло» на экране «Сегодня» (today.js 25.0) ездят между устройствами одного аккаунта (раньше не доходили до другого устройства вовсе — лежали только в localStorage). Новый раздел «ЗАПИСИ «ЧТО ПРОИЗОШЛО»: СИНХРОНИЗАЦИЯ» (тот же createPersonalBinding, что у «Стола» и «Розеток»): `/syncs/<код>/diary/<id>` = {c:{at,text}, t}, шифрование личным ключом; ветки `diary` и `diary_meta` внесены в CLOUD_RESERVED_SUBTREES. Сверка — после каждого doCloudSync, при возврате сети и приложения, при открытии экрана «Сегодня»; по Wi-Fi — канал `diary` рядом с `desk`. Нужны today.js 25.0 и my.js (+ sw.js). Откат: my.js 191.5, today.js 24.3.
    Версия: 191.5 (14.12)
    Версия: 191.4 (14.12) — плавающие часы: бегунок «Размер плавающих часов» убран из настроек — размер меняется щипком (сведением и разведением двух пальцев) прямо на часах, не заходя в приложение, пока часы не зафиксированы (оболочка: FloatingClockService.kt 2.2). Вместо бегунка — короткая подсказка. Откат: my.js 191.3.
    Версия: 191.3 (14.12) — `api.taskEdit` для ленты «Сегодня»: тап по названию задачи сразу открывает правку текста. Откат: my.js 191.2, today.js 24.1.
@@ -4670,6 +4671,9 @@
     "sockets": true,                        // 10.12: «Розетки» (sockets.js 1.1, раздел «РОЗЕТКИ: СИНХРОНИЗАЦИЯ»), /syncs/<syncId>/sockets/{settings|dev-<id>} = {c,t},
                                              // c зашифровано личным ключом; свой цикл движка, в общий state НЕ подмешивается
     "sockets_meta": true,                   // маячок того же store (<name>_meta)
+    "diary": true,                          // 14.12: записи «Что произошло» (today.js 25.0, раздел «ЗАПИСИ «ЧТО ПРОИЗОШЛО»: СИНХРОНИЗАЦИЯ» ниже),
+                                             // /syncs/<syncId>/diary/<id> = {c:{at,text},t}, c зашифровано личным ключом; свой цикл движка, в общий state НЕ подмешивается
+    "diary_meta": true,                     // маячок того же store (<name>_meta)
     "automationProfiles": true,             // 07.12: профили автоматизаций устройств (вкладка «Автоматизация», раздел «АВТОМАТИЗАЦИЯ: ПРОФИЛИ В ОБЛАКЕ»),
                                              // /syncs/<syncId>/automationProfiles/<id устройства> = {v, t, b} (b — зашифрованный JSON); в общий state НЕ подмешивается
     "state_meta": true                      // 27.09 (см. CLOUD_STATE_MARKER_KEY выше) — маячок самого
@@ -5059,6 +5063,7 @@
       touchDeviceRegistry(); // отмечаемся живым устройством для реестра файлов
       deskCloudSyncSoon(3500); // раскладка «Стола» (desk.js 7.0): pull → сверка → push, чужие страницы — на стол
       socketsCloudSyncSoon(3500); // «Розетки»: настройки и карточки с других устройств
+      diaryCloudSyncSoon(3500); // записи «Что произошло» с других устройств
       syncFileRegistry("desk"); // картинки «Стола» — тот же реестр файлов, вид "desk"
       syncFileRegistry("tvideo"); // видео через интернет не ходят (isVideoCloudBlocked): вызов оставлен, он сразу выходит
       syncFileRegistry("tfile");  // файлы из задач и заметок (taskfiles.js): только небольшие, при включённой облачной галочке
@@ -5120,6 +5125,7 @@
     personalShadowCloudSyncSoon(3000); // шаг 6: догнать теневой store личных задач (накопленные офлайн правки)
     deskCloudSyncSoon(3500); // раскладка «Стола»: правки, сделанные без сети
     socketsCloudSyncSoon(3500); // «Розетки»: правки, сделанные без сети
+    diaryCloudSyncSoon(3500); // записи «Что произошло»: правки, сделанные без сети
     if(MdEditor && MdEditor.retryNotesPushOnReconnect) MdEditor.retryNotesPushOnReconnect();
     // Общие задачи — свой независимый от syncId цикл (см. refreshJointTasksData/syncGroupTasksNow
     // выше), поэтому подхватываем reconnect отдельным вызовом, а не через doCloudSync.
@@ -5232,6 +5238,7 @@
     widgetsFeedTouch(); // карточки «задачи» и «события календаря» в виджетах: время ушло вперёд
     try{ deskCloudSyncSoon(1500); }catch(e){} // раскладка «Стола» с других устройств
     try{ socketsCloudSyncSoon(1500); }catch(e){} // «Розетки» с других устройств
+    try{ diaryCloudSyncSoon(1500); }catch(e){} // записи «Что произошло» с других устройств
     try{ claudeAfterMerge(); }catch(e){} // основное устройство: число агентов и запросы, пришедшие пока приложение было свёрнуто
   };
   // запуск: число агентов основного устройства и запросы, ждущие в облаке (state к этому времени уже загружен и слит с облаком)
@@ -8497,6 +8504,80 @@
   setTimeout(function(){
     try{ if(window.SocketsTabMod && window.SocketsTabMod.attachSync) window.SocketsTabMod.attachSync(socketsSyncApi); }
     catch(err){ syncEngineLog("Розетки: подключение синхронизации — " + socketsErrText(err)); }
+  }, 1500);
+
+  // ===================== ЗАПИСИ «ЧТО ПРОИЗОШЛО»: СИНХРОНИЗАЦИЯ =====================
+  // today.js 25.0. Записи дневника дня — личные записи движка (тот же createPersonalBinding, что у «Стола» и «Розеток»):
+  //   /syncs/<syncId>/diary/<id записи> = {c:{at,text}, t}; удаление — тумбстоун.
+  // Шифрование личным ключом SHA-256(syncId) (syncengine_personalcrypto.js); ветка внесена в CLOUD_RESERVED_SUBTREES.
+  // Метки, «что отправлено» и «стёрто здесь» ведёт today.js (localStorage todayDiarySyncMeta_v1), здесь — только мост к движку.
+  // Смена области (код синхронизации): localStorage todayDiarySyncScope_v1 — тогда записи отправляются заново (TodayTab.diaryResyncAll).
+  var DIARY_CLOUD_BRANCH = "diary";
+  var DIARY_SCOPE_KEY = "todayDiarySyncScope_v1";
+  var diaryBinding = null;
+  function diaryErrText(err){ return err && err.message ? err.message : String(err); }
+  function getDiaryBinding(){
+    if(diaryBinding) return diaryBinding;
+    if(!window.SyncEnginePersonalBinding || !window.SyncEnginePersonalCrypto){
+      throw new Error("syncengine_personalbinding.js / syncengine_personalcrypto.js не загружены (index.html)");
+    }
+    var rt = getSyncEngineRuntime();
+    diaryBinding = window.SyncEnginePersonalBinding.createPersonalBinding({
+      engine: rt.engine,
+      transport: rt.transport,
+      makeHooks: window.SyncEnginePersonalCrypto.makePersonalHooks,
+      getSyncId: function(){ return syncId; },
+      name: "diary",
+      keyPrefix: "diary:", // формально обязателен контрактом binding'а; записи пишутся напрямую по id записи, state не участвует
+      syncsPath: FIREBASE_SYNCS_PATH,
+      cloudBranch: DIARY_CLOUD_BRANCH,
+      isCloudEnabled: function(){ return true; },
+      canSync: isNetworkAvailable, // режим оффлайн: ни push, ни сверок с облаком
+      onRemoteChange: function(){ diaryReadStore(); },
+      onCloudSynced: function(){ diaryReadStore(); },
+      log: syncEngineLog
+    });
+    return diaryBinding;
+  }
+  // store → экран «Сегодня»: все записи (и тумбстоуны), победителя по метке выбирает today.js
+  function diaryReadStore(){
+    try{
+      return getDiaryBinding().snapshot().then(function(r){
+        if(r && r.ok && r.value && r.value.records && r.value.records.length && window.TodayTab && window.TodayTab.diaryApplyRemote) window.TodayTab.diaryApplyRemote(r.value.records);
+      });
+    }catch(err){
+      syncEngineLog("Записи дня: чтение store — " + diaryErrText(err));
+      return Promise.resolve();
+    }
+  }
+  function diaryCheckScope(){
+    var cur = syncId || "local", prev = null;
+    try{ prev = localStorage.getItem(DIARY_SCOPE_KEY); }catch(e){}
+    if(prev === cur) return;
+    try{ localStorage.setItem(DIARY_SCOPE_KEY, cur); }catch(e2){}
+    if(prev === null && cur === "local") return; // первый запуск без синхронизации: пересылать нечего
+    try{ if(window.TodayTab && window.TodayTab.diaryResyncAll) window.TodayTab.diaryResyncAll(); }catch(e3){ syncEngineLog("Записи дня: повторная отправка — " + diaryErrText(e3)); }
+  }
+  function diaryCloudSyncSoon(delayMs){
+    if(!syncId || isOfflineMode()) return;
+    try{
+      diaryCheckScope();
+      getDiaryBinding().scheduleCloudSync(delayMs);
+    }catch(err){
+      syncEngineLog("Записи дня: сверка с облаком — " + diaryErrText(err));
+    }
+  }
+  var diarySyncApi = {
+    enabled: function(){ return !!syncId; },
+    save: function(id, c, t){ try{ diaryCheckScope(); return getDiaryBinding().save(id, c, t); }catch(err){ syncEngineLog("Записи дня: запись — " + diaryErrText(err)); return Promise.resolve(); } },
+    remove: function(id, t){ try{ return getDiaryBinding().remove(id, t); }catch(err){ syncEngineLog("Записи дня: удаление — " + diaryErrText(err)); return Promise.resolve(); } },
+    cloudSoon: function(){ diaryCloudSyncSoon(300); },
+    pull: function(){ diaryCloudSyncSoon(0); }
+  };
+  // подключаем с небольшой задержкой: к этому моменту должны подняться движок и транспорт, а syncId — прочитаться
+  setTimeout(function(){
+    try{ if(window.TodayTab && window.TodayTab.attachSync) window.TodayTab.attachSync(diarySyncApi); }
+    catch(err){ syncEngineLog("Записи дня: подключение синхронизации — " + diaryErrText(err)); }
   }, 1500);
 
   // ===================== СИСТЕМА =====================
@@ -33687,6 +33768,7 @@ try{ if(localStorage.getItem("qrWidgets_v1") || stateHasWidgets()){ ensureItemCa
       lanStoreChannel("settings", function(){ return settingsShadowReady; }, getSettingsBinding),
       lanStoreChannel("goals", function(){ return goalsShadowReady; }, getGoalsBinding),
       lanStoreChannel("desk", function(){ return true; }, getDeskBinding),
+      lanStoreChannel("diary", function(){ return true; }, getDiaryBinding),
       {name: "books", export: booksLanExport, ingest: booksLanIngest, followUp: booksLanFollowUp},
       {name: "bookget", passive: true, serve: booksLanServeGet},
       {name: "bookpoke", passive: true, serve: booksLanServePoke},
