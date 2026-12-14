@@ -1,5 +1,6 @@
 /* ===========================================================================
    mdeditor.js
+   Версия: 31.1 (14.12) — задачи «- [ ] текст» в заметке выглядят как карточка задачи на вкладках задач (стили — components.css 28.10): рамка, скругление, пергамент, цветная полоса слева, нижний ряд круглых кнопок; кнопки лежат в `.task-actions-l`. Откат: mdeditor.js 31.0.
    Версия: 31.0 (14.12) — структурная правка: в списке скрепки новый пункт «Задача» (`addNoteTaskAtCursor`): на место курсора ложится отдельная строка «- [ ] » (выделенный текст становится текстом задачи); в режиме «без кода» она сразу рисуется задачей с кнопками. Откат: mdeditor.js 30.2.
    Версия: 30.2 (14.12) — баг: у задач «- [ ] текст» в режиме «без кода» не показывались кнопки (причина — в components.css 28.9: общий `.task-actions` абсолютно позиционирован и уносил группу кнопок за пределы строки). Добавлена кнопка «Копировать» (`cm-md-task-copy-btn`, через `LTCopyText`), она теперь есть и у отмеченной задачи «[x]»; «В архив»/«Перенести» — только у неотмеченной. Нужен components.css 28.9. Откат: mdeditor.js 30.1.
    Версия: 30.1 (14.12) — «Заметки-карточки»: в меню долгого нажатия карточки заметки новая кнопка со стрелкой вправо (`.mdeditor-notemove-btn`, `openNoteMovePicker`): плашка-список всех папок, включая вложенные и пустые (корень — первым пунктом, текущая папка залита цветом), выбор переносит заметку (`moveNoteToFolder` — смена `path` записи). Откат: mdeditor.js 30.0.
@@ -7011,6 +7012,10 @@ window.initMdEditorModule = function(deps){
       var self = this;
       var wrap = document.createElement("span");
       wrap.className = "task-actions cm-md-task-actions";
+      // кнопки лежат в .task-actions-l — так же, как у карточки обычной задачи (my.js taskCardize)
+      var left = document.createElement("span");
+      left.className = "task-actions-l";
+      wrap.appendChild(left);
       // «Копировать» — у любой задачи-строки (в т.ч. отмеченной), как .task-copy-btn у обычной задачи
       var copyBtn = document.createElement("button");
       copyBtn.type = "button";
@@ -7039,7 +7044,7 @@ window.initMdEditorModule = function(deps){
             cmView.dispatch({ changes: { from: self.checkPos, to: self.checkPos + 1, insert: "x" } });
           }
         });
-        wrap.appendChild(doneBtn);
+        left.appendChild(doneBtn);
         if(openTaskMoveTargetPicker){
           var moveBtn = document.createElement("button");
           moveBtn.type = "button";
@@ -7050,10 +7055,10 @@ window.initMdEditorModule = function(deps){
             ev.preventDefault();
             openTaskMoveTargetPicker(self.text);
           });
-          wrap.appendChild(moveBtn);
+          left.appendChild(moveBtn);
         }
       }
-      wrap.appendChild(copyBtn);
+      left.appendChild(copyBtn);
       return wrap;
     };
 

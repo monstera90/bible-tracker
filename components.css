@@ -1,5 +1,6 @@
 /* ===========================================================================
    components.css
+   Версия: 28.10 (14.12) — задачи «- [ ] текст» в заметке (mdeditor.js 31.1) оформлены как карточка задачи на вкладках задач: рамка, скругление, пергамент, цветная полоса слева, нижний ряд круглых кнопок (`.task-actions-l`); прежние разделители сверху/снизу не рисуются. Откат: components.css 28.9.
    Версия: 28.9 (14.12) — кнопки задач «- [ ] текст» в заметке (mdeditor.js 30.2) снова видны: `.cm-line .task-actions.cm-md-task-actions` — `position:static; float:right` вместо унаследованного от `.task-actions` `position:absolute`; `.cm-md-task-line` — `display:flow-root`. Откат: components.css 28.8.
    Версия: 28.8 (14.12) — кнопка `.mdeditor-notemove-btn` («Переместить в папку», стрелка) оформлена как остальные кнопки меню карточки заметки; в `.note-card-actions` теперь пять кнопок (2 в ряд, три ряда). Откат: components.css 28.7.
    Версия: 28.7 (14.12) — голосовые сообщения в задачах (taskfiles.js 3.1, my.js 193.0): меню скрепки `.task-attach-menu` («Файл» / «Голосовая запись») и квадрат голосового `.task-file-voice` (красный микрофон; при воспроизведении — кольцо прогресса `--tv-p` и значок «пауза»/«играть»: `.task-voice-active`, `.task-voice-playing`). Откат: components.css 28.6.
@@ -3699,30 +3700,64 @@
      не просто .cm-md-task-line) — та же причина, что и у .cm-md-quote
      выше: иначе проигрывал бы более специфичному
      ".mdeditor-editor-host .cm-line{ padding:0; }". */
+  /* Вид — как у карточки задачи на вкладках задач (modals.css, .task-body.task-card): рамка 2px --tc-line, скругление 14px, пергамент,
+     слева цветная полоса --tc-strip цветом темы, текст с теми же отступами, внизу ряд круглых кнопок. Рамка и полоса нарисованы
+     inset-тенью и градиентом, а 1px прозрачные border сверху/снизу дают зазор 2px между соседними карточками (вертикальные margin у
+     .cm-line CodeMirror измеряет неточно, поэтому не margin). Специфичность выше .cm-md-task-sep-top/-bottom (старые разделители). */
   .mdeditor-editor-host .cm-line.cm-md-task-line{
-    padding-top:6px;
-    padding-bottom:6px;
+    box-sizing:border-box;
+    display:flow-root;
+    padding:5px var(--tc-pad-r, 14px) 12px var(--tc-pad-l, 27px);
+    border-top:1px solid transparent;
+    border-bottom:1px solid transparent;
+    border-radius:14px;
+    background-color:var(--parchment);
+    background-image:linear-gradient(to right, var(--wood) 0, var(--wood) calc(var(--tc-strip, 14px) + 2px), transparent calc(var(--tc-strip, 14px) + 2px));
+    background-clip:padding-box;
+    box-shadow:inset 0 0 0 2px var(--tc-line, var(--parchment-dark, #e9e0f1));
   }
-  .cm-md-task-line{ display:flow-root; } /* flow-root — чтобы плавающая вправо группа кнопок оставалась внутри высоты строки */
-  .cm-md-task-sep-top{ border-top:1px solid var(--groove-shadow); }
-  .cm-md-task-sep-bottom{ border-bottom:1px solid var(--groove-shadow); }
-  /* отмеченная ("[x]") задача — зачёркнутый, приглушённый текст, без
-     кнопок: сама отправка в архив уже произошла в момент отметки (клик
-     по "✓", см. TaskActionsWidget в mdeditor.js) */
+  .cm-md-task-sep-top, .cm-md-task-sep-bottom{ /* разделители прежнего вида больше не нужны: карточки отделены зазором */ }
+  /* отмеченная ("[x]") задача — зачёркнутый, приглушённый текст; остаётся только «Копировать» (сама отправка в архив уже произошла
+     в момент отметки, клик по "✓", см. TaskActionsWidget в mdeditor.js) */
   .cm-md-task-checked{
     color:var(--ink-soft);
     text-decoration:line-through;
   }
   /* общий .task-actions (modals.css) — position:absolute; top:0; right:0 (для строки обычной задачи, где позицию выставляет fitTaskActions);
-     в заметке такой группе позиционироваться не от чего, и кнопки уходили за пределы строки (невидимы). Здесь — обычный float:right. */
+     в заметке ряд кнопок — обычный блок под текстом карточки, кнопки слева, как .task-actions-l у карточки задачи. */
   .cm-line .task-actions.cm-md-task-actions{
     position:static;
-    float:right;
     top:auto;
     right:auto;
-    margin-left:8px;
+    display:flex;
+    flex-wrap:wrap;
+    align-items:center;
+    box-sizing:border-box;
+    width:100%;
     max-width:100%;
+    margin:6px 0 0;
+    padding:0;
+    text-decoration:none;
   }
+  .cm-md-task-actions .task-actions-l{
+    display:flex;
+    flex-wrap:wrap;
+    align-items:center;
+    gap:7px;
+    min-width:0;
+  }
+  .cm-line .cm-md-task-actions .task-icon-btn{
+    box-sizing:border-box;
+    flex:0 0 auto;
+    width:var(--tc-btn, 28px);
+    height:var(--tc-btn, 28px);
+    margin:0;
+    border:2px solid var(--tc-line, var(--parchment-dark, #e9e0f1));
+    border-radius:50%;
+    background:transparent;
+    color:var(--ink);
+  }
+  .cm-md-task-actions .task-icon-btn svg{ width:calc(var(--tc-btn, 28px) * .55); height:calc(var(--tc-btn, 28px) * .55); }
   /* ---------- строка-изображение в списке тем/папок (та же "отдельная
      папка" с картинками рядом с заметками, теперь видна в дереве, см.
      scanTree/renderListScreen в mdeditor.js) — используется тот же класс
