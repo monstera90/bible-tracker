@@ -1,5 +1,6 @@
 /* ===========================================================================
    mdeditor.js
+   Версия: 31.2 (14.12) — после перемещения заметки в другую папку (`moveNoteToFolder`) список остаётся на том же месте: прокрутка запоминается перед перерисовкой и возвращается после (раньше список бросало в начало). Откат: mdeditor.js 31.1.
    Версия: 31.1 (14.12) — задачи «- [ ] текст» в заметке выглядят как карточка задачи на вкладках задач (стили — components.css 28.10): рамка, скругление, пергамент, цветная полоса слева, нижний ряд круглых кнопок; кнопки лежат в `.task-actions-l`. Откат: mdeditor.js 31.0.
    Версия: 31.0 (14.12) — структурная правка: в списке скрепки новый пункт «Задача» (`addNoteTaskAtCursor`): на место курсора ложится отдельная строка «- [ ] » (выделенный текст становится текстом задачи); в режиме «без кода» она сразу рисуется задачей с кнопками. Откат: mdeditor.js 30.2.
    Версия: 30.2 (14.12) — баг: у задач «- [ ] текст» в режиме «без кода» не показывались кнопки (причина — в components.css 28.9: общий `.task-actions` абсолютно позиционирован и уносил группу кнопок за пределы строки). Добавлена кнопка «Копировать» (`cm-md-task-copy-btn`, через `LTCopyText`), она теперь есть и у отмеченной задачи «[x]»; «В архив»/«Перенести» — только у неотмеченной. Нужен components.css 28.9. Откат: mdeditor.js 30.1.
@@ -4452,7 +4453,16 @@ window.initMdEditorModule = function(deps){
     binding.save(id, { name: rec.name, path: newPath, text: rec.text });
     rebuildTree();
     var container = document.getElementById("settingsTabContent");
-    if(container) renderListScreen(container);
+    if(container){
+      // список перерисовывается заново и сбрасывал прокрутку в начало — запоминаем место и возвращаем (заметка из списка ушла, остальные остаются на своих местах)
+      var keepTop = container.scrollTop;
+      renderListScreen(container);
+      container.scrollTop = keepTop;
+      if(window.requestAnimationFrame) requestAnimationFrame(function(){
+        var c2 = document.getElementById("settingsTabContent");
+        if(c2 && screen === "list" && Math.abs(c2.scrollTop - keepTop) > 1) c2.scrollTop = keepTop;
+      });
+    }
     return true;
   }
   function openNoteMovePicker(it, anchorBtn){
