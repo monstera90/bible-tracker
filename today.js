@@ -1,5 +1,6 @@
 /* ===========================================================================
    today.js
+   Версия: 25.1 (14.12) — нижний отступ колонок ленты на большом экране стал одинаковым: у всех колонок под последней карточкой 8 px (как зазор между колонками). Раньше в первой колонке длинная карточка ИПКД заканчивалась с запасом около 13 px (4 px остатка + 9 px нижнего отступа строки), а во второй разрезаемая группа/мероприятие вплотную доходила до нижнего ряда. Теперь у `.today-cards-tab` нижний отступ 8 px, у `.today-ipkd-row` на большом экране нет своего нижнего отступа, а `ipkdRoom` вычитает отступ ленты. Откат: today.js 25.0.
    Версия: 25.0 (14.12) — структурная правка: записи «Что произошло» (дневник дня) синхронизируются между устройствами одного аккаунта (раньше жили только в localStorage этого устройства и до другого не доходили). Запись = личная запись движка `/syncs/<код>/diary/<id>` = {c:{at,text}, t} (шифруется личным ключом, как «Стол» и «Розетки»); удаление — тумбстоун. Метки `t`, то, что отправлено последним, и «стёртые здесь» ведёт этот файл (localStorage `todayDiarySyncMeta_v1`, формат самих записей `todayDiaryEntries_v1` не менялся — его читает itemcards.js). Отправка — через 1,2 с после правки и при уходе из приложения; чужая запись не затирает ту, что правят сейчас или ещё не отправлена. Новое в `window.TodayTab`: `attachSync`, `diaryApplyRemote`, `diaryResyncAll`. my.js 192.0 подключает ветку `diary` (облако и канал `diary` по Wi-Fi). Откат: today.js 24.3, my.js 191.5.
    Версия: 24.3 (14.12) — запись дневника добавили, поправили или удалили — виджеты пересинхронизируются (`diarySave` → `WidgetsTab.scheduleSync`): карточка «Мой дневник» в виджете прячется, когда за сегодня есть запись (itemcards.js 57.4). Откат: today.js 24.2.
    Версия: 24.2 (14.12) — тап по хвостику и рядом с ним (48 px левее) только раскрывает/сворачивает карточку. Тап левее, по названию: мероприятие и отметка с заметкой сразу открываются (раскрывать не нужно), задача в работе раскрывается в правку текста. Где править нечего (выполненные задачи, группы и прочее) — как раньше. Откат: today.js 24.1, my.js без api.taskEdit.
@@ -406,7 +407,8 @@
       // справа за краем окна — лента прокручивается по горизонтали. Красная линия и строка «N задач выполнено» — обычные карточки внутри одной колонки
       // (на всю ширину они больше не растягиваются). Только в media-запросах: на узких экранах и в старом WebView лента остаётся одной колонкой сверху вниз.
       "@media (min-width:788px){" +
-        ".today-cards-tab{-webkit-column-count:2;column-count:2;-webkit-column-gap:8px;column-gap:8px;-webkit-column-fill:auto;column-fill:auto;overflow-x:auto;overflow-y:hidden;-webkit-overflow-scrolling:touch;scrollbar-width:none;-ms-overflow-style:none;flex:0 0 auto;box-sizing:border-box;}" +
+        ".today-cards-tab{-webkit-column-count:2;column-count:2;-webkit-column-gap:8px;column-gap:8px;-webkit-column-fill:auto;column-fill:auto;overflow-x:auto;overflow-y:hidden;-webkit-overflow-scrolling:touch;scrollbar-width:none;-ms-overflow-style:none;flex:0 0 auto;box-sizing:border-box;padding-bottom:8px;}" +
+        ".today-ipkd-row{padding-bottom:0;}" +
         ".today-cards-tab::-webkit-scrollbar{display:none;width:0;height:0;}" +
         ".today-cards-tab .item-cards-grid:empty{display:none;}" +
         // заголовок дня — первый в первой колонке (placeTitle): колонка начинается под ним, остальные колонки — с самого верха ленты
@@ -2787,6 +2789,7 @@
   // этого остатка хоть на пиксель, она неразрывна и целиком уезжает во вторую колонку, а под заголовком остаётся пустота
   function ipkdRoom(host, face){
     var hh = host.clientHeight, row = face.closest ? face.closest(".today-ipkd-row") : null;
+    if(hh > 0) hh -= parseFloat(window.getComputedStyle(host).paddingBottom) || 0; // нижний отступ ленты колонкам не принадлежит
     if(!(hh > 80) || !row) return 0;
     var used = 0, t = document.getElementById("todayTitle");
     if(t && t.parentNode === host){
@@ -2795,7 +2798,7 @@
     }
     var rcs = window.getComputedStyle(row);
     used += (parseFloat(rcs.paddingTop) || 0) + (parseFloat(rcs.paddingBottom) || 0);
-    return Math.max(80, Math.floor(hh - used - 4));
+    return Math.max(80, Math.floor(hh - used - 1));
   }
   // название и «сейчас» карточки погоды берём из её же разметки (api.weatherMarks отдаёт готовую карточку)
   function wxInfo(html){
