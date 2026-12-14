@@ -1,5 +1,6 @@
 /* ===========================================================================
    desk.js
+   Версия: 17.1 (14.12) — названия столов вкладок и скрытые вкладки. (1) Стол вкладки назван по-русски («Входящие», «Следующий шаг», «Когда-нибудь», «Список для чтения/просмотра», «В ожидании», «ВСС», «Приоритетные задачи»), страницы расположены в этом порядке. (2) У каждого стола вкладки есть свой проект во вкладке «Projects» (`ensureProjects`; имя — как у вкладки); имя проекта — это и есть имя вкладки: переименовали проект — название вкладки (подпись на столе, сетка переноса задачи, «Скрытие вкладок») меняется на всех устройствах (`tabTitles` → my.js `applyDeskTabTitles`). Удалили проект — вкладка вернула стандартное имя и получила новый проект (`dropDeadPages`: стол вкладки не удаляется). Задачи этого проекта на столе вкладки не показываются: стол берёт задачи вкладки, а не проекта (`releaseTask`/`pageTaskIds` страницы вкладок пропускают). (3) Вкладка скрыта «глазом» («Скрытие вкладок») — её стол не показывается и не листается (`pageHidden`, `stepVisible`, `visibleNum`, `fixHiddenCurrent`; счётчик «N / M» и значок «стол N» считают только видимые), а её проект не показывается в списке проектов (my.js). Вернули вкладку — стол и проект возвращаются со всем, что на нём лежало. Нужны desk.js и my.js 191.0 (+ sw.js). Откат: desk.js 17.0 и my.js 190.1.
    Версия: 17.0 (14.12) — отдельные столы для вкладок задач. К столам проектов добавлено семь постоянных страниц: «Список чтения» (read), «Когда-нибудь» (someday), «ВСС» (council), «В ожидании» (waiting), «Приоритетные задачи» (red: красные и оранжевые), «Некст» (next) и «Инбокс» (inbox). Страница хранит ключ вкладки в `lst` (id страницы постоянный `ls-<ключ>`: на всех устройствах это одна и та же страница, дублей не будет) и работает так же, как страница проекта: задачи вкладки сами встают на стол (`placeProjectTasks`, источник — `srcTasks`: у проекта `projectTasks`, у вкладки `tasksApi.listTasks` = ровно то, что показывает вкладка), убранная со стола карточка сама не возвращается (`hidden`), кнопка «Собрать задачи» ставит недостающие вокруг точки, «+ задача» создаёт задачу сразу в этой вкладке (`createFreshListTask`: как «+» вкладки; у «Приоритетных» — красная отметка). Задача, ушедшая из вкладки (перенос, снята отметка, снято напоминание…), покидает и этот стол (`releaseListLeavers`; только карточки, которые встали «по принадлежности» к вкладке — метка `lb`; положенные руками из буфера остаются) и встаёт на стол новой вкладки. Одна задача — одна карточка на всём столе: задача, привязанная к проекту со своей страницей, лежит на странице проекта, а не вкладки. Картинки, записи, карточки, рисунки, текстуры — как на любой странице. Страницу вкладки нельзя удалить: корзина её очищает (задачи остаются во вкладке, убранные со стола не возвращаются сами, вернуть — «Собрать задачи»). Общие задачи (группа) на столе вкладок не показываются. Нужны desk.js и my.js 190.0 (+ sw.js). Откат: desk.js 16.6 и my.js 189.2.
    Версия: 16.6 (12.12) — после 16.5 карточки «сходили с ума» при щипке: `rk` менялся посреди жеста. Теперь в щипке слой
    не перестраивается, `rk` выставляется один раз после отпускания. Нужен desk.js (+ sw.js). Откат: desk.js 16.4.
@@ -127,8 +128,8 @@ window.initDeskModule = function(deps){
   var FIT_W = 0.48;             // ширина обычной (не растянутой вручную) карточки задачи в долях листа: ОДНА на всех устройствах (раньше брали колонку вкладок задач — у телефона она вдвое шире, чем у планшета, и расстояния между карточками на одном столе выходили разными)
   var AUTO_GRACE_MS = 3000;     // задача проекта, у которой нет карточки, встаёт на стол не раньше этого срока: карточку может прислать устройство, где её создали
   var LIST_PAGES = [            // 17.0: постоянные страницы-столы вкладок задач (ключ вкладки в my.js → подпись); порядок — как на столе
-    { k: "read", t: "Список чтения" }, { k: "someday", t: "Когда-нибудь" }, { k: "council", t: "ВСС" }, { k: "waiting", t: "В ожидании" },
-    { k: "red", t: "Приоритетные задачи" }, { k: "next", t: "Некст" }, { k: "inbox", t: "Инбокс" }
+    { k: "inbox", t: "Входящие" }, { k: "next", t: "Следующий шаг" }, { k: "someday", t: "Когда-нибудь" }, { k: "read", t: "Список для чтения/просмотра" },
+    { k: "waiting", t: "В ожидании" }, { k: "council", t: "ВСС" }, { k: "red", t: "Приоритетные задачи" }
   ];
   var VIEW_KEY = "deskView_v1"; // масштаб и положение окна на столе на ЭТОМ устройстве (в облако не идёт)
   var tasksApi = (deps && deps.tasks) || null; // задачи на столе (my.js): alive(id), copied(), mount(id, onAfter)
@@ -486,6 +487,36 @@ var MAX_ZOOM = 5;
   function listTitle(k){ for(var i = 0; i < LIST_PAGES.length; i++) if(LIST_PAGES[i].k === k) return LIST_PAGES[i].t; return ""; }
   function cleanLst(v){ return (typeof v === "string" && listTitle(v)) ? v : ""; }
   function listPageId(k){ return "ls-" + k; }
+  // 17.1: имя страницы вкладки — имя её проекта (его можно менять во вкладке «Projects»; вместе с ним меняется и название вкладки); проекта нет — стандартное
+  function listName(pg){ var n = (pg && pg.lst) ? projectName(pg) : ""; return n || listTitle(pg && pg.lst); }
+  // 17.1: вкладка скрыта «глазом» (вкладка «Скрытие вкладок») — её стол не показывается и не листается
+  function pageHidden(pg){ try{ return !!(pg && pg.lst && tasksApi && tasksApi.tabHidden && tasksApi.tabHidden(pg.lst)); }catch(e){ return false; } }
+  function stepVisible(from, dir){ for(var i = from + dir; i >= 0 && i < data.pages.length; i += dir) if(!pageHidden(data.pages[i])) return i; return -1; }
+  function visibleNum(idx){ var pos = 0, tot = 0; for(var i = 0; i < data.pages.length; i++) if(!pageHidden(data.pages[i])){ tot++; if(i <= idx) pos = tot; } return { n: pos || 1, total: tot || 1 }; }
+  // открытая страница оказалась скрытой — переходим на ближайшую видимую; true — страница сменилась
+  function fixHiddenCurrent(){
+    if(!data || !data.pages[data.cur] || !pageHidden(page())) return false;
+    var i = stepVisible(data.cur, 1);
+    if(i < 0) i = stepVisible(data.cur, -1);
+    if(i < 0) return false;
+    data.cur = i;
+    return true;
+  }
+  // my.js: имена вкладок задач = имена проектов их столов → { ключ вкладки: имя }
+  function tabTitles(){
+    if(!data) data = loadData();
+    var o = {};
+    for(var i = 0; i < data.pages.length; i++) if(data.pages[i].lst) o[data.pages[i].lst] = listName(data.pages[i]);
+    return o;
+  }
+  // my.js: набор скрытых вкладок изменился
+  function tabsVisibilityChanged(){
+    if(!data) return;
+    if(!rootEl()) return;
+    var moved = fixHiddenCurrent();
+    if(moved){ selId = null; selMark = null; saveSoon(); renderPage(0); if(restoreView(page().id)) applyZoom(true); }
+    else updateBar();
+  }
   // страницы вкладок заводятся один раз с постоянным id (на всех устройствах это одна и та же страница); пустые в облако не уходят (isPristine)
   function ensureListPages(){
     if(!data) return false;
@@ -945,7 +976,10 @@ var MAX_ZOOM = 5;
     if(!projectId) return null;
     if(!data) data = loadData();
     for(var i = 0; i < data.pages.length; i++){
-      if(data.pages[i].projectId === projectId) return { n: i + 1, total: data.pages.length, tasks: liveTaskCount(data.pages[i]) };
+      if(data.pages[i].projectId === projectId){
+        var vn = visibleNum(i); // номер считается по видимым страницам (столы скрытых вкладок не в счёт)
+        return { n: vn.n, total: vn.total, tasks: liveTaskCount(data.pages[i]), lst: data.pages[i].lst || "", name: data.pages[i].lst ? listTitle(data.pages[i].lst) : "", hidden: pageHidden(data.pages[i]) };
+      }
     }
     return null;
   }
@@ -957,7 +991,7 @@ var MAX_ZOOM = 5;
     var gone = [], cur = page(), removed = false;
     for(var p = 0; p < data.pages.length; p++){
       var pg = data.pages[p];
-      if(pg.projectId !== projectId) continue;
+      if(pg.projectId !== projectId || pg.lst) continue; // страница вкладки задачи проекта не держит
       for(var i = pg.items.length - 1; i >= 0; i--){
         var it = pg.items[i];
         if(it.type !== "task" || it.taskId !== taskId) continue;
@@ -987,7 +1021,7 @@ var MAX_ZOOM = 5;
     if(!projectId) return out;
     if(!data) data = loadData();
     for(var i = 0; i < data.pages.length; i++){
-      if(data.pages[i].projectId !== projectId) continue;
+      if(data.pages[i].projectId !== projectId || data.pages[i].lst) continue;
       var its = data.pages[i].items;
       for(var j = 0; j < its.length; j++) if(its[j].type === "task" && its[j].taskId && out.indexOf(its[j].taskId) < 0) out.push(its[j].taskId);
     }
@@ -1000,7 +1034,17 @@ var MAX_ZOOM = 5;
     var changed = false;
     for(var i = 0; i < data.pages.length; i++){
       var pg = data.pages[i];
-      if(pg.projectId || pg.lst) continue;
+      if(pg.projectId) continue;
+      if(pg.lst){ // 17.1: у стола вкладки проект тоже есть — в нём живёт название вкладки; заводим не сразу, чтобы чужое устройство успело прислать свой
+        if(!withStub) continue;
+        var lid = null;
+        try{ lid = tasksApi.createDeskProject(listTitle(pg.lst)); }catch(e0){ dlog("не создал проект вкладки: " + (e0 && e0.message ? e0.message : e0)); }
+        if(!lid) continue;
+        setPageProject(pg, lid);
+        pg.t = Math.max(Date.now(), (pg.t || 0) + 1); // метка: страница с проектом уходит в облако, иначе другое устройство заведёт второй проект
+        changed = true;
+        continue;
+      }
       if(isPristine(pg) && !withStub) continue;
       var id = null;
       try{ id = tasksApi.createDeskProject(); }catch(e){ dlog("не создал проект страницы: " + (e && e.message ? e.message : e)); }
@@ -1052,6 +1096,7 @@ var MAX_ZOOM = 5;
     for(var i = data.pages.length - 1; i >= 0; i--){
       var pg = data.pages[i];
       if(!pg.projectId || !tasksApi.projectDeleted(pg.projectId)) continue;
+      if(pg.lst){ setPageProject(pg, null); pg.t = Math.max(Date.now(), (pg.t || 0) + 1); gone = true; continue; } // 17.1: стол вкладки не удаляется — вкладка получает стандартное имя и новый проект
       var kept = removePageAt(i);
       if(kept){ setPageProject(pg, null); delete pg.auto; delete pg.hidden; pg.t = Date.now(); } // единственная страница очищена; новый проект заведёт ensureProjects
       gone = true;
@@ -2454,10 +2499,11 @@ var MAX_ZOOM = 5;
 
   function updateBar(){
     var n = q("deskPageNum");
-    if(n) n.textContent = (data.cur + 1) + " / " + data.pages.length;
+    var vn = visibleNum(data.cur);
+    if(n) n.textContent = vn.n + " / " + vn.total;
     var p = q("deskPrevBtn"), nx = q("deskNextBtn");
-    if(p) p.disabled = data.cur <= 0;
-    if(nx) nx.disabled = data.cur >= data.pages.length - 1;
+    if(p) p.disabled = stepVisible(data.cur, -1) < 0;
+    if(nx) nx.disabled = stepVisible(data.cur, 1) < 0;
     var em = q("deskEmpty");
     if(em) em.style.display = (page().items.length || page().marks.length) ? "none" : "";
     var tb = q("deskAddTaskBtn");
@@ -2477,7 +2523,7 @@ var MAX_ZOOM = 5;
     if(pl){
       var pn = projectName(page());
       if(page().lst){ // 17.0: стол вкладки задач
-        pl.textContent = "Вкладка: " + listTitle(page().lst);
+        pl.textContent = "Вкладка: " + listName(page());
         pl.className = "desk-proj on";
       } else if(pn){
         pl.textContent = "Проект: " + pn;
@@ -2554,6 +2600,7 @@ var MAX_ZOOM = 5;
   // ---------------------------------------------------------------- страницы
   function gotoPage(n, dir){
     if(n < 0 || n >= data.pages.length || n === data.cur) return;
+    if(pageHidden(data.pages[n])){ n = stepVisible(n, n > data.cur ? 1 : -1); if(n < 0 || n === data.cur) return; } // 17.1: столы скрытых вкладок пропускаются
     saveViewNow(); // вид страницы, которую покидаем
     endPlace();
     if(texOpen) setTexOpen(false);
@@ -3450,9 +3497,9 @@ var MAX_ZOOM = 5;
       if(st.projectId){
         var pn = "";
         try{ pn = tasksApi.projectName(st.projectId); }catch(e0){}
-        if(cap){ cap.textContent = "Проект: " + (pn || "без названия") + ". Задача попадёт в Inbox."; cap.style.display = ""; }
+        if(cap){ cap.textContent = "Проект: " + (pn || "без названия") + ". Задача попадёт во «Входящие»."; cap.style.display = ""; }
       } else {
-        if(cap){ cap.textContent = "Новый проект. Все задачи, добавленные на эту страницу стола, будут задачами одного проекта (сами задачи лежат в Inbox)."; cap.style.display = ""; }
+        if(cap){ cap.textContent = "Новый проект. Все задачи, добавленные на эту страницу стола, будут задачами одного проекта (сами задачи лежат во «Входящих»)."; cap.style.display = ""; }
         if(pr) pr.style.display = "";
       }
     }
@@ -3507,7 +3554,7 @@ var MAX_ZOOM = 5;
       }
       var tid = tasksApi.createInboxTask(txt, pid);
       addTaskItem(tid);
-      toast("Задача добавлена в Inbox, проект «" + (name || tasksApi.projectName(pid) || "без названия") + "»", 3200);
+      toast("Задача добавлена во «Входящие», проект «" + (name || tasksApi.projectName(pid) || "без названия") + "»", 3200);
     }catch(e3){
       dlog("новая задача: " + (e3 && e3.message ? e3.message : e3));
       toast("Не удалось создать задачу.");
@@ -4633,7 +4680,7 @@ var MAX_ZOOM = 5;
       if(!g.moved){ clearSel(); return; } // тап по пустому месту — снять выбор
       if(g.panY){ flingBegin(); return; } // лист двигали по вертикали — страницу не листаем; дальше он едет по инерции
       if(Math.abs(g.dx) >= SWIPE_MIN && Math.abs(g.dx) > Math.abs(g.dy) * 1.5){
-        if(g.dx < 0) gotoPage(data.cur + 1, 1); else gotoPage(data.cur - 1, -1);
+        if(g.dx < 0){ var sn = stepVisible(data.cur, 1); if(sn >= 0) gotoPage(sn, 1); } else { var sp = stepVisible(data.cur, -1); if(sp >= 0) gotoPage(sp, -1); }
       }
       return;
     }
@@ -5099,8 +5146,8 @@ var MAX_ZOOM = 5;
   function bindShell(){
     bindStage();
     var fileInput = q("deskFileInput");
-    q("deskPrevBtn").addEventListener("click", function(){ gotoPage(data.cur - 1, -1); });
-    q("deskNextBtn").addEventListener("click", function(){ gotoPage(data.cur + 1, 1); });
+    q("deskPrevBtn").addEventListener("click", function(){ var sp = stepVisible(data.cur, -1); if(sp >= 0) gotoPage(sp, -1); });
+    q("deskNextBtn").addEventListener("click", function(){ var sn = stepVisible(data.cur, 1); if(sn >= 0) gotoPage(sn, 1); });
     q("deskAddPageBtn").addEventListener("click", addPage);
     bindPlus();
     q("deskAddTaskBtn").addEventListener("click", openTaskPick);
@@ -5231,6 +5278,7 @@ var MAX_ZOOM = 5;
     releaseListLeavers();
     placeProjectTasks();
     ensureProjects(false);
+    fixHiddenCurrent(); // 17.1: открытый стол оказался столом скрытой вкладки
     Z.z = 1; Z.tx = 0; Z.ty = 0;
     viewHold = true;
     if(!renderShell()){ viewHold = false; return; }
@@ -5271,6 +5319,8 @@ var MAX_ZOOM = 5;
     releaseTask: releaseTask,   // my.js: задачу отвязали от проекта — убрать её карточку со страницы этого проекта
     applyRemote: applyRemote,   // my.js: записи раскладки, пришедшие с других устройств
     resyncAll: resyncAll,       // my.js: сменилась область синхронизации — отправить раскладку заново
+    tabTitles: tabTitles,       // my.js 191.0: имена вкладок задач = имена проектов их столов
+    tabsVisibilityChanged: tabsVisibilityChanged, // my.js 191.0: вкладка скрыта/показана «глазом» — её стол скрывается/возвращается
     projectInfo: projectInfo,   // my.js: «проект — страница стола?» → { n, total, tasks } (подпись, красная подсветка, предупреждение при удалении)
     imageAdapter: imageAdapter  // my.js: registerFileRegistryAdapter("desk", …)
   };

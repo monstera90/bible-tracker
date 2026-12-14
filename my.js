@@ -1,6 +1,7 @@
 /* ===========================================================================
    my.js
    Основная логика приложения «График чтения Библии»
+   Версия: 191.0 (14.12) — «Стол» (desk.js 17.1): названия вкладок задач по-русски, имя проекта стола = название вкладки, скрытая «глазом» вкладка скрывает свой стол и проект. (1) `TASK_TAB_TITLES` — русские названия («Входящие», «Следующий шаг», «Когда-нибудь», «Список для чтения/просмотра», «В ожидании», «ВСС», «Приоритетные задачи»…). (2) У каждого стола вкладки есть проект во вкладке «Projects» (`createDeskProject(имя)`); его имя — название вкладки: `applyDeskTabTitles` берёт имена из `Desk.tabTitles()` и подставляет в `TASK_TAB_TITLES` и подсказки кнопок вкладок (при старте, после слияния с облаком, после прихода раскладки стола и при правке текста проекта в `setTaskText`); у проекта значок «вкладка» вместо «стол N», красным он не подсвечивается, к нему нельзя привязать задачу (`getProjectsForLink`). Удаление такого проекта предупреждает, что вкладка вернёт стандартное имя. (3) `deskTasksApi.tabHidden(ключ)` — вкладка скрыта «глазом»; `applyHiddenSettingsTabs` сообщает столу (`Desk.tabsVisibilityChanged`) и перерисовывает список проектов, а `getTasksForTab("projects")` не отдаёт проект стола скрытой вкладки (`projectHiddenByTab`). Нужны desk.js 17.1 и my.js (+ sw.js). Откат: my.js 190.1 и desk.js 17.0.
    Версия: 190.1 (14.12) — «Все задачи проекта» на широких экранах: карточки в 2–4 колонки, как на вкладках задач. Откат: my.js 190.0.
    Версия: 190.0 (14.12) — «Стол» (desk.js 17.0): страницы-столы для вкладок задач — в `deskTasksApi` добавлены `listTasks(ключ вкладки)` (те же задачи, что показывает вкладка, `getTasksForTab`; общие задачи не берутся; `pid` — привязка к проекту) и `createFreshListTask(ключ)` (новая пустая задача, как кнопка «+» вкладки). Откат: my.js 189.2 и desk.js 16.6.
    Версия: 189.2 (13.12) — форме «Быстрая задача» экрана «Сегодня» (today.js 23.9) отданы `quickTaskProjects()` (последние проекты, тот же список, что `quickTaskProjectsForShell` для окна ярлыка) и параметр `projectId` в `quickTask(текст, время, {flag, work, remindAt, projectId})`: выбранный проект кладётся задаче в `c.nextForProjectId`, если проект ещё жив. Откат: my.js 189.1.
@@ -2378,10 +2379,12 @@
   // (иначе сдвинется соответствие позиций с нижним рядом набора 2) — запоминание последней вкладки и «набор» учитывают её отдельно.
   var WORKOUTS_TAB_KEY = "workouts";
   var WORKOUTS_TAB_BTN_ID = "settingsTabWorkoutsBtn";
+  // 191.0: названия по-русски. Названия вкладок со столами (inbox, next, someday, read, waiting, council, red) задаёт проект стола вкладки
+  // (имя проекта во вкладке «Projects», см. applyDeskTabTitles): переименовали проект — переименовалась вкладка; здесь — стандартные имена.
   var TASK_TAB_TITLES = {
-    worktasks: "Work tasks", red: "Red", inbox: "Inbox", next: "Next", projects: "Projects",
-    waiting: "Waiting", read: "Read", council: "Council", someday: "Someday",
-    jointtasks: "Joint tasks", archive: "Archive"
+    worktasks: "Задачи в работе", red: "Приоритетные задачи", inbox: "Входящие", next: "Следующий шаг", projects: "Проекты",
+    waiting: "В ожидании", read: "Список для чтения/просмотра", council: "ВСС", someday: "Когда-нибудь",
+    jointtasks: "Общие задачи", archive: "Архив"
   };
   // вкладки-списки задач, между которыми можно переносить задачу стрелочкой (без архива — туда
   // задача попадает только через отметку чекбокса). "red" сюда тоже входит — используется, чтобы
@@ -7981,6 +7984,7 @@
   // карточки (выполнено, удаление, перенос, приоритет…).
   function deskTasksChanged(){
     try{ if(typeof Desk !== "undefined" && Desk && Desk.tasksChanged) Desk.tasksChanged(); }catch(e){}
+    try{ applyDeskTabTitles(); }catch(e3){} // проект стола вкладки могли переименовать на другом устройстве
     try{ if(window.TodayTab && window.TodayTab.tasksChanged) window.TodayTab.tasksChanged(); }catch(e2){} // карточки задач в блоке «Автоматизации» на экране «Сегодня»
   }
   // у задачи изменилось то, что видно на карточке (статус агента, время, приоритет…): карточка на столе и на экране «Сегодня» перерисовывается
@@ -7998,18 +8002,57 @@
   }
   // красным подсвечивается проект без активных задач; у проекта-страницы стола ещё и без карточек задач на самом столе
   function projectIsRed(id){
+    var di0 = deskProjectInfo(id);
+    if(di0 && di0.lst) return false; // проект стола вкладки хранит только название вкладки — «пустым» он не бывает
     if(projectHasActiveNext(id)) return false;
-    var di = deskProjectInfo(id);
+    var di = di0;
     return !(di && di.tasks > 0);
   }
   function deskProjectBadgeHtml(id){
     var di = deskProjectInfo(id);
+    if(di && di.lst) return '<span class="task-desk-badge" title="Название этого проекта — название вкладки; здесь же его можно изменить">вкладка</span> ';
     return di ? '<span class="task-desk-badge" title="Проект страницы стола">стол ' + di.n + '</span> ' : "";
+  }
+  // проект стола вкладки скрытой «глазом» вкладки в списке проектов не показывается (как и сам стол)
+  function projectHiddenByTab(id){
+    var di = deskProjectInfo(id);
+    return !!(di && di.lst && di.hidden);
+  }
+  // 191.0: названия вкладок задач берутся из имён проектов их столов (desk.js 17.1); проекта нет — стандартное имя.
+  // Меняет TASK_TAB_TITLES (его читают сетка переноса, «Скрытие вкладок», история…) и подсказки на кнопках вкладок. true — что-то изменилось.
+  function syncTabButtonTitles(){
+    Object.keys(TASK_TAB_IDS).forEach(function(k){
+      if(k === "council") return; // у «ВСС» подсказка на кнопке намеренно пустая (см. index.html)
+      var btn = document.getElementById(TASK_TAB_IDS[k]);
+      if(!btn || !TASK_TAB_TITLES[k]) return;
+      if(btn.getAttribute("title") !== TASK_TAB_TITLES[k]) btn.setAttribute("title", TASK_TAB_TITLES[k]);
+      if(btn.getAttribute("aria-label") !== TASK_TAB_TITLES[k]) btn.setAttribute("aria-label", TASK_TAB_TITLES[k]);
+    });
+  }
+  var DEFAULT_TASK_TAB_TITLES = null;
+  function applyDeskTabTitles(){
+    if(!DEFAULT_TASK_TAB_TITLES){ DEFAULT_TASK_TAB_TITLES = {}; Object.keys(TASK_TAB_TITLES).forEach(function(k){ DEFAULT_TASK_TAB_TITLES[k] = TASK_TAB_TITLES[k]; }); }
+    var map = null;
+    try{ map = (typeof Desk !== "undefined" && Desk && Desk.tabTitles) ? Desk.tabTitles() : null; }catch(e){ map = null; }
+    var changed = false;
+    if(map){
+      Object.keys(map).forEach(function(k){
+        if(!DEFAULT_TASK_TAB_TITLES.hasOwnProperty(k)) return;
+        var nv = map[k] || DEFAULT_TASK_TAB_TITLES[k];
+        if(TASK_TAB_TITLES[k] !== nv){ TASK_TAB_TITLES[k] = nv; changed = true; }
+      });
+    }
+    syncTabButtonTitles();
+    if(changed){
+      try{ if(document.querySelector("#settingsTabContent input[data-tab-btn]")) renderSettingsTabHiddenTabs(); }catch(e2){}
+    }
+    return changed;
   }
   // удаление проекта-страницы стола: короткое предупреждение, потом run()
   function confirmDeskProjectDelete(id, run){
     var di = deskProjectInfo(id);
     if(!di){ run(); return; }
+    if(di.lst){ openAppConfirmBar("Это проект стола вкладки «" + (TASK_TAB_TITLES[di.lst] || di.name) + "». Если удалить, вкладка вернёт стандартное название «" + di.name + "», а проект заведётся заново.", run, {yesTitle: "Удалить", noTitle: "Отмена"}); return; }
     openAppConfirmBar("Это проект страницы стола " + di.n + ". " + (di.total > 1 ? "Вместе с ним удалится и страница стола." : "Единственная страница стола будет очищена."), run, {yesTitle: "Удалить", noTitle: "Отмена"});
   }
   function deskTaskAlive(id){
@@ -8093,8 +8136,17 @@
       var rec = personalTaskRawRecord(id);
       return !!(rec && !rec.c);
     },
-    // новый проект «Стол N» (первое свободное N среди проектов)
-    createDeskProject: function(){
+    // 191.0: вкладка скрыта «глазом» («Скрытие вкладок») — её стол не показывается
+    tabHidden: function(key){
+      try{
+        var id = TASK_TAB_IDS[key];
+        if(!id) return false;
+        return !!loadHiddenSettingsTabs()[id];
+      }catch(e){ return false; }
+    },
+    // новый проект «Стол N» (первое свободное N среди проектов); с именем (стол вкладки) — проект с этим именем
+    createDeskProject: function(name){
+      if(name) return deskTasksApi.createProject(String(name));
       var used = {};
       getAllTasks().forEach(function(t){ if(t.c.tab === "projects") used[String(t.c.text || "").replace(/\s+/g, " ").trim().toLowerCase()] = true; });
       var n = 1;
@@ -8192,7 +8244,7 @@
   function deskReadStore(){
     try{
       return getDeskBinding().snapshot().then(function(r){
-        if(r && r.ok && r.value && r.value.records && r.value.records.length && typeof Desk !== "undefined" && Desk) Desk.applyRemote(r.value.records);
+        if(r && r.ok && r.value && r.value.records && r.value.records.length && typeof Desk !== "undefined" && Desk) { Desk.applyRemote(r.value.records); try{ applyDeskTabTitles(); }catch(e4){} }
       });
     }catch(err){
       syncEngineLog("Стол: чтение store — " + deskErrText(err));
@@ -8335,6 +8387,7 @@
     FULLSCREEN_MODE_ON_ICON_SVG: FULLSCREEN_MODE_ON_ICON_SVG
   });
   var renderSettingsTabDesk = Desk.renderSettingsTabDesk;
+  try{ applyDeskTabTitles(); }catch(e){} // 191.0: названия вкладок со столами — из имён проектов столов
 
   // ===================== РЕДАКТОР ФОТО =====================
   // Вкладка «Редактор фото» (set2s_18, кнопка settingsTabSet2Btn18, в стеке «Инструментов» под «Изменением размера изображения»):
@@ -23130,6 +23183,13 @@
       btn.classList.toggle("settings-tab-user-hidden", !!hidden[btn.id] && !isProtectedTabButton(btn));
     });
     updateSettingsCornerPatchHeight(); // число видимых язычков в стеке изменилось
+    // 191.0: стол скрытой вкладки не показывается на «Столе», её проект — в списке проектов
+    try{ if(typeof Desk !== "undefined" && Desk && Desk.tabsVisibilityChanged) Desk.tabsVisibilityChanged(); }catch(e){}
+    try{
+      var aeh = document.activeElement;
+      var editingH = !!(aeh && aeh.classList && aeh.classList.contains("task-editable"));
+      if(!editingH && currentSettingsTab === "projects" && settingsModalOverlay && settingsModalOverlay.classList.contains("open") && !activeProjectPickerId) renderSettingsTabTask("projects");
+    }catch(e2){}
   }
   // скрыта ли вкладка с ключом tab (ключи как в switchSettingsTab: "inbox", "year", "set2s_3", "set2b_1" …)
   function isSettingsTabUserHidden(tab){
@@ -25957,6 +26017,7 @@
       }).sort(function(a,b){ return (a.c.createdAt != null ? a.c.createdAt : a.t) - (b.c.createdAt != null ? b.c.createdAt : b.t); });
     }
     var plain = getAllTasks().filter(function(t){ return t.c.tab === tab && t.c.checked !== true; });
+    if(tab === "projects") plain = plain.filter(function(t){ return !projectHiddenByTab(t.id); }); // 191.0: проект стола скрытой вкладки не показываем
     // общие задачи, которые пользователь сам разложил на эту вкладку (задача остаётся общей)
     if(tab !== "jointtasks" && isGroupTasksActive()){
       try{
@@ -26501,6 +26562,7 @@
     }
     task.c.text = text;
     saveTaskData(id, task.c);
+    if(task.c.tab === "projects"){ try{ applyDeskTabTitles(); }catch(e5){} } // 191.0: переименовали проект стола вкладки — переименовалась и вкладка
     // ТЗ пользователя от 14.09 — корзина сирот картинок (mdeditor.js) пропускает дорогой обход
     // OPFS, если ни одна заметка/задача/комментарий не менялись с прошлого прохода; текст задачи
     // мог содержать "![[имя]]" (кнопка-скрепка), поэтому любая правка текста задачи обязана
@@ -30597,7 +30659,7 @@
   }
   // незакрытые проекты, новые сверху (тот же порядок, что в списках задач)
   function getProjectsForLink(){
-    return getAllTasks().filter(function(t){ return t.c.tab === "projects" && t.c.checked !== true; })
+    return getAllTasks().filter(function(t){ if(t.c.tab !== "projects" || t.c.checked === true) return false; var di = deskProjectInfo(t.id); return !(di && di.lst); }) // проект стола вкладки хранит название вкладки, задач к нему не привязывают
       .sort(function(a, b){ return (b.c.createdAt != null ? b.c.createdAt : b.t) - (a.c.createdAt != null ? a.c.createdAt : a.t); });
   }
   function applyTaskProjectLink(id, projectId){
