@@ -1,5 +1,6 @@
 /* ===========================================================================
    today.js
+   Версия: 24.1 (14.12)
    Версия: 24.0 (14.12) — полоса дня («6 · 12 · 18 · 23») больше не прилипает к краю экрана: сверху отступ 8 px, по бокам 6 px вместо 2 px (`.today-daybar`). Откат: today.js 23.9.
    Версия: 23.9 (13.12) — форма «Быстрая задача» ещё ближе к окну «Создать новую задачу» у значка приложения: над полем ряд последних проектов (до шести чипов, тап выбирает, повторный тап снимает; задача сразу привязывается к проекту, как у окна ярлыка), поле ввода 17 px системным шрифтом (как у окна ярлыка), подсказка «Новая задача» цветом `--ink-soft`. Нужен my.js 189.2 (`quickTaskProjects`, `projectId` в `quickTask`); без него ряда проектов нет. Откат: today.js 23.8.
    Версия: 23.8 (13.12) — поворот экрана на «Сегодня»: высота колонок ленты пересчитывалась в момент события, когда окно ещё было прежним (в портрете снизу обрезало, в ландшафте всё шло одной колонкой с вертикальной прокруткой). Теперь пересчёт повторяется, пока окно не осядет (resize, orientationchange, visualViewport, ResizeObserver по контейнеру вкладки). Откат: today.js 23.7.
@@ -391,6 +392,7 @@
       ".today-nest-ev.cal-hid{background:var(--cal-hid,var(--cal-color,var(--wood))) !important;color:var(--cal-hid-fg,var(--cal-fg,var(--parchment))) !important;}" +
       ".today-nest-trk{background:var(--cal-trk,#2e9e6b);color:var(--cal-trk-fg,var(--parchment));}" +
       ".today-nest-head .today-auto-tc{padding:0;}" +
+      ".today-nest-head .tc.tc-open > .tc-more{padding-bottom:6px;}" +
       ".today-nest-head .tc{background:transparent !important;border-color:transparent !important;box-shadow:none !important;border-radius:12px 12px 0 0;}" +
       ".today-nest-body{margin:0 5px 5px;padding:3px 5px 1px;border-radius:10px;background:rgba(255,255,255,.2);}" +
       ".today-nest-body > .today-auto-tc,.today-nest-body > .today-auto-diary,.today-nest-body > .today-auto-wx{padding:2px 0 4px;}" +
@@ -2627,7 +2629,10 @@
       var mdiv = (open && !reg) ? face.querySelector(".tc-media") : null;
       var mh = mdiv ? mdiv.offsetHeight + 6 : 0; // картинки/видео мероприятия стоят сверху раскрытой карточки — она вырастает на их высоту
       var H4x = H4 + mh;
-      face.style.height = ((open && !reg) ? H4x : Hf) + "px";
+      // шапка длинной карточки (под ней вложенные отметки) — по высоте содержимого; минимальную высоту раскрытой держит вся карточка
+      var nest = (!reg && face.closest && face.closest(".today-nest-head")) ? face.closest(".today-nest") : null;
+      if(nest) nest.style.minHeight = open ? H4 + "px" : "";
+      face.style.height = (open && !reg) ? (nest ? "auto" : H4x + "px") : Hf + "px";
       if(head) head.style.height = (Hf - 4) + "px";
       if(badge){ var sz = Math.max(18, Math.min(30, Math.round(Hf * 0.62))); badge.style.width = sz + "px"; badge.style.height = sz + "px"; }
       if(open && !reg){
