@@ -1,4 +1,5 @@
 package com.app.lifetracker
+// Версия: 35.8 (14.12)
 // Версия: 35.7 (13.12) — `claudeAttachRepoMode(mode)`: то же, что `claudeAttachRepo()`, но с выбором архива: "fix" — bible-tracker (fix.zip), "fixit" — swipeglide (fixit.zip). Версию моста не меняет — страница проверяет наличие метода; без него кнопка прикрепляет fix.zip. Откат: NativeBridge.kt 35.6.
 // Версия: 35.3 (13.12) — `setAgentInboxWatch` на основном устройстве один раз просит не ограничивать работу в фоне. Откат: NativeBridge.kt 35.2.
 // Версия: 35.6 (13.12)
@@ -142,7 +143,7 @@ class NativeBridge(private val activity: MainActivity) {
          * 14: `musicPlayTrack(trackId, loop, volumePct)` / `musicPlayFolder(folderId, loop, volumePct)` — трек или папка по id из QR «Комбинированный».
          * 13: вкладка «Музыка» (musicGetFolder / musicPickFolder / musicList / musicPlay / musicToggle / musicNext / musicPrev / musicClose / musicState).
          */
-        const val BRIDGE_VERSION = 47
+        const val BRIDGE_VERSION = 48
     }
 
     /** JSON: {"shell":"kotlin","versionName":"...","versionCode":N,"sdk":N}. Пустой объект, если страница не доверенная. */
@@ -1226,6 +1227,22 @@ class NativeBridge(private val activity: MainActivity) {
     fun claudeQueueTaskResume(tabId: String?, reqId: String?, text: String?, imagesJson: String?): String {
         if (!activity.pageTrusted) return ""
         return try { ClaudeQueue.submit(activity.claudeTab, tabId, reqId, text, imagesJson, false, true) } catch (e: Exception) { "" }
+    }
+
+    /**
+     * Кнопка-молния у задачи: отправить агенту [tabId] прямо сейчас — без очереди, без оглядки на график «Агенты не должны работать»,
+     * ожидание токенов и занятость агента. [mode] "fix" | "fixit" | "plain"; [resume] — доделать в прежнем диалоге. true — задача принята.
+     */
+    @JavascriptInterface
+    fun claudeSendTaskNow(tabId: String?, reqId: String?, text: String?, imagesJson: String?, mode: String?, resume: Boolean): Boolean {
+        if (!activity.pageTrusted) return false
+        val plain = mode == "plain"
+        return try {
+            ClaudeQueue.cancel(reqId) // ждущая в очереди запись этой задачи не должна уйти второй раз
+            val ok = activity.claudeTab.sendTask(tabId, reqId, text, imagesJson, plain, resume && !plain, mode == "fixit")
+            if (ok && !plain) AgentRuns.supersede(reqId ?: "") // прежний крестик этой задачи больше не держит агента и очередь
+            ok
+        } catch (e: Exception) { false }
     }
 
     /**

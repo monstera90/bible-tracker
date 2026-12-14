@@ -1,6 +1,7 @@
 /* ===========================================================================
    my.js
    Основная логика приложения «График чтения Библии»
+   Версия: 191.5 (14.12)
    Версия: 191.4 (14.12) — плавающие часы: бегунок «Размер плавающих часов» убран из настроек — размер меняется щипком (сведением и разведением двух пальцев) прямо на часах, не заходя в приложение, пока часы не зафиксированы (оболочка: FloatingClockService.kt 2.2). Вместо бегунка — короткая подсказка. Откат: my.js 191.3.
    Версия: 191.3 (14.12) — `api.taskEdit` для ленты «Сегодня»: тап по названию задачи сразу открывает правку текста. Откат: my.js 191.2, today.js 24.1.
    Версия: 191.2 (14.12) — «Стол»: вкладки задач снова называются по-русски, а не «Стол 3». Проект стола вкладки, заведённый с автоматическим именем «Стол N», получает название вкладки (`deskTasksApi.renameProject`, чинит desk.js 17.2); экран «Все задачи проекта» для проекта-вкладки показывает задачи самой вкладки (`getProjectLinkedTasks`). Нужны desk.js 17.2 и my.js (+ sw.js). Откат: my.js 191.1 и desk.js 17.1.
@@ -27788,7 +27789,11 @@
     if(!textOnly && !imgNames.length){ showShortToast("У задачи нет текста — отправлять нечего", 2600); return false; }
     // очередь оболочки: свободному агенту (а у fix.zip — ещё и свободной очереди fix.zip) задача уходит сразу, иначе ждёт и уходит сама;
     // на старой оболочке без очереди — как раньше, сразу
-    var useQueue = (!immediate || resume || fixit) && !!(mod && typeof mod.canQueue === "function" && mod.canQueue());
+    // молния (immediate): задача уходит агенту всегда — ни очередь, ни перерыв «Агенты не должны работать», ни ожидание токенов её не держат.
+    // Оболочка без такого моста: «+N+» и fixit.zip по-старому идут через очередь
+    var forced = !!immediate && !!(mod && typeof mod.canSendNow === "function" && mod.canSendNow());
+    var useQueue = !forced && (!immediate || resume || fixit) && !!(mod && typeof mod.canQueue === "function" && mod.canQueue());
+    if(immediate && !forced && useQueue) showShortToast("Обновите приложение: пока эта задача идёт через очередь", 5000);
     var qKind = plain ? "plain" : (fixit ? "fixit" : "fix");
     if(fixit && !(mod && typeof mod.canFixit === "function" && mod.canFixit())){
       showShortToast("Задачи fixit.zip работают только в обновлённом приложении (APK)", 4000);
@@ -27827,6 +27832,7 @@
     // "sent" — ушла сразу, "queued" — ждёт, "" — не принята
     var dispatch = function(text, images){
       if(useQueue) return resume ? mod.queueTaskResume(tabId, id, text, images, fixit ? "fixit" : "") : mod.queueTask(tabId, id, text, images, plain, false, fixit ? "fixit" : "");
+      if(forced) return mod.sendNow(tabId, id, text, images, plain ? "plain" : (fixit ? "fixit" : "fix"), resume) ? "sent" : "";
       return (typeof mod.sendTask === "function" && mod.sendTask(tabId, id, text, images, plain)) ? "sent" : "";
     };
     var st = "";
