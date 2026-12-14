@@ -1,6 +1,7 @@
 /* ===========================================================================
    my.js
    Основная логика приложения «График чтения Библии»
+   Версия: 193.0 (14.12) — голосовые сообщения в задачах и комментариях: скрепка в правке карточки теперь раскрывает короткое меню «Файл» / «Голосовая запись» (`showTaskAttachMenu`; без записи голоса на устройстве — сразу выбор файла, как раньше). Запись идёт полоской taskfiles.js 3.1 (`TaskFiles.recordVoice`), готовый файл ложится в текст задачи обычным вложением «⟦id|Голосовое дд.мм чч.мм.weba⟧» (`attachTaskFile`, синхронизация как у файлов); пока идёт запись, правка карточки остаётся открытой (`taskAttachDialogOpen`). В карточке голосовое — красный квадрат с микрофоном, нажатие играет/ставит на паузу. Нужны taskfiles.js 3.1, components.css 28.7. Откат: my.js 192.0.
    Версия: 192.0 (14.12) — структурная правка: записи «Что произошло» на экране «Сегодня» (today.js 25.0) ездят между устройствами одного аккаунта (раньше не доходили до другого устройства вовсе — лежали только в localStorage). Новый раздел «ЗАПИСИ «ЧТО ПРОИЗОШЛО»: СИНХРОНИЗАЦИЯ» (тот же createPersonalBinding, что у «Стола» и «Розеток»): `/syncs/<код>/diary/<id>` = {c:{at,text}, t}, шифрование личным ключом; ветки `diary` и `diary_meta` внесены в CLOUD_RESERVED_SUBTREES. Сверка — после каждого doCloudSync, при возврате сети и приложения, при открытии экрана «Сегодня»; по Wi-Fi — канал `diary` рядом с `desk`. Нужны today.js 25.0 и my.js (+ sw.js). Откат: my.js 191.5, today.js 24.3.
    Версия: 191.5 (14.12)
    Версия: 191.4 (14.12) — плавающие часы: бегунок «Размер плавающих часов» убран из настроек — размер меняется щипком (сведением и разведением двух пальцев) прямо на часах, не заходя в приложение, пока часы не зафиксированы (оболочка: FloatingClockService.kt 2.2). Вместо бегунка — короткая подсказка. Откат: my.js 191.3.
@@ -9605,6 +9606,7 @@
     // contenteditable-поля на практике часто теряются (особенно на мобильных), так что спрашивать
     // про них уже поздно — держим тут.
     var taskImageInsertTarget = null;
+    var taskAttachAnchor = null; // нажатая скрепка карточки (`.task-attach-btn`): под ней раскрывается меню «Файл / Голосовая запись»
     var taskAttachSeq = 0; // номер метки «![[загрузка N…]]», чтобы две подряд вставленные картинки не путались
     if(attachBtn){
       attachBtn.addEventListener("click", function(){
@@ -9620,6 +9622,17 @@
         // взводим ДО открытия диалога — сам клик по input уже вызывает blur у editable (см.
         // taskAttachDialogOpen выше)
         taskAttachDialogOpen = true;
+        // запись голоса доступна — сначала короткое меню «Файл / Голосовая запись»; иначе сразу выбор файла
+        if(taskAttachAnchor && document.body.contains(taskAttachAnchor) && window.TaskFiles && TaskFiles.canRecord && TaskFiles.canRecord()){
+          var voiceTarget = taskImageInsertTarget;
+          showTaskAttachMenu(taskAttachAnchor, function(act){
+            if(act === "file"){ if(attachInput) attachInput.click(); return; }
+            taskImageInsertTarget = null;
+            if(act === "voice") startTaskVoice(voiceTarget);
+            else taskAttachDialogOpen = false; // меню закрыли, ничего не выбрав — правка продолжается как обычно
+          });
+          return;
+        }
         if(attachInput) attachInput.click();
       });
     }
@@ -9635,6 +9648,7 @@
       if(!b) return;
       e.preventDefault();
       e.stopPropagation();
+      taskAttachAnchor = b;
       if(attachBtn) attachBtn.click();
     }, true);
     if(attachInput){
@@ -9727,6 +9741,59 @@
         });
       });
     }
+  }
+
+  // Меню скрепки в карточке задачи/комментария: «Файл» (как раньше) или «Голосовая запись». Появляется над кнопкой (внизу экрана — под ней);
+  // нажатия по меню не отнимают фокус у поля. done(act): "file" | "voice" | null (закрыли, ничего не выбрав — нажатие вне меню).
+  var taskAttachMenuEl = null, taskAttachMenuOff = null;
+  function closeTaskAttachMenu(){
+    if(taskAttachMenuOff){ taskAttachMenuOff(); taskAttachMenuOff = null; }
+    if(taskAttachMenuEl && taskAttachMenuEl.parentNode) taskAttachMenuEl.parentNode.removeChild(taskAttachMenuEl);
+    taskAttachMenuEl = null;
+  }
+  function showTaskAttachMenu(anchor, done){
+    closeTaskAttachMenu();
+    var m = document.createElement("div");
+    m.className = "task-attach-menu";
+    m.innerHTML = '<button type="button" data-act="file">Файл</button><button type="button" data-act="voice">Голосовая запись</button>';
+    document.body.appendChild(m);
+    var r = anchor.getBoundingClientRect(), mw = m.offsetWidth, mh = m.offsetHeight;
+    var left = Math.max(8, Math.min(window.innerWidth - mw - 8, r.left + r.width / 2 - mw / 2));
+    var top = r.top - mh - 6;
+    if(top < 8) top = Math.max(8, Math.min(window.innerHeight - mh - 8, r.bottom + 6));
+    m.style.left = left + "px";
+    m.style.top = top + "px";
+    var finished = false;
+    function finish(act){
+      if(finished) return;
+      finished = true;
+      closeTaskAttachMenu();
+      done(act);
+    }
+    m.addEventListener("mousedown", function(e){ e.preventDefault(); }); // фокус остаётся в поле задачи
+    m.addEventListener("click", function(e){
+      var b = e.target && e.target.closest ? e.target.closest("button[data-act]") : null;
+      if(!b) return;
+      e.preventDefault();
+      e.stopPropagation();
+      finish(b.getAttribute("data-act"));
+    });
+    function onDown(e){ if(!m.contains(e.target)) finish(null); } // раньше, чем поле потеряет фокус: флаг «диалог открыт» уже снят
+    document.addEventListener("pointerdown", onDown, true);
+    taskAttachMenuOff = function(){ document.removeEventListener("pointerdown", onDown, true); };
+    taskAttachMenuEl = m;
+  }
+
+  // Голосовое сообщение в задачу/комментарий: полоска записи — taskfiles.js; готовая запись кладётся обычным вложением на то место, где стоял курсор.
+  // Пока идёт запись, правка карточки остаётся открытой (taskAttachDialogOpen); если записи не вышло (микрофон, слишком короткая) — флаг снимается здесь,
+  // иначе его снимет attachTaskFile по окончании сохранения.
+  function startTaskVoice(target){
+    if(!target || !window.TaskFiles || !TaskFiles.recordVoice){ taskAttachDialogOpen = false; return; }
+    TaskFiles.recordVoice(function(file){
+      attachTaskFile(file, target);
+    }, function(had){
+      if(!had) taskAttachDialogOpen = false;
+    });
   }
 
   // Видео/любой файл к задаче: метка «⟦загрузка N…⟧» сразу, потом настоящий маркер (тот же порядок, что у картинки выше)

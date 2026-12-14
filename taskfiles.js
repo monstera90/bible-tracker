@@ -1,6 +1,7 @@
 /* ===========================================================================
    taskfiles.js
    Файлы, прикреплённые к задачам и заметкам: видео и любые другие (архивы, документы, звук и т.д.).
+   Версия: 3.1 (14.12) — голосовые сообщения в задачах и комментариях: запись из скрепки задачи (`recordVoice(onFile, onEnd)` — второй аргумент вызывается, когда полоска записи закрылась, с признаком «файл получен»), а квадрат голосового («Голосовое дд.мм чч.мм.weba») — красный микрофон; нажатие на него играет/ставит на паузу прямо в карточке (кольцо прогресса `--tv-p`, классы `task-voice-active`/`task-voice-playing`), без открытия окна просмотра; остальные звуковые файлы по-прежнему открываются в окне просмотра. Нужны my.js 193.0, components.css 28.7. Откат: taskfiles.js 3.0.
    Версия: 3.0 (14.12) — структурная правка: в заметках любой звук играет прямо в тексте узким плеером, как голосовые записи «Сегодня» («играть/пауза», полоса перемотки, длительность; удержание — крестик удаления), и добавлена запись голоса (`recordVoice`, пункт скрепки «Голосовая запись»). Запись — обычное вложение «⟦id|Голосовое дд.мм чч.мм.weba⟧» (вид `tfile`, синхронизируется как файлы); расширение `weba`, а не `webm`, чтобы не считаться видео. Нужен mdeditor.js 30.0, components.css 28.6. Откат: taskfiles.js 2.1.
    Версия: 2.1 (11.12) — квадрат файла, которого нет на этом устройстве, просит my.js сходить за ним по Wi-Fi сразу (зависимость `onMissing`, lansync.js 1.4 `want`), а не ждать плановой сверки. Нужен my.js 187.8. Откат: taskfiles.js 2.0.
    Версия: 2.0 (10.12) — структурная правка: видео из заметок и задач показывается на плавающем острове оболочки (как видео вкладок-сайтов): название файла, «Заметки/Задачи · играет/пауза · место / длина», кнопки «Пауза/Играть» и «Стоп». Плеер заметки и окно просмотра видео задачи сообщают состояние мостом `appVideoSet` / `appVideoEnd` (NativeBridge 35.0; место в ролике — раз в секунду, смена «играет/пауза» сразу), а кнопки острова возвращаются в `window.__ltAppVideoCmd` (`toggle` / `close`). На острове одно видео — запущенное последним; конец ролика, закрытие окна, уничтожение плеера, уход со страницы убирают карточку. Без оболочки ничего не меняется. Новое: `islandReport`, `islandEnd`, `bindViewerIsland`, `bindIslandPage`. Откат: taskfiles.js 1.1.
@@ -332,10 +333,16 @@
 
   // Начальная разметка (пиктограмма); кадр видео и «нет файла» подставляет hydrate.
   // Классы task-img-wrap (+ side-item у задач) дают тот же размер и поведение (клик не раскрывает строку), что и у картинок.
+  // голосовое сообщение (запись из скрепки): красный квадрат с микрофоном, играет по нажатию прямо в карточке
+  function isVoiceName(name) { return categoryOf(name) === "audio" && VOICE_NAME_RE.test(String(name || "")); }
+  var VOICE_ICON = '<svg viewBox="0 0 48 48" aria-hidden="true"><rect x="3" y="3" width="42" height="42" rx="10" fill="#e5534b"/>' +
+    '<rect x="18.5" y="9" width="11" height="19" rx="5.5" fill="#fff"/>' +
+    '<path d="M13 23a11 11 0 0 0 22 0M24 34v6" fill="none" stroke="#fff" stroke-width="3" stroke-linecap="round"/></svg>';
+  function squareInner(cat, name) { return isVoiceName(name) ? VOICE_ICON : iconSvg(cat, extOf(name)); }
   function squareHtml(id, name, side) {
     var cat = categoryOf(name);
-    return '<span class="task-img-wrap task-file-wrap' + (side ? ' task-img-side-item' : '') + ' task-file-' + cat + '" data-file-id="' + esc(id) +
-      '" data-file-name="' + esc(name) + '" data-file-cat="' + cat + '" title="' + esc(name) + '">' + iconSvg(cat, extOf(name)) + '</span>';
+    return '<span class="task-img-wrap task-file-wrap' + (side ? ' task-img-side-item' : '') + ' task-file-' + cat + (isVoiceName(name) ? ' task-file-voice' : '') + '" data-file-id="' + esc(id) +
+      '" data-file-name="' + esc(name) + '" data-file-cat="' + cat + '" title="' + esc(name) + '">' + squareInner(cat, name) + '</span>';
   }
 
   var urlCache = {};   // id → blob-url кадра видео
@@ -444,7 +451,7 @@
       var w = wraps[i], name = w.getAttribute("data-file-name") || "", cat = w.getAttribute("data-file-cat") || "other";
       w.removeAttribute("data-file-ready");
       w.classList.remove("task-file-thumb", "task-file-missing", "task-file-loaded");
-      w.innerHTML = iconSvg(cat, extOf(name));
+      w.innerHTML = squareInner(cat, name);
     }
     if (wraps.length) hydrate(document);
   }
@@ -801,7 +808,21 @@
   function audioState(id, name) {
     return audios[id] || (audios[id] = { id: id, name: name, a: null, url: "", file: null, views: [], loading: false, ready: false, failed: false, want: false, seekTo: null, alive: null });
   }
-  function audioPaint(s) { s.views.forEach(function (v) { v.paint(); }); }
+  function audioPaint(s) { s.views.forEach(function (v) { v.paint(); }); paintVoiceSquares(s); }
+  // квадраты голосовых сообщений в карточках задач: кольцо прогресса и «играет / на паузе» (состояние берётся из общего Audio записи)
+  function paintVoiceSquares(s, off) {
+    var list;
+    try { list = document.querySelectorAll('.task-file-voice[data-file-id="' + s.id + '"]'); } catch (e) { return; }
+    if (!list.length) return;
+    var a = off ? null : s.a, d = a && isFinite(a.duration) && a.duration > 0 ? a.duration : 0, cur = a && s.ready ? (a.currentTime || 0) : 0;
+    var playing = !!(a && s.ready && !a.paused && !a.ended), active = playing || cur > 0.05;
+    var p = d > 0 ? Math.max(0, Math.min(100, cur / d * 100)) : 0;
+    for (var i = 0; i < list.length; i++) {
+      list[i].classList.toggle("task-voice-playing", playing);
+      list[i].classList.toggle("task-voice-active", active);
+      list[i].style.setProperty("--tv-p", p + "%");
+    }
+  }
   function audioRelease(id) {
     var s = audios[id];
     if (!s) return;
@@ -809,6 +830,7 @@
     s.want = false;
     if (s.a) { try { s.a.pause(); s.a.removeAttribute("src"); s.a.load(); } catch (e) {} }
     try { if (s.url) URL.revokeObjectURL(s.url); } catch (e2) {}
+    paintVoiceSquares(s, true);
   }
   function pauseAudios(exceptId) {
     Object.keys(audios).forEach(function (k) {
@@ -889,6 +911,18 @@
     if (s.ready && s.a) { if (s.a.paused) audioStart(s); else s.a.pause(); return; }
     s.want = true;
     audioLoad(s);
+  }
+
+  // Нажатие на квадрат голосового сообщения в карточке задачи: играть / пауза (файла на устройстве ещё нет — как у любого файла: open).
+  function voiceSquareToggle(id, name) {
+    hasFile(id).then(function (ok) {
+      if (!ok) { open(id, name); return; }
+      var s = audioState(id, name);
+      s.alive = function () {
+        try { return !!document.querySelector('.task-file-voice[data-file-id="' + id + '"]'); } catch (e) { return false; }
+      };
+      audioToggle(s);
+    });
   }
 
   // opts: { alive() — запись всё ещё в открытой заметке; onDelete() — убрать запись из заметки }
@@ -1016,9 +1050,10 @@
     return "Голосовое " + p(at.getDate()) + "." + p(at.getMonth() + 1) + " " + p(at.getHours()) + "." + p(at.getMinutes()) + "." + ext;
   }
   // Показывает полоску записи (время, пауза, стоп) и по «стоп» отдаёт готовый File в onFile.
-  function recordVoice(onFile) {
-    if (recording) return;
-    if (!canRecord()) { deps.toast("Запись голоса здесь недоступна."); return; }
+  function recordVoice(onFile, onEnd) {
+    function ended(had) { try { if (onEnd) onEnd(!!had); } catch (e) {} }
+    if (recording) { ended(false); return; }
+    if (!canRecord()) { deps.toast("Запись голоса здесь недоступна."); ended(false); return; }
     var r = recording = { at: new Date(), chunks: [], acc: 0, seg: 0, paused: false, closing: false, mr: null, stream: null, tick: null };
     pauseAudios(null);
     if (activePlayer) activePlayer.pause();
@@ -1045,8 +1080,8 @@
       function done() {
         var mime = (r.mr && r.mr.mimeType) || "audio/webm";
         close();
-        if (!r.chunks.length || ms < 400) return; // пустая или случайная запись не сохраняется
-        onFile(new File(r.chunks, voiceName(r.at, mime), { type: mime }));
+        if (!r.chunks.length || ms < 400) { ended(false); return; } // пустая или случайная запись не сохраняется
+        try { onFile(new File(r.chunks, voiceName(r.at, mime), { type: mime })); } finally { ended(true); }
       }
       if (r.mr && r.mr.state !== "inactive") {
         r.mr.onstop = done;
@@ -1068,7 +1103,7 @@
     });
     navigator.mediaDevices.getUserMedia({ audio: true }).then(function (stream) {
       r.stream = stream;
-      if (r.closing) { close(); return; } // «стоп» нажали раньше, чем ответил микрофон
+      if (r.closing) { close(); ended(false); return; } // «стоп» нажали раньше, чем ответил микрофон
       var types = ["audio/webm;codecs=opus", "audio/webm", "audio/mp4", "audio/ogg;codecs=opus"], mime = "";
       for (var i = 0; i < types.length && !mime; i++) if (global.MediaRecorder.isTypeSupported && global.MediaRecorder.isTypeSupported(types[i])) mime = types[i];
       r.mr = mime ? new global.MediaRecorder(stream, { mimeType: mime }) : new global.MediaRecorder(stream);
@@ -1082,6 +1117,7 @@
       log("микрофон: " + (e && e.message ? e.message : e));
       close();
       deps.toast("Нет доступа к микрофону");
+      ended(false);
     });
   }
 
@@ -1136,7 +1172,9 @@
       if (!w) return;
       ev.preventDefault();
       ev.stopPropagation();
-      open(w.getAttribute("data-file-id"), w.getAttribute("data-file-name") || "");
+      var wid = w.getAttribute("data-file-id"), wnm = w.getAttribute("data-file-name") || "";
+      if (isVoiceName(wnm)) { voiceSquareToggle(wid, wnm); return; }
+      open(wid, wnm);
     }, true);
     document.addEventListener("keydown", function (ev) {
       if (ev.key === "Escape" && viewer) goBackOrClose();
@@ -1161,6 +1199,7 @@
     mountNote: mountNote,
     canRecord: canRecord,
     recordVoice: recordVoice,
+    isVoiceName: isVoiceName,
     getFile: getFileById,
     hasFile: hasFile,
     isVideoName: function (name) { return categoryOf(name) === "video"; },

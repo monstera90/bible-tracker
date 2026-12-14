@@ -1,5 +1,6 @@
 /* ===========================================================================
    components.css
+   Версия: 28.7 (14.12) — голосовые сообщения в задачах (taskfiles.js 3.1, my.js 193.0): меню скрепки `.task-attach-menu` («Файл» / «Голосовая запись») и квадрат голосового `.task-file-voice` (красный микрофон; при воспроизведении — кольцо прогресса `--tv-p` и значок «пауза»/«играть»: `.task-voice-active`, `.task-voice-playing`). Откат: components.css 28.6.
    Версия: 28.6 (14.12) — плеер звука в заметке `.note-audio*` и полоска записи голоса `.note-rec*` (taskfiles.js 3.0). Откат: components.css 28.5.
    Версия: 28.5 (14.12) — убраны `.fclock-size`, `.fclock-size-head`, `.fclock-size-val`, `.fclock-size-range`: бегунка размера плавающих часов больше нет (размер меняется щипком на часах, my.js 191.4). Откат: components.css 28.4.
    Версия: 28.4 (09.12) — вложения в заметках (mdeditor.js 29.0, taskfiles.js 1.1): строка из одних вложений `.cm-md-file-line`, плеер видео `.note-video*` (сцена, кнопка играть/пауза, линия перемотки), карточка файла `.note-file-card` с именем. Откат: components.css 28.3.
@@ -5650,6 +5651,22 @@ html[data-theme="14"] .pdf-hl{
 .task-file-wrap .task-file-play{ position:absolute; left:50%; top:50%; width:46%; height:46%; transform:translate(-50%,-50%); pointer-events:none; }
 .task-file-wrap .task-file-play svg{ width:100%; height:100%; }
 .task-file-wrap.task-file-video:not(.task-file-thumb) svg:first-child{ background:#37474f; border-radius:6px; }
+/* голосовое сообщение в карточке задачи (taskfiles.js 3.1): красный квадрат с микрофоном; нажатие — играть/пауза, поверх иконки — прогресс и значок */
+.task-img-wrap.task-file-wrap.task-file-voice svg{ border-radius:10px; }
+.task-file-voice::before{ content:""; position:absolute; inset:6.25%; border-radius:21%; pointer-events:none; opacity:0; transition:opacity .15s;
+  background:conic-gradient(rgba(255,255,255,.5) var(--tv-p,0%), rgba(0,0,0,.22) 0); }
+.task-file-voice::after{ content:""; position:absolute; left:50%; top:50%; width:52%; height:52%; transform:translate(-50%,-50%); pointer-events:none; opacity:0;
+  background:no-repeat center/contain url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Ccircle cx='12' cy='12' r='11' fill='rgba(0,0,0,.6)'/%3E%3Cpath d='M9.5 7.5l7 4.5-7 4.5z' fill='%23fff'/%3E%3C/svg%3E"); }
+.task-file-voice.task-voice-active::before,
+.task-file-voice.task-voice-active::after{ opacity:1; }
+.task-file-voice.task-voice-playing::after{
+  background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Ccircle cx='12' cy='12' r='11' fill='rgba(0,0,0,.6)'/%3E%3Cpath d='M8.5 7.5h2.6v9H8.5zM12.9 7.5h2.6v9h-2.6z' fill='%23fff'/%3E%3C/svg%3E"); }
+/* меню скрепки карточки задачи: «Файл» / «Голосовая запись» (my.js 193.0) */
+.task-attach-menu{ position:fixed; z-index:10002; display:flex; flex-direction:column; gap:4px; min-width:170px; padding:6px; box-sizing:border-box;
+  background:var(--tab-bg, #fffef8); border:1px solid var(--groove-shadow); border-radius:8px; box-shadow:0 2px 6px rgba(0,0,0,.28); }
+.task-attach-menu button{ display:block; width:100%; margin:0; padding:9px 10px; text-align:left; background:transparent; border:none; border-radius:6px; box-shadow:none;
+  font-family:"Palatino Linotype",Georgia,serif; font-size:14px; color:var(--ink, inherit); white-space:nowrap; cursor:pointer; -webkit-tap-highlight-color:transparent; }
+@media (hover:hover) and (pointer:fine){ .task-attach-menu button:hover{ background:rgba(127,127,127,.18); } }
 /* встроенный просмотр видео, звука и текста */
 .task-file-viewer{ position:fixed; inset:0; z-index:10002; background:#000; display:flex; flex-direction:column; color:#fff; }
 .task-file-viewer-bar{ display:flex; align-items:center; gap:6px; padding:8px 10px; background:rgba(0,0,0,.7); }
