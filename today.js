@@ -1,5 +1,6 @@
 /* ===========================================================================
    today.js
+   Версия: 24.0 (14.12) — полоса дня («6 · 12 · 18 · 23») больше не прилипает к краю экрана: сверху отступ 8 px, по бокам 6 px вместо 2 px (`.today-daybar`). Откат: today.js 23.9.
    Версия: 23.9 (13.12) — форма «Быстрая задача» ещё ближе к окну «Создать новую задачу» у значка приложения: над полем ряд последних проектов (до шести чипов, тап выбирает, повторный тап снимает; задача сразу привязывается к проекту, как у окна ярлыка), поле ввода 17 px системным шрифтом (как у окна ярлыка), подсказка «Новая задача» цветом `--ink-soft`. Нужен my.js 189.2 (`quickTaskProjects`, `projectId` в `quickTask`); без него ряда проектов нет. Откат: today.js 23.8.
    Версия: 23.8 (13.12) — поворот экрана на «Сегодня»: высота колонок ленты пересчитывалась в момент события, когда окно ещё было прежним (в портрете снизу обрезало, в ландшафте всё шло одной колонкой с вертикальной прокруткой). Теперь пересчёт повторяется, пока окно не осядет (resize, orientationchange, visualViewport, ResizeObserver по контейнеру вкладки). Откат: today.js 23.7.
    Версия: 23.7 (13.12) — трекеры занятий (чтение, тренировка) больше не стоят отдельной строкой рядом с мероприятием, а лежат внутри его длинной карточки вместе с выполненными задачами и отмеченными привычками, если время начала трекера приходится на время мероприятия (как уже сделано для вложенных отметок). Помодоро по-прежнему главнее календаря: мероприятие, пересекающееся с помодоро, остаётся обычной строкой, а трекеры в помодоро и помодоро в мероприятие не вкладываются. Вложение считается по времени начала трекера; пересчитывается при каждой перерисовке. Откат: today.js 23.6, sw.js v0.39.602.
@@ -422,7 +423,7 @@
       "@media (min-width:1182px){.today-cards-tab{-webkit-column-count:3;column-count:3;}}" +
       "@media (min-width:1576px){.today-cards-tab{-webkit-column-count:4;column-count:4;}}" +
       // цветная полоса дня (today.js 23.0): шкала 24 часов; пустые места — штриховка, «сейчас» — красная черта, подписи по категориям под шкалой
-      ".today-daybar{display:block;margin:0 0 .7em;padding:0 2px;box-sizing:border-box;-webkit-column-break-inside:avoid;break-inside:avoid;-webkit-column-break-after:avoid;break-after:avoid;}" +
+      ".today-daybar{display:block;margin:0 0 .7em;padding:8px 6px 0;box-sizing:border-box;-webkit-column-break-inside:avoid;break-inside:avoid;-webkit-column-break-after:avoid;break-after:avoid;}" +
       ".today-daybar:empty{display:none;}" +
       ".today-daybar-track{position:relative;height:14px;border-radius:7px;overflow:hidden;box-shadow:inset 0 0 0 1px rgba(128,128,128,.32);background:repeating-linear-gradient(135deg,rgba(128,128,128,.20) 0,rgba(128,128,128,.20) 4px,rgba(128,128,128,.07) 4px,rgba(128,128,128,.07) 8px);}" +
       ".today-daybar-seg{position:absolute;top:0;bottom:0;display:block;}" +
