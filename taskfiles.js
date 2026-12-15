@@ -1,6 +1,7 @@
 /* ===========================================================================
    taskfiles.js
    Файлы, прикреплённые к задачам и заметкам: видео и любые другие (архивы, документы, звук и т.д.).
+   Версия: 3.2 (15.12) — видео из задач не открывалось во встроенном окне («Встроенный плеер не открыл этот файл»), хотя в других проигрывателях играет. Правки: (1) окно просмотра (`showViewer`) теперь сообщает <video> тип файла по расширению (`mediaMime`, как плеер заметки): раньше blob-ссылка шла без типа; (2) сбой воспроизведения больше не уводит в «Выберите программу» сразу: сначала вторая попытка — файл целиком в память (до 300 МБ), и только потом системный выбор; в сообщении и в журнале теперь код ошибки плеера; устаревшие события ошибки уже закрытого окна больше не закрывают новое; (3) `addFile` проверяет, что сохранённый файл по размеру совпал с выбранным, при расхождении копирует заново кусками, а неполную копию не оставляет — раньше обрезанный файл молча попадал в задачу. Откат: taskfiles.js 3.1.
    Версия: 3.1 (14.12) — голосовые сообщения в задачах и комментариях: запись из скрепки задачи (`recordVoice(onFile, onEnd)` — второй аргумент вызывается, когда полоска записи закрылась, с признаком «файл получен»), а квадрат голосового («Голосовое дд.мм чч.мм.weba») — красный микрофон; нажатие на него играет/ставит на паузу прямо в карточке (кольцо прогресса `--tv-p`, классы `task-voice-active`/`task-voice-playing`), без открытия окна просмотра; остальные звуковые файлы по-прежнему открываются в окне просмотра. Нужны my.js 193.0, components.css 28.7. Откат: taskfiles.js 3.0.
    Версия: 3.0 (14.12) — структурная правка: в заметках любой звук играет прямо в тексте узким плеером, как голосовые записи «Сегодня» («играть/пауза», полоса перемотки, длительность; удержание — крестик удаления), и добавлена запись голоса (`recordVoice`, пункт скрепки «Голосовая запись»). Запись — обычное вложение «⟦id|Голосовое дд.мм чч.мм.weba⟧» (вид `tfile`, синхронизируется как файлы); расширение `weba`, а не `webm`, чтобы не считаться видео. Нужен mdeditor.js 30.0, components.css 28.6. Откат: taskfiles.js 2.1.
    Версия: 2.1 (11.12) — квадрат файла, которого нет на этом устройстве, просит my.js сходить за ним по Wi-Fi сразу (зависимость `onMissing`, lansync.js 1.4 `want`), а не ждать плановой сверки. Нужен my.js 187.8. Откат: taskfiles.js 2.0.
@@ -184,18 +185,50 @@
   }
 
   // Сохраняет выбранный пользователем файл. Содержимое пишется потоком (File → OPFS), в память целиком не грузится.
+  // После записи размер копии сверяется с размером выбранного файла: при расхождении — повтор кусками, иначе ошибка (неполная копия стирается).
   // Resolve: {id, name, kind, size, token}
-  function addFile(file) {
-    var name = safeName(file && file.name);
-    var id = newId();
-    var key = id + "__" + name;
-    return getDir().then(function (dir) { return dir.getFileHandle(key, { create: true }); }).then(function (fh) {
-      return fh.createWritable();
-    }).then(function (w) {
+  function writeWhole(fh, file) {
+    return fh.createWritable().then(function (w) {
       return w.write(file).then(function () { return w.close(); }, function (e) {
         try { w.abort(); } catch (e2) {}
         throw e;
       });
+    });
+  }
+  function writeChunked(fh, file) {
+    return fh.createWritable().then(function (w) {
+      var pos = 0, CH = 4 * 1024 * 1024;
+      function step() {
+        if (pos >= file.size) return w.close();
+        var at = pos, end = Math.min(pos + CH, file.size);
+        return file.slice(at, end).arrayBuffer().then(function (buf) {
+          if (buf.byteLength !== end - at) throw new Error("файл прочитан не полностью");
+          pos = end;
+          return w.write({ type: "write", position: at, data: buf });
+        }).then(step);
+      }
+      return step().catch(function (e) { try { w.abort(); } catch (e2) {} throw e; });
+    });
+  }
+  function savedSizeIs(fh, size) {
+    return fh.getFile().then(function (f) { return f.size === size; }, function () { return false; });
+  }
+  function addFile(file) {
+    var name = safeName(file && file.name);
+    var id = newId();
+    var key = id + "__" + name;
+    var dirRef = null;
+    return getDir().then(function (dir) { dirRef = dir; return dir.getFileHandle(key, { create: true }); }).then(function (fh) {
+      return writeWhole(fh, file).then(function () { return savedSizeIs(fh, file.size); }).then(function (ok) {
+        if (ok) return;
+        log("addFile: размер копии не совпал с " + file.size + " байт, копирую кусками");
+        return writeChunked(fh, file).then(function () { return savedSizeIs(fh, file.size); }).then(function (ok2) {
+          if (!ok2) throw new Error("файл сохранился не полностью — выберите его ещё раз");
+        });
+      });
+    }).catch(function (e) {
+      try { if (dirRef) dirRef.removeEntry(key).catch(function () {}); } catch (e2) {}
+      throw e;
     }).then(function () {
       invalidate();
       var kind = kindOf(name);
@@ -547,7 +580,10 @@
   }
   function showViewer(file, name, kind) {
     closeViewer();
-    var url = URL.createObjectURL(file);
+    var mime = file.type || mediaMime(name);
+    var src = file;
+    if (!file.type && mime) { try { src = new Blob([file], { type: mime }); } catch (eB) { src = file; } } // тип по расширению: без него blob-ссылка идёт без типа
+    var url = URL.createObjectURL(src);
     var overlay = document.createElement("div");
     overlay.className = "task-file-viewer";
     overlay.innerHTML =
@@ -566,13 +602,36 @@
       var m = document.createElement(kind === "audio" ? "audio" : "video");
       m.className = "task-file-viewer-media";
       m.controls = true; m.autoplay = true; m.playsInline = true; m.src = url;
-      m.addEventListener("error", function () {
+      var attempt = 0;
+      function giveUp(code) {
         if (failed) return;
         failed = true;
         // формат не поддержан встроенным плеером — отдаём системному выбору программы
         closeViewer();
-        deps.toast("Встроенный плеер не открыл этот файл. Выберите программу.");
+        deps.toast("Встроенный плеер не открыл этот файл (код " + code + "). Выберите программу.");
         openExternal(file, name);
+      }
+      m.addEventListener("error", function () {
+        if (failed || viewer !== st) return; // окно уже закрыто или заменено другим — старое событие ошибки не в счёт
+        var err = m.error, code = err ? err.code : 0;
+        if (code === 1) return; // MEDIA_ERR_ABORTED: загрузку прервали сами
+        log("viewer error: code=" + code + " msg=" + (err && err.message ? err.message : "") + " type=" + mime + " size=" + file.size + " attempt=" + attempt);
+        if (attempt === 0 && file.size > 0 && file.size <= VIEWER_MEM_MAX) {
+          // вторая попытка: файл целиком в память — минуя blob, который ссылается на файл в OPFS
+          attempt = 1;
+          file.arrayBuffer().then(function (buf) {
+            if (failed || viewer !== st) return;
+            var u2 = URL.createObjectURL(new Blob([buf], { type: mime || (kind === "audio" ? "" : "video/mp4") }));
+            var old = st.url;
+            st.url = u2;
+            m.src = u2;
+            var pr = m.play();
+            if (pr && pr.catch) pr.catch(function () {});
+            try { URL.revokeObjectURL(old); } catch (e3) {}
+          }, function () { giveUp(code); });
+          return;
+        }
+        giveUp(code);
       });
       body.appendChild(m);
     }
@@ -644,6 +703,9 @@
   // ------------------------------------------------------------------ вложения внутри заметок (редактор «Моего блокнота», mdeditor.js)
 
   var VIDEO_MIME = { mp4: "video/mp4", m4v: "video/mp4", mov: "video/quicktime", webm: "video/webm", "3gp": "video/3gpp", "3g2": "video/3gpp2", ogv: "video/ogg", mkv: "video/x-matroska", mpg: "video/mpeg", mpeg: "video/mpeg", avi: "video/x-msvideo" };
+  var AUDIO_MIME = { mp3: "audio/mpeg", m4a: "audio/mp4", aac: "audio/aac", wav: "audio/wav", ogg: "audio/ogg", oga: "audio/ogg", opus: "audio/ogg", weba: "audio/webm", flac: "audio/flac" };
+  var VIEWER_MEM_MAX = 300 * 1024 * 1024; // вторая попытка воспроизведения грузит файл в память — только до этого размера
+  function mediaMime(name) { var e = extOf(name); return VIDEO_MIME[e] || AUDIO_MIME[e] || ""; }
   var SVG_PLAY = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5.5v13l11-6.5z" fill="currentColor"/></svg>';
   var SVG_PAUSE = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 5h4v14H7zM13 5h4v14h-4z" fill="currentColor"/></svg>';
   var activePlayer = null; // играет одно видео за раз: запуск второго ставит первое на паузу
