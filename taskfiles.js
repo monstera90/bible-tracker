@@ -1,6 +1,7 @@
 /* ===========================================================================
    taskfiles.js
    Файлы, прикреплённые к задачам и заметкам: видео и любые другие (архивы, документы, звук и т.д.).
+   Версия: 5.1 (15.12) — видео из карточки задачи (1) не останавливается при смене вкладки: карточку убирают из страницы, браузер ставит видео на паузу и через 2,5 с плеер закрывался; теперь плеер переезжает в скрытый постоянный контейнер `#tfParkHost` и играет дальше (звук идёт, остров оболочки показывает «Задачи · играет», «Стоп» и «Пауза» на острове работают), а когда карточка задачи снова рисуется, плеер возвращается в неё (`tryRemountCardPlayer`); (2) помнит место остановки: позиция каждого видео хранится по id файла (`localStorage` «tf_vidpos_v1», до 200 записей) и пишется раз в ~3 с, при паузе, «стопе», смене вкладки и уходе со страницы; при следующем запуске (в карточке и в окне просмотра) видео стартует с этого места; дошло до конца (или осталось меньше 2 с) — место сбрасывается. Нужен только taskfiles.js. Откат: taskfiles.js 5.0.
    Версия: 5.0 (15.12) — структурная правка: в APK файлы лежат в обычной папке приложения (`files/taskfiles/<id>/<имя>`, оболочка: TaskFileStore.kt, мост `tf*`), а не в OPFS браузерного движка. У файла настоящий путь: страница получает адрес `./__tf/<id>/<имя>` с перемоткой (WebAssetServer 1.3, Range → 206), видео играет в <video> без blob-ссылок и без загрузки в память; системный плеер и «Открыть с помощью» получают файл напрямую (`tfOpenExternal`). Читаем из обоих мест (сначала из папки приложения), пишем в папку приложения; отказала оболочка — файл пишется в OPFS, как раньше, и не теряется. Переезд: при старте файлы из OPFS копируются в папку приложения (`migrateToNative`), старая копия стирается только после проверки размера и CRC32; любая ошибка оставляет файл в OPFS, переезд повторится при следующем запуске. Wi-Fi и облако идут через те же `adapter()` (чтение кусками по Range, приём кусками через мост), экспорт отдаёт файлы папки приложения с `native` и `crc` (архив собирается с копированием с диска, my.js 196.0, native-shell.js 2.4). Без оболочки (обычный браузер) и со старой оболочкой без моста всё работает через OPFS, как раньше. Нужны оболочка (NativeBridge 36.0, WebAssetServer 1.3, MainActivity 22.4, FileSaver 2.3, file_paths.xml), my.js 196.0, native-shell.js 2.4. Откат: taskfiles.js 4.1 (файлы в папке приложения при этом перестанут быть видны — перед откатом дождитесь, пока переезд закончится, или верните и оболочку).
    Версия: 4.1 (15.12)
    Версия: 4.0 (15.12) — видео из задач играет прямо в карточке (`openCardPlayer`/`mountCardPlayer`, у карточки класс `task-card-video`): нажатие на квадрат видео в карточке задачи (вкладки задач, стол, задача в заметке, поиск) разворачивает плеер `.tf-cardvid` на всю площадь карточки над нижним рядом кнопок — карточка немного вырастает, у вертикального видео высота ограничена (`--tfv-maxh`: не выше 60% экрана и 1,15 ширины карточки). Играет сразу; нажатие мимо его не останавливает, нажатие по кадру — пауза/играть. Кнопки: играть/пауза, перемотка, «на весь экран» (Fullscreen API на самом плеере: в APK оболочка сама поворачивает экран под кадр — `LifeTrackerNative.setVideoFullscreenOrientation`, в браузере `screen.orientation.lock`; при выходе ориентация возвращается; если полный экран недоступен — прежнее окно просмотра с того же места), «стоп» — плеер сворачивается обратно в квадратик (то же делает «Стоп» на острове). Карточку могут перерисовать, пока видео играет: плеер переезжает в новую карточку той же задачи и продолжает (`tryRemountCardPlayer` из `hydrateOne`), не вернулся за 2,5 с — сворачивается. Вне карточек (форма календаря и т.п.) остаётся окно просмотра `showViewer`. Нужны components.css 28.12, my.js 195.2 (`.tf-cardvid` в `TASK_GESTURE_IGNORE_SEL`), sw.js; для поворота экрана — оболочка (MainActivity 22.3, NativeBridge 35.9). Откат: taskfiles.js 3.2.
@@ -939,11 +940,11 @@
     if (!v) return;
     viewer = null;
     try { islandEnd(v); } catch (e0) {} // видео задачи закрыто — карточка с острова уходит
-    try { var m = v.overlay.querySelector("video,audio"); if (m) { m.pause(); m.removeAttribute("src"); m.load(); } } catch (e) {}
+    try { var m = v.overlay.querySelector("video,audio"); if (m) { if (v.posId) posSaveVideo(v.posId, m); m.pause(); m.removeAttribute("src"); m.load(); } } catch (e) {}
     freeUrl(v.url);
     if (v.overlay.parentNode) v.overlay.parentNode.removeChild(v.overlay);
   }
-  function showViewer(file, name, kind) {
+  function showViewer(file, name, kind, posId) {
     closeViewer();
     closeCardPlayer(); // видео в карточке и окно просмотра вместе не играют
     var mime = file.type || mediaMime(name);
@@ -966,6 +967,13 @@
       var m = document.createElement(kind === "audio" ? "audio" : "video");
       m.className = "task-file-viewer-media";
       m.controls = true; m.autoplay = true; m.playsInline = true; m.src = url;
+      if (kind === "video" && posId) {
+        m.addEventListener("loadedmetadata", function () { posRestore(posId, m); });
+        var posAt = 0;
+        m.addEventListener("timeupdate", function () { if (!posAt || Date.now() - posAt > 3000) { posAt = Date.now(); posSaveVideo(posId, m); } });
+        m.addEventListener("pause", function () { posSaveVideo(posId, m); });
+        m.addEventListener("ended", function () { posSaveVideo(posId, m); });
+      }
       var attempt = 0;
       function giveUp(code) {
         if (failed) return;
@@ -988,6 +996,7 @@
             var u2 = URL.createObjectURL(new Blob([buf], { type: mime || (kind === "audio" ? "" : "video/mp4") }));
             var old = st.url;
             st.url = u2;
+            m.__posDone = false;
             m.src = u2;
             var pr = m.play();
             if (pr && pr.catch) pr.catch(function () {});
@@ -1007,7 +1016,7 @@
       else if (act === "ext") { openExternal(file, name); }
     });
     document.body.appendChild(overlay);
-    var st = { overlay: overlay, url: url, restore: null };
+    var st = { overlay: overlay, url: url, restore: null, posId: (kind === "video" ? posId : "") };
     st.restore = function () { if (viewer === st) closeViewer(); };
     viewer = st;
     try { if (global.AppNav && typeof global.AppNav.push === "function") global.AppNav.push(st.restore); } catch (e) {}
@@ -1057,7 +1066,7 @@
       name = name || (file.name || "").replace(/^[a-z0-9]{8,24}__/, "") || "файл";
       var cat = categoryOf(name);
       var named = namedFile(file, name, file.type || "");
-      if (cat === "video") return showViewer(named, name, "video");
+      if (cat === "video") return showViewer(named, name, "video", id);
       if (cat === "audio") return showViewer(named, name, "audio");
       if (cat === "image" && deps.openImage) {
         var u = srcUrl(named);
@@ -1330,6 +1339,81 @@
     document.addEventListener("webkitfullscreenchange", onChange);
   }
 
+  // ---- место остановки видео: id файла → [секунды, длина, время записи]
+  var POS_KEY = "tf_vidpos_v1", POS_MAX = 200;
+  function posLoad() {
+    try { var o = JSON.parse(global.localStorage.getItem(POS_KEY) || "{}"); return (o && typeof o === "object") ? o : {}; } catch (e) { return {}; }
+  }
+  function posGet(id) {
+    if (!id) return 0;
+    var m = posLoad()[id];
+    return (m && m[0] > 0) ? m[0] : 0;
+  }
+  // сохраняет место; у <video>, чьи метаданные ещё не загружены, ничего не трогает (иначе затёрли бы запись нулём)
+  function posSaveVideo(id, v) {
+    try {
+      if (!id || !v || v.readyState < 1) return;
+      var t = v.currentTime, d = v.duration;
+      if (!(t >= 0) || !isFinite(d) || d <= 0) return;
+      var o = posLoad();
+      if (t < 1 || t >= d - 2) delete o[id]; // начало или конец — начинать заново
+      else {
+        o[id] = [Math.round(t * 10) / 10, Math.round(d), Date.now()];
+        var keys = Object.keys(o);
+        if (keys.length > POS_MAX) {
+          keys.sort(function (a, b) { return (o[a][2] || 0) - (o[b][2] || 0); });
+          for (var i = 0; i < keys.length - POS_MAX; i++) delete o[keys[i]];
+        }
+      }
+      global.localStorage.setItem(POS_KEY, JSON.stringify(o));
+    } catch (e) {}
+  }
+  // при загрузке метаданных переходит на сохранённое место (один раз на <video>)
+  function posRestore(id, v) {
+    try {
+      if (v.__posDone) return;
+      v.__posDone = true;
+      var t = posGet(id), d = v.duration;
+      if (t > 0 && isFinite(d) && t < d - 2) v.currentTime = t;
+    } catch (e) {}
+  }
+  var posBound = false;
+  function bindPosFlush() {
+    if (posBound) return;
+    posBound = true;
+    var flush = function () {
+      try {
+        if (cardVid && !cardVid.dead) posSaveVideo(cardVid.id, cardVid.video);
+        if (viewer && viewer.posId) { var m = viewer.overlay.querySelector("video"); if (m) posSaveVideo(viewer.posId, m); }
+      } catch (e) {}
+    };
+    global.addEventListener("pagehide", flush);
+    document.addEventListener("visibilitychange", function () { if (document.hidden) flush(); });
+  }
+
+  // ---- плеер без карточки (вкладку сменили): держим <video> в скрытом постоянном контейнере, чтобы он продолжал играть
+  function parkHost() {
+    var h = document.getElementById("tfParkHost");
+    if (!h) {
+      h = document.createElement("div");
+      h.id = "tfParkHost";
+      h.setAttribute("aria-hidden", "true");
+      h.style.cssText = "position:fixed;left:0;top:0;width:2px;height:2px;overflow:hidden;opacity:0;pointer-events:none;z-index:-1";
+      document.body.appendChild(h);
+    }
+    return h;
+  }
+  function parkCardPlayer(cv) {
+    if (cv.dead) return;
+    cv.parked = true;
+    cv.resume = false;
+    if (cv.card) { try { cv.card.classList.remove("task-card-video"); } catch (e) {} }
+    cv.card = null;
+    try { posSaveVideo(cv.id, cv.video); } catch (e1) {}
+    parkHost().appendChild(cv.stage);
+    if (cv.play) cv.play(); // браузер уже поставил снятое видео на паузу — продолжаем
+  }
+
   // свернуть плеер обратно в квадратик
   function closeCardPlayer() {
     var cv = cardVid;
@@ -1341,6 +1425,7 @@
     unlockOrientation(cv);
     try { islandEnd(cv); } catch (e1) {}
     if (activePlayer === cv) activePlayer = null;
+    try { posSaveVideo(cv.id, cv.video); } catch (e1b) {} // «стоп» запоминает место
     try { cv.video.pause(); cv.video.removeAttribute("src"); cv.video.load(); } catch (e2) {}
     revokeLater(cv.url);
     if (cv.stage.parentNode) cv.stage.parentNode.removeChild(cv.stage);
@@ -1357,14 +1442,18 @@
   // карточку перерисовали, и в ней снова появился квадрат этого видео — плеер переезжает в новую карточку и продолжает играть
   function tryRemountCardPlayer(wrap, id) {
     var cv = cardVid;
-    if (!cv || cv.dead || cv.id !== id || cv.stage.isConnected) return;
+    if (!cv || cv.dead || cv.id !== id || (cv.stage.isConnected && !cv.parked)) return;
     var card = cardOfWrap(wrap);
     if (!card || directChild(card, "tf-cardvid")) return;
     if (cv.taskId && card.getAttribute("data-id") !== cv.taskId) return;
     clearTimeout(cv.lostT); cv.lostT = 0;
+    var wasParked = cv.parked;
+    cv.movingUntil = Date.now() + 600; // перенос из контейнера: возможную «паузу» от переноса не считаем нажатием пользователя
+    cv.parked = false;
     placeStage(card, cv.stage);
     cv.card = card;
-    if (cv.resume) { cv.resume = false; if (cv.play) cv.play(); }
+    if (wasParked && cv.wants && cv.video.paused) { cv.resume = false; if (cv.play) cv.play(); }
+    else if (cv.resume) { cv.resume = false; if (cv.play) cv.play(); }
   }
 
   function openCardPlayer(card, id, name) {
@@ -1496,6 +1585,7 @@
 
     var scrolled = false;
     video.addEventListener("loadedmetadata", function () {
+      posRestore(id, video); // с места прошлой остановки
       cv.ratioKnown = true;
       setRatio(video.videoWidth, video.videoHeight);
       if (!scrolled && !card.closest("#deskTabRoot")) { // карточка выросла вниз — показываем её целиком (на столе список не прокручивается)
@@ -1508,16 +1598,24 @@
     video.addEventListener("pause", function () {
       if (activePlayer === cv) activePlayer = null;
       if (cv.dead) return;
-      if (!stage.isConnected) { cv.resume = cv.wants; scheduleLost(); return; } // карточку перерисовали: браузер ставит снятое видео на паузу — ждём возвращения
+      if (cv.movingUntil && Date.now() < cv.movingUntil && cv.wants) { cv.resume = false; tryPlay(); return; } // пауза от переноса плеера между карточкой и контейнером
+      if (!stage.isConnected) { // карточку убрали (перерисовали или сменили вкладку): браузер ставит снятое видео на паузу
+        cv.resume = cv.wants;
+        if (cv.wants) { parkCardPlayer(cv); return; } // играло — не останавливаем, играет дальше в скрытом контейнере
+        scheduleLost(); return;
+      }
+      posSaveVideo(id, video);
       cv.wants = false; paint(); showBar(); island(true);
     });
     video.addEventListener("seeked", function () { island(true); });
     video.addEventListener("ended", function () {
       if (activePlayer === cv) activePlayer = null;
+      posSaveVideo(id, video); // дошло до конца — место сбрасывается
       cv.wants = false; paint(); stage.classList.remove("tfv-idle"); islandEnd(cv);
     });
     video.addEventListener("timeupdate", function () {
       island(false);
+      if (!cv.posAt || Date.now() - cv.posAt > 3000) { cv.posAt = Date.now(); posSaveVideo(id, video); }
       var d = video.duration, t = video.currentTime, known = isFinite(d) && d > 0;
       if (!cv.dragging && known) seek.value = String(Math.round(t / d * 1000));
       timeEl.textContent = fmtTime(t) + (known ? " / " + fmtTime(d) : "");
@@ -1545,6 +1643,7 @@
             if (cv.dead) return;
             var u2 = (typeof b === "string") ? b : URL.createObjectURL(b), old = cv.url;
             cv.url = u2;
+            video.__posDone = false; // новый адрес стартует с нуля — снова переходим на сохранённое место
             video.src = u2;
             tryPlay();
             revokeLater(old);
@@ -1561,6 +1660,7 @@
 
     placeStage(card, stage);
     cardVid = cv;
+    bindPosFlush();
     // пока кадр не загружен — пропорции 16:9, дальше по обложке (она у квадратика уже есть), потом по самому ролику
     setRatio(16, 9);
     video.src = url;
