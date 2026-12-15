@@ -280,6 +280,38 @@ function mk(net, id, store, enabled, extra) {
     A.ctl.wantResolved();
   });
 
+  await t('обмен ради файла: канал с files идёт первым, обычный обмен — в прежнем порядке', async function () {
+    function orderChannel(order, name, isFiles) {
+      return { name: name, files: isFiles === true, export: function () { order.push(name); return Promise.resolve({}); }, ingest: function () { return Promise.resolve(null); } };
+    }
+    var net = makeNet(), orderA = [], orderB = [];
+    var A = mk(net, 'devA', {}, true, [orderChannel(orderA, 'books'), orderChannel(orderA, 'tvid', true)]);
+    var B = mk(net, 'devB', {}, true, [orderChannel(orderB, 'books'), orderChannel(orderB, 'tvid', true)]);
+    A.ctl.refresh(); B.ctl.refresh(); await wait(1500);
+    await A.ctl.syncAll(); await wait(100);
+    var plain = orderA.slice(orderA.length - 2);
+    assert.deepStrictEqual(plain, ['books', 'tvid'], 'без просьбы про файл порядок прежний: ' + plain);
+    orderA.length = 0;
+    A.ctl.scheduleSync(0, true, true);              // новый файл: сверить, файлы первыми
+    await wait(600);
+    assert.strictEqual(orderA[0], 'tvid', 'файловый канал первым: ' + orderA);
+    assert.ok(orderA.indexOf('books') > orderA.indexOf('tvid'), 'остальные следом');
+  });
+
+  await t('want(): пауза между просьбами не растёт больше минуты', async function () {
+    var net = makeNet(), A = mk(net, 'devA', {}), B = mk(net, 'devB', {});
+    var clock = 0;
+    var C = Core.create({
+      native: function () { return A.native; }, getSyncId: function () { return 's'; }, getDeviceId: function () { return 'devC'; },
+      isEnabled: function () { return true; }, isVisible: function () { return true; }, channels: [], readBody: net.readBody, log: function () {},
+      now: function () { return clock; }, publishHint: function () { return Promise.resolve(); }, fetchHints: function () { return Promise.resolve([]); }
+    });
+    C.refresh();
+    var allowed = [];
+    for (var i = 0; i < 12; i++) { clock += 70000; allowed.push(C.want()); }
+    assert.ok(allowed.every(function (x) { return x === true; }), 'раз в 70 с просьба всегда проходит: ' + allowed);
+  });
+
   console.log(fails ? 'FAILS=' + fails : 'ALL OK');
   process.exit(fails ? 1 : 0);
 })();

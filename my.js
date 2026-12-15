@@ -1,6 +1,7 @@
 /* ===========================================================================
    my.js
    Основная логика приложения «График чтения Библии»
+    Версия: 197.2 (15.12) — файлы из задачи (видео и др.) доходили до другого устройства долго, хотя сама задача с квадратиком файла уже появилась. Причина: обмен по Wi-Fi идёт цепочкой каналов по очереди, и каналы файлов стояли в самом конце — после state, задач, заметок, книг и обновления APK (книги и APK докачивают целые файлы); просьба «принеси файл» ждала всю цепочку. Теперь книги и APK в конце (`lanSyncChannels`), а если обмен просили ради файла (новый файл, `poke` соседа, `want`), каналы файлов (`urgent`) идут первыми; кроме того, пауза между просьбами «принеси файл» больше не растёт до 10 минут (lansync.js 1.5, lanchannels.js: флаг `urgent`). Нужны lansync.js 1.5 и lanchannels.js (с `urgent`). Откат: my.js 197.1, lansync.js 1.4.
     Версия: 197.1 (15.12) — плеер видео в карточке задачи (`.tf-cardvid`, taskfiles.js) больше не будит наблюдатель автоформатирования (`shouldSkip`): раньше каждое обновление времени в плеере (около 4 раз в секунду) запускало `runPass` — обход всех текстовых узлов вкладки, подгонку ВСЕХ карточек и, на «Столе», полную перекладку стола (`deskTasksRelayout` → `relayout`), пока видео играло. Откат: my.js 197.0.
     Версия: 197.0 (15.12) — структурная правка: удалены «дополнительный счётчик» (часы за месяц/год, ввод времени, цель, «Убрать/Добавить дополнительный счётчик», настройка «Добавить комментарий…», статистика, экспорт hourCounter, кольца виджета, строка «Количество часов» в обзоре) и «режим оффлайн» (галочка «Заблокировать доступ в интернет», `isOfflineMode`, защита `fetch`, флаг для sw.js). Комментарии дней остаются заметками дней (экспорт: `dayNotes.dailyNotesLog`). `setHourState` оставлен — им пользуется mood.js.
     Версия: 195.4 (15.12) — «Стол» (desk.js 17.7): проект, созданный на вкладке задач «Projects», получает свой стол. Раньше страница стола заводила проект себе, а проект со вкладки задач стола не получал. Новая функция `deskProjectAdded(id)` зовёт `Desk.projectAdded(id)`; вызывается из `setTaskText` (новый проект получил название), `createTaskWithText` (проект создан сразу с текстом) и `moveTaskToTab` (задачу перенесли во вкладку «Projects»). Откат: my.js 195.3, desk.js 17.6.
@@ -32926,9 +32927,10 @@ try{ if(localStorage.getItem("qrWidgets_v1") || stateHasWidgets()){ ensureItemCa
     lanSyncRefreshSoon();
   }
   // Изменение на этом устройстве (вызывается из scheduleCloudPush): пора сверить с устройствами рядом.
-  function lanSyncSoon(force){
+  // files === true — сверку просят ради файла (новый/удалённый файл): каналы файлов идут первыми (lansync.js 1.5)
+  function lanSyncSoon(force, files){
     if(!lanSyncCtl) return;
-    try{ lanSyncCtl.scheduleSync(undefined, force === true); }catch(e){}
+    try{ lanSyncCtl.scheduleSync(undefined, force === true, files === true); }catch(e){}
   }
   // В задаче/заметке/карточке есть файл, которого нет на этом устройстве (187.7): сходить за ним к устройствам рядом сразу, не дожидаясь плановой
   // сверки раз в минуту (lansync.js 1.4: `want`, не чаще раза в 20 с). Зовут места, где рисуется «нет файла» (hydrateTaskImages, taskfiles.js, заметки).
@@ -32992,6 +32994,16 @@ try{ if(localStorage.getItem("qrWidgets_v1") || stateHasWidgets()){ ensureItemCa
     };
   }
   function lanSyncChannels(){
+    // Порядок важен: каналы идут по очереди, и всё, что стоит раньше, задерживает всё, что позже. Книги и обновление APK докачивают целые файлы,
+    // поэтому они в самом конце — раньше они стояли перед каналами файлов, и видео из задачи ждало их (197.2).
+    var heavy = [
+      {name: "books", export: booksLanExport, ingest: booksLanIngest, followUp: booksLanFollowUp},
+      {name: "bookget", passive: true, serve: booksLanServeGet},
+      {name: "bookpoke", passive: true, serve: booksLanServePoke},
+      {name: "apk", export: apkLanExport, ingest: apkLanIngest, followUp: apkLanFollowUp},
+      {name: "apkget", passive: true, serve: apkLanServeGet},
+      {name: "apkpoke", passive: true, serve: apkLanServePoke}
+    ];
     return [
       {
         name: "state",
@@ -33002,14 +33014,8 @@ try{ if(localStorage.getItem("qrWidgets_v1") || stateHasWidgets()){ ensureItemCa
       lanStoreChannel("settings", function(){ return settingsShadowReady; }, getSettingsBinding),
       lanStoreChannel("goals", function(){ return goalsShadowReady; }, getGoalsBinding),
       lanStoreChannel("desk", function(){ return true; }, getDeskBinding),
-      lanStoreChannel("diary", function(){ return true; }, getDiaryBinding),
-      {name: "books", export: booksLanExport, ingest: booksLanIngest, followUp: booksLanFollowUp},
-      {name: "bookget", passive: true, serve: booksLanServeGet},
-      {name: "bookpoke", passive: true, serve: booksLanServePoke},
-      {name: "apk", export: apkLanExport, ingest: apkLanIngest, followUp: apkLanFollowUp},
-      {name: "apkget", passive: true, serve: apkLanServeGet},
-      {name: "apkpoke", passive: true, serve: apkLanServePoke}
-    ].concat(lanExtraChannels());
+      lanStoreChannel("diary", function(){ return true; }, getDiaryBinding)
+    ].concat(lanExtraChannels(), heavy);
   }
 
   // ---------- общее для любых файлов по Wi-Fi: передача кусками (179.0) ----------
@@ -33340,7 +33346,7 @@ try{ if(localStorage.getItem("qrWidgets_v1") || stateHasWidgets()){ ensureItemCa
   //  * не входит: общие задачи группы (у участников группы разные коды аккаунта, а ключ связи строится на коде — нужна правка оболочки).
   var lanExtraCache = null;
   function lanOn(){ return hasLanSyncBridge() && isLanSyncEnabled(); }
-  function lanPokeSoon(){ try{ if(lanSyncCtl) lanSyncCtl.scheduleSync(400, true); }catch(e){} } // poke соседа («у меня есть то, чего нет у тебя») не гасится приёмом чужих данных и не теряется при идущем обмене
+  function lanPokeSoon(){ try{ if(lanSyncCtl) lanSyncCtl.scheduleSync(400, true, true); }catch(e){} } // poke соседа («у меня есть то, чего нет у тебя») не гасится приёмом чужих данных и не теряется при идущем обмене
   var LAN_FILE_KINDS = {images: "imgs", desk: "deskimg", tvideo: "tvid", tfile: "tfil", tvoice: "tvoi"};
   function lanFileStampsKey(kind){ return "bibleFilesLanStamps_" + kind + "_v1"; }
   function lanFileStampsRead(kind){
@@ -33356,7 +33362,7 @@ try{ if(localStorage.getItem("qrWidgets_v1") || stateHasWidgets()){ ensureItemCa
       var m = lanFileStampsRead(kind), prev = m[hash];
       m[hash] = {t: Math.max(Date.now(), prev ? (prev.t | 0) + 1 : 0), d: dead ? 1 : 0};
       lanFileStampsWrite(kind, m);
-      lanSyncSoon(true); // новый/удалённый файл: просьба не теряется, даже если с соседом как раз идёт обмен
+      lanSyncSoon(true, true); // новый/удалённый файл: просьба не теряется, даже если с соседом как раз идёт обмен
     }catch(e){}
   }
   function lanImageSafeName(n){
@@ -33366,6 +33372,7 @@ try{ if(localStorage.getItem("qrWidgets_v1") || stateHasWidgets()){ ensureItemCa
   function lanFileChannelsFor(LC, kind, isHash, safeName, verify, enabledFn, onChanged){
     return LC.fileChannels({
       name: LAN_FILE_KINDS[kind],
+      urgent: kind !== "tvoice", // файлы идут первыми, когда обмен просили ради файла (lansync.js 1.5); голос зависит от записи в канале todaymedia — он остаётся на своём месте
       isEnabled: function(){ return lanOn() && (!enabledFn || enabledFn()); },
       pullStream: lanPullFileToSink,
       adapter: function(){ return FILE_REGISTRY_ADAPTERS[kind]; },

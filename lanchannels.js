@@ -134,6 +134,7 @@
   //    Необязательно, для больших файлов (видео и т.п., taskfiles.js): adapter().readLocalSlice(хэш, имя, смещение, размер) → {total, bytes}
   //    (отдача куска без чтения всего файла) и adapter().beginIncoming(хэш, имя, total) → {write(bytes), finish(), abort()} вместе с
   //    pullStream(ctx, канал, параметры, {begin(total), write(bytes)}) → Promise<bool> (приём кусок за куском прямо в файл).
+  //    urgent: true — канал идёт первым, когда обмен просили ради файла (lansync.js 1.5, `files`); у каналов, зависящих от записи другого канала (голос), не ставить.
   function fileChannels(o) {
     var log = typeof o.log === 'function' ? o.log : function () {};
     var now = typeof o.now === 'function' ? o.now : Date.now;
@@ -312,7 +313,7 @@
 
     return {
       channels: [
-        { name: o.name, export: exportList, ingest: ingestDead, followUp: followUp },
+        { name: o.name, export: exportList, ingest: ingestDead, followUp: followUp, files: o.urgent === true },
         { name: o.name + 'get', passive: true, serve: serveGet },
         { name: o.name + 'poke', passive: true, serve: servePoke }
       ],
