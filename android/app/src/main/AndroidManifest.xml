@@ -227,6 +227,13 @@
 
         <!-- Ярлык «Секундомер» (долгое нажатие на иконку, res/xml/shortcuts.xml): без окна — запускает секундомер и службу с островом,
              основное приложение не открывается (свой task, прозрачная тема, как у ScanActivity). -->
+        <!-- Встроенный плеер видео задач на системном MediaPlayer (NativeVideoActivity 1.0): когда WebView не отдаёт видео из папки приложения -->
+        <activity
+            android:name=".NativeVideoActivity"
+            android:configChanges="keyboard|keyboardHidden|orientation|screenSize|smallestScreenSize|screenLayout|uiMode|density|fontScale|layoutDirection|locale|navigation|colorMode"
+            android:exported="false"
+            android:theme="@android:style/Theme.Black.NoTitleBar.Fullscreen" />
+
         <activity
             android:name=".StopwatchActivity"
             android:excludeFromRecents="true"

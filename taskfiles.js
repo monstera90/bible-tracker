@@ -1,6 +1,7 @@
 /* ===========================================================================
    taskfiles.js
    Файлы, прикреплённые к задачам и заметкам: видео и любые другие (архивы, документы, звук и т.д.).
+   Версия: 5.5 (15.12) — видео из задач на планшете (Android 13, HyperOS 1): окно просмотра и плеер в карточке писали «встроенный плеер не открыл этот файл (код нет данных)». Причина: WebView планшета не получает данные видео по адресу `./__tf/<id>/<имя>` (метаданных нет, а ответ на Range старый WebView обрабатывает плохо), а запасной путь «из памяти» читал файл тем же адресом (`rangeBytes`) и ломался вместе с ним. Правка: при таком сбое видео играет нативный плеер оболочки (`tfPlayVideo` → NativeVideoActivity на системном MediaPlayer, файл по настоящему пути — как у обычных плееров), без ожидания и без попытки «из памяти»; устройство запоминает это (`tf_native_player`) и дальше открывает видео сразу в нём; место остановки забирается из оболочки (`tfVideoPos`). В журнал при сбое пишется «probe:» — версия WebView и ответ оболочки на Range. Нужны оболочка (NativeBridge 36.1, NativeVideoActivity 1.0, AndroidManifest.xml) и sw.js. Откат: taskfiles.js 5.4.
    Версия: 5.4 (15.12) — видео в карточке задачи не показывалось на планшете (Android 13): высота плеера держалась только на CSS `aspect-ratio`, а на старом WebView он не работает (в плеере заметки это учтено — там padding-top), плеер схлопывался в нулевую высоту. Теперь высота считается в пикселях (`--tfv-h`, `layoutStage`: по пропорциям кадра, не выше `--tfv-maxh`) и пересчитывается при загрузке метаданных, повороте экрана и возврате плеера в карточку. Нужны taskfiles.js и components.css 28.14. Откат: taskfiles.js 5.3.
    Версия: 5.3 (15.12) — видео в карточке на столе планшета: время в плеере переписывалось на каждое `timeupdate` (около 4 раз в секунду) даже без изменения, и каждая такая запись будила наблюдатель my.js (обход вкладки и перекладка всего стола); теперь строка пишется, только когда изменилась (раз в секунду), а сам плеер наблюдатель my.js 197.1 не трогает. В журнал «card open» добавлено `where=desk|list` — по нему видно, откуда открыт плеер. Нужны my.js 197.1, desk.js 17.9. Откат: taskfiles.js 5.2.
    Версия: 5.2 (15.12) — видео из задач не запускалось на планшете (Android 13, HyperOS 1), хотя на телефоне играло: адрес `./__tf/<id>/<имя>` с перемоткой там мог «зависнуть» без всякой ошибки (старый WebView плохо читает ответ оболочки с Range, а у записей экрана «moov» в конце файла) — `error` не приходил, и запасные ходы (из памяти, системный плеер) не включались. Правки: (1) сторож старта: если за 6 с после установки адреса не пришли метаданные, это считается сбоем — как ошибка плеера (карточка и окно просмотра): вторая попытка — файл целиком в память (читается кусками по 4 МБ, а не одним буфером), потом системный плеер; (2) устройство запоминает, что адрес папки приложения у него не играет (`tf_nativemedia_bad`), и дальше такое видео (до 300 МБ) сразу играет из памяти, без первой неудачной попытки; (3) при второй попытке плеер уже не ждёт `error`: сбой старта в обоих плеерах обрабатывается одинаково. Нужен только taskfiles.js (и sw.js для обновления кэша). Откат: taskfiles.js 5.1.
@@ -281,6 +282,51 @@
   var NATIVE_BAD_KEY = "tf_nativemedia_bad";
   function nativeMediaBad() { try { return global.localStorage.getItem(NATIVE_BAD_KEY) === "1"; } catch (e) { return false; } }
   function markNativeMediaBad() { try { global.localStorage.setItem(NATIVE_BAD_KEY, "1"); } catch (e) {} }
+
+  // ---- нативный плеер оболочки (NativeVideoActivity): видео по настоящему пути файла, мимо сети WebView
+  var NATIVE_PLAYER_KEY = "tf_native_player";
+  function nativePlayerOn() { try { return global.localStorage.getItem(NATIVE_PLAYER_KEY) === "1"; } catch (e) { return false; } }
+  function markNativePlayer() { try { global.localStorage.setItem(NATIVE_PLAYER_KEY, "1"); } catch (e) {} }
+  function canPlayNative(file) {
+    var b = global.LifeTrackerNative;
+    return !!(file && file.__native && file.__e && b && typeof b.tfPlayVideo === "function");
+  }
+  // запускает нативный плеер; true — окно открыто (посыл ушёл), false — нельзя или не вышло (дальше прежний запасной путь)
+  function playNative(file, name, posId) {
+    if (!canPlayNative(file)) return false;
+    var ok = false, startMs = Math.round(posGet(posId) * 1000);
+    try { ok = !!global.LifeTrackerNative.tfPlayVideo(file.__e.id, name || file.name, startMs); } catch (e) { ok = false; }
+    log("native player: " + (ok ? "open" : "failed") + " " + (name || file.name) + " size=" + file.size + " start=" + startMs + "ms");
+    if (ok) bindNativePosSync(file.__e.id, posId);
+    return ok;
+  }
+  // вернулись из нативного плеера — забираем место остановки (его хранит оболочка) в общую запись «tf_vidpos_v1»
+  function bindNativePosSync(nid, posId) {
+    if (!posId) return;
+    var onVis = function () {
+      if (global.document.visibilityState !== "visible") return;
+      global.document.removeEventListener("visibilitychange", onVis);
+      setTimeout(function () {
+        try {
+          var s = String(global.LifeTrackerNative.tfVideoPos(nid) || "");
+          if (!s) return;
+          var a = s.split(","), t = parseFloat(a[0]), d = parseFloat(a[1]);
+          if (isFinite(t) && isFinite(d)) posSaveRaw(posId, t, d);
+        } catch (e) {}
+      }, 300);
+    };
+    global.document.addEventListener("visibilitychange", onVis);
+  }
+  // для журнала: версия WebView и что ответила оболочка на Range — по этому видно, дошёл ли заголовок и отдан ли кусок
+  function probeNative(file, code) {
+    try {
+      var ua = (global.navigator && global.navigator.userAgent) || "", mv = /Chrome\/([\d.]+)/.exec(ua), wv = mv ? mv[1] : "?";
+      var url = file.__url || nativeUrl(file.__e.id, file.__e.name);
+      fetch(url, { headers: { Range: "bytes=0-1" }, cache: "no-store" }).then(function (r) {
+        log("probe: webview=" + wv + " status=" + r.status + " content-range=" + r.headers.get("Content-Range") + " length=" + r.headers.get("Content-Length") + " code=" + code);
+      }, function (e) { log("probe: fetch failed (" + (e && e.message ? e.message : e) + ") webview=" + wv + " code=" + code); });
+    } catch (e0) {}
+  }
   // сторож старта: адрес подключён, а метаданных нет (ни `error`, ни данных) — старый WebView молча «висит»; через ms зовём onStall
   var START_WATCH_MS = 6000;
   function armStartWatch(m, isDead, onStall) {
@@ -974,6 +1020,7 @@
   function showViewer(file, name, kind, posId) {
     closeViewer();
     closeCardPlayer(); // видео в карточке и окно просмотра вместе не играют
+    if (kind === "video" && nativePlayerOn() && playNative(file, name, posId)) return; // на этом устройстве WebView видео из папки приложения не отдаёт — играет нативный плеер
     var mime = file.type || mediaMime(name);
     var url = srcUrl(file, mime); // у файла папки приложения — его адрес с перемоткой; у файла OPFS — blob-ссылка с типом по расширению
     var overlay = document.createElement("div");
@@ -1005,6 +1052,7 @@
       function giveUp(code) {
         if (failed) return;
         failed = true;
+        if (kind === "video" && playNative(file, name, posId)) { markNativePlayer(); closeViewer(); return; }
         // формат не поддержан встроенным плеером — отдаём системному выбору программы
         closeViewer();
         deps.toast("Встроенный плеер не открыл этот файл (код " + code + "). Выберите программу.");
@@ -1026,6 +1074,12 @@
       };
       var failStart = function (code) {
         if (failed || viewer !== st) return;
+        if (kind === "video" && canPlayNative(file)) {
+          // WebView адрес папки приложения не отдал; «из памяти» читает тот же адрес и ломается вместе с ним — сразу нативный плеер
+          probeNative(file, code);
+          try { posSaveVideo(posId, m); } catch (eP) {}
+          if (playNative(file, name, posId)) { failed = true; markNativePlayer(); closeViewer(); return; }
+        }
         if (attempt === 0 && file.size > 0 && file.size <= VIEWER_MEM_MAX) {
           // вторая попытка: файл целиком в память — минуя blob, который ссылается на файл в OPFS
           attempt = 1;
@@ -1396,10 +1450,14 @@
   function posSaveVideo(id, v) {
     try {
       if (!id || !v || v.readyState < 1) return;
-      var t = v.currentTime, d = v.duration;
-      if (!(t >= 0) || !isFinite(d) || d <= 0) return;
+      posSaveRaw(id, v.currentTime, v.duration);
+    } catch (e) {}
+  }
+  function posSaveRaw(id, t, d) {
+    try {
+      if (!id || !(t >= 0) || !isFinite(d) || d < 0) return;
       var o = posLoad();
-      if (t < 1 || t >= d - 2) delete o[id]; // начало или конец — начинать заново
+      if (t < 1 || d <= 0 || t >= d - 2) delete o[id]; // начало или конец — начинать заново
       else {
         o[id] = [Math.round(t * 10) / 10, Math.round(d), Date.now()];
         var keys = Object.keys(o);
@@ -1511,6 +1569,7 @@
       if (seq !== cardVidSeq) return; // пока читали файл, нажали другое видео
       if (!f) { deps.toast("Файл ещё не получен на это устройство."); return; }
       if (!card.isConnected) return; // карточку успели перерисовать
+      if (nativePlayerOn() && playNative(f, name, id)) return; // на этом устройстве WebView видео из папки приложения не отдаёт — играет нативный плеер
       var type = f.type || VIDEO_MIME[extOf(name)] || "";
       // небольшое видео играем из памяти, а не прямо из файла в OPFS: blob-ссылка на файл OPFS после «стоп» и нового запуска могла
       // перестать читаться (файл не менялся, ошибка плеера); копия в памяти от этого не зависит
@@ -1687,6 +1746,7 @@
     var attempt = 0;
     function giveUp(code, fresh) {
       if (cv.dead) return;
+      if (playNative(file, name, id)) { markNativePlayer(); closeCardPlayer(); return; }
       closeCardPlayer();
       deps.toast("Встроенный плеер не открыл этот файл (код " + code + "). Выберите программу.");
       openExternal(fresh || named, name);
@@ -1707,6 +1767,12 @@
     }
     function failStart(code) {
       if (cv.dead || cardVid !== cv) return;
+      if (canPlayNative(file)) {
+        // WebView адрес папки приложения не отдал; «из памяти» читает тот же адрес и ломается вместе с ним — сразу нативный плеер
+        probeNative(file, code);
+        posSaveVideo(id, video);
+        if (playNative(file, name, id)) { markNativePlayer(); closeCardPlayer(); return; }
+      }
       if (attempt === 0) {
         attempt = 1; // вторая попытка: файл читаем заново (старый «снимок» файла OPFS мог устареть) и играем из памяти
         getFileById(id).then(function (f2) {

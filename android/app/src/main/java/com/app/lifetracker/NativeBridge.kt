@@ -1,4 +1,5 @@
 package com.app.lifetracker
+// Версия: 36.1 (15.12) — `tfPlayVideo` / `tfVideoPos`: видео задач играет системный плеер ([NativeVideoActivity]) прямо из папки приложения, если WebView не отдаёт адрес `./__tf/...` (планшет, Android 13: «код нет данных»). Откат: NativeBridge.kt 36.0.
 // Версия: 36.0 (15.12) — структурная правка: файлы задач и заметок (видео, документы…) лежат в папке приложения, а не в OPFS ([TaskFileStore]): `tfVersion` / `tfList` / `tfBegin` / `tfAppend` / `tfFinish` / `tfAbort` / `tfRemove` / `tfCrc` / `tfOpenExternal` / `appendSaveTaskFile`. Страница читает их адресом `./__tf/<id>/...` (WebAssetServer 1.3, с перемоткой). Версию моста не меняет — страница проверяет наличие методов. Откат: NativeBridge.kt 35.9.
 // Версия: 35.9 (15.12) — `setVideoFullscreenOrientation(mode)`: страница сообщает оболочке, как повернуть экран на время полного экрана видео из карточки задачи ("landscape" | "portrait" | "" — сброс). Версию моста не меняет — страница проверяет наличие метода. Откат: NativeBridge.kt 35.8.
 // Версия: 35.8 (14.12)
@@ -510,6 +511,35 @@ class NativeBridge(private val activity: MainActivity) {
         } catch (e: Exception) {
             false
         }
+    }
+
+    /**
+     * Играет видео задачи встроенным системным плеером ([NativeVideoActivity]) прямо из папки приложения — минуя WebView.
+     * [startMs] — с какого места начать (0 — с начала). false — файла нет или окно не открылось: страница отдаст файл выбору программы.
+     */
+    @JavascriptInterface
+    fun tfPlayVideo(id: String?, title: String?, startMs: Int): Boolean {
+        if (!activity.pageTrusted) return false
+        return try {
+            val file = TaskFileStore.fileFor(activity, id) ?: return false
+            activity.runOnUiThread {
+                try {
+                    activity.startActivity(NativeVideoActivity.intentFor(activity, id ?: return@runOnUiThread, title ?: file.name, startMs))
+                } catch (e: Exception) {
+                    // окно не открылось — страница узнает об этом по отсутствию возврата; запасной путь у неё есть
+                }
+            }
+            true
+        } catch (e: Exception) {
+            false
+        }
+    }
+
+    /** Последнее место просмотра в системном плеере: "сек,длительность_сек" или "" (нет/сброшено). */
+    @JavascriptInterface
+    fun tfVideoPos(id: String?): String {
+        if (!activity.pageTrusted || !TaskFileStore.validId(id)) return ""
+        return NativeVideoActivity.lastPos(activity, id!!)
     }
 
     /** Дописывает файл задачи целиком в открытую сессию сохранения (beginSave): архив экспорта собирается без загрузки видео в страницу. */
