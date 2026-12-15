@@ -1,6 +1,7 @@
 /* ===========================================================================
    my.js
    Основная логика приложения «График чтения Библии»
+    Версия: 197.0 (15.12) — структурная правка: удалены «дополнительный счётчик» (часы за месяц/год, ввод времени, цель, «Убрать/Добавить дополнительный счётчик», настройка «Добавить комментарий…», статистика, экспорт hourCounter, кольца виджета, строка «Количество часов» в обзоре) и «режим оффлайн» (галочка «Заблокировать доступ в интернет», `isOfflineMode`, защита `fetch`, флаг для sw.js). Комментарии дней остаются заметками дней (экспорт: `dayNotes.dailyNotesLog`). `setHourState` оставлен — им пользуется mood.js.
     Версия: 195.4 (15.12) — «Стол» (desk.js 17.7): проект, созданный на вкладке задач «Projects», получает свой стол. Раньше страница стола заводила проект себе, а проект со вкладки задач стола не получал. Новая функция `deskProjectAdded(id)` зовёт `Desk.projectAdded(id)`; вызывается из `setTaskText` (новый проект получил название), `createTaskWithText` (проект создан сразу с текстом) и `moveTaskToTab` (задачу перенесли во вкладку «Projects»). Откат: my.js 195.3, desk.js 17.6.
     Версия: 195.3 (15.12) — «Стол» (desk.js 17.6): порядок столов задаёт порядок проектов во вкладке «Projects», считая снизу (нижний проект — стол 1). В `deskTasksApi` добавлен `projectRank(id)` — `createdAt` проекта (тот же ключ, по которому сортируется список и который меняет перетаскивание проекта). Откат: my.js 195.2, desk.js 17.5.
     Версия: 196.0 (15.12) — структурная правка: файлы задач и заметок переехали из OPFS в папку приложения (taskfiles.js 5.0, оболочка: TaskFileStore, мост `tf*`, адрес `./__tf/<id>/...` с перемоткой). Здесь — экспорт: `buildZipParts` (части архива: Uint8Array | Blob | `{nativeId}`), файлы папки приложения идут в архив с `native` и готовым `crc` (CRC32 знает оболочка, `crc32Blob` для них не нужен), а сам архив при наличии `LTSaveParts` (native-shell.js 2.4) собирается с копированием файлов прямо с диска — видео не проходят через память страницы; без LTSaveParts файлы читаются в память, как раньше в браузере. Импорт (`restoreFromEntries` → `adapter().saveIncoming`) и синхронизация без изменений в my.js: адаптеры taskfiles.js сами пишут в папку приложения. Нужны taskfiles.js 5.0, native-shell.js 2.4, claudetab.js 3.16, оболочка (NativeBridge 36.0, WebAssetServer 1.3, MainActivity 22.4, FileSaver 2.3). Откат: my.js 195.2.
@@ -310,76 +311,15 @@
 (function(){
   "use strict";
 
-  // ===================== РЕЖИМ ОФФЛАЙН =====================
-  // Флаг — локальный флаг УСТРОЙСТВА в localStorage (как FILE_SYNC_ENABLED_KEY), в облачный state
-  // не идёт. Три слоя, чтобы не полагаться на память о каждом месте, где приложение ходит в сеть:
-  // 1. isNetworkAvailable() = navigator.onLine && !isOfflineMode() стоит во всех гейтах вместо
-  //   голого navigator.onLine (и передаётся в mdeditor.js/sync-engine через deps/canSync) —
-  //   приложение ведёт себя ровно как при реальном отсутствии сети: значок «оффлайн», без ошибок и
-  //   повторов;
-  // 2. обёртка window.fetch ниже: любой запрос на ДРУГОЙ origin отклоняется как при обрыве сети
-  //   (страховка для кода, не знающего про флаг — транспорт sync-engine по умолчанию, flibusta.js,
-  //   workbooks.js и т.д.); свои файлы (тот же origin) идут как обычно — из кэша service worker;
-  // 3. sw.js читает тот же флаг из кэша OFFLINE_MODE_SW_CACHE (service worker не видит
-  //   localStorage) и в этом режиме отвечает только из кэша: не перекачивает файлы приложения при
-  //   запуске и не ходит в сеть за чужими адресами (esm.sh для CodeMirror, cdn.jsdelivr.net для
-  //   QR).
-  var OFFLINE_MODE_KEY = "bibleOfflineMode_v1";
-  // имя кэша и ключ записи — те же константы в sw.js (OFFLINE_MODE_CACHE)
-  var OFFLINE_MODE_SW_CACHE = "offline-mode-flag";
-  var OFFLINE_MODE_SW_KEY = location.origin + "/__offline_mode_flag__";
-
-  function isOfflineMode(){
-    try{ return localStorage.getItem(OFFLINE_MODE_KEY) === "1"; }catch(e){ return false; }
-  }
-  // Кладёт/убирает запись-флаг в кэше, который читает sw.js. Вызывается при смене галочки и при
-  // КАЖДОМ запуске страницы (если кэш стёрли — флаг восстановится из localStorage).
-  function syncOfflineModeToServiceWorker(){
-    if(!window.caches) return Promise.resolve();
-    return caches.open(OFFLINE_MODE_SW_CACHE).then(function(cache){
-      return isOfflineMode()
-        ? cache.put(OFFLINE_MODE_SW_KEY, new Response("1"))
-        : cache.delete(OFFLINE_MODE_SW_KEY);
-    }).catch(function(){});
-  }
-  function setOfflineMode(value){
-    try{ localStorage.setItem(OFFLINE_MODE_KEY, value ? "1" : "0"); }catch(e){}
-    syncOfflineModeToServiceWorker();
-  }
-  // Единая замена navigator.onLine во всех гейтах приложения.
+  // ===================== СЕТЬ =====================
+  // Единая точка проверки сети во всех гейтах приложения (передаётся и в mdeditor.js / sync-engine через deps / canSync).
   function isNetworkAvailable(){
-    return navigator.onLine && !isOfflineMode();
+    return navigator.onLine;
   }
-  // Тексты диалогов «нужен интернет» — в оффлайн-режиме говорят про галочку, а не про «подключитесь
-  // к интернету».
-  function noNetworkTitle(){
-    return isOfflineMode() ? "Включён оффлайн режим" : "Нет подключения к интернету";
-  }
-  function noNetworkHint(what){
-    return isOfflineMode()
-      ? "Для " + what + " нужен интернет, а приложение работает в оффлайн режиме. Снимите галочку «Использовать приложение в оффлайн режиме» в настройках (вкладка с шестерёнкой) и попробуйте снова."
-      : "Для " + what + " нужен интернет. Подключитесь и попробуйте снова.";
-  }
-
-  (function installOfflineFetchGuard(){
-    if(typeof window.fetch !== "function" || window.__offlineFetchGuardInstalled) return;
-    window.__offlineFetchGuardInstalled = true;
-    var nativeFetch = window.fetch.bind(window);
-    window.fetch = function(input, init){
-      if(isOfflineMode()){
-        var target = null;
-        try{
-          var raw = (typeof input === "string") ? input : (input && input.url ? input.url : String(input));
-          target = new URL(raw, location.href);
-        }catch(e){}
-        if(target && /^https?:$/.test(target.protocol) && target.origin !== location.origin){
-          return Promise.reject(new TypeError("offline_mode: запрос к " + target.origin + " заблокирован режимом оффлайн"));
-        }
-      }
-      return nativeFetch(input, init);
-    };
-  })();
-  syncOfflineModeToServiceWorker();
+  function noNetworkTitle(){ return "Нет подключения к интернету"; }
+  function noNetworkHint(what){ return "Для " + what + " нужен интернет. Подключитесь и попробуйте снова."; }
+  // остаток снятого «режима оффлайн»: флаг больше ничего не значит
+  try{ localStorage.removeItem("bibleOfflineMode_v1"); }catch(e){}
 
   // ===================== ДАННЫЕ БИБЛИИ =====================
   var sections = [
@@ -4006,8 +3946,6 @@
     applyThemeToPage(getCurrentThemeId());
     // кружки тем теперь на вкладке «Внешний вид» — они сами подхватывают выбор в applyThemeToPage
     updateMissedBanner();
-    renderHourBars();
-    renderHourCounterMenu();
     renderGoalsSection();
     refreshYearGridIfOpen();
     try{ if(window.WorkoutsTab) window.WorkoutsTab.refreshIfOpen(); }catch(e){}
@@ -4213,10 +4151,6 @@
   // заканчивался никогда. Маячок (fetchStateMarker) и записи по-прежнему с 8 с.
   var CLOUD_GET_TIMEOUT_MS = 30000;
   function fetchWithTimeout(url, options, timeoutMs){
-    // режим оффлайн (см. раздел «РЕЖИМ ОФФЛАЙН»): все ~25 сетевых вызовов приложения идут через эту
-    // функцию — единая точка отсечки, до счётчика дублей и таймеров; вызывающие получают обычный
-    // reject, как при обрыве сети
-    if(isOfflineMode()) return Promise.reject(new Error("offline_mode"));
     var already = fetchWithTimeoutInFlight[url] || 0;
     if(already > 0 && window.Debug){
       // строка НАМЕРЕННО короткая (см. 29.2): путь без хоста Firebase и только имена трёх
@@ -5121,10 +5055,7 @@
     });
   }
 
-  // Сеть появилась (событие "online") ИЛИ снята галочка «Использовать приложение в оффлайн режиме»
-  // (renderSettingsTabGear) — одинаковый «толчок» всем независимым циклам синхронизации. В
-  // оффлайн-режиме выходит сразу (событие "online" при включённой галочке — просто обновляет
-  // значок).
+  // Сеть появилась (событие "online") — одинаковый «толчок» всем независимым циклам синхронизации.
   function handleNetworkRestored(){
     refreshStatusBase();
     if(!isNetworkAvailable()) return;
@@ -6000,7 +5931,7 @@
   // refreshJointTasksData (открытие вкладки, событие "online"), как и остальной обмен с группой.
   // Если после обновления показанные имена изменились бы — перерисовывает вкладку.
   function refreshGroupMemberNamesCache(){
-    if(!sharedGroup || isOfflineMode() || !isNetworkAvailable()) return Promise.resolve();
+    if(!sharedGroup || !isNetworkAvailable()) return Promise.resolve();
     var groupId = sharedGroup.groupId;
     return fetchGroupMembers(groupId).then(function(members){
       members = members || {};
@@ -6154,7 +6085,7 @@
     var engine = window.SyncEngine.createEngine();
     var transport = window.SyncEngineTransport.createTransport({
       engine: engine, dbUrl: FIREBASE_DB_URL, allowProductionPaths: true, log: syncEngineLog,
-      // режим оффлайн: фоновые push и повторы транспорта не запускаются, правки остаются dirty до
+      // нет сети: фоновые push и повторы транспорта не запускаются, правки остаются dirty до
       // снятия галочки (handleNetworkRestored → refreshJointTasksData → syncGroupTasksNow отправит
       // всё накопленное)
       canSync: isNetworkAvailable
@@ -6422,11 +6353,11 @@
 
   // Настройки слежения за общими задачами для оболочки APK (notifications.js → getGroupWatch → LTNotify.setGroupWatch):
   // оболочка при закрытом приложении раз в ~10 минут проверяет новые задачи группы и показывает уведомление.
-  // null — слежение выключено: нет активной группы / режим «оффлайн» / список «уже виденных» ещё не создан
+  // null — слежение выключено: нет активной группы / список «уже виденных» ещё не создан
   // (самый первый запуск: notifyAboutNewGroupTasks сначала молча запоминает всё, что уже лежит в кэше).
   function getGroupWatchConfig(){
     try{
-      if(!sharedGroup || !sharedGroup.groupId || !isGroupTasksActive() || isOfflineMode()) return null;
+      if(!sharedGroup || !sharedGroup.groupId || !isGroupTasksActive()) return null;
       var seen = null;
       try{ seen = JSON.parse(localStorage.getItem(GROUP_TASKS_SEEN_KEY_PREFIX + sharedGroup.groupId) || "null"); }catch(e){ seen = null; }
       if(!seen || !seen.ids) return null;
@@ -6474,7 +6405,7 @@
   // не бросает — возвращает результат {pull:{error,...}, push:{error,failed,...}}; при любой другой
   // ошибке (нет группы, движок не загружен) логирует и возвращает null.
   function syncGroupTasksNow(){
-    if(!sharedGroup || isOfflineMode()) return Promise.resolve(null);
+    if(!sharedGroup) return Promise.resolve(null);
     try{
       return getGroupTasksBinding().syncNow().catch(function(err){
         logGroupTasksSyncError(err);
@@ -6555,7 +6486,7 @@
       syncsPath: FIREBASE_SYNCS_PATH,
       cloudBranch: PERSONAL_SHADOW_CLOUD_BRANCH,
       isCloudEnabled: isPersonalShadowCloudEnabled,
-      canSync: isNetworkAvailable, // режим оффлайн: ни push, ни сверок с облаком
+      canSync: isNetworkAvailable, // нет сети: ни push, ни сверок с облаком
       onCloudSynced: personalShadowAfterCloudSync,
       onRemoteChange: personalViewOnRemoteChange, // шаг 8: чужие записи с облака → вид (только при включённом cutover)
       log: syncEngineLog
@@ -6764,7 +6695,7 @@
 
   // Облако: сверка (pull → сверка → push) откладывается и склеивается внутри binding.
   function personalShadowCloudSyncSoon(delayMs){
-    if(!personalShadowReady || !syncId || isOfflineMode()) return;
+    if(!personalShadowReady || !syncId) return;
     try{
       getPersonalTasksBinding().scheduleCloudSync(delayMs);
     }catch(err){
@@ -7419,7 +7350,7 @@
   // pull → сверка → push одним вызовом — см. пояснение у syncGroupTasksNow выше, тот же приём для
   // архива.
   function syncGroupArchiveNow(){
-    if(!sharedGroup || isOfflineMode()) return Promise.resolve(null);
+    if(!sharedGroup) return Promise.resolve(null);
     try{
       return getGroupArchiveBinding().syncNow().catch(function(err){
         logGroupArchiveSyncError(err);
@@ -7621,10 +7552,6 @@
   // завязана на doCloudSync/syncId (личная синхронизация может быть вообще не настроена).
   function refreshJointTasksData(){
     if(!sharedGroup) return;
-    // ⚠️ ИЗМЕНЕНО: офлайн — тоже терминальная ветка для initialGroupTaskSyncSettled, зеркало
-    // "if(!isNetworkAvailable())" у личного doCloudSync — ждать по сети всё равно нечего, локальный
-    // кэш group-задач и так уже всё, что у нас есть прямо сейчас.
-    if(isOfflineMode()){ settleInitialGroupTaskSync(); return; } // режим оффлайн: ни проверки членства, ни синка группы
     syncEngineLog("refreshJointTasksData: role=" + sharedGroup.role + ", активна=" + isGroupTasksActive() + ", online=" + isNetworkAvailable());
     refreshGroupMemberNamesCache();
     if(sharedGroup.role === "member" || sharedGroup.role === "viewer"){
@@ -8278,7 +8205,7 @@
       syncsPath: FIREBASE_SYNCS_PATH,
       cloudBranch: DESK_CLOUD_BRANCH,
       isCloudEnabled: function(){ return true; },
-      canSync: isNetworkAvailable, // режим оффлайн: ни push, ни сверок с облаком
+      canSync: isNetworkAvailable, // нет сети: ни push, ни сверок с облаком
       onRemoteChange: function(){ deskReadStore(); },
       onCloudSynced: function(){ deskReadStore(); },
       log: syncEngineLog
@@ -8305,7 +8232,7 @@
     try{ if(typeof Desk !== "undefined" && Desk) Desk.resyncAll(); }catch(e2){ syncEngineLog("Стол: повторная отправка — " + deskErrText(e2)); }
   }
   function deskCloudSyncSoon(delayMs){
-    if(!syncId || isOfflineMode()) return;
+    if(!syncId) return;
     try{
       deskCheckScope();
       getDeskBinding().scheduleCloudSync(delayMs);
@@ -8314,7 +8241,7 @@
     }
   }
   function deskCloudSyncNow(){
-    if(!syncId || isOfflineMode()) return Promise.resolve();
+    if(!syncId) return Promise.resolve();
     try{
       deskCheckScope();
       return getDeskBinding().syncNow().then(function(){ return deskReadStore(); });
@@ -8326,7 +8253,7 @@
   // 184.0: быстрая отправка раскладки стола. Записи уже лежат в хранилище движка (desk.js ждёт их записи) — отправляем их сразу, не дожидаясь
   // обычной сверки с облаком (она начинается с запроса «маячка», это лишний круг по сети). Сверка идёт следом: подберёт чужое и то, что не ушло.
   function deskPushFast(){
-    if(!syncId || isOfflineMode() || !isNetworkAvailable()) return Promise.resolve();
+    if(!syncId || !isNetworkAvailable()) return Promise.resolve();
     try{
       deskCheckScope();
       var p = getDeskBinding().pushNow();
@@ -8482,7 +8409,7 @@
       syncsPath: FIREBASE_SYNCS_PATH,
       cloudBranch: SOCKETS_CLOUD_BRANCH,
       isCloudEnabled: function(){ return true; },
-      canSync: isNetworkAvailable, // режим оффлайн: ни push, ни сверок с облаком
+      canSync: isNetworkAvailable, // нет сети: ни push, ни сверок с облаком
       onRemoteChange: function(){ socketsReadStore(); },
       onCloudSynced: function(){ socketsReadStore(); },
       log: syncEngineLog
@@ -8509,7 +8436,7 @@
     try{ if(window.SocketsTabMod) window.SocketsTabMod.resyncAll(); }catch(e3){ syncEngineLog("Розетки: повторная отправка — " + socketsErrText(e3)); }
   }
   function socketsCloudSyncSoon(delayMs){
-    if(!syncId || isOfflineMode()) return;
+    if(!syncId) return;
     try{
       socketsCheckScope();
       getSocketsBinding().scheduleCloudSync(delayMs);
@@ -8556,7 +8483,7 @@
       syncsPath: FIREBASE_SYNCS_PATH,
       cloudBranch: DIARY_CLOUD_BRANCH,
       isCloudEnabled: function(){ return true; },
-      canSync: isNetworkAvailable, // режим оффлайн: ни push, ни сверок с облаком
+      canSync: isNetworkAvailable, // нет сети: ни push, ни сверок с облаком
       onRemoteChange: function(){ diaryReadStore(); },
       onCloudSynced: function(){ diaryReadStore(); },
       log: syncEngineLog
@@ -8583,7 +8510,7 @@
     try{ if(window.TodayTab && window.TodayTab.diaryResyncAll) window.TodayTab.diaryResyncAll(); }catch(e3){ syncEngineLog("Записи дня: повторная отправка — " + diaryErrText(e3)); }
   }
   function diaryCloudSyncSoon(delayMs){
-    if(!syncId || isOfflineMode()) return;
+    if(!syncId) return;
     try{
       diaryCheckScope();
       getDiaryBinding().scheduleCloudSync(delayMs);
@@ -8830,7 +8757,7 @@
     // задач не настроена (initialGroupTaskSyncSettled истинна сразу — группа не подключена), либо
     // её первый в этой сессии цикл уже завершился.
     isTaskStateReady: function(){ return initialTaskSyncSettled && initialGroupTaskSyncSettled; },
-    // режим оффлайн: mdeditor.js использует это вместо navigator.onLine (isOnline в облачном цикле
+    // mdeditor.js использует это вместо navigator.onLine (isOnline в облачном цикле
     // заметок — pushDirtyNotes/syncNotesFromCloud)
     isNetworkAvailable: isNetworkAvailable,
     loadQrLib: loadQrLib, // QR-код заметки (кнопка QR в редакторе)
@@ -10120,7 +10047,6 @@
         "bibleSubtitleExtractedText_v1": "решение заказчика (Q16 C): извлекается заново",
         "bibleSubtitleExtractScroll_v1": "решение заказчика (Q16 C)",
         "s89TemplateFile": "решение заказчика: подложка приходит через облако",
-        "bibleOfflineMode_v1": "решение заказчика: не переносить",
         "bibleDeviceId_v1": "id устройства, у каждого устройства свой",
         "claudeResumeRetry_v1": "счётчик повторов «доделки» задачи в прежнем диалоге агента (my.js claudeResumeRetryNext): только на этом устройстве",
         "todayAutoSentLog_v1": "журнал отправок задач агентам по часам для блока «Автоматизации» на экране «Сегодня» (my.js autoSendLogAdd): только на этом устройстве",
@@ -10175,7 +10101,6 @@
       excludeNames: {
         "share-target-temp": "временный кэш share target",
         "reminder-click-temp": "временная отметка клика по уведомлению",
-        "offline-mode-flag": "флаг офлайн-режима (решение заказчика)",
         "sw-install-report": "технический отчёт service worker"
       },
       excludePrefixes: { "bible-tracker-": "кэш файлов приложения" }
@@ -10326,14 +10251,7 @@
         percentComplete: TOTAL_CHAPTERS ? Math.round((totalChecked/TOTAL_CHAPTERS)*100) : 0
       },
       dailyReadingLog: [],
-      hourCounter: {
-        enabled: !!getHourGoal(),
-        goalHoursPerMonth: getHourGoal(),
-        monthsToSeptember: getMonthsToSeptember(),
-        note: "dailyHoursLog содержит только текущий незакрытый период — итоги закрытых месяцев доступны только суммарно, в closedMonthSegments",
-        dailyHoursLog: [],
-        closedMonthSegments: [],
-        notesEnabled: isHourNotesEnabled(),
+      dayNotes: {
         dailyNotesLog: []
       },
       moodCounter: {
@@ -10359,38 +10277,9 @@
       data.dailyReadingLog.push({date: d, chaptersRead: byDate[d], count: byDate[d].length});
     });
 
-    var hourByDate = {};
-    Object.keys(state).forEach(function(k){
-      if(k.indexOf("hourlog:") === 0){
-        var rec = state[k];
-        if(!rec || typeof rec.c !== "number") return;
-        var d = isoDate(rec.t);
-        hourByDate[d] = (hourByDate[d]||0) + rec.c;
-      } else if(k.indexOf("hourday:") === 0){
-        var rec3 = state[k];
-        if(!rec3 || typeof rec3.c !== "number") return;
-        var dayTs = Number(k.slice("hourday:".length));
-        if(isNaN(dayTs)) return;
-        var d2 = isoDate(dayTs);
-        hourByDate[d2] = (hourByDate[d2]||0) + rec3.c;
-      }
-    });
-    Object.keys(hourByDate).sort().forEach(function(d){
-      data.hourCounter.dailyHoursLog.push({date:d, hoursMinutesText: formatHHMM(hourByDate[d]), minutes: hourByDate[d]});
-    });
-    Object.keys(state).forEach(function(k){
-      if(k.indexOf("hoursegment:") !== 0) return;
-      var rec = state[k];
-      if(!rec) return;
-      data.hourCounter.closedMonthSegments.push({
-        periodStartDate: isoDate(Number(k.slice("hoursegment:".length))),
-        totalHours: Math.round(rec.c/60)
-      });
-    });
-
     var notesByDay = getHourNotesByDay();
     Object.keys(notesByDay).sort(function(a,b){ return Number(a)-Number(b); }).forEach(function(dayTs){
-      data.hourCounter.dailyNotesLog.push({date: isoDate(Number(dayTs)), comment: notesByDay[dayTs]});
+      data.dayNotes.dailyNotesLog.push({date: isoDate(Number(dayTs)), comment: notesByDay[dayTs]});
     });
 
     var moodByDate = {};
@@ -10470,10 +10359,7 @@
       note: "Технический снимок для восстановления (кнопка «Импортировать личные данные»). Формат каждой записи: {c: значение, t: время изменения в мс}. Ключи см. в keyFormats.",
       keyFormats: {
         "Книга|Глава (напр. \"John|3\")": "отметка о прочтении главы: c — прочитано (true/false)",
-        "hourlog:*": "запись счётчика часов текущего периода: c — минуты",
-        "hourday:*": "запись счётчика часов, привязанная к конкретному дню: c — минуты",
-        "hoursegment:*": "итог уже закрытого месяца: c — минуты за весь месяц",
-        "hournote:*": "комментарий к записи счётчика часов",
+        "hournote:*": "комментарий дня (старое хранилище; новые комментарии — заметки дней)",
         "moodlog:*": "отметка настроения: c — значение настроения",
         "goal:*": "личная цель и список её задач",
         "goalcompletion:*": "отметка о выполнении задачи внутри цели",
@@ -10689,9 +10575,7 @@
           "Восстанавливайте архив только на ПУСТОЕ приложение (импорт полностью заменяет отмеченные категории). Для заметок используйте один путь: либо облако, либо файл.\n" +
           "Файл data.json содержит все данные в структурированном виде:\n" +
           "- dailyReadingLog: по дням, какие главы Библии были прочитаны\n" +
-          "- hourCounter.dailyHoursLog: по дням, сколько времени внесено (текущий период)\n" +
-          "- hourCounter.closedMonthSegments: итоги уже закрытых месяцев (суммарно)\n" +
-          "- hourCounter.dailyNotesLog: по дням, комментарии к дополнительному счётчику\n" +
+          "- dayNotes.dailyNotesLog: по дням, комментарии дней\n" +
           "- moodCounter.dailyMoodLog: по дням, какое настроение отмечалось\n" +
           "- goalCompletions.dailyLog: по дням, какие задачи личных целей были отмечены выполненными (название цели и текст задачи) — эти записи сохраняются, даже если сама цель потом была удалена или галочка снята\n" +
           "- rawState: технический снимок для восстановления через кнопку «Импортировать личные данные» в самом приложении (прогресс-бары, ячейки по датам и всё остальное восстанавливаются именно из него)\n" +
@@ -11581,7 +11465,7 @@
           swDebug("SW: найдена новая версия, идёт установка");
           worker.addEventListener("statechange", function(){
             if(worker.state === "redundant"){
-              swDebug("SW: установка новой версии НЕ удалась (не скачался обязательный файл, либо включён оффлайн режим)");
+              swDebug("SW: установка новой версии НЕ удалась (не скачался обязательный файл)");
               logInstallReport();
             }
           });
@@ -11809,7 +11693,7 @@
     function swCheck(){
       var reg = SW_REGISTRATION;
       if(!reg){ showCheck(); setStatus("Service worker ещё не запущен — попробуйте через несколько секунд."); return; }
-      if(typeof isNetworkAvailable === "function" && !isNetworkAvailable()){ showCheck(); setStatus("Нет сети или включён режим «оффлайн»."); return; }
+      if(typeof isNetworkAvailable === "function" && !isNetworkAvailable()){ showCheck(); setStatus("Нет сети."); return; }
       showBusy("Связываюсь с сервером…");
       var done = false;
       function finish(ready, text){
@@ -11832,7 +11716,7 @@
             finish(true, "Обновление скачано. Осталось перезагрузить приложение.");
           } else if(w.state === "redundant"){
             clearTimeout(timeout);
-            finish(false, "Не удалось установить обновление (не скачался обязательный файл или включён режим «оффлайн»).");
+            finish(false, "Не удалось установить обновление (не скачался обязательный файл).");
           }
         }
         w.addEventListener("statechange", judge);
@@ -12615,7 +12499,7 @@
   }
   // pull → сверка → push одним вызовом (см. syncGroupTasksNow); сетевые ошибки не бросает
   function syncGroupEventsNow(){
-    if(!sharedGroup || isOfflineMode()) return Promise.resolve(null);
+    if(!sharedGroup) return Promise.resolve(null);
     try{
       return getGroupEventsBinding().syncNow().catch(function(err){
         logGroupEventsSyncError(err);
@@ -12665,7 +12549,7 @@
   // Единая точка «освежить общие мероприятия»: из refreshJointTasksData (после общих задач) и при открытии вкладки «Календарь».
   // Ничего не бросает.
   function refreshGroupEvents(){
-    if(!sharedGroup || !isGroupTasksActive() || isOfflineMode()) return Promise.resolve(null);
+    if(!sharedGroup || !isGroupTasksActive()) return Promise.resolve(null);
     return syncGroupEventsNow().then(function(res){
       return migrateLocalSharedEvents().then(function(){ return res; });
     }).catch(function(err){ logGroupEventsSyncError(err); return null; }).then(function(res){ todayDataChanged(); return res; });
@@ -13763,7 +13647,7 @@
         deleteTaskFromQr: deleteTaskFromQr,
         // «Общий таймер»: запуск и остановка таймера ходят через группу общих задач (itemcards.js: publishShared / pollShared)
         sharedTimers: {
-          active: function(){ return !!(sharedGroup && sharedGroup.groupId) && isGroupTasksActive() && !isOfflineMode(); },
+          active: function(){ return !!(sharedGroup && sharedGroup.groupId) && isGroupTasksActive(); },
           canWrite: function(){ return !isGroupTasksReadOnly(); },
           deviceId: function(){ try{ return getDeviceId(); }catch(e){ return ""; } },
           put: function(id, obj, t){
@@ -22368,15 +22252,11 @@
   function renderSettingsTabMore(){
     var container = document.getElementById("settingsTabContent");
     if(!container) return;
-    var hourOn = !!getHourGoal();
-    var hourNotesOn = isHourNotesEnabled();
     var showAllTasksOn = getShowAllTasksEnabled();
     var debugModeOn = window.Debug ? window.Debug.isEnabled() : false;
     container.innerHTML =
       '<div class="settings-gear-tab">' + // обёртка для размера шрифта от «Аа»
       '<h3 class="common-tab-title">Дополнительные возможности</h3>' +
-      '<div class="settings-row"><span>Добавить дополнительный счётчик</span><input type="checkbox" id="settingsHourCb"' + (hourOn ? " checked" : "") + '></div>' +
-      '<div class="settings-row" id="settingsHourNotesRow" style="' + (hourOn ? "" : "display:none;") + '"><span>Добавить комментарий в дополнительный счётчик</span><input type="checkbox" id="settingsHourNotesCb"' + (hourNotesOn ? " checked" : "") + '></div>' +
       '<div class="settings-row"><span>Показать все мои задачи</span><input type="checkbox" id="settingsShowAllTasksCb"' + (showAllTasksOn ? " checked" : "") + '></div>' +
       // (галочка «Использовать вай-фай соединение…» с 08.12 живёт на вкладке «Синхронизация», см. renderSettingsTabSync)
       // плавающие часы: окно поверх всех приложений умеет показывать только оболочка (NativeBridge: floatingClockGet / floatingClockSet)
@@ -22400,23 +22280,6 @@
         '</div>'
       ) +
       '</div>';
-
-    document.getElementById("settingsHourCb").addEventListener("change", function(){
-      var cb = this;
-      if(cb.checked){
-        openHourGoalModal();
-      } else {
-        cb.checked = true; // визуально отменяем, пока не подтвердят
-        openHourOffConfirmScreen();
-      }
-    });
-
-    var settingsHourNotesCb = document.getElementById("settingsHourNotesCb");
-    if(settingsHourNotesCb){
-      settingsHourNotesCb.addEventListener("change", function(){
-        setHourNotesEnabled(this.checked);
-      });
-    }
 
     document.getElementById("settingsShowAllTasksCb").addEventListener("change", function(){
       setShowAllTasksEnabled(this.checked);
@@ -22655,13 +22518,11 @@
   function renderSettingsTabSync(){
     var container = document.getElementById("settingsTabContent");
     if(!container) return;
-    var offlineModeOn = isOfflineMode();
     var fileSyncOn = getFileSyncEnabled();
     var booksSyncOn = getBooksSyncEnabled();
     container.innerHTML =
       '<div class="settings-gear-tab sync-tab">' +
       '<h3 class="common-tab-title">Синхронизация</h3>' +
-      '<div class="settings-row"><span>Заблокировать доступ в интернет</span><input type="checkbox" id="settingsOfflineModeCb"' + (offlineModeOn ? " checked" : "") + '></div>' +
       '<div class="settings-row"><span>Включить облачную синхронизацию изображений (может медленно работать на слабых устройствах)</span><input type="checkbox" id="settingsFileSyncCb"' + (fileSyncOn ? " checked" : "") + '></div>' +
       // синхронизация по Wi-Fi / точке доступа: сокеты и поиск устройств умеет только оболочка (NativeBridge: lanStart / lanRequest …).
       // Книги ходят ТОЛЬКО так — через интернет они не передаются совсем (08.12).
@@ -22752,12 +22613,6 @@
       document.getElementById("settingsSyncCreateBtn").addEventListener("click", function(){ openModal(); handleCreateCode(); });
       document.getElementById("settingsSyncJoinBtn").addEventListener("click", function(){ openModal(); renderJoinScreen(); });
     }
-
-    document.getElementById("settingsOfflineModeCb").addEventListener("change", function(){
-      setOfflineMode(this.checked);
-      if(this.checked) refreshStatusBase();      // значок «оффлайн»
-      else handleNetworkRestored();              // как при появлении сети: синк всего накопленного
-    });
 
     document.getElementById("settingsFileSyncCb").addEventListener("change", function(){
       setFileSyncEnabled(this.checked);
@@ -24063,28 +23918,10 @@
     scheduleSettingsViewportReconcile();
   });
 
-  // ===================== ДОПОЛНИТЕЛЬНЫЙ СЧЁТЧИК ЧАСОВ =====================
-  // Данные хранятся в том же общем state (синхронизируются по той же схеме {c,t} "побеждает более
-  // позднее время"). Каждая внесённая запись времени и каждый закрытый период (для режима "50") —
-  // это отдельный уникальный ключ вида "hourlog:..." / "hoursegment:...", поэтому при слиянии между
-  // устройствами записи просто объединяются — новой логики слияния не нужно.
-  var HOUR_GOAL_KEY = "__hourGoal";
-  var HOUR_MONTHS_KEY = "__hourMonthsToSeptember";
-  var HOUR_REAL_MONTHS_KEY = "__hourRealMonthsAtActivation";
-  var HOUR_MONTH_PERIOD_KEY = "__hourMonthPeriodStart";
-  var HOUR_YEAR_PERIOD_KEY = "__hourYearPeriodStart";
-  var HOUR_MONTH_DEFERRED_KEY = "__hourMonthDeferred";
-  var HOUR_YEAR_DEFERRED_KEY = "__hourYearDeferred";
-  var HOUR_NOTES_ENABLED_KEY = "__hourNotesEnabled";
-  var HOUR_SEGMENT_LABEL_MIN = 10; // сегмент/остаток меньше 10 часов — число не показываем
-
-  function getHourGoal(){ var r = state[HOUR_GOAL_KEY]; return (r && r.c) ? r.c : null; }
-  function isHourNotesEnabled(){ var r = state[HOUR_NOTES_ENABLED_KEY]; return !!(r && r.c); }
-  function setHourNotesEnabled(value){
-    state[HOUR_NOTES_ENABLED_KEY] = {c: value, t: Date.now()};
-    saveLocalStateNow();
-    scheduleCloudPush();
-  }
+  // ===================== КОММЕНТАРИИ ДНЕЙ =====================
+  // Комментарий дня живёт в заметке этого дня (см. ниже). Бывший раздел «Дополнительный счётчик часов» удалён целиком;
+  // здесь остались только комментарии дней, перенос старых комментариев в заметки, setHourState (его же использует mood.js)
+  // и кольца прогресса для виджетов.
 
   // ---- заметки дополнительного счётчика ("hournote:<началоДня>") ----
   // Один ключ на день — значение полностью перезаписывается при редактировании (в т.ч. между
@@ -24202,129 +24039,6 @@
     migrateHourNotesToNotes();
     if(n < 20) setTimeout(function(){ migrateHourNotesWhenReady(n + 1); }, 3000);
   }
-  function getMonthsToSeptember(){ var r = state[HOUR_MONTHS_KEY]; return (r && r.c) ? r.c : null; }
-  function getRealMonthsAtActivation(){ var r = state[HOUR_REAL_MONTHS_KEY]; return (r && r.c) ? r.c : null; }
-  function getMonthPeriodStart(){ var r = state[HOUR_MONTH_PERIOD_KEY]; return (r && r.c) ? r.c : null; }
-  function getYearPeriodStart(){ var r = state[HOUR_YEAR_PERIOD_KEY]; return (r && r.c) ? r.c : null; }
-
-  function formatHHMM(totalMinutes){
-    totalMinutes = Math.max(0, Math.round(totalMinutes));
-    var h = Math.floor(totalMinutes/60), m = totalMinutes % 60;
-    return h + ":" + (m < 10 ? "0" : "") + m;
-  }
-  // принимает "1.40", "01.40", "01,40", "1:50" и т.п. — разделитель не важен
-  function parseHourInput(raw){
-    raw = (raw || "").trim();
-    var m = raw.match(/^(\d{1,3})[.,:](\d{1,2})$/);
-    if(!m) return null;
-    var h = parseInt(m[1], 10), mi = parseInt(m[2], 10);
-    if(isNaN(h) || isNaN(mi) || mi > 59) return null;
-    return h * 60 + mi;
-  }
-
-  function sumHourLogsSince(sinceTs){
-    if(!sinceTs) return 0;
-    var total = 0;
-    Object.keys(state).forEach(function(k){
-      if(k.indexOf("hourlog:") === 0 && state[k] && typeof state[k].c === "number" && state[k].t >= sinceTs){
-        total += state[k].c;
-      }
-    });
-    return total;
-  }
-  // "стартовый" день для целей "Обзора" (см. sumHourLogMinutesDayFiltered ниже) — если за один
-  // календарный день суммарно внесено больше этого порога, весь день считается разовым вводом
-  // задним числом, а не реальным использованием в этот день
-  var HOUR_BASELINE_DAY_THRESHOLD_MINUTES = 16 * 60;
-  // группирует "сырые" hourlog: за [fromTs, toTs) по календарным дням и делит итог на обычные
-  // минуты и "стартовые" (день целиком превысил порог) — использовать ТОЛЬКО для статистики
-  // ("Обзор"); на сам счётчик и его прогресс (sumHourLogsSince выше) это не влияет
-  function sumHourLogMinutesDayFiltered(fromTs, toTs){
-    var perDay = {};
-    Object.keys(state).forEach(function(k){
-      if(k.indexOf("hourlog:") !== 0) return;
-      var rec = state[k];
-      if(!rec || typeof rec.c !== "number") return;
-      if(rec.t < fromTs || rec.t >= toTs) return;
-      var day = startOfDay(rec.t);
-      perDay[day] = (perDay[day] || 0) + rec.c;
-    });
-    var total = 0, baseline = 0;
-    Object.keys(perDay).forEach(function(dayKey){
-      if(perDay[dayKey] > HOUR_BASELINE_DAY_THRESHOLD_MINUTES) baseline += perDay[dayKey];
-      else total += perDay[dayKey];
-    });
-    return {total: total, baseline: baseline};
-  }
-  function addHourLogEntry(minutes){
-    var id = "hourlog:" + Date.now() + "-" + Math.random().toString(36).slice(2,8);
-    state[id] = {c: minutes, t: Date.now()};
-    saveLocalStateNow();
-    scheduleCloudPush();
-    refreshYearGridIfOpen();
-  }
-  // baselineMinutes — сколько из totalMinutes относится к "стартовым" дням этого периода (см.
-  // sumHourLogMinutesDayFiltered) — сохраняется вместе с сегментом, чтобы "Обзор" мог вычесть эту
-  // часть даже после того, как период закрылся и подневная разбивка исходных записей стала
-  // недоступна
-  function recordMonthSegment(periodStart, totalMinutes, baselineMinutes){
-    state["hoursegment:" + periodStart] = {c: totalMinutes, t: Date.now(), baseline: baselineMinutes || 0};
-    saveLocalStateNow();
-    scheduleCloudPush();
-  }
-  function getClosedMonthSegments(){
-    var list = [];
-    Object.keys(state).forEach(function(k){
-      if(k.indexOf("hoursegment:") === 0 && state[k] && typeof state[k].c === "number"){
-        list.push({periodStart: Number(k.slice("hoursegment:".length)), minutes: state[k].c});
-      }
-    });
-    list.sort(function(a,b){ return a.periodStart - b.periodStart; });
-    return list;
-  }
-  function sumYearMinutes(){
-    var yearStart = getYearPeriodStart();
-    if(!yearStart) return 0;
-    var total = getClosedMonthSegments()
-      .filter(function(s){ return s.periodStart >= yearStart; })
-      .reduce(function(a,s){ return a + s.minutes; }, 0);
-    total += sumHourLogsSince(getMonthPeriodStart());
-    return total;
-  }
-
-  function isNewCalendarMonth(sinceTs){
-    var since = new Date(sinceTs), now = new Date();
-    return (now.getFullYear() > since.getFullYear()) ||
-      (now.getFullYear() === since.getFullYear() && now.getMonth() > since.getMonth());
-  }
-  function computeNextSeptemberFirst(fromTs){
-    var d = new Date(fromTs);
-    var septThisYear = new Date(d.getFullYear(), 8, 1).getTime();
-    return (d.getTime() < septThisYear) ? septThisYear : new Date(d.getFullYear()+1, 8, 1).getTime();
-  }
-  // сколько реальных календарных месяцев осталось до ближайшего 1 сентября (текущий месяц считается
-  // за 1 целиком, независимо от числа)
-  function computeRealMonthsRemaining(fromTs){
-    var target = computeNextSeptemberFirst(fromTs);
-    var d = new Date(fromTs), t = new Date(target);
-    var months = (t.getFullYear() - d.getFullYear()) * 12 + (t.getMonth() - d.getMonth());
-    return Math.max(1, months);
-  }
-
-  // --- "наверстывание": сколько периодов выбрано сверх реально оставшихся ---
-  function getClosedSegmentsCountThisYear(){
-    var yearStart = getYearPeriodStart();
-    if(!yearStart) return 0;
-    return getClosedMonthSegments().filter(function(s){ return s.periodStart >= yearStart; }).length;
-  }
-  function getOverdueCatchUpCount(){
-    var chosen = getMonthsToSeptember(), real = getRealMonthsAtActivation();
-    if(!chosen || !real) return 0;
-    return Math.max(0, chosen - real);
-  }
-  function isInCatchUpMode(){
-    return getHourGoal() === 50 && getClosedSegmentsCountThisYear() < getOverdueCatchUpCount();
-  }
 
   // Шаг 9: setHourState — единственная точка мутации не только для ключей счётчика часов (HOUR_*),
   // но и для двух скалярных ключей настроения из mood.js (MOOD_FIRST_LOG_KEY,
@@ -24338,198 +24052,11 @@
     settingsShadowSet(key, value, t);
   }
 
-  function activateHourCounter(goal, monthsToSeptember){
-    var now = Date.now();
-    setHourState(HOUR_GOAL_KEY, goal);
-    setHourState(HOUR_MONTHS_KEY, goal === 50 ? monthsToSeptember : null);
-    setHourState(HOUR_YEAR_PERIOD_KEY, goal === 50 ? now : null);
-    setHourState(HOUR_REAL_MONTHS_KEY, goal === 50 ? computeRealMonthsRemaining(now) : null);
-    setHourState(HOUR_MONTH_PERIOD_KEY, now);
-    setHourState(HOUR_MONTH_DEFERRED_KEY, null);
-    setHourState(HOUR_YEAR_DEFERRED_KEY, null);
-    saveLocalStateNow();
-    scheduleCloudPush();
-    renderHourBars();
-    renderHourCounterMenu();
-  }
-  function deactivateHourCounter(){
-    setHourState(HOUR_GOAL_KEY, null);
-    setHourState(HOUR_MONTHS_KEY, null);
-    setHourState(HOUR_REAL_MONTHS_KEY, null);
-    setHourState(HOUR_MONTH_PERIOD_KEY, null);
-    setHourState(HOUR_YEAR_PERIOD_KEY, null);
-    setHourState(HOUR_MONTH_DEFERRED_KEY, null);
-    setHourState(HOUR_YEAR_DEFERRED_KEY, null);
-    pruneStaleHourLogs(Date.now() + 1);
-    saveLocalStateNow();
-    scheduleCloudPush();
-    renderHourBars();
-    renderHourCounterMenu();
-  }
-
-  // закрывает текущий период (режим "50"): в сегмент попадают только целые часы, а остаток минут
-  // переносится в начало следующего периода записи, старше нового periodStart, уже никогда не
-  // читаются никаким кодом (все подсчёты фильтруют по текущему periodStart) — их значения уже
-  // "законсервированы" в закрытом сегменте, поэтому их можно смело удалить локально: даже если ещё
-  // не до конца синхронизированное устройство "воскресит" такую запись при слиянии, она всё равно
-  // ни на что не повлияет, так как окажется раньше актуального periodStart
-  function pruneStaleHourLogs(beforeTs){
-    Object.keys(state).forEach(function(k){
-      if(k.indexOf("hourlog:") === 0 && state[k] && state[k].t < beforeTs){
-        delete state[k];
-      }
-    });
-  }
-
-  function closeCurrentMonthPeriodWithCarry(){
-    var periodStart = getMonthPeriodStart();
-    var totalMinutes = sumHourLogsSince(periodStart);
-    var wholeMinutes = Math.floor(totalMinutes/60) * 60;
-    var carryMinutes = totalMinutes - wholeMinutes;
-    // доля этого периода, приходящаяся на "стартовые" дни (см. sumHourLogMinutesDayFiltered) —
-    // считаем её ДО того, как сырые записи станут недоступны для подневного разбора, и сохраняем
-    // при сегменте
-    var baselineMinutes = Math.min(sumHourLogMinutesDayFiltered(periodStart, Date.now() + 1).baseline, wholeMinutes);
-    recordMonthSegment(periodStart, wholeMinutes, baselineMinutes);
-    var newStart = Date.now();
-    setHourState(HOUR_MONTH_PERIOD_KEY, newStart);
-    setHourState(HOUR_MONTH_DEFERRED_KEY, null);
-    if(carryMinutes > 0){
-      state["hourlog:" + newStart + "-carry"] = {c: carryMinutes, t: newStart};
-    }
-    // старые записи периода больше не удаляем сразу: они нужны для статистики за скользящий месяц
-    // (см. pruneOldHourLogsForStats) и больше не участвуют в подсчёте текущего периода — все суммы
-    // фильтруются по актуальному periodStart
-    saveLocalStateNow();
-    scheduleCloudPush();
-    renderHourBars();
-  }
-
-  function updateHourBarVisual(prefix, totalMinutes, goalMinutes){
-    var light = document.getElementById(prefix + "LightFill");
-    var dark = document.getElementById(prefix + "DarkFill");
-    if(!light || !dark || goalMinutes <= 0) return {lightPct:0, darkPct:0};
-    var lightPct = Math.min(100, (totalMinutes/goalMinutes)*100);
-    light.style.width = lightPct + "%";
-    var darkPct = 0;
-    if(totalMinutes > goalMinutes){
-      var over = totalMinutes - goalMinutes;
-      var rem = over % goalMinutes;
-      darkPct = (rem === 0) ? 100 : (rem/goalMinutes)*100;
-    }
-    dark.style.width = darkPct + "%";
-    return {lightPct: lightPct, darkPct: darkPct};
-  }
-
-  // размещает подписи "заполнено" / "не хватает" внутри их собственных зон бара
-  function positionZoneTexts(achievedElId, remainingElId, totalMinutes, goalMinutes, achievedLabel, remainingLabel){
-    var achievedEl = document.getElementById(achievedElId);
-    var remainingEl = document.getElementById(remainingElId);
-    if(!achievedEl || !remainingEl || goalMinutes <= 0) return;
-
-    if(totalMinutes <= goalMinutes){
-      var achievedPct = (totalMinutes/goalMinutes)*100;
-      achievedEl.style.left = "0%";
-      achievedEl.style.width = achievedPct + "%";
-      achievedEl.textContent = achievedLabel;
-
-      remainingEl.style.left = achievedPct + "%";
-      remainingEl.style.width = (100 - achievedPct) + "%";
-      remainingEl.textContent = (100 - achievedPct) > 0.5 ? remainingLabel : "";
-    } else {
-      // цель уже превышена — идёт "тёмный круг", подпись про остаток тут не нужна
-      var over = totalMinutes - goalMinutes;
-      var rem = over % goalMinutes;
-      var darkPct = (rem === 0) ? 100 : (rem/goalMinutes)*100;
-      achievedEl.style.left = "0%";
-      achievedEl.style.width = darkPct + "%";
-      achievedEl.textContent = achievedLabel;
-      remainingEl.style.width = "0%";
-      remainingEl.textContent = "";
-    }
-  }
-
-  function updateHourResetButtonVisibility(){
-    var btn = document.getElementById("hourMonthResetBtn");
-    if(!btn) return;
-    var goal = getHourGoal();
-    if(!goal){ btn.style.display = "none"; return; }
-    var yearDeferred = goal === 50 && state[HOUR_YEAR_DEFERRED_KEY] &&
-      state[HOUR_YEAR_DEFERRED_KEY].c === getYearPeriodStart();
-    var monthDeferred = goal !== 50 && state[HOUR_MONTH_DEFERRED_KEY] &&
-      state[HOUR_MONTH_DEFERRED_KEY].c === getMonthPeriodStart();
-    btn.textContent = "Сбросить счётчик";
-    btn.style.display = (yearDeferred || monthDeferred) ? "block" : "none";
-  }
-
-  function renderHourYearBar(){
-    var months = getMonthsToSeptember();
-    var yearStart = getYearPeriodStart();
-    var segHolder = document.getElementById("hourYearSegments");
-    if(!segHolder) return;
-    segHolder.innerHTML = "";
-    if(!months || !yearStart) return;
-
-    var targetMinutes = months * 50 * 60;
-    var closed = getClosedMonthSegments().filter(function(s){ return s.periodStart >= yearStart; });
-    var currentMinutes = sumHourLogsSince(getMonthPeriodStart());
-    var achievedMinutes = closed.reduce(function(a,s){ return a+s.minutes; }, 0) + currentMinutes;
-
-    // свёрнутый вид: заливка + 2 подписи (как у месячного бара), в целых часах
-    updateHourBarVisual("hourYear", achievedMinutes, targetMinutes);
-    positionZoneTexts(
-      "hourYearAchievedText", "hourYearRemainingText",
-      achievedMinutes, targetMinutes,
-      String(Math.round(achievedMinutes/60)),
-      String(Math.round(Math.max(0, targetMinutes-achievedMinutes)/60))
-    );
-
-    // развёрнутый вид: сегменты по месяцам + остаток
-    var segMinutesList = closed.map(function(s){ return s.minutes; });
-    segMinutesList.push(currentMinutes);
-    segMinutesList.forEach(function(minutes){
-      if(minutes <= 0) return;
-      var seg = document.createElement("div");
-      seg.className = "hour-year-segment";
-      seg.style.width = (targetMinutes > 0 ? (minutes/targetMinutes)*100 : 0) + "%";
-      var hoursVal = minutes/60;
-      seg.textContent = (hoursVal >= HOUR_SEGMENT_LABEL_MIN) ? Math.round(hoursVal) : "";
-      segHolder.appendChild(seg);
-    });
-    var remainingMinutes = Math.max(0, targetMinutes - achievedMinutes);
-    if(remainingMinutes > 0){
-      var rem = document.createElement("div");
-      rem.className = "hour-year-remaining";
-      rem.style.width = (targetMinutes > 0 ? (remainingMinutes/targetMinutes)*100 : 0) + "%";
-      var remHours = remainingMinutes/60;
-      rem.textContent = (remHours >= HOUR_SEGMENT_LABEL_MIN) ? Math.round(remHours) : "";
-      segHolder.appendChild(rem);
-    }
-  }
-
-  // Кольца для карточек «прогресс-бары» в виджетах (widgets.js, dep getProgress): те же числа, что в панели «Прогресс» — чтение Библии,
-  // часы за месяц, часы за год (цель 50 часов) и личные цели с задачами. Цели без задач не показываются.
   function widgetProgressRings(){
     var out = [];
     try{
       var tc = TOTAL_CHAPTERS || 0;
       out.push({ label: "Чтение Библии", detail: totalChecked + " из " + tc + " глав", frac: tc ? totalChecked / tc : 0 });
-    }catch(e){}
-    try{
-      var goal = getHourGoal();
-      if(goal){
-        var monthMin = sumHourLogsSince(getMonthPeriodStart() || Date.now());
-        out.push({ label: "Часы за месяц", detail: formatHHMM(monthMin) + " из " + goal + " ч", frac: goal > 0 ? monthMin / (goal * 60) : 0 });
-        if(goal === 50){
-          var months = getMonthsToSeptember(), yearStart = getYearPeriodStart();
-          if(months && yearStart){
-            var target = months * 50 * 60;
-            var closed = getClosedMonthSegments().filter(function(s){ return s.periodStart >= yearStart; });
-            var ach = closed.reduce(function(a, s){ return a + s.minutes; }, 0) + monthMin;
-            out.push({ label: "Часы за год", detail: Math.round(ach / 60) + " из " + Math.round(target / 60) + " ч", frac: target > 0 ? ach / target : 0 });
-          }
-        }
-      }
     }catch(e){}
     try{
       getAllGoals().forEach(function(g){
@@ -24541,489 +24068,6 @@
     }catch(e){}
     return out;
   }
-
-  function renderHourBars(){
-    var goal = getHourGoal();
-    var monthWrap = document.getElementById("hourMonthWrap");
-    var yearWrap = document.getElementById("hourYearWrap");
-    if(!goal){
-      if(monthWrap) monthWrap.classList.remove("visible");
-      if(yearWrap) yearWrap.classList.remove("visible");
-      return;
-    }
-    if(monthWrap) monthWrap.classList.add("visible");
-    var periodStart = getMonthPeriodStart() || Date.now();
-    var monthMinutes = sumHourLogsSince(periodStart);
-    var goalMinutes = goal*60;
-    updateHourBarVisual("hourMonth", monthMinutes, goalMinutes);
-    positionZoneTexts(
-      "hourMonthAchievedText", "hourMonthRemainingText",
-      monthMinutes, goalMinutes,
-      formatHHMM(monthMinutes),
-      formatHHMM(Math.max(0, goalMinutes-monthMinutes))
-    );
-    updateHourResetButtonVisibility();
-
-    if(goal === 50){
-      if(yearWrap) yearWrap.classList.add("visible");
-      renderHourYearBar();
-    } else if(yearWrap){
-      yearWrap.classList.remove("visible");
-    }
-  }
-
-  // Поле комментария за сегодня над счётчиком часов. Короткий текст правится здесь. Если сегодняшний комментарий уже длинный,
-  // поле скрыто, вместо него превью и кнопка «Открыть в редакторе»; если текст разрастается во время набора, под полем
-  // появляется подсказка с той же кнопкой (она сохраняет написанное в заметку и открывает её).
-  function setupHourNoteLongUi(noteInput, todayNote){
-    var holder = document.getElementById("hourMonthNoteLong");
-    if(!holder){
-      holder = document.createElement("div");
-      holder.id = "hourMonthNoteLong";
-      holder.className = "hour-note-long";
-      holder.style.display = "none";
-      holder.addEventListener("click", function(e){ e.stopPropagation(); });
-      noteInput.parentNode.appendChild(holder);
-      noteInput.addEventListener("input", function(){ syncHourNoteHint(noteInput); });
-    }
-    var today = startOfDay(Date.now());
-    if(noteInput.style.display !== "none" && todayNote && !isShortDayNote(todayNote)){
-      noteInput.setAttribute("data-long", "1");
-      noteInput.style.display = "none";
-      holder.innerHTML =
-        '<div class="hour-note-long-preview">' + escapeHtml(todayNote.slice(0, DAY_NOTE_SHORT_CHARS * 2)) + '</div>' +
-        '<button type="button" class="year-day-note-open-btn">' + PENCIL_ICON_SVG + ' Открыть в редакторе</button>';
-      holder.style.display = "";
-      holder.querySelector("button").addEventListener("click", function(){
-        closeHourInputOverlay("hourMonth");
-        openDayNoteInEditor(today);
-      });
-      return;
-    }
-    noteInput.removeAttribute("data-long");
-    holder.style.display = "none";
-    holder.innerHTML = "";
-    syncHourNoteHint(noteInput);
-  }
-  function syncHourNoteHint(noteInput){
-    var holder = document.getElementById("hourMonthNoteLong");
-    if(!holder || noteInput.getAttribute("data-long") === "1") return;
-    if(isShortDayNote(noteInput.value)){
-      holder.style.display = "none";
-      holder.innerHTML = "";
-      return;
-    }
-    if(holder.style.display === "none" || !holder.firstChild){
-      holder.innerHTML =
-        '<span>Длинный текст удобнее в редакторе.</span> <button type="button" class="year-day-note-open-btn">' + PENCIL_ICON_SVG + ' Открыть в редакторе</button>';
-      holder.style.display = "";
-      holder.querySelector("button").addEventListener("click", function(){
-        var text = noteInput.value;
-        closeHourInputOverlay("hourMonth");
-        openDayNoteInEditor(startOfDay(Date.now()), text);
-      });
-    }
-  }
-  function closeHourInputOverlay(prefix){
-    var overlay = document.getElementById(prefix + "Overlay");
-    if(overlay) overlay.classList.remove("open");
-  }
-  function toggleHourInputOverlay(prefix){
-    var overlay = document.getElementById(prefix + "Overlay");
-    if(!overlay) return;
-    overlay.classList.toggle("open");
-    if(overlay.classList.contains("open")){
-      var input = document.getElementById(prefix + "Input");
-      if(input){ input.value = ""; input.style.borderColor = ""; }
-      // поле комментария за сегодня: показываем только если функция включена в настройках, и сразу
-      // подставляем уже существующий текст — чтобы повторное открытие бара за тот же день позволяло
-      // его редактировать, а не затирать новым
-      if(prefix === "hourMonth"){
-        var noteInput = document.getElementById("hourMonthNoteInput");
-        if(noteInput){
-          var notesOn = isHourNotesEnabled();
-          migrateHourNotesToNotes();
-          var todayNote = notesOn ? getHourNoteForDay(startOfDay(Date.now())) : "";
-          noteInput.style.display = notesOn ? "block" : "none";
-          noteInput.style.borderColor = "";
-          noteInput.value = todayNote;
-          setupHourNoteLongUi(noteInput, todayNote);
-        }
-      }
-      if(input) input.focus();
-    }
-  }
-  function confirmHourInput(prefix){
-    var input = document.getElementById(prefix + "Input");
-    if(!input) return;
-    var rawValue = input.value;
-    var hasRawValue = rawValue.trim().length > 0;
-    var minutes = parseHourInput(rawValue);
-
-    var notesOn = (prefix === "hourMonth") && isHourNotesEnabled();
-    var noteInput = notesOn ? document.getElementById("hourMonthNoteInput") : null;
-    // у длинного комментария поле скрыто и заметку не меняет (она правится только в редакторе)
-    if(noteInput && noteInput.getAttribute("data-long") === "1"){ notesOn = false; noteInput = null; }
-    var noteText = noteInput ? noteInput.value : "";
-    var hasNoteText = notesOn && noteText.trim().length > 0;
-
-    // часы введены, но не разобрались — явная ошибка формата
-    if(hasRawValue && (minutes === null || minutes <= 0)){
-      input.style.borderColor = "#b0432e";
-      return;
-    }
-    // ничего не введено вовсе — ни часов, ни (при включённой функции) заметки
-    if(!hasRawValue && !hasNoteText){
-      input.style.borderColor = "#b0432e";
-      if(noteInput) noteInput.style.borderColor = "#b0432e";
-      return;
-    }
-
-    if(hasRawValue) addHourLogEntry(minutes);
-    if(notesOn) setHourNoteForDay(startOfDay(Date.now()), noteText);
-
-    closeHourInputOverlay(prefix);
-    renderHourBars();
-    // режим "50" с выбранным числом месяцев больше реального — при каждом внесении времени, пока не
-    // наверстали "просроченные" периоды, снова спрашиваем про переход к следующему месяцу
-    if(isInCatchUpMode() && !modalOverlay.classList.contains("open")){
-      showHourMonthEndDialog(getMonthPeriodStart());
-    }
-  }
-
-  // --- диалоги окончания месяца / года (тот же стиль, что у окна синхронизации) ---
-  function showHourMonthEndDialog(periodStart){
-    if(modalOverlay.classList.contains("open")) return;
-    var totalMinutes = sumHourLogsSince(periodStart);
-    var isYearMode = getHourGoal() === 50;
-    modalBox.innerHTML =
-      modalHeader("Месяц закончился - " + formatHHMM(totalMinutes),
-        isYearMode ? "Перейти к следующему месяцу?" : "Обнулить счётчик?") +
-      '<button class="modal-btn primary" id="mHourMonthYes">Да</button>' +
-      '<button class="modal-btn" id="mHourMonthNo">Нет</button>';
-    bindClose();
-    modalOverlay.classList.add("open");
-    document.getElementById("mHourMonthYes").addEventListener("click", function(){
-      if(isYearMode){
-        closeCurrentMonthPeriodWithCarry();
-      } else {
-        deactivateHourCounter();
-      }
-      closeModal();
-    });
-    document.getElementById("mHourMonthNo").addEventListener("click", function(){
-      setHourState(HOUR_MONTH_DEFERRED_KEY, periodStart);
-      saveLocalStateNow(); scheduleCloudPush();
-      updateHourResetButtonVisibility();
-      closeModal();
-    });
-  }
-
-  function showHourYearEndDialog(yearStart){
-    if(modalOverlay.classList.contains("open")) return;
-    var totalMinutes = sumYearMinutes();
-    modalBox.innerHTML =
-      modalHeader("Год окончен - " + Math.round(totalMinutes/60) + " часов", "Сбросить счётчик?") +
-      '<button class="modal-btn primary" id="mHourYearYes">Да</button>' +
-      '<button class="modal-btn" id="mHourYearNo">Нет</button>';
-    bindClose();
-    modalOverlay.classList.add("open");
-    document.getElementById("mHourYearYes").addEventListener("click", function(){
-      deactivateHourCounter();
-      closeModal();
-    });
-    document.getElementById("mHourYearNo").addEventListener("click", function(){
-      setHourState(HOUR_YEAR_DEFERRED_KEY, yearStart);
-      saveLocalStateNow(); scheduleCloudPush();
-      updateHourResetButtonVisibility();
-      closeModal();
-    });
-  }
-
-  function resolveDeferredHourReset(){
-    var goal = getHourGoal();
-    if(!goal) return;
-    var yearDeferred = goal === 50 && state[HOUR_YEAR_DEFERRED_KEY] &&
-      state[HOUR_YEAR_DEFERRED_KEY].c === getYearPeriodStart();
-    if(yearDeferred){ deactivateHourCounter(); return; }
-    var monthDeferred = state[HOUR_MONTH_DEFERRED_KEY] &&
-      state[HOUR_MONTH_DEFERRED_KEY].c === getMonthPeriodStart();
-    if(monthDeferred){
-      if(goal === 50){
-        closeCurrentMonthPeriodWithCarry();
-      } else {
-        deactivateHourCounter();
-      }
-    }
-  }
-
-  // календарные границы (реальное 1 число месяца / 1 сентября) — отдельно от "наверстывания",
-  // которое привязано не к календарю, а к вводу часов
-  function checkHourBoundaries(){
-    pruneOldHourLogsForStats();
-    var goal = getHourGoal();
-    if(!goal || modalOverlay.classList.contains("open")) return;
-    var periodStart = getMonthPeriodStart();
-    if(periodStart && isNewCalendarMonth(periodStart)){
-      var monthDeferredRec = state[HOUR_MONTH_DEFERRED_KEY];
-      if(!(monthDeferredRec && monthDeferredRec.c === periodStart)){
-        showHourMonthEndDialog(periodStart);
-        return;
-      }
-    }
-    if(goal === 50){
-      var yearStart = getYearPeriodStart();
-      if(yearStart && Date.now() >= computeNextSeptemberFirst(yearStart)){
-        var yearDeferredRec = state[HOUR_YEAR_DEFERRED_KEY];
-        if(!(yearDeferredRec && yearDeferredRec.c === yearStart)){
-          showHourYearEndDialog(yearStart);
-        }
-      }
-    }
-  }
-
-  // --- меню в подвале ("Дополнительный счётчик" / "Убрать дополнительный счётчик") ---
-  function renderHourCounterMenu(){
-    var row = document.getElementById("hourCounterMenuRow");
-    if(!row) return;
-    if(getHourGoal()){
-      row.innerHTML = '<button class="version-history-item" id="hourCounterRemoveBtn" style="color:#8a2f1c;">Убрать дополнительный счётчик</button>';
-      document.getElementById("hourCounterRemoveBtn").addEventListener("click", openRemoveHourCounterConfirm);
-    } else {
-      row.innerHTML = '<button class="version-history-item" id="hourCounterAddBtn">Дополнительный счётчик</button>';
-      document.getElementById("hourCounterAddBtn").addEventListener("click", openHourGoalModal);
-    }
-  }
-
-  function openHourGoalModal(){
-    openSettingsScreen(function(c){
-      c.innerHTML =
-        '<div class="settings-gear-tab">' +
-        '<h3 class="common-tab-title">Дополнительный счётчик</h3>' +
-        '<div class="modal-btn-grid">' +
-          '<button id="mHour15">15</button>' +
-          '<button id="mHour30">30</button>' +
-          '<button id="mHour50">50</button>' +
-        '</div>' +
-        settingsScreenBackBtnHtml("Отмена") +
-        '</div>';
-      document.getElementById("screenBackBtn").addEventListener("click", leaveSettingsScreen);
-      document.getElementById("mHour15").addEventListener("click", function(){ activateHourCounter(15, null); leaveSettingsScreen(); });
-      document.getElementById("mHour30").addEventListener("click", function(){ activateHourCounter(30, null); leaveSettingsScreen(); });
-      document.getElementById("mHour50").addEventListener("click", openMonthsToSeptemberModal);
-    });
-  }
-
-  function openMonthsToSeptemberModal(){
-    openSettingsScreen(function(c){
-      var buttons = "";
-      for(var i = 1; i <= 12; i++){ buttons += '<button data-months="' + i + '">' + i + '</button>'; }
-      c.innerHTML =
-        '<div class="settings-gear-tab">' +
-        '<h3 class="common-tab-title">Выберите количество месяцев до сентября</h3>' +
-        '<div class="modal-btn-grid">' + buttons + '</div>' +
-        settingsScreenBackBtnHtml("Назад") +
-        '</div>';
-      document.getElementById("screenBackBtn").addEventListener("click", openHourGoalModal);
-      Array.prototype.forEach.call(c.querySelectorAll("[data-months]"), function(btn){
-        btn.addEventListener("click", function(){
-          activateHourCounter(50, Number(btn.getAttribute("data-months")));
-          leaveSettingsScreen();
-        });
-      });
-    });
-  }
-
-  function openHourOffConfirmScreen(){
-    openSettingsScreen(function(c){
-      c.innerHTML =
-        '<div class="settings-gear-tab">' +
-        '<h3 class="common-tab-title">Весь прогресс будет потерян. Уверены?</h3>' +
-        '<button class="modal-btn primary" id="mSHourYes">Да</button>' +
-        '<button class="modal-btn" id="mSHourNo" style="margin-top:10px;">Нет</button>' +
-        '</div>';
-      document.getElementById("mSHourYes").addEventListener("click", function(){
-        deactivateHourCounter();
-        leaveSettingsScreen();
-      });
-      document.getElementById("mSHourNo").addEventListener("click", leaveSettingsScreen);
-    });
-  }
-
-  // ---- статистика за скользящий календарный месяц (независимо от того,
-  // когда закрывался текущий период счётчика) ----
-
-  // начало окна хранения: сегодняшняя дата минус 1 календарный месяц, 00:00
-  function getStatsCutoffTs(){
-    var d = new Date();
-    d.setHours(0,0,0,0);
-    d.setMonth(d.getMonth() - 1);
-    return d.getTime();
-  }
-
-  // записи старше скользящего месяца нигде не нужны (ни локально, ни в облаке) — удаляем их и, если
-  // что-то удалили, отправляем изменение дальше очистка касается ТОЛЬКО "сырых" записей hourlog:
-  // (детальная история для дневной статистики месячного счётчика). Годовой счётчик хранит данные
-  // отдельно, по одному числу на закрытый месяц, в ключах "hoursegment:" — они этой функцией не
-  // затрагиваются и не удаляются никогда. Прежде чем удалить "сырую" запись, её минуты суммируются
-  // в постоянный (никогда не удаляемый) итог за день — "hourday:<началоДня>" — по одному числу на
-  // день, без деталей по отдельным записям. Это даёт компактную историю на много лет вперёд (нужную
-  // для карты дней года — см. ниже), не раздувая state детальными логами старше скользящего месяца.
-  // Везде в этом файле удаление записи state — это `{c:null, t:...}` (см. deleteTaskPermanently и
-  // комментарии "тумбстоун" выше), а не полное исчезновение ключа: только так mergeStates узнаёт,
-  // что запись именно УДАЛИЛИ, а не "её никогда не было". Здесь же ключ выкидывался целиком — и вот
-  // что происходило на КАЖДОЙ загрузке: checkHourBoundaries() (вызов из раздела "ЗАПУСК" ниже)
-  // выполняется СИНХРОННО сразу при старте скрипта, а самый первый doCloudSync() (см. выше,
-  // `if(syncId) doCloudSync();`) в этот момент ещё ждёт ответ сети (fetch асинхронный) — то есть
-  // эта функция всегда успевает удалить устаревшую hourlog:-запись из state ДО того, как придёт
-  // cloudData. Когда GET наконец приходит и mergeStates(state, cloudData) сливает их: раз в
-  // ЛОКАЛЬНОМ state ключа уже нет (удалили только что), а в cloudData он ЕЩЁ есть (сервер про
-  // удаление не знает — это был не тумбстоун, а просто исчезновение ключа, отправить в PATCH такое
-  // "удаление" нечем), merge берёт `(l||c)` → ЦЕЛИКОМ ВОССТАНАВЛИВАЕТ запись из облака. На
-  // СЛЕДУЮЩЕЙ загрузке она снова "старше месяца", снова прибавляется к hourday (ВТОРОЙ раз,
-  // задваивая минуты) и снова "удаляется" тем же способом — бесконечный цикл, который каждый раз
-  // рождает новый hourday с новым t и гонит его в облако, даже если пользователь вообще ничего не
-  // делал. Фикс — тумбстоун (`c:null`), как везде: у него есть t, mergeStates честно выбирает более
-  // новую версию по last-write-wins, и после первого успешного цикла синхронизации тумбстоун
-  // одинаков и локально, и в облаке — восстанавливать уже нечего. Заодно — не трогаем запись
-  // повторно, если она уже тумбстоун (rec.c === null): иначе даже с тумбстоуном мы бы каждый раз
-  // ставили ей новый t просто так, и трафик продолжил бы уходить впустую.
-  function pruneOldHourLogsForStats(){
-    var cutoff = getStatsCutoffTs();
-    var removed = false;
-    var dayTotals = {};
-    Object.keys(state).forEach(function(k){
-      if(k.indexOf("hourlog:") !== 0) return;
-      var rec = state[k];
-      if(!rec || typeof rec.t !== "number" || rec.t >= cutoff) return;
-      if(rec.c === null || rec.c === undefined) return; // уже тумбстоун — трогать незачем
-      if(typeof rec.c === "number"){
-        var day = startOfDay(rec.t);
-        dayTotals[day] = (dayTotals[day] || 0) + rec.c;
-      }
-      state[k] = {c: null, t: Date.now()}; // тумбстоун, а не delete — см. пояснение выше
-      removed = true;
-    });
-    Object.keys(dayTotals).forEach(function(day){
-      var key = "hourday:" + day;
-      var existing = state[key];
-      var prevMinutes = (existing && typeof existing.c === "number") ? existing.c : 0;
-      state[key] = {c: prevMinutes + dayTotals[day], t: Date.now()};
-    });
-    if(removed){
-      saveLocalStateNow();
-      scheduleCloudPush();
-    }
-  }
-
-  // накопленное с начала месяца время, сгруппированное по датам, где были записи, за последний
-  // календарный месяц (не привязано к текущему периоду счётчика — переход на новый период данные не
-  // стирает). для каждой даты хранится массив накопленных значений на момент каждой отдельной
-  // записи этого дня, от новых к старым.
-  function getMonthCumulativeStats(){
-    var cutoff = getStatsCutoffTs();
-    var entries = [];
-    Object.keys(state).forEach(function(k){
-      if(k.indexOf("hourlog:") === 0 && state[k] && typeof state[k].c === "number" && state[k].t >= cutoff){
-        entries.push({minutes: state[k].c, t: state[k].t});
-      }
-    });
-    entries.sort(function(a,b){ return a.t - b.t; });
-    function pad2(n){ return (n < 10 ? "0" : "") + n; }
-    var days = [];
-    var running = 0;
-    var lastKey = null;
-    entries.forEach(function(e){
-      running += e.minutes;
-      var d = new Date(e.t);
-      var key = d.getFullYear() + "-" + d.getMonth() + "-" + d.getDate();
-      if(key !== lastKey){
-        days.push({label: pad2(d.getDate()) + "." + pad2(d.getMonth() + 1), values: []});
-        lastKey = key;
-      }
-      days[days.length - 1].values.push(running);
-    });
-    days.forEach(function(day){ day.values.reverse(); }); // внутри дня — новые записи сверху
-    days.reverse(); // дни — от новых к старым
-    return days;
-  }
-
-  function hourStatsRowHtml(label, minutes, mark, extraClass){
-    return '<div class="settings-row hour-stats-row' + (extraClass ? " " + extraClass : "") + '">' +
-      '<span class="hour-stats-left"><span class="hour-stats-mark">' + (mark ? "*" : "") + '</span><span>' + label + '</span></span>' +
-      '<span>' + formatHHMM(minutes) + '</span>' +
-    '</div>';
-  }
-
-  function openHourMonthStatsModal(){
-    if(modalOverlay.classList.contains("open")) return;
-    pruneOldHourLogsForStats();
-    var days = getMonthCumulativeStats();
-    var body = days.length ? days.map(function(day, idx){
-      var hasMultiple = day.values.length > 1;
-      if(!hasMultiple){
-        return hourStatsRowHtml(day.label, day.values[0], false);
-      }
-      var collapsed = hourStatsRowHtml(day.label, day.values[0], true, "hour-stats-toggle");
-      var expandedRows = day.values.map(function(v){
-        return hourStatsRowHtml(day.label, v, false, "hour-stats-toggle");
-      }).join("");
-      return '<div class="hour-stats-day" data-day="' + idx + '">' +
-        '<div class="hour-stats-collapsed">' + collapsed + '</div>' +
-        '<div class="hour-stats-expanded" style="display:none;">' + expandedRows + '</div>' +
-      '</div>';
-    }).join("") : '<div class="version-history-empty">За последний месяц пока нет записей.</div>';
-    modalBox.innerHTML = modalHeader("Статистика за месяц") + body;
-    bindClose();
-    modalOverlay.classList.add("open");
-    Array.prototype.forEach.call(modalBox.querySelectorAll(".hour-stats-day"), function(dayEl){
-      var collapsed = dayEl.querySelector(".hour-stats-collapsed");
-      var expanded = dayEl.querySelector(".hour-stats-expanded");
-      collapsed.addEventListener("click", function(){
-        collapsed.style.display = "none";
-        expanded.style.display = "block";
-      });
-      Array.prototype.forEach.call(expanded.querySelectorAll(".hour-stats-row"), function(row){
-        row.addEventListener("click", function(){
-          expanded.style.display = "none";
-          collapsed.style.display = "block";
-        });
-      });
-    });
-  }
-
-  function openRemoveHourCounterConfirm(){
-    modalBox.innerHTML =
-      modalHeader("Весь прогресс будет потерян. Уверены?") +
-      '<button class="modal-btn primary" id="mHourRemoveYes">Да</button>' +
-      '<button class="modal-btn" id="mHourRemoveNo">Нет</button>';
-    bindClose();
-    modalOverlay.classList.add("open");
-    document.getElementById("mHourRemoveYes").addEventListener("click", function(){ deactivateHourCounter(); closeModal(); });
-    document.getElementById("mHourRemoveNo").addEventListener("click", closeModal);
-  }
-
-  // --- обработчики баров ---
-  var hourMonthBar = document.getElementById("hourMonthBar");
-  if(hourMonthBar) hourMonthBar.addEventListener("click", function(){ toggleHourInputOverlay("hourMonth"); });
-  var hourMonthInput = document.getElementById("hourMonthInput");
-  if(hourMonthInput){
-    hourMonthInput.addEventListener("click", function(e){ e.stopPropagation(); });
-    hourMonthInput.addEventListener("keydown", function(e){ if(e.key === "Enter") confirmHourInput("hourMonth"); });
-  }
-  var hourMonthNoteInput = document.getElementById("hourMonthNoteInput");
-  if(hourMonthNoteInput) hourMonthNoteInput.addEventListener("click", function(e){ e.stopPropagation(); });
-  var hourMonthConfirm = document.getElementById("hourMonthConfirm");
-  if(hourMonthConfirm) hourMonthConfirm.addEventListener("click", function(e){ e.stopPropagation(); confirmHourInput("hourMonth"); });
-  var hourMonthCancel = document.getElementById("hourMonthCancel");
-  if(hourMonthCancel) hourMonthCancel.addEventListener("click", function(e){ e.stopPropagation(); closeHourInputOverlay("hourMonth"); });
-  var hourMonthInfo = document.getElementById("hourMonthInfo");
-  if(hourMonthInfo) hourMonthInfo.addEventListener("click", function(e){ e.stopPropagation(); openHourMonthStatsModal(); });
-  var hourMonthResetBtn = document.getElementById("hourMonthResetBtn");
-  if(hourMonthResetBtn) hourMonthResetBtn.addEventListener("click", function(e){ e.stopPropagation(); resolveDeferredHourReset(); });
-  var hourYearBar = document.getElementById("hourYearBar");
-  if(hourYearBar) hourYearBar.addEventListener("click", function(){ hourYearBar.classList.toggle("expanded"); });
-
   // ===================== КАРТА ДНЕЙ ГОДА =====================
   // Компактная сетка "один квадратик = один день", как в GitHub-графике коммитов, но не привязана к
   // календарному году — это скользящее окно за последние 365 дней, заканчивающееся сегодняшним
@@ -25032,10 +24076,6 @@
   // видам активности за этот день:
   // - чтение хотя бы одной главы (ключи вида "БукваКниги|Номер", т.е. содержащие "|" — см.
   //   buildExportData);
-  // - дополнительный счётчик: подробные записи "hourlog:" хранятся только примерно за последний
-  //   скользящий месяц, но при их устаревании минуты сохраняются в постоянный итог за день
-  //   "hourday:" (см. pruneOldHourLogsForStats) — поэтому для любых дней, включая старые, наличие
-  //   служения всё равно учитывается;
   // - выполненная задача в прогресс-баре личной цели (записи "goalcompletion:" — не удаляются
   //   никогда, переживают удаление самой цели);
   // - отмеченная задача во вкладках задач (записи "taskcompletion:" — тоже не удаляются никогда,
@@ -25069,29 +24109,6 @@
     return byDay;
   }
 
-  // сколько минут дополнительного счётчика записано в каждый день: "сырые" hourlog: (последний
-  // скользящий месяц, см. pruneOldHourLogsForStats) + постоянные "hourday:" итоги за более старые
-  // дни (создаются той же функцией при удалении устаревших "сырых" записей) — вместе они дают
-  // полную историю без ограничения в месяц.
-  function getServiceMinutesByDay(){
-    var byDay = {};
-    Object.keys(state).forEach(function(k){
-      if(k.indexOf("hourlog:") === 0){
-        var rec = state[k];
-        if(!rec || typeof rec.c !== "number") return;
-        var day = startOfDay(rec.t);
-        byDay[day] = (byDay[day] || 0) + rec.c;
-      } else if(k.indexOf("hourday:") === 0){
-        var rec2 = state[k];
-        if(!rec2 || typeof rec2.c !== "number") return;
-        var day2 = Number(k.slice("hourday:".length));
-        if(isNaN(day2)) return;
-        byDay[day2] = (byDay[day2] || 0) + rec2.c;
-      }
-    });
-    return byDay;
-  }
-
   // список выполненных задач по личным целям в каждый день (ключи "goalcompletion:", независимая
   // запись — не пропадает из истории, даже если саму цель потом удалили или переиспользовали)
   function getGoalCompletionsByDay(){
@@ -25111,7 +24128,6 @@
   // — воскресенье) с обеих сторон.
   function buildYearGridMarkup(){
     var readingByDay = getReadingCountsByDay();
-    var serviceByDay = getServiceMinutesByDay();
     var goalsByDay = getGoalCompletionsByDay();
     var tasksByDay = getTaskCompletionsByDay();
 
@@ -25164,10 +24180,9 @@
           cls += " future";
         } else {
           var chapters = readingByDay[dayTs] || 0;
-          var minutes = serviceByDay[dayTs] || 0;
           var goalsDone = goalsByDay[dayTs] || [];
           var tasksDone = tasksByDay[dayTs] || [];
-          var kinds = (chapters > 0 ? 1 : 0) + (minutes > 0 ? 1 : 0) + (goalsDone.length > 0 ? 1 : 0) + (tasksDone.length > 0 ? 1 : 0);
+          var kinds = (chapters > 0 ? 1 : 0) + (goalsDone.length > 0 ? 1 : 0) + (tasksDone.length > 0 ? 1 : 0);
           if(kinds >= 3) cls += " darkest";
           else if(kinds === 2) cls += " dark";
           else if(kinds === 1) cls += " light";
@@ -25582,7 +24597,7 @@
       '<div class="year-grid-legend-top">' +
         '<div class="year-grid-legend-top-title">Как читать карту</div>' +
         '<div class="year-grid-legend-row"><span class="year-grid-v-cell"></span><span>— в этот день отметок нет</span></div>' +
-        '<div class="year-grid-legend-row"><span class="year-grid-v-cell light"></span><span>— один вид активности: чтение, доп. счётчик, задача цели или выполненная задача</span></div>' +
+        '<div class="year-grid-legend-row"><span class="year-grid-v-cell light"></span><span>— один вид активности: чтение, задача цели или выполненная задача</span></div>' +
         '<div class="year-grid-legend-row"><span class="year-grid-v-cell dark"></span><span>— два вида активности в один день</span></div>' +
         '<div class="year-grid-legend-row"><span class="year-grid-v-cell darkest"></span><span>— три и более видов активности в один день</span></div>' +
       '</div>';
@@ -25654,7 +24669,7 @@
   }
 
   // если вкладка карты сейчас открыта — перерисовать её немедленно, чтобы только что отмеченное
-  // чтение/доп. счётчик/настроение было видно сразу
+  // чтение/настроение было видно сразу
   function refreshYearGridIfOpen(){
     var yearBtn = document.getElementById("settingsTabYearBtn");
     // на вкладке «Карта дней года» сейчас может быть карта привычки/настроений (список в заголовке, mapsnav.js) — её не затираем
@@ -28569,7 +27584,7 @@
   var claudeInboxPollTimer = null, claudeInboxPollBusy = false, claudeInboxPullAt = {};
   function claudeInboxPollWanted(){
     try{
-      return !!syncId && claudeIsMainDevice() && !isOfflineMode() && (typeof document === "undefined" || document.visibilityState !== "hidden");
+      return !!syncId && claudeIsMainDevice() && (typeof document === "undefined" || document.visibilityState !== "hidden");
     }catch(e){ return false; }
   }
   function claudeInboxPollSync(){
@@ -30061,49 +29076,6 @@
     });
     return count;
   }
-  // сырые "hourlog:" хранятся ~месяц (см. pruneOldHourLogsForStats), но НЕ удаляются сразу при
-  // закрытии месячного периода (годовой режим "50 часов к сентябрю") — поэтому одни и те же минуты
-  // могут быть видны и как "сырые" записи, и как уже закрытый сегмент "hoursegment:" за тот же
-  // период. Чтобы не посчитать их дважды, "сырые" записи учитываются только начиная с даты открытия
-  // ТЕКУЩЕГО периода (getMonthPeriodStart) — всё, что раньше, уже представлено соответствующим
-  // сегментом.
-  // "стартовый" день исключения (см. sumHourLogMinutesDayFiltered выше) — применяется и к текущему
-  // (ещё не закрытому) периоду "на лету", и к уже закрытым сегментам.
-  function getHourSegmentBoundaries(){
-    var starts = [];
-    Object.keys(state).forEach(function(k){
-      if(k.indexOf("hoursegment:") === 0){
-        var s = Number(k.slice("hoursegment:".length));
-        if(!isNaN(s)) starts.push(s);
-      }
-    });
-    var current = getMonthPeriodStart();
-    if(current) starts.push(current);
-    starts.sort(function(a,b){ return a - b; });
-    return starts;
-  }
-  function getSegmentBaselineMinutes(segStart, segTotal){
-    var rec = state["hoursegment:" + segStart];
-    if(rec && typeof rec.baseline === "number") return Math.min(rec.baseline, segTotal);
-    var boundaries = getHourSegmentBoundaries();
-    var idx = boundaries.indexOf(segStart);
-    var upper = (idx !== -1 && idx + 1 < boundaries.length) ? boundaries[idx+1] : (getMonthPeriodStart() || (Date.now() + 1));
-    return Math.min(sumHourLogMinutesDayFiltered(segStart, upper).baseline, segTotal);
-  }
-  function getHourMinutesSince(startTs){
-    var periodStart = getMonthPeriodStart();
-    var rawFrom = periodStart ? Math.max(startTs, periodStart) : startTs;
-    var total = sumHourLogMinutesDayFiltered(rawFrom, Date.now() + 1).total;
-    Object.keys(state).forEach(function(k){
-      if(k.indexOf("hoursegment:") === 0 && state[k] && typeof state[k].c === "number"){
-        var segStart = Number(k.slice("hoursegment:".length));
-        if(isNaN(segStart) || segStart < startTs) return;
-        var seg = state[k].c - getSegmentBaselineMinutes(segStart, state[k].c);
-        if(seg > 0) total += seg;
-      }
-    });
-    return total;
-  }
   // Закрытые ОБЩИЕ задачи, которые закрыло это устройство (completedBy), — для статистики. Закрытые
   // другим участником сюда не входят: «Обзор» — личная статистика. Чтобы считать все — убрать
   // проверку completedBy. Источник — кэш архива группы (освежается в refreshJointTasksData).
@@ -30485,9 +29457,6 @@
 
     var goalsCount = getGoalCompletionsCountSince(startTs);
     if(goalsCount > 0) rows.push(["Количество личных целей, которые были достигнуты", goalsCount, "goals"]);
-
-    var hourMinutes = getHourMinutesSince(startTs);
-    if(hourMinutes > 0) rows.push(["Количество часов", formatHHMM(hourMinutes)]);
 
     var archived = getArchivedTasksSince(startTs);
     if(archived.length > 0) rows.push(["Количество закрытых задач", archived.length, "tasks"]);
@@ -33835,15 +32804,12 @@
   refreshExtra2TabAppearance();
   refreshExtra3TabAppearance();
   updateMissedBanner();
-  renderHourBars();
-  renderHourCounterMenu();
-  checkHourBoundaries();
   renderGoalsSection();
   initProgressFabRow();
   try{ applyTaskIconScale(getTaskIconScalePct(), false); }catch(e){} // сохранённый размер значков задач — до первой отрисовки списков
   refreshSettingsTabsVisibility();
   initTabScrollTracking();
-  setInterval(function(){ updateOverallProgress(); updateMissedBanner(); checkHourBoundaries(); refreshYearGridIfOpen(); }, 30 * 60 * 1000);
+  setInterval(function(){ updateOverallProgress(); updateMissedBanner(); refreshYearGridIfOpen(); }, 30 * 60 * 1000);
   checkForSharedFile();
   try{ pullNativeQuickTasks(); }catch(e){ if(window.Debug) window.Debug.log("Быстрая задача: " + (e && e.message ? e.message : e)); }
   try{ pushQuickTaskTheme(); }catch(e){}

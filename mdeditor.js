@@ -519,7 +519,7 @@ window.initMdEditorModule = function(deps){
   var generateId = deps.generateId || function(){ return "n" + Date.now().toString(36) + Math.random().toString(36).slice(2,10); };
   var NOTES_PUSH_DEBOUNCE_MS = deps.notesPushDebounceMs || 400;
   var NOTES_RETRY_DELAYS = deps.notesRetryDelays || [5000, 15000, 40000, 90000];
-  // deps.isNetworkAvailable (my.js) = navigator.onLine && не включён режим оффлайн
+  // deps.isNetworkAvailable (my.js) = navigator.onLine
   function isOnline(){ return deps.isNetworkAvailable ? deps.isNetworkAvailable() : navigator.onLine; }
   // Импорт/экспорт .md/.zip заметок (TASK_MDNOTES_CLOUD.md, шаг 2) —
   // используем общий самописный ZIP-парсер проекта напрямую через window,

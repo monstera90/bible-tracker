@@ -155,39 +155,6 @@ window.addEventListener("error", function(e){
     </div>
   </div>
 
-  <div class="hour-bar-wrap" id="hourMonthWrap">
-    <div class="progress-caption">Часы за месяц</div>
-    <div class="hour-bar" id="hourMonthBar">
-      <div class="hour-bar-light-fill" id="hourMonthLightFill"></div>
-      <div class="hour-bar-dark-fill" id="hourMonthDarkFill"></div>
-      <div class="hour-bar-zone-text" id="hourMonthAchievedText"></div>
-      <div class="hour-bar-zone-text" id="hourMonthRemainingText"></div>
-    </div>
-    <div class="hour-input-overlay" id="hourMonthOverlay">
-      <div class="hour-input-row">
-        <input type="text" class="hour-input-mask" id="hourMonthInput" inputmode="numeric" placeholder="__.__" maxlength="6">
-        <button class="hour-input-confirm" id="hourMonthConfirm" title="Подтвердить">&#10003;</button>
-        <button class="hour-input-cancel" id="hourMonthCancel" title="Отмена">&times;</button>
-        <button class="hour-input-info" id="hourMonthInfo" title="Статистика за месяц">i</button>
-      </div>
-      <textarea class="hour-input-note" id="hourMonthNoteInput" placeholder="Комментарий за сегодня…" rows="2" style="display:none;"></textarea>
-    </div>
-    <button class="hour-reset-btn" id="hourMonthResetBtn" style="display:none;">Сбросить счётчик</button>
-  </div>
-
-  <div class="hour-bar-wrap" id="hourYearWrap">
-    <div class="progress-caption">Часы за год</div>
-    <div class="hour-bar hour-year-bar" id="hourYearBar">
-      <div class="hour-year-collapsed" id="hourYearCollapsed">
-        <div class="hour-bar-light-fill" id="hourYearLightFill"></div>
-        <div class="hour-bar-dark-fill" id="hourYearDarkFill"></div>
-        <div class="hour-bar-zone-text" id="hourYearAchievedText"></div>
-        <div class="hour-bar-zone-text" id="hourYearRemainingText"></div>
-      </div>
-      <div class="hour-year-segments" id="hourYearSegments"></div>
-    </div>
-  </div>
-
   <div class="goals-list-inline" id="goalsListInline"></div>
 
   <div class="missed-wrap" id="missedWrap">

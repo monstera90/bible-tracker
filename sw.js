@@ -11,7 +11,7 @@
 // в приложении больше нет). Сбой скачивания необязательного файла установку не
 // срывает — см. CRITICAL_ASSETS и INSTALL_REPORT_CACHE ниже.
 
-const APP_VERSION = "v0.39.644";
+const APP_VERSION = "v0.39.645";
 const CACHE_NAME = "bible-tracker-" + APP_VERSION;
 
 // Временное хранилище для файла, присланного через системное "Поделиться"
@@ -23,21 +23,6 @@ const CACHE_NAME = "bible-tracker-" + APP_VERSION;
 // тем же ключом SHARE_TARGET_KEY.
 const SHARE_TARGET_CACHE = "share-target-temp";
 const SHARE_TARGET_KEY = "shared-file";
-
-// Режим «оффлайн» — галочка «Использовать приложение в оффлайн режиме» в
-// настройках (my.js: setOfflineMode / syncOfflineModeToServiceWorker).
-// Service worker не видит localStorage страницы, поэтому страница кладёт флаг
-// в отдельный кэш OFFLINE_MODE_CACHE (запись есть — режим включён, нет — выключен).
-// Имя кэша и ключ записи ДОЛЖНЫ совпадать с OFFLINE_MODE_SW_CACHE/
-// OFFLINE_MODE_SW_KEY в my.js. Пока режим включён, service worker:
-//  - отвечает на GET только из кэша, ничего не перекачивая из сети (ни файлы
-//    приложения при каждом запуске, ни чужие адреса — esm.sh, cdn.jsdelivr.net);
-//  - не устанавливает новую версию (install падает, браузер оставляет прежний
-//    service worker и его кэш) — ни 30+ файлов из ASSETS, ни фоновых загрузок.
-// Этот кэш не удаляется в activate (см. ниже) — иначе флаг терялся бы при
-// каждом обновлении; страница при запуске в любом случае восстанавливает его.
-const OFFLINE_MODE_CACHE = "offline-mode-flag";
-const OFFLINE_MODE_KEY = self.location.origin + "/__offline_mode_flag__";
 
 // Отчёт о последней установке: какие файлы из ASSETS не скачались. Кладётся в
 // отдельный кэш (service worker не может «написать» странице, если та ещё не
@@ -81,47 +66,6 @@ function writeInstallReport(info) {
       })
     ))
     .catch(() => {});
-}
-
-function isOfflineModeOn() {
-  // caches.match с cacheName НЕ создаёт кэш, если его нет
-  return caches.match(OFFLINE_MODE_KEY, { cacheName: OFFLINE_MODE_CACHE })
-    .then((hit) => !!hit, () => false);
-}
-
-// Ответ на запрос в режиме оффлайн, когда точного совпадения в кэше нет.
-// Свой адрес: то же без строки запроса (например ./index.html?shared=1 из
-// Web Share Target), для перехода по ссылке — сама страница. Чужой адрес и
-// всё остальное — 503 (ошибка загрузки, как при обрыве сети).
-function offlineModeFallback(request) {
-  const sameOrigin = new URL(request.url).origin === self.location.origin;
-  const lookup = sameOrigin
-    ? caches.match(request, { ignoreSearch: true })
-    : Promise.resolve(undefined);
-  return lookup.then((hit) => {
-    if (hit) return hit;
-    if (sameOrigin && request.mode === "navigate") {
-      return caches.match("./index.html").then((page) => page || offlineModeResponse());
-    }
-    return offlineModeResponse();
-  });
-}
-function offlineModeResponse() {
-  return new Response("", { status: 503, statusText: "Offline mode" });
-}
-
-// install в режиме оффлайн: если у приложения уже есть свой кэш — отказываемся
-// (иначе на самой первой установке, когда кэша ещё нет, приложение осталось бы
-// вообще без файлов).
-function refuseInstallInOfflineMode() {
-  return isOfflineModeOn().then((on) => {
-    if (!on) return;
-    return caches.keys().then((keys) => {
-      if (keys.some((k) => k.indexOf("bible-tracker-") === 0)) {
-        throw new Error("offline_mode: установка новой версии отложена");
-      }
-    });
-  });
 }
 
 // Список файлов, которые нужны странице для полностью офлайн-работы.
@@ -237,8 +181,7 @@ function cacheHasAllAssets(cache) {
 
 self.addEventListener("install", (event) => {
   event.waitUntil(
-    refuseInstallInOfflineMode()
-      .then(() => caches.open(CACHE_NAME))
+    caches.open(CACHE_NAME)
       .then((cache) =>
         cacheHasAllAssets(cache).then((alreadyComplete) => {
           // Кэш этой же версии уже полон — см. cacheHasAllAssets выше:
@@ -317,7 +260,7 @@ self.addEventListener("activate", (event) => {
       .then((keys) =>
         Promise.all(
           keys
-            .filter((key) => key !== CACHE_NAME && key !== OFFLINE_MODE_CACHE && key !== INSTALL_REPORT_CACHE)
+            .filter((key) => key !== CACHE_NAME && key !== INSTALL_REPORT_CACHE)
             .map((key) => caches.delete(key))
         )
       )
@@ -413,8 +356,6 @@ self.addEventListener("fetch", (event) => {
   // целиком в фоне и клался в кэш — тяжёлый узел /syncs/<id> скачивался
   // впритык дважды и оседал в Cache Storage. Остальные чужие адреса
   // (esm.sh, cdn.jsdelivr.net) по-прежнему кэшируются для оффлайна.
-  // В режиме оффлайн эти запросы отсекает сама страница (fetchWithTimeout и
-  // installOfflineFetchGuard в my.js).
   if (url.hostname.endsWith(".firebasedatabase.app") || url.hostname.endsWith(".firebaseio.com")) return;
 
   // Погода карточек (itemcards.js): запросы к Open-Meteo всегда идут напрямую в сеть — иначе стратегия ниже
@@ -425,23 +366,18 @@ self.addEventListener("fetch", (event) => {
   if (url.pathname.indexOf("/__dl/") !== -1) return;
 
   event.respondWith(
-    isOfflineModeOn().then((offlineMode) =>
-      caches.match(event.request).then((cached) => {
-        // режим оффлайн (см. OFFLINE_MODE_CACHE выше): только кэш, без сети
-        if (offlineMode) return cached || offlineModeFallback(event.request);
+    caches.match(event.request).then((cached) => {
+      // Есть в кэше текущей версии — отдаём как есть, в сеть не идём.
+      if (cached) return cached;
 
-        // Есть в кэше текущей версии — отдаём как есть, в сеть не идём.
-        if (cached) return cached;
-
-        return fetch(event.request).then((response) => {
-          if (response && response.status === 200) {
-            const copy = response.clone();
-            caches.open(CACHE_NAME).then((cache) => cache.put(event.request, copy));
-          }
-          return response;
-        });
-      })
-    )
+      return fetch(event.request).then((response) => {
+        if (response && response.status === 200) {
+          const copy = response.clone();
+          caches.open(CACHE_NAME).then((cache) => cache.put(event.request, copy));
+        }
+        return response;
+      });
+    })
   );
 });
 
