@@ -1,5 +1,6 @@
 /* ===========================================================================
    today.js
+   Версия: 26.2 (15.12) — записи «Что произошло», фото и голосовые записи «+» не появлялись в ленте, если localStorage телефона переполнен: запись в него падала без звука (`try{…}catch(e){}`). Теперь списки пишутся через `kvSet`: при отказе localStorage сначала снимается старое значение и запись повторяется, а если не помогло — список остаётся в памяти и в IndexedDB `todayKvDB_v1`, при входе на экран подхватывается (`kvHydrate`), сбой пишется в журнал («today: не удалось записать …»). Нужны today.js и sw.js. Откат: today.js 26.1.
    Версия: 26.1 (15.12) — меню «+» на «Сегодня»: вместо плиток с пиктограммами — текстовые кнопки, по алфавиту: «Голосовая запись», «Запись того, что произошло», «Мероприятие», «Настроение», «Новая задача», «Фото из галереи» (`addTextNode`, `.today-add-txt`, меню получает класс `today-add-list`). Панели «Настроение» (смайлы) и записи голоса не менялись. Нужны today.js и sw.js. Откат: today.js 26.0.
    Версия: 26.0 (15.12) — «+» → «Новая задача»: вместо формы сразу карточка задачи в ленте с открытой правкой (нужны my.js 194.0, calendar.js 19.9). Откат: today.js 25.2, my.js 193.1, calendar.js 19.8.
    Версия: 25.2 (14.12) — нажатие на карточку «Привет» агентам (отправлен, не отправлен, не всем, ждёт токенов, будет отправлен — любая) открывает экран «Агенты» (второй экран вкладки Claude): `data-open="agents"` на карточке → `api.openAgents()`. Раньше карточка не реагировала на нажатие (`nochev`, раскрывать нечего). Откат: today.js 25.1.
@@ -1092,9 +1093,83 @@
   }
 
   // ---- записи пользователя («дневник» дня): кнопка на экране добавляет запись, она встаёт в историю по времени создания
+  // ---- надёжное хранение списков (today.js 26.2): записи дневника, фото и голосовые лежат в localStorage, а он на телефоне бывает переполнен (в my.js это уже случалось).
+  //      Раньше запись, не влезшая в него, падала без звука: запись «Что произошло» не появлялась, фото и голос сохранялись как файл, но в ленте их не было.
+  //      Теперь список, который не уместился, остаётся в памяти и в IndexedDB `todayKvDB_v1` (строка {k, v}); при запуске он подхватывается оттуда (kvHydrate).
+  //      Строка в IndexedDB есть только пока localStorage не принимает запись: как только запись прошла, строка стирается.
+  var KV_DB = "todayKvDB_v1", KV_STORE = "kv", KV_KEYS = [DIARY_KEY, PHOTO_KEY, VOICE_KEY];
+  var kvMem = {};  // ключ → строка JSON, которую localStorage не принял (она главнее того, что лежит в localStorage)
+  var kvDbP = null;
+  function kvDb(){
+    if(kvDbP) return kvDbP;
+    kvDbP = new Promise(function(res, rej){
+      var q = null;
+      try{ q = indexedDB.open(KV_DB, 1); }catch(e){ kvDbP = null; rej(e); return; }
+      q.onupgradeneeded = function(){ try{ q.result.createObjectStore(KV_STORE, { keyPath: "k" }); }catch(e){} };
+      q.onsuccess = function(){ res(q.result); };
+      q.onerror = function(){ kvDbP = null; rej(q.error || new Error("IndexedDB")); };
+    });
+    return kvDbP;
+  }
+  function kvPut(key, json){
+    try{
+      kvDb().then(function(db){
+        var tx = db.transaction(KV_STORE, "readwrite");
+        tx.objectStore(KV_STORE).put({ k: key, v: json });
+      }, function(){});
+    }catch(e){}
+  }
+  function kvDel(key){
+    try{
+      kvDb().then(function(db){
+        var tx = db.transaction(KV_STORE, "readwrite");
+        tx.objectStore(KV_STORE).delete(key);
+      }, function(){});
+    }catch(e){}
+  }
+  function kvGet(key){
+    if(Object.prototype.hasOwnProperty.call(kvMem, key)) return kvMem[key];
+    try{ return localStorage.getItem(key); }catch(e){ return null; }
+  }
+  function kvSet(key, json){
+    var ok = false;
+    try{ localStorage.setItem(key, json); ok = true; }
+    catch(e1){
+      // WebView при замене большого значения ждёт места под старое и новое сразу: снимаем старое и пишем заново
+      try{ localStorage.removeItem(key); localStorage.setItem(key, json); ok = true; }catch(e2){ ok = false; }
+    }
+    if(ok){
+      if(Object.prototype.hasOwnProperty.call(kvMem, key)){ delete kvMem[key]; kvDel(key); }
+      return true;
+    }
+    kvMem[key] = json;
+    kvPut(key, json);
+    ptLog("не удалось записать " + key + " в localStorage (нет места?) — список сохранён в IndexedDB");
+    return false;
+  }
+  // при запуске: списки, не поместившиеся в localStorage в прошлый раз, возвращаются из IndexedDB; нашлось что-то новое — лента перерисовывается
+  function kvHydrate(){
+    if(!(window.indexedDB)) return;
+    try{
+      kvDb().then(function(db){
+        var changed = false, left = KV_KEYS.length;
+        KV_KEYS.forEach(function(key){
+          var q = null;
+          try{ q = db.transaction(KV_STORE, "readonly").objectStore(KV_STORE).get(key); }catch(e){ left--; return; }
+          q.onsuccess = function(){
+            var row = q.result;
+            if(row && typeof row.v === "string" && !Object.prototype.hasOwnProperty.call(kvMem, key)){ kvMem[key] = row.v; changed = true; } // запись этого сеанса новее строки из базы
+            if(--left === 0 && changed){ try{ if(api && grid()) paintAuto(); }catch(e){} }
+          };
+          q.onerror = function(){ left--; };
+        });
+      }, function(){});
+    }catch(e){}
+  }
+
   function diaryLoad(){
     var a = null;
-    try{ a = JSON.parse(localStorage.getItem(DIARY_KEY) || "[]"); }catch(e){ a = null; }
+    try{ a = JSON.parse(kvGet(DIARY_KEY) || "[]"); }catch(e){ a = null; }
     if(!Array.isArray(a)) return [];
     return a.filter(function(x){ return x && x.id && Number(x.at) > 0; });
   }
@@ -1102,7 +1177,7 @@
   function diarySave(list, noPush){
     try{
       if(list.length > 500) list = list.slice(list.length - 500); // обрезанные старые записи НЕ объявляются удалёнными (в diaryMeta.rm их нет)
-      localStorage.setItem(DIARY_KEY, JSON.stringify(list));
+      kvSet(DIARY_KEY, JSON.stringify(list));
     }catch(e){}
     try{ if(window.WidgetsTab && window.WidgetsTab.scheduleSync) window.WidgetsTab.scheduleSync(2000); }catch(e){} // карточка «Мой дневник» в виджете прячется, пока за сегодня есть запись
     if(!noPush) diarySyncSoon();
@@ -1264,12 +1339,12 @@
   // ---- фото дня (кнопка «+» → «Фото»): запись {id, at, img}, сама картинка — файл в images/ (OPFS), как у картинок задач
   function photoLoad(){
     var a = null;
-    try{ a = JSON.parse(localStorage.getItem(PHOTO_KEY) || "[]"); }catch(e){ a = null; }
+    try{ a = JSON.parse(kvGet(PHOTO_KEY) || "[]"); }catch(e){ a = null; }
     if(!Array.isArray(a)) return [];
     return a.filter(function(x){ return x && x.id && x.img && Number(x.at) > 0; });
   }
   function photoSave(list){
-    try{ localStorage.setItem(PHOTO_KEY, JSON.stringify(list.slice(-1000))); }catch(e){}
+    try{ kvSet(PHOTO_KEY, JSON.stringify(list.slice(-1000))); }catch(e){}
   }
   function photoItems(day, now){
     var out = [];
@@ -1373,12 +1448,12 @@
   // ---- голосовые записи дня (кнопка «+» → «Голосовая запись»): запись {id, at, dur, mime}; сам звук — в IndexedDB (ArrayBuffer), на этом устройстве
   function voiceLoad(){
     var a = null;
-    try{ a = JSON.parse(localStorage.getItem(VOICE_KEY) || "[]"); }catch(e){ a = null; }
+    try{ a = JSON.parse(kvGet(VOICE_KEY) || "[]"); }catch(e){ a = null; }
     if(!Array.isArray(a)) return [];
     return a.filter(function(x){ return x && x.id && Number(x.at) > 0; });
   }
   function voiceSave(list){
-    try{ localStorage.setItem(VOICE_KEY, JSON.stringify(list.slice(-1000))); }catch(e){}
+    try{ kvSet(VOICE_KEY, JSON.stringify(list.slice(-1000))); }catch(e){}
   }
   function voiceItems(day, now){
     var out = [];
@@ -3707,6 +3782,7 @@
     var r = resume;
     resume = null;
     fsOpen = false; // ползунок размера текста при входе на экран закрыт
+    kvHydrate(); // списки, не уместившиеся в localStorage, подхватываем из IndexedDB
     if(diarySync){ try{ diarySync.pull(); }catch(e0){} } // открыли экран — подтянуть записи с других устройств
     if(opt && opt.back && r && a){
       api = a;
