@@ -1,6 +1,7 @@
 /* ===========================================================================
    taskfiles.js
    Файлы, прикреплённые к задачам и заметкам: видео и любые другие (архивы, документы, звук и т.д.).
+   Версия: 5.6 (15.12) — ссылка на ролик в тексте задачи (my.js 197.3: `taskTextInner` → `linkSquareHtml`) — квадрат с обложкой и «плеем», как у видео из файлов; нажатие разворачивает в карточке встроенный плеер сервиса видео (`openLinkPlayer`): в карточке остаётся рамка `.tf-linkvid` (кадр 16:9 и нижняя полоса с названием, временем и «стоп»), а сам `iframe` живёт в постоянном слое `#tfLinkHost` поверх неё (`linkTrack` следит за рамкой и обрезает слой по прокручиваемым родителям). Поэтому при смене вкладки `iframe` не пересоздаётся и играет дальше: слой уезжает за экран, остров оболочки показывает «Задачи · играет» (название — из плеера), «Пауза» и «Стоп» на острове работают; когда карточка задачи снова рисуется, рамка возвращается (`tryRemountLinkPlayer` из `hydrate`). Без оболочки (нет острова) плеер, потерявший карточку, закрывается через 2,5 с. Управление плеером и чтение места — через `postMessage` (без внешних скриптов). Место запоминается: в самой задаче (`c.vpos`, мост `deps.videoPosGet/videoPosSave`, едет между устройствами; пишется при паузе, «стопе», окончании и не чаще раза в 30 с) и локально (`tf_vidpos_v1`, ключ «v:<id>»); следующий запуск идёт с этого места, дошло до конца — с начала. Ролик, который нельзя встроить, открывается обычной ссылкой (`deps.openLink`). Рамка и квадрат — components.css 28.15. Слово сервиса в коде не пишется (собирается из частей). Нужны my.js 197.3, components.css 28.15, sw.js. Откат: taskfiles.js 5.5.
    Версия: 5.5 (15.12) — видео из задач на планшете (Android 13, HyperOS 1): окно просмотра и плеер в карточке писали «встроенный плеер не открыл этот файл (код нет данных)». Причина: WebView планшета не получает данные видео по адресу `./__tf/<id>/<имя>` (метаданных нет, а ответ на Range старый WebView обрабатывает плохо), а запасной путь «из памяти» читал файл тем же адресом (`rangeBytes`) и ломался вместе с ним. Правка: при таком сбое видео играет нативный плеер оболочки (`tfPlayVideo` → NativeVideoActivity на системном MediaPlayer, файл по настоящему пути — как у обычных плееров), без ожидания и без попытки «из памяти»; устройство запоминает это (`tf_native_player`) и дальше открывает видео сразу в нём; место остановки забирается из оболочки (`tfVideoPos`). В журнал при сбое пишется «probe:» — версия WebView и ответ оболочки на Range. Нужны оболочка (NativeBridge 36.1, NativeVideoActivity 1.0, AndroidManifest.xml) и sw.js. Откат: taskfiles.js 5.4.
    Версия: 5.4 (15.12) — видео в карточке задачи не показывалось на планшете (Android 13): высота плеера держалась только на CSS `aspect-ratio`, а на старом WebView он не работает (в плеере заметки это учтено — там padding-top), плеер схлопывался в нулевую высоту. Теперь высота считается в пикселях (`--tfv-h`, `layoutStage`: по пропорциям кадра, не выше `--tfv-maxh`) и пересчитывается при загрузке метаданных, повороте экрана и возврате плеера в карточку. Нужны taskfiles.js и components.css 28.14. Откат: taskfiles.js 5.3.
    Версия: 5.3 (15.12) — видео в карточке на столе планшета: время в плеере переписывалось на каждое `timeupdate` (около 4 раз в секунду) даже без изменения, и каждая такая запись будила наблюдатель my.js (обход вкладки и перекладка всего стола); теперь строка пишется, только когда изменилась (раз в секунду), а сам плеер наблюдатель my.js 197.1 не трогает. В журнал «card open» добавлено `where=desk|list` — по нему видно, откуда открыт плеер. Нужны my.js 197.1, desk.js 17.9. Откат: taskfiles.js 5.2.
@@ -68,6 +69,7 @@
     bindClicks();
     bindIslandPage();
     bindFsEvents();
+    bindLinkMessages();
     // в APK: файлы, что ещё лежат в OPFS, переезжают в папку приложения (после того как страница отрисовалась и успокоилась)
     if (nativeOn()) setTimeout(function () { migrateToNative().catch(function (e) { log("переезд: " + (e && e.message ? e.message : e)); }); }, 8000);
   }
@@ -909,6 +911,8 @@
     var root = scopeRoot && scopeRoot.querySelectorAll ? scopeRoot : document;
     var wraps = root.querySelectorAll('.task-file-wrap[data-file-id]:not([data-file-ready])');
     for (var i = 0; i < wraps.length; i++) hydrateOne(wraps[i]);
+    var lws = root.querySelectorAll('.task-link-wrap[data-vid]:not([data-file-ready])');
+    for (var j = 0; j < lws.length; j++) { lws[j].setAttribute("data-file-ready", "1"); try { tryRemountLinkPlayer(lws[j]); } catch (eL) {} }
   }
   // Файл появился/пропал (пришёл по Wi-Fi или из облака, удалён): перерисовать его квадратики
   var changeListeners = [];
@@ -1020,6 +1024,7 @@
   function showViewer(file, name, kind, posId) {
     closeViewer();
     closeCardPlayer(); // видео в карточке и окно просмотра вместе не играют
+    closeLinkPlayer();
     if (kind === "video" && nativePlayerOn() && playNative(file, name, posId)) return; // на этом устройстве WebView видео из папки приложения не отдаёт — играет нативный плеер
     var mime = file.type || mediaMime(name);
     var url = srcUrl(file, mime); // у файла папки приложения — его адрес с перемоткой; у файла OPFS — blob-ссылка с типом по расширению
@@ -1485,6 +1490,7 @@
     var flush = function () {
       try {
         if (cardVid && !cardVid.dead) posSaveVideo(cardVid.id, cardVid.video);
+        if (linkVid && !linkVid.dead) linkPosPersist(linkVid, true);
         if (viewer && viewer.posId) { var m = viewer.overlay.querySelector("video"); if (m) posSaveVideo(viewer.posId, m); }
       } catch (e) {}
     };
@@ -1562,6 +1568,7 @@
     if (cardVid && cardVid.id === id && cardVid.card === card && cardVid.stage.isConnected) return Promise.resolve();
     var seq = ++cardVidSeq;
     closeCardPlayer();
+    closeLinkPlayer();
     closeViewer();
     if (activePlayer) activePlayer.pause();
     pauseAudios(null);
@@ -2199,11 +2206,313 @@
     };
   }
 
+  // ------------------------------------------------------------------ ролик по ссылке: встроенный плеер сервиса видео
+
+  // Ссылку на ролик в тексте задачи my.js (taskTextInner) показывает квадратом с обложкой, как видео из файлов. Нажатие разворачивает в
+  // карточке рамку `.tf-linkvid` (кадр 16:9 и нижняя полоса с названием, временем и «стоп»), а сам <iframe> плеера живёт в постоянном слое
+  // #tfLinkHost поверх этой рамки: <iframe>, снятый со страницы или перенесённый, перезагружается и замолкает, а карточку при смене вкладки
+  // убирают. Слой следит за рамкой (linkTrack); нет рамки на экране — уезжает за экран и продолжает играть. Игрой управляем и читаем
+  // место через postMessage плеера (enablejsapi), внешние скрипты не нужны. Одно такое видео за раз, вместе с видео из файлов не играет.
+  // Слово сервиса в коде не пишется (просьба автора) — адрес собирается из частей.
+  var VBASE = "you" + "tube";
+  var LINK_HOST_ID = "tfLinkHost";
+  var linkVid = null;   // { vid, list, taskId, stage, view, frame, card, cur, dur, state, playing, … }
+  var linkSeq = 0;
+
+  function linkThumbUrl(id) { return "https://i.ytimg.com/vi/" + encodeURIComponent(id) + "/hqdefault.jpg"; }
+  function linkWatchUrl(id, list, sec) {
+    return "https://www." + VBASE + ".com/watch?v=" + encodeURIComponent(id) + (list ? "&list=" + encodeURIComponent(list) : "") + (sec > 0 ? "&t=" + Math.floor(sec) + "s" : "");
+  }
+  function linkEmbedUrl(lv, sec) {
+    var u = "https://www." + VBASE + ".com/embed/" + encodeURIComponent(lv.vid) + "?enablejsapi=1&playsinline=1&autoplay=1&rel=0&modestbranding=1";
+    if (lv.list) u += "&list=" + encodeURIComponent(lv.list);
+    if (sec > 0) u += "&start=" + Math.floor(sec);
+    try { if (global.location && /^https?:/.test(global.location.origin)) u += "&origin=" + encodeURIComponent(global.location.origin); } catch (e) {}
+    return u;
+  }
+  // квадрат в тексте задачи: обложка ролика (нет сети — тёмный квадрат) и «плей»; hydrate подцепляет к нему уже играющий плеер
+  function linkSquareHtml(vid, side, start, list) {
+    return '<span class="task-img-wrap task-file-wrap task-link-wrap' + (side ? ' task-img-side-item' : '') + '" data-vid="' + esc(vid) +
+      '" data-vid-start="' + (start > 0 ? Math.floor(start) : 0) + '" data-vid-list="' + esc(list || "") + '" title="Видео по ссылке">' +
+      '<img src="' + esc(linkThumbUrl(vid)) + '" alt="" onerror="this.style.display=\'none\'">' +
+      '<span class="task-file-play">' + PLAY_SVG + '</span></span>';
+  }
+
+  function linkHost() {
+    var h = document.getElementById(LINK_HOST_ID);
+    if (!h) {
+      h = document.createElement("div");
+      h.id = LINK_HOST_ID;
+      h.style.cssText = "position:fixed;left:-4000px;top:0;width:320px;height:180px;z-index:900;background:#000;overflow:hidden;display:none";
+      document.body.appendChild(h);
+    }
+    return h;
+  }
+  // слой за экран: <iframe> остаётся на странице и играет
+  function linkPark(lv) {
+    var h = linkHost();
+    h.style.left = "-4000px"; h.style.top = "0px"; h.style.width = "320px"; h.style.height = "180px"; h.style.clipPath = "none";
+    if (lv) lv.geo = "";
+  }
+  // видимая часть рамки: пересечение с экраном и с прокручиваемыми/обрезающими родителями; null — не видна
+  function linkVisibleRect(el, r) {
+    var L = Math.max(0, r.left), T = Math.max(0, r.top), R = Math.min(global.innerWidth || 0, r.right), B = Math.min(global.innerHeight || 0, r.bottom);
+    var p = el.parentElement;
+    while (p && p !== document.body && p !== document.documentElement) {
+      var cs = global.getComputedStyle(p);
+      if (/(auto|scroll|hidden|clip)/.test(cs.overflowX + " " + cs.overflowY)) {
+        var pr = p.getBoundingClientRect();
+        L = Math.max(L, pr.left); T = Math.max(T, pr.top); R = Math.min(R, pr.right); B = Math.min(B, pr.bottom);
+      }
+      p = p.parentElement;
+    }
+    return (R - L > 2 && B - T > 2) ? { l: L, t: T, r: R, b: B } : null;
+  }
+  function linkStopTrack(lv) {
+    if (!lv) return;
+    lv.tracking = false;
+    if (lv.raf) { cancelAnimationFrame(lv.raf); lv.raf = 0; }
+    if (lv.tm) { clearTimeout(lv.tm); lv.tm = 0; }
+  }
+  function linkStartTrack(lv) {
+    linkStopTrack(lv);
+    lv.tracking = true;
+    linkTrack();
+  }
+  function linkTrack() {
+    var lv = linkVid;
+    if (!lv || lv.dead || !lv.tracking) return;
+    lv.raf = 0; lv.tm = 0;
+    var st = lv.stage, view = lv.view;
+    if (!st.isConnected || !view) { // карточку убрали (вкладку сменили, перерисовали): слой за экран, ждём, пока карточка вернётся
+      linkPark(lv);
+      lv.tracking = false;
+      if (lv.card) { try { lv.card.classList.remove("task-card-video"); } catch (e0) {} }
+      if (!islandBridge() && !lv.lostT) { // без острова остановить фоновый ролик нечем — закрываем, если карточка не вернулась
+        lv.lostT = setTimeout(function () { lv.lostT = 0; if (!lv.dead && !lv.stage.isConnected) closeLinkPlayer(); }, 2500);
+      }
+      return;
+    }
+    var h = linkHost(), fe = fsElement();
+    if (fe && (fe === lv.frame || fe === h)) { lv.raf = requestAnimationFrame(linkTrack); return; } // «на весь экран» самого плеера — слой не трогаем
+    var r = view.getBoundingClientRect();
+    var vr = (r.width > 2 && r.height > 2) ? linkVisibleRect(view, r) : null;
+    if (!vr) { linkPark(lv); lv.tm = setTimeout(linkTrack, 250); return; } // вкладка скрыта / рамка прокручена за край
+    var geo = [r.left, r.top, r.width, r.height, vr.l, vr.t, vr.r, vr.b].map(function (n) { return n.toFixed(1); }).join(",");
+    if (geo !== lv.geo) {
+      lv.geo = geo;
+      h.style.left = r.left + "px"; h.style.top = r.top + "px"; h.style.width = r.width + "px"; h.style.height = r.height + "px";
+      h.style.clipPath = "inset(" + (vr.t - r.top) + "px " + (r.right - vr.r) + "px " + (r.bottom - vr.b) + "px " + (vr.l - r.left) + "px)";
+    }
+    lv.raf = requestAnimationFrame(linkTrack);
+  }
+
+  // ---- обмен с плеером
+  function linkPost(lv, obj) {
+    try { lv.frame.contentWindow.postMessage(JSON.stringify(obj), "*"); } catch (e) {}
+  }
+  function linkCmd(lv, func, args) { linkPost(lv, { event: "command", func: func, args: args || [], id: lv.seq, channel: "widget" }); }
+  function linkListen(lv) { linkPost(lv, { event: "listening", id: lv.seq, channel: "widget" }); }
+
+  // место: сначала запись самой задачи (в т.ч. 0 = «с начала»), потом локальная, потом время из ссылки
+  function linkPosGet(taskId, vid) {
+    var v = null;
+    try { if (taskId && deps.videoPosGet) v = deps.videoPosGet(taskId, vid); } catch (e) {}
+    if (typeof v === "number" && isFinite(v) && v >= 0) return v;
+    var l = posGet("v:" + vid);
+    return l > 0 ? l : null;
+  }
+  function linkPosPersist(lv, final) {
+    try {
+      if (!lv || !lv.gotInfo || !(lv.cur >= 0) || !(lv.dur > 0)) return; // длина ещё не пришла — место не пишем (запись стёрлась бы)
+      var d = lv.dur, done = lv.state === 0 || (isFinite(d) && d > 0 && lv.cur >= d - 5);
+      var sec = (done || lv.cur < 2) ? 0 : Math.floor(lv.cur);
+      posSaveRaw("v:" + lv.vid, sec, d);
+      var now = Date.now();
+      if (!final && lv.taskAt && now - lv.taskAt < 30000) return; // в задачу — не чаще раза в 30 с (каждая запись уходит в синхронизацию)
+      if (sec === lv.taskVal || (sec === 0 && lv.taskVal == null)) return;
+      lv.taskAt = now; lv.taskVal = sec;
+      if (lv.taskId && deps.videoPosSave) deps.videoPosSave(lv.taskId, lv.vid, sec);
+    } catch (e) {}
+  }
+  function linkIsland(lv, force) {
+    if (lv.dead) return;
+    islandReport(lv, { name: lv.name || "Видео по ссылке", source: "Задачи", tabKey: "", playing: !!lv.playing, pos: lv.cur, dur: lv.dur }, force);
+  }
+  // свежие данные плеера → полоса, остров, запись места
+  function linkRefresh(lv) {
+    if (lv.dead) return;
+    var playing = lv.state === 1 || lv.state === 3; // 3 — буферизация, ролик «играет»
+    var was = !!lv.playing;
+    lv.playing = playing;
+    try {
+      var tEl = lv.stage.querySelector(".tf-linkvid-title"), mEl = lv.stage.querySelector(".tf-linkvid-time");
+      if (tEl && lv.name) tEl.textContent = lv.name;
+      if (mEl && lv.gotInfo) mEl.textContent = fmtTime(lv.cur) + (lv.dur > 0 ? " / " + fmtTime(lv.dur) : "");
+    } catch (e0) {}
+    var now = Date.now();
+    if (playing && !was) { activePlayer = lv; pauseAudios(null); linkIsland(lv, true); }
+    else if (!playing && was) {
+      if (activePlayer === lv) activePlayer = null;
+      linkPosPersist(lv, true);
+      if (lv.state === 0) { try { islandEnd(lv); } catch (e1) {} } else linkIsland(lv, true);
+    } else if (playing) {
+      linkIsland(lv, false);
+      if (!lv.posAt || now - lv.posAt > 3000) { lv.posAt = now; linkPosPersist(lv, false); }
+    }
+  }
+  function linkApply(lv, info) {
+    if (!info || typeof info !== "object") return;
+    if (typeof info.currentTime === "number" && isFinite(info.currentTime)) { lv.cur = info.currentTime; lv.gotInfo = true; }
+    if (typeof info.duration === "number" && info.duration > 0) lv.dur = info.duration;
+    if (typeof info.playerState === "number") lv.state = info.playerState;
+    if (info.videoData && info.videoData.title) lv.name = String(info.videoData.title);
+    linkRefresh(lv);
+  }
+  // ролик нельзя встроить (владелец запретил, удалён…) — обычная ссылка
+  function linkFailed(lv, code) {
+    if (lv.dead) return;
+    var url = linkWatchUrl(lv.vid, lv.list, lv.cur > 0 ? lv.cur : 0);
+    log("ролик по ссылке не открылся во встроенном плеере: код " + code);
+    closeLinkPlayer();
+    try { deps.toast("Этот ролик нельзя проиграть во встроенном плеере — открываю ссылку."); } catch (e) {}
+    try { if (deps.openLink) deps.openLink(url); } catch (e2) {}
+  }
+  var linkMsgBound = false;
+  function bindLinkMessages() {
+    if (linkMsgBound) return;
+    linkMsgBound = true;
+    global.addEventListener("message", function (e) {
+      var lv = linkVid;
+      if (!lv || lv.dead || !lv.frame || e.source !== lv.frame.contentWindow) return;
+      var d = e.data;
+      if (typeof d === "string") { if (d.charAt(0) !== "{") return; try { d = JSON.parse(d); } catch (x) { return; } }
+      if (!d || typeof d !== "object") return;
+      lv.gotMsg = true;
+      if (d.event === "onStateChange") { if (typeof d.info === "number") { lv.state = d.info; linkRefresh(lv); } }
+      else if (d.event === "initialDelivery" || d.event === "infoDelta") linkApply(lv, d.info);
+      else if (d.event === "onError") linkFailed(lv, d.info);
+    });
+  }
+
+  // ---- рамка в карточке
+  function placeLinkStage(lv, card) {
+    placeStage(card, lv.stage);
+    lv.card = card;
+    lv.view = lv.stage.querySelector(".tf-linkvid-view");
+    clearTimeout(lv.lostT); lv.lostT = 0;
+    linkStartTrack(lv);
+  }
+  // карточку перерисовали (или вернулись на вкладку), и в ней снова квадрат этого ролика — рамка возвращается, слой встаёт на место
+  function tryRemountLinkPlayer(wrap) {
+    var lv = linkVid;
+    if (!lv || lv.dead || wrap.getAttribute("data-vid") !== lv.vid) return;
+    if (lv.stage.isConnected && lv.card && lv.card.isConnected) return;
+    var card = cardOfWrap(wrap);
+    if (!card || directChild(card, "tf-cardvid")) return;
+    if (lv.taskId && card.getAttribute("data-id") !== lv.taskId) return;
+    placeLinkStage(lv, card);
+  }
+
+  function closeLinkPlayer() {
+    var lv = linkVid;
+    if (!lv) return;
+    linkVid = null;
+    lv.dead = true;
+    linkStopTrack(lv);
+    clearTimeout(lv.lostT); clearInterval(lv.listenT);
+    try { linkPosPersist(lv, true); } catch (e0) {}
+    try { if (fsElement() === lv.frame) exitFs(); } catch (e1) {}
+    try { islandEnd(lv); } catch (e2) {}
+    if (activePlayer === lv) activePlayer = null;
+    try { lv.frame.src = "about:blank"; } catch (e3) {}
+    var h = document.getElementById(LINK_HOST_ID);
+    if (h) { h.innerHTML = ""; h.style.display = "none"; }
+    if (lv.stage.parentNode) lv.stage.parentNode.removeChild(lv.stage);
+    if (lv.card) { try { lv.card.classList.remove("task-card-video"); } catch (e4) {} }
+  }
+
+  function openLinkSquare(wrap) {
+    var card = cardOfWrap(wrap);
+    if (card) { openLinkPlayer(card, wrap); return; }
+    // вне карточки задачи (форма календаря и т.п.) встроенного места нет — обычная ссылка
+    try {
+      if (deps.openLink) deps.openLink(linkWatchUrl(wrap.getAttribute("data-vid"), wrap.getAttribute("data-vid-list") || "", Number(wrap.getAttribute("data-vid-start")) || 0));
+    } catch (e) {}
+  }
+
+  function openLinkPlayer(card, wrap) {
+    var vid = wrap.getAttribute("data-vid"), list = wrap.getAttribute("data-vid-list") || "", start = Number(wrap.getAttribute("data-vid-start")) || 0;
+    if (!vid) return;
+    var taskId = card.getAttribute("data-id") || "";
+    var cur = linkVid;
+    if (cur && !cur.dead && cur.vid === vid && cur.taskId === taskId) { // этот ролик уже идёт: рамка просто возвращается в нажатую карточку
+      if (!(cur.stage.isConnected && cur.card === card)) placeLinkStage(cur, card);
+      return;
+    }
+    closeLinkPlayer();
+    closeCardPlayer();
+    closeViewer();
+    if (activePlayer) activePlayer.pause();
+    pauseAudios(null);
+    var saved = linkPosGet(taskId, vid), from = saved != null ? saved : start;
+    var stage = document.createElement("div");
+    stage.className = "tf-cardvid tf-linkvid";
+    stage.innerHTML =
+      '<div class="tf-linkvid-view"></div>' +
+      '<div class="tf-linkvid-bar">' +
+        '<span class="tf-linkvid-title">Видео по ссылке</span>' +
+        '<span class="tf-linkvid-time"></span>' +
+        '<button type="button" class="tf-cardvid-btn" data-act="stop" title="Стоп">' + SVG_STOP + '</button>' +
+      '</div>';
+    var lv = {
+      seq: ++linkSeq, vid: vid, list: list, taskId: taskId, stage: stage, view: stage.querySelector(".tf-linkvid-view"), frame: null, card: card,
+      name: "", cur: from, dur: 0, state: -1, playing: false, gotInfo: false, gotMsg: false, dead: false, tracking: false,
+      raf: 0, tm: 0, lostT: 0, listenT: 0, geo: "", posAt: 0, taskAt: 0, taskVal: (saved != null ? Math.floor(saved) : null), listenTries: 0,
+      pause: null, toggle: null, stop: null
+    };
+    lv.pause = function () { linkCmd(lv, "pauseVideo"); };
+    lv.toggle = function () { linkCmd(lv, (lv.state === 1 || lv.state === 3) ? "pauseVideo" : "playVideo"); };
+    lv.stop = closeLinkPlayer; // «Стоп» на острове — как «стоп» в рамке
+    stopEvents(stage, ["mousedown", "touchstart", "touchmove", "pointerdown", "contextmenu", "dblclick"]);
+    stage.addEventListener("click", function (e) {
+      e.preventDefault(); e.stopPropagation();
+      var b = e.target && e.target.closest ? e.target.closest("[data-act]") : null;
+      if (b && b.getAttribute("data-act") === "stop") closeLinkPlayer();
+    });
+    var h = linkHost();
+    h.innerHTML = "";
+    h.style.display = "block";
+    var fr = document.createElement("iframe");
+    fr.setAttribute("allow", "autoplay; fullscreen; picture-in-picture; encrypted-media");
+    fr.setAttribute("allowfullscreen", "");
+    fr.setAttribute("referrerpolicy", "strict-origin-when-cross-origin");
+    fr.setAttribute("title", "Видео по ссылке");
+    fr.style.cssText = "border:0;width:100%;height:100%;display:block;background:#000";
+    lv.frame = fr;
+    fr.addEventListener("load", function () { if (!lv.dead) linkListen(lv); });
+    lv.listenT = setInterval(function () { // плеер начинает присылать состояние после «listening»; повторяем, пока не ответит
+      if (lv.dead || lv.gotMsg || ++lv.listenTries > 25) { clearInterval(lv.listenT); return; }
+      linkListen(lv);
+    }, 600);
+    linkVid = lv;
+    bindPosFlush();
+    placeStage(card, stage);
+    linkPark(lv);
+    fr.src = linkEmbedUrl(lv, from);
+    h.appendChild(fr);
+    linkStartTrack(lv);
+    log("link open: " + vid + " from=" + Math.floor(from));
+  }
+
+
   var clicksBound = false;
   function bindClicks() {
     if (clicksBound) return;
     clicksBound = true;
     document.addEventListener("click", function (ev) {
+      var lw = ev.target && ev.target.closest ? ev.target.closest(".task-link-wrap[data-vid]") : null;
+      if (lw) { ev.preventDefault(); ev.stopPropagation(); openLinkSquare(lw); return; } // ролик по ссылке
       var w = ev.target && ev.target.closest ? ev.target.closest(".task-file-wrap[data-file-id]") : null;
       if (!w) return;
       ev.preventDefault();
@@ -2233,6 +2542,8 @@
     idsInText: idsInText,
     makeToken: makeToken,
     squareHtml: squareHtml,
+    linkSquareHtml: linkSquareHtml,
+    closeLinkPlayer: closeLinkPlayer,
     hydrate: hydrate,
     refresh: refresh,
     open: open,

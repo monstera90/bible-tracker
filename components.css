@@ -1,6 +1,7 @@
 /* ===========================================================================
    components.css
    Версия: 28.14 (15.12) — «Аа» календаря (calendar.js 19.11): размер надписей блоков «Недели» и «Двух недель» (`.cal-wk-ev`, `.cal-wk-trk`, `.cal-wk-et`) умножен на `--cal-fs-k` (ставит calendar.js на `#calWeek`; нет переменной — множитель 1, вид прежний; экран «Сегодня» с колонкой дня `.cal-daycol` не затронут); ползунок `#calendarFontSizeBar` в окне без бокового ряда (`.notes-wide`) стоит так же, как ползунок «Сегодня» (добавлен в то же правило). Откат: components.css 28.13.
+   Версия: 28.15 (15.12) — ролик по ссылке в карточке задачи (taskfiles.js 5.6, my.js 197.3): `.task-link-wrap` (квадрат с обложкой), `.tf-linkvid` (рамка плеера в карточке: кадр `.tf-linkvid-view` 16:9 и полоса `.tf-linkvid-bar`). Откат: components.css 28.14.
    Версия: 28.14 (15.12) — `.tf-cardvid`: высота из `--tfv-h` (px, taskfiles.js 5.4) вместо `aspect-ratio`, который старый WebView планшета не знает. Откат: components.css 28.13.
    Версия: 28.13 (15.12)
    Версия: 28.12 (15.12) — видео прямо в карточке задачи (taskfiles.js 4.0): `.task-card-video` (карточка без фиксированного соотношения сторон, текст скрыт), плеер `.tf-cardvid` на всю площадь над нижним рядом кнопок с закруглёнными верхними углами, панель `.tf-cardvid-bar` (играть/пауза, перемотка, время, на весь экран, стоп), режим `.tfv-fs`. Откат: components.css 28.11.
@@ -5640,3 +5641,15 @@ html[data-theme="14"] .pdf-hl{
 .tf-cardvid.tfv-fs{ width:100%; height:100%; max-height:none; aspect-ratio:auto; border-radius:0; }
 .tf-cardvid.tfv-fs .tf-cardvid-bar{ padding:18px calc(10px + env(safe-area-inset-right, 0px)) calc(8px + env(safe-area-inset-bottom, 0px)) calc(8px + env(safe-area-inset-left, 0px)); }
 .tf-cardvid.tfv-fs .tf-cardvid-btn{ width:44px; height:44px; }
+
+/* ---------- Ролик по ссылке в карточке задачи (taskfiles.js 5.6, 15.12) ----------
+   Квадрат `.task-link-wrap` — как квадрат видео из файла (обложка и «плей»; нет сети — тёмный). Нажатие разворачивает в карточке рамку
+   `.tf-linkvid`: кадр `.tf-linkvid-view` 16:9 (поверх него лежит постоянный слой #tfLinkHost с самим плеером — см. taskfiles.js linkTrack)
+   и нижняя полоса `.tf-linkvid-bar` с названием, временем и «стоп». Высота — по содержимому (кадр через padding-top: `aspect-ratio`
+   старый WebView планшета не знает). */
+.task-img-wrap.task-file-wrap.task-link-wrap{ background:#1c1c1c; border-radius:6px; overflow:hidden; }
+.tf-cardvid.tf-linkvid{ height:auto; max-height:none; cursor:default; background:#000; }
+.tf-linkvid-view{ display:block; position:relative; width:100%; height:0; padding-top:56.25%; background:#000; }
+.tf-linkvid-bar{ display:flex; align-items:center; gap:6px; padding:0 4px 0 10px; min-height:38px; box-sizing:border-box; background:#111; color:#fff; }
+.tf-linkvid-title{ flex:1 1 auto; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:12.5px; line-height:1.2; }
+.tf-linkvid-time{ flex:0 0 auto; font-size:12px; line-height:1; font-variant-numeric:tabular-nums; color:#fff; opacity:.85; }

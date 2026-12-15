@@ -1,6 +1,7 @@
 /* ===========================================================================
    my.js
    Основная логика приложения «График чтения Библии»
+    Версия: 197.3 (15.12) — ссылка на ролик в тексте задачи (та же, что открывает кнопка «воспроизвести») на карточке становится квадратом с обложкой, как видео из файлов: `splitTaskImages(текст, true)` вынимает такие ссылки из показываемого текста (в правке и в самом тексте задачи они остаются как были), `taskVideosHtml` рисует квадрат (`TaskFiles.linkSquareHtml`), нажатие разворачивает встроенный плеер в карточке (taskfiles.js 5.6). Место, где остановились, плеер пишет в ту же запись задачи `c.vpos`, что и окно «Видео в задаче» (`getTaskVideoPosRaw` / `TaskFiles.init`: `videoPosGet`, `videoPosSave`, `openLink`). Кнопка «воспроизвести» осталась. Нужны taskfiles.js 5.6, components.css 28.15, sw.js. Откат: my.js 197.2.
     Версия: 197.2 (15.12) — файлы из задачи (видео и др.) доходили до другого устройства долго, хотя сама задача с квадратиком файла уже появилась. Причина: обмен по Wi-Fi идёт цепочкой каналов по очереди, и каналы файлов стояли в самом конце — после state, задач, заметок, книг и обновления APK (книги и APK докачивают целые файлы); просьба «принеси файл» ждала всю цепочку. Теперь книги и APK в конце (`lanSyncChannels`), а если обмен просили ради файла (новый файл, `poke` соседа, `want`), каналы файлов (`urgent`) идут первыми; кроме того, пауза между просьбами «принеси файл» больше не растёт до 10 минут (lansync.js 1.5, lanchannels.js: флаг `urgent`). Нужны lansync.js 1.5 и lanchannels.js (с `urgent`). Откат: my.js 197.1, lansync.js 1.4.
     Версия: 197.1 (15.12) — плеер видео в карточке задачи (`.tf-cardvid`, taskfiles.js) больше не будит наблюдатель автоформатирования (`shouldSkip`): раньше каждое обновление времени в плеере (около 4 раз в секунду) запускало `runPass` — обход всех текстовых узлов вкладки, подгонку ВСЕХ карточек и, на «Столе», полную перекладку стола (`deskTasksRelayout` → `relayout`), пока видео играло. Откат: my.js 197.0.
     Версия: 197.0 (15.12) — структурная правка: удалены «дополнительный счётчик» (часы за месяц/год, ввод времени, цель, «Убрать/Добавить дополнительный счётчик», настройка «Добавить комментарий…», статистика, экспорт hourCounter, кольца виджета, строка «Количество часов» в обзоре) и «режим оффлайн» (галочка «Заблокировать доступ в интернет», `isOfflineMode`, защита `fetch`, флаг для sw.js). Комментарии дней остаются заметками дней (экспорт: `dayNotes.dailyNotesLog`). `setHourState` оставлен — им пользуется mood.js.
@@ -843,6 +844,13 @@
     var saved = map && typeof map === "object" ? map[v.id] : null;
     return (typeof saved === "number" && isFinite(saved) && saved >= 0) ? Math.floor(saved) : (v.start || 0);
   }
+  // место видео в записи задачи или null, если записи нет (0 — «с начала» поставлено явно)
+  function getTaskVideoPosRaw(id, videoId){
+    var task = getTaskById(id);
+    var map = task && task.c && task.c.vpos;
+    var saved = map && typeof map === "object" ? map[videoId] : null;
+    return (typeof saved === "number" && isFinite(saved) && saved >= 0) ? Math.floor(saved) : null;
+  }
   function setTaskVideoPos(id, videoId, sec){
     if(isGroupTaskId(id) && isGroupTasksReadOnly()) return false;
     var task = getTaskById(id);
@@ -1149,9 +1157,24 @@
   // редактирования (.task-editable, renderTaskRowEdit) по-прежнему лежит сырой текст с
   // «![[имя]]» там, где его написали; копирование тоже берёт сырой текст.
   var TASK_IMG_TOKEN_RE = /!\[\[([^\[\]\n]+)\]\]/g;
-  function splitTaskImages(rawText){
-    var names = [], files = []; // files — вложения-файлы «⟦id|имя⟧» (taskfiles.js)
-    if(rawText == null || rawText === "") return { names: names, files: files, text: rawText };
+  // ссылки на ролики вынимаются из строки только при withVideos (показ текста задачи, taskTextInner): название задачи для календаря
+  // и прочие места берут текст как был. Ссылка в виде [текст](адрес) остаётся обычной ссылкой.
+  function extractTaskVideoLinks(line){
+    var videos = [];
+    var text = String(line).replace(new RegExp(LINKIFY_URL_RE.source, "gi"), function(m, url, off, whole){
+      if(whole.slice(Math.max(0, off - 2), off) === "](") return m;
+      var href = url.replace(LINKIFY_TRAIL_RE, "");
+      var info = videoLinkInfo(href);
+      if(!info) return m;
+      videos.push({ id: info.id, list: info.list, start: info.start });
+      return url.slice(href.length); // хвостовая пунктуация остаётся текстом
+    });
+    if(videos.length) text = text.replace(/[ \t]+([.,;:!?)\]])/g, "$1"); // «смотреть , потом» → «смотреть, потом»
+    return { videos: videos, text: text };
+  }
+  function splitTaskImages(rawText, withVideos){
+    var names = [], files = [], videos = []; // files — вложения-файлы «⟦id|имя⟧» (taskfiles.js); videos — ролики по ссылкам
+    if(rawText == null || rawText === "") return { names: names, files: files, videos: videos, text: rawText };
     var out = [];
     String(rawText).split("\n").forEach(function(line){
       var had = false;
@@ -1164,17 +1187,31 @@
         var pf = TaskFiles.parseLine(stripped);
         if(pf.files.length){ had = true; files = files.concat(pf.files); stripped = pf.text; }
       }
+      if(withVideos && window.TaskFiles && TaskFiles.linkSquareHtml){
+        var pv = extractTaskVideoLinks(stripped);
+        if(pv.videos.length){
+          had = true; stripped = pv.text;
+          pv.videos.forEach(function(v){
+            if(!videos.some(function(x){ return x.id === v.id; })) videos.push(v);
+          });
+        }
+      }
       if(!had){ out.push(line); return; }
       stripped = stripped.replace(/ {2,}/g, " ").trim();
       if(stripped === "") return; // строка состояла только из картинок
       out.push(stripped);
     });
-    return { names: names, files: files, text: out.join("\n") };
+    return { names: names, files: files, videos: videos, text: out.join("\n") };
   }
   // квадраты вложений-файлов слева от текста (как у картинок); содержимое (кадр видео / пиктограмма) подставляет TaskFiles.hydrate
   function taskFilesHtml(files){
     if(!files || !files.length || !window.TaskFiles) return "";
     return files.map(function(f){ return TaskFiles.squareHtml(f.id, f.name, true); }).join("");
+  }
+  // квадраты роликов по ссылкам слева от текста; обложку грузит сам <img>, плеер подцепляет TaskFiles.hydrate
+  function taskVideosHtml(videos){
+    if(!videos || !videos.length || !window.TaskFiles || !TaskFiles.linkSquareHtml) return "";
+    return videos.map(function(v){ return TaskFiles.linkSquareHtml(v.id, true, v.start, v.list); }).join("");
   }
   // временные плейсхолдеры слева от текста; настоящую картинку подставляет hydrateTaskImages
   // (ищет .task-img-wrap[data-img-name], класс task-img-side-item только задаёт вид)
@@ -1186,16 +1223,17 @@
   // formatter — linkifyHtml (обычные строки задач) или escapeHtml (архив/ревью).
   // Возвращает {html, hasImg}; hasImg — повод добавить .task-has-img на .task-text-view.
   function taskTextInner(rawText, formatter){
-    var sp = splitTaskImages(rawText);
-    if(!sp.names.length && !(sp.files && sp.files.length)) return { html: formatter(rawText), hasImg: false };
+    var sp = splitTaskImages(rawText, true);
+    var nVid = sp.videos ? sp.videos.length : 0;
+    if(!sp.names.length && !(sp.files && sp.files.length) && !nVid) return { html: formatter(rawText), hasImg: false };
     var textHtml = formatter(sp.text);
     // Если ПЕРВАЯ строка задачи начиналась с картинки — картинка стоит на месте красной строки,
     // поэтому абзацный отступ у первой строки текста снимается (убираем .fmt-para у первого
     // <span class="fmt-line"> — formatObsidianHtml ставит его как начало абзаца).
-    if(/^\s*(!\[\[|\u27e6)/.test(String(rawText))){
+    if(/^\s*(!\[\[|\u27e6)/.test(String(rawText)) || (nVid && /^\s*(?:https?:\/\/|www\.)/i.test(String(rawText)))){
       textHtml = textHtml.replace(/^<span class="fmt-line fmt-para">/, '<span class="fmt-line">');
     }
-    return { html: taskImagesHtml(sp.names) + taskFilesHtml(sp.files) + textHtml, hasImg: true };
+    return { html: taskImagesHtml(sp.names) + taskFilesHtml(sp.files) + taskVideosHtml(sp.videos) + textHtml, hasImg: true };
   }
 
   // ===================== АВТОМАТИЧЕСКОЕ ФОРМАТИРОВАНИЕ И ССЫЛКИ НА ЛЮБОЙ
@@ -8698,7 +8736,11 @@
         return collectTaskAndCommentTextsForMediaScan().concat(notes);
       },
       openImage: function(url, name){ if(MdEditor && MdEditor.openImageViewer) MdEditor.openImageViewer(url, name); },
-      openBook: function(file){ openViewedBook(file); }
+      openBook: function(file){ openViewedBook(file); },
+      // ролик по ссылке в карточке задачи (taskfiles.js 5.6): место хранится в записи задачи (c.vpos), как у окна «Видео в задаче»
+      videoPosGet: function(taskId, videoId){ return getTaskVideoPosRaw(taskId, videoId); },
+      videoPosSave: function(taskId, videoId, sec){ return setTaskVideoPos(taskId, videoId, sec); },
+      openLink: function(url){ openVideoLinkUrl(url); }
     });
   } // картинки «Стола» (desk.js 7.0) — тот же реестр/реле байт, что у картинок заметок
 
