@@ -1,4 +1,5 @@
 package com.app.lifetracker
+// Версия: 9.7 (15.12)
 // Версия: 9.6 (02.12) — скругление правого верхнего угла сайта не зависит от обрезки полей: при обрезке WebView шире видимой области, и контур-обрезка (`clipToOutline`) со сдвинутым прямоугольником на WebView не срабатывает (угол оставался прямым). Теперь контур снова по границам вида (как до 9.5), а видимый угол вырезается при отрисовке самого сайта (`SiteWebView.cornerTR`, `clipPath` в `onDraw` — тем же способом, что и окна под кнопками, который работает). Откат: UserTabs.kt 9.5.
 // Версия: 9.5 (02.12) — скругление правого верхнего угла сайта больше не пропадает при обрезке полей бегунком: контур (`roundTopRight`) раньше считался по границам самого WebView, а при обрезке он шире видимой области на `trimDp` с каждой стороны, поэтому угол уезжал за кадр (целиком или частично). Теперь контур сдвинут на ширину обрезки (`SiteWebView.cropL` / `cropR`) и пересчитывается при её смене (`invalidateOutline` в `setCrop`). Откат: UserTabs.kt 9.4.
 // Версия: 9.4 (02.12) — убранные элементы страниц: правило теперь действует на ВСЕХ страницах сайта вкладки (путь не запоминается; хост сравнивается без «www.», дубли склеиваются), у списка есть метка времени `erasedAt` (мс; у списка из прежней версии — 1), её отдаёт `stateJson` (поле `ea`), а `erasedJson` / `setErased` отдают и принимают список целиком — так он ездит между устройствами аккаунта вместе с записью вкладки (usertabs.js 5.11, мосты `utabErasedGet` / `utabErasedSet`). «Вернуть убранное» тоже двигает метку, чтобы очистка дошла до других устройств. Из облака принимаются только безопасные селекторы (без `{ } @ /*`, переводов строки). Откат: UserTabs.kt 9.3.
@@ -59,6 +60,8 @@ import java.io.ByteArrayOutputStream
 import java.io.File
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.abs
+import kotlin.math.ceil
+import kotlin.math.floor
 import kotlin.math.roundToInt
 
 /**
@@ -606,10 +609,11 @@ return (location.host||'?')+' | медиа='+o.length+(o.length?' ['+o.join('; '
         for (o in tabs.values) if (o !== t && o.shown) hideTab(o)
         val v = ensureView(t)
         val d = activity.resources.displayMetrics.density
-        val left = (x * d).roundToInt()
-        val top = (y * d).roundToInt()
-        val wPx = (w * d).roundToInt().coerceAtLeast(1)
-        val hPx = (h * d).roundToInt().coerceAtLeast(1)
+        // края области округляются наружу (левый и верхний вниз, правый и нижний вверх), иначе над рядом вкладок остаётся щель в 1–2 px
+        val left = floor(x * d).toInt()
+        val top = floor(y * d).toInt()
+        val wPx = (ceil((x + w) * d).toInt() - left).coerceAtLeast(1)
+        val hPx = (ceil((y + h) * d).toInt() - top).coerceAtLeast(1)
         baseL = left
         baseW = wPx
         rT = top
