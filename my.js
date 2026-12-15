@@ -1,6 +1,7 @@
 /* ===========================================================================
    my.js
    Основная логика приложения «График чтения Библии»
+    Версия: 195.1 (15.12) — задача с видео, отданная агенту со второго устройства (чемоданчик), больше не сбрасывается на основном. Причина: видео через интернет не ходят никогда (`isVideoCloudBlocked`, 09.12), а `claudeWaitTaskImages` требовал, чтобы файл задачи был на основном устройстве, и при выключенной облачной галочке файлов сразу объявлял «синхронизация файлов выключена» (иначе ждал до 20 мин) — отправка отменялась и чемоданчик возвращался. Теперь для видео свои правила: облачная галочка их не касается, ждём их по Wi-Fi до 2 мин (`CLAUDE_VIDEO_WAIT_MAX_MS`, раз в 10 с подталкиваем обмен — `lanPokeSoon`), пришло — уходит агенту вместе с репозиторием и текстом; не пришло — задача всё равно уходит, в тексте «[вложение: имя — не приложено: видео не дошло на это устройство по Wi-Fi]» и тост. Картинки и прочие файлы — как раньше (без них не отправляем). Откат: my.js 195.0, sw.js v0.39.629.
    Версия: 195.0 (15.12) — структурная правка: задача в заметке («- [ ] текст {{task:id}}», mdeditor.js 32.0) — настоящая запись задачи, а не копия. Невыполненная лежит во «Входящих» (оттуда переносится на любую вкладку), выполненная — в Архиве, в заметке рисуется её карточка: невыполненная — обычная карточка задачи (`renderTaskRowView` с `tabKey "note"`, весь функционал вкладок), выполненная — карточка «как в Архиве». Раздел «ЗАДАЧИ В ЗАМЕТКАХ» (`noteTaskInfo`/`noteTaskMount`/`noteTaskSig`/`noteTaskCreateWithText`/`noteTaskCreateFresh`/`noteTaskAdopt`/`noteTaskSetText`/`noteTaskSetChecked`/`noteTaskEdit`), `deps.noteTasks` для mdeditor.js, подписка `noteTaskListeners` (зовётся из `deskTasksChanged`/`deskTaskRefresh`), у карточки в заметке стрелки «в начало/в конец» неактивны. Нужны mdeditor.js 32.0 и components.css 28.11. Откат: my.js 194.0.
    Версия: 194.0 (15.12) — `newTask` для экрана «Сегодня» вместо `quickTask`; название задачи календаря следует за текстом задачи. Откат: my.js 193.1.
    Версия: 193.1 (14.12) — экран «Сегодня»: `openAgents` в объекте `todayApiObject` — нажатие на карточку «Привет» агентам открывает вкладку Claude и сразу её второй экран «Агенты» (`ClaudeTabMod.openAgents`, claudetab.js 3.22). Откат: my.js 193.0.
@@ -27919,30 +27920,51 @@
     return TaskFiles.hasFile(tok.id).then(function(ok){ return !!ok; }).catch(function(){ return false; });
   }
   // toks — файлы задачи [{id, name}], которые тоже должны быть на этом устройстве (необязательно)
+  // 195.1: видео через интернет не ходят никогда (isVideoCloudBlocked) — они приходят только по Wi-Fi / точке доступа. Поэтому для видео правила свои:
+  // галочка облачной синхронизации файлов их не касается (раньше без неё задача с видео сразу «не отправлялась» и чемоданчик сбрасывался), ждём
+  // их ограниченное время (CLAUDE_VIDEO_WAIT_MAX_MS), подталкивая обмен по Wi-Fi, а не дождавшись — НЕ роняем задачу: промис возвращает список не
+  // дошедших видео, и задача уходит агенту без них (с пометкой в тексте). Картинки и прочие файлы — по-прежнему «без них не отправляем».
+  var CLAUDE_VIDEO_WAIT_MAX_MS = 2 * 60 * 1000, CLAUDE_VIDEO_WAIT_LAN_MS = 10000;
+  function claudeTokIsVideo(tok){
+    return !!(window.TaskFiles && typeof TaskFiles.isVideoName === "function" && TaskFiles.isVideoName(tok.name));
+  }
+  // → Promise<[{id, name}]> — видео, которые так и не появились на этом устройстве (они не мешают отправке)
   function claudeWaitTaskImages(id, names, toks){
     toks = toks || [];
+    var vToks = toks.filter(claudeTokIsVideo), fToks = toks.filter(function(t){ return !claudeTokIsVideo(t); });
     return new Promise(function(resolve, reject){
-      var started = Date.now(), toasted = false, lastSync = 0;
+      var started = Date.now(), toasted = false, vToasted = false, lastSync = 0, lastLan = 0;
       function fail(msg){ var e = new Error(msg); e.waitFail = true; reject(e); }
       function check(){
         if(!claudeTaskMapLoad()[id]){ var ce = new Error("cancelled"); ce.cancelled = true; reject(ce); return; } // сундучок сбросили, пока ждали
-        var allNames = names.concat(toks.map(function(t){ return t.name; }));
-        Promise.all(names.map(claudeImageIsLocal).concat(toks.map(claudeFileIsLocal))).then(function(res){
-          var miss = allNames.filter(function(n, i){ return !res[i]; });
-          if(!miss.length){ resolve(); return; }
-          if(!syncId || !getFileSyncEnabled()){ fail("вложения «" + miss.join("», «") + "» нет на этом устройстве, а синхронизация файлов выключена"); return; }
-          if(Date.now() - started > CLAUDE_IMG_WAIT_MAX_MS){ fail("вложение «" + miss[0] + "» так и не синхронизировалось за " + Math.round(CLAUDE_IMG_WAIT_MAX_MS / 60000) + " мин"); return; }
-          if(!toasted){ toasted = true; showShortToast("Жду, пока синхронизируется вложение задачи — без него агенту не отправляю", 5000); }
-          if(Date.now() - lastSync >= CLAUDE_IMG_WAIT_SYNC_MS){
-            lastSync = Date.now();
-            if(names.length){
-              try{ syncFileRegistry("images", undefined, {force: true}); }catch(e){}
-              try{ if(isGroupTaskId(id)) syncGroupImageRegistry(); }catch(e){}
+        var cloudNames = names.concat(fToks.map(function(t){ return t.name; }));
+        Promise.all([
+          Promise.all(names.map(claudeImageIsLocal).concat(fToks.map(claudeFileIsLocal))),
+          Promise.all(vToks.map(claudeFileIsLocal))
+        ]).then(function(rr){
+          var miss = cloudNames.filter(function(n, i){ return !rr[0][i]; });
+          var missV = vToks.filter(function(t, i){ return !rr[1][i]; });
+          var lanWaits = missV.length > 0 && lanOn() && getLanVideoEnabled(); // видео может прийти только этим путём
+          var videoOver = !lanWaits || Date.now() - started > CLAUDE_VIDEO_WAIT_MAX_MS;
+          if(!miss.length && videoOver){ resolve(missV); return; }
+          if(miss.length){
+            if(!syncId || !getFileSyncEnabled()){ fail("вложения «" + miss.join("», «") + "» нет на этом устройстве, а синхронизация файлов выключена"); return; }
+            if(Date.now() - started > CLAUDE_IMG_WAIT_MAX_MS){ fail("вложение «" + miss[0] + "» так и не синхронизировалось за " + Math.round(CLAUDE_IMG_WAIT_MAX_MS / 60000) + " мин"); return; }
+            if(!toasted){ toasted = true; showShortToast("Жду, пока синхронизируется вложение задачи — без него агенту не отправляю", 5000); }
+            if(Date.now() - lastSync >= CLAUDE_IMG_WAIT_SYNC_MS){
+              lastSync = Date.now();
+              if(names.length){
+                try{ syncFileRegistry("images", undefined, {force: true}); }catch(e){}
+                try{ if(isGroupTaskId(id)) syncGroupImageRegistry(); }catch(e){}
+              }
+              if(fToks.length){
+                try{ syncFileRegistry("tfile", undefined, {force: true}); }catch(e){}
+              }
             }
-            if(toks.length){
-              try{ syncFileRegistry("tvideo", undefined, {force: true}); }catch(e){}
-              try{ syncFileRegistry("tfile", undefined, {force: true}); }catch(e){}
-            }
+          }
+          if(!videoOver){
+            if(!vToasted){ vToasted = true; showShortToast("Жду видео задачи с другого устройства по Wi-Fi (до 2 мин)", 5000); }
+            if(Date.now() - lastLan >= CLAUDE_VIDEO_WAIT_LAN_MS){ lastLan = Date.now(); try{ lanPokeSoon(); }catch(e){} }
           }
           setTimeout(check, CLAUDE_IMG_WAIT_POLL_MS);
         });
@@ -28143,8 +28165,12 @@
     }
     if(withImages){
       // картинки читаются из images/ в фоне; сбой на любом шаге возвращает сундучок через onClaudeTaskResult
-      claudeWaitTaskImages(id, imgNames, filesOn ? fileToks : []).then(function(){ return collectTaskImagesForClaude(imgNames); }).then(function(res){
-        return (filesOn ? collectTaskFilesForClaude(fileToks) : Promise.resolve({files: [], missing: [], skipped: []})).then(function(fr){ return {res: res, fr: fr}; });
+      var lostVideo = []; // видео, не дошедшие по Wi-Fi за отведённое время: задача уходит без них, а не сбрасывается
+      claudeWaitTaskImages(id, imgNames, filesOn ? fileToks : []).then(function(lost){ lostVideo = lost || []; return collectTaskImagesForClaude(imgNames); }).then(function(res){
+        var lostIds = {};
+        lostVideo.forEach(function(t){ lostIds[t.id] = 1; });
+        var toSend = filesOn ? fileToks.filter(function(t){ return !lostIds[t.id]; }) : [];
+        return (toSend.length ? collectTaskFilesForClaude(toSend) : Promise.resolve({files: [], missing: [], skipped: []})).then(function(fr){ return {res: res, fr: fr}; });
       }).then(function(x){
         var res = x.res, fr = x.fr;
         if(!claudeTaskMapLoad()[id]) return; // пока читались картинки и файлы, сундучок сбросили — задача не уходит
@@ -28155,6 +28181,8 @@
         fr.files.forEach(function(f){ attachedF[f.id] = f.name; });
         var skipWhy = {};
         fr.skipped.forEach(function(sk){ skipWhy[sk.name] = sk.why; });
+        lostVideo.forEach(function(t){ skipWhy[t.name] = "видео не дошло на это устройство по Wi-Fi"; });
+        if(lostVideo.length) showShortToast("Видео не дошло по Wi-Fi: " + lostVideo.map(function(t){ return t.name; }).join(", ") + " — задача уходит без него", 6000);
         var text = rawFull.replace(/!\[\[([^\[\]\n]+)\]\]/g, function(m, nm){
           nm = nm.trim();
           return attached[nm.toLowerCase()] ? "[приложено изображение: " + nm + "]" : "[изображение " + nm + " не приложено]";
