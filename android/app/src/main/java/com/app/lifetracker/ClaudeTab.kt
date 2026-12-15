@@ -1,4 +1,5 @@
 package com.app.lifetracker
+// Версия: 5.3 (15.12) — область страницы Claude (`show`) округляется наружу: левый край вниз, правый вверх, ширина из разности краёв; раньше `roundToInt` отдельно у левого края и у ширины оставлял щель до 1 px у колонки вкладок агентов — тонкую сиреневую линию. Откат: ClaudeTab.kt 5.2.
 // Версия: 5.2 (13.12) — [attachRepo] принимает `fixit`: кнопка «ящик со стрелкой» даёт выбор между fix.zip и fixit.zip; для fixit.zip в диалог прикрепляется архив репозитория swipeglide (адрес из блока «Автокоммит fixit.zip», вложение swipeglide-main.zip), для fix.zip — bible-tracker, как раньше. Откат: ClaudeTab.kt 5.1.
 // Версия: 5.1 (12.12) — задача swipeglide (TaskJob.fixit): вложение называется swipeglide-main.zip, страница отправки получает `fixit`; перехват скачивания и автоскачивание ждут fixit.zip у запуска, которому оно принадлежит ([AgentRuns.peekFixit] / [AgentRuns.awaitingFixit]). Откат: ClaudeTab.kt 5.0.
 // Версия: 5.0 (12.12) — при разворачивании приложения мелькало окно, где работает агент, и только потом появлялось место, где человек был. Причина: [onAppVisible] сразу возвращал WebView агента из окна-насеста под главную страницу ([renderBehind]), а главная страница после возврата ещё не успела нарисоваться — сквозь неё несколько кадров был виден агент. Теперь WebView остаётся в насесте (он невидим и продолжает получать кадры), пока главное окно не сообщит, что страница нарисована ([ClaudeWindow.whenPageDrawn]), и только потом встаёт на место ([finishReturn]); страховка — [RETURN_MAX_MS]. Если человек зашёл на вкладку Claude раньше, [show] возвращает WebView сразу. Откат: ClaudeTab.kt 4.5.
@@ -61,6 +62,8 @@ import java.io.InputStream
 import java.util.ArrayDeque
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import kotlin.math.ceil
+import kotlin.math.floor
 import kotlin.math.roundToInt
 import kotlin.random.Random
 
@@ -161,11 +164,14 @@ class ClaudeTab(private val appCtx: Context, val tabId: String = MAIN_ID) {
     fun show(x: Double, y: Double, w: Double, h: Double) {
         val v = ensureView()
         val d = appCtx.resources.displayMetrics.density
-        val wPx = (w * d).roundToInt().coerceAtLeast(1)
+        // края области округляются наружу (левый вниз, правый вверх), а не ширина отдельно от левого края: иначе у колонки вкладок остаётся щель в 1 px
+        val leftPx = floor(x * d).toInt()
+        val rightPx = ceil((x + w) * d).toInt()
+        val wPx = (rightPx - leftPx).coerceAtLeast(1)
         val hPx = (h * d).roundToInt().coerceAtLeast(1)
         // WebView шире видимой области на CROP_DP с каждой стороны: боковые поля claude.ai уходят за границы (SiteWebView.setCrop)
         val crop = if (Build.VERSION.SDK_INT >= 29) (CROP_DP * d).roundToInt() else 0
-        rL = (x * d).roundToInt() - crop
+        rL = leftPx - crop
         rT = (y * d).roundToInt()
         rW = wPx + 2 * crop
         rH = hPx
