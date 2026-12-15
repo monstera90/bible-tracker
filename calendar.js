@@ -1,5 +1,6 @@
 /* ===========================================================================
    calendar.js
+   Версия: 19.9 (15.12) — `addTaskEntry`, `syncTaskTitle`, `dropTaskEntries` для задач календаря. Откат: calendar.js 19.8.
    Версия: 19.8 (11.12) — `CalendarTab.newOver(начало, onClose)`: форма нового мероприятия поверх экрана (меню «+» на «Сегодня»). Откат: calendar.js 19.7.
    Версия: 19.7 (10.12) — `CalendarTab.dayCards` отдаёт ещё поле `own` — собственный цвет мероприятия ("#rrggbb", из палитры формы) или пусто (у задач и мероприятий с цветом календаря); нужно цветной полосе дня на экране «Сегодня» (today.js 23.0). Остальное без изменений. Откат: calendar.js 19.6.
    Версия: 19.6 (10.12) — `CalendarTab.addTask(title, at, tab)`: задача календаря без формы (быстрая задача из меню «+» экрана «Сегодня», today.js 20.0) — сама задача создаётся на вкладке `tab` (my.js отдаёт «Входящие»), запись календаря та же, что у задачи из формы (`kind:"task"`, личный календарь, начало = конец = at). Откат: calendar.js 19.5.
@@ -2249,6 +2250,28 @@
     // my.js отдаёт открытие сегодняшней заметки (тап по сегодняшней дате в шапке недели)
     setOpenToday: function(fn){ OPEN_TODAY = typeof fn === "function" ? fn : null; },
     // задача календаря без формы: задача на вкладке tab (нет — как у формы, «Ожидание») и запись календаря на время at; → id задачи или null
+    // запись календаря для ещё пустой задачи `tid` (меню «+» экрана «Сегодня»): название впишет syncTaskTitle
+    addTaskEntry: function(tid, at){
+      var ts = Number(at);
+      if(!tid || !(ts > 0)) return false;
+      var tl = load();
+      tl.push({ id: newId(), title: "", start: ts, end: ts, repeat: "", cal: "personal", kind: "task", taskId: String(tid), updatedAt: Date.now() });
+      save(tl);
+      return true;
+    },
+    syncTaskTitle: function(tid, title){
+      if(!STORE) return false;
+      var ttl = String(title || "").replace(/\s+/g, " ").trim() || IMG_ONLY_TITLE, changed = false, list = load();
+      list.forEach(function(ev){
+        if(isTask(ev) && String(ev.taskId) === String(tid) && ev.title !== ttl){ ev.title = ttl; ev.updatedAt = Date.now(); changed = true; }
+      });
+      if(changed) save(list);
+      return changed;
+    },
+    dropTaskEntries: function(tid){
+      var list = load(), rest = list.filter(function(ev){ return !(isTask(ev) && String(ev.taskId) === String(tid)); });
+      if(rest.length !== list.length) save(rest);
+    },
     addTask: function(title, at, tab){
       var ttl = String(title || "").replace(/\s+/g, " ").trim(), ts = Number(at);
       if(!ttl || !(ts > 0) || !TASKS || typeof TASKS.add !== "function") return null;

@@ -1,6 +1,7 @@
 /* ===========================================================================
    my.js
    Основная логика приложения «График чтения Библии»
+   Версия: 194.0 (15.12) — `newTask` для экрана «Сегодня» вместо `quickTask`; название задачи календаря следует за текстом задачи. Откат: my.js 193.1.
    Версия: 193.1 (14.12) — экран «Сегодня»: `openAgents` в объекте `todayApiObject` — нажатие на карточку «Привет» агентам открывает вкладку Claude и сразу её второй экран «Агенты» (`ClaudeTabMod.openAgents`, claudetab.js 3.22). Откат: my.js 193.0.
    Версия: 193.0 (14.12) — голосовые сообщения в задачах и комментариях: скрепка в правке карточки теперь раскрывает короткое меню «Файл» / «Голосовая запись» (`showTaskAttachMenu`; без записи голоса на устройстве — сразу выбор файла, как раньше). Запись идёт полоской taskfiles.js 3.1 (`TaskFiles.recordVoice`), готовый файл ложится в текст задачи обычным вложением «⟦id|Голосовое дд.мм чч.мм.weba⟧» (`attachTaskFile`, синхронизация как у файлов); пока идёт запись, правка карточки остаётся открытой (`taskAttachDialogOpen`). В карточке голосовое — красный квадрат с микрофоном, нажатие играет/ставит на паузу. Нужны taskfiles.js 3.1, components.css 28.7. Откат: my.js 192.0.
    Версия: 192.0 (14.12) — структурная правка: записи «Что произошло» на экране «Сегодня» (today.js 25.0) ездят между устройствами одного аккаунта (раньше не доходили до другого устройства вовсе — лежали только в localStorage). Новый раздел «ЗАПИСИ «ЧТО ПРОИЗОШЛО»: СИНХРОНИЗАЦИЯ» (тот же createPersonalBinding, что у «Стола» и «Розеток»): `/syncs/<код>/diary/<id>` = {c:{at,text}, t}, шифрование личным ключом; ветки `diary` и `diary_meta` внесены в CLOUD_RESERVED_SUBTREES. Сверка — после каждого doCloudSync, при возврате сети и приложения, при открытии экрана «Сегодня»; по Wi-Fi — канал `diary` рядом с `desk`. Нужны today.js 25.0 и my.js (+ sw.js). Откат: my.js 191.5, today.js 24.3.
@@ -14060,37 +14061,18 @@
       taskArchiveMount: todayArchiveMount,
       // экран дня «Карты дней года»: что отмечено в день, открытие заметки (комментария дня и комментариев карты на экране больше нет — есть заметка «Дневник»)
       dayItems: dayActivityItems,
-      // меню «+» (today.js 20.0): настроение одним выбором, быстрая задача (во «Входящие» и в календарь на показанный день), фото из галереи
+      // меню «+» (today.js 20.0): настроение одним выбором, новая задача (во «Входящие» и в календарь на показанный день), фото из галереи
       moodChoices: function(){ return Mood.moodChoices ? Mood.moodChoices() : []; },
       moodCommit: function(key){ if(Mood.commitMood) Mood.commitMood(key); },
-      quickTask: function(text, at, opts){
+      // новая пустая задача во «Входящих» + запись календаря на это время; карточку и правку открывает today.js
+      newTask: function(at){
         ensureCalendarStore();
         var CT = window.CalendarTab;
-        if(!CT || typeof CT.addTask !== "function") return null;
-        var id = CT.addTask(text, at, "inbox");
-        if(id && opts){
-          // приоритет, чемоданчик и напоминание из формы (как у задачи из окна ярлыка, pullNativeQuickTasks)
-          try{
-            var qt = getTaskById(id);
-            if(qt && qt.c){
-              if(opts.flag === "red" || opts.flag === "yellow") qt.c.flag = opts.flag;
-              if(opts.work === "work" || opts.work === "check") qt.c.inWork = opts.work;
-              var withRemind = typeof opts.remindAt === "number" && isFinite(opts.remindAt) && opts.remindAt > 0;
-              if(withRemind) qt.c.remindAt = opts.remindAt;
-              // выбранный проект: задача остаётся во «Входящих» и привязана к проекту (как у окна ярлыка, pullNativeQuickTasks)
-              if(typeof opts.projectId === "string" && opts.projectId && deskTasksApi.projectAlive(opts.projectId)) qt.c.nextForProjectId = opts.projectId;
-              saveTaskData(id, qt.c);
-              if(withRemind){ try{ Notifications.schedule(); }catch(e2){} }
-            }
-          }catch(e){}
-        }
-        if(id){ try{ todayDataChanged(); }catch(e){} }
+        if(!CT || typeof CT.addTaskEntry !== "function") return null;
+        var id = deskTasksApi.createFreshInboxTask(null);
+        if(!CT.addTaskEntry(id, at)){ removeFreshEmptyTask(id); return null; }
         return id;
       },
-      // последние проекты для ряда выбора над полем формы «Быстрая задача» (те же, что в окне ярлыка)
-      quickTaskProjects: function(){ return quickTaskProjectsForShell(); },
-      // плашка даты и времени для часов формы «Быстрая задача» (notifications.js, openReminderDialog)
-      reminderDialog: function(o){ Notifications.openReminderDialog(o || {}); },
       pickPhoto: function(){ return calendarTasksApi.pickImage({unique: true}); }, // имя уникальное: фото сходятся между устройствами по Wi-Fi, одинаковые «IMG_0001.jpg» затёрли бы друг друга
       photoDelete: function(name){
         if(!name || !MdEditor || !MdEditor.deleteImageFile) return;
@@ -26062,6 +26044,7 @@
   function removeFreshEmptyTask(id){
     delete freshTaskIds[id];
     deleteTaskPermanently(id);
+    try{ if(window.CalendarTab && window.CalendarTab.dropTaskEntries) window.CalendarTab.dropTaskEntries(id); todayDataChanged(); }catch(eC){} // запись календаря пустой задачи (меню «+» «Сегодня»)
     var rows = document.querySelectorAll('.task-row[data-id="' + id + '"]');
     Array.prototype.forEach.call(rows, function(r){ if(r.parentNode) r.parentNode.removeChild(r); });
     var wrap = document.getElementById("taskListWrap");
@@ -26732,6 +26715,11 @@
     }
     task.c.text = text;
     saveTaskData(id, task.c);
+    // название в календаре (и в свёрнутой строке «Сегодня») следует за текстом задачи
+    try{
+      var calTitle = String(splitTaskImages(text).text || "").replace(/\u27e6[^\u27e6\u27e7]*\u27e7/g, " ");
+      if(window.CalendarTab && window.CalendarTab.syncTaskTitle && window.CalendarTab.syncTaskTitle(id, calTitle)) todayDataChanged();
+    }catch(eT){}
     if(task.c.tab === "projects"){ try{ applyDeskTabTitles(); }catch(e5){} } // 191.0: переименовали проект стола вкладки — переименовалась и вкладка
     // ТЗ пользователя от 14.09 — корзина сирот картинок (mdeditor.js) пропускает дорогой обход
     // OPFS, если ни одна заметка/задача/комментарий не менялись с прошлого прохода; текст задачи
