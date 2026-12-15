@@ -1,5 +1,6 @@
 /* ===========================================================================
    desk.js
+   Версия: 17.8 (15.12) — все кнопки добавления убраны из нижнего ряда в меню «+» и подписаны словами, без пиктограмм, по алфавиту: «Задача на стол» (`deskAddTaskBtn`, видна, пока есть что добавить), «Запись», «Картинки» (`deskAddImgBtn`), «Карточка, книга, заметка» (`deskAddCardBtn`), «Новая задача», «Собрать задачи проекта» (`deskGatherBtn`, видна, пока есть что собирать). Пункты — `.desk-mi` (раньше `.desk-ib`); идентификаторы кнопок прежние, поэтому обработчики и Ctrl+N (hotkeys.js) работают как раньше; меню закрывается после выбора пункта. «Новая страница» осталась в нижнем ряду. Нужны desk.js и sw.js. Откат: desk.js 17.7.
    Версия: 17.7 (15.12) — у нового проекта, созданного на вкладке задач («Projects»), появляется свой стол. Раньше стол заводил проект себе сам (`ensureProjects`), а в обратную сторону — проект → страница — ничего не происходило, поэтому проект, созданный во вкладке задач, оставался без стола. Теперь `projectAdded(id)` (зовёт my.js, когда у нового проекта появилось название) добавляет страницу с `projectId` этого проекта и режимом «задачи проекта сами встают на стол» (`auto`), ставит её по месту проекта в списке (`syncPageOrder`) и отправляет в облако. Если у проекта страница уже есть — ничего не делает. Нужен my.js 195.4. Откат: desk.js 17.6.
    Версия: 17.6 (15.12) — порядок столов определяет порядок проектов во вкладке «Projects»: 1 проект = 1 стол, считая СНИЗУ списка проектов (нижний проект — стол 1, выше — столы 2, 3…; у проектов столов вкладок то же самое). Порядок берётся из `createdAt` проектов (его же меняет перетаскивание проекта в списке и его же использует сам список), поэтому на всех устройствах он получается одинаковым: `syncPageOrder` расставляет `data.pages` по `tasksApi.projectRank` при старте, при любом изменении задач, после «+» и после слияния с облаком; открытый стол остаётся открытым (`cur` следует за id страницы). Страницы без проекта (ещё не заведён/не пришёл) стоят в конце в прежнем порядке. Нужен my.js 195.3 (`deskTasksApi.projectRank`) (+ sw.js). Откат: desk.js 17.5 и my.js 195.2.
    Версия: 17.5 (15.12)
@@ -2101,7 +2102,10 @@ var MAX_ZOOM = 5;
       "#deskTabRoot .desk-card .desk-missing{background:#9e9e9e;--card-shade:#7b7b7b;}" +
       "#deskTabRoot .desk-card .desk-text{background:#9cdb4e;--card-shade:#78b03a;}" +
       "#deskTabRoot .desk-plus{position:absolute;left:0;bottom:calc(var(--fab-size,30px) + var(--fab-gap,8px) * 2 + 4px);z-index:7;display:none;gap:var(--fab-gap,8px);box-sizing:border-box;padding:6px;border-radius:10px;border:1px solid var(--groove-shadow,rgba(0,0,0,.35));background:#fffef8;box-shadow:0 2px 8px rgba(0,0,0,.35);}" +
-      "#deskTabRoot .desk-plus.on{display:flex;}" +
+      "#deskTabRoot .desk-plus.on{display:flex;flex-direction:column;align-items:stretch;gap:6px;}" +
+      "#deskTabRoot .desk-mi{flex:0 0 auto;min-height:var(--fab-size,30px);padding:6px 14px;box-sizing:border-box;border-radius:8px;text-align:left;white-space:nowrap;font-size:15px;font-family:inherit;line-height:1.2;pointer-events:auto;border:1px solid var(--groove-shadow,rgba(0,0,0,.35));background:#fffef8;color:var(--wood,#5b4a8a);-webkit-tap-highlight-color:transparent;}" +
+      "#deskTabRoot .desk-mi.on{background:#7F00FF;border-color:#7F00FF;color:#fff;}" +
+      "#deskTabRoot .desk-mi[disabled]{opacity:.35;}" +
       "#deskTabRoot .desk-plus.up{bottom:calc(var(--fab-size,30px) * 2 + var(--fab-gap,8px) * 3 + 4px);}" +
       "#deskTabRoot .desk-card .desk-book{background:#dcd6cc;box-shadow:0 calc(var(--item-card-w,112px) * 0.04) 0 var(--cover-shade,#8d8576);}" +
       "#deskTabRoot .desk-card .desk-book img{display:block;width:100%;height:100%;object-fit:cover;}" +
@@ -2197,7 +2201,7 @@ var MAX_ZOOM = 5;
       '<div id="' + ROOT_ID + '">' +
         '<div class="desk-stage" id="deskStage"><div class="desk-zoom" id="deskZoom"><div class="desk-tex" id="deskTex"></div><div class="desk-texhome" id="deskTexHome"></div><div class="desk-world" id="deskWorld"><div class="desk-sheet" id="deskSheet"></div></div></div>' +
           '<div class="desk-zoom-badge" id="deskZoomBadge">100%</div>' +
-          '<div class="desk-empty" id="deskEmpty">Стол пуст.<br>Кнопка с картинкой и «+» — выложить фото, кнопка с карточкой и «+» — выложить карточку, книгу или заметку.</div>' +
+          '<div class="desk-empty" id="deskEmpty">Стол пуст.<br>Кнопка «+» — добавить картинки, карточки, книги, заметки и задачи.</div>' +
           '<div class="desk-proj" id="deskProjLbl"></div>' +
           '<div class="desk-toast" id="deskToast"></div>' +
         '</div>' +
@@ -2207,8 +2211,12 @@ var MAX_ZOOM = 5;
         '<div class="desk-pal" id="deskPalette">' + paletteHtml() + '</div>' +
         '<div class="desk-texpop" id="deskTexPop">' + texPopHtml() + '</div>' +
         '<div class="desk-plus" id="deskPlusMenu" role="menu">' +
-          '<button type="button" class="desk-ib" id="deskPlusTask" role="menuitem" title="Новая задача" aria-label="Новая задача">' + ICON.taskq + '</button>' +
-          '<button type="button" class="desk-ib" id="deskPlusNote" role="menuitem" title="Запись" aria-label="Запись">' + ICON.pen + '</button>' +
+          '<button type="button" class="desk-mi" id="deskAddTaskBtn" role="menuitem" title="Добавить задачу на стол" style="display:none;">Задача на стол</button>' +
+          '<button type="button" class="desk-mi" id="deskPlusNote" role="menuitem" title="Запись">Запись</button>' +
+          '<button type="button" class="desk-mi" id="deskAddImgBtn" role="menuitem" title="Добавить картинки">Картинки</button>' +
+          '<button type="button" class="desk-mi" id="deskAddCardBtn" role="menuitem" title="Добавить карточку, книгу или заметку">Карточка, книга, заметка</button>' +
+          '<button type="button" class="desk-mi" id="deskPlusTask" role="menuitem" title="Новая задача">Новая задача</button>' +
+          '<button type="button" class="desk-mi" id="deskGatherBtn" role="menuitem" title="Собрать задачи проекта вокруг указанного места" style="display:none;">Собрать задачи проекта</button>' +
         '</div>' +
         '<div class="desk-fs" id="deskFontBar"><div id="deskFontPop" style="display:none;"></div>' +
           '<input type="range" class="fontsize-bar-range" id="deskFontRange" min="-6" max="12" step="1" value="0" aria-label="Размер шрифта задач">' +
@@ -2234,12 +2242,8 @@ var MAX_ZOOM = 5;
           '<div class="desk-sp"></div>' +
           '<div class="desk-tools" id="deskPageTools">' +
             '<button type="button" class="desk-ib" id="deskDrawBtn" title="Рисование">' + ICON.draw + '</button>' +
-            '<button type="button" class="desk-ib" id="deskPlusBtn" title="Добавить: задачу или запись" aria-expanded="false">' + ICON.plus + '</button>' +
+            '<button type="button" class="desk-ib" id="deskPlusBtn" title="Добавить" aria-expanded="false">' + ICON.plus + '</button>' +
             '<button type="button" class="desk-ib" id="deskNewTaskBtn" title="Новая задача (в проект этого стола)" style="display:none;">' + ICON.newTask + '</button>' +
-            '<button type="button" class="desk-ib" id="deskAddTaskBtn" title="Добавить задачу на стол" style="display:none;">' + ICON.addTask + '</button>' +
-            '<button type="button" class="desk-ib" id="deskGatherBtn" title="Собрать задачи проекта вокруг указанного места" style="display:none;">' + ICON.gather + '</button>' +
-            '<button type="button" class="desk-ib" id="deskAddImgBtn" title="Добавить картинки">' + ICON.addImg + '</button>' +
-            '<button type="button" class="desk-ib" id="deskAddCardBtn" title="Добавить карточку, книгу или заметку">' + ICON.addCard + '</button>' +
             '<button type="button" class="desk-ib" id="deskTexBtn" title="Текстура фона этой страницы">' + ICON.tex + '</button>' +
             '<button type="button" class="desk-ib" id="deskAddPageBtn" title="Новая страница">' + ICON.addPage + '</button>' +
             '<button type="button" class="desk-ib" id="deskDelPageBtn" title="Удалить страницу">' + ICON.trash + '</button>' +
@@ -3767,9 +3771,9 @@ var MAX_ZOOM = 5;
     placeMode = true;
     placePress = null;
     var b = q("deskGatherBtn"), st = stageEl();
-    if(b) b.className = "desk-ib on";
+    if(b) b.className = "desk-mi on";
     if(st) st.classList.add("placing");
-    toast("Нажмите на стол: вокруг этого места встанут задачи " + srcLabel(page()) + " (" + n + "). Повторное нажатие кнопки — отмена.", 600000);
+    toast("Нажмите на стол: вокруг этого места встанут задачи " + srcLabel(page()) + " (" + n + "). Отмена — Esc или повторное нажатие «Собрать задачи проекта» в меню «+».", 600000);
   }
   function endPlace(){
     if(!placeMode && !placePress) return;
@@ -3777,7 +3781,7 @@ var MAX_ZOOM = 5;
     placeMode = false;
     placePress = null;
     var b = q("deskGatherBtn"), st = stageEl(), t = q("deskToast");
-    if(b) b.className = "desk-ib";
+    if(b) b.className = "desk-mi";
     if(st) st.classList.remove("placing");
     if(was && t){ if(toastTimer){ clearTimeout(toastTimer); toastTimer = null; } t.className = "desk-toast"; }
   }
@@ -4124,7 +4128,7 @@ var MAX_ZOOM = 5;
     left = Math.max(gap, Math.min(rr.width - pw - gap, left));
     pop.style.left = Math.round(left) + "px";
   }
-  // «+»: окошко с двумя значками — «Новая задача» и «Запись»; стоит над кнопкой, не выходит за края стола
+  // «+»: окошко со всеми кнопками добавления — текстом, по алфавиту; стоит над кнопкой, не выходит за края стола
   var plusOpen = false;
   function setPlusOpen(on){
     var menu = q("deskPlusMenu"), btn = q("deskPlusBtn"), root = rootEl();
@@ -4149,6 +4153,10 @@ var MAX_ZOOM = 5;
     btn.addEventListener("click", function(e){ e.stopPropagation(); setPlusOpen(!plusOpen); });
     q("deskPlusTask").addEventListener("click", function(e){ e.stopPropagation(); setPlusOpen(false); openNewTask(); });
     q("deskPlusNote").addEventListener("click", function(e){ e.stopPropagation(); setPlusOpen(false); addNoteCard(); });
+    ["deskAddTaskBtn", "deskAddImgBtn", "deskAddCardBtn", "deskGatherBtn"].forEach(function(id){ // остальные пункты: свои обработчики (bindShell), здесь только закрываем окошко
+      var b2 = q(id);
+      if(b2) b2.addEventListener("click", function(e){ e.stopPropagation(); setPlusOpen(false); });
+    });
     if(st){
       var closePlus = function(){ if(plusOpen) setPlusOpen(false); };
       st.addEventListener("touchstart", closePlus, true);

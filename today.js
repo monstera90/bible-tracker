@@ -1,5 +1,6 @@
 /* ===========================================================================
    today.js
+   Версия: 26.1 (15.12) — меню «+» на «Сегодня»: вместо плиток с пиктограммами — текстовые кнопки, по алфавиту: «Голосовая запись», «Запись того, что произошло», «Мероприятие», «Настроение», «Новая задача», «Фото из галереи» (`addTextNode`, `.today-add-txt`, меню получает класс `today-add-list`). Панели «Настроение» (смайлы) и записи голоса не менялись. Нужны today.js и sw.js. Откат: today.js 26.0.
    Версия: 26.0 (15.12) — «+» → «Новая задача»: вместо формы сразу карточка задачи в ленте с открытой правкой (нужны my.js 194.0, calendar.js 19.9). Откат: today.js 25.2, my.js 193.1, calendar.js 19.8.
    Версия: 25.2 (14.12) — нажатие на карточку «Привет» агентам (отправлен, не отправлен, не всем, ждёт токенов, будет отправлен — любая) открывает экран «Агенты» (второй экран вкладки Claude): `data-open="agents"` на карточке → `api.openAgents()`. Раньше карточка не реагировала на нажатие (`nochev`, раскрывать нечего). Откат: today.js 25.1.
    Версия: 25.1 (14.12) — нижний отступ колонок ленты на большом экране стал одинаковым: у всех колонок под последней карточкой 8 px (как зазор между колонками). Раньше в первой колонке длинная карточка ИПКД заканчивалась с запасом около 13 px (4 px остатка + 9 px нижнего отступа строки), а во второй разрезаемая группа/мероприятие вплотную доходила до нижнего ряда. Теперь у `.today-cards-tab` нижний отступ 8 px, у `.today-ipkd-row` на большом экране нет своего нижнего отступа, а `ipkdRoom` вычитает отступ ленты. Откат: today.js 25.0.
@@ -245,6 +246,11 @@
       ".today-add-menu:not(.today-add-mood):not(.today-add-voice){max-width:min(86vw, calc(var(--today-add-tile, 56px) * 2 + 20px));}" +
       ".today-add-menu.today-add-mood{max-width:min(86vw, calc(var(--today-add-tile, 56px) * 4 + 40px));justify-content:flex-end;}" +
       ".today-diary-btn .item-card-icon.today-add-emoji{display:flex;align-items:center;justify-content:center;font-size:calc(var(--item-card-w, 56px) * .4);line-height:1;font-family:\"Segoe UI Emoji\",\"Noto Color Emoji\",\"Apple Color Emoji\",sans-serif;}" +
+      // меню «+» — столбик текстовых кнопок (today.js 26.1); смайлы «Настроение» и полоска записи остаются как были
+      ".today-add-menu.today-add-list{flex-direction:column;align-items:stretch;flex-wrap:nowrap;}" +
+      ".today-add-menu.today-add-list:not(.today-add-mood):not(.today-add-voice){max-width:86vw;}" +
+      ".today-add-txt{display:block;margin:0 0 6px;padding:9px 16px;box-sizing:border-box;text-align:left;white-space:nowrap;cursor:pointer;font-family:\"Segoe UI\",\"Tahoma\",sans-serif;font-size:15px;line-height:1.2;color:var(--ink);background:var(--parchment);border:1px solid var(--groove-shadow);border-radius:10px;box-shadow:0 2px 6px rgba(0,0,0,.28);-webkit-tap-highlight-color:transparent;}" +
+      ".today-add-txt:last-child{margin-bottom:0;}" +
       // ---- голосовая запись (today.js 21.0): полоска записи в меню «+» и узкая карточка с плеером в ленте
       ".today-voice{display:flex;align-items:center;width:min(86vw,320px);box-sizing:border-box;padding:8px 8px 8px 12px;background:var(--parchment);border:1px solid var(--groove-shadow);border-radius:12px;box-shadow:0 6px 18px rgba(0,0,0,.28);}" +
       ".today-voice-dot{flex:0 0 auto;width:10px;height:10px;margin-right:9px;border-radius:50%;background:#e5534b;-webkit-animation:todayVoiceBlink 1s ease-in-out infinite;animation:todayVoiceBlink 1s ease-in-out infinite;}" +
@@ -699,9 +705,10 @@
   }
 
   // ---------------------------------------------------------------- кнопка «+»: что можно добавить
-  // плитки меню (все — лицо карточки «Мой дневник», своя пиктограмма): запись дневника, настроение, новая задача, фото. Новый пункт — новая строка здесь.
+  // пункты меню — текстовые кнопки (без пиктограмм), по алфавиту названий: голосовая запись, запись дневника, мероприятие, настроение, новая задача, фото. Новый пункт — новая строка здесь, на своём месте по алфавиту.
   // run — действие сразу (меню закрывается); panel(menu) — меню остаётся открытым и показывает свой выбор (смайлы, запись голоса)
   var ADD_ITEMS = [
+    { k: "voice", t: "Голосовая запись", icon: "mic", can: function(){ return voiceCan(); }, panel: function(menu){ voicePanel(menu); } },
     { k: "diary", t: "Запись того, что произошло", run: function(){
       if(viewTs){ // запись всегда в сегодняшний день: переносим на сегодня и создаём там
         backToToday();
@@ -711,11 +718,10 @@
       newDiaryEntry();
       scrollToDiary();
     } },
+    { k: "event", t: "Мероприятие", icon: "calAdd", can: function(){ return !!(window.CalendarTab && window.CalendarTab.newOver); }, run: function(){ newEvent(); } },
     { k: "mood", t: "Настроение", icon: "smile", need: "moodCommit", panel: function(menu){ moodPanel(menu); } },
     { k: "task", t: "Новая задача", icon: "taskq", need: "newTask", run: function(){ newTaskCard(); } },
-    { k: "event", t: "Мероприятие", icon: "calAdd", can: function(){ return !!(window.CalendarTab && window.CalendarTab.newOver); }, run: function(){ newEvent(); } },
-    { k: "photo", t: "Фото из галереи", icon: "photo", need: "pickPhoto", run: function(){ addPhoto(); } },
-    { k: "voice", t: "Голосовая запись", icon: "mic", can: function(){ return voiceCan(); }, panel: function(menu){ voicePanel(menu); } }
+    { k: "photo", t: "Фото из галереи", icon: "photo", need: "pickPhoto", run: function(){ addPhoto(); } }
   ];
   var addMenu = null, addBound = false;
   // «Мероприятие»: форма календаря на показанный день, начало — ближайший следующий час (после 23:00 — 23:00)
@@ -760,6 +766,17 @@
       else if(ic && svg) ic.innerHTML = svg;
     }
     return node;
+  }
+  // пункт меню «+» — текстовая кнопка; без нужной функции приложения или записи звука пункта нет
+  function addTextNode(it){
+    if(it.need && !(api && typeof api[it.need] === "function")) return null;
+    if(it.can && !it.can()) return null;
+    var b = document.createElement("button");
+    b.type = "button";
+    b.className = "today-add-txt";
+    b.setAttribute("role", "menuitem");
+    b.textContent = it.t;
+    return b;
   }
   function addTileNode(it){
     if(it.need && !(api && typeof api[it.need] === "function")) return null; // приложение не отдало нужную функцию — пункта нет
@@ -830,10 +847,10 @@
     addClose();
     fltClose();
     var menu = document.createElement("div");
-    menu.className = "today-add-menu";
+    menu.className = "today-add-menu today-add-list";
     menu.setAttribute("role", "menu");
     ADD_ITEMS.forEach(function(it){
-      var node = addTileNode(it);
+      var node = addTextNode(it);
       if(!node) return;
       node.addEventListener("click", function(e){
         e.stopPropagation();
