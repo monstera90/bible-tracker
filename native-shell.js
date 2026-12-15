@@ -1,5 +1,6 @@
 /* ===========================================================================
    native-shell.js
+   Версия: 2.4 (15.12) — `window.LTSaveParts(parts, name)`: файл собирается из частей, а файл задачи из папки приложения копируется с диска прямо в сохраняемый (мост `appendSaveTaskFile`) — архив экспорта с большими видео не проходит через память страницы. Откат: native-shell.js 2.3.
    Версия: 2.3 (11.12) — ссылка с атрибутом `data-lt-replace="1"` сохраняется с заменой: прежний файл с тем же именем в целевой папке удаляется (мост `beginSaveReplace`), без «(1)», «(2)». На старом APK без моста — как раньше. Откат: native-shell.js 2.2.
    Версия: 2.2 (10.12) — `LTNotify.agentInboxDone()` / `agentInboxAck(ids)`: итоги запросов агенту со второго устройства, которые оболочка выполнила сама, без страницы (AgentInbox.kt); `setAgentInboxWatch(cfg)` теперь несёт ещё `tabs` (id агентов по порядку) и `off` (отключённые). Откат: native-shell.js 2.1.
    Версия: 2.1 (08.12) — `window.LTOpenFileExternal(file, name)`: файл из задачи открывается системным выбором программы (мост `openStaged`). Откат: native-shell.js 2.0.
@@ -242,6 +243,37 @@
     } catch (e) {
       logDebug("не удалось определить navigator.share: " + (e && e.message ? e.message : e));
     }
+  }
+
+  // Сохранение файла из частей (архив экспорта с видео и файлами задач): части — Uint8Array, Blob или {nativeId} (файл задачи из папки
+  // приложения: оболочка копирует его с диска прямо в сохраняемый файл, через страницу он не идёт). Promise<результат finishSave>.
+  if (canSave() && has("appendSaveTaskFile")) {
+    window.LTSaveParts = function (parts, name) {
+      var job = saveQueue.then(function () {
+        var id = N.beginSave(name || "file");
+        if (!id) throw new Error("не удалось создать файл в «Загрузках»");
+        var i = 0;
+        function next() {
+          if (i >= parts.length) return Promise.resolve();
+          var p = parts[i++];
+          if (p && p.nativeId) {
+            if (!N.appendSaveTaskFile(id, p.nativeId)) throw new Error("не удалось дописать файл задачи в архив");
+            return next();
+          }
+          return writeChunks(id, (p instanceof Blob) ? p : new Blob([p])).then(next);
+        }
+        return next().then(function () {
+          var result = parseResult(N.finishSave(id));
+          if (!result.ok) throw new Error(result.error || "ошибка сохранения");
+          return result;
+        }, function (e) {
+          try { N.cancelSave(id); } catch (e2) {}
+          throw e;
+        });
+      });
+      saveQueue = job.then(function () {}, function () {});
+      return job;
+    };
   }
 
   // «Открыть в другой программе» (файлы задач, taskfiles.js): файл копируется во временную папку (как для «Поделиться») и

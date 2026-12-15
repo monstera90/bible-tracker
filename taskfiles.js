@@ -1,6 +1,7 @@
 /* ===========================================================================
    taskfiles.js
    Файлы, прикреплённые к задачам и заметкам: видео и любые другие (архивы, документы, звук и т.д.).
+   Версия: 5.0 (15.12) — структурная правка: в APK файлы лежат в обычной папке приложения (`files/taskfiles/<id>/<имя>`, оболочка: TaskFileStore.kt, мост `tf*`), а не в OPFS браузерного движка. У файла настоящий путь: страница получает адрес `./__tf/<id>/<имя>` с перемоткой (WebAssetServer 1.3, Range → 206), видео играет в <video> без blob-ссылок и без загрузки в память; системный плеер и «Открыть с помощью» получают файл напрямую (`tfOpenExternal`). Читаем из обоих мест (сначала из папки приложения), пишем в папку приложения; отказала оболочка — файл пишется в OPFS, как раньше, и не теряется. Переезд: при старте файлы из OPFS копируются в папку приложения (`migrateToNative`), старая копия стирается только после проверки размера и CRC32; любая ошибка оставляет файл в OPFS, переезд повторится при следующем запуске. Wi-Fi и облако идут через те же `adapter()` (чтение кусками по Range, приём кусками через мост), экспорт отдаёт файлы папки приложения с `native` и `crc` (архив собирается с копированием с диска, my.js 196.0, native-shell.js 2.4). Без оболочки (обычный браузер) и со старой оболочкой без моста всё работает через OPFS, как раньше. Нужны оболочка (NativeBridge 36.0, WebAssetServer 1.3, MainActivity 22.4, FileSaver 2.3, file_paths.xml), my.js 196.0, native-shell.js 2.4. Откат: taskfiles.js 4.1 (файлы в папке приложения при этом перестанут быть видны — перед откатом дождитесь, пока переезд закончится, или верните и оболочку).
    Версия: 4.1 (15.12)
    Версия: 4.0 (15.12) — видео из задач играет прямо в карточке (`openCardPlayer`/`mountCardPlayer`, у карточки класс `task-card-video`): нажатие на квадрат видео в карточке задачи (вкладки задач, стол, задача в заметке, поиск) разворачивает плеер `.tf-cardvid` на всю площадь карточки над нижним рядом кнопок — карточка немного вырастает, у вертикального видео высота ограничена (`--tfv-maxh`: не выше 60% экрана и 1,15 ширины карточки). Играет сразу; нажатие мимо его не останавливает, нажатие по кадру — пауза/играть. Кнопки: играть/пауза, перемотка, «на весь экран» (Fullscreen API на самом плеере: в APK оболочка сама поворачивает экран под кадр — `LifeTrackerNative.setVideoFullscreenOrientation`, в браузере `screen.orientation.lock`; при выходе ориентация возвращается; если полный экран недоступен — прежнее окно просмотра с того же места), «стоп» — плеер сворачивается обратно в квадратик (то же делает «Стоп» на острове). Карточку могут перерисовать, пока видео играет: плеер переезжает в новую карточку той же задачи и продолжает (`tryRemountCardPlayer` из `hydrateOne`), не вернулся за 2,5 с — сворачивается. Вне карточек (форма календаря и т.п.) остаётся окно просмотра `showViewer`. Нужны components.css 28.12, my.js 195.2 (`.tf-cardvid` в `TASK_GESTURE_IGNORE_SEL`), sw.js; для поворота экрана — оболочка (MainActivity 22.3, NativeBridge 35.9). Откат: taskfiles.js 3.2.
    Версия: 3.2 (15.12) — видео из задач не открывалось во встроенном окне («Встроенный плеер не открыл этот файл»), хотя в других проигрывателях играет. Правки: (1) окно просмотра (`showViewer`) теперь сообщает <video> тип файла по расширению (`mediaMime`, как плеер заметки): раньше blob-ссылка шла без типа; (2) сбой воспроизведения больше не уводит в «Выберите программу» сразу: сначала вторая попытка — файл целиком в память (до 300 МБ), и только потом системный выбор; в сообщении и в журнале теперь код ошибки плеера; устаревшие события ошибки уже закрытого окна больше не закрывают новое; (3) `addFile` проверяет, что сохранённый файл по размеру совпал с выбранным, при расхождении копирует заново кусками, а неполную копию не оставляет — раньше обрезанный файл молча попадал в задачу. Откат: taskfiles.js 3.1.
@@ -18,7 +19,7 @@
    Как это устроено.
    * В тексте задачи (и заметки) вложение — маркер «⟦id|имя файла⟧» (картинки по-прежнему «![[имя]]»; их этот модуль не трогает).
      Скобки ⟦ ⟧ выбраны намеренно: ни разметка, ни ссылки на заметки их не знают.
-   * Сам файл лежит в OPFS: папка taskfiles/, имя «<id>__<имя>». id — случайный (не хэш содержимого: хэш большого видео
+   * Сам файл лежит в папке приложения (APK: `files/taskfiles/<id>/<имя>`) или, без оболочки, в OPFS: папка taskfiles/, имя «<id>__<имя>». id — случайный (не хэш содержимого: хэш большого видео
      без потоковой SHA-256 посчитать нельзя, а файл целиком в память не грузим).
    * Два вида для синхронизации: «tvideo» (видео) и «tfile» (всё остальное). Вид определяется по расширению имени, поэтому
      на всех устройствах одинаков. Оба вида подключены к общему реестру файлов my.js (FILE_REGISTRY_ADAPTERS) и к каналам Wi-Fi:
@@ -62,6 +63,8 @@
     bindClicks();
     bindIslandPage();
     bindFsEvents();
+    // в APK: файлы, что ещё лежат в OPFS, переезжают в папку приложения (после того как страница отрисовалась и успокоилась)
+    if (nativeOn()) setTimeout(function () { migrateToNative().catch(function (e) { log("переезд: " + (e && e.message ? e.message : e)); }); }, 8000);
   }
   function esc(s) { return deps.escapeHtml(s == null ? "" : String(s)); }
   function log(msg) { try { deps.log("TaskFiles: " + msg); } catch (e) {} }
@@ -130,7 +133,15 @@
     return out;
   }
 
-  // ------------------------------------------------------------------ хранилище (OPFS)
+  // ------------------------------------------------------------------ хранилище
+
+  // Два места хранения.
+  //  * Папка приложения на диске (оболочка APK: мост tf*, TaskFileStore.kt, `files/taskfiles/<id>/<имя>`): у файла настоящий путь, страница
+  //    читает его обычным адресом `./__tf/<id>/<имя>` с перемоткой — видео играет без blob-ссылок и без загрузки в память. Основное место.
+  //  * OPFS браузерного движка (папка taskfiles/, имя «<id>__<имя>»): обычный браузер без оболочки (там моста нет) и файлы, которые ещё
+  //    не переехали в папку приложения (переезд — `migrateToNative`, при старте в APK).
+  // Читаем из обоих (сначала из папки приложения), пишем в папку приложения; если оболочка запись отвергла — файл не теряется, а
+  // пишется в OPFS, как раньше. Старая копия в OPFS стирается только после того, как копия в папке приложения проверена по размеру и CRC32.
 
   var dirP = null, thumbDirP = null;
   function rootDir() {
@@ -150,23 +161,176 @@
     return thumbDirP;
   }
 
-  var indexCache = null, indexAt = 0;
-  function invalidate() { indexCache = null; }
-  // Список файлов: [{id, name, file}] (file — имя в OPFS)
-  function listFiles() {
-    if (indexCache && Date.now() - indexAt < INDEX_TTL_MS) return Promise.resolve(indexCache);
+  // ---- мост к папке приложения
+  var nativeOnCache = null;
+  function nbridge() {
+    var b = global.LifeTrackerNative;
+    return (b && typeof b.tfVersion === "function" && typeof b.tfBegin === "function" && typeof b.tfAppend === "function" &&
+      typeof b.tfFinish === "function" && typeof b.tfAbort === "function" && typeof b.tfList === "function" && typeof b.tfRemove === "function") ? b : null;
+  }
+  function nativeOn() {
+    if (nativeOnCache !== null) return nativeOnCache;
+    var b = nbridge(), ok = false;
+    if (b) { try { ok = (b.tfVersion() | 0) >= 1; } catch (e) { ok = false; } }
+    nativeOnCache = ok;
+    return ok;
+  }
+  function parseJson(s) { try { return JSON.parse(s); } catch (e) { return null; } }
+  function nbBegin(id, name, total) {
+    var r = parseJson(nbridge().tfBegin(id, name, total || 0));
+    if (!r || !r.ok || !r.token) throw new Error(r && r.error ? r.error : "оболочка не начала запись");
+    return r.token;
+  }
+  function nbAppend(token, b64) {
+    if (!nbridge().tfAppend(token, b64)) throw new Error("запись в папку приложения прервалась (нет места?)");
+  }
+  function nbFinish(token, expected) {
+    var r = parseJson(nbridge().tfFinish(token, expected));
+    if (!r || !r.ok) throw new Error(r && r.error ? r.error : "запись не завершилась");
+    return r;
+  }
+  function nbAbort(token) { try { nbridge().tfAbort(token); } catch (e) {} }
+
+  var CH_BYTES = 1536 * 1024; // кусок для моста (в base64 ~2 МБ)
+  function blobToBase64(blob) {
+    return new Promise(function (resolve, reject) {
+      var r = new FileReader();
+      r.onload = function () { var s = String(r.result || ""), i = s.indexOf(","); resolve(i >= 0 ? s.slice(i + 1) : ""); };
+      r.onerror = function () { reject(r.error || new Error("не удалось прочитать файл")); };
+      r.readAsDataURL(blob);
+    });
+  }
+  var CRC_TABLE = null;
+  function crcUpdate(crc, u8) {
+    if (!CRC_TABLE) {
+      CRC_TABLE = new Uint32Array(256);
+      for (var n = 0; n < 256; n++) {
+        var c = n;
+        for (var k = 0; k < 8; k++) c = (c & 1) ? (0xEDB88320 ^ (c >>> 1)) : (c >>> 1);
+        CRC_TABLE[n] = c >>> 0;
+      }
+    }
+    for (var i = 0; i < u8.length; i++) crc = CRC_TABLE[(crc ^ u8[i]) & 0xFF] ^ (crc >>> 8);
+    return crc;
+  }
+  // CRC32 файла (File/NativeFile) кусками, без загрузки целиком. Promise<number>
+  function crcOfFile(f) {
+    var crc = 0xFFFFFFFF, pos = 0, CH = 4 * 1024 * 1024;
+    function step() {
+      if (pos >= f.size) return Promise.resolve((crc ^ 0xFFFFFFFF) >>> 0);
+      var end = Math.min(pos + CH, f.size);
+      return f.slice(pos, end).arrayBuffer().then(function (buf) {
+        crc = crcUpdate(crc, new Uint8Array(buf));
+        pos = end;
+        return step();
+      });
+    }
+    return step();
+  }
+
+  // Файл из папки приложения: похож на File (name, size, type, slice, arrayBuffer, text), но читается кусками по адресу ./__tf/<id>/<имя> —
+  // в память целиком не загружается. `__url` у целого файла — тот самый адрес для <video>/<audio>/<img> (у куска его нет).
+  function nativeUrl(id, name) { return global.location.origin + "/__tf/" + encodeURIComponent(id) + "/" + encodeURIComponent(name); }
+  function rangeBytes(url, start, endExcl) {
+    if (endExcl <= start) return Promise.resolve(new ArrayBuffer(0));
+    return fetch(url, { headers: { Range: "bytes=" + start + "-" + (endExcl - 1) }, cache: "no-store" }).then(function (r) {
+      if (r.status !== 206 && r.status !== 200) throw new Error("файл не прочитался (код " + r.status + ")");
+      return r.arrayBuffer().then(function (buf) {
+        if (r.status === 200 && (start > 0 || buf.byteLength > endExcl - start)) buf = buf.slice(start, endExcl); // сервер отдал целиком
+        if (buf.byteLength !== endExcl - start) throw new Error("файл прочитан не полностью");
+        return buf;
+      });
+    });
+  }
+  function NativeFile(e, start, end) {
+    this.__native = true;
+    this.__e = e;
+    this.__start = start || 0;
+    this.__end = end == null ? e.size : end;
+    this.size = this.__end - this.__start;
+    this.name = e.name;
+    this.type = mediaMime(e.name) || "";
+    this.lastModified = e.mtime || 0;
+    if (this.__start === 0 && this.__end === e.size) this.__url = nativeUrl(e.id, e.name);
+  }
+  NativeFile.prototype.slice = function (a, b) {
+    var s = this.size;
+    a = a == null ? 0 : a; b = b == null ? s : b;
+    if (a < 0) a = Math.max(0, s + a);
+    if (b < 0) b = Math.max(0, s + b);
+    a = Math.min(a, s); b = Math.min(Math.max(b, a), s);
+    return new NativeFile(this.__e, this.__start + a, this.__start + b);
+  };
+  NativeFile.prototype.arrayBuffer = function () { return rangeBytes(nativeUrl(this.__e.id, this.__e.name), this.__start, this.__end); };
+  NativeFile.prototype.text = function () { return this.arrayBuffer().then(function (b) { return new TextDecoder("utf-8").decode(b); }); };
+  NativeFile.prototype.toBlob = function (type) {
+    var self = this;
+    return this.arrayBuffer().then(function (b) { return new Blob([b], { type: type || self.type || "" }); });
+  };
+
+  // ---- ссылки и копии (общие для файлов OPFS и папки приложения)
+  function isBlobUrl(u) { return typeof u === "string" && u.indexOf("blob:") === 0; }
+  function freeUrl(u) { if (isBlobUrl(u)) { try { URL.revokeObjectURL(u); } catch (e) {} } }
+  // адрес для <video>/<audio>/<img>: у файла папки приложения — его собственный (с перемоткой), у файла OPFS — blob-ссылка
+  function srcUrl(f, type) {
+    if (f && f.__native && f.__url) return f.__url;
+    var b = f;
+    if (type && f) { try { b = new Blob([f], { type: type }); } catch (e) { b = f; } }
+    return URL.createObjectURL(b);
+  }
+  // File с нужным именем и типом (у файла папки приложения имя и тип уже верные)
+  function namedFile(f, name, type) {
+    if (f && f.__native) return f;
+    try { return new File([f], name, { type: type || f.type || "" }); } catch (e) { return f; }
+  }
+  // настоящий Blob (для читалки книг и т.п.): файл папки приложения читается в память — только для небольших файлов
+  function realBlob(f, type) { return (f && f.__native) ? f.toBlob(type) : Promise.resolve(f); }
+
+  // ---- список файлов
+  var indexCache = null, indexAt = 0, nativeCache = null, nativeAt = 0;
+  function invalidate() { indexCache = null; nativeCache = null; }
+  function nativeEntries() {
+    if (!nativeOn()) return Promise.resolve([]);
+    if (nativeCache && Date.now() - nativeAt < INDEX_TTL_MS) return Promise.resolve(nativeCache);
+    return new Promise(function (resolve, reject) {
+      var s = "";
+      try { s = nbridge().tfList(); } catch (e) { reject(e); return; }
+      var arr = s ? parseJson(s) : null;
+      if (!arr || !Array.isArray(arr)) { reject(new Error("не удалось прочитать список файлов оболочки")); return; }
+      var out = [];
+      arr.forEach(function (r) {
+        if (r && ID_RE.test(String(r.id || "")) && r.name) out.push({ id: r.id, name: r.name, file: r.id + "__" + r.name, where: "native", size: Number(r.size) || 0, mtime: Number(r.mtime) || 0, crc: Number(r.crc) });
+      });
+      nativeCache = out; nativeAt = Date.now();
+      resolve(out);
+    });
+  }
+  function opfsEntries() {
     return getDir().then(function (dir) {
       var out = [], it = dir.entries();
       function next() {
         return it.next().then(function (r) {
           if (r.done) return out;
           var key = r.value[0], h = r.value[1], m = /^([a-z0-9]{8,24})__(.+)$/.exec(key);
-          if (h && h.kind === "file" && m) out.push({ id: m[1], name: m[2], file: key });
+          if (h && h.kind === "file" && m) out.push({ id: m[1], name: m[2], file: key, where: "opfs" });
           return next();
         });
       }
       return next();
-    }).then(function (list) { indexCache = list; indexAt = Date.now(); return list; });
+    });
+  }
+  // Список файлов: [{id, name, file, where: "native" | "opfs"}]. Файл, который есть в обоих местах (идёт переезд), — из папки приложения.
+  function listFiles() {
+    if (indexCache && Date.now() - indexAt < INDEX_TTL_MS) return Promise.resolve(indexCache);
+    return Promise.all([
+      nativeEntries().catch(function (e) { log("список файлов оболочки: " + (e && e.message ? e.message : e)); return []; }),
+      opfsEntries().catch(function (e) { if (nativeOn()) return []; throw e; })
+    ]).then(function (r) {
+      var seen = {}, out = [];
+      r[0].concat(r[1]).forEach(function (e) { if (!seen[e.id]) { seen[e.id] = 1; out.push(e); } });
+      indexCache = out; indexAt = Date.now();
+      return out;
+    });
   }
   function findEntry(id) {
     return listFiles().then(function (list) {
@@ -174,11 +338,12 @@
       return null;
     });
   }
+  function opfsFileOf(e) {
+    return getDir().then(function (dir) { return dir.getFileHandle(e.file, { create: false }); }).then(function (fh) { return fh.getFile(); });
+  }
+  function fileOfEntry(e) { return e.where === "native" ? Promise.resolve(new NativeFile(e)) : opfsFileOf(e); }
   function getFileById(id) {
-    return findEntry(id).then(function (e) {
-      if (!e) return null;
-      return getDir().then(function (dir) { return dir.getFileHandle(e.file, { create: false }); }).then(function (fh) { return fh.getFile(); });
-    }).catch(function () { return null; });
+    return findEntry(id).then(function (e) { return e ? fileOfEntry(e) : null; }).catch(function () { return null; });
   }
   function hasFile(id) { return findEntry(id).then(function (e) { return !!e; }, function () { return false; }); }
 
@@ -187,8 +352,9 @@
     try { refresh(id); } catch (e) {}
   }
 
-  // Сохраняет выбранный пользователем файл. Содержимое пишется потоком (File → OPFS), в память целиком не грузится.
-  // После записи размер копии сверяется с размером выбранного файла: при расхождении — повтор кусками, иначе ошибка (неполная копия стирается).
+  // Сохраняет выбранный пользователем файл. Содержимое пишется кусками (File → папка приложения), в память целиком не грузится.
+  // После записи размер копии сверяется с размером выбранного файла: при расхождении ошибка, неполная копия стирается.
+  // Если оболочка запись отвергла (нет места, сбой) — файл пишется в OPFS, как раньше, чтобы не потеряться (позже переедет сам).
   // Resolve: {id, name, kind, size, token}
   function writeWhole(fh, file) {
     return fh.createWritable().then(function (w) {
@@ -216,9 +382,7 @@
   function savedSizeIs(fh, size) {
     return fh.getFile().then(function (f) { return f.size === size; }, function () { return false; });
   }
-  function addFile(file) {
-    var name = safeName(file && file.name);
-    var id = newId();
+  function addOpfs(id, name, file) {
     var key = id + "__" + name;
     var dirRef = null;
     return getDir().then(function (dir) { dirRef = dir; return dir.getFileHandle(key, { create: true }); }).then(function (fh) {
@@ -232,7 +396,39 @@
     }).catch(function (e) {
       try { if (dirRef) dirRef.removeEntry(key).catch(function () {}); } catch (e2) {}
       throw e;
-    }).then(function () {
+    });
+  }
+  // запись выбранного файла в папку приложения кусками; Promise<{size, crc}>
+  function addNative(id, name, file) {
+    var token = null, pos = 0;
+    try { token = nbBegin(id, name, file.size); } catch (e) { return Promise.reject(e); }
+    function step() {
+      if (pos >= file.size) return Promise.resolve();
+      var at = pos, end = Math.min(pos + CH_BYTES, file.size);
+      return blobToBase64(file.slice(at, end)).then(function (b64) {
+        nbAppend(token, b64);
+        pos = end;
+        return step();
+      });
+    }
+    return step().then(function () { return nbFinish(token, file.size); }).then(function (r) {
+      if (r.size !== file.size) throw new Error("файл сохранился не полностью — выберите его ещё раз");
+      return r;
+    }).catch(function (e) { nbAbort(token); throw e; });
+  }
+  function addFile(file) {
+    var name = safeName(file && file.name);
+    var id = newId();
+    var job;
+    if (nativeOn()) {
+      job = addNative(id, name, file).catch(function (e) {
+        log("addFile: папка приложения не приняла файл (" + (e && e.message ? e.message : e) + "), пишу в OPFS");
+        return addOpfs(id, name, file);
+      });
+    } else {
+      job = addOpfs(id, name, file);
+    }
+    return job.then(function () {
       invalidate();
       var kind = kindOf(name);
       try { if (deps.onAdded) deps.onAdded(kind, id, name, file.size); } catch (e) { log("onAdded: " + (e && e.message ? e.message : e)); }
@@ -240,15 +436,26 @@
     });
   }
 
+  // Стирает файл из обоих мест. Метка в removedAt нужна переезду: файл, удалённый посреди переноса, не должен «воскреснуть».
+  var removedAt = {};
+  function removeFromOpfs(id) {
+    return opfsEntries().then(function (list) {
+      return getDir().then(function (dir) {
+        return Promise.all(list.filter(function (e) { return e.id === id; }).map(function (e) { return dir.removeEntry(e.file).catch(function () {}); }));
+      });
+    }).catch(function () {});
+  }
   function removeById(id) {
+    removedAt[id] = Date.now();
     return listFiles().then(function (list) {
       var e = null;
       for (var i = 0; i < list.length; i++) if (list[i].id === id) { e = list[i]; break; }
       if (!e) return null;
-      return getDir().then(function (dir) { return dir.removeEntry(e.file).catch(function () {}); }).then(function () {
+      if (nativeOn()) { try { nbridge().tfRemove(id); } catch (eN) { log("removeById: " + (eN && eN.message ? eN.message : eN)); } }
+      return removeFromOpfs(id).then(function () {
         invalidate();
         removeThumb(id);
-        var u = urlCache[id]; if (u) { try { URL.revokeObjectURL(u); } catch (e2) {} delete urlCache[id]; }
+        var u = urlCache[id]; if (u) { freeUrl(u); delete urlCache[id]; }
         return e;
       });
     });
@@ -275,6 +482,47 @@
         });
       });
     }, Promise.resolve()).catch(function (e) { log("deleteForText: " + (e && e.message ? e.message : e)); });
+  }
+
+  // приём файла по Wi-Fi/из облака целиком: в папку приложения, при сбое — в OPFS
+  function saveIncomingOpfs(id, nm, bytes) {
+    return getDir().then(function (dir) { return dir.getFileHandle(id + "__" + nm, { create: true }); }).then(function (fh) {
+      return fh.createWritable();
+    }).then(function (w) {
+      return w.write(bytes).then(function () { return w.close(); }, function (e) { try { w.abort(); } catch (e2) {} throw e; });
+    });
+  }
+  function saveIncomingNative(id, nm, bytes) {
+    var u8 = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes), token = null, pos = 0;
+    try { token = nbBegin(id, nm, u8.length); } catch (e) { return Promise.reject(e); }
+    function step() {
+      if (pos >= u8.length) return Promise.resolve();
+      var end = Math.min(pos + CH_BYTES, u8.length), part = u8.subarray(pos, end);
+      return blobToBase64(new Blob([part])).then(function (b64) { nbAppend(token, b64); pos = end; return step(); });
+    }
+    return step().then(function () { return nbFinish(token, u8.length); }).catch(function (e) { nbAbort(token); throw e; });
+  }
+  // приём кусками (Wi-Fi) в папку приложения: куски идут по очереди, файл появляется только после finish() с проверкой размера
+  function beginIncomingNative(id, nm, total) {
+    var token = nbBegin(id, nm, total), chain = Promise.resolve(), closed = false;
+    return {
+      write: function (bytes) {
+        chain = chain.then(function () {
+          if (closed) throw new Error("приём файла уже закрыт");
+          var u8 = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
+          return blobToBase64(new Blob([u8])).then(function (b64) { nbAppend(token, b64); });
+        });
+        return chain;
+      },
+      finish: function () {
+        return chain.then(function () { closed = true; nbFinish(token, total > 0 ? total : -1); arrived(id); });
+      },
+      abort: function () {
+        if (closed) return Promise.resolve();
+        closed = true;
+        return chain.catch(function () {}).then(function () { nbAbort(token); });
+      }
+    };
   }
 
   // ------------------------------------------------------------------ адаптеры реестра файлов и каналов Wi-Fi (my.js)
@@ -306,16 +554,22 @@
       },
       saveIncoming: function (id, name, bytes) {
         if (!ID_RE.test(id)) return Promise.reject(new Error("taskfile_bad_id"));
-        return getDir().then(function (dir) { return dir.getFileHandle(id + "__" + safeName(name), { create: true }); }).then(function (fh) {
-          return fh.createWritable();
-        }).then(function (w) {
-          return w.write(bytes).then(function () { return w.close(); }, function (e) { try { w.abort(); } catch (e2) {} throw e; });
-        }).then(function () { arrived(id); });
+        var nm = safeName(name);
+        var job = nativeOn() ? saveIncomingNative(id, nm, bytes).catch(function (e) {
+          log("saveIncoming: папка приложения не приняла файл (" + (e && e.message ? e.message : e) + "), пишу в OPFS");
+          return saveIncomingOpfs(id, nm, bytes);
+        }) : saveIncomingOpfs(id, nm, bytes);
+        return job.then(function () { arrived(id); });
       },
       // приём кусками (Wi-Fi): файл появляется в папке только после finish()
       beginIncoming: function (id, name, total) {
         if (!ID_RE.test(id)) return Promise.reject(new Error("taskfile_bad_id"));
-        return getDir().then(function (dir) { return dir.getFileHandle(id + "__" + safeName(name), { create: true }); }).then(function (fh) {
+        var nm = safeName(name);
+        if (nativeOn()) {
+          try { return Promise.resolve(beginIncomingNative(id, nm, total)); }
+          catch (e) { log("beginIncoming: папка приложения не приняла файл (" + (e && e.message ? e.message : e) + "), пишу в OPFS"); }
+        }
+        return getDir().then(function (dir) { return dir.getFileHandle(id + "__" + nm, { create: true }); }).then(function (fh) {
           return fh.createWritable();
         }).then(function (w) {
           var done = false;
@@ -330,6 +584,113 @@
         return removeById(id).then(function () { try { refresh(id); } catch (e) {} });
       }
     };
+  }
+
+  // ------------------------------------------------------------------ переезд из OPFS в папку приложения
+
+  // При старте в APK все файлы, что ещё лежат в OPFS, копируются в папку приложения. Старая копия стирается ТОЛЬКО после проверки новой:
+  // размер совпал с размером исходного файла и CRC32 принятых оболочкой байтов совпал с CRC32 исходных. Любая ошибка — файл остаётся
+  // на месте (читается из OPFS, как раньше), переезд повторится при следующем запуске. Файл, удалённый пользователем посреди переезда,
+  // не воскрешается. Пока переезд идёт, файлы доступны из обоих мест.
+  var migration = { running: false, total: 0, moved: 0, failed: 0 };
+  function nativeCrcOf(id) {
+    try { var s = nbridge().tfCrc(id); return s ? (Number(s) >>> 0) : null; } catch (e) { return null; }
+  }
+  function nativeEntryOf(id) {
+    invalidate();
+    return nativeEntries().then(function (list) {
+      for (var i = 0; i < list.length; i++) if (list[i].id === id) return list[i];
+      return null;
+    });
+  }
+  // Promise<boolean>: файл перенесён и проверен (или удалён пользователем в процессе); false — остался в OPFS
+  function migrateOne(e, startedAt) {
+    var file = null, crc = 0xFFFFFFFF, token = null;
+    function gone() { return removedAt[e.id] && removedAt[e.id] >= startedAt; }
+    function dropOld() {
+      return getDir().then(function (dir) { return dir.removeEntry(e.file); }).then(function () { invalidate(); return true; });
+    }
+    function verifyAndDrop(jsCrc) {
+      return nativeEntryOf(e.id).then(function (ne) {
+        if (!ne || ne.size !== file.size) throw new Error("после копирования размер в папке приложения не совпал");
+        var nc = nativeCrcOf(e.id);
+        if (nc === null || nc !== (jsCrc >>> 0)) throw new Error("после копирования CRC32 не совпал");
+        if (gone()) { try { nbridge().tfRemove(e.id); } catch (e1) {} return dropOld(); }
+        return dropOld();
+      });
+    }
+    function copy() {
+      var pos = 0;
+      token = nbBegin(e.id, e.name, file.size);
+      function step() {
+        if (pos >= file.size) return Promise.resolve();
+        var end = Math.min(pos + CH_BYTES, file.size);
+        return file.slice(pos, end).arrayBuffer().then(function (buf) {
+          if (buf.byteLength !== end - pos) throw new Error("файл прочитан не полностью");
+          crc = crcUpdate(crc, new Uint8Array(buf));
+          return blobToBase64(new Blob([buf]));
+        }).then(function (b64) {
+          nbAppend(token, b64);
+          pos = end;
+          return step();
+        });
+      }
+      return step().then(function () {
+        var r = nbFinish(token, file.size);
+        token = null;
+        var jsCrc = (crc ^ 0xFFFFFFFF) >>> 0;
+        if (r.size !== file.size) throw new Error("оболочка записала " + r.size + " байт вместо " + file.size);
+        if ((r.crc >>> 0) !== jsCrc) throw new Error("CRC32 записанного не совпал с исходным");
+        return jsCrc;
+      });
+    }
+    return opfsFileOf(e).then(function (f) {
+      file = f;
+      return nativeEntryOf(e.id);
+    }).then(function (ne) {
+      // такой файл уже есть в папке приложения (прошлый переезд оборвался на удалении старой копии): сверяем, а не копируем заново
+      if (ne && ne.size === file.size) {
+        var nc = nativeCrcOf(e.id);
+        if (nc !== null) {
+          return crcOfFile(file).then(function (c) {
+            if (c === nc) return verifyAndDrop(c);
+            return copy().then(verifyAndDrop);
+          });
+        }
+      }
+      return copy().then(verifyAndDrop);
+    }).then(function () { return true; }, function (err) {
+      if (token) { nbAbort(token); token = null; }
+      log("переезд «" + e.name + "»: " + (err && err.message ? err.message : err) + " — файл остаётся в OPFS");
+      return false;
+    });
+  }
+  function migrateToNative() {
+    if (migration.running || !nativeOn()) return Promise.resolve(migration);
+    migration.running = true;
+    var startedAt = Date.now();
+    migration.total = 0; migration.moved = 0; migration.failed = 0;
+    return opfsEntries().catch(function () { return []; }).then(function (list) {
+      if (!list.length) return;
+      migration.total = list.length;
+      log("переезд: файлов в OPFS — " + list.length);
+      try { deps.toast("Переношу файлы задач в память приложения (" + list.length + ")…"); } catch (e) {}
+      return list.reduce(function (p, e) {
+        return p.then(function () {
+          return migrateOne(e, startedAt).then(function (ok) { if (ok) migration.moved++; else migration.failed++; });
+        });
+      }, Promise.resolve()).then(function () {
+        log("переезд закончен: перенесено " + migration.moved + ", осталось в OPFS " + migration.failed);
+        try {
+          if (migration.failed) deps.toast("Перенесено файлов: " + migration.moved + ". " + migration.failed + " останутся на месте и переедут при следующем запуске.");
+          else deps.toast("Файлы задач перенесены в память приложения: " + migration.moved + ".");
+        } catch (e) {}
+        invalidate();
+      });
+    }).catch(function (e) { log("переезд: " + (e && e.message ? e.message : e)); }).then(function () {
+      migration.running = false;
+      return migration;
+    });
   }
 
   // ------------------------------------------------------------------ пиктограммы
@@ -392,10 +753,10 @@
         done = true;
         clearTimeout(timer);
         try { v.removeAttribute("src"); v.load(); } catch (e) {}
-        try { if (url) URL.revokeObjectURL(url); } catch (e2) {}
+        freeUrl(url);
         resolve(blob || null);
       }
-      try { url = URL.createObjectURL(file); } catch (e) { fin(null); return; }
+      try { url = srcUrl(file); } catch (e) { fin(null); return; }
       v.muted = true; v.preload = "metadata"; v.playsInline = true;
       timer = setTimeout(function () { fin(null); }, 9000);
       v.onerror = function () { fin(null); };
@@ -579,16 +940,14 @@
     viewer = null;
     try { islandEnd(v); } catch (e0) {} // видео задачи закрыто — карточка с острова уходит
     try { var m = v.overlay.querySelector("video,audio"); if (m) { m.pause(); m.removeAttribute("src"); m.load(); } } catch (e) {}
-    try { if (v.url) URL.revokeObjectURL(v.url); } catch (e2) {}
+    freeUrl(v.url);
     if (v.overlay.parentNode) v.overlay.parentNode.removeChild(v.overlay);
   }
   function showViewer(file, name, kind) {
     closeViewer();
     closeCardPlayer(); // видео в карточке и окно просмотра вместе не играют
     var mime = file.type || mediaMime(name);
-    var src = file;
-    if (!file.type && mime) { try { src = new Blob([file], { type: mime }); } catch (eB) { src = file; } } // тип по расширению: без него blob-ссылка идёт без типа
-    var url = URL.createObjectURL(src);
+    var url = srcUrl(file, mime); // у файла папки приложения — его адрес с перемоткой; у файла OPFS — blob-ссылка с типом по расширению
     var overlay = document.createElement("div");
     overlay.className = "task-file-viewer";
     overlay.innerHTML =
@@ -632,7 +991,7 @@
             m.src = u2;
             var pr = m.play();
             if (pr && pr.catch) pr.catch(function () {});
-            try { URL.revokeObjectURL(old); } catch (e3) {}
+            freeUrl(old);
           }, function () { giveUp(code); });
           return;
         }
@@ -665,6 +1024,17 @@
   }
 
   function openExternal(file, name) {
+    if (file && file.__native && file.__e) {
+      // файл лежит в папке приложения: системному выбору программы отдаём его напрямую, без копии
+      var nbx = global.LifeTrackerNative, okN = false;
+      if (nbx && typeof nbx.tfOpenExternal === "function") { try { okN = !!nbx.tfOpenExternal(file.__e.id, name || file.name); } catch (eN) { okN = false; } }
+      if (okN) return Promise.resolve();
+      return realBlob(file).then(function (b) {
+        var f2 = b;
+        try { f2 = new File([b], name || file.name, { type: b.type || "" }); } catch (eF) {}
+        return openExternal(f2, name);
+      }).catch(function (e) { deps.toast("Не удалось открыть файл: " + (e && e.message ? e.message : e)); });
+    }
     if (typeof global.LTOpenFileExternal === "function") {
       return Promise.resolve(global.LTOpenFileExternal(file, name)).catch(function (e) {
         deps.toast("Не удалось открыть файл: " + (e && e.message ? e.message : e));
@@ -686,18 +1056,24 @@
       if (!file) { deps.toast("Файл ещё не получен на это устройство."); return; }
       name = name || (file.name || "").replace(/^[a-z0-9]{8,24}__/, "") || "файл";
       var cat = categoryOf(name);
-      var named = file;
-      try { named = new File([file], name, { type: file.type || "" }); } catch (e) {}
+      var named = namedFile(file, name, file.type || "");
       if (cat === "video") return showViewer(named, name, "video");
       if (cat === "audio") return showViewer(named, name, "audio");
       if (cat === "image" && deps.openImage) {
-        var u = URL.createObjectURL(named);
+        var u = srcUrl(named);
         deps.openImage(u, name);
         return;
       }
       if (cat === "text" && file.size <= TEXT_VIEW_MAX) return showViewer(named, name, "text");
       if ((cat === "pdf" || /\.(epub|fb2)$/i.test(name)) && deps.openBook) {
-        try { deps.openBook(named); return; } catch (e3) { log("openBook: " + (e3 && e3.message ? e3.message : e3)); }
+        return realBlob(named).then(function (b) {
+          var bf = b;
+          if (named.__native) { try { bf = new File([b], name, { type: b.type || "" }); } catch (eF) {} } // читалке нужен настоящий File
+          deps.openBook(bf);
+        }).catch(function (e3) {
+          log("openBook: " + (e3 && e3.message ? e3.message : e3));
+          return openExternal(named, name);
+        });
       }
       return openExternal(named, name);
     }).catch(function (e) {
@@ -771,11 +1147,8 @@
         if (destroyed) return false;
         if (!f) { deps.toast("Файл ещё не получен на это устройство."); return false; }
         var type = f.type || VIDEO_MIME[extOf(name)] || "";
-        fileRef = f;
-        try { fileRef = new File([f], name, { type: type }); } catch (e) {}
-        var blob;
-        try { blob = new Blob([f], { type: type }); } catch (e2) { blob = f; }
-        url = URL.createObjectURL(blob);
+        fileRef = namedFile(f, name, type);
+        url = srcUrl(f, type);
         video.preload = "metadata";
         video.src = url;
         return true;
@@ -852,7 +1225,7 @@
       destroyed = true;
       if (activePlayer === api) activePlayer = null;
       try { video.pause(); video.removeAttribute("src"); video.load(); } catch (e) {}
-      try { if (url) URL.revokeObjectURL(url); } catch (e2) {}
+      freeUrl(url);
       url = null;
       if (root.parentNode) root.parentNode.removeChild(root);
     };
@@ -1008,7 +1381,7 @@
       var type = f.type || VIDEO_MIME[extOf(name)] || "";
       // небольшое видео играем из памяти, а не прямо из файла в OPFS: blob-ссылка на файл OPFS после «стоп» и нового запуска могла
       // перестать читаться (файл не менялся, ошибка плеера); копия в памяти от этого не зависит
-      if (f.size > 0 && f.size <= CARD_MEM_MAX) {
+      if (!f.__native && f.size > 0 && f.size <= CARD_MEM_MAX) { // файл из папки приложения играет своим адресом с перемоткой — в память не копируем
         return f.arrayBuffer().then(function (buf) {
           if (seq !== cardVidSeq || !card.isConnected) return;
           if (buf.byteLength !== f.size) throw new Error("файл прочитан не полностью");
@@ -1023,15 +1396,18 @@
 
   var CARD_MEM_MAX = 96 * 1024 * 1024; // видео в карточке до этого размера играет из памяти (см. openCardPlayer)
   // blob-ссылку после «стоп» снимаем не сразу: плеер мог ещё дочитывать файл, а обрыв чтения у файла OPFS ломает следующий запуск
-  function revokeLater(u) { if (u) setTimeout(function () { try { URL.revokeObjectURL(u); } catch (e) {} }, 4000); }
+  function revokeLater(u) { if (isBlobUrl(u)) setTimeout(function () { freeUrl(u); }, 4000); }
 
   function mountCardPlayer(card, id, name, file, memBlob) {
     var type = file.type || VIDEO_MIME[extOf(name)] || "";
-    var named = file;
-    try { named = new File([file], name, { type: type }); } catch (e) {}
-    var blob = memBlob;
-    if (!blob) { try { blob = new Blob([file], { type: type }); } catch (e2) { blob = file; } }
-    var url = URL.createObjectURL(blob);
+    var named = namedFile(file, name, type);
+    var url;
+    if (!memBlob && file.__native && file.__url) url = file.__url; // файл папки приложения: сам адрес, с перемоткой
+    else {
+      var blob = memBlob;
+      if (!blob) { try { blob = new Blob([file], { type: type }); } catch (e2) { blob = file; } }
+      url = URL.createObjectURL(blob);
+    }
     log("card open: " + name + " size=" + file.size + " mtime=" + file.lastModified + " src=" + (memBlob ? "memory" : "file"));
     var stage = document.createElement("div");
     stage.className = "tf-cardvid";
@@ -1164,11 +1540,10 @@
           if (cv.dead) return;
           if (!f2) { giveUp(code); return; }
           log("card retry: size=" + f2.size + " mtime=" + f2.lastModified);
-          var fresh = f2;
-          try { fresh = new File([f2], name, { type: type }); } catch (e4) {}
+          var fresh = namedFile(f2, name, type);
           var apply = function (b) {
             if (cv.dead) return;
-            var u2 = URL.createObjectURL(b), old = cv.url;
+            var u2 = (typeof b === "string") ? b : URL.createObjectURL(b), old = cv.url;
             cv.url = u2;
             video.src = u2;
             tryPlay();
@@ -1176,7 +1551,8 @@
           };
           if (f2.size > 0 && f2.size <= VIEWER_MEM_MAX) {
             f2.arrayBuffer().then(function (buf) { apply(new Blob([buf], { type: type || "video/mp4" })); }, function () { giveUp(code, fresh); });
-          } else apply(new Blob([f2], { type: type }));
+          } else if (f2.__native && f2.__url) apply(f2.__url + "?retry=" + Date.now());
+          else apply(new Blob([f2], { type: type }));
         }, function () { giveUp(code); });
         return;
       }
@@ -1241,7 +1617,7 @@
     delete audios[id];
     s.want = false;
     if (s.a) { try { s.a.pause(); s.a.removeAttribute("src"); s.a.load(); } catch (e) {} }
-    try { if (s.url) URL.revokeObjectURL(s.url); } catch (e2) {}
+    freeUrl(s.url);
     paintVoiceSquares(s, true);
   }
   function pauseAudios(exceptId) {
@@ -1277,10 +1653,9 @@
       s.loading = false;
       if (audios[s.id] !== s || !f) return;
       var type = AUDIO_MIME[extOf(s.name)] || f.type || "";
-      s.file = f;
-      try { s.file = new File([f], s.name, { type: type }); } catch (e) {}
+      s.file = namedFile(f, s.name, type);
       var a = s.a = new Audio();
-      try { s.url = URL.createObjectURL(new Blob([f], { type: type })); } catch (e2) { s.url = URL.createObjectURL(f); }
+      try { s.url = srcUrl(f, type); } catch (e2) { s.url = URL.createObjectURL(f); }
       a.preload = "metadata";
       function ready() {
         if (s.ready || audios[s.id] !== s) return;
@@ -1625,18 +2000,28 @@
     categoryOf: categoryOf,
     kindOf: kindOf,
     safeName: safeName,
-    // файлы для экспорта: [{name: «<id>__<имя>», blob: File}] — без загрузки в память
+    // файлы для экспорта: [{name: «<id>__<имя>», blob: File | файл папки приложения, native?: {id, size}, crc?: число}] — без загрузки в память.
+    // У файла из папки приложения есть `native` и (если оболочка его знает) `crc`: архив собирается с копированием файла прямо с диска.
     listForExport: function () {
       return listFiles().then(function (list) {
-        return getDir().then(function (dir) {
-          return Promise.all(list.map(function (e) {
-            return dir.getFileHandle(e.file, { create: false }).then(function (fh) { return fh.getFile(); }).then(function (f) {
-              return { name: e.file, blob: f };
-            }).catch(function () { return null; });
-          }));
-        });
+        return Promise.all(list.map(function (e) {
+          return fileOfEntry(e).then(function (f) {
+            var rec = { name: e.file, blob: f };
+            if (e.where === "native") {
+              rec.native = { id: e.id, size: f.size };
+              var c = (typeof e.crc === "number" && e.crc >= 0) ? e.crc : nativeCrcOf(e.id);
+              if (c !== null && c >= 0) rec.crc = c >>> 0;
+            }
+            return rec;
+          }).catch(function () { return null; });
+        }));
       }).then(function (arr) { return arr.filter(function (x) { return !!x; }); }).catch(function () { return []; });
     },
+    // перенос файлов из OPFS в папку приложения (при старте в APK запускается сам); Promise<{running, total, moved, failed}>
+    migrate: migrateToNative,
+    migrationState: function () { return { running: migration.running, total: migration.total, moved: migration.moved, failed: migration.failed }; },
+    // где лежат файлы: "native" (папка приложения) или "opfs" (браузер без оболочки)
+    storage: function () { return nativeOn() ? "native" : "opfs"; },
     // файлы из архива экспорта (имя «<id>__<имя>»): добавляет недостающие и регистрирует для синхронизации; Resolve: сколько добавлено
     restoreFromEntries: function (entries) {
       var added = 0;

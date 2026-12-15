@@ -9,6 +9,7 @@
    Версия: 3.18 (13.12)
    Версия: 3.17 (12.12) — проект swipeglide (архив fixit.zip): `canFixit()`, `queueTask(…, plain, resume, mode)` / `queueTaskResume(…, mode)` с mode = "fixit" (мост claudeQueueTaskMode); на экране «Агенты» — кнопка «Закоммитить fixit.zip» под кнопкой fix.zip (мост commitFixitZip / commitFixitZipState, итог — «Последний результат» блока fixit); queueState возвращает mode "fixit". Откат: claudetab.js 3.16.
    Версия: 3.16 (12.12) — экран «Агенты», в самом низу: заголовок «Отправить всем агентам», под ним поле для текста и кнопка «Отправить». Текст уходит каждому агенту обычной задачей (без архива репозитория) в новый диалог через очередь оболочки (`queueTask`, режим «plain»): свободному агенту — сразу, занятому — когда освободится (очередь живёт в оболочке и идёт сама). Не получают текст агенты, выключенные вручную (серые) и те, у кого ждут токены (`tokenWaitEnd`); экран пишет, кому и почему не ушло. Набранный текст не пропадает при переходе в «i» и назад, после отправки поле очищается. Итоги этих отправок разбирает сам экран (`allOwn` в `taskPoll`), а не `my.js`, иначе на каждого агента всплывал бы тост. Откат: claudetab.js 3.15.
+   Версия: 3.16 (15.12) — `uploadTaskFile`: файл из папки приложения (taskfiles.js 5.0) читается кусками по адресу (`toBlob` куска), а не через `FileReader.readAsDataURL(file.slice())`. Откат: claudetab.js 3.15.
    Версия: 3.15 (11.12) — файлы задачи (видео, документы и любые другие) уходят агенту вместе с архивом и картинками: `canSendFiles()` (в оболочке есть мосты `claudeTaskFile*`) и `uploadTaskFile(file)` → Promise со ссылкой `ref` (файл передаётся оболочке кусками по 384 КБ, не целиком; в списке вложений `sendTask`/`queueTask` он идёт записью {name, mime, ref} вместо {name, mime, b64}). Откат: claudetab.js 3.14.
    Версия: 3.14 (10.12) — список агентов и отключённых (серых) уходит оболочке для запросов со второго устройства, которые она выполняет без страницы (my.js `__ltAgentInboxWatchRefresh`, AgentInbox.kt 2.0): вызывается при добавлении/удалении вкладки (`saveTabs`) и при переключении агента (`toggleOff`). Откат: claudetab.js 3.13.
    Версия: 3.13 (09.12) — отправка простых задач по часам самой оболочкой, без страницы (ScheduledSend.kt, мост `scheduledSend*`): `canScheduleSend` / `scheduledSet` / `scheduledCancel` / `scheduledArmed` / `scheduledTake`, `pickFreeTabAt(at, skip, virt)` (какой агент будет свободен к сроку), `noteDispatched` («последний раз» и итог отправки, сделанной оболочкой, — как у `queueTask`); `onBeforePoll` — страница забирает ящик оболочки раньше, чем итоги отправок; `onLastSent` — «последний раз» агента изменился. Откат: claudetab.js 3.12.
@@ -1454,7 +1455,12 @@
           setTimeout(next, 0);
         };
         fr.onerror = function(){ fail(fr.error || new Error("не удалось прочитать файл")); };
-        fr.readAsDataURL(file.slice(off, end));
+        var part = file.slice(off, end);
+        if(part && part.__native && typeof part.toBlob === "function"){ // файл из папки приложения (taskfiles.js): кусок читается по адресу, а не из Blob
+          part.toBlob().then(function(pb){ fr.readAsDataURL(pb); }, function(e){ fail(e); });
+        } else {
+          fr.readAsDataURL(part);
+        }
       }
       next();
     });

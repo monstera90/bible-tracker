@@ -1,4 +1,5 @@
 package com.app.lifetracker
+// Версия: 22.4 (15.12) — `shouldInterceptRequest` передаёт серверу веб-части заголовки запроса (нужен Range для `./__tf/<id>/...`: перемотка видео из файлов задач, WebAssetServer 1.3). Откат: MainActivity.kt 22.3.
 // Версия: 22.3 (15.12) — видео в карточке задачи «на весь экран»: у WebChromeClient главного WebView появились onShowCustomView / onHideCustomView (раньше кнопку полного экрана WebView молча игнорировал), показ — тот же showSiteFullscreen; поворот экрана выбирает страница (`setPageVideoFsOrientation`: вертикальное видео — портрет, остальное — альбомная), при выходе ориентация возвращается. Откат: MainActivity.kt 22.2.
 // Версия: 22.2 (13.12) — планшет: строка состояния была не цвета темы (бледно-розовая). На большом экране окно может не уходить под строку состояния (оконный режим, отступ сверху 0), тогда полоса [statusStrip] её не закрывает и цвет берётся из самого окна. Теперь на большом экране (наименьшая сторона от 600 dp) цвет темы ставится ещё и в `window.statusBarColor` ([applyWindowStatusBarColor]); на телефоне поведение прежнее. В журнал «dbg» пишется, какой отступ сверху получило окно. Откат: MainActivity.kt 22.1.
 // Версия: 22.1 (13.12)
@@ -1787,7 +1788,7 @@ class MainActivity : ComponentActivity() {
 
         webView.webViewClient = object : WebViewClient() {
             override fun shouldInterceptRequest(view: WebView?, request: WebResourceRequest?): WebResourceResponse? {
-                return if (request == null) null else server.intercept(request.url)
+                return if (request == null) null else server.intercept(request.url, request.requestHeaders)
             }
 
             // Android 7.0+ вызывает вариант с WebResourceRequest, Android 5.0-6.0 — только вариант со строкой.

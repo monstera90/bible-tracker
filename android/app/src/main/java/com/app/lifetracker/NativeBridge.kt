@@ -1,4 +1,5 @@
 package com.app.lifetracker
+// Версия: 36.0 (15.12) — структурная правка: файлы задач и заметок (видео, документы…) лежат в папке приложения, а не в OPFS ([TaskFileStore]): `tfVersion` / `tfList` / `tfBegin` / `tfAppend` / `tfFinish` / `tfAbort` / `tfRemove` / `tfCrc` / `tfOpenExternal` / `appendSaveTaskFile`. Страница читает их адресом `./__tf/<id>/...` (WebAssetServer 1.3, с перемоткой). Версию моста не меняет — страница проверяет наличие методов. Откат: NativeBridge.kt 35.9.
 // Версия: 35.9 (15.12) — `setVideoFullscreenOrientation(mode)`: страница сообщает оболочке, как повернуть экран на время полного экрана видео из карточки задачи ("landscape" | "portrait" | "" — сброс). Версию моста не меняет — страница проверяет наличие метода. Откат: NativeBridge.kt 35.8.
 // Версия: 35.8 (14.12)
 // Версия: 35.7 (13.12) — `claudeAttachRepoMode(mode)`: то же, что `claudeAttachRepo()`, но с выбором архива: "fix" — bible-tracker (fix.zip), "fixit" — swipeglide (fixit.zip). Версию моста не меняет — страница проверяет наличие метода; без него кнопка прикрепляет fix.zip. Откат: NativeBridge.kt 35.6.
@@ -429,6 +430,94 @@ class NativeBridge(private val activity: MainActivity) {
     fun clearStaged() {
         if (!activity.pageTrusted) return
         activity.fileSaver.clearStaged()
+    }
+
+    // ===== Файлы задач и заметок в папке приложения (TaskFileStore) =====
+
+    /** 1 — оболочка умеет хранить файлы задач у себя; 0 — страница не доверенная. */
+    @JavascriptInterface
+    fun tfVersion(): Int = if (activity.pageTrusted) 1 else 0
+
+    /** JSON-массив [{id, name, size, mtime, crc}] (crc = -1, если ещё не посчитан). Пустая строка — список прочитать не удалось. */
+    @JavascriptInterface
+    fun tfList(): String {
+        if (!activity.pageTrusted) return ""
+        return try {
+            TaskFileStore.listJson(activity)
+        } catch (e: Exception) {
+            ""
+        }
+    }
+
+    /** Начало записи файла: JSON {"ok":true,"token":"..."} или {"ok":false,"error":"..."}. total — ожидаемый размер в байтах (0 — неизвестен). */
+    @JavascriptInterface
+    fun tfBegin(id: String?, name: String?, total: Double): String {
+        if (!activity.pageTrusted) return "{\"ok\":false,\"error\":\"страница не доверенная\"}"
+        return TaskFileStore.begin(activity, id, name, if (total > 0) total.toLong() else 0L)
+    }
+
+    /** Очередной кусок (base64 без префикса). false: запись не удалась, сессия отменена. */
+    @JavascriptInterface
+    fun tfAppend(token: String?, base64: String?): Boolean {
+        if (!activity.pageTrusted) return false
+        return TaskFileStore.append(token, base64)
+    }
+
+    /** Завершает запись и сверяет размер (expected < 0 — не сверять): JSON {"ok":true,"size":N,"crc":C} или {"ok":false,"error":"..."}. */
+    @JavascriptInterface
+    fun tfFinish(token: String?, expected: Double): String {
+        if (!activity.pageTrusted) return "{\"ok\":false,\"error\":\"страница не доверенная\"}"
+        return TaskFileStore.finish(activity, token, if (expected >= 0) expected.toLong() else -1L)
+    }
+
+    /** Отмена записи: недописанное удаляется. */
+    @JavascriptInterface
+    fun tfAbort(token: String?) {
+        if (!activity.pageTrusted) return
+        TaskFileStore.abort(token)
+    }
+
+    /** Удаляет файл. true — файла больше нет. */
+    @JavascriptInterface
+    fun tfRemove(id: String?): Boolean {
+        if (!activity.pageTrusted) return false
+        return TaskFileStore.remove(activity, id)
+    }
+
+    /** CRC32 файла числом в строке; пустая строка — файла нет или он не читается. Если CRC не сохранён, читает файл целиком. */
+    @JavascriptInterface
+    fun tfCrc(id: String?): String {
+        if (!activity.pageTrusted) return ""
+        val c = TaskFileStore.crc(activity, id)
+        return if (c >= 0) c.toString() else ""
+    }
+
+    /** Открывает файл системным выбором программы («Открыть с помощью») прямо из папки приложения, без копии. */
+    @JavascriptInterface
+    fun tfOpenExternal(id: String?, title: String?): Boolean {
+        if (!activity.pageTrusted) return false
+        return try {
+            val file = TaskFileStore.fileFor(activity, id) ?: return false
+            val uri = androidx.core.content.FileProvider.getUriForFile(activity, FileSaver.AUTHORITY, file)
+            val view = android.content.Intent(android.content.Intent.ACTION_VIEW).apply {
+                setDataAndType(uri, FileSaver.mimeForName(file.name))
+                clipData = android.content.ClipData.newRawUri(file.name, uri)
+                addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            val chooser = android.content.Intent.createChooser(view, title ?: "")
+                .addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            activity.startChooser(chooser)
+        } catch (e: Exception) {
+            false
+        }
+    }
+
+    /** Дописывает файл задачи целиком в открытую сессию сохранения (beginSave): архив экспорта собирается без загрузки видео в страницу. */
+    @JavascriptInterface
+    fun appendSaveTaskFile(saveId: String?, id: String?): Boolean {
+        if (!activity.pageTrusted) return false
+        val file = TaskFileStore.fileFor(activity, id) ?: return false
+        return activity.fileSaver.appendFile(saveId, file)
     }
 
     // ===== Шаг 4: полноэкранный режим (замена requestFullscreen) =====

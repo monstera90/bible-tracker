@@ -1,4 +1,5 @@
 package com.app.lifetracker
+// Версия: 2.3 (15.12) — `appendFile(id, file)`: файл с диска дописывается в сессию сохранения целиком (файлы задач в архив экспорта, мост `appendSaveTaskFile`). Откат: FileSaver.kt 2.2.
 // Версия: 2.2 (11.12) — `beginSave(name, replace)`: при replace=true файл с тем же именем в целевой папке (папка пользователя или «Загрузки») сначала удаляется, и новый встаёт на его место, без «(1)», «(2)». Нужен вкладкам с графиками (xlsx, бланки S-89). Откат: FileSaver.kt 2.1.
 // Версия: 2.1 (08.12) — `buildViewIntent`: системный выбор программы для файла из задачи (мост openStaged). Откат: FileSaver.kt 2.0.
 // Версия: 2.0 (22.11) — ТЗ «скачивание файлов» (TZ_downloads.md 1.1), этап 4 (6.7): место сохранения выбирает `DownloadTarget.resolve` (папка пользователя по типу файла, иначе «Загрузки»); в ответе `finish` — `where` и `note`. Откат: FileSaver.kt 1.0.
@@ -243,6 +244,26 @@ class FileSaver(private val context: Context) {
             val bytes = Base64.decode(base64 ?: "", Base64.DEFAULT)
             session.out.write(bytes)
             session.bytes += bytes.size
+            true
+        } catch (e: Exception) {
+            cancel(id)
+            false
+        }
+    }
+
+    /** Дописывает файл с диска целиком (файл задачи в архив экспорта): кусками, через страницу не идёт. false: сессии нет или запись не удалась. */
+    fun appendFile(id: String?, file: File): Boolean {
+        val session = sessions[id ?: return false] ?: return false
+        return try {
+            java.io.FileInputStream(file).use { ins ->
+                val buf = ByteArray(1 shl 16)
+                var n = ins.read(buf)
+                while (n >= 0) {
+                    session.out.write(buf, 0, n)
+                    session.bytes += n.toLong()
+                    n = ins.read(buf)
+                }
+            }
             true
         } catch (e: Exception) {
             cancel(id)

@@ -1,4 +1,5 @@
 package com.app.lifetracker
+// Версия: 1.3 (15.12) — `./__tf/<id>/<имя>`: файл задачи или заметки из папки приложения ([TaskFileStore]) с перемоткой (заголовок Range → 206): видео играет обычным адресом, без blob-ссылок. Откат: WebAssetServer.kt 1.2.
 // Версия: 1.2 (07.12) — `./__lan/in/<id>` и `./__lan/out/<id>`: тела запросов других устройств и ответов им ([LanSync], обмен по Wi-Fi). Откат: WebAssetServer.kt 1.1.
 // Версия: 1.1 (22.11) — этап 2 (Flibusta): `./__dl/<id>` отдаёт готовый файл скачивания, запрошенного страницей (PageHandoff). Откат: WebAssetServer.kt 1.0.
 // Версия: 1.0 (31.10)
@@ -51,7 +52,13 @@ class WebAssetServer(private val context: Context, private val bundleDir: File?)
     }
 
     /** Ответ для адресов приложения; для остальных (внешние сервисы) null: запрос уходит в сеть как обычно. */
-    fun intercept(uri: Uri): WebResourceResponse? = loader.shouldInterceptRequest(uri)
+    fun intercept(uri: Uri, headers: Map<String, String>? = null): WebResourceResponse? {
+        if (isAppUrl(uri)) {
+            val segs = uri.pathSegments
+            if (segs.size >= 2 && segs[0] == "__tf") return taskFile(segs[1], headers)
+        }
+        return loader.shouldInterceptRequest(uri)
+    }
 
     private inner class AppPathHandler : WebViewAssetLoader.PathHandler {
         override fun handle(path: String): WebResourceResponse? {
@@ -119,6 +126,57 @@ class WebAssetServer(private val context: Context, private val bundleDir: File?)
             notFound()
         }
     }
+
+    /**
+     * Файл задачи или заметки: `./__tf/<id>/<имя>` (имя в адресе — для вида; файл берётся по id). Понимает Range: плеер перематывает,
+     * страница читает куски без загрузки файла целиком. Чужой и неверный id дают 404.
+     */
+    private fun taskFile(id: String, headers: Map<String, String>?): WebResourceResponse {
+        val f = TaskFileStore.fileFor(context, id) ?: return notFound()
+        val size = f.length()
+        val mime = taskFileMime(f.name)
+        val rangeHeader = headers?.entries?.firstOrNull { it.key.equals("Range", ignoreCase = true) }?.value
+        val r = TaskFileStore.parseRange(rangeHeader, size)
+        return try {
+            if (r != null && r[0] < 0) {
+                val h = mapOf("Content-Range" to "bytes */$size", "Accept-Ranges" to "bytes", "Cache-Control" to "no-store")
+                WebResourceResponse(mime, null, 416, "Range Not Satisfiable", h, ByteArrayInputStream(ByteArray(0)))
+            } else if (r != null) {
+                val len = r[1] - r[0] + 1
+                val h = mapOf(
+                    "Content-Range" to "bytes ${r[0]}-${r[1]}/$size",
+                    "Content-Length" to len.toString(),
+                    "Accept-Ranges" to "bytes",
+                    "Cache-Control" to "no-store"
+                )
+                WebResourceResponse(mime, null, 206, "Partial Content", h, TaskFileStore.openRange(f, r[0], len))
+            } else {
+                val h = mapOf("Content-Length" to size.toString(), "Accept-Ranges" to "bytes", "Cache-Control" to "no-store")
+                WebResourceResponse(mime, null, 200, "OK", h, FileInputStream(f))
+            }
+        } catch (e: IOException) {
+            notFound()
+        }
+    }
+
+    private fun taskFileMime(name: String): String =
+        when (name.substringAfterLast('.', "").lowercase()) {
+            "mp4", "m4v" -> "video/mp4"
+            "mov" -> "video/quicktime"
+            "webm" -> "video/webm"
+            "mkv" -> "video/x-matroska"
+            "3gp" -> "video/3gpp"
+            "3g2" -> "video/3gpp2"
+            "ogv" -> "video/ogg"
+            "mp3" -> "audio/mpeg"
+            "m4a" -> "audio/mp4"
+            "aac" -> "audio/aac"
+            "ogg", "oga", "opus" -> "audio/ogg"
+            "weba" -> "audio/webm"
+            "wav" -> "audio/wav"
+            "flac" -> "audio/flac"
+            else -> FileSaver.mimeForName(name)
+        }
 
     /** Тело обмена по Wi-Fi: `in/<id>` или `out/<id>`; чужие и уже убранные id дают 404. */
     private fun lanBody(spec: String): WebResourceResponse {

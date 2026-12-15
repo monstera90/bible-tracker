@@ -3,6 +3,7 @@
    Основная логика приложения «График чтения Библии»
     Версия: 195.4 (15.12) — «Стол» (desk.js 17.7): проект, созданный на вкладке задач «Projects», получает свой стол. Раньше страница стола заводила проект себе, а проект со вкладки задач стола не получал. Новая функция `deskProjectAdded(id)` зовёт `Desk.projectAdded(id)`; вызывается из `setTaskText` (новый проект получил название), `createTaskWithText` (проект создан сразу с текстом) и `moveTaskToTab` (задачу перенесли во вкладку «Projects»). Откат: my.js 195.3, desk.js 17.6.
     Версия: 195.3 (15.12) — «Стол» (desk.js 17.6): порядок столов задаёт порядок проектов во вкладке «Projects», считая снизу (нижний проект — стол 1). В `deskTasksApi` добавлен `projectRank(id)` — `createdAt` проекта (тот же ключ, по которому сортируется список и который меняет перетаскивание проекта). Откат: my.js 195.2, desk.js 17.5.
+    Версия: 196.0 (15.12) — структурная правка: файлы задач и заметок переехали из OPFS в папку приложения (taskfiles.js 5.0, оболочка: TaskFileStore, мост `tf*`, адрес `./__tf/<id>/...` с перемоткой). Здесь — экспорт: `buildZipParts` (части архива: Uint8Array | Blob | `{nativeId}`), файлы папки приложения идут в архив с `native` и готовым `crc` (CRC32 знает оболочка, `crc32Blob` для них не нужен), а сам архив при наличии `LTSaveParts` (native-shell.js 2.4) собирается с копированием файлов прямо с диска — видео не проходят через память страницы; без LTSaveParts файлы читаются в память, как раньше в браузере. Импорт (`restoreFromEntries` → `adapter().saveIncoming`) и синхронизация без изменений в my.js: адаптеры taskfiles.js сами пишут в папку приложения. Нужны taskfiles.js 5.0, native-shell.js 2.4, claudetab.js 3.16, оболочка (NativeBridge 36.0, WebAssetServer 1.3, MainActivity 22.4, FileSaver 2.3). Откат: my.js 195.2.
     Версия: 195.2 (15.12) — видео прямо в карточке задачи (taskfiles.js 4.0, components.css 28.12): плеер внутри карточки (тап по квадрату видео), на весь экран с поворотом, «стоп» сворачивает в квадратик. Здесь одна строка: `.tf-cardvid` добавлен в `TASK_GESTURE_IGNORE_SEL` — нажатия по плееру не открывают правку, не ставят «выполнено» двойным тапом и не вызывают крестик «удалить». Откат: my.js 195.1.
     Версия: 195.1 (15.12) — задача с видео, отданная агенту со второго устройства (чемоданчик), больше не сбрасывается на основном. Причина: видео через интернет не ходят никогда (`isVideoCloudBlocked`, 09.12), а `claudeWaitTaskImages` требовал, чтобы файл задачи был на основном устройстве, и при выключенной облачной галочке файлов сразу объявлял «синхронизация файлов выключена» (иначе ждал до 20 мин) — отправка отменялась и чемоданчик возвращался. Теперь для видео свои правила: облачная галочка их не касается, ждём их по Wi-Fi до 2 мин (`CLAUDE_VIDEO_WAIT_MAX_MS`, раз в 10 с подталкиваем обмен — `lanPokeSoon`), пришло — уходит агенту вместе с репозиторием и текстом; не пришло — задача всё равно уходит, в тексте «[вложение: имя — не приложено: видео не дошло на это устройство по Wi-Fi]» и тост. Картинки и прочие файлы — как раньше (без них не отправляем). Откат: my.js 195.0, sw.js v0.39.629.
    Версия: 195.0 (15.12) — структурная правка: задача в заметке («- [ ] текст {{task:id}}», mdeditor.js 32.0) — настоящая запись задачи, а не копия. Невыполненная лежит во «Входящих» (оттуда переносится на любую вкладку), выполненная — в Архиве, в заметке рисуется её карточка: невыполненная — обычная карточка задачи (`renderTaskRowView` с `tabKey "note"`, весь функционал вкладок), выполненная — карточка «как в Архиве». Раздел «ЗАДАЧИ В ЗАМЕТКАХ» (`noteTaskInfo`/`noteTaskMount`/`noteTaskSig`/`noteTaskCreateWithText`/`noteTaskCreateFresh`/`noteTaskAdopt`/`noteTaskSetText`/`noteTaskSetChecked`/`noteTaskEdit`), `deps.noteTasks` для mdeditor.js, подписка `noteTaskListeners` (зовётся из `deskTasksChanged`/`deskTaskRefresh`), у карточки в заметке стрелки «в начало/в конец» неактивны. Нужны mdeditor.js 32.0 и components.css 28.11. Откат: my.js 194.0.
@@ -10528,6 +10529,10 @@
   // Собирает валидный ZIP (метод STORED, без сжатия) из списка файлов {name, content: Uint8Array} (или {name, blob, crc} для больших) —
   // минимальная, но полностью рабочая реализация формата, без сторонних библиотек.
   function buildZipBlob(files){
+    return new Blob(buildZipParts(files), {type:"application/zip"});
+  }
+  // То же, но возвращает части (Uint8Array | Blob | {nativeId} — файл задачи из папки приложения, его с диска копирует оболочка, LTSaveParts)
+  function buildZipParts(files){
     var encoder = new TextEncoder();
     var localParts = [], centralParts = [];
     var offset = 0;
@@ -10554,7 +10559,7 @@
       ldv.setUint16(26, nameBytes.length, true);
       ldv.setUint16(28, 0, true);
       lh.set(nameBytes, 30);
-      localParts.push(lh, data);
+      localParts.push(lh, f.native ? {nativeId: f.native.id} : data);
 
       var ch = new Uint8Array(46 + nameBytes.length);
       var cdv = new DataView(ch.buffer);
@@ -10593,7 +10598,7 @@
     edv.setUint32(16, offset, true);
     edv.setUint16(20, 0, true);
 
-    return new Blob(localParts.concat(centralParts, [eocd]), {type:"application/zip"});
+    return localParts.concat(centralParts, [eocd]);
   }
 
   function exportSectionHtml(){
@@ -10660,6 +10665,7 @@
           return true;
         });
         return Promise.all(taskFilesReady.map(function(f){
+          if(typeof f.crc === "number") return f; // файл папки приложения: CRC32 уже известен оболочке
           return crc32Blob(f.blob).then(function(crc){ f.crc = crc; return f; });
         })).then(function(done){ return { results: results, taskFiles: done, skippedTaskFiles: skippedTaskFiles }; });
       }).then(function(pack){
@@ -10708,21 +10714,37 @@
         taskFiles.forEach(function(f){ zipFiles.push({name:"tasks/" + f.name, content:f.data}); });
         imageFiles.forEach(function(f){ zipFiles.push({name:"images/" + f.name, content:f.data}); });
         bookFiles.forEach(function(f){ zipFiles.push({name:"books/" + f.name, content:f.data}); });
-        pack.taskFiles.forEach(function(f){ zipFiles.push({name:"taskfiles/" + f.name, blob:f.blob, crc:f.crc}); });
+        pack.taskFiles.forEach(function(f){ zipFiles.push({name:"taskfiles/" + f.name, blob:f.blob, crc:f.crc, native:f.native}); });
 
-        var blob = buildZipBlob(zipFiles);
-        var url = URL.createObjectURL(blob);
-        var a = document.createElement("a");
-        a.href = url;
-        a.download = "bible-tracker-export-" + isoDate(Date.now()) + ".zip";
-        document.body.appendChild(a);
-        a.click();
-        document.body.removeChild(a);
-        setTimeout(function(){ URL.revokeObjectURL(url); }, 4000);
-        showExportSavedNotice();
-        if(pack.skippedTaskFiles.length){
-          try{ alert("В архив не поместились (предел ZIP ≈ 4 ГБ), перенесите вручную: " + pack.skippedTaskFiles.join(", ")); }catch(e){}
+        var zipName = "bible-tracker-export-" + isoDate(Date.now()) + ".zip";
+        var hasNative = zipFiles.some(function(f){ return !!f.native; });
+        var done;
+        if(hasNative && window.LTSaveParts){
+          // файлы задач лежат в папке приложения: оболочка копирует их с диска прямо в архив, через память страницы они не идут
+          done = window.LTSaveParts(buildZipParts(zipFiles), zipName).then(function(){ showExportSavedNotice(); });
+        } else {
+          // без LTSaveParts (обычный браузер или старая оболочка) файлы папки приложения читаются в память
+          done = Promise.all(zipFiles.map(function(f){
+            if(!f.native) return f;
+            return f.blob.toBlob().then(function(b){ return {name:f.name, blob:b, crc:f.crc}; });
+          })).then(function(list){
+            var blob = buildZipBlob(list);
+            var url = URL.createObjectURL(blob);
+            var a = document.createElement("a");
+            a.href = url;
+            a.download = zipName;
+            document.body.appendChild(a);
+            a.click();
+            document.body.removeChild(a);
+            setTimeout(function(){ URL.revokeObjectURL(url); }, 4000);
+            showExportSavedNotice();
+          });
         }
+        return done.then(function(){
+          if(pack.skippedTaskFiles.length){
+            try{ alert("В архив не поместились (предел ZIP ≈ 4 ГБ), перенесите вручную: " + pack.skippedTaskFiles.join(", ")); }catch(e){}
+          }
+        });
       }).catch(function(e){
         console.error("Ошибка экспорта:", e);
         alert("Не удалось собрать архив с данными. Попробуйте ещё раз.");
