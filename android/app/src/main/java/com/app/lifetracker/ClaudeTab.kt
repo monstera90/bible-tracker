@@ -1,4 +1,5 @@
 package com.app.lifetracker
+// Версия: 5.4 (15.12) — область страницы Claude округляется наружу и по вертикали (верх вниз, низ вверх): раньше высота округлялась отдельно и над рядом нижних вкладок на планшете оставалась щель в 1–2 px — тонкая сиреневая линия. Откат: ClaudeTab.kt 5.3.
 // Версия: 5.3 (15.12) — область страницы Claude (`show`) округляется наружу: левый край вниз, правый вверх, ширина из разности краёв; раньше `roundToInt` отдельно у левого края и у ширины оставлял щель до 1 px у колонки вкладок агентов — тонкую сиреневую линию. Откат: ClaudeTab.kt 5.2.
 // Версия: 5.2 (13.12) — [attachRepo] принимает `fixit`: кнопка «ящик со стрелкой» даёт выбор между fix.zip и fixit.zip; для fixit.zip в диалог прикрепляется архив репозитория swipeglide (адрес из блока «Автокоммит fixit.zip», вложение swipeglide-main.zip), для fix.zip — bible-tracker, как раньше. Откат: ClaudeTab.kt 5.1.
 // Версия: 5.1 (12.12) — задача swipeglide (TaskJob.fixit): вложение называется swipeglide-main.zip, страница отправки получает `fixit`; перехват скачивания и автоскачивание ждут fixit.zip у запуска, которому оно принадлежит ([AgentRuns.peekFixit] / [AgentRuns.awaitingFixit]). Откат: ClaudeTab.kt 5.0.
@@ -168,11 +169,12 @@ class ClaudeTab(private val appCtx: Context, val tabId: String = MAIN_ID) {
         val leftPx = floor(x * d).toInt()
         val rightPx = ceil((x + w) * d).toInt()
         val wPx = (rightPx - leftPx).coerceAtLeast(1)
-        val hPx = (h * d).roundToInt().coerceAtLeast(1)
+        val topPx = floor(y * d).toInt()
+        val hPx = (ceil((y + h) * d).toInt() - topPx).coerceAtLeast(1)
         // WebView шире видимой области на CROP_DP с каждой стороны: боковые поля claude.ai уходят за границы (SiteWebView.setCrop)
         val crop = if (Build.VERSION.SDK_INT >= 29) (CROP_DP * d).roundToInt() else 0
         rL = leftPx - crop
-        rT = (y * d).roundToInt()
+        rT = topPx
         rW = wPx + 2 * crop
         rH = hPx
         if (returnPending) cancelReturn(v) // человек зашёл на эту вкладку, пока WebView ждал в насесте возврата, — страница нужна сразу
