@@ -1,6 +1,7 @@
 /* ===========================================================================
    taskfiles.js
    Файлы, прикреплённые к задачам и заметкам: видео и любые другие (архивы, документы, звук и т.д.).
+   Версия: 4.1 (15.12)
    Версия: 4.0 (15.12) — видео из задач играет прямо в карточке (`openCardPlayer`/`mountCardPlayer`, у карточки класс `task-card-video`): нажатие на квадрат видео в карточке задачи (вкладки задач, стол, задача в заметке, поиск) разворачивает плеер `.tf-cardvid` на всю площадь карточки над нижним рядом кнопок — карточка немного вырастает, у вертикального видео высота ограничена (`--tfv-maxh`: не выше 60% экрана и 1,15 ширины карточки). Играет сразу; нажатие мимо его не останавливает, нажатие по кадру — пауза/играть. Кнопки: играть/пауза, перемотка, «на весь экран» (Fullscreen API на самом плеере: в APK оболочка сама поворачивает экран под кадр — `LifeTrackerNative.setVideoFullscreenOrientation`, в браузере `screen.orientation.lock`; при выходе ориентация возвращается; если полный экран недоступен — прежнее окно просмотра с того же места), «стоп» — плеер сворачивается обратно в квадратик (то же делает «Стоп» на острове). Карточку могут перерисовать, пока видео играет: плеер переезжает в новую карточку той же задачи и продолжает (`tryRemountCardPlayer` из `hydrateOne`), не вернулся за 2,5 с — сворачивается. Вне карточек (форма календаря и т.п.) остаётся окно просмотра `showViewer`. Нужны components.css 28.12, my.js 195.2 (`.tf-cardvid` в `TASK_GESTURE_IGNORE_SEL`), sw.js; для поворота экрана — оболочка (MainActivity 22.3, NativeBridge 35.9). Откат: taskfiles.js 3.2.
    Версия: 3.2 (15.12) — видео из задач не открывалось во встроенном окне («Встроенный плеер не открыл этот файл»), хотя в других проигрывателях играет. Правки: (1) окно просмотра (`showViewer`) теперь сообщает <video> тип файла по расширению (`mediaMime`, как плеер заметки): раньше blob-ссылка шла без типа; (2) сбой воспроизведения больше не уводит в «Выберите программу» сразу: сначала вторая попытка — файл целиком в память (до 300 МБ), и только потом системный выбор; в сообщении и в журнале теперь код ошибки плеера; устаревшие события ошибки уже закрытого окна больше не закрывают новое; (3) `addFile` проверяет, что сохранённый файл по размеру совпал с выбранным, при расхождении копирует заново кусками, а неполную копию не оставляет — раньше обрезанный файл молча попадал в задачу. Откат: taskfiles.js 3.1.
    Версия: 3.1 (14.12) — голосовые сообщения в задачах и комментариях: запись из скрепки задачи (`recordVoice(onFile, onEnd)` — второй аргумент вызывается, когда полоска записи закрылась, с признаком «файл получен»), а квадрат голосового («Голосовое дд.мм чч.мм.weba») — красный микрофон; нажатие на него играет/ставит на паузу прямо в карточке (кольцо прогресса `--tv-p`, классы `task-voice-active`/`task-voice-playing`), без открытия окна просмотра; остальные звуковые файлы по-прежнему открываются в окне просмотра. Нужны my.js 193.0, components.css 28.7. Откат: taskfiles.js 3.0.
@@ -968,7 +969,7 @@
     try { islandEnd(cv); } catch (e1) {}
     if (activePlayer === cv) activePlayer = null;
     try { cv.video.pause(); cv.video.removeAttribute("src"); cv.video.load(); } catch (e2) {}
-    try { if (cv.url) URL.revokeObjectURL(cv.url); } catch (e3) {}
+    revokeLater(cv.url);
     if (cv.stage.parentNode) cv.stage.parentNode.removeChild(cv.stage);
     if (cv.card) cv.card.classList.remove("task-card-video");
   }
@@ -1004,19 +1005,34 @@
       if (seq !== cardVidSeq) return; // пока читали файл, нажали другое видео
       if (!f) { deps.toast("Файл ещё не получен на это устройство."); return; }
       if (!card.isConnected) return; // карточку успели перерисовать
-      mountCardPlayer(card, id, name, f);
+      var type = f.type || VIDEO_MIME[extOf(name)] || "";
+      // небольшое видео играем из памяти, а не прямо из файла в OPFS: blob-ссылка на файл OPFS после «стоп» и нового запуска могла
+      // перестать читаться (файл не менялся, ошибка плеера); копия в памяти от этого не зависит
+      if (f.size > 0 && f.size <= CARD_MEM_MAX) {
+        return f.arrayBuffer().then(function (buf) {
+          if (seq !== cardVidSeq || !card.isConnected) return;
+          if (buf.byteLength !== f.size) throw new Error("файл прочитан не полностью");
+          mountCardPlayer(card, id, name, f, new Blob([buf], { type: type }));
+        });
+      }
+      mountCardPlayer(card, id, name, f, null);
     }).catch(function (e) {
       deps.toast("Не удалось открыть файл: " + (e && e.message ? e.message : e));
     });
   }
 
-  function mountCardPlayer(card, id, name, file) {
+  var CARD_MEM_MAX = 96 * 1024 * 1024; // видео в карточке до этого размера играет из памяти (см. openCardPlayer)
+  // blob-ссылку после «стоп» снимаем не сразу: плеер мог ещё дочитывать файл, а обрыв чтения у файла OPFS ломает следующий запуск
+  function revokeLater(u) { if (u) setTimeout(function () { try { URL.revokeObjectURL(u); } catch (e) {} }, 4000); }
+
+  function mountCardPlayer(card, id, name, file, memBlob) {
     var type = file.type || VIDEO_MIME[extOf(name)] || "";
     var named = file;
     try { named = new File([file], name, { type: type }); } catch (e) {}
-    var blob;
-    try { blob = new Blob([file], { type: type }); } catch (e2) { blob = file; }
+    var blob = memBlob;
+    if (!blob) { try { blob = new Blob([file], { type: type }); } catch (e2) { blob = file; } }
     var url = URL.createObjectURL(blob);
+    log("card open: " + name + " size=" + file.size + " mtime=" + file.lastModified + " src=" + (memBlob ? "memory" : "file"));
     var stage = document.createElement("div");
     stage.className = "tf-cardvid";
     stage.innerHTML =
@@ -1131,27 +1147,36 @@
       timeEl.textContent = fmtTime(t) + (known ? " / " + fmtTime(d) : "");
     });
     var attempt = 0;
-    function giveUp(code) {
+    function giveUp(code, fresh) {
       if (cv.dead) return;
       closeCardPlayer();
       deps.toast("Встроенный плеер не открыл этот файл (код " + code + "). Выберите программу.");
-      openExternal(named, name);
+      openExternal(fresh || named, name);
     }
     video.addEventListener("error", function () {
       if (cv.dead || cardVid !== cv) return;
       var err = video.error, code = err ? err.code : 0;
       if (code === 1) return; // MEDIA_ERR_ABORTED: загрузку прервали сами
       log("card video error: code=" + code + " msg=" + (err && err.message ? err.message : "") + " type=" + type + " size=" + file.size + " attempt=" + attempt);
-      if (attempt === 0 && file.size > 0 && file.size <= VIEWER_MEM_MAX) {
-        attempt = 1; // вторая попытка: файл целиком в память — минуя blob, который ссылается на файл в OPFS
-        file.arrayBuffer().then(function (buf) {
+      if (attempt === 0) {
+        attempt = 1; // вторая попытка: файл читаем заново (старый «снимок» файла OPFS мог устареть) и играем из памяти
+        getFileById(id).then(function (f2) {
           if (cv.dead) return;
-          var u2 = URL.createObjectURL(new Blob([buf], { type: type || "video/mp4" }));
-          var old = cv.url;
-          cv.url = u2;
-          video.src = u2;
-          tryPlay();
-          try { URL.revokeObjectURL(old); } catch (e3) {}
+          if (!f2) { giveUp(code); return; }
+          log("card retry: size=" + f2.size + " mtime=" + f2.lastModified);
+          var fresh = f2;
+          try { fresh = new File([f2], name, { type: type }); } catch (e4) {}
+          var apply = function (b) {
+            if (cv.dead) return;
+            var u2 = URL.createObjectURL(b), old = cv.url;
+            cv.url = u2;
+            video.src = u2;
+            tryPlay();
+            revokeLater(old);
+          };
+          if (f2.size > 0 && f2.size <= VIEWER_MEM_MAX) {
+            f2.arrayBuffer().then(function (buf) { apply(new Blob([buf], { type: type || "video/mp4" })); }, function () { giveUp(code, fresh); });
+          } else apply(new Blob([f2], { type: type }));
         }, function () { giveUp(code); });
         return;
       }
