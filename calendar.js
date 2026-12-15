@@ -1,5 +1,6 @@
 /* ===========================================================================
    calendar.js
+   Версия: 19.10 (15.12) — форма мероприятия/задачи: правка начала (даты или времени) сдвигает окончание, продолжительность не сбивается; менять её — правкой окончания. Откат: calendar.js 19.9.
    Версия: 19.9 (15.12) — `addTaskEntry`, `syncTaskTitle`, `dropTaskEntries` для задач календаря. Откат: calendar.js 19.8.
    Версия: 19.8 (11.12) — `CalendarTab.newOver(начало, onClose)`: форма нового мероприятия поверх экрана (меню «+» на «Сегодня»). Откат: calendar.js 19.7.
    Версия: 19.7 (10.12) — `CalendarTab.dayCards` отдаёт ещё поле `own` — собственный цвет мероприятия ("#rrggbb", из палитры формы) или пусто (у задач и мероприятий с цветом календаря); нужно цветной полосе дня на экране «Сегодня» (today.js 23.0). Остальное без изменений. Откат: calendar.js 19.6.
@@ -1827,17 +1828,22 @@
       errEl.textContent = "Общий календарь: у вас доступ только для чтения (отображение можно менять).";
     }
 
-    // окончание = начало + 1 час, пока пользователь сам не правил окончание (у существующего мероприятия — не трогаем)
-    var endTouched = !isNew;
+    // Продолжительность хранится отдельно: правка начала (даты или времени) сдвигает окончание вместе с ним, продолжительность не меняется;
+    // продолжительность меняется только правкой окончания (как в популярных календарях). Новое мероприятие — 1 час. Правка идемпотентна (change и input подряд).
+    var dur = isNew ? HOUR_MS : Math.max(0, baseE - baseS);
     function onStart(){
-      if(endTouched) return;
       var s = parseLocal(sd.value, st.value);
       if(isNaN(s)) return;
-      var e = s + HOUR_MS;
+      if(!ed.value && !et.value) return; // окончание очищено — при сохранении будет начало + 1 час
+      var e = s + dur;
       ed.value = dateValue(e);
       et.value = timeValue(e);
     }
-    function onEnd(){ endTouched = true; }
+    function onEnd(){
+      var s = parseLocal(sd.value, st.value), e = parseLocal(ed.value, et.value);
+      if(isNaN(s) || isNaN(e) || e <= s) return; // пока окончание не позже начала — продолжительность прежняя (при сохранении будет ошибка)
+      dur = e - s;
+    }
     ["change", "input"].forEach(function(t){
       sd.addEventListener(t, onStart); st.addEventListener(t, onStart);
       ed.addEventListener(t, onEnd); et.addEventListener(t, onEnd);
