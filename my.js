@@ -1,6 +1,7 @@
 /* ===========================================================================
    my.js
    Основная логика приложения «График чтения Библии»
+    Версия: 195.4 (15.12) — «Стол» (desk.js 17.7): проект, созданный на вкладке задач «Projects», получает свой стол. Раньше страница стола заводила проект себе, а проект со вкладки задач стола не получал. Новая функция `deskProjectAdded(id)` зовёт `Desk.projectAdded(id)`; вызывается из `setTaskText` (новый проект получил название), `createTaskWithText` (проект создан сразу с текстом) и `moveTaskToTab` (задачу перенесли во вкладку «Projects»). Откат: my.js 195.3, desk.js 17.6.
     Версия: 195.3 (15.12) — «Стол» (desk.js 17.6): порядок столов задаёт порядок проектов во вкладке «Projects», считая снизу (нижний проект — стол 1). В `deskTasksApi` добавлен `projectRank(id)` — `createdAt` проекта (тот же ключ, по которому сортируется список и который меняет перетаскивание проекта). Откат: my.js 195.2, desk.js 17.5.
     Версия: 195.2 (15.12) — видео прямо в карточке задачи (taskfiles.js 4.0, components.css 28.12): плеер внутри карточки (тап по квадрату видео), на весь экран с поворотом, «стоп» сворачивает в квадратик. Здесь одна строка: `.tf-cardvid` добавлен в `TASK_GESTURE_IGNORE_SEL` — нажатия по плееру не открывают правку, не ставят «выполнено» двойным тапом и не вызывают крестик «удалить». Откат: my.js 195.1.
     Версия: 195.1 (15.12) — задача с видео, отданная агенту со второго устройства (чемоданчик), больше не сбрасывается на основном. Причина: видео через интернет не ходят никогда (`isVideoCloudBlocked`, 09.12), а `claudeWaitTaskImages` требовал, чтобы файл задачи был на основном устройстве, и при выключенной облачной галочке файлов сразу объявлял «синхронизация файлов выключена» (иначе ждал до 20 мин) — отправка отменялась и чемоданчик возвращался. Теперь для видео свои правила: облачная галочка их не касается, ждём их по Wi-Fi до 2 мин (`CLAUDE_VIDEO_WAIT_MAX_MS`, раз в 10 с подталкиваем обмен — `lanPokeSoon`), пришло — уходит агенту вместе с репозиторием и текстом; не пришло — задача всё равно уходит, в тексте «[вложение: имя — не приложено: видео не дошло на это устройство по Wi-Fi]» и тост. Картинки и прочие файлы — как раньше (без них не отправляем). Откат: my.js 195.0, sw.js v0.39.629.
@@ -26123,6 +26124,7 @@
     var flag = (tab === "red") ? "red" : null;
     var inWork = (tab === "worktasks");
     saveTaskData(id, {text: text, tab: homeTab, checked: false, checkedAt: null, completionKey: null, nextForProjectId: null, flag: flag, inWork: inWork});
+    if(homeTab === "projects") deskProjectAdded(id); // 195.4
     // см. пояснение у setTaskText выше
     if(MdEditor && MdEditor.markMediaReferencesDirty) MdEditor.markMediaReferencesDirty();
     return id;
@@ -26857,9 +26859,14 @@
       bindTapOrHold(b, handleFullscreenBtnTap, function(){});
     }
   };
+  // 195.4: у нового проекта должен быть свой стол (desk.js 17.7); у проекта, у которого страница уже есть, Desk.projectAdded ничего не делает
+  function deskProjectAdded(id){
+    try{ if(typeof Desk !== "undefined" && Desk && Desk.projectAdded) Desk.projectAdded(id); }catch(eDp){}
+  }
   function setTaskText(id, text){
     var task = getTaskById(id);
     if(!task) return;
+    var wasFresh = !!freshTaskIds[id];
     if(freshTaskIds[id]){
       if(!String(text == null ? "" : text).trim()){ removeFreshEmptyTask(id); return; } // пустая новая задача не сохраняется
       delete freshTaskIds[id];
@@ -26871,7 +26878,8 @@
       var calTitle = String(splitTaskImages(text).text || "").replace(/\u27e6[^\u27e6\u27e7]*\u27e7/g, " ");
       if(window.CalendarTab && window.CalendarTab.syncTaskTitle && window.CalendarTab.syncTaskTitle(id, calTitle)) todayDataChanged();
     }catch(eT){}
-    if(task.c.tab === "projects"){ try{ applyDeskTabTitles(); }catch(e5){} } // 191.0: переименовали проект стола вкладки — переименовалась и вкладка
+    if(task.c.tab === "projects"){ try{ applyDeskTabTitles(); }catch(e5){} } // 191.0
+    if(wasFresh && task.c.tab === "projects") deskProjectAdded(id); // 195.4: новый проект получил название — заводим ему стол: переименовали проект стола вкладки — переименовалась и вкладка
     // ТЗ пользователя от 14.09 — корзина сирот картинок (mdeditor.js) пропускает дорогой обход
     // OPFS, если ни одна заметка/задача/комментарий не менялись с прошлого прохода; текст задачи
     // мог содержать "![[имя]]" (кнопка-скрепка), поэтому любая правка текста задачи обязана
@@ -26897,6 +26905,7 @@
     task.c.tab = newTab;
     if(newTab !== "next") task.c.nextForProjectId = null;
     saveTaskData(id, task.c);
+    if(newTab === "projects") deskProjectAdded(id); // 195.4: задача стала проектом — заводим ему стол
     return id;
   }
   // QR «Создавать задачу» (itemcards.js → deps.addTaskFromQr): код несёт ключ вкладки и текст задачи. Если невыполненная задача с
