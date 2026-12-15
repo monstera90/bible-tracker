@@ -1,5 +1,6 @@
 /* ===========================================================================
    modals.css
+Версия: 24.21 (15.12) — при редактировании задачи кнопка-молния (`.task-sendnow-btn`) скрыта: кнопки в нижнем ряду не накладываются друг на друга. Откат: modals.css 24.20.
 Версия: 24.20 (15.12) — «Аа» календаря (`#calendarFontSizeWrap`, calendar.js 19.11) стоит там же, где «Аа» блокнота, ридера и «Сегодня»: вне потока ряда, справа от «домика», в колонке вкладок (в правило с `#todayFontSizeWrap` добавлен `#calendarFontSizeWrap`). Откат: modals.css 24.19.
 Версия: 24.19 (14.12)
 Версия: 24.19 (14.12) — планшет (≥601px): правый верхний угол окна снова скруглён (14px, как на телефоне и у язычков), в том числе у расширенного окна блокнота (`.notes-wide`). Прямой только когда верхний язычок вплотную к верху экрана и в полноэкранном режиме. Откат: modals.css 24.18.
@@ -3272,6 +3273,8 @@ html.lefty .task-joint-menu-popup > *{ direction:ltr; }
 }
 .task-body.task-card .task-actions-r{ flex-shrink:0; margin-left:auto; }
 .task-body.task-card .task-actions-l{ flex-wrap:nowrap; }
+/* правка задачи: молнии нет — иначе кнопки ряда не помещаются и накладываются (сестринский селектор — без :has, для старых WebView) */
+.task-editable ~ .task-actions .task-sendnow-btn{ display:none; }
 .task-body.task-card .task-icon-btn{
   box-sizing:border-box;
   flex:0 0 auto;
