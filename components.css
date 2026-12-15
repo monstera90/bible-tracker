@@ -1,6 +1,7 @@
 /* ===========================================================================
    components.css
    Версия: 28.14 (15.12) — «Аа» календаря (calendar.js 19.11): размер надписей блоков «Недели» и «Двух недель» (`.cal-wk-ev`, `.cal-wk-trk`, `.cal-wk-et`) умножен на `--cal-fs-k` (ставит calendar.js на `#calWeek`; нет переменной — множитель 1, вид прежний; экран «Сегодня» с колонкой дня `.cal-daycol` не затронут); ползунок `#calendarFontSizeBar` в окне без бокового ряда (`.notes-wide`) стоит так же, как ползунок «Сегодня» (добавлен в то же правило). Откат: components.css 28.13.
+   Версия: 28.14 (15.12) — `.tf-cardvid`: высота из `--tfv-h` (px, taskfiles.js 5.4) вместо `aspect-ratio`, который старый WebView планшета не знает. Откат: components.css 28.13.
    Версия: 28.13 (15.12)
    Версия: 28.12 (15.12) — видео прямо в карточке задачи (taskfiles.js 4.0): `.task-card-video` (карточка без фиксированного соотношения сторон, текст скрыт), плеер `.tf-cardvid` на всю площадь над нижним рядом кнопок с закруглёнными верхними углами, панель `.tf-cardvid-bar` (играть/пауза, перемотка, время, на весь экран, стоп), режим `.tfv-fs`. Откат: components.css 28.11.
    Версия: 28.11 (14.12) — карточка задачи в заметке (mdeditor.js 32.0, my.js 195.0): `.cm-md-taskcard-line`/`.cm-md-taskcard-wrap` — строка «- [ ] текст {{task:id}}» целиком занята настоящей карточкой задачи (стили карточки — modals.css, те же, что на вкладках); у неё скрыта кнопка «все задачи проекта». Откат: components.css 28.10.
@@ -5625,7 +5626,7 @@ html[data-theme="14"] .pdf-hl{
 .task-body.task-card > .tf-cardvid ~ .task-text-view{ display:none; } /* текст скрыт, только пока в карточке есть сам плеер (при перерисовке карточки текст не мигает пустым) */
 .task-body.task-card.task-card-video > .task-actions{ display:none !important; } /* на время просмотра нижний ряд кнопок скрыт, «стоп» возвращает карточку как была */
 .task-body.task-card.task-card-video > .tf-cardvid{ border-radius:12px; }
-.tf-cardvid{ position:relative; z-index:2; display:block; flex:0 0 auto; box-sizing:border-box; width:100%; aspect-ratio:var(--tfv-ar, 1.7778); max-height:var(--tfv-maxh, 60vh); background:#000; border-radius:12px 12px 0 0; overflow:hidden; cursor:pointer; -webkit-tap-highlight-color:transparent; -webkit-user-select:none; user-select:none; -webkit-touch-callout:none; touch-action:manipulation; }
+.tf-cardvid{ position:relative; z-index:2; display:block; flex:0 0 auto; box-sizing:border-box; width:100%; height:var(--tfv-h, 56vw); max-height:var(--tfv-maxh, 60vh); background:#000; border-radius:12px 12px 0 0; overflow:hidden; cursor:pointer; -webkit-tap-highlight-color:transparent; -webkit-user-select:none; user-select:none; -webkit-touch-callout:none; touch-action:manipulation; }
 .tf-cardvid-el{ position:absolute; left:0; top:0; width:100%; height:100%; object-fit:contain; background:#000; display:block; }
 .tf-cardvid-big{ position:absolute; left:50%; top:50%; width:56px; height:56px; margin:-28px 0 0 -28px; border-radius:50%; background:rgba(0,0,0,.55); color:#fff; display:flex; align-items:center; justify-content:center; pointer-events:none; }
 .tf-cardvid-big svg{ width:60%; height:60%; display:block; }
