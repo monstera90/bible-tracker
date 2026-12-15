@@ -1,6 +1,7 @@
 /* ===========================================================================
    my.js
    Основная логика приложения «График чтения Библии»
+   Версия: 195.0 (15.12) — структурная правка: задача в заметке («- [ ] текст {{task:id}}», mdeditor.js 32.0) — настоящая запись задачи, а не копия. Невыполненная лежит во «Входящих» (оттуда переносится на любую вкладку), выполненная — в Архиве, в заметке рисуется её карточка: невыполненная — обычная карточка задачи (`renderTaskRowView` с `tabKey "note"`, весь функционал вкладок), выполненная — карточка «как в Архиве». Раздел «ЗАДАЧИ В ЗАМЕТКАХ» (`noteTaskInfo`/`noteTaskMount`/`noteTaskSig`/`noteTaskCreateWithText`/`noteTaskCreateFresh`/`noteTaskAdopt`/`noteTaskSetText`/`noteTaskSetChecked`/`noteTaskEdit`), `deps.noteTasks` для mdeditor.js, подписка `noteTaskListeners` (зовётся из `deskTasksChanged`/`deskTaskRefresh`), у карточки в заметке стрелки «в начало/в конец» неактивны. Нужны mdeditor.js 32.0 и components.css 28.11. Откат: my.js 194.0.
    Версия: 194.0 (15.12) — `newTask` для экрана «Сегодня» вместо `quickTask`; название задачи календаря следует за текстом задачи. Откат: my.js 193.1.
    Версия: 193.1 (14.12) — экран «Сегодня»: `openAgents` в объекте `todayApiObject` — нажатие на карточку «Привет» агентам открывает вкладку Claude и сразу её второй экран «Агенты» (`ClaudeTabMod.openAgents`, claudetab.js 3.22). Откат: my.js 193.0.
    Версия: 193.0 (14.12) — голосовые сообщения в задачах и комментариях: скрепка в правке карточки теперь раскрывает короткое меню «Файл» / «Голосовая запись» (`showTaskAttachMenu`; без записи голоса на устройстве — сразу выбор файла, как раньше). Запись идёт полоской taskfiles.js 3.1 (`TaskFiles.recordVoice`), готовый файл ложится в текст задачи обычным вложением «⟦id|Голосовое дд.мм чч.мм.weba⟧» (`attachTaskFile`, синхронизация как у файлов); пока идёт запись, правка карточки остаётся открытой (`taskAttachDialogOpen`). В карточке голосовое — красный квадрат с микрофоном, нажатие играет/ставит на паузу. Нужны taskfiles.js 3.1, components.css 28.7. Откат: my.js 192.0.
@@ -7997,13 +7998,21 @@
   // copied() — задачи, скопированные кнопкой «Копировать» и ещё лежащие в истории копирований (LTClip.tasks, ctxmenu.js 2.5),
   // без выполненных/удалённых; сколько из них уже на столе, решает desk.js. onAfter зовётся после действия, меняющего состав
   // карточки (выполнено, удаление, перенос, приоритет…).
+  // Задачи в заметках («- [ ] текст {{task:id}}», mdeditor.js 32.0): строка заметки привязана к настоящей записи задачи; открытая заметка
+  // подписывается сюда (deps.noteTasks.onChange) и перерисовывает карточки/сверяет строки, когда задачи меняются где угодно.
+  var noteTaskListeners = [];
+  function noteTasksNotify(id){
+    for(var i = 0; i < noteTaskListeners.length; i++){ try{ noteTaskListeners[i](id || null); }catch(e){} }
+  }
   function deskTasksChanged(){
+    noteTasksNotify(null);
     try{ if(typeof Desk !== "undefined" && Desk && Desk.tasksChanged) Desk.tasksChanged(); }catch(e){}
     try{ applyDeskTabTitles(); }catch(e3){} // проект стола вкладки могли переименовать на другом устройстве
     try{ if(window.TodayTab && window.TodayTab.tasksChanged) window.TodayTab.tasksChanged(); }catch(e2){} // карточки задач в блоке «Автоматизации» на экране «Сегодня»
   }
   // у задачи изменилось то, что видно на карточке (статус агента, время, приоритет…): карточка на столе и на экране «Сегодня» перерисовывается
   function deskTaskRefresh(id){
+    noteTasksNotify(id);
     try{ if(typeof Desk !== "undefined" && Desk && Desk.refreshTask) Desk.refreshTask(id); }catch(e){}
     try{ if(window.TodayTab && window.TodayTab.refreshTask) window.TodayTab.refreshTask(id); }catch(e2){}
   }
@@ -8831,6 +8840,23 @@
     DELETE_ICON_SVG: DELETE_ICON_SVG,
     createArchivedTaskWithText: createArchivedTaskWithText,
     openTaskMoveTargetPicker: openTaskMoveTargetPicker,
+    // 195.0: задача «- [ ] текст {{task:id}}» в заметке — настоящая запись задачи (Inbox/Архив), в заметке рисуется её карточка (см. «ЗАДАЧИ В ЗАМЕТКАХ»)
+    noteTasks: {
+      info: noteTaskInfo,
+      mount: noteTaskMount,
+      sig: noteTaskSig,
+      createWithText: noteTaskCreateWithText,
+      createFresh: noteTaskCreateFresh,
+      adopt: noteTaskAdopt,
+      setText: noteTaskSetText,
+      setChecked: noteTaskSetChecked,
+      edit: noteTaskEdit,
+      onChange: function(fn){
+        if(typeof fn !== "function") return function(){};
+        noteTaskListeners.push(fn);
+        return function(){ var i = noteTaskListeners.indexOf(fn); if(i >= 0) noteTaskListeners.splice(i, 1); };
+      }
+    },
     // см. applyFontSize в mdeditor.js — пересчитывает подгонку кнопок (.task-actions) у уже
     // отрисованных строк задач при любом изменении размера шрифта, включая асинхронное применение
     // сохранённого размера при старте приложения (см. ТЗ пользователя от 31.08). Функция объявлена
@@ -26104,6 +26130,121 @@
     saveTaskData(id, {text: text, tab: "inbox", checked: true, checkedAt: ts, completionKey: completionKey, nextForProjectId: null, flag: null, inWork: false});
     return id;
   }
+  // ===================== ЗАДАЧИ В ЗАМЕТКАХ =====================
+  // Строка заметки «- [ ] текст {{task:id}}» — это ОДНА И ТА ЖЕ задача, что лежит во «Входящих» (потом её можно перенести на любую вкладку),
+  // а выполненная — в Архиве: тот же приём, что у задачи, которая одновременно в проекте и на «Столе» (одна запись, несколько мест показа).
+  // В заметке рисуется настоящая карточка задачи (те же renderTaskRowView/архивная карточка, что на вкладках), поэтому у неё весь
+  // функционал вкладок: приоритет, чемоданчик, часы, ссылка на проект, перенос, копирование, правка текста, двойной тап = выполнено.
+  // Выполненная из заметки не исчезает: в заметке остаётся карточкой «как в Архиве», а запись задачи уходит в Архив (одна запись).
+  // Её вытеснение из показа Архива (показываются последние TASK_ARCHIVE_MAX_SHOWN) на заметку не влияет; если запись задачи удалена совсем,
+  // строка в заметке остаётся выполненной (карточка по тексту строки), а «вернуть» создаёт задачу заново во «Входящих».
+  // Сверку строк с записями (текст, [ ]/[x]) делает mdeditor.js (reconcileNoteTasks); здесь — только данные и карточки.
+  // kind: live — запись есть; deleted — стоит «надгробие»; missing — записи нет (после первой сверки с облаком); unknown — сверка ещё не прошла.
+  function noteTaskInfo(id){
+    if(!id || isGroupTaskId(id)) return {kind: "none"};
+    var rec = personalTaskRawRecord(id);
+    if(rec && rec.c) return {kind: "live", text: String(rec.c.text || ""), checked: rec.c.checked === true, tab: rec.c.tab};
+    if(rec && !rec.c) return {kind: "deleted"};
+    return {kind: initialTaskSyncSettled ? "missing" : "unknown"};
+  }
+  // «отпечаток» вида карточки: заметка перерисовывает карточку, только когда он изменился
+  function noteTaskSig(id){
+    var info = noteTaskInfo(id);
+    if(info.kind !== "live") return info.kind;
+    return "live|" + deskTasksApi.sig(id) + "|" + (expandedTaskIds[id] ? "e" : "");
+  }
+  function noteTaskCreateWithText(text){
+    return createTaskWithText("inbox", text);
+  }
+  // пустая новая задача во «Входящих» (как кнопка «+» на вкладке): если правку закончили без текста, setTaskText её удалит
+  function noteTaskCreateFresh(){
+    var id = genTaskId();
+    saveTaskData(id, {text: "", tab: "inbox", checked: false, checkedAt: null, completionKey: null, nextForProjectId: null, flag: null, inWork: false});
+    freshTaskIds[id] = true;
+    return id;
+  }
+  // записи по токену в заметке нет (заметка пришла раньше задачи и та так и не появилась, или запись потеряна): создаём её под ТЕМ ЖЕ id,
+  // чтобы, если настоящая всё же придёт, они слились в одну, а не разошлись на две
+  function noteTaskAdopt(id, text, checked){
+    if(!id || isGroupTaskId(id)) return;
+    var rec = personalTaskRawRecord(id);
+    if(rec && rec.c) return;
+    if(checked){
+      var ts = Date.now();
+      var completionKey = "taskcompletion:" + ts + "-" + Math.random().toString(36).slice(2,7);
+      state[completionKey] = {c: {text: text || "Без названия", tab: "inbox"}, t: ts};
+      saveTaskData(id, {text: text, tab: "inbox", checked: true, checkedAt: ts, completionKey: completionKey, nextForProjectId: null, flag: null, inWork: false});
+    }else{
+      saveTaskData(id, {text: text, tab: "inbox", checked: false, checkedAt: null, completionKey: null, nextForProjectId: null, flag: null, inWork: false});
+    }
+    if(MdEditor && MdEditor.markMediaReferencesDirty) MdEditor.markMediaReferencesDirty();
+  }
+  function noteTaskSetText(id, text){
+    var t = getTaskById(id);
+    if(!t || !t.c || t.c.text === text) return;
+    setTaskText(id, text);
+  }
+  function noteTaskSetChecked(id, checked){
+    var t = getTaskById(id);
+    if(!t || !t.c) return;
+    if(checked && t.c.checked !== true) checkTaskDone(id);
+    else if(!checked && t.c.checked === true) restoreTaskFromArchive(id); // как из Архива: во «Входящие», запись о выполнении снимается
+  }
+  function noteTaskEdit(id, onAfter){
+    var info = noteTaskInfo(id);
+    if(info.kind !== "live" || info.checked) return false;
+    renderTaskRowEdit(id, "note", onAfter);
+    return true;
+  }
+  // Рисует карточку внутрь host (host уже в документе: поиск строки идёт по документу). opts: {text, checked} — запасной текст строки заметки
+  // (если записи нет), onAfter(kind) — после действия, меняющего вид карточки (kind: "deleted" — задачу удалили из заметки), onRestoreFallback(text)
+  // — «вернуть» выполненную строку, у которой записи нет (заметка создаёт задачу заново). Возвращает "live" | "done" | "fallback".
+  function noteTaskMount(host, id, opts){
+    opts = opts || {};
+    var info = noteTaskInfo(id);
+    var after = function(kind){ try{ if(opts.onAfter) opts.onAfter(kind || null); }catch(e){} };
+    if(info.kind === "live" && !info.checked){
+      host.innerHTML = buildTaskRowHtml({id: id});
+      renderTaskRowView(id, "note", function(){ after(null); });
+      return "live";
+    }
+    var t = (info.kind === "live") ? getTaskById(id) : null;
+    var fbText = (info.kind === "live") ? info.text : String(opts.text || "");
+    var isDone = (info.kind === "live") ? true : !!opts.checked;
+    // выполненная (или запись недоступна): карточка как в Архиве
+    host.innerHTML = archivedTaskRowHtml({id: id || "nt", c: {text: fbText, flag: t && t.c ? t.c.flag : null}});
+    var body = host.querySelector(".task-archive-body");
+    if(!body) return "fallback";
+    if(!isDone){
+      body.classList.add("task-note-pending"); // ждём задачу с другого устройства: показываем текст строки, кнопок нет
+      var rb0 = body.querySelector(".task-restore-btn");
+      if(rb0 && rb0.parentNode) rb0.parentNode.removeChild(rb0);
+    }
+    var bid = body.getAttribute("data-id");
+    bindTaskRowGestures(body, bid, {
+      onTap: function(){
+        if(expandedTaskIds[bid]) delete expandedTaskIds[bid]; else expandedTaskIds[bid] = true;
+        var textEl = body.querySelector(".task-archive-text");
+        if(textEl) textEl.classList.toggle("task-text-clamped", !expandedTaskIds[bid]);
+        body.classList.toggle("task-archive-expanded", !!expandedTaskIds[bid]);
+        fitTaskActions(body);
+      },
+      onDelete: info.kind === "live" ? function(){
+        confirmDeskProjectDelete(id, function(){
+          deleteTaskPermanently(id);
+          after("deleted");
+        });
+      } : null
+    });
+    fitTaskActions(body);
+    var rb = body.querySelector(".task-restore-btn");
+    if(rb) rb.addEventListener("click", function(){
+      if(info.kind === "live"){ restoreTaskFromArchive(id); after(null); }
+      else if(opts.onRestoreFallback){ opts.onRestoreFallback(fbText); }
+    });
+    return isDone ? "done" : "fallback";
+  }
+
   function getTasksForTab(tab){
     // TASK_SHARED_TASKS, Шаг 3 — переключение источника данных: если группа активна (см.
     // isGroupTasksActive), список этой вкладки берётся из облака, а не из локального state. Пока
@@ -31255,7 +31396,7 @@
       });
     }
     // на столе «в начало»/«в конец списка» не имеют смысла — стрелки блёклые и не нажимаются
-    if(tabKey === "desk"){
+    if(tabKey === "desk" || tabKey === "note"){
       Array.prototype.forEach.call(body.querySelectorAll(".task-top-btn, .task-bottom-btn"), function(b){
         b.disabled = true;
         b.classList.add("task-btn-off");

@@ -1,5 +1,6 @@
 /* ===========================================================================
    mdeditor.js
+   Версия: 32.0 (14.12) — структурная правка: задача в заметке — настоящая задача. Строка «- [ ] текст {{task:id}}» привязана к записи задачи: невыполненная появляется во «Входящих» (оттуда её переносят на любую вкладку), выполненная остаётся в заметке карточкой «как в Архиве» и лежит в Архиве (одна и та же запись; вытеснение из показа Архива на заметку не влияет; отметить невыполненной — снова во «Входящих»). В режиме «без кода» строка целиком заменяется настоящей карточкой задачи с полным набором кнопок (`NoteTaskCardWidget`, рисует my.js 195.0 `deps.noteTasks.mount`). Новые функции: `reconcileNoteTasks` (сверка строки с записью: кто менялся с прошлой сверки, тот и побеждает, запись главнее; неотмеченная строка без метки получает запись во «Входящих»; удалённая невыполненная задача убирает свою строку; выполненная строка остаётся, даже если запись удалена), `mountNoteTaskCard`, `scheduleNoteTaskRefresh`. «+ → Задача» создаёт запись сразу и открывает правку в карточке. Старые кнопки «✓ в архив»/«→ перенести» (`TaskActionsWidget`) не рисуются, если my.js передал `deps.noteTasks`. Нужны my.js 195.0 и components.css 28.11. Откат: mdeditor.js 31.2.
    Версия: 31.2 (14.12) — после перемещения заметки в другую папку (`moveNoteToFolder`) список остаётся на том же месте: прокрутка запоминается перед перерисовкой и возвращается после (раньше список бросало в начало). Откат: mdeditor.js 31.1.
    Версия: 31.1 (14.12) — задачи «- [ ] текст» в заметке выглядят как карточка задачи на вкладках задач (стили — components.css 28.10): рамка, скругление, пергамент, цветная полоса слева, нижний ряд круглых кнопок; кнопки лежат в `.task-actions-l`. Откат: mdeditor.js 31.0.
    Версия: 31.0 (14.12) — структурная правка: в списке скрепки новый пункт «Задача» (`addNoteTaskAtCursor`): на место курсора ложится отдельная строка «- [ ] » (выделенный текст становится текстом задачи); в режиме «без кода» она сразу рисуется задачей с кнопками. Откат: mdeditor.js 30.2.
@@ -204,6 +205,247 @@ window.initMdEditorModule = function(deps){
   var DELETE_ICON_SVG = deps.DELETE_ICON_SVG || "";
   var createArchivedTaskWithText = deps.createArchivedTaskWithText || null;
   var openTaskMoveTargetPicker = deps.openTaskMoveTargetPicker || null;
+
+  // ---------------------------------------------------------------------
+  // ЗАДАЧИ В ЗАМЕТКЕ (32.0). Строка «- [ ] текст {{task:id}}» — НАСТОЯЩАЯ задача (та же запись, что лежит во «Входящих», а выполненная — в
+  // Архиве), а не копия: в режиме «без кода» вместо строки рисуется карточка этой задачи с тем же видом и тем же набором кнопок, что на вкладках
+  // задач (рисует my.js: deps.noteTasks.mount). Подход тот же, что у задачи, которая одновременно в проекте и на «Столе»: одна запись, несколько
+  // мест показа. Невыполненная задача из заметки появляется во «Входящих» (оттуда её переносят на любую вкладку — в заметке она остаётся той же
+  // карточкой); выполненная не исчезает — в заметке остаётся карточкой «как в Архиве» и одновременно лежит в Архиве; вытеснение из показа Архива
+  // (там видны последние 50) на заметку не влияет; отметить её невыполненной — она снова во «Входящих».
+  // Текст строки — зеркало записи (переводы строк склеены пробелом), нужное, чтобы заметка читалась и без приложения и чтобы выполненная
+  // строка не потерялась, если запись удалена. Сверка строка ↔ запись — reconcileNoteTasks ниже: кто из двоих изменился с прошлой сверки, тот и
+  // побеждает (запись главнее), удалённая невыполненная задача убирает свою строку, неотмеченная строка без метки получает запись во «Входящих».
+  // ---------------------------------------------------------------------
+  var noteTasksApi = deps.noteTasks || null;
+  var NOTE_TASK_LINE_RE = /^(\s*[-*]\s+\[)([ xX])(\]\s*)(.*)$/;
+  var NOTE_TASK_TOKEN_RE = /\s*\{\{task:([A-Za-z0-9_-]{4,48})\}\}\s*$/;
+  var NOTE_TASK_MISSING_WAIT_MS = 90000; // записи по метке нет: ждём, не придёт ли она с другого устройства, и только потом создаём
+  function parseNoteTaskLine(text){
+    var m = NOTE_TASK_LINE_RE.exec(text);
+    if(!m) return null;
+    var rest = m[4], tok = NOTE_TASK_TOKEN_RE.exec(rest);
+    return { prefix: m[1], checked: m[2] !== " ", text: (tok ? rest.slice(0, tok.index) : rest).replace(/\s+$/, ""), id: tok ? tok[1] : null };
+  }
+  function buildNoteTaskLine(prefix, checked, text, id){
+    return prefix + (checked ? "x" : " ") + "] " + text + (text ? " " : "") + "{{task:" + id + "}}";
+  }
+  function noteTaskMirror(t){ return String(t == null ? "" : t).replace(/\s*\n+\s*/g, " ").trim(); }
+  function noteTaskLog(msg){ try{ if(window.Debug && window.Debug.log) window.Debug.log("ЗадачиВЗаметке: " + msg); }catch(e){} }
+
+  var noteTaskCards = new Map();    // id задачи -> Set(запись о нарисованной карточке)
+  var pendingNoteTaskEdit = {};     // id -> true: карточка только что создана плюсом — открыть в ней правку
+  var ntSync = {};                  // id -> {line, rec, checked}: как строка и запись выглядели при последней сверке (по ним понятно, кто менялся)
+  var ntSyncFileId = null;          // заметка, к которой относится ntSync
+  var ntMissingSince = {};          // id -> когда впервые не нашли запись
+  var ntReconcileTimer = 0;
+  var noteTaskRefreshTimer = 0, noteTaskRefreshIds = {}, noteTaskRefreshAll = false, noteTaskRefreshForce = false;
+
+  function registerNoteTaskCard(e){
+    var set = noteTaskCards.get(e.id);
+    if(!set){ set = new Set(); noteTaskCards.set(e.id, set); }
+    set.add(e);
+  }
+  function unregisterNoteTaskCard(e){
+    e.dead = true;
+    var set = noteTaskCards.get(e.id);
+    if(set){ set.delete(e); if(!set.size) noteTaskCards.delete(e.id); }
+    if(e.ro){ try{ e.ro.disconnect(); }catch(x){} e.ro = null; }
+  }
+  function noteTaskCardEditing(e){
+    var ed = e.wrap && e.wrap.querySelector ? e.wrap.querySelector(".task-editable") : null;
+    return !!(ed && ed.isContentEditable);
+  }
+  function findNoteTaskLine(id){
+    if(!cmView) return null;
+    var doc = cmView.state.doc;
+    var key = "{{task:" + id + "}}";
+    for(var n = 1; n <= doc.lines; n++){
+      var ln = doc.line(n);
+      if(ln.text.indexOf(key) < 0) continue;
+      var p = parseNoteTaskLine(ln.text);
+      if(p && p.id === id) return { line: ln, p: p };
+    }
+    return null;
+  }
+  // правки документа от сверки не попадают в историю отмены: «отменить» не должно откатывать служебное выравнивание строки
+  function dispatchNoteTaskChanges(changes){
+    if(!cmView || !changes || !changes.length) return;
+    var spec = { changes: changes };
+    try{ spec.annotations = cmModules.state.Transaction.addToHistory.of(false); }catch(e){}
+    cmView.dispatch(spec);
+  }
+  function removeNoteTaskLine(id){
+    var f = findNoteTaskLine(id);
+    if(!f || !cmView) return;
+    var doc = cmView.state.doc, from = f.line.from, to = f.line.to;
+    if(to < doc.length) to++; else if(from > 0) from--;
+    dispatchNoteTaskChanges([{ from: from, to: to, insert: "" }]);
+  }
+  // «вернуть» выполненную строку, у которой записи нет: задача создаётся заново во «Входящих», строка получает новую метку
+  function restoreNoteTaskFallback(oldId, text){
+    if(!noteTasksApi) return;
+    var f = findNoteTaskLine(oldId);
+    if(!f) return;
+    var mir = noteTaskMirror(text);
+    var newId = noteTasksApi.createWithText(text);
+    ntSync[newId] = { line: mir, rec: mir, checked: false };
+    dispatchNoteTaskChanges([{ from: f.line.from, to: f.line.to, insert: buildNoteTaskLine(f.p.prefix, false, mir, newId) }]);
+  }
+  function mountNoteTaskCard(entry){
+    if(!noteTasksApi || entry.dead || !entry.wrap.isConnected) return;
+    var found = findNoteTaskLine(entry.id);
+    var fbText = found ? found.p.text : entry.text, fbChecked = found ? found.p.checked : entry.checked;
+    try{
+      noteTasksApi.mount(entry.wrap, entry.id, {
+        text: fbText,
+        checked: fbChecked,
+        onAfter: function(kind){ noteTaskCardAfter(entry, kind); },
+        onRestoreFallback: function(text){ restoreNoteTaskFallback(entry.id, text); }
+      });
+    }catch(e){
+      entry.wrap.textContent = fbText;
+      noteTaskLog("карточка не нарисована: " + (e && e.message ? e.message : e));
+    }
+    entry.sig = noteTasksApi.sig(entry.id);
+    if(!entry.ro && typeof ResizeObserver !== "undefined"){
+      entry.ro = new ResizeObserver(function(){ if(cmView) cmView.requestMeasure(); });
+      entry.ro.observe(entry.wrap);
+    }
+    if(cmView) cmView.requestMeasure();
+    if(pendingNoteTaskEdit[entry.id]){
+      delete pendingNoteTaskEdit[entry.id];
+      try{ noteTasksApi.edit(entry.id, function(){ noteTaskCardAfter(entry, null); }); }catch(e2){}
+    }
+  }
+  function scheduleMountNoteTaskCard(entry, tries){
+    tries = tries || 0;
+    var run = function(){
+      if(entry.dead) return;
+      if(!entry.wrap.isConnected){ if(tries < 40) scheduleMountNoteTaskCard(entry, tries + 1); return; }
+      mountNoteTaskCard(entry);
+    };
+    if(window.requestAnimationFrame) window.requestAnimationFrame(run); else setTimeout(run, 16);
+  }
+  // действие в карточке, поменявшее её вид (выполнено, перенос, приоритет…): карточку рисуем заново, строку сверяем с записью
+  function noteTaskCardAfter(entry, kind){
+    if(kind === "deleted"){ removeNoteTaskLine(entry.id); return; }
+    scheduleNoteTaskRefresh(entry.id, true);
+    scheduleNoteTaskReconcile(150);
+  }
+  function scheduleNoteTaskRefresh(id, force){
+    if(id) noteTaskRefreshIds[id] = true; else noteTaskRefreshAll = true;
+    if(force) noteTaskRefreshForce = true;
+    if(noteTaskRefreshTimer) return;
+    noteTaskRefreshTimer = setTimeout(function(){
+      noteTaskRefreshTimer = 0;
+      var all = noteTaskRefreshAll, ids = noteTaskRefreshIds, frc = noteTaskRefreshForce;
+      noteTaskRefreshIds = {}; noteTaskRefreshAll = false; noteTaskRefreshForce = false;
+      if(!noteTasksApi) return;
+      noteTaskCards.forEach(function(set, cid){
+        if(!all && !ids[cid]) return;
+        set.forEach(function(e){
+          if(e.dead || !e.wrap.isConnected || noteTaskCardEditing(e)) return; // карточку, которую правят, не трогаем
+          if(!frc && noteTasksApi.sig(e.id) === e.sig) return;
+          mountNoteTaskCard(e);
+        });
+      });
+    }, 60);
+  }
+  function scheduleNoteTaskReconcile(ms){
+    if(!noteTasksApi) return;
+    if(ntReconcileTimer) clearTimeout(ntReconcileTimer);
+    ntReconcileTimer = setTimeout(function(){
+      ntReconcileTimer = 0;
+      try{ reconcileNoteTasks(); }catch(e){ noteTaskLog("сверка: " + (e && e.message ? e.message : e)); }
+    }, ms == null ? 700 : ms);
+  }
+  function reconcileNoteTasks(){
+    if(!noteTasksApi || !cmView || !openFile) return;
+    if(ntSyncFileId !== openFile.id){ ntSync = {}; ntMissingSince = {}; ntSyncFileId = openFile.id; }
+    var doc = cmView.state.doc;
+    var headLine = doc.lineAt(cmView.state.selection.main.head).number;
+    var typing = !!cmView.hasFocus;
+    var changes = [], seen = {}, retryIn = 0;
+    for(var n = 1; n <= doc.lines; n++){
+      var line = doc.line(n);
+      if(line.text.indexOf("[") < 0) continue;
+      var p = parseNoteTaskLine(line.text);
+      if(!p) continue;
+      var dup = false;
+      if(p.id){
+        if(seen[p.id]) dup = true; else seen[p.id] = true;
+      }
+      // --- строка без метки (или повторная метка у скопированной строки): невыполненная становится новой задачей во «Входящих»
+      if(!p.id || dup){
+        if(p.checked){
+          if(dup) changes.push({ from: line.from, to: line.to, insert: p.prefix + "x] " + p.text });
+          continue;
+        }
+        if(!p.text) { if(dup) changes.push({ from: line.from, to: line.to, insert: p.prefix + " ] " }); continue; }
+        if(n === headLine && typing) continue; // строку ещё набирают — привяжем, когда курсор уйдёт
+        var newId = noteTasksApi.createWithText(p.text);
+        ntSync[newId] = { line: p.text, rec: noteTaskMirror(p.text), checked: false };
+        changes.push({ from: line.from, to: line.to, insert: buildNoteTaskLine(p.prefix, false, p.text, newId) });
+        continue;
+      }
+      var id = p.id, info = noteTasksApi.info(id);
+      if(info.kind === "unknown" || info.kind === "none") continue; // задачи с облака ещё не сверены / не личная задача
+      if(info.kind === "missing"){
+        var now = Date.now();
+        if(!ntMissingSince[id]) ntMissingSince[id] = now;
+        var left = NOTE_TASK_MISSING_WAIT_MS - (now - ntMissingSince[id]);
+        if(left > 0){ retryIn = retryIn ? Math.min(retryIn, left + 500) : left + 500; continue; }
+        noteTasksApi.adopt(id, p.text, p.checked); // под тем же id: если настоящая запись придёт, они сольются в одну
+        delete ntMissingSince[id];
+        var ai = noteTasksApi.info(id);
+        ntSync[id] = { line: p.text, rec: noteTaskMirror(ai.text), checked: p.checked };
+        continue;
+      }
+      delete ntMissingSince[id];
+      if(info.kind === "deleted"){
+        if(p.checked) continue; // выполненная остаётся в заметке выполненной, даже если запись удалили (например, из Архива)
+        var from = line.from, to = line.to;
+        if(to < doc.length) to++; else if(from > 0) from--;
+        changes.push({ from: from, to: to, insert: "" }); // невыполненную удалили из задач — убираем и её строку
+        continue;
+      }
+      // --- запись есть
+      var recMirror = noteTaskMirror(info.text), recChecked = info.checked === true;
+      var s = ntSync[id], wantText, wantChecked;
+      if(!s){
+        wantText = recMirror; wantChecked = recChecked; // первый раз видим в этой сессии: запись главнее
+      }else{
+        var recEdited = (recMirror !== s.rec) || (recChecked !== s.checked);
+        var lineEdited = (p.text !== s.line) || (p.checked !== s.checked);
+        if(recEdited){
+          wantText = recMirror; wantChecked = recChecked;
+        }else if(lineEdited){
+          wantText = p.text; wantChecked = p.checked;
+          if(!wantText && recMirror){ wantText = recMirror; }              // текст стёрли целиком — не оставляем пустую задачу, возвращаем текст записи
+          else if(wantText !== recMirror) noteTasksApi.setText(id, wantText); // строку правили руками (режим кода) — переносим в запись
+          if(wantChecked !== recChecked) noteTasksApi.setChecked(id, wantChecked);
+        }else{
+          wantText = p.text; wantChecked = p.checked;
+        }
+      }
+      if(wantText !== p.text || wantChecked !== p.checked){
+        changes.push({ from: line.from, to: line.to, insert: buildNoteTaskLine(p.prefix, wantChecked, wantText, id) });
+      }
+      var cur = noteTasksApi.info(id);
+      ntSync[id] = { line: wantText, rec: noteTaskMirror(cur.text), checked: cur.checked === true };
+    }
+    if(changes.length) dispatchNoteTaskChanges(changes);
+    if(retryIn) scheduleNoteTaskReconcile(retryIn);
+  }
+  if(noteTasksApi){
+    // задачи изменились где угодно (вкладки, Архив, другое устройство): карточки в открытой заметке перерисовываются, строки сверяются с записями
+    noteTasksApi.onChange(function(id){
+      if(!cmView) return;
+      scheduleNoteTaskRefresh(id, false);
+      scheduleNoteTaskReconcile(id ? 400 : 700);
+    });
+  }
   var refitAllVisibleTaskBodies = deps.refitAllVisibleTaskBodies || function(){};
   // Режим чтения (ТЗ пользователя от 19.09) — сам флаг/оверлей/пересчёт
   // высоты окна живут в my.js (toggleReadingMode), здесь только кнопка в
@@ -1813,7 +2055,15 @@ window.initMdEditorModule = function(deps){
     var before = target.from > 0 ? full.charAt(target.from - 1) : "\n";
     var after = full.charAt(target.to);
     var sel = full.slice(target.from, target.to).replace(/\s*\n\s*/g, " ").trim();
-    var ins = (before === "\n" ? "" : "\n") + "- [ ] " + sel + (after === "" || after === "\n" ? "" : "\n");
+    var taskLine = "- [ ] " + sel;
+    if(noteTasksApi){
+      // сразу настоящая задача во «Входящих»; без выделенного текста — пустая, и в её карточке сразу открывается правка
+      var tid = sel ? noteTasksApi.createWithText(sel) : noteTasksApi.createFresh();
+      ntSync[tid] = { line: sel, rec: noteTaskMirror(sel), checked: false };
+      if(!sel) pendingNoteTaskEdit[tid] = true;
+      taskLine = buildNoteTaskLine("- [", false, sel, tid);
+    }
+    var ins = (before === "\n" ? "" : "\n") + taskLine + (after === "" || after === "\n" ? "" : "\n");
     placeImageLink(target, ins, 0);
   }
   // «+ → Голосовая запись»: полоска записи — в taskfiles.js; готовая запись вставляется как обычный файл туда, где сейчас курсор.
@@ -7072,6 +7322,32 @@ window.initMdEditorModule = function(deps){
       return wrap;
     };
 
+    // ---- карточка задачи в заметке (см. «ЗАДАЧИ В ЗАМЕТКЕ» выше): вместо всей строки «- [ ] текст {{task:id}}». Содержимое рисует my.js
+    // (deps.noteTasks.mount) и перерисовывает при каждом изменении записи; сам виджет ничего не хранит, кроме id и запасного текста строки.
+    function NoteTaskCardWidget(id, text, checked){ this.id = id; this.text = text; this.checked = !!checked; }
+    NoteTaskCardWidget.prototype = Object.create(WidgetType.prototype);
+    NoteTaskCardWidget.prototype.eq = function(o){
+      if(o.id !== this.id) return false;
+      var info = noteTasksApi ? noteTasksApi.info(this.id) : null;
+      if(info && info.kind === "live") return true; // карточка живая: вид берётся из записи, правка строки-зеркала её не пересоздаёт
+      return o.text === this.text && o.checked === this.checked;
+    };
+    NoteTaskCardWidget.prototype.ignoreEvent = function(){ return true; };
+    NoteTaskCardWidget.prototype.toDOM = function(){
+      var wrap = document.createElement("span");
+      wrap.className = "cm-md-taskcard-wrap";
+      var entry = { wrap: wrap, id: this.id, text: this.text, checked: this.checked, sig: null, ro: null, dead: false };
+      wrap.mdTaskCard = entry;
+      registerNoteTaskCard(entry);
+      scheduleMountNoteTaskCard(entry, 0);
+      return wrap;
+    };
+    NoteTaskCardWidget.prototype.destroy = function(dom){
+      var e = dom && dom.mdTaskCard;
+      if(e) unregisterNoteTaskCard(e);
+    };
+    var noteTaskCardLineDeco = Decoration.line({ attributes: { class: "cm-md-taskcard-line" } });
+
     var headingLineDeco = [
       Decoration.line({ attributes: { class: "cm-md-h1" } }),
       Decoration.line({ attributes: { class: "cm-md-h2" } }),
@@ -7190,7 +7466,7 @@ window.initMdEditorModule = function(deps){
       }
 
       var mHead = /^(#{1,3})(\s+)/.exec(lineText);
-      var mQuote = null, mList = null, mNum = null, mTask = null, taskChecked = false;
+      var mQuote = null, mList = null, mNum = null, mTask = null, taskChecked = false, taskBoundId = null;
       // строка целиком — одна картинка (без остального текста рядом);
       // проверяется независимо от остальной цепочки mHead/mQuote/mList/
       // mNum ниже, конфликтов с ними быть не может (эти маркеры никогда
@@ -7220,9 +7496,19 @@ window.initMdEditorModule = function(deps){
             // см. taskLineDecoUnchecked/taskLineDecoChecked и
             // TaskActionsWidget выше)
             var tHideEnd = mTask[1].length + 1 + mTask[3].length;
-            tryClaim(0, tHideEnd, function(){
-              builder.add(lineFrom, lineFrom + tHideEnd, hideDeco);
-            });
+            var tTok = noteTasksApi ? NOTE_TASK_TOKEN_RE.exec(mTask[4]) : null;
+            if(tTok){
+              // задача, привязанная к записи (метка {{task:id}}): вся строка целиком — карточка этой задачи
+              taskBoundId = tTok[1];
+              var bText = mTask[4].slice(0, tTok.index).replace(/\s+$/, "");
+              tryClaim(0, lineText.length, function(){
+                builder.add(lineFrom, lineFrom + lineText.length, Decoration.replace({ widget: new NoteTaskCardWidget(taskBoundId, bText, taskChecked) }));
+              });
+            }else{
+              tryClaim(0, tHideEnd, function(){
+                builder.add(lineFrom, lineFrom + tHideEnd, hideDeco);
+              });
+            }
           } else {
             mList = /^(\s*)([-*])(\s+)/.exec(lineText);
             if(mList){
@@ -7329,6 +7615,9 @@ window.initMdEditorModule = function(deps){
       claims.sort(function(a, b){ return a.start - b.start; });
       if(mHead) builder.add(lineFrom, lineFrom, headingLineDeco[mHead[1].length - 1]);
       else if(mQuote) builder.add(lineFrom, lineFrom, quoteLineDeco);
+      else if(mTask && taskBoundId){
+        builder.add(lineFrom, lineFrom, noteTaskCardLineDeco);
+      }
       else if(mTask){
         builder.add(lineFrom, lineFrom, taskChecked ? taskLineDecoChecked : taskLineDecoUnchecked);
         // разделитель сверху/снизу — только там, где соседняя строка сама
@@ -7347,7 +7636,7 @@ window.initMdEditorModule = function(deps){
       // у TaskActionsWidget выше), точкой в самом конце строки, чтобы
       // "подверстывались" к тексту тем же приёмом, что и .task-actions на
       // вкладках задач (float:right, см. components.css)
-      if(mTask){
+      if(mTask && !noteTasksApi){ // старые кнопки «в архив»/«перенести» — только если my.js не передал deps.noteTasks (иначе строка станет настоящей задачей)
         var widgetPos = lineFrom + lineText.length;
         builder.add(widgetPos, widgetPos, Decoration.widget({
           widget: new TaskActionsWidget(lineFrom + mTask[1].length, mTask[4], taskChecked),
@@ -7519,6 +7808,7 @@ window.initMdEditorModule = function(deps){
               scheduleLinksFieldRefresh();
             }
             if(u.docChanged || u.selectionSet) scheduleDocStateSave();
+            if(noteTasksApi && (u.docChanged || u.selectionSet)) scheduleNoteTaskReconcile(700); // задачи в заметке: привязка новых строк, сверка текста/отметки с записью
           }),
           EditorView.domEventHandlers({ mousedown: handleMouseDown })
         ];
@@ -7556,6 +7846,7 @@ window.initMdEditorModule = function(deps){
         var state = EditorState.create({ doc: openFile.text, selection: { anchor: initialPos }, extensions: extensions });
         cmView = new EditorView({ state: state, parent: host });
         bindNoteHoldMarker(cmView); // маркер по удержанию в режиме чтения (14.10)
+        if(noteTasksApi) scheduleNoteTaskReconcile(300); // задачи в заметке: при открытии строки сверяются с записями
         mountDayCalendar(host); // ежедневная заметка: календарь на сегодня справа
         // Ширина редактора может измениться не только от ввода текста
         // (что и так пересчитывает decorations) — поворот планшета,

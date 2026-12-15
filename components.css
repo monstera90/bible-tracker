@@ -1,5 +1,6 @@
 /* ===========================================================================
    components.css
+   Версия: 28.11 (14.12) — карточка задачи в заметке (mdeditor.js 32.0, my.js 195.0): `.cm-md-taskcard-line`/`.cm-md-taskcard-wrap` — строка «- [ ] текст {{task:id}}» целиком занята настоящей карточкой задачи (стили карточки — modals.css, те же, что на вкладках); у неё скрыта кнопка «все задачи проекта». Откат: components.css 28.10.
    Версия: 28.10 (14.12) — задачи «- [ ] текст» в заметке (mdeditor.js 31.1) оформлены как карточка задачи на вкладках задач: рамка, скругление, пергамент, цветная полоса слева, нижний ряд круглых кнопок (`.task-actions-l`); прежние разделители сверху/снизу не рисуются. Откат: components.css 28.9.
    Версия: 28.9 (14.12) — кнопки задач «- [ ] текст» в заметке (mdeditor.js 30.2) снова видны: `.cm-line .task-actions.cm-md-task-actions` — `position:static; float:right` вместо унаследованного от `.task-actions` `position:absolute`; `.cm-md-task-line` — `display:flow-root`. Откат: components.css 28.8.
    Версия: 28.8 (14.12) — кнопка `.mdeditor-notemove-btn` («Переместить в папку», стрелка) оформлена как остальные кнопки меню карточки заметки; в `.note-card-actions` теперь пять кнопок (2 в ряд, три ряда). Откат: components.css 28.7.
@@ -3717,6 +3718,32 @@
     box-shadow:inset 0 0 0 2px var(--tc-line, var(--parchment-dark, #e9e0f1));
   }
   .cm-md-task-sep-top, .cm-md-task-sep-bottom{ /* разделители прежнего вида больше не нужны: карточки отделены зазором */ }
+  /* ---------- настоящая карточка задачи в заметке (mdeditor.js 32.0): вся строка «- [ ] текст {{task:id}}» заменена виджетом. Контекст такой же, как
+     на вкладках задач: обычный перенос строк, без отступа красной строки; сама карточка (.task-row-card/.task-body.task-card) рисуется правилами modals.css. */
+  .mdeditor-editor-host .cm-line.cm-md-taskcard-line{
+    display:block;
+    padding:0;
+    text-indent:0;
+  }
+  .cm-md-taskcard-wrap{
+    display:block;
+    box-sizing:border-box;
+    width:100%;
+    max-width:100%;
+    text-indent:0;
+    white-space:normal;
+    text-decoration:none;
+  }
+  .cm-md-taskcard-wrap .task-row,
+  .cm-md-taskcard-wrap .task-row.task-row-card{
+    border-top:none;
+    padding:1px 0;
+  }
+  /* «Все задачи проекта» заменило бы экран заметки целиком — в заметке этой кнопки нет */
+  .cm-md-taskcard-wrap .task-next-btn{ display:none; }
+  /* ждём задачу с другого устройства: текст строки есть, кнопок нет */
+  .cm-md-taskcard-wrap .task-note-pending .task-actions-r{ display:none; }
+
   /* отмеченная ("[x]") задача — зачёркнутый, приглушённый текст; остаётся только «Копировать» (сама отправка в архив уже произошла
      в момент отметки, клик по "✓", см. TaskActionsWidget в mdeditor.js) */
   .cm-md-task-checked{
