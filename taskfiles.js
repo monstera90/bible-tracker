@@ -1,6 +1,7 @@
 /* ===========================================================================
    taskfiles.js
    Файлы, прикреплённые к задачам и заметкам: видео и любые другие (архивы, документы, звук и т.д.).
+   Версия: 5.2 (15.12) — видео из задач не запускалось на планшете (Android 13, HyperOS 1), хотя на телефоне играло: адрес `./__tf/<id>/<имя>` с перемоткой там мог «зависнуть» без всякой ошибки (старый WebView плохо читает ответ оболочки с Range, а у записей экрана «moov» в конце файла) — `error` не приходил, и запасные ходы (из памяти, системный плеер) не включались. Правки: (1) сторож старта: если за 6 с после установки адреса не пришли метаданные, это считается сбоем — как ошибка плеера (карточка и окно просмотра): вторая попытка — файл целиком в память (читается кусками по 4 МБ, а не одним буфером), потом системный плеер; (2) устройство запоминает, что адрес папки приложения у него не играет (`tf_nativemedia_bad`), и дальше такое видео (до 300 МБ) сразу играет из памяти, без первой неудачной попытки; (3) при второй попытке плеер уже не ждёт `error`: сбой старта в обоих плеерах обрабатывается одинаково. Нужен только taskfiles.js (и sw.js для обновления кэша). Откат: taskfiles.js 5.1.
    Версия: 5.1 (15.12) — видео из карточки задачи (1) не останавливается при смене вкладки: карточку убирают из страницы, браузер ставит видео на паузу и через 2,5 с плеер закрывался; теперь плеер переезжает в скрытый постоянный контейнер `#tfParkHost` и играет дальше (звук идёт, остров оболочки показывает «Задачи · играет», «Стоп» и «Пауза» на острове работают), а когда карточка задачи снова рисуется, плеер возвращается в неё (`tryRemountCardPlayer`); (2) помнит место остановки: позиция каждого видео хранится по id файла (`localStorage` «tf_vidpos_v1», до 200 записей) и пишется раз в ~3 с, при паузе, «стопе», смене вкладки и уходе со страницы; при следующем запуске (в карточке и в окне просмотра) видео стартует с этого места; дошло до конца (или осталось меньше 2 с) — место сбрасывается. Нужен только taskfiles.js. Откат: taskfiles.js 5.0.
    Версия: 5.0 (15.12) — структурная правка: в APK файлы лежат в обычной папке приложения (`files/taskfiles/<id>/<имя>`, оболочка: TaskFileStore.kt, мост `tf*`), а не в OPFS браузерного движка. У файла настоящий путь: страница получает адрес `./__tf/<id>/<имя>` с перемоткой (WebAssetServer 1.3, Range → 206), видео играет в <video> без blob-ссылок и без загрузки в память; системный плеер и «Открыть с помощью» получают файл напрямую (`tfOpenExternal`). Читаем из обоих мест (сначала из папки приложения), пишем в папку приложения; отказала оболочка — файл пишется в OPFS, как раньше, и не теряется. Переезд: при старте файлы из OPFS копируются в папку приложения (`migrateToNative`), старая копия стирается только после проверки размера и CRC32; любая ошибка оставляет файл в OPFS, переезд повторится при следующем запуске. Wi-Fi и облако идут через те же `adapter()` (чтение кусками по Range, приём кусками через мост), экспорт отдаёт файлы папки приложения с `native` и `crc` (архив собирается с копированием с диска, my.js 196.0, native-shell.js 2.4). Без оболочки (обычный браузер) и со старой оболочкой без моста всё работает через OPFS, как раньше. Нужны оболочка (NativeBridge 36.0, WebAssetServer 1.3, MainActivity 22.4, FileSaver 2.3, file_paths.xml), my.js 196.0, native-shell.js 2.4. Откат: taskfiles.js 4.1 (файлы в папке приложения при этом перестанут быть видны — перед откатом дождитесь, пока переезд закончится, или верните и оболочку).
    Версия: 4.1 (15.12)
@@ -264,10 +265,34 @@
   };
   NativeFile.prototype.arrayBuffer = function () { return rangeBytes(nativeUrl(this.__e.id, this.__e.name), this.__start, this.__end); };
   NativeFile.prototype.text = function () { return this.arrayBuffer().then(function (b) { return new TextDecoder("utf-8").decode(b); }); };
+  // в память кусками по 4 МБ (Blob из частей), а не одним огромным буфером: на планшете с небольшой памятью цельный буфер не выделялся
   NativeFile.prototype.toBlob = function (type) {
-    var self = this;
-    return this.arrayBuffer().then(function (b) { return new Blob([b], { type: type || self.type || "" }); });
+    var self = this, parts = [], pos = this.__start, end = this.__end, url = nativeUrl(this.__e.id, this.__e.name), STEP = 4 * 1024 * 1024;
+    function step() {
+      if (pos >= end) return Promise.resolve(new Blob(parts, { type: type || self.type || "" }));
+      var to = Math.min(end, pos + STEP);
+      return rangeBytes(url, pos, to).then(function (b) { parts.push(b); pos = to; return step(); });
+    }
+    return step();
   };
+  // этот адрес (`./__tf/…`) у данного устройства не играл (WebView не отдал видео по Range) — дальше такое видео играем из памяти
+  var NATIVE_BAD_KEY = "tf_nativemedia_bad";
+  function nativeMediaBad() { try { return global.localStorage.getItem(NATIVE_BAD_KEY) === "1"; } catch (e) { return false; } }
+  function markNativeMediaBad() { try { global.localStorage.setItem(NATIVE_BAD_KEY, "1"); } catch (e) {} }
+  // сторож старта: адрес подключён, а метаданных нет (ни `error`, ни данных) — старый WebView молча «висит»; через ms зовём onStall
+  var START_WATCH_MS = 6000;
+  function armStartWatch(m, isDead, onStall) {
+    var t = 0, done = false, evs = ["loadedmetadata", "loadeddata", "canplay", "playing", "error"];
+    function clear() { if (done) return; done = true; clearTimeout(t); evs.forEach(function (n) { try { m.removeEventListener(n, clear); } catch (e) {} }); }
+    evs.forEach(function (n) { m.addEventListener(n, clear); });
+    t = setTimeout(function () {
+      if (done) return;
+      clear();
+      if (isDead() || m.readyState >= 1) return;
+      onStall();
+    }, START_WATCH_MS);
+    return clear;
+  }
 
   // ---- ссылки и копии (общие для файлов OPFS и папки приложения)
   function isBlobUrl(u) { return typeof u === "string" && u.indexOf("blob:") === 0; }
@@ -988,16 +1013,31 @@
         var err = m.error, code = err ? err.code : 0;
         if (code === 1) return; // MEDIA_ERR_ABORTED: загрузку прервали сами
         log("viewer error: code=" + code + " msg=" + (err && err.message ? err.message : "") + " type=" + mime + " size=" + file.size + " attempt=" + attempt);
+        failStart(code);
+      });
+      // старт «завис» без ошибки (старый WebView и адрес папки приложения): считаем сбоем, как ошибку плеера
+      var watchStart = function () {
+        armStartWatch(m, function () { return failed || viewer !== st; }, function () {
+          log("viewer stall: no metadata, type=" + mime + " size=" + file.size + " attempt=" + attempt);
+          failStart("нет данных");
+        });
+      };
+      var failStart = function (code) {
+        if (failed || viewer !== st) return;
         if (attempt === 0 && file.size > 0 && file.size <= VIEWER_MEM_MAX) {
           // вторая попытка: файл целиком в память — минуя blob, который ссылается на файл в OPFS
           attempt = 1;
-          file.arrayBuffer().then(function (buf) {
+          var memP = (file.__native && file.toBlob) ? file.toBlob(mime || (kind === "audio" ? "" : "video/mp4"))
+            : file.arrayBuffer().then(function (buf) { return new Blob([buf], { type: mime || (kind === "audio" ? "" : "video/mp4") }); });
+          memP.then(function (blob) {
             if (failed || viewer !== st) return;
-            var u2 = URL.createObjectURL(new Blob([buf], { type: mime || (kind === "audio" ? "" : "video/mp4") }));
+            var u2 = URL.createObjectURL(blob);
             var old = st.url;
             st.url = u2;
             m.__posDone = false;
             m.src = u2;
+            watchStart();
+            if (file.__native) m.addEventListener("loadedmetadata", function onMeta() { m.removeEventListener("loadedmetadata", onMeta); markNativeMediaBad(); });
             var pr = m.play();
             if (pr && pr.catch) pr.catch(function () {});
             freeUrl(old);
@@ -1005,8 +1045,9 @@
           return;
         }
         giveUp(code);
-      });
+      };
       body.appendChild(m);
+      watchStart();
     }
     overlay.addEventListener("click", function (ev) {
       var b = ev.target && ev.target.closest ? ev.target.closest("[data-act]") : null;
@@ -1470,6 +1511,13 @@
       var type = f.type || VIDEO_MIME[extOf(name)] || "";
       // небольшое видео играем из памяти, а не прямо из файла в OPFS: blob-ссылка на файл OPFS после «стоп» и нового запуска могла
       // перестать читаться (файл не менялся, ошибка плеера); копия в памяти от этого не зависит
+      if (f.__native && f.size > 0 && f.size <= VIEWER_MEM_MAX && nativeMediaBad()) { // на этом устройстве адрес папки приложения не играл — сразу из памяти
+        return f.toBlob(type).then(function (blob) {
+          if (seq !== cardVidSeq || !card.isConnected) return;
+          if (blob.size !== f.size) throw new Error("файл прочитан не полностью");
+          mountCardPlayer(card, id, name, f, blob);
+        });
+      }
       if (!f.__native && f.size > 0 && f.size <= CARD_MEM_MAX) { // файл из папки приложения играет своим адресом с перемоткой — в память не копируем
         return f.arrayBuffer().then(function (buf) {
           if (seq !== cardVidSeq || !card.isConnected) return;
@@ -1632,6 +1680,17 @@
       var err = video.error, code = err ? err.code : 0;
       if (code === 1) return; // MEDIA_ERR_ABORTED: загрузку прервали сами
       log("card video error: code=" + code + " msg=" + (err && err.message ? err.message : "") + " type=" + type + " size=" + file.size + " attempt=" + attempt);
+      failStart(code);
+    });
+    // старт «завис» без ошибки: считаем сбоем так же, как ошибку плеера
+    function watchStart() {
+      armStartWatch(video, function () { return cv.dead || cardVid !== cv; }, function () {
+        log("card video stall: no metadata for " + START_WATCH_MS + "ms, type=" + type + " size=" + file.size + " attempt=" + attempt + " src=" + (attempt ? "retry" : (memBlob ? "memory" : "file")));
+        failStart("нет данных");
+      });
+    }
+    function failStart(code) {
+      if (cv.dead || cardVid !== cv) return;
       if (attempt === 0) {
         attempt = 1; // вторая попытка: файл читаем заново (старый «снимок» файла OPFS мог устареть) и играем из памяти
         getFileById(id).then(function (f2) {
@@ -1645,18 +1704,25 @@
             cv.url = u2;
             video.__posDone = false; // новый адрес стартует с нуля — снова переходим на сохранённое место
             video.src = u2;
+            watchStart();
             tryPlay();
             revokeLater(old);
           };
           if (f2.size > 0 && f2.size <= VIEWER_MEM_MAX) {
-            f2.arrayBuffer().then(function (buf) { apply(new Blob([buf], { type: type || "video/mp4" })); }, function () { giveUp(code, fresh); });
+            var memT = (f2.__native && f2.toBlob) ? f2.toBlob(type || "video/mp4") : f2.arrayBuffer().then(function (buf) { return new Blob([buf], { type: type || "video/mp4" }); });
+            memT.then(function (blob) {
+              if (f2.__native) { // из памяти сыграло там, где адрес папки приложения не сыграл, — запоминаем для этого устройства
+                video.addEventListener("loadedmetadata", function onMeta() { video.removeEventListener("loadedmetadata", onMeta); markNativeMediaBad(); });
+              }
+              apply(blob);
+            }, function () { giveUp(code, fresh); });
           } else if (f2.__native && f2.__url) apply(f2.__url + "?retry=" + Date.now());
           else apply(new Blob([f2], { type: type }));
         }, function () { giveUp(code); });
         return;
       }
       giveUp(code);
-    });
+    }
 
     placeStage(card, stage);
     cardVid = cv;
@@ -1664,6 +1730,7 @@
     // пока кадр не загружен — пропорции 16:9, дальше по обложке (она у квадратика уже есть), потом по самому ролику
     setRatio(16, 9);
     video.src = url;
+    watchStart();
     getThumbUrl(id).then(function (u) {
       if (cv.dead || !u) return;
       try { video.poster = u; } catch (e) {}
