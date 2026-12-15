@@ -1,5 +1,6 @@
 /* ===========================================================================
    desk.js
+   Версия: 17.6 (15.12) — порядок столов определяет порядок проектов во вкладке «Projects»: 1 проект = 1 стол, считая СНИЗУ списка проектов (нижний проект — стол 1, выше — столы 2, 3…; у проектов столов вкладок то же самое). Порядок берётся из `createdAt` проектов (его же меняет перетаскивание проекта в списке и его же использует сам список), поэтому на всех устройствах он получается одинаковым: `syncPageOrder` расставляет `data.pages` по `tasksApi.projectRank` при старте, при любом изменении задач, после «+» и после слияния с облаком; открытый стол остаётся открытым (`cur` следует за id страницы). Страницы без проекта (ещё не заведён/не пришёл) стоят в конце в прежнем порядке. Нужен my.js 195.3 (`deskTasksApi.projectRank`) (+ sw.js). Откат: desk.js 17.5 и my.js 195.2.
    Версия: 17.5 (15.12)
    Версия: 17.2 (14.12) — вкладки задач больше не называются «Стол 3»/«Стол 4»: автоматическое имя проекта страницы («Стол N») не считается названием вкладки (`isAutoDeskName`, `listName`), а у столов вкладок такой проект переименовывается в стандартное название (`repairListProjects`, при старте и при смене задач; если проект держит и обычная стол-страница — вкладке заводится свой). Нужен my.js 191.2. Откат: desk.js 17.1.
    Версия: 17.1 (14.12) — названия столов вкладок и скрытые вкладки. (1) Стол вкладки назван по-русски («Входящие», «Следующий шаг», «Когда-нибудь», «Список для чтения/просмотра», «В ожидании», «ВСС», «Приоритетные задачи»), страницы расположены в этом порядке. (2) У каждого стола вкладки есть свой проект во вкладке «Projects» (`ensureProjects`; имя — как у вкладки); имя проекта — это и есть имя вкладки: переименовали проект — название вкладки (подпись на столе, сетка переноса задачи, «Скрытие вкладок») меняется на всех устройствах (`tabTitles` → my.js `applyDeskTabTitles`). Удалили проект — вкладка вернула стандартное имя и получила новый проект (`dropDeadPages`: стол вкладки не удаляется). Задачи этого проекта на столе вкладки не показываются: стол берёт задачи вкладки, а не проекта (`releaseTask`/`pageTaskIds` страницы вкладок пропускают). (3) Вкладка скрыта «глазом» («Скрытие вкладок») — её стол не показывается и не листается (`pageHidden`, `stepVisible`, `visibleNum`, `fixHiddenCurrent`; счётчик «N / M» и значок «стол N» считают только видимые), а её проект не показывается в списке проектов (my.js). Вернули вкладку — стол и проект возвращаются со всем, что на нём лежало. Нужны desk.js и my.js 191.0 (+ sw.js). Откат: desk.js 17.0 и my.js 190.1.
@@ -865,6 +866,7 @@ var MAX_ZOOM = 5;
       data.mt = metaRec.t;
       data.ms = ord.join(",");
     }
+    if(syncPageOrder()) changed = true; // 17.6: порядок столов — по порядку проектов (чужой порядок страниц ему не мешает)
     var ci = -1;
     for(i = 0; i < data.pages.length; i++) if(data.pages[i].id === curId) ci = i;
     if(ci < 0) ci = Math.min(data.cur, data.pages.length - 1);
@@ -1060,6 +1062,36 @@ var MAX_ZOOM = 5;
     if(changed){ saveNow(); if(rootEl()) updateBar(); }
     return changed;
   }
+  // 17.6: порядок столов = порядок проектов во вкладке «Projects», считая снизу (нижний проект — стол 1). Ключ — `createdAt` проекта (my.js `projectRank`):
+  // его же меняет перетаскивание проекта в списке, поэтому на всех устройствах порядок один и тот же. Страницы без проекта (не заведён/не пришёл) — в конец, в прежнем порядке.
+  function syncPageOrder(){
+    if(!data || !tasksApi || !tasksApi.projectRank) return false;
+    if(tasksApi.ready && !tasksApi.ready()) return false;
+    var arr = [], i, pg, r, curId = data.pages[data.cur] ? data.pages[data.cur].id : null;
+    for(i = 0; i < data.pages.length; i++){
+      pg = data.pages[i];
+      r = null;
+      try{ r = pg.projectId ? tasksApi.projectRank(pg.projectId) : null; }catch(e){ r = null; }
+      arr.push({ p: pg, i: i, r: (typeof r === "number" && isFinite(r)) ? r : null });
+    }
+    arr.sort(function(a, b){
+      if(a.r === null && b.r === null) return a.i - b.i;
+      if(a.r === null) return 1;
+      if(b.r === null) return -1;
+      if(a.r !== b.r) return b.r - a.r; // новее — ближе к низу списка — меньше номер стола
+      return a.p.id < b.p.id ? -1 : (a.p.id > b.p.id ? 1 : 0);
+    });
+    var changed = false;
+    for(i = 0; i < arr.length; i++) if(data.pages[i] !== arr[i].p){ changed = true; break; }
+    if(!changed) return false;
+    for(i = 0; i < arr.length; i++) data.pages[i] = arr[i].p;
+    var ci = -1;
+    for(i = 0; i < data.pages.length; i++) if(data.pages[i].id === curId) ci = i;
+    data.cur = ci >= 0 ? ci : Math.min(data.cur, data.pages.length - 1);
+    persist();
+    pushSoon(); // новый порядок уходит в облако (там он у всех устройств получается тем же)
+    return true;
+  }
   // 17.2: у стола вкладки проект с автоматическим именем «Стол N» (заведён без имени) — возвращаем ему стандартное название вкладки.
   // Если этот же проект держит и обычная страница стола, его не трогаем: вкладке заводим свой проект с названием вкладки.
   function repairListProjects(){
@@ -1254,6 +1286,7 @@ var MAX_ZOOM = 5;
       removed = removed.concat(releaseListLeavers()); // 17.0: задача ушла из вкладки — карточка уходит со стола вкладки
       placeProjectTasks();
       ensureProjects(false);
+      syncPageOrder(); // 17.6
       if(!rootEl()) return;
       if(gone){ renderPage(0); return; } // страница удалена вместе с проектом: перерисовываем целиком
       updateBar();
@@ -2652,6 +2685,7 @@ var MAX_ZOOM = 5;
     data.cur++;
     selId = null; selMark = null;
     ensureProjects(false); // страница сразу получает свой проект («Стол N» во вкладке «Projects»)
+    syncPageOrder(); // 17.6: место стола — по месту его проекта в списке проектов
     saveNow();
     renderPage(1);
   }
@@ -5360,6 +5394,7 @@ var MAX_ZOOM = 5;
     releaseListLeavers();
     placeProjectTasks();
     ensureProjects(false);
+    syncPageOrder(); // 17.6
     fixHiddenCurrent(); // 17.1: открытый стол оказался столом скрытой вкладки
     Z.z = 1; Z.tx = 0; Z.ty = 0;
     viewHold = true;
@@ -5389,7 +5424,7 @@ var MAX_ZOOM = 5;
     grabKeyboardFocus();
     setTimeout(function(){ if(rootEl()) grabKeyboardFocus(); }, 150);
     // нетронутой стартовой странице проект заводим не сразу: за это время с другого устройства могут прийти настоящие страницы (они её заменят)
-    setTimeout(function(){ if(data){ var rp = repairListProjects(); if((ensureProjects(true) || rp) && rootEl()) updateBar(); } }, 2500);
+    setTimeout(function(){ if(data){ var rp = repairListProjects(); var ep = ensureProjects(true), so = syncPageOrder(); if((ep || rp || so) && rootEl()) updateBar(); } }, 2500);
   }
 
   return {
