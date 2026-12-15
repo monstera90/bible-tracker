@@ -1,4 +1,5 @@
 package com.app.lifetracker
+// Версия: 22.3 (15.12) — видео в карточке задачи «на весь экран»: у WebChromeClient главного WebView появились onShowCustomView / onHideCustomView (раньше кнопку полного экрана WebView молча игнорировал), показ — тот же showSiteFullscreen; поворот экрана выбирает страница (`setPageVideoFsOrientation`: вертикальное видео — портрет, остальное — альбомная), при выходе ориентация возвращается. Откат: MainActivity.kt 22.2.
 // Версия: 22.2 (13.12) — планшет: строка состояния была не цвета темы (бледно-розовая). На большом экране окно может не уходить под строку состояния (оконный режим, отступ сверху 0), тогда полоса [statusStrip] её не закрывает и цвет берётся из самого окна. Теперь на большом экране (наименьшая сторона от 600 dp) цвет темы ставится ещё и в `window.statusBarColor` ([applyWindowStatusBarColor]); на телефоне поведение прежнее. В журнал «dbg» пишется, какой отступ сверху получило окно. Откат: MainActivity.kt 22.1.
 // Версия: 22.1 (13.12)
 // Версия: 22.1 (14.12) — возврат из фона без пустого фиолетового экрана: перед сворачиванием (onPause) делается снимок того, что видно на месте страницы (PixelCopy, API 26+), а при возврате (onStart) он сразу ложится поверх WebView и плавно убирается, когда страница снова нарисована ([whenPageDrawn]). Раньше Chromium после паузы ~0,5–1 с не рисовал кадры, и поверх анимации открытия окна был виден только цвет фона, а интерфейс «выезжал» уже в середине анимации. На API ниже 26, при смене размера/поворота окна и пока страница ещё грузится снимок не используется (всё как раньше). Откат: MainActivity.kt 22.0.
@@ -1364,6 +1365,18 @@ class MainActivity : ComponentActivity() {
     private var siteFsPrevOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
     private var siteFsOnExit: (() -> Unit)? = null
 
+    /**
+     * Как повернуть экран на время ближайшего полноэкранного видео из страницы (видео в карточке задачи, taskfiles.js: страница вызывает
+     * LifeTrackerNative.setVideoFullscreenOrientation перед requestFullscreen): "portrait" — вертикальное видео, всё остальное — альбомный
+     * (как у видео вкладок-сайтов). Значение действует один раз: [showSiteFullscreen] его забирает и сбрасывает.
+     */
+    @Volatile
+    private var pageFsOrientation: String = ""
+
+    fun setPageVideoFsOrientation(mode: String) {
+        pageFsOrientation = mode
+    }
+
     val isSiteFullscreen: Boolean get() = siteFsView != null
 
     /**
@@ -1389,7 +1402,13 @@ class MainActivity : ComponentActivity() {
         }
         siteFsHolder = holder
         addContentView(holder, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
-        requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+        val wantPortrait = pageFsOrientation == "portrait"
+        pageFsOrientation = ""
+        requestedOrientation = if (wantPortrait) {
+            ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
+        } else {
+            ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+        }
         applyFullscreen(true)
     }
 
@@ -1853,6 +1872,21 @@ class MainActivity : ComponentActivity() {
             override fun onPermissionRequestCanceled(request: PermissionRequest?) {
                 if (request != null && request == pendingPermission) pendingPermission = null
                 if (request != null && request == pendingAudioPermission) pendingAudioPermission = null
+            }
+
+            // Кнопка «на весь экран» у видео в карточке задачи (taskfiles.js, requestFullscreen на плеере): без этих двух методов WebView её
+            // нажатие молча игнорирует. Показ, поворот экрана и возврат — те же, что у видео вкладок-сайтов (showSiteFullscreen / hideSiteFullscreen).
+            override fun onShowCustomView(view: View?, callback: CustomViewCallback?) {
+                if (view == null) {
+                    callback?.onCustomViewHidden()
+                    return
+                }
+                if (callback == null) return
+                showSiteFullscreen(view, callback)
+            }
+
+            override fun onHideCustomView() {
+                hideSiteFullscreen()
             }
         }
     }

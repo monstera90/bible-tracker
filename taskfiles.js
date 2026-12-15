@@ -1,6 +1,7 @@
 /* ===========================================================================
    taskfiles.js
    Файлы, прикреплённые к задачам и заметкам: видео и любые другие (архивы, документы, звук и т.д.).
+   Версия: 4.0 (15.12) — видео из задач играет прямо в карточке (`openCardPlayer`/`mountCardPlayer`, у карточки класс `task-card-video`): нажатие на квадрат видео в карточке задачи (вкладки задач, стол, задача в заметке, поиск) разворачивает плеер `.tf-cardvid` на всю площадь карточки над нижним рядом кнопок — карточка немного вырастает, у вертикального видео высота ограничена (`--tfv-maxh`: не выше 60% экрана и 1,15 ширины карточки). Играет сразу; нажатие мимо его не останавливает, нажатие по кадру — пауза/играть. Кнопки: играть/пауза, перемотка, «на весь экран» (Fullscreen API на самом плеере: в APK оболочка сама поворачивает экран под кадр — `LifeTrackerNative.setVideoFullscreenOrientation`, в браузере `screen.orientation.lock`; при выходе ориентация возвращается; если полный экран недоступен — прежнее окно просмотра с того же места), «стоп» — плеер сворачивается обратно в квадратик (то же делает «Стоп» на острове). Карточку могут перерисовать, пока видео играет: плеер переезжает в новую карточку той же задачи и продолжает (`tryRemountCardPlayer` из `hydrateOne`), не вернулся за 2,5 с — сворачивается. Вне карточек (форма календаря и т.п.) остаётся окно просмотра `showViewer`. Нужны components.css 28.12, my.js 195.2 (`.tf-cardvid` в `TASK_GESTURE_IGNORE_SEL`), sw.js; для поворота экрана — оболочка (MainActivity 22.3, NativeBridge 35.9). Откат: taskfiles.js 3.2.
    Версия: 3.2 (15.12) — видео из задач не открывалось во встроенном окне («Встроенный плеер не открыл этот файл»), хотя в других проигрывателях играет. Правки: (1) окно просмотра (`showViewer`) теперь сообщает <video> тип файла по расширению (`mediaMime`, как плеер заметки): раньше blob-ссылка шла без типа; (2) сбой воспроизведения больше не уводит в «Выберите программу» сразу: сначала вторая попытка — файл целиком в память (до 300 МБ), и только потом системный выбор; в сообщении и в журнале теперь код ошибки плеера; устаревшие события ошибки уже закрытого окна больше не закрывают новое; (3) `addFile` проверяет, что сохранённый файл по размеру совпал с выбранным, при расхождении копирует заново кусками, а неполную копию не оставляет — раньше обрезанный файл молча попадал в задачу. Откат: taskfiles.js 3.1.
    Версия: 3.1 (14.12) — голосовые сообщения в задачах и комментариях: запись из скрепки задачи (`recordVoice(onFile, onEnd)` — второй аргумент вызывается, когда полоска записи закрылась, с признаком «файл получен»), а квадрат голосового («Голосовое дд.мм чч.мм.weba») — красный микрофон; нажатие на него играет/ставит на паузу прямо в карточке (кольцо прогресса `--tv-p`, классы `task-voice-active`/`task-voice-playing`), без открытия окна просмотра; остальные звуковые файлы по-прежнему открываются в окне просмотра. Нужны my.js 193.0, components.css 28.7. Откат: taskfiles.js 3.0.
    Версия: 3.0 (14.12) — структурная правка: в заметках любой звук играет прямо в тексте узким плеером, как голосовые записи «Сегодня» («играть/пауза», полоса перемотки, длительность; удержание — крестик удаления), и добавлена запись голоса (`recordVoice`, пункт скрепки «Голосовая запись»). Запись — обычное вложение «⟦id|Голосовое дд.мм чч.мм.weba⟧» (вид `tfile`, синхронизируется как файлы); расширение `weba`, а не `webm`, чтобы не считаться видео. Нужен mdeditor.js 30.0, components.css 28.6. Откат: taskfiles.js 2.1.
@@ -59,6 +60,7 @@
     if (d) Object.keys(d).forEach(function (k) { deps[k] = d[k]; });
     bindClicks();
     bindIslandPage();
+    bindFsEvents();
   }
   function esc(s) { return deps.escapeHtml(s == null ? "" : String(s)); }
   function log(msg) { try { deps.log("TaskFiles: " + msg); } catch (e) {} }
@@ -450,6 +452,7 @@
   function hydrateOne(wrap) {
     var id = wrap.getAttribute("data-file-id"), cat = wrap.getAttribute("data-file-cat");
     wrap.setAttribute("data-file-ready", "1");
+    if (cat === "video") { try { tryRemountCardPlayer(wrap, id); } catch (eR) {} } // карточку перерисовали, пока видео играло в ней
     hasFile(id).then(function (ok) {
       if (!document.body.contains(wrap)) return;
       wrap.classList.toggle("task-file-missing", !ok);
@@ -580,6 +583,7 @@
   }
   function showViewer(file, name, kind) {
     closeViewer();
+    closeCardPlayer(); // видео в карточке и окно просмотра вместе не играют
     var mime = file.type || mediaMime(name);
     var src = file;
     if (!file.type && mime) { try { src = new Blob([file], { type: mime }); } catch (eB) { src = file; } } // тип по расширению: без него blob-ссылка идёт без типа
@@ -852,6 +856,327 @@
       if (root.parentNode) root.parentNode.removeChild(root);
     };
     return api;
+  }
+
+  // ------------------------------------------------------------------ видео прямо в карточке задачи (4.0)
+
+  // Нажатие на квадрат видео в карточке задачи (вкладки задач, стол, задача в заметке, поиск…) не открывает окно на весь экран,
+  // а разворачивает плеер внутри самой карточки: он занимает всю её площадь над нижним рядом кнопок (на время просмотра карточка
+  // немного вырастает по высоте; у вертикального видео высота ограничена), играет сразу и не останавливается от нажатия мимо.
+  // Кнопки плеера: играть/пауза, перемотка, «на весь экран» (с поворотом экрана под кадр; при выходе ориентация возвращается),
+  // «стоп» — плеер сворачивается обратно в квадратик. Вне карточек (форма календаря и т.п.) остаётся прежнее окно просмотра.
+  // Карточку могут перерисовать, пока видео играет (синхронизация, смена цвета полосы…): плеер переезжает в новую карточку той же
+  // задачи (tryRemountCardPlayer из hydrateOne) и продолжает; не вернулся за 2,5 с (вкладку сменили, задачу удалили) — сворачивается.
+  var cardVid = null;     // { id, name, card, stage, video, … } — одно видео в карточке за раз
+  var cardVidSeq = 0;
+  var SVG_STOP = '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="1.5" fill="currentColor"/></svg>';
+  var SVG_FS = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5h5v2H7v3H5V5zm9 0h5v5h-2V7h-3V5zM5 14h2v3h3v2H5v-5zm12 0h2v5h-5v-2h3v-3z" fill="currentColor"/></svg>';
+  var SVG_FS_EXIT = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5v3H5v2h5V5H8zm8 0h-2v5h5V8h-3V5zM5 14v2h3v3h2v-5H5zm9 0v5h2v-3h3v-2h-5z" fill="currentColor"/></svg>';
+
+  function directChild(el, cls) {
+    var k = el.children;
+    for (var i = 0; i < k.length; i++) if (k[i].classList && k[i].classList.contains(cls)) return k[i];
+    return null;
+  }
+  // карточка задачи, в которой лежит этот квадрат (только обычный вид: в правке текста плеера в карточке нет)
+  function cardOfWrap(wrap) {
+    if (!wrap || !wrap.closest || wrap.closest(".task-editable")) return null;
+    var card = wrap.closest(".task-body.task-card");
+    if (!card || !wrap.closest(".task-text-view")) return null;
+    return card;
+  }
+  function fsElement() { return document.fullscreenElement || document.webkitFullscreenElement || null; }
+  function exitFs() {
+    var ex = document.exitFullscreen || document.webkitExitFullscreen;
+    if (!ex || !fsElement()) return;
+    try { var p = ex.call(document); if (p && p.catch) p.catch(function () {}); } catch (e) {}
+  }
+  // оболочка APK сама поворачивает экран на время полного экрана (MainActivity.showSiteFullscreen); mode: "landscape" | "portrait" | "" (сброс)
+  function nativeFsMode(mode) {
+    var b = global.LifeTrackerNative;
+    if (b && typeof b.setVideoFullscreenOrientation === "function") {
+      try { b.setVideoFullscreenOrientation(mode); return true; } catch (e) {}
+    }
+    return false;
+  }
+  // обычный браузер: поворот через Screen Orientation API (работает только в полном экране)
+  function lockOrientation(cv, mode) {
+    if (cv.nativeOri) return;
+    try {
+      var so = global.screen && global.screen.orientation;
+      if (!so || !so.lock) return;
+      var p = so.lock(mode);
+      cv.locked = true;
+      if (p && p.catch) p.catch(function () { cv.locked = false; });
+    } catch (e) {}
+  }
+  function unlockOrientation(cv) {
+    if (!cv.locked) return;
+    cv.locked = false;
+    try { global.screen.orientation.unlock(); } catch (e) {}
+  }
+  function enterFs(cv) {
+    var v = cv.video, st = cv.stage;
+    var mode = (v.videoWidth > 0 && v.videoHeight > v.videoWidth) ? "portrait" : "landscape";
+    var req = st.requestFullscreen || st.webkitRequestFullscreen;
+    if (!req) { fsFailed(cv); return; }
+    cv.nativeOri = nativeFsMode(mode);
+    var p;
+    try { p = req.call(st); } catch (e) { fsFailed(cv); return; }
+    if (p && p.then) p.then(function () { if (!cv.dead) lockOrientation(cv, mode); }, function () { fsFailed(cv); });
+    else lockOrientation(cv, mode);
+  }
+  // полный экран недоступен — то же видео в окне просмотра приложения (оно и так на весь экран), с того же места
+  function fsFailed(cv) {
+    if (cv.dead) return;
+    nativeFsMode("");
+    var pos = cv.video.currentTime || 0, file = cv.file, name = cv.name;
+    closeCardPlayer();
+    showViewer(file, name, "video");
+    try {
+      var m = viewer && viewer.overlay ? viewer.overlay.querySelector("video") : null;
+      if (m && pos > 0) m.addEventListener("loadedmetadata", function () { try { m.currentTime = pos; } catch (e) {} }, { once: true });
+    } catch (e2) {}
+  }
+  var fsEventsBound = false;
+  function bindFsEvents() {
+    if (fsEventsBound) return;
+    fsEventsBound = true;
+    function onChange() {
+      var cv = cardVid;
+      if (!cv) return;
+      var on = fsElement() === cv.stage;
+      cv.stage.classList.toggle("tfv-fs", on);
+      var fb = cv.stage.querySelector('[data-act="fs"]');
+      if (fb) { fb.innerHTML = on ? SVG_FS_EXIT : SVG_FS; fb.title = on ? "Выйти из полного экрана" : "На весь экран"; }
+      if (!on) { unlockOrientation(cv); nativeFsMode(""); }
+      if (cv.showBar) cv.showBar();
+    }
+    document.addEventListener("fullscreenchange", onChange);
+    document.addEventListener("webkitfullscreenchange", onChange);
+  }
+
+  // свернуть плеер обратно в квадратик
+  function closeCardPlayer() {
+    var cv = cardVid;
+    if (!cv) return;
+    cardVid = null;
+    cv.dead = true;
+    clearTimeout(cv.idleT); clearTimeout(cv.lostT); clearInterval(cv.watch);
+    try { if (fsElement() === cv.stage) exitFs(); } catch (e0) {}
+    unlockOrientation(cv);
+    try { islandEnd(cv); } catch (e1) {}
+    if (activePlayer === cv) activePlayer = null;
+    try { cv.video.pause(); cv.video.removeAttribute("src"); cv.video.load(); } catch (e2) {}
+    try { if (cv.url) URL.revokeObjectURL(cv.url); } catch (e3) {}
+    if (cv.stage.parentNode) cv.stage.parentNode.removeChild(cv.stage);
+    if (cv.card) cv.card.classList.remove("task-card-video");
+  }
+
+  function placeStage(card, stage) {
+    var tv = directChild(card, "task-text-view");
+    if (tv) card.insertBefore(stage, tv);
+    else card.insertBefore(stage, directChild(card, "task-actions"));
+    card.classList.add("task-card-video");
+  }
+
+  // карточку перерисовали, и в ней снова появился квадрат этого видео — плеер переезжает в новую карточку и продолжает играть
+  function tryRemountCardPlayer(wrap, id) {
+    var cv = cardVid;
+    if (!cv || cv.dead || cv.id !== id || cv.stage.isConnected) return;
+    var card = cardOfWrap(wrap);
+    if (!card || directChild(card, "tf-cardvid")) return;
+    if (cv.taskId && card.getAttribute("data-id") !== cv.taskId) return;
+    clearTimeout(cv.lostT); cv.lostT = 0;
+    placeStage(card, cv.stage);
+    cv.card = card;
+    if (cv.resume) { cv.resume = false; if (cv.play) cv.play(); }
+  }
+
+  function openCardPlayer(card, id, name) {
+    if (cardVid && cardVid.id === id && cardVid.card === card && cardVid.stage.isConnected) return Promise.resolve();
+    var seq = ++cardVidSeq;
+    closeCardPlayer();
+    closeViewer();
+    if (activePlayer) activePlayer.pause();
+    pauseAudios(null);
+    return getFileById(id).then(function (f) {
+      if (seq !== cardVidSeq) return; // пока читали файл, нажали другое видео
+      if (!f) { deps.toast("Файл ещё не получен на это устройство."); return; }
+      if (!card.isConnected) return; // карточку успели перерисовать
+      mountCardPlayer(card, id, name, f);
+    }).catch(function (e) {
+      deps.toast("Не удалось открыть файл: " + (e && e.message ? e.message : e));
+    });
+  }
+
+  function mountCardPlayer(card, id, name, file) {
+    var type = file.type || VIDEO_MIME[extOf(name)] || "";
+    var named = file;
+    try { named = new File([file], name, { type: type }); } catch (e) {}
+    var blob;
+    try { blob = new Blob([file], { type: type }); } catch (e2) { blob = file; }
+    var url = URL.createObjectURL(blob);
+    var stage = document.createElement("div");
+    stage.className = "tf-cardvid";
+    stage.innerHTML =
+      '<video class="tf-cardvid-el" playsinline webkit-playsinline preload="auto"></video>' +
+      '<span class="tf-cardvid-big">' + SVG_PLAY + '</span>' +
+      '<span class="tf-cardvid-bar">' +
+        '<button type="button" class="tf-cardvid-btn" data-act="toggle" title="Пауза">' + SVG_PAUSE + '</button>' +
+        '<input type="range" class="tf-cardvid-seek" min="0" max="1000" step="1" value="0" title="Перемотка">' +
+        '<span class="tf-cardvid-time">0:00</span>' +
+        '<button type="button" class="tf-cardvid-btn" data-act="fs" title="На весь экран">' + SVG_FS + '</button>' +
+        '<button type="button" class="tf-cardvid-btn" data-act="stop" title="Стоп">' + SVG_STOP + '</button>' +
+      '</span>';
+    var video = stage.querySelector("video"), btn = stage.querySelector('[data-act="toggle"]'),
+        seek = stage.querySelector(".tf-cardvid-seek"), timeEl = stage.querySelector(".tf-cardvid-time");
+    var cv = {
+      id: id, name: name, card: card, taskId: card.getAttribute("data-id") || "", stage: stage, video: video, url: url, file: named,
+      dead: false, wants: false, resume: false, dragging: false, idleT: 0, lostT: 0, watch: 0, locked: false, nativeOri: false, ratioKnown: false,
+      pause: null, play: null, toggle: null, stop: null, showBar: null
+    };
+
+    function playing() { return !video.paused && !video.ended; }
+    function paint() {
+      var p = playing();
+      stage.classList.toggle("tfv-playing", p);
+      btn.innerHTML = p ? SVG_PAUSE : SVG_PLAY;
+      btn.title = p ? "Пауза" : "Играть";
+    }
+    // панель кнопок прячется через 2,6 с игры (на паузе висит), нажатие по кадру показывает её снова
+    function showBar() {
+      stage.classList.remove("tfv-idle");
+      clearTimeout(cv.idleT);
+      if (playing() && !cv.dragging) {
+        cv.idleT = setTimeout(function () { if (!cv.dead && playing() && !cv.dragging) stage.classList.add("tfv-idle"); }, 2600);
+      }
+    }
+    function island(force) {
+      if (cv.dead) return;
+      islandReport(cv, { name: name, source: "Задачи", tabKey: "", playing: playing(), pos: video.currentTime, dur: video.duration }, force);
+    }
+    // высота плеера: по пропорциям кадра, но не выше ~60% экрана и ~1,15 ширины карточки (вертикальное видео не растягивает задачу)
+    function setRatio(w, h) {
+      if (!(w > 0 && h > 0)) return;
+      stage.style.setProperty("--tfv-ar", (w / h).toFixed(4));
+      var sw = stage.clientWidth || card.clientWidth || 300;
+      stage.style.setProperty("--tfv-maxh", Math.round(Math.min((global.innerHeight || 700) * 0.6, sw * 1.15)) + "px");
+    }
+    function tryPlay() {
+      if (cv.dead) return;
+      if (activePlayer && activePlayer !== cv) activePlayer.pause();
+      var pr = video.play();
+      if (pr && pr.catch) pr.catch(function () { paint(); }); // запуск не разрешён — остаётся кнопка «играть»
+    }
+    function togglePlay() { if (playing()) video.pause(); else tryPlay(); }
+    function scheduleLost() {
+      if (cv.card) cv.card.classList.remove("task-card-video"); // плеер снят с карточки (её перерисовали): пока он не вернулся, карточка обычного размера
+      clearTimeout(cv.lostT);
+      cv.lostT = setTimeout(function () { cv.lostT = 0; if (!cv.dead && !stage.isConnected) closeCardPlayer(); }, 2500);
+    }
+    cv.showBar = showBar;
+    cv.play = tryPlay;
+    cv.toggle = togglePlay;
+    cv.pause = function () { try { video.pause(); } catch (e) {} };
+    cv.stop = closeCardPlayer; // «Стоп» на острове — как «стоп» плеера: сворачиваем в квадратик
+
+    // касания по плееру не должны листать вкладки, двигать карточку на столе и открывать правку/«выполнено» задачи
+    stopEvents(stage, ["mousedown", "touchstart", "touchmove", "pointerdown", "contextmenu", "dblclick"]);
+    stage.addEventListener("click", function (e) {
+      e.preventDefault(); e.stopPropagation();
+      var tg = e.target;
+      if (tg && tg.closest && tg.closest(".tf-cardvid-seek")) { showBar(); return; }
+      var b = tg && tg.closest ? tg.closest("[data-act]") : null;
+      var act = b ? b.getAttribute("data-act") : "";
+      if (act === "stop") { closeCardPlayer(); return; }
+      if (act === "fs") { if (fsElement() === stage) exitFs(); else enterFs(cv); showBar(); return; }
+      togglePlay(); showBar(); // кнопка «играть/пауза» и нажатие по самому кадру
+    });
+    seek.addEventListener("input", function () {
+      cv.dragging = true; showBar();
+      var d = video.duration;
+      if (isFinite(d) && d > 0) { try { video.currentTime = seek.value / 1000 * d; } catch (e) {} }
+    });
+    ["change", "pointerup", "pointercancel", "touchend"].forEach(function (t) {
+      seek.addEventListener(t, function () { cv.dragging = false; showBar(); });
+    });
+
+    var scrolled = false;
+    video.addEventListener("loadedmetadata", function () {
+      cv.ratioKnown = true;
+      setRatio(video.videoWidth, video.videoHeight);
+      if (!scrolled && !card.closest("#deskTabRoot")) { // карточка выросла вниз — показываем её целиком (на столе список не прокручивается)
+        scrolled = true;
+        setTimeout(function () { try { if (!cv.dead && card.isConnected) card.scrollIntoView({ block: "nearest", behavior: "smooth" }); } catch (e) {} }, 60);
+      }
+    });
+    video.addEventListener("play", function () { cv.wants = true; activePlayer = cv; pauseAudios(null); paint(); showBar(); island(true); });
+    video.addEventListener("playing", paint);
+    video.addEventListener("pause", function () {
+      if (activePlayer === cv) activePlayer = null;
+      if (cv.dead) return;
+      if (!stage.isConnected) { cv.resume = cv.wants; scheduleLost(); return; } // карточку перерисовали: браузер ставит снятое видео на паузу — ждём возвращения
+      cv.wants = false; paint(); showBar(); island(true);
+    });
+    video.addEventListener("seeked", function () { island(true); });
+    video.addEventListener("ended", function () {
+      if (activePlayer === cv) activePlayer = null;
+      cv.wants = false; paint(); stage.classList.remove("tfv-idle"); islandEnd(cv);
+    });
+    video.addEventListener("timeupdate", function () {
+      island(false);
+      var d = video.duration, t = video.currentTime, known = isFinite(d) && d > 0;
+      if (!cv.dragging && known) seek.value = String(Math.round(t / d * 1000));
+      timeEl.textContent = fmtTime(t) + (known ? " / " + fmtTime(d) : "");
+    });
+    var attempt = 0;
+    function giveUp(code) {
+      if (cv.dead) return;
+      closeCardPlayer();
+      deps.toast("Встроенный плеер не открыл этот файл (код " + code + "). Выберите программу.");
+      openExternal(named, name);
+    }
+    video.addEventListener("error", function () {
+      if (cv.dead || cardVid !== cv) return;
+      var err = video.error, code = err ? err.code : 0;
+      if (code === 1) return; // MEDIA_ERR_ABORTED: загрузку прервали сами
+      log("card video error: code=" + code + " msg=" + (err && err.message ? err.message : "") + " type=" + type + " size=" + file.size + " attempt=" + attempt);
+      if (attempt === 0 && file.size > 0 && file.size <= VIEWER_MEM_MAX) {
+        attempt = 1; // вторая попытка: файл целиком в память — минуя blob, который ссылается на файл в OPFS
+        file.arrayBuffer().then(function (buf) {
+          if (cv.dead) return;
+          var u2 = URL.createObjectURL(new Blob([buf], { type: type || "video/mp4" }));
+          var old = cv.url;
+          cv.url = u2;
+          video.src = u2;
+          tryPlay();
+          try { URL.revokeObjectURL(old); } catch (e3) {}
+        }, function () { giveUp(code); });
+        return;
+      }
+      giveUp(code);
+    });
+
+    placeStage(card, stage);
+    cardVid = cv;
+    // пока кадр не загружен — пропорции 16:9, дальше по обложке (она у квадратика уже есть), потом по самому ролику
+    setRatio(16, 9);
+    video.src = url;
+    getThumbUrl(id).then(function (u) {
+      if (cv.dead || !u) return;
+      try { video.poster = u; } catch (e) {}
+      var im = new Image();
+      im.onload = function () { if (!cv.dead && !cv.ratioKnown) setRatio(im.naturalWidth, im.naturalHeight); };
+      im.src = u;
+    });
+    // плеер остался без карточки, а нового квадрата так и не появилось (карточка пропала без «паузы», например видео стояло на паузе) — убираем
+    cv.watch = setInterval(function () {
+      if (cv.dead) { clearInterval(cv.watch); return; }
+      if (!stage.isConnected && !cv.lostT) scheduleLost();
+    }, 3000);
+    paint();
+    tryPlay();
   }
 
   // ------------------------------------------------------------------ звук внутри заметок: узкий плеер, как у голосовых «Сегодня»
@@ -1236,6 +1561,10 @@
       ev.stopPropagation();
       var wid = w.getAttribute("data-file-id"), wnm = w.getAttribute("data-file-name") || "";
       if (isVoiceName(wnm)) { voiceSquareToggle(wid, wnm); return; }
+      if (categoryOf(wnm) === "video") { // видео в карточке задачи играет прямо в карточке; вне карточки (форма календаря…) — окно просмотра
+        var card = cardOfWrap(w);
+        if (card) { openCardPlayer(card, wid, wnm); return; }
+      }
       open(wid, wnm);
     }, true);
     document.addEventListener("keydown", function (ev) {
@@ -1258,6 +1587,7 @@
     hydrate: hydrate,
     refresh: refresh,
     open: open,
+    closeCardPlayer: closeCardPlayer,
     mountNote: mountNote,
     canRecord: canRecord,
     recordVoice: recordVoice,

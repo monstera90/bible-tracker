@@ -1,4 +1,5 @@
 package com.app.lifetracker
+// Версия: 35.9 (15.12) — `setVideoFullscreenOrientation(mode)`: страница сообщает оболочке, как повернуть экран на время полного экрана видео из карточки задачи ("landscape" | "portrait" | "" — сброс). Версию моста не меняет — страница проверяет наличие метода. Откат: NativeBridge.kt 35.8.
 // Версия: 35.8 (14.12)
 // Версия: 35.7 (13.12) — `claudeAttachRepoMode(mode)`: то же, что `claudeAttachRepo()`, но с выбором архива: "fix" — bible-tracker (fix.zip), "fixit" — swipeglide (fixit.zip). Версию моста не меняет — страница проверяет наличие метода; без него кнопка прикрепляет fix.zip. Откат: NativeBridge.kt 35.6.
 // Версия: 35.3 (13.12) — `setAgentInboxWatch` на основном устройстве один раз просит не ограничивать работу в фоне. Откат: NativeBridge.kt 35.2.
@@ -2025,6 +2026,17 @@ class NativeBridge(private val activity: MainActivity) {
     fun appVideoEnd() {
         if (!activity.pageTrusted) return
         AppVideo.end()
+    }
+
+    /**
+     * Перед requestFullscreen у видео в карточке задачи (taskfiles.js): как повернуть экран на время полного экрана — "landscape" или
+     * "portrait" (вертикальное видео); пусто — сбросить (полный экран не открылся). Действует на ближайший полноэкранный показ; при выходе
+     * из него ориентация возвращается ([MainActivity.showSiteFullscreen] / hideSiteFullscreen). Метод проверяется страницей.
+     */
+    @JavascriptInterface
+    fun setVideoFullscreenOrientation(mode: String?) {
+        if (!activity.pageTrusted) return
+        activity.setPageVideoFsOrientation(if (mode == "portrait" || mode == "landscape") mode else "")
     }
 
     // ---------- вкладка «Дополнительные возможности»: плавающие часы (FloatingClock; метод проверяется страницей) ----------

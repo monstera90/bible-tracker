@@ -1,5 +1,6 @@
 /* ===========================================================================
    components.css
+   Версия: 28.12 (15.12) — видео прямо в карточке задачи (taskfiles.js 4.0): `.task-card-video` (карточка без фиксированного соотношения сторон, текст скрыт), плеер `.tf-cardvid` на всю площадь над нижним рядом кнопок с закруглёнными верхними углами, панель `.tf-cardvid-bar` (играть/пауза, перемотка, время, на весь экран, стоп), режим `.tfv-fs`. Откат: components.css 28.11.
    Версия: 28.11 (14.12) — карточка задачи в заметке (mdeditor.js 32.0, my.js 195.0): `.cm-md-taskcard-line`/`.cm-md-taskcard-wrap` — строка «- [ ] текст {{task:id}}» целиком занята настоящей карточкой задачи (стили карточки — modals.css, те же, что на вкладках); у неё скрыта кнопка «все задачи проекта». Откат: components.css 28.10.
    Версия: 28.10 (14.12) — задачи «- [ ] текст» в заметке (mdeditor.js 31.1) оформлены как карточка задачи на вкладках задач: рамка, скругление, пергамент, цветная полоса слева, нижний ряд круглых кнопок (`.task-actions-l`); прежние разделители сверху/снизу не рисуются. Откат: components.css 28.9.
    Версия: 28.9 (14.12) — кнопки задач «- [ ] текст» в заметке (mdeditor.js 30.2) снова видны: `.cm-line .task-actions.cm-md-task-actions` — `position:static; float:right` вместо унаследованного от `.task-actions` `position:absolute`; `.cm-md-task-line` — `display:flow-root`. Откат: components.css 28.8.
@@ -5801,3 +5802,27 @@ html[data-theme="14"] .pdf-hl{
 .note-file-card{ display:inline-flex; flex-direction:column; align-items:center; gap:4px; width:84px; margin:4px 10px 4px 0; vertical-align:top; cursor:pointer; line-height:normal; -webkit-user-select:none; user-select:none; -webkit-touch-callout:none; }
 .note-file-card .task-img-wrap{ width:60px; height:60px; margin:0; }
 .note-file-name{ display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; max-width:100%; overflow:hidden; font-size:12px; line-height:1.25; text-align:center; word-break:break-word; }
+
+/* ---------- Видео прямо в карточке задачи (taskfiles.js 4.0, 15.12) ----------
+   Нажатие на квадрат видео в карточке разворачивает плеер `.tf-cardvid` на всю площадь карточки над нижним рядом кнопок (`.task-actions`):
+   карточка на время просмотра теряет фиксированное соотношение сторон и немного вырастает; текст скрыт, вернётся при «стоп».
+   Высота плеера — по кадру (`--tfv-ar`), но не выше `--tfv-maxh` (taskfiles.js: 60% экрана и 1,15 ширины карточки), чтобы вертикальное
+   видео не растягивало задачу. Верхние углы скруглены (радиус карточки 14px минус рамка 2px). Панель кнопок поверх кадра прячется через
+   несколько секунд игры (`.tfv-idle`), нажатие по кадру — пауза/играть и показ панели. `.tfv-fs` — режим «на весь экран». */
+.task-body.task-card.task-card-video{ aspect-ratio:auto; height:auto !important; min-height:0 !important; overflow:hidden; }
+.task-body.task-card > .tf-cardvid ~ .task-text-view{ display:none; } /* текст скрыт, только пока в карточке есть сам плеер (при перерисовке карточки текст не мигает пустым) */
+.task-body.task-card.task-card-video > .task-actions{ padding-top:6px; }
+.tf-cardvid{ position:relative; z-index:2; display:block; flex:0 0 auto; box-sizing:border-box; width:100%; aspect-ratio:var(--tfv-ar, 1.7778); max-height:var(--tfv-maxh, 60vh); background:#000; border-radius:12px 12px 0 0; overflow:hidden; cursor:pointer; -webkit-tap-highlight-color:transparent; -webkit-user-select:none; user-select:none; -webkit-touch-callout:none; touch-action:manipulation; }
+.tf-cardvid-el{ position:absolute; left:0; top:0; width:100%; height:100%; object-fit:contain; background:#000; display:block; }
+.tf-cardvid-big{ position:absolute; left:50%; top:50%; width:56px; height:56px; margin:-28px 0 0 -28px; border-radius:50%; background:rgba(0,0,0,.55); color:#fff; display:flex; align-items:center; justify-content:center; pointer-events:none; }
+.tf-cardvid-big svg{ width:60%; height:60%; display:block; }
+.tf-cardvid.tfv-playing .tf-cardvid-big{ display:none; }
+.tf-cardvid-bar{ position:absolute; left:0; right:0; bottom:0; display:flex; align-items:center; gap:4px; padding:14px 6px 2px 4px; background:linear-gradient(to top, rgba(0,0,0,.72), rgba(0,0,0,0)); color:#fff; transition:opacity .2s; }
+.tf-cardvid.tfv-idle .tf-cardvid-bar{ opacity:0; pointer-events:none; }
+.tf-cardvid-btn{ flex:0 0 auto; width:36px; height:36px; padding:0; border:none; border-radius:50%; background:transparent; color:#fff; display:flex; align-items:center; justify-content:center; cursor:pointer; }
+.tf-cardvid-btn svg{ width:22px; height:22px; display:block; }
+.tf-cardvid-seek{ flex:1 1 auto; min-width:0; width:100%; height:28px; margin:0; accent-color:#fff; touch-action:pan-y; cursor:pointer; }
+.tf-cardvid-time{ flex:0 0 auto; font-size:12px; line-height:1; font-variant-numeric:tabular-nums; color:#fff; text-shadow:0 1px 2px rgba(0,0,0,.7); }
+.tf-cardvid.tfv-fs{ width:100%; height:100%; max-height:none; aspect-ratio:auto; border-radius:0; }
+.tf-cardvid.tfv-fs .tf-cardvid-bar{ padding:18px calc(10px + env(safe-area-inset-right, 0px)) calc(8px + env(safe-area-inset-bottom, 0px)) calc(8px + env(safe-area-inset-left, 0px)); }
+.tf-cardvid.tfv-fs .tf-cardvid-btn{ width:44px; height:44px; }
