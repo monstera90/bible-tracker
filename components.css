@@ -1,5 +1,6 @@
 /* ===========================================================================
    components.css
+   Версия: 28.14 (15.12) — «Аа» календаря (calendar.js 19.11): размер надписей блоков «Недели» и «Двух недель» (`.cal-wk-ev`, `.cal-wk-trk`, `.cal-wk-et`) умножен на `--cal-fs-k` (ставит calendar.js на `#calWeek`; нет переменной — множитель 1, вид прежний; экран «Сегодня» с колонкой дня `.cal-daycol` не затронут); ползунок `#calendarFontSizeBar` в окне без бокового ряда (`.notes-wide`) стоит так же, как ползунок «Сегодня» (добавлен в то же правило). Откат: components.css 28.13.
    Версия: 28.13 (15.12)
    Версия: 28.12 (15.12) — видео прямо в карточке задачи (taskfiles.js 4.0): `.task-card-video` (карточка без фиксированного соотношения сторон, текст скрыт), плеер `.tf-cardvid` на всю площадь над нижним рядом кнопок с закруглёнными верхними углами, панель `.tf-cardvid-bar` (играть/пауза, перемотка, время, на весь экран, стоп), режим `.tfv-fs`. Откат: components.css 28.11.
    Версия: 28.11 (14.12) — карточка задачи в заметке (mdeditor.js 32.0, my.js 195.0): `.cm-md-taskcard-line`/`.cm-md-taskcard-wrap` — строка «- [ ] текст {{task:id}}» целиком занята настоящей карточкой задачи (стили карточки — modals.css, те же, что на вкладках); у неё скрыта кнопка «все задачи проекта». Откат: components.css 28.10.
@@ -4884,7 +4885,8 @@ body::after{
 }
 .settings-modal-overlay.notes-wide .item-cards-tab .fontsize-bar,
 .settings-modal-overlay.notes-wide .books-list-tab .fontsize-bar,
-.settings-modal-overlay.notes-wide #todayFontSizeBar{
+.settings-modal-overlay.notes-wide #todayFontSizeBar,
+.settings-modal-overlay.notes-wide #calendarFontSizeBar{
   inset-inline-end:calc(var(--fab-gap, 8px) + var(--notes-wide-extra, 0px));
   width:calc(100% - var(--fab-gap, 8px) * 2 - var(--notes-wide-extra, 0px));
 }
@@ -5341,9 +5343,9 @@ body::after{
 .cal-wk-cols{ flex:1 1 0; min-width:0; display:flex; position:relative; background-image:linear-gradient(to bottom, rgba(0,0,0,.14) 1px, transparent 1px); }
 .cal-wk-col{ flex:1 1 0; min-width:0; position:relative; border-left:1px solid rgba(0,0,0,.14); }
 .cal-wk-today-col{ background:rgba(127,127,127,.09); }
-.cal-wk-ev{ position:absolute; box-sizing:border-box; overflow:hidden; padding:1px 2px; background:var(--cal-color, var(--wood)); color:var(--cal-fg, var(--parchment)); border-radius:3px; border:1px solid var(--parchment); font-size:10px; line-height:1.15; word-break:break-word; cursor:pointer; -webkit-tap-highlight-color:transparent; z-index:1; }
-.cal-wk-et{ display:block; font-size:9px; opacity:.85; font-variant-numeric:tabular-nums; }
-.cal-wk-trk{ position:absolute; box-sizing:border-box; overflow:hidden; padding:1px 2px; background:var(--cal-trk, #2e9e6b); color:var(--cal-trk-fg, var(--parchment)); border-radius:3px; border:1px solid var(--parchment); font-size:10px; line-height:1.15; word-break:break-word; z-index:2; cursor:pointer; -webkit-tap-highlight-color:transparent; }
+.cal-wk-ev{ position:absolute; box-sizing:border-box; overflow:hidden; padding:1px 2px; background:var(--cal-color, var(--wood)); color:var(--cal-fg, var(--parchment)); border-radius:3px; border:1px solid var(--parchment); font-size:calc(10px * var(--cal-fs-k, 1)); line-height:1.15; word-break:break-word; cursor:pointer; -webkit-tap-highlight-color:transparent; z-index:1; }
+.cal-wk-et{ display:block; font-size:calc(9px * var(--cal-fs-k, 1)); opacity:.85; font-variant-numeric:tabular-nums; }
+.cal-wk-trk{ position:absolute; box-sizing:border-box; overflow:hidden; padding:1px 2px; background:var(--cal-trk, #2e9e6b); color:var(--cal-trk-fg, var(--parchment)); border-radius:3px; border:1px solid var(--parchment); font-size:calc(10px * var(--cal-fs-k, 1)); line-height:1.15; word-break:break-word; z-index:2; cursor:pointer; -webkit-tap-highlight-color:transparent; }
 .cal-trk-row{ border-left:3px solid var(--cal-trk, #2e9e6b); padding-left:6px; }
 .cal-hid{ opacity:.7; }
 .cal-wk-ev.cal-hid{ background:var(--cal-hid, var(--cal-color, var(--wood))) !important; color:var(--cal-hid-fg, var(--cal-fg, var(--parchment))) !important; }
@@ -5362,8 +5364,8 @@ body::after{
 .cal-wk-wk2{ border-left:2px solid rgba(0,0,0,.4); }
 .cal-wk-two .cal-wk-dayh{ font-size:9px; }
 .cal-wk-two .cal-wk-dayh b{ font-size:12px; }
-.cal-wk-two .cal-wk-ev, .cal-wk-two .cal-wk-trk{ font-size:9px; padding:1px; }
-.cal-wk-two .cal-wk-et{ font-size:8px; }
+.cal-wk-two .cal-wk-ev, .cal-wk-two .cal-wk-trk{ font-size:calc(9px * var(--cal-fs-k, 1)); padding:1px; }
+.cal-wk-two .cal-wk-et{ font-size:calc(8px * var(--cal-fs-k, 1)); }
 .cal-scope-ov{ position:fixed; left:0; right:0; top:0; bottom:0; z-index:100000; display:flex; align-items:center; justify-content:center; background:rgba(0,0,0,.4); }
 .cal-scope-box{ display:flex; flex-direction:column; gap:8px; width:min(86%, 340px); padding:14px; background:var(--parchment); color:var(--ink); border:1px solid var(--groove-shadow); border-radius:10px; box-shadow:0 6px 24px rgba(0,0,0,.4); }
 .cal-wk-now{ position:absolute; left:0; right:0; height:0; margin-top:-1px; border-top:4px solid #d33; z-index:2; pointer-events:none; }

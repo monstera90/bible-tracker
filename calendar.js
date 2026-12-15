@@ -1,5 +1,6 @@
 /* ===========================================================================
    calendar.js
+   Версия: 19.11 (15.12) — кнопка «Аа» (`calendarFontSizeBtn`) в нижнем ряду («Список», «Неделя», «Две недели»): размер текста в блоках мероприятий. Стоит там же, где «Аа» везде в приложении, — справа от «домика» в колонке вкладок (без колонки, в полноэкранном режиме, — в самом ряду, слева от «+»; ряд помечен `fab-row-ext`); нажатие открывает ползунок `#calendarFontSizeBar` (повторное — закрывает). Размер свой у календаря (localStorage `calendarFontStep_v1`, на этом устройстве; шаг от −6 до 12, как у «Аа» задач и «Сегодня»; пока не выбран — всё как раньше): в «Неделе»/«Двух неделях» растут надписи блоков мероприятий и трекеров (`--cal-fs-k` на `#calWeek`, components.css 28.14), в «Списке» — текст строк (`--mdeditor-font-size` на `#calendarList`). Шапка с днями недели, часовая шкала и форма мероприятия не меняются. Откат: calendar.js 19.10.
    Версия: 19.10 (15.12) — форма мероприятия/задачи: правка начала (даты или времени) сдвигает окончание, продолжительность не сбивается; менять её — правкой окончания. Откат: calendar.js 19.9.
    Версия: 19.9 (15.12) — `addTaskEntry`, `syncTaskTitle`, `dropTaskEntries` для задач календаря. Откат: calendar.js 19.8.
    Версия: 19.8 (11.12) — `CalendarTab.newOver(начало, onClose)`: форма нового мероприятия поверх экрана (меню «+» на «Сегодня»). Откат: calendar.js 19.7.
@@ -750,23 +751,85 @@
     if(m === "week") return twoOk() ? "two" : "list";
     return "list";
   }
+  // ---------------------------------------------------------------- размер текста в блоках («Аа» в нижнем ряду)
+  // Свой шаг у календаря: localStorage `calendarFontStep_v1`, на этом устройстве. Шаг — как у «Аа» задач, блокнота и «Сегодня»: px = 15,5 + шаг, от −6 до 12.
+  // Пока шаг не выбран, ничего не подменяется. Выбран — «Неделя»/«Две недели»: на `#calWeek` ставится `--cal-fs-k` (во сколько раз крупнее обычного;
+  // на неё умножены размеры надписей блоков в components.css), «Список»: на `#calendarList` подменяется `--mdeditor-font-size`.
+  var FS_KEY = "calendarFontStep_v1", FS_BASE = 15.5, FS_MIN = -6, FS_MAX = 12;
+  var FS_BAR_HTML =
+    '<div class="fontsize-bar" id="calendarFontSizeBar">' +
+      '<span class="task-iconsize-dot task-iconsize-dot-s"></span>' +
+      '<input type="range" class="fontsize-bar-range" id="calendarFontSizeRange" min="' + FS_MIN + '" max="' + FS_MAX + '" step="1" value="0" aria-label="Размер текста в блоках">' +
+      '<span class="task-iconsize-dot task-iconsize-dot-l"></span>' +
+      '<span class="fontsize-bar-val" id="calendarFontSizeVal"></span>' +
+    '</div>';
+  var fsOpen = false; // ползунок раскрыт (держится при перерисовках недели/списка, сбрасывается при входе во вкладку)
+  function fsClamp(v){ return Math.max(FS_MIN, Math.min(FS_MAX, v)); }
+  function fsSaved(){
+    var v = null;
+    try{ v = localStorage.getItem(FS_KEY); }catch(e){ v = null; }
+    if(v === null || v === "") return null;
+    v = parseInt(v, 10);
+    return isFinite(v) ? fsClamp(v) : null;
+  }
+  function fsLabel(step){ return Math.round((FS_BASE + step) / FS_BASE * 100) + " %"; }
+  // подменить (или снять) размер на самих блоках; зовётся при каждой отрисовке и при движении ползунка
+  function fsApply(){
+    var s = fsSaved();
+    var wk = document.getElementById("calWeek"), ls = document.getElementById("calendarList");
+    if(wk){
+      if(s === null) wk.style.removeProperty("--cal-fs-k");
+      else wk.style.setProperty("--cal-fs-k", String(Math.round((FS_BASE + s) / FS_BASE * 1000) / 1000));
+    }
+    if(ls){
+      if(s === null) ls.style.removeProperty("--mdeditor-font-size");
+      else ls.style.setProperty("--mdeditor-font-size", (FS_BASE + s) + "px");
+    }
+  }
+  function fsBind(){
+    var btn = document.getElementById("calendarFontSizeBtn"), bar = document.getElementById("calendarFontSizeBar");
+    var range = document.getElementById("calendarFontSizeRange"), val = document.getElementById("calendarFontSizeVal");
+    if(!btn || !bar || !range) return;
+    function sync(){
+      bar.classList.toggle("open", fsOpen);
+      if(fsOpen){
+        var s = fsSaved(), st = s === null ? 0 : s;
+        range.value = String(st);
+        if(val) val.textContent = fsLabel(st);
+      }
+    }
+    btn.addEventListener("click", function(){ fsOpen = !fsOpen; sync(); });
+    range.addEventListener("input", function(){
+      var st = parseInt(range.value, 10);
+      if(!isFinite(st)) return;
+      st = fsClamp(st);
+      try{ localStorage.setItem(FS_KEY, String(st)); }catch(e){}
+      fsApply();
+      if(val) val.textContent = fsLabel(st);
+    });
+    sync();
+    fsApply();
+  }
   var fabTwoOk = false; // было ли место на две недели, когда рисовали нижний ряд (поворот экрана меняет кнопку режима)
   function fabRowHtml(){
     fabTwoOk = twoOk();
     var nm = nextMode();
-    return '<div class="mdeditor-fab-row">' +
+    return '<div class="mdeditor-fab-row fab-row-ext">' +
       '<button type="button" class="mdeditor-fab-btn" id="calendarModeBtn" title="' + (nm === "list" ? "Режим: список" : (nm === "two" ? "Режим: две недели" : "Режим: неделя")) + '">' +
         (nm === "list" ? LIST_ICON_SVG : (nm === "two" ? TWO_ICON_SVG : WEEK_ICON_SVG)) + '</button>' +
       '<button type="button" class="mdeditor-fab-btn" id="calendarTrkBtn" title="' + (trackersOn ? 'Скрыть трекеры занятий' : 'Показать трекеры занятий') + '">' + (trackersOn ? TRK_ICON_SVG : TRK_OFF_ICON_SVG) + '</button>' +
       '<button type="button" class="mdeditor-fab-btn" id="calendarHiddenBtn" title="' + eyeTitle() + '">' + (showHidden() ? EYE_ICON_SVG : EYE_OFF_ICON_SVG) + '</button>' +
       '<button type="button" class="mdeditor-fab-btn" id="calendarColorBtn" title="Цвета календаря">' + COLOR_ICON_SVG + '</button>' +
       '<button type="button" class="mdeditor-fab-btn" id="calendarSettingsBtn" title="Настройки календаря">' + GEAR_ICON_SVG + '</button>' +
+      // «Аа» — размер текста в блоках: справа от «домика» в колонке вкладок (modals.css, как «Аа» блокнота, ридера и «Сегодня»); ползунок — после ряда (FS_BAR_HTML)
+      '<span class="mdeditor-fontsize-wrap" id="calendarFontSizeWrap"><button type="button" class="mdeditor-fab-btn mdeditor-fab-btn-text" id="calendarFontSizeBtn" title="Размер текста в блоках" aria-label="Размер текста в блоках">Аа</button></span>' +
       '<button type="button" class="mdeditor-fab-btn" id="calendarAddBtn" title="Новое мероприятие">' + PLUS_ICON_SVG + '</button>' +
       (window.LTFullscreen ? window.LTFullscreen.btnHtml("calendarFullscreenBtn") : '') + // полноэкранный режим — сразу слева от «домика»
       '<button type="button" class="mdeditor-fab-btn" id="calendarHomeBtn" title="Сегодня">' + HOME_ICON_SVG + '</button>' +
-    '</div>';
+    '</div>' + FS_BAR_HTML;
   }
   function bindFab(){
+    fsBind();
     if(window.LTFullscreen) window.LTFullscreen.bind("calendarFullscreenBtn");
     document.getElementById("calendarAddBtn").addEventListener("click", function(){ weekRememberScroll(); openForm(null); });
     document.getElementById("calendarColorBtn").addEventListener("click", function(){ weekRememberScroll(); openColors(); });
@@ -2289,7 +2352,7 @@
       save(tl);
       return tid;
     },
-    render: function(){ if(extForm) closeExtForm(); importLegacy(); loadMode(); weekStart = null; weekScrollKeep = null; lastSig = sigNow(); renderMain(); },
+    render: function(){ if(extForm) closeExtForm(); fsOpen = false; importLegacy(); loadMode(); weekStart = null; weekScrollKeep = null; lastSig = sigNow(); renderMain(); },
     // данные могли измениться снаружи (пришли чужие правки группы): перерисовать текущий экран, если список изменился.
     // Открытую форму не трогаем; прокрутка сохраняется. my.js зовёт только когда вкладка «Календарь» на экране.
     // возврат в приложение (оболочка зовёт из my.js `__ltOnAppResume`): красная линия и прошедшие события — по текущему времени

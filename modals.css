@@ -1,5 +1,6 @@
 /* ===========================================================================
    modals.css
+Версия: 24.20 (15.12) — «Аа» календаря (`#calendarFontSizeWrap`, calendar.js 19.11) стоит там же, где «Аа» блокнота, ридера и «Сегодня»: вне потока ряда, справа от «домика», в колонке вкладок (в правило с `#todayFontSizeWrap` добавлен `#calendarFontSizeWrap`). Откат: modals.css 24.19.
 Версия: 24.19 (14.12)
 Версия: 24.19 (14.12) — планшет (≥601px): правый верхний угол окна снова скруглён (14px, как на телефоне и у язычков), в том числе у расширенного окна блокнота (`.notes-wide`). Прямой только когда верхний язычок вплотную к верху экрана и в полноэкранном режиме. Откат: modals.css 24.18.
 Версия: 24.18 (09.12)
@@ -1125,7 +1126,7 @@
   }
   /* «Аа» ридера книг и «Моего блокнота» (ТЗ пользователя от 19.11): вне потока ряда, справа от «домика», в колонке вкладок. В полноэкранном режиме колонки нет —
      ряд с ней сдвигается влево (.fab-row-ext выше). Ридер книги, открытой «на лету»: «Аа» скрыта, пока книга не в библиотеке (my.js снимает .lib-pending). */
-  .settings-modal-overlay.notes-wide .mdeditor-fab-row :is(#mdEditorFontSizeWrap, #bookReaderFontSizeWrap, #todayFontSizeWrap){
+  .settings-modal-overlay.notes-wide .mdeditor-fab-row :is(#mdEditorFontSizeWrap, #bookReaderFontSizeWrap, #todayFontSizeWrap, #calendarFontSizeWrap){
     position:absolute;
     bottom:0;
     inset-inline-end:calc(-1 * (var(--fab-size, 31px) + var(--fab-gap, 8px)));
