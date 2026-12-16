@@ -1,5 +1,6 @@
 /* ===========================================================================
    desk.js
+   Версия: 18.4 (16.12) — окно чтения книги замораживается, как видео: через 2 мин без касаний и прокрутки, при уходе со стола, закрытии настроек, системном «назад», после 20 с в свёрнутом приложении и после перезапуска. Ридер выгружается, остаётся снимок видимой страницы с обложкой книги по центру; нажатие — читать дальше с того же места. Убирают окно только крестик и «домик». Нужны my.js 198.1 (+ sw.js). Откат: desk.js 18.3 и my.js 198.0.
    Версия: 18.3 (16.12) — окно выбора «Карточка, книга, заметка» (вкладка «Карточки»): карточки-задачи (QR-код, который при скане создаёт задачу, тип `task`) больше не предлагаются для выкладки на стол. Уже лежащие на столе карточки не затронуты. Нужен только desk.js (+ sw.js). Откат: desk.js 18.2.
    Версия: 18.2 (16.12) — список столов: кнопка с названием и пункты одной ширины; открытый стол в списке не повторяется, остальные по алфавиту; общей подложки нет. Нужен desk.js (+ sw.js). Откат: desk.js 18.1.
    Версия: 17.10 (16.12) — видео в карточке на столе: перетаскивание за кадр, точка размера поверх плеера и чуть выступает за угол. Нужен taskfiles.js 5.8. Откат: desk.js 17.9.
@@ -2164,6 +2165,12 @@ var MAX_ZOOM = 5;
       "#deskTabRoot .desk-bookwin-grip{position:absolute;left:0;bottom:0;z-index:8;width:24px;height:24px;-ms-touch-action:none;touch-action:none;cursor:nesw-resize;opacity:.55;" +
         "background:linear-gradient(45deg,transparent 0,transparent 46%,var(--wood,#5b4a8a) 46%,var(--wood,#5b4a8a) 54%,transparent 54%,transparent 66%,var(--wood,#5b4a8a) 66%,var(--wood,#5b4a8a) 74%,transparent 74%);}" +
       "#deskTabRoot .desk-bookwin-msg{padding:22px 14px;text-align:center;font-size:15px;line-height:1.4;opacity:.8;}" +
+      "#deskTabRoot .desk-bookwin-frozen{overflow:hidden;cursor:pointer;-webkit-user-select:none;user-select:none;-webkit-tap-highlight-color:transparent;}" +
+      "#deskTabRoot .desk-bookwin-shot>img{display:block;width:100%;height:auto;}" +
+      "#deskTabRoot .desk-bookwin-cover{position:absolute;left:0;right:0;top:0;bottom:0;display:flex;align-items:center;justify-content:center;background:radial-gradient(ellipse at center,rgba(0,0,0,.45) 0,rgba(0,0,0,0) 70%);}" +
+      "#deskTabRoot .desk-bookwin-cover .item-card.desk-book{position:relative;flex:0 0 auto;width:130px;height:195px;max-height:80%;margin:0;padding:0;overflow:hidden;border-radius:6px;background:#dcd6cc;box-shadow:0 8px 24px rgba(0,0,0,.55);pointer-events:none;}" +
+      "#deskTabRoot .desk-bookwin-cover .desk-book img{display:block;width:100%;height:100%;object-fit:cover;}" +
+      "#deskTabRoot .desk-bookwin-cover .desk-book-cap{position:absolute;left:0;right:0;bottom:0;padding:18px 8px 8px;background:linear-gradient(to top,rgba(0,0,0,.8),rgba(0,0,0,0));color:#fff;font-size:13px;line-height:1.25;font-weight:600;text-align:center;overflow-wrap:anywhere;}" +
       // «i» (полноэкранная инструкция подменяет #settingsTabContent) и «во весь экран» (это про окно настроек) в окне на столе не нужны
       "#deskTabRoot .desk-bookwin #bookReaderInfoBtn,#deskTabRoot .desk-bookwin #bookReaderFullscreenBtn{display:none !important;}" +
       "#deskTabRoot .desk-pick,#deskTabRoot .desk-dlg,#deskTabRoot .desk-tp,#deskTabRoot .desk-plus,#deskTabRoot .desk-texpop,#deskTabRoot .desk-pal,#deskTabRoot .desk-fs,#deskTabRoot .desk-dbar{z-index:100002;}";
@@ -5454,6 +5461,13 @@ var MAX_ZOOM = 5;
   var BOOKWIN_MIN_W = 250, BOOKWIN_MIN_H = 240;
   var bookWin = null;                   // { ref, el, body, g:{x,y,w,h} в px } — окно открыто
   var bookWinTouchAt = 0;               // последнее касание окна: эмулированные после него события мыши игнорируем
+  // 18.4: заморозка. Ридер выгружается, в окне остаётся статичный снимок видимой страницы и обложка книги; нажатие — читать дальше.
+  // Окно исчезает только по крестику и «домику»; что оно открыто и что в нём было — в localStorage (только это устройство).
+  var BOOKFROZEN_KEY = "deskBookFrozen_v1"; // { ref, t, shot }
+  var BOOK_IDLE_MS = 120000;            // столько без касаний и прокрутки — книгу не читают
+  var BOOK_AWAY_MS = 20000;             // приложение было свёрнуто дольше — по возвращении книга заморожена
+  var BOOK_SHOT_MAX = 400000;           // предел разметки снимка, знаков
+  var bookIdleT = 0, bookShotT = 0, bookLastAct = 0, bookHiddenAt = 0, bookWatchBound = false;
 
   function bookWinLoad(){
     try{
@@ -5501,9 +5515,14 @@ var MAX_ZOOM = 5;
   function bookWinFit(save){
     var a = bookWinArea();
     if(!a || !bookWin) return;
-    bookWin.g = bookWinClamp(bookWin.g, a);
+    // без сохранения — место и размер берём заново из записанных долей: пока стол не разложился, окно могло получиться меньше
+    bookWin.g = save ? bookWinClamp(bookWin.g, a) : bookWinGeom(a);
     bookWinApply();
     if(save) bookWinStore();
+  }
+  function bookWinGeom(a){
+    var s = bookWinLoad();
+    return bookWinClamp(s ? { x: s.x * a.w, y: s.y * a.h, w: s.w * a.w, h: s.h * a.h } : bookWinDefault(a), a);
   }
   function bookWinPtr(e){
     var t = (e.touches && e.touches[0]) || (e.changedTouches && e.changedTouches[0]) || e;
@@ -5559,20 +5578,231 @@ var MAX_ZOOM = 5;
     if(w && w.el && w.el.parentNode) w.el.parentNode.removeChild(w.el);
     if(bookWin === w) bookWin = null;
   }
+  // ---- 18.4: заморозка окна чтения
+  function bookSaveRec(w){
+    var rec = { ref: w.ref, t: w.t, shot: w.shot || null };
+    try{ localStorage.setItem(BOOKFROZEN_KEY, JSON.stringify(rec)); }
+    catch(e){ rec.shot = null; try{ localStorage.setItem(BOOKFROZEN_KEY, JSON.stringify(rec)); }catch(e2){} } // место кончилось — без снимка
+  }
+  function bookLoadRec(){
+    try{
+      var o = JSON.parse(localStorage.getItem(BOOKFROZEN_KEY) || "null");
+      if(o && typeof o.ref === "string" && o.ref) return o;
+    }catch(e){}
+    return null;
+  }
+  var SHOT_PROPS = ["font-family","font-size","font-weight","font-style","line-height","letter-spacing","text-align","text-indent","text-transform","text-decoration","vertical-align","white-space","overflow-wrap","hyphens","color","background-color","margin-top","margin-bottom","margin-left","margin-right","padding-top","padding-bottom","padding-left","padding-right"];
+  function smallImage(img, maxW){
+    try{
+      var nw = img.naturalWidth || img.width, nh = img.naturalHeight || img.height;
+      if(!(nw > 0) || !(nh > 0)) return "";
+      var k = Math.min(1, maxW / nw), c = document.createElement("canvas");
+      c.width = Math.max(1, Math.round(nw * k)); c.height = Math.max(1, Math.round(nh * k));
+      c.getContext("2d").drawImage(img, 0, 0, c.width, c.height);
+      return c.toDataURL("image/jpeg", 0.7);
+    }catch(e){ return ""; }
+  }
+  // Копия куска текста без классов и id (чтобы ридер не принял снимок за открытую книгу): вид перенесён в style
+  function shotNode(src){
+    if(src.nodeType === 3) return document.createTextNode(src.nodeValue);
+    if(src.nodeType !== 1) return null;
+    var tag = src.tagName.toLowerCase();
+    if(tag === "button" || tag === "input" || tag === "script" || tag === "svg") return null;
+    var cs = window.getComputedStyle(src);
+    if(cs.display === "none" || cs.position === "absolute" || cs.position === "fixed") return null;
+    var el = document.createElement(tag === "a" ? "span" : tag);
+    var par = src.parentNode && src.parentNode.nodeType === 1 ? window.getComputedStyle(src.parentNode) : null;
+    var st = "";
+    for(var i = 0; i < SHOT_PROPS.length; i++){
+      var p = SHOT_PROPS[i], v = cs.getPropertyValue(p);
+      if(!v) continue;
+      if(/^(margin|padding)/.test(p)){ if(v === "0px") continue; }
+      else if(p === "background-color"){ if(v === "transparent" || v === "rgba(0, 0, 0, 0)") continue; }
+      else if(par && par.getPropertyValue(p) === v && src.getAttribute("data-blk") === null) continue;
+      st += p + ":" + v + ";";
+    }
+    if(st) el.setAttribute("style", st);
+    if(tag === "img"){
+      var url = smallImage(src, 640);
+      if(!url) return null;
+      el.setAttribute("src", url);
+      el.setAttribute("style", st + "max-width:100%;width:" + Math.round(src.getBoundingClientRect().width) + "px;height:auto;");
+      return el;
+    }
+    var bf = window.getComputedStyle(src, "::before"); // абзацный отступ ридера — пустой ::before, стилями его не скопировать
+    if(bf && bf.display === "inline-block" && parseFloat(bf.width) > 0){
+      var ind = document.createElement("span");
+      ind.setAttribute("style", "display:inline-block;width:" + bf.width + ";");
+      el.appendChild(ind);
+    }
+    for(var n = src.firstChild; n; n = n.nextSibling){ var c = shotNode(n); if(c) el.appendChild(c); }
+    return el;
+  }
+  // Снимок того, что сейчас видно в окне: страницы PDF — одной картинкой, текст — только видимые абзацы. null — снимать нечего
+  function bookShot(body){
+    var br = body.getBoundingClientRect();
+    if(!(br.width > 0) || !(br.height > 0)) return null;
+    var seen = function(e){ var r = e.getBoundingClientRect(); return r.bottom > br.top && r.top < br.bottom && r.height > 0; };
+    var i;
+    if(body.querySelector("#pdfPagesRoot")){
+      var k = Math.min(2, 720 / br.width), c = document.createElement("canvas"), drawn = 0;
+      c.width = Math.round(br.width * k); c.height = Math.round(br.height * k);
+      var ctx = c.getContext("2d");
+      ctx.fillStyle = "#777"; ctx.fillRect(0, 0, c.width, c.height);
+      var pics = body.querySelectorAll("#pdfPagesRoot canvas, #pdfPagesRoot img");
+      for(i = 0; i < pics.length; i++){
+        if(!seen(pics[i])) continue;
+        var r = pics[i].getBoundingClientRect();
+        try{ ctx.drawImage(pics[i], (r.left - br.left) * k, (r.top - br.top) * k, r.width * k, r.height * k); drawn++; }catch(e){}
+      }
+      return drawn ? { img: c.toDataURL("image/jpeg", 0.7) } : null;
+    }
+    var root = body.querySelector("#bookReaderTextRoot");
+    if(!root || root.style.visibility === "hidden") return null; // ещё собирается
+    var BLOCK = ".book-reader-p, .book-reader-image-wrap", list = [];
+    var parts = root.querySelectorAll(".book-reader-chapter-title, .book-reader-seg");
+    for(i = 0; i < parts.length; i++){
+      if(!seen(parts[i])) continue;
+      if(!parts[i].classList.contains("book-reader-seg")){ list.push(parts[i]); continue; }
+      var bl = parts[i].querySelectorAll(BLOCK);
+      for(var j = 0; j < bl.length; j++) if(seen(bl[j])) list.push(bl[j]);
+    }
+    if(!parts.length) Array.prototype.forEach.call(root.querySelectorAll(BLOCK), function(b){ if(seen(b)) list.push(b); });
+    if(!list.length) return null;
+    var box = document.createElement("div"), first = list[0].getBoundingClientRect(), rr = root.getBoundingClientRect();
+    var rs = window.getComputedStyle(root);
+    var padL = Math.max(0, Math.round(rr.left - br.left + (parseFloat(rs.paddingLeft) || 0)));
+    var padR = Math.max(0, Math.round(br.right - rr.right + (parseFloat(rs.paddingRight) || 0)));
+    for(i = 0; i < list.length; i++){
+      var node = shotNode(list[i]);
+      if(!node) continue;
+      box.appendChild(node);
+      if(box.innerHTML.length > BOOK_SHOT_MAX){ box.removeChild(node); break; }
+    }
+    var mt = Math.round(first.top - br.top - (parseFloat(window.getComputedStyle(list[0]).marginTop) || 0));
+    return { html: box.innerHTML, top: mt, l: padL, r: padR };
+  }
+  function bookWinCapture(w){
+    if(!w || w.frozen) return;
+    try{ var s = bookShot(w.body); if(s){ w.shot = s; bookSaveRec(w); } }catch(e){ dlog("снимок книги не снят: " + (e && e.message ? e.message : e)); }
+  }
+  function bookWinStopTimers(){
+    if(bookIdleT){ clearTimeout(bookIdleT); bookIdleT = 0; }
+    if(bookShotT){ clearTimeout(bookShotT); bookShotT = 0; }
+  }
+  function bookWinIdleArm(ms){
+    if(bookIdleT) clearTimeout(bookIdleT);
+    bookIdleT = setTimeout(function(){
+      bookIdleT = 0;
+      if(!bookWin || bookWin.frozen || document.visibilityState === "hidden") return; // свёрнуто — разберётся возвращение
+      var left = BOOK_IDLE_MS - (Date.now() - bookLastAct), ae = document.activeElement;
+      if(ae && (ae.tagName === "INPUT" || ae.tagName === "TEXTAREA" || ae.isContentEditable)) left = Math.max(left, BOOK_IDLE_MS); // печатают
+      if(left > 0) bookWinIdleArm(left); else freezeBookWin();
+    }, ms);
+  }
+  // Всё, что делают не на самом столе (окно книги и открытые из него диалоги), — чтение
+  function bookWinActivity(e){
+    if(!bookWin || bookWin.frozen) return;
+    var t = e && e.target, stage = stageEl();
+    if(stage && t && t.nodeType === 1 && stage.contains(t)) return;
+    bookLastAct = Date.now();
+    if(e.type === "scroll" && t === bookWin.body){
+      if(bookShotT) clearTimeout(bookShotT);
+      bookShotT = setTimeout(function(){ bookShotT = 0; bookWinCapture(bookWin); }, 1500);
+    }
+  }
+  function bookWinWatch(){
+    if(bookWatchBound) return;
+    bookWatchBound = true;
+    ["touchstart","touchmove","mousedown","keydown","wheel","scroll"].forEach(function(n){ document.addEventListener(n, bookWinActivity, { capture: true, passive: true }); });
+    document.addEventListener("visibilitychange", function(){
+      if(!bookWin || bookWin.frozen) return;
+      if(document.visibilityState === "hidden"){ bookHiddenAt = Date.now(); bookWinCapture(bookWin); return; }
+      if(bookHiddenAt && Date.now() - bookHiddenAt > BOOK_AWAY_MS) freezeBookWin();
+      else { bookLastAct = Date.now(); bookWinIdleArm(BOOK_IDLE_MS); }
+      bookHiddenAt = 0;
+    });
+    window.addEventListener("pagehide", function(){ bookWinCapture(bookWin); });
+  }
+  // Новое тело окна: прежнее вместе с ридером и его слушателями уходит из документа
+  function bookWinNewBody(w, cls){
+    var body = document.createElement("div");
+    body.className = "desk-bookwin-body" + (cls ? " " + cls : "");
+    w.body.parentNode.replaceChild(body, w.body);
+    w.body = body;
+    return body;
+  }
+  function bookWinShowFrozen(w){
+    if(!w || w.frozen || bookWin !== w) return;
+    w.frozen = true;
+    bookWinStopTimers();
+    var body = bookWinNewBody(w, "desk-bookwin-frozen"), s = w.shot;
+    var shot = document.createElement("div");
+    shot.className = "desk-bookwin-shot";
+    if(s && s.img){
+      var pic = document.createElement("img");
+      pic.alt = ""; pic.src = s.img;
+      shot.appendChild(pic);
+    } else if(s && s.html){
+      shot.style.cssText = "margin-top:" + (s.top || 0) + "px;padding:0 " + (s.r || 0) + "px 0 " + (s.l || 0) + "px;";
+      shot.innerHTML = s.html;
+    }
+    var cover = document.createElement("div");
+    cover.className = "desk-bookwin-cover";
+    cover.title = "Читать дальше";
+    body.appendChild(shot);
+    body.appendChild(cover);
+    if(deps && typeof deps.cardNode === "function") deps.cardNode("book", w.ref, function(node){ if(node) cover.appendChild(node); });
+    body.addEventListener("click", function(e){ e.preventDefault(); e.stopPropagation(); bookWinResume(w, true); });
+    bookSaveRec(w);
+  }
+  function freezeBookWin(){
+    var w = bookWin;
+    if(!w || w.frozen) return;
+    bookWinCapture(w);
+    if(deps && typeof deps.closeBook === "function"){ try{ deps.closeBook(); }catch(e){} } // ридер сохраняет место чтения
+    bookWinShowFrozen(w); // ридер мог ещё не успеть открыться — тогда onClose не было
+  }
+  // Открыть ридер в окне: впервые или из заморозки (resume)
+  function bookWinResume(w, resume){
+    if(bookWin !== w || !deps || typeof deps.openBook !== "function") return;
+    w.frozen = false;
+    var body = bookWinNewBody(w, "");
+    body.innerHTML = '<div class="desk-bookwin-msg">Открываю…</div>';
+    bookSaveRec(w);
+    bookLastAct = Date.now();
+    bookWinIdleArm(BOOK_IDLE_MS);
+    var alive = function(){ return bookWin === w && w.body === body; };
+    deps.openBook(w.ref, body, {
+      resume: !!resume,
+      alive: alive,
+      beforeClose: function(byUser){ if(!byUser && alive()) bookWinCapture(w); },
+      onClose: function(byUser){ if(!alive()) return; if(byUser) bookWinDrop(w); else bookWinShowFrozen(w); }
+    }, function(ok, msg){
+      if(ok || !alive()) return;
+      body.innerHTML = "";
+      var m = document.createElement("div");
+      m.className = "desk-bookwin-msg";
+      m.textContent = msg || "Не удалось открыть книгу.";
+      body.appendChild(m);
+    });
+  }
+  function bookWinDrop(w){ // книгу закрыл человек: окна и записи о нём больше нет
+    if(bookWin !== w) return;
+    bookWinStopTimers();
+    try{ localStorage.removeItem(BOOKFROZEN_KEY); }catch(e){}
+    bookWinGone(w);
+  }
   function closeBookWin(){
     var w = bookWin;
     if(!w) return;
-    if(deps && typeof deps.closeBook === "function"){ try{ deps.closeBook(); }catch(e){} } // ридер сохраняет место чтения; его onClose убирает окно
-    bookWinGone(w);
+    if(!w.frozen && deps && typeof deps.closeBook === "function"){ try{ deps.closeBook(true); }catch(e){} } // ридер сохраняет место чтения
+    bookWinDrop(w);
   }
-  function openBookWin(it){
-    if(!deps || typeof deps.openBook !== "function") return;
+  function bookWinMake(ref, title){
     var root = rootEl(), a = bookWinArea();
-    if(!root || !a) return;
-    if(bookWin && bookWin.ref === it.ref) return; // эта книга уже открыта в окне
-    if(bookWin) closeBookWin();
-    var s = bookWinLoad(), g = s ? { x: s.x * a.w, y: s.y * a.h, w: s.w * a.w, h: s.h * a.h } : bookWinDefault(a);
-    g = bookWinClamp(g, a);
+    if(!root || !a) return null;
+    var g = bookWinGeom(a);
     var el = document.createElement("div");
     el.className = "desk-bookwin";
     el.id = "deskBookWin";
@@ -5580,24 +5810,40 @@ var MAX_ZOOM = 5;
         '<button type="button" class="desk-bookwin-x" id="deskBookWinX" title="Закрыть книгу">\u00d7</button></div>' +
       '<div class="desk-bookwin-body"></div>' +
       '<div class="desk-bookwin-grip" title="Размер окна"></div>';
-    el.querySelector(".desk-bookwin-title").textContent = it.t || "Книга";
-    var body = el.querySelector(".desk-bookwin-body");
-    body.innerHTML = '<div class="desk-bookwin-msg">Открываю…</div>';
+    el.querySelector(".desk-bookwin-title").textContent = title || "Книга";
     root.appendChild(el);
-    var mine = { ref: it.ref, el: el, body: body, g: g };
-    bookWin = mine;
+    var w = { ref: ref, t: title || "", el: el, body: el.querySelector(".desk-bookwin-body"), g: g, frozen: false, shot: null };
+    bookWin = w;
     bookWinApply();
     bindBookWinDrag(el.querySelector(".desk-bookwin-head"), "move");
     bindBookWinDrag(el.querySelector(".desk-bookwin-grip"), "size");
     el.querySelector(".desk-bookwin-x").addEventListener("click", function(){ closeBookWin(); });
-    deps.openBook(it.ref, body, { onClose: function(){ bookWinGone(mine); } }, function(ok, msg){
-      if(ok || bookWin !== mine) return;
-      body.innerHTML = "";
-      var m = document.createElement("div");
-      m.className = "desk-bookwin-msg";
-      m.textContent = msg || "Не удалось открыть книгу.";
-      body.appendChild(m);
-    });
+    bookWinWatch();
+    return w;
+  }
+  function openBookWin(it){
+    if(!deps || typeof deps.openBook !== "function") return;
+    if(bookWin && bookWin.ref === it.ref){ if(bookWin.frozen) bookWinResume(bookWin, true); return; } // эта книга уже в окне
+    if(bookWin) closeBookWin();
+    var w = bookWinMake(it.ref, it.t);
+    if(w) bookWinResume(w, false);
+  }
+  // Стол рисуется заново: прежнее окно убираем (запись о нём остаётся), после отрисовки возвращаем замороженным
+  function bookWinDetach(){
+    var w = bookWin;
+    if(!w) return;
+    freezeBookWin();
+    bookWinStopTimers();
+    bookWinGone(w);
+  }
+  function bookWinRestore(){
+    var rec = bookLoadRec();
+    if(!rec || bookWin) return;
+    var w = bookWinMake(rec.ref, rec.t);
+    if(!w) return;
+    w.shot = rec.shot || null;
+    bookWinShowFrozen(w);
+    [80, 400, 1200].forEach(function(ms){ setTimeout(function(){ if(bookWin === w) bookWinFit(false); }, ms); }); // стол ещё раскладывается
   }
   // нажатие на карточку-книгу (без сдвига и недолгое) — читать на столе; удержание и перетаскивание книгу не открывают
   function bookTap(id, t0){
@@ -5715,7 +5961,7 @@ var MAX_ZOOM = 5;
   }
 
   function renderSettingsTabDesk(){
-    if(bookWin) closeBookWin(); // 18.0: окно чтения принадлежит прежней разметке стола
+    bookWinDetach(); // 18.0: окно чтения принадлежит прежней разметке стола; 18.4: оно не теряется
     if(!data) data = loadData();
     pickOpen = false;
     pickData = null;
@@ -5768,6 +6014,7 @@ var MAX_ZOOM = 5;
         }
       }
     }catch(e){}
+    bookWinRestore(); // 18.4: окно книги — замороженным, как оставили
     // размеры стола известны только после раскладки окна — подгоняем картинки ещё раз
     setTimeout(function(){ if(rootEl()) relayout(); }, 60);
     grabKeyboardFocus();

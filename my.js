@@ -2,6 +2,7 @@
    my.js
    Основная логика приложения «График чтения Библии»
     Версия: 198.1 (16.12) — сообщения вместо `alert()` — тост вверху окна: `window.ltSay(текст)` (тот же `showShortToast`, что и у остальных сообщений приложения; без `ltSay` — прежний `alert`). Заменены короткие предупреждения («Отметьте хотя бы один пункт…», «Не удалось собрать архив…»); длинные важные (синхронизация отключена, файлы не вошли в архив) остались окнами. Откат: my.js 198.0.
+    Версия: 198.1 (16.12) — окно книги на столе замораживается вместо закрытия (desk.js 18.4): ридер сообщает столу до разбора (`beforeClose`), «домик» помечается как закрытие человеком (`closeDeskBookReader(true)`), из заморозки книга открывается на последнем месте (`resume`), а не на основной закладке. Откат: my.js 198.0 и desk.js 18.3.
     Версия: 198.0 (16.12) — книги читаются на «Столе» (desk.js 18.0): нажатие на карточку-книгу открывает плавающее окно, в котором работает ТОТ ЖЕ ридер, что на вкладке «Мои книги». Ридер больше не привязан жёстко к `#settingsTabContent`: он рисуется в «хозяине» — `bookReaderHost` (тело окна на столе; null — как раньше, вкладка), а все места, где он искал контейнер (`openBookReader`/`renderBookReader`, позиция чтения, закладки, подчёркивания, метки, смена режима и размера шрифта, переносы слов), берут его через `readerBox()`. Поэтому любая правка логики книг действует и на столе. Новое: `openDeskBookReader(ref, host, hooks, cb)` (открывает по id книги из карточки, как по нажатию в списке: основная закладка, иначе последнее место) и `closeDeskBookReader()` (сохраняет место и основную закладку, снимает слушатели, возвращает книгу вкладки «Мои книги», которую окно вытеснило из памяти). Окно закрывают: «домик» ридера, системное «назад» (шаг `AppNav`, помечается `__navSkip`, если окно закрыли иначе), уход со «Стола» на другую вкладку (`switchSettingsTab`), закрытие окна настроек (`closeSettingsModal`), открытие другой книги где-либо (`openBookReader`). Книга, открытая на столе, не становится «последней открытой» вкладки «Мои книги». Нужны my.js, desk.js 18.0 (+ sw.js). Откат: my.js 197.5 и desk.js 17.11.
     Версия: 197.5 (16.12) — «Карта дней года» больше не вкладка (её язычок убран из ряда «Статистика»): она открывается кнопкой в нижнем ряду экрана «Сегодня» (today.js 26.3, `openYearMapFromToday`) на этом же месте, то же содержимое, что было на вкладке; «назад» возвращает на «Сегодня» (тот же день и место ленты). Пункт «Карта дней года» в списке единого экрана карт остался. Откат: my.js 197.4, today.js 26.2.
     Версия: 197.4 (16.12) — все тосты приложения рисуются в верхней части экрана и держатся вдвое короче (`showShortToast`, тост общих задач); «Скопировано» — тот же тост приложения, а не системный; `window.LTShortToast` для оболочки. Откат: my.js 197.3.
@@ -17067,10 +17068,13 @@
   var deskReaderHooks = null;  // { onClose } от стола
   var deskReaderNavFn = null;  // шаг «назад» этого окна (AppNav)
   // Открыть книгу в окне на столе. ref — id книги в виджете (bookWidgetId), host — тело окна, cb(ok, сообщение) — по готовности/ошибке.
+  // hooks (198.1): alive() — окно ещё ждёт книгу; resume — возвращаемся из заморозки (последнее место, а не основная закладка);
+  // beforeClose(user) — до разбора ридера (стол снимает «стоп-кадр»); onClose(user) — user=true: книгу закрыл человек («домик»).
   function openDeskBookReader(ref, host, hooks, cb){
     listBooksEntries().then(function(its){
       var hit = null;
       its.forEach(function(it){ if(!hit && bookWidgetId(it) === ref) hit = it; });
+      if(hooks && hooks.alive && !hooks.alive()) return; // окно уже закрыли или заморозили, пока искали книгу
       if(!hit){ if(cb) cb(false, "Этой книги нет на этом устройстве."); return; }
       if(bookReaderHost) closeDeskBookReader();
       deskReaderGen++;
@@ -17082,7 +17086,7 @@
       bookReaderHost = host;
       deskReaderHooks = hooks || null;
       // как при нажатии на книгу в списке «Мои книги»: основная закладка; нет её — последнее место (его openBookReader берёт сам)
-      var mainBm = hit.hash ? getMainBookBookmark(hit.hash) : null;
+      var mainBm = (hit.hash && !(hooks && hooks.resume)) ? getMainBookBookmark(hit.hash) : null;
       var mainPos = (mainBm && mainBm.position) ? mainBm.position : null;
       var p = openBookReader(hit.name, mainPos ? function(){ return mainPos; } : null, { desk: true });
       if(cb) cb(true, "");
@@ -17090,9 +17094,10 @@
     }).catch(function(e){ if(cb) cb(false, "Не удалось открыть книгу: " + (e && e.message ? e.message : e)); });
   }
   // Закрыть окно чтения на столе: место сохраняется (как при уходе с вкладки «Мои книги»), книга вкладки «Мои книги» возвращается.
-  function closeDeskBookReader(){
+  function closeDeskBookReader(byUser){
     if(!bookReaderHost) return;
     var host = bookReaderHost, hooks = deskReaderHooks, saved = deskReaderSaved;
+    if(hooks && hooks.beforeClose){ try{ hooks.beforeClose(byUser === true); }catch(eBefore){} }
     try{
       if(bookReaderState){
         if(bookReaderState.pdf){
@@ -17118,7 +17123,7 @@
     deskReaderSaved = null;
     if(deskReaderNavFn){ deskReaderNavFn.__navSkip = true; deskReaderNavFn = null; } // запись «назад» остаётся в стеке, но будет пропущена
     if(saved){ bookReaderState = saved.state; bookReaderOwnerTab = saved.owner; }
-    if(hooks && hooks.onClose){ try{ hooks.onClose(); }catch(eHook){} }
+    if(hooks && hooks.onClose){ try{ hooks.onClose(byUser === true); }catch(eHook){} }
   }
   // Теперь каждый вызов renderBookReaderText берёт следующий номер, а его тик сверяется с текущим
   // значением перед КАЖДЫМ шагом — если номер уже не совпадает (стартовал более новый рендер),
@@ -18656,7 +18661,7 @@
     var homeBtn = document.getElementById("bookReaderHomeBtn");
     if(homeBtn){
       homeBtn.addEventListener("click", function(){
-        if(bookReaderHost){ closeDeskBookReader(); return; } // на столе «домик» закрывает окно чтения
+        if(bookReaderHost){ closeDeskBookReader(true); return; } // на столе «домик» закрывает окно чтения
         var snapshot = bookReaderState;
         leavePdfView();
         window.AppNav.push(function(){
@@ -18866,7 +18871,7 @@
     var homeBtn = document.getElementById("bookReaderHomeBtn");
     if(homeBtn){
       homeBtn.addEventListener("click", function(){
-        if(bookReaderHost){ closeDeskBookReader(); return; } // на столе «домик» закрывает окно чтения
+        if(bookReaderHost){ closeDeskBookReader(true); return; } // на столе «домик» закрывает окно чтения
         // ридер ИПКД: «домик» ведёт на вкладку «Книги» (список) обычным переключением — switchSettingsTab сам сохраняет место и закладку
         if(bookReaderOwnerTab === IPKD_TAB_KEY){ openBooksListFromIpkd(); return; }
         // renderSettingsTabBooks() ниже, в отличие от renderBookReader(), не снимает слушатель
