@@ -1,5 +1,6 @@
 /* ===========================================================================
    desk.js
+   Версия: 18.2 (16.12) — список столов: кнопка с названием и пункты одной ширины; открытый стол в списке не повторяется, остальные по алфавиту; общей подложки нет. Нужен desk.js (+ sw.js). Откат: desk.js 18.1.
    Версия: 17.10 (16.12) — видео в карточке на столе: перетаскивание за кадр, точка размера поверх плеера и чуть выступает за угол. Нужен taskfiles.js 5.8. Откат: desk.js 17.9.
    Версия: 18.1 (16.12) — (1) название стола на кнопке выбора длиннее 20 букв — первые 20 и «…» (было 10). (2) Порядок кнопок нижнего ряда: справа налево — название стола (раскрывающийся список), «+», «Рисование» (фигуры), «Аа», «во весь экран»; всё остальное (новая задача, текстура, корзина страницы, кнопки выбранного предмета/рисунка) — левее. Кнопки «Рисование» и «+» вынесены в отдельную группу `deskMainTools` (прячется, пока выбран предмет или рисунок, как и прежняя `deskPageTools`). (3) Сообщения стола (`toast`) показываются тем же верхним тостом приложения (`LTShortToast`, my.js), своя плашка осталась запасным вариантом. Нужен только desk.js (+ sw.js). Откат: desk.js 18.0.
    Версия: 18.0 (16.12) — книги читаются прямо на столе: нажатие (без сдвига, недолгое) на карточку-книгу открывает книгу в плавающем окне поверх стола. Окно — не копия ридера, а тот же самый ридер «Мои книги» (my.js 198.0: `openDeskBookReader` рисует его в теле окна вместо `#settingsTabContent`, везде, где ридер искал контейнер, теперь `readerBox()`), поэтому нижний ряд кнопок, главы, закладки, подчёркивания, размер шрифта, PDF страницами и сохранение места чтения работают так же и меняются вместе с книгами. «Домик» в окне закрывает его, системное «назад», уход со стола и закрытие окна настроек — тоже (место чтения при этом сохраняется). Окно двигается за заголовок, размер меняется угловой ручкой слева внизу, положение и размер запоминаются на этом устройстве (`deskBookWin_v1`, в облако не идут). Одно окно: нажатие на другую книгу заменяет прежнюю. Книга, открытая на вкладке «Мои книги», при этом не теряется — возвращается после закрытия окна. Нужны desk.js, my.js 198.0 (+ sw.js). Откат: desk.js 17.11 и my.js 197.5.
@@ -2050,17 +2051,18 @@ var MAX_ZOOM = 5;
       "#deskTabRoot .desk-dlg-btns button.ok{background:#7F00FF;border-color:#7F00FF;color:#fff;}" +
       "#deskTabRoot .desk-ib.desk-pgname{width:auto;min-width:var(--fab-size,30px);padding:0 11px;font-size:14px;font-weight:600;line-height:1;font-family:inherit;white-space:nowrap;}" +
       "#deskTabRoot .desk-ib.desk-pgname.empty:not(.on){color:#ff4d52;border-color:#ff4d52;}" +
-      "#deskTabRoot .desk-pgpop{position:absolute;left:0;bottom:calc(var(--fab-size,30px) + var(--fab-gap,8px) * 2 + 4px);z-index:7;display:none;box-sizing:border-box;min-width:150px;max-width:calc(100% - 16px);max-height:442px;max-height:min(442px,calc(100% - 90px));\
-        border-radius:10px;border:1px solid var(--groove-shadow,rgba(0,0,0,.35));background:#fffef8;box-shadow:0 2px 8px rgba(0,0,0,.35);overflow:hidden;}" +
+      "#deskTabRoot .desk-pgpop{position:absolute;left:0;bottom:calc(var(--fab-size,30px) + var(--fab-gap,8px) + 2px);z-index:7;display:none;box-sizing:border-box;max-width:calc(100% - 16px);max-height:442px;max-height:min(442px,calc(100% - 90px));overflow:hidden;pointer-events:none;}" +
       "#deskTabRoot .desk-pgpop.on{display:flex;flex-direction:column;}" +
       "#deskTabRoot .desk-pgpop.up{bottom:calc(var(--fab-size,30px) * 2 + var(--fab-gap,8px) * 3 + 4px);}" +
-      "#deskTabRoot .desk-pgpop-list{position:relative;flex:1 1 auto;min-height:0;box-sizing:border-box;padding:4px;overflow-y:auto;-webkit-overflow-scrolling:touch;overscroll-behavior:contain;-ms-touch-action:pan-y;touch-action:pan-y;}" +
+      "#deskTabRoot .desk-pgpop-list{position:relative;flex:1 1 auto;min-height:0;box-sizing:border-box;pointer-events:auto;overflow-y:auto;-webkit-overflow-scrolling:touch;overscroll-behavior:contain;-ms-touch-action:pan-y;touch-action:pan-y;}" +
       "#deskTabRoot .desk-pgrow{display:block;width:100%;height:34px;min-height:34px;margin:0 0 2px;padding:0 14px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}" +
       "#deskTabRoot .desk-pgrow:last-child{margin-bottom:0;}" +
+      "#deskTabRoot .desk-ib.desk-pgname.fit{padding:0 14px;overflow:hidden;text-overflow:ellipsis;text-align:left;}" +
+      "#deskTabRoot .desk-pgprobe{position:absolute;left:0;top:0;width:auto;visibility:hidden;pointer-events:none;}" +
       "#deskTabRoot .desk-pgpop-hint{position:absolute;left:0;right:0;height:28px;display:none;align-items:center;justify-content:center;color:#7F00FF;pointer-events:none;}" +
-      "#deskTabRoot .desk-pgpop-hint svg{width:20px;height:20px;}" +
-      "#deskTabRoot .desk-pgpop-hint.hup{top:0;background:linear-gradient(#fffef8 35%,rgba(255,254,248,0));align-items:flex-start;}" +
-      "#deskTabRoot .desk-pgpop-hint.hdn{bottom:0;background:linear-gradient(rgba(255,254,248,0),#fffef8 65%);align-items:flex-end;}" +
+      "#deskTabRoot .desk-pgpop-hint svg{width:20px;height:20px;box-sizing:border-box;padding:2px;border-radius:50%;background:#fffef8;box-shadow:0 1px 4px rgba(0,0,0,.4);}" +
+      "#deskTabRoot .desk-pgpop-hint.hup{top:0;}" +
+      "#deskTabRoot .desk-pgpop-hint.hdn{bottom:0;}" +
       "#deskTabRoot .desk-pgpop.can-up .desk-pgpop-hint.hup{display:flex;}" +
       "#deskTabRoot .desk-pgpop.can-dn .desk-pgpop-hint.hdn{display:flex;}" +
       "#deskTabRoot .desk-pgpop-hint.hup svg{-webkit-animation:deskPgNudgeUp 1.1s ease-in-out infinite;animation:deskPgNudgeUp 1.1s ease-in-out infinite;}" +
@@ -2631,8 +2633,9 @@ var MAX_ZOOM = 5;
       nb.title = "Стол: " + full + " — выбрать другой";
       var emp = !page().lst && !!projectName(page()) && !liveTaskCount(page()); // красное название: у проекта на столе нет ни одной задачи
       nb.className = "desk-ib desk-pgname" + (pgOpen ? " on" : "") + (emp ? " empty" : "");
+      fitPgWidth();
     }
-    if(pgOpen) buildPgList();
+    if(pgOpen){ buildPgList(); placePgPop(); }
     var em = q("deskEmpty");
     if(em) em.style.display = (page().items.length || page().marks.length) ? "none" : "";
     var tb = q("deskAddTaskBtn");
@@ -4221,27 +4224,53 @@ var MAX_ZOOM = 5;
     pop.classList.toggle("can-up", up);
     pop.classList.toggle("can-dn", dn);
   }
-  function buildPgList(){ // нижний стол списка — первый (как нижний проект во вкладке «Projects»), выше — следующие
+  function fitPgWidth(){ // кнопка и пункты списка — одной ширины: по самому длинному названию
+    var btn = q("deskPageNameBtn"), root = rootEl();
+    if(!btn || !root || !data) return;
+    var probe = document.createElement("button"), w = 0;
+    root.appendChild(probe);
+    for(var i = 0; i < data.pages.length; i++){
+      var pg = data.pages[i];
+      if(pageHidden(pg) && i !== data.cur) continue;
+      var name = shortDeskName(deskTitle(pg));
+      probe.textContent = name;
+      probe.className = "desk-mi desk-pgrow desk-pgprobe";
+      w = Math.max(w, probe.offsetWidth);
+      probe.className = "desk-ib desk-pgname desk-pgprobe";
+      w = Math.max(w, probe.offsetWidth + 6); // у кнопки в списке поля 14px вместо 11px
+    }
+    root.removeChild(probe);
+    if(!w) return; // вкладка не на экране — мерить нечего
+    w = Math.min(w, root.clientWidth - 16);
+    btn.style.width = w + "px";
+    btn.classList.add("fit");
+  }
+  function buildPgList(){ // все столы, кроме открытого (он на самой кнопке), по алфавиту
     var list = q("deskPgList");
     if(!list || !data) return;
-    var html = "";
-    for(var i = data.pages.length - 1; i >= 0; i--){
+    var rows = [];
+    for(var i = 0; i < data.pages.length; i++){
       var pg = data.pages[i];
-      if(pageHidden(pg)) continue;
-      html += '<button type="button" class="desk-mi desk-pgrow' + (i === data.cur ? " on" : "") + '" data-pg="' + esc(pg.id) + '">' + esc(deskTitle(pg)) + '</button>';
+      if(i === data.cur || pageHidden(pg)) continue;
+      rows.push({ id: pg.id, name: deskTitle(pg) });
+    }
+    rows.sort(function(a, b){ return a.name.localeCompare(b.name, "ru", { numeric: true, sensitivity: "base" }); });
+    var html = "";
+    for(var k = 0; k < rows.length; k++){
+      html += '<button type="button" class="desk-mi desk-pgrow" data-pg="' + esc(rows[k].id) + '">' + esc(shortDeskName(rows[k].name)) + '</button>';
     }
     var keep = list.scrollTop;
     list.innerHTML = html;
     list.scrollTop = keep;
     pgHint();
   }
-  function placePgPop(){
+  function placePgPop(){ // ровно над кнопкой: та же ширина, зазор как между пунктами
     var pop = q("deskPgPop"), btn = q("deskPageNameBtn"), root = rootEl();
     if(!pop || !btn || !root) return;
-    var rr = root.getBoundingClientRect(), br = btn.getBoundingClientRect(), gap = 8;
-    var left = br.left - rr.left;
-    left = Math.max(gap, Math.min(rr.width - pop.offsetWidth - gap, left));
-    pop.style.left = Math.round(left) + "px";
+    var rr = root.getBoundingClientRect(), br = btn.getBoundingClientRect();
+    pop.style.width = br.width + "px";
+    pop.style.left = (br.left - rr.left - root.clientLeft) + "px";
+    pop.style.bottom = drawOpen ? "" : (rr.bottom - br.top + 2) + "px"; // при «Рисовании» — над его рядом (.up)
   }
   function setPgOpen(on){
     var pop = q("deskPgPop"), btn = q("deskPageNameBtn");
@@ -4260,15 +4289,10 @@ var MAX_ZOOM = 5;
     if(!on) return;
     var list = q("deskPgList");
     if(list) list.scrollTop = 0;
+    fitPgWidth();
     buildPgList();
     placePgPop();
-    if(list){
-      list.scrollTop = list.scrollHeight; // сначала видны нижние столы; остальные — прокруткой вверх
-      var cur = list.querySelector(".desk-pgrow.on");
-      if(cur && (cur.offsetTop < list.scrollTop || cur.offsetTop + cur.offsetHeight > list.scrollTop + list.clientHeight)){
-        list.scrollTop = Math.max(0, cur.offsetTop - (list.clientHeight - cur.offsetHeight) / 2); // открытый стол вне видимой части — подвозим его
-      }
-    }
+    if(list) list.scrollTop = list.scrollHeight; // сначала видны пункты у кнопки; остальные — прокруткой вверх
     pgHint();
   }
   function bindPgPop(){
