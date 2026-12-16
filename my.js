@@ -1,6 +1,7 @@
 /* ===========================================================================
    my.js
    Основная логика приложения «График чтения Библии»
+    Версия: 198.3 (16.12)
     Версия: 198.2 (16.12) — окно книги на столе: ряд кнопок ридера и ползунок «Аа» стоят у нижнего края окна и не уезжают с текстом (`dockDeskReaderRow`). Нужны my.js, desk.js 18.5 (+ sw.js). Откат: my.js 198.1 и desk.js 18.4.
    Версия: 198.1 (16.12) — сообщения вместо `alert()` — тост вверху окна: `window.ltSay(текст)` (тот же `showShortToast`, что и у остальных сообщений приложения; без `ltSay` — прежний `alert`). Заменены короткие предупреждения («Отметьте хотя бы один пункт…», «Не удалось собрать архив…»); длинные важные (синхронизация отключена, файлы не вошли в архив) остались окнами. Откат: my.js 198.0.
     Версия: 198.1 (16.12) — окно книги на столе замораживается вместо закрытия (desk.js 18.4): ридер сообщает столу до разбора (`beforeClose`), «домик» помечается как закрытие человеком (`closeDeskBookReader(true)`), из заморозки книга открывается на последнем месте (`resume`), а не на основной закладке. Откат: my.js 198.0 и desk.js 18.3.
@@ -8399,6 +8400,7 @@
     cardNode: deskCardNodeFor,
     fitCardText: function(el){ var ic = ensureItemCards(); if(ic && typeof ic.fitCardText === "function") ic.fitCardText(el); },
     openBook: openDeskBookReader, // 198.0: окно чтения книги на столе (desk.js 18.0)
+    rezoomBook: rezoomDeskBook,
     closeBook: closeDeskBookReader,
     syncCards: function(){ var ic = ensureItemCards(); if(ic && typeof ic.deskSyncLive === "function") ic.deskSyncLive(); },
     handleFullscreenBtnTap: handleFullscreenBtnTap,
@@ -17064,6 +17066,15 @@
   // #settingsTabContent, теперь `readerBox()`, поэтому любая правка логики книг действует и на столе.
   var bookReaderHost = null;
   function readerBox(){ return bookReaderHost || document.getElementById("settingsTabContent"); }
+  // Щипок по окну книги на столе: apply() меняет размер окна и шрифт, читаемое место остаётся у верхнего края.
+  function rezoomDeskBook(apply){
+    if(!bookReaderHost || !bookReaderState || bookReaderState.pdf || bookReaderState.mode !== "text"){ apply(); return; }
+    var anchor = captureHyphensAnchor();
+    apply();
+    keepScrollAnchorPasses(anchor, function(){
+      if(bookReaderHost && bookReaderState && bookReaderState.mode === "text") calibrateBookReaderSegments(bookReaderHost);
+    });
+  }
   var deskReaderGen = 0;       // номер открытия окна: отвечает «этот результат загрузки ещё нужен?»
   var deskReaderSaved = null;  // { state, owner } — книга вкладки «Мои книги», которую окно на столе вытеснило из памяти; при закрытии окна возвращается
   var deskReaderHooks = null;  // { onClose } от стола

@@ -1,5 +1,6 @@
 /* ===========================================================================
    desk.js
+   Версия: 18.6 (16.12)
    Версия: 18.5 (16.12) — в окне книги на столе внизу видны кнопки: две закладки, «Аа», главы (у PDF — страница и масштаб). Нужны desk.js, my.js 198.2 (+ sw.js). Откат: desk.js 18.4 и my.js 198.1.
    Версия: 18.4 (16.12) — окно чтения книги замораживается, как видео: через 2 мин без касаний и прокрутки, при уходе со стола, закрытии настроек, системном «назад», после 20 с в свёрнутом приложении и после перезапуска. Ридер выгружается, остаётся снимок видимой страницы с обложкой книги по центру; нажатие — читать дальше с того же места. Убирают окно только крестик и «домик». Нужны my.js 198.1 (+ sw.js). Откат: desk.js 18.3 и my.js 198.0.
    Версия: 18.3 (16.12) — окно выбора «Карточка, книга, заметка» (вкладка «Карточки»): карточки-задачи (QR-код, который при скане создаёт задачу, тип `task`) больше не предлагаются для выкладки на стол. Уже лежащие на столе карточки не затронуты. Нужен только desk.js (+ sw.js). Откат: desk.js 18.2.
@@ -2093,7 +2094,6 @@ var MAX_ZOOM = 5;
       "#deskTabRoot .desk-task .task-row{display:block;padding:0;border:0;}" +
       "#deskTabRoot .desk-task > .desk-handle{right:-12px;bottom:-12px;width:30px;height:30px;z-index:12;}" +
       "#deskTabRoot .desk-task > .desk-handle:after{right:3px;bottom:3px;}" +
-      "#deskTabRoot .desk-task .tf-cardvid-bar{padding-right:20px;}" + // «стоп» не попадает под точку размера
       "#deskTabRoot .desk-task > .desk-handle{-webkit-transform:scale(var(--desk-inv,1));transform:scale(var(--desk-inv,1));-webkit-transform-origin:100% 100%;transform-origin:100% 100%;}" +
       // на столе карточку двигаем сами: родной скролл браузера по касанию задачи «уводил» жест на одну ось (только вверх-вниз или влево-вправо)
       "#deskTabRoot .desk-task,#deskTabRoot .desk-task *{-ms-touch-action:none;touch-action:none;}" +
@@ -2158,13 +2158,14 @@ var MAX_ZOOM = 5;
     st.textContent += texCss();
     // 18.0: окно чтения книги на столе. z-index выше слоя рисунков (100000); окна выбора, диалоги и всплывающие меню — ещё выше
     st.textContent +=
-      "#deskTabRoot .desk-bookwin{position:absolute;z-index:100001;box-sizing:border-box;overflow:hidden;background:var(--parchment,#f5efe0);color:var(--ink,#2b2118);border:1px solid var(--groove-shadow,rgba(0,0,0,.45));border-radius:10px;box-shadow:0 8px 26px rgba(0,0,0,.45);}" +
+      "#deskTabRoot .desk-bookwin{position:absolute;z-index:100001;box-sizing:border-box;overflow:hidden;-ms-touch-action:pan-x pan-y;touch-action:pan-x pan-y;background:var(--parchment,#f5efe0);color:var(--ink,#2b2118);border:1px solid var(--groove-shadow,rgba(0,0,0,.45));border-radius:10px;box-shadow:0 8px 26px rgba(0,0,0,.45);}" +
       "#deskTabRoot .desk-bookwin-head{position:absolute;left:0;right:0;top:0;height:34px;display:flex;align-items:center;box-sizing:border-box;padding:0 4px 0 12px;background:var(--wood,#5b4a8a);color:var(--parchment,#fffef8);-ms-touch-action:none;touch-action:none;-webkit-user-select:none;user-select:none;cursor:move;}" +
       "#deskTabRoot .desk-bookwin-title{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:14px;line-height:34px;}" +
       "#deskTabRoot .desk-bookwin-x{flex:0 0 auto;width:30px;height:30px;margin:0;padding:0;border:0;border-radius:6px;background:transparent;color:inherit;font-size:24px;line-height:30px;text-align:center;cursor:pointer;-webkit-tap-highlight-color:transparent;}" +
       "#deskTabRoot .desk-bookwin-body{position:absolute;left:0;right:0;top:34px;bottom:0;overflow-x:hidden;overflow-y:auto;-webkit-overflow-scrolling:touch;overscroll-behavior:contain;}" +
       "#deskTabRoot .desk-bookwin-grip{position:absolute;left:0;bottom:0;z-index:8;width:24px;height:24px;-ms-touch-action:none;touch-action:none;cursor:nesw-resize;opacity:.55;" +
         "background:linear-gradient(45deg,transparent 0,transparent 46%,var(--wood,#5b4a8a) 46%,var(--wood,#5b4a8a) 54%,transparent 54%,transparent 66%,var(--wood,#5b4a8a) 66%,var(--wood,#5b4a8a) 74%,transparent 74%);}" +
+      "#deskTabRoot .desk-bookwin .book-reader{font-size:calc(var(--mdeditor-font-size,15.5px) * var(--desk-book-k,1));}" + // щипок по окну
       "#deskTabRoot .desk-bookwin-msg{padding:22px 14px;text-align:center;font-size:15px;line-height:1.4;opacity:.8;}" +
       "#deskTabRoot .desk-bookwin-frozen{overflow:hidden;cursor:pointer;-webkit-user-select:none;user-select:none;-webkit-tap-highlight-color:transparent;}" +
       "#deskTabRoot .desk-bookwin-shot>img{display:block;width:100%;height:auto;}" +
@@ -2621,6 +2622,7 @@ var MAX_ZOOM = 5;
         el.removeChild(h);
       }
     }
+    syncVideoHandle();
     var pt = q("deskPageTools"), itl = q("deskItemTools"), mt = q("deskMarkTools"), mn = q("deskMainTools");
     if(pt) pt.style.display = (selId || selMark) ? "none" : "flex";
     if(mn) mn.style.display = (selId || selMark) ? "none" : "flex"; // 18.1: «Рисование» и «+» стоят справа, но прячутся так же, как остальные кнопки страницы
@@ -5466,6 +5468,7 @@ var MAX_ZOOM = 5;
   // Окно лежит в #deskTabRoot рядом со столом, а не внутри него: жесты стола (сдвиг, щипок, листание) его не касаются.
   var BOOKWIN_KEY = "deskBookWin_v1";   // положение и размер окна на ЭТОМ устройстве, в долях окна стола (в облако не идёт)
   var BOOKWIN_MIN_W = 250, BOOKWIN_MIN_H = 240;
+  var BOOKWIN_K_MIN = 0.6, BOOKWIN_K_MAX = 2.6; // масштаб текста книги в окне (щипок)
   var bookWin = null;                   // { ref, el, body, g:{x,y,w,h} в px } — окно открыто
   var bookWinTouchAt = 0;               // последнее касание окна: эмулированные после него события мыши игнорируем
   // 18.4: заморозка. Ридер выгружается, в окне остаётся статичный снимок видимой страницы и обложка книги; нажатие — читать дальше.
@@ -5487,7 +5490,7 @@ var MAX_ZOOM = 5;
     var a = bookWinArea();
     if(!a || !bookWin || !(a.w > 0) || !(a.h > 0)) return;
     var g = bookWin.g;
-    try{ localStorage.setItem(BOOKWIN_KEY, JSON.stringify({ x: g.x / a.w, y: g.y / a.h, w: g.w / a.w, h: g.h / a.h })); }catch(e){}
+    try{ localStorage.setItem(BOOKWIN_KEY, JSON.stringify({ x: g.x / a.w, y: g.y / a.h, w: g.w / a.w, h: g.h / a.h, k: bookWin.k })); }catch(e){}
   }
   // Область окна: весь стол, кроме нижнего ряда кнопок (окно на него не заезжает)
   function bookWinArea(){
@@ -5540,6 +5543,7 @@ var MAX_ZOOM = 5;
     var cur = null;
     function down(e){
       if(!bookWin) return;
+      if(e.touches && e.touches.length > 1){ cur = null; return; } // два пальца — щипок
       if(e.type === "mousedown"){ if(e.button !== 0 || Date.now() - bookWinTouchAt < 700) return; }
       else bookWinTouchAt = Date.now();
       if(e.target && e.target.id === "deskBookWinX") return; // крестик — обычное нажатие
@@ -5552,6 +5556,7 @@ var MAX_ZOOM = 5;
       }
     }
     function move(e){
+      if(e.touches && e.touches.length > 1) cur = null;
       if(!cur || !bookWin) return;
       var a = bookWinArea();
       if(!a) return;
@@ -5580,6 +5585,56 @@ var MAX_ZOOM = 5;
     handle.addEventListener("touchend", up, { passive: true });
     handle.addEventListener("touchcancel", up, { passive: true });
     handle.addEventListener("mousedown", down, false);
+  }
+  function bookWinZoomK(k){ return Math.max(BOOKWIN_K_MIN, Math.min(BOOKWIN_K_MAX, Number(k) || 1)); }
+  // Щипок по окну книги: окно и текст растут и уменьшаются вместе. Пока пальцы на экране — только картинка (transform),
+  // после отпускания — настоящие размер окна и шрифт, место чтения сохраняется. Страницы PDF щипком увеличивает сам ридер.
+  function bindBookWinPinch(w){
+    var el = w.el, p = null;
+    function dist(a, b){ var dx = a.clientX - b.clientX, dy = a.clientY - b.clientY; return Math.sqrt(dx * dx + dy * dy); }
+    function start(e){
+      if(p || e.touches.length !== 2 || bookWin !== w) return;
+      var a = e.touches[0], b = e.touches[1];
+      if(!el.contains(a.target) || !el.contains(b.target)) return;
+      if(w.body.querySelector("#pdfPagesRoot") && (w.body.contains(a.target) || w.body.contains(b.target))) return;
+      if(e.cancelable) e.preventDefault();
+      var r = el.getBoundingClientRect();
+      p = { d0: Math.max(10, dist(a, b)), s: 1, mx: (a.clientX + b.clientX) / 2 - r.left, my: (a.clientY + b.clientY) / 2 - r.top };
+      bookWinTouchAt = Date.now();
+      el.style.transformOrigin = p.mx + "px " + p.my + "px";
+    }
+    function move(e){
+      if(!p || e.touches.length < 2) return;
+      if(e.cancelable) e.preventDefault();
+      p.s = Math.max(BOOKWIN_K_MIN / w.k, Math.min(BOOKWIN_K_MAX / w.k, dist(e.touches[0], e.touches[1]) / p.d0));
+      el.style.transform = "scale(" + p.s + ")";
+      bookLastAct = Date.now();
+    }
+    function end(e){
+      if(!p || e.touches.length >= 2) return;
+      var q = p; p = null;
+      el.style.transform = ""; el.style.transformOrigin = "";
+      if(e.cancelable) e.preventDefault();
+      bookWinTouchAt = Date.now();
+      var area = bookWinArea();
+      if(bookWin !== w || !area || e.type === "touchcancel" || Math.abs(q.s - 1) < 0.02) return;
+      var apply = function(){
+        var g = w.g, s = q.s;
+        w.k = Math.round(bookWinZoomK(w.k * s) * 100) / 100;
+        el.style.setProperty("--desk-book-k", w.k);
+        w.g = bookWinClamp({ x: g.x + q.mx * (1 - s), y: g.y + q.my * (1 - s), w: g.w * s, h: g.h * s }, area);
+        bookWinApply();
+      };
+      if(!w.frozen && deps && typeof deps.rezoomBook === "function") deps.rezoomBook(apply);
+      else apply();
+      bookWinStore();
+      if(w.frozen) bookWinResume(w, true); // снимок в новом размере не перестроить — открываем книгу
+      else setTimeout(function(){ if(bookWin === w) bookWinCapture(w); }, 600);
+    }
+    el.addEventListener("touchstart", start, { capture: true, passive: false });
+    el.addEventListener("touchmove", move, { capture: true, passive: false });
+    el.addEventListener("touchend", end, { capture: true, passive: false });
+    el.addEventListener("touchcancel", end, { capture: true, passive: false });
   }
   function bookWinGone(w){
     if(w && w.el && w.el.parentNode) w.el.parentNode.removeChild(w.el);
@@ -5824,8 +5879,10 @@ var MAX_ZOOM = 5;
       '<div class="desk-bookwin-grip" title="Размер окна"></div>';
     el.querySelector(".desk-bookwin-title").textContent = title || "Книга";
     root.appendChild(el);
-    var w = { ref: ref, t: title || "", el: el, body: el.querySelector(".desk-bookwin-body"), g: g, frozen: false, shot: null };
+    var w = { ref: ref, t: title || "", el: el, body: el.querySelector(".desk-bookwin-body"), g: g, frozen: false, shot: null, k: bookWinZoomK((bookWinLoad() || {}).k) };
     bookWin = w;
+    el.style.setProperty("--desk-book-k", w.k);
+    bindBookWinPinch(w);
     bookWinApply();
     bindBookWinDrag(el.querySelector(".desk-bookwin-head"), "move");
     bindBookWinDrag(el.querySelector(".desk-bookwin-grip"), "size");
@@ -5865,8 +5922,23 @@ var MAX_ZOOM = 5;
   }
 
   // ---------------------------------------------------------------- кнопки и запуск
+  // у развёрнутого видео точки размера нет: карточка и так масштабируется щипком
+  function syncVideoHandle(){
+    var st = stageEl();
+    if(!st) return;
+    var hs = st.querySelectorAll(".desk-task > .desk-handle");
+    for(var i = 0; i < hs.length; i++){
+      var d = hs[i].parentNode.querySelector(".task-card-video") ? "none" : "";
+      if(hs[i].style.display !== d) hs[i].style.display = d;
+    }
+  }
+  function watchVideoHandle(){
+    var st = stageEl();
+    if(st && window.MutationObserver) new MutationObserver(syncVideoHandle).observe(st, { subtree: true, childList: true, attributes: true, attributeFilter: ["class"] });
+  }
   function bindShell(){
     bindStage();
+    watchVideoHandle();
     var fileInput = q("deskFileInput");
     bindPgPop();
     q("deskAddPageBtn").addEventListener("click", addPage);
