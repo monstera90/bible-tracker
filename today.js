@@ -1,5 +1,6 @@
 /* ===========================================================================
    today.js
+   Версия: 27.0 (16.12) — режим «Сплошная лента дней»: новая кнопка в нижнем ряду экрана «Сегодня» (и экрана дня) — самая левая, слева от «Развернуть все / Свернуть все» (`todayContBtn`, нажатая — режим включён; выбор помнится на этом устройстве, localStorage `todayContinuous_v1`). Включён: после карточек показанного дня лента продолжается карточками следующих дней — на большом экране (от 788 px) колонки идут дальше вправо с той же горизонтальной прокруткой, на телефоне — сплошная прокрутка вниз; каждый день начинается своим заголовком. Дни подгружаются лениво: по два, когда до конца ленты остаётся меньше полутора экранов (на большом — меньше ширины окна), не больше 31 дня; на телефоне блоки дней ещё и не рисуются, пока не подошли к экрану (`content-visibility:auto`). Показанный день — живой, как раньше; подгруженные дни — снимки (без правки на месте): нажатие на карточку такого дня открывает этот день целиком, и лента продолжается уже от него. Снимки не строятся во время правки карточки и при открытом списке («+», фильтр); при повороте экрана и через минуту после построения собираются заново. Нужны today.js и sw.js. Откат: today.js 26.3, sw.js v0.39.656.
    Версия: 26.3 (16.12) — кнопка «Карта дней года» в нижнем ряду (после «Вида карточек по умолчанию»): по нажатию на этом же месте открывается та же карта, что была отдельной вкладкой (`api.openYearMap`, my.js 197.5); «назад» возвращает на тот же день и место ленты. Откат: today.js 26.2, my.js 197.4.
    Версия: 26.2 (15.12) — записи «Что произошло», фото и голосовые записи «+» не появлялись в ленте, если localStorage телефона переполнен: запись в него падала без звука (`try{…}catch(e){}`). Теперь списки пишутся через `kvSet`: при отказе localStorage сначала снимается старое значение и запись повторяется, а если не помогло — список остаётся в памяти и в IndexedDB `todayKvDB_v1`, при входе на экран подхватывается (`kvHydrate`), сбой пишется в журнал («today: не удалось записать …»). Нужны today.js и sw.js. Откат: today.js 26.1.
    Версия: 26.1 (15.12) — меню «+» на «Сегодня»: вместо плиток с пиктограммами — текстовые кнопки, по алфавиту: «Голосовая запись», «Запись того, что произошло», «Мероприятие», «Настроение», «Новая задача», «Фото из галереи» (`addTextNode`, `.today-add-txt`, меню получает класс `today-add-list`). Панели «Настроение» (смайлы) и записи голоса не менялись. Нужны today.js и sw.js. Откат: today.js 26.0.
@@ -441,7 +442,13 @@
       ".today-daybar-ticks span:first-child{-webkit-transform:none;transform:none;}" +
       ".today-daybar-ticks span:last-child{-webkit-transform:translateX(-100%);transform:translateX(-100%);}" +
       ".tc-ipkd-lhead{font-style:italic;font-weight:700;margin:0 0 .65em;padding-bottom:.55em;border-bottom:1px solid rgba(141,120,223,.28);}" +
-      ".tc-ipkd-lbody{font-style:normal;}";
+      ".tc-ipkd-lbody{font-style:normal;}" +
+      // сплошная лента дней (27.0): блок следующего дня — заголовок и снимок его карточек; на большом экране идёт в тех же колонках, на телефоне — вниз
+      ".today-cont-day{display:block;box-sizing:border-box;}" +
+      ".today-cont-h{margin-top:10px;padding-top:8px;border-top:2px solid var(--groove-shadow);-webkit-column-break-after:avoid;break-after:avoid;-webkit-column-break-inside:avoid;break-inside:avoid;}" +
+      ".today-cont-empty{padding:2px 4px 14px;color:var(--ink-soft);font-size:.9em;}" +
+      ".today-cont-day .today-auto{padding-bottom:0;}" +
+      "@media (max-width:787px){.today-cont-day{content-visibility:auto;contain-intrinsic-size:auto 420px;}}";
     document.head.appendChild(st);
   }
   function grid(){ return document.getElementById(GRID_ID); }
@@ -2554,7 +2561,7 @@
   }
   function tcFaces(){
     var g = grid(), host = g && g.parentNode;
-    return host ? Array.prototype.slice.call(host.querySelectorAll(".tc")) : [];
+    return host ? Array.prototype.slice.call(host.querySelectorAll(".tc")).filter(function(f){ return !(f.closest && f.closest(".today-cont-day")); }) : []; // снимки следующих дней (сплошная лента) не трогаем
   }
   // раскрыть/свернуть карточку с телом внутри (мероприятие, «Привет», трекер, ИПКД…); «открывающая» (go) раскрыта одна за раз
   function tcSetOpen(face, on){
@@ -3242,7 +3249,8 @@
         voiceSeek(f.getAttribute("data-vid"), Number(k.value));
       });
       box.addEventListener("change", dragOff);
-      host.appendChild(box);
+      var contFirst = host.querySelector(".today-cont-day");
+      if(contFirst) host.insertBefore(box, contFirst); else host.appendChild(box);
     }
     if(fresh || html !== autoSkel){
       if(!fresh && anyCardEditing()) return; // правка в карточке: блок перестроим при следующем обновлении
@@ -3357,6 +3365,7 @@
     fitCompact();
     fitWeather();
     diaryFitAll();
+    contOnResize();
   }
   // кнопка «дневник» — та же карточка, но вдвое меньше по каждой стороне (в 4 раза по площади): ширину и --item-card-w берём от сетки
   function sizeDiaryBtn(){
@@ -3464,6 +3473,187 @@
     });
   }
 
+  // ---------------------------------------------------------------- сплошная лента дней (27.0)
+  // Включён режим — после карточек показанного дня лента продолжается следующими днями. Показанный день остаётся живым (вся прежняя логика), следующие —
+  // снимки: день строится тем же `showDay`, что и при листании свайпом, его блок карточек копируется (`contSnap`), потом показанный день строится заново на
+  // прежнем месте (так же, как при возврате свайпа). Подгрузка ленивая: по `CONT_BATCH` дней, когда до конца ленты осталось меньше полутора экранов
+  // (на большом экране — меньше ширины окна), не больше `CONT_MAX` дней. Нажатие на снимок открывает этот день целиком.
+  var CONT_KEY = "todayContinuous_v1", CONT_MAX = 31, CONT_BATCH = 2, CONT_TTL = 60000;
+  var CONT_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="3.5" width="14" height="4.5" rx="1.2"></rect><rect x="5" y="10" width="14" height="4.5" rx="1.2"></rect><path d="M12 17v4"></path><path d="M9.5 19l2.5 2.5 2.5-2.5"></path></svg>';
+  var contDays = [], contNextTs = 0, contAnchor = -1, contBusy = false, contStamp = 0, contW = 0, contTimer = 0, contRaf = 0;
+  function contOn(){ try{ return localStorage.getItem(CONT_KEY) === "1"; }catch(e){ return false; } }
+  function contSet(on){ try{ if(on) localStorage.setItem(CONT_KEY, "1"); else localStorage.removeItem(CONT_KEY); }catch(e){} }
+  function dayStartOf(ts){ var d = new Date(ts); return new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime(); }
+  function nextDayOf(ts){ var d = new Date(ts); return new Date(d.getFullYear(), d.getMonth(), d.getDate() + 1).getTime(); }
+  function contAnchorTs(){ return viewTs ? viewTs : dayStartOf(Date.now()); }
+  function contDrop(){
+    contDays.forEach(function(sec){ if(sec.parentNode) sec.parentNode.removeChild(sec); });
+    contDays = [];
+    contNextTs = 0;
+    contAnchor = -1;
+  }
+  function contFresh(){ contDrop(); contAnchor = contAnchorTs(); contNextTs = nextDayOf(contAnchor); contStamp = Date.now(); }
+  function contPaintBtn(){
+    var b = document.getElementById("todayContBtn");
+    if(!b) return;
+    var on = contOn();
+    b.innerHTML = CONT_SVG;
+    b.title = on ? "Сплошная лента дней: включена" : "Сплошная лента дней";
+    b.setAttribute("aria-label", on ? "Выключить сплошную ленту дней" : "Включить сплошную ленту дней");
+    b.setAttribute("aria-pressed", on ? "true" : "false");
+    if(on) b.classList.add("pressed"); else b.classList.remove("pressed");
+  }
+  function contToggle(){
+    fltClose();
+    addClose();
+    var on = !contOn();
+    contSet(on);
+    contDrop();
+    contPaintBtn();
+    if(on){ contFresh(); contBind(); contSchedule(0); }
+    else relayout();
+  }
+  // снимок одного дня: показывает день (как свайп), копирует его блок карточек; зовётся только внутри contLoad (contBusy)
+  function contSnap(ts){
+    showDay(api, ts);
+    try{ relayoutRun(); }catch(e){} // размеры карточек — до копирования
+    var sec = document.createElement("div");
+    sec.className = "today-cont-day";
+    sec.setAttribute("data-ts", String(ts));
+    var h = document.createElement("h3");
+    h.className = "common-tab-title today-cont-h";
+    h.textContent = titleText();
+    sec.appendChild(h);
+    var box = document.getElementById(AUTO_ID);
+    if(box && box.firstChild){
+      var cp = box.cloneNode(true), ids = cp.querySelectorAll("[id]");
+      cp.removeAttribute("id");
+      Array.prototype.forEach.call(ids, function(x){ x.removeAttribute("id"); });
+      sec.appendChild(cp);
+    }else{
+      var em = document.createElement("div");
+      em.className = "today-cont-empty";
+      em.textContent = "В этот день ничего не отмечено.";
+      sec.appendChild(em);
+    }
+    sec.addEventListener("click", function(){
+      if(!api) return;
+      try{ var sel = window.getSelection && window.getSelection(); if(sel && String(sel).length) return; }catch(e){}
+      guarded(function(){ contOpenDay(ts); })();
+    });
+    return sec;
+  }
+  // нажатие на карточку снимка: этот день открывается целиком (тот же выбор «полный экран / экран дня», что у листания свайпом)
+  function contOpenDay(ts){
+    if(!api) return;
+    fltClose();
+    addClose();
+    var n = new Date(), today = new Date(n.getFullYear(), n.getMonth(), n.getDate()).getTime();
+    if(rootToday && ts === today) render(api); else showDay(api, ts);
+    var c = scrollHost();
+    if(c) c.scrollTop = 0;
+  }
+  function contAttach(){
+    var host = hostEl();
+    if(!host) return;
+    contDays.forEach(function(sec){ host.appendChild(sec); });
+  }
+  // подгрузить n следующих дней; false — сейчас нельзя (правка карточки, открыт список, идёт свайп) или нечего подгружать
+  function contLoad(n){
+    if(contBusy || !contOn() || !api || !swipeScreenOn() || slide || sw) return false;
+    if(contDays.length >= CONT_MAX || !contNextTs) return false;
+    if(anyCardEditing() || document.querySelector(".today-flt-menu,.today-add-menu")) return false;
+    var c = scrollHost(), h0 = hostEl(), horiz = hOn();
+    if(!c || !h0) return false;
+    var keep = horiz ? h0.scrollLeft : c.scrollTop;
+    var orig = { viewTs: viewTs, dayMode: dayMode, rootToday: rootToday }, svOpen = tcOpen, svAll = tcAllOpen, svSeen = dflSeen;
+    var t0 = nowMs(), made = 0;
+    contBusy = true;
+    try{
+      for(var i = 0; i < n && contDays.length < CONT_MAX; i++){
+        var ts = contNextTs;
+        contDays.push(contSnap(ts));
+        contNextTs = nextDayOf(ts);
+        made++;
+      }
+    }catch(e){
+      ptLog("сплошная лента: сбой построения дня — " + (e && e.message ? e.message : e));
+    }
+    try{
+      rootToday = orig.rootToday; dayMode = orig.dayMode; viewTs = orig.viewTs;
+      build(api); // показанный день — заново, на прежнем месте
+      tcOpen = svOpen; tcAllOpen = svAll;
+      Object.keys(svSeen).forEach(function(k){ dflSeen[k] = 1; });
+      applyOpenStates();
+      paintToggle();
+      contAttach();
+      contPaintBtn(); // кнопка и привязка прокрутки — на новом экране
+      contBind();
+      relayoutRun();
+    }finally{
+      contBusy = false;
+    }
+    var c2 = scrollHost(), h2 = hostEl();
+    function put(){
+      if(horiz){ if(h2 && hostEl() === h2) h2.scrollLeft = keep; }
+      else if(c2 && scrollHost() === c2) c2.scrollTop = keep;
+    }
+    put();
+    if(window.requestAnimationFrame) requestAnimationFrame(put);
+    contW = c2 ? c2.clientWidth : 0;
+    ptLog("сплошная лента: подгружено дней " + made + ", всего " + contDays.length + ", " + Math.round(nowMs() - t0) + " мс");
+    return made > 0;
+  }
+  // до конца ленты меньше запаса — пора подгружать
+  function contNeed(){
+    var c = scrollHost(), host = hostEl();
+    if(!c || !host) return false;
+    if(hOn()) return host.scrollWidth - host.scrollLeft - host.clientWidth < host.clientWidth * 1.0;
+    return c.scrollHeight - c.scrollTop - c.clientHeight < c.clientHeight * 1.5;
+  }
+  function contCheck(){
+    contTimer = 0;
+    if(!contOn() || contBusy || !grid() || contDays.length >= CONT_MAX) return;
+    if(!contNeed()) return;
+    if(contLoad(CONT_BATCH)) contSchedule(250); // вдруг и этого мало (пустые дни, большой экран)
+    else contSchedule(1200);                   // сейчас нельзя — попробуем позже
+  }
+  function contSchedule(ms){
+    if(contTimer) clearTimeout(contTimer);
+    contTimer = setTimeout(contCheck, ms);
+  }
+  function contOnScroll(){
+    if(contBusy || contRaf || contTimer || !contOn()) return;
+    var run = function(){ contRaf = 0; if(!contTimer) contCheck(); };
+    contRaf = window.requestAnimationFrame ? requestAnimationFrame(run) : setTimeout(run, 50);
+  }
+  function contBind(){
+    var c = scrollHost(), h = hostEl();
+    if(c && !c._todayContB){ c._todayContB = 1; c.addEventListener("scroll", contOnScroll, { passive: true }); }
+    if(h && !h._todayContB){ h._todayContB = 1; h.addEventListener("scroll", contOnScroll, { passive: true }); }
+  }
+  // после каждого построения дня (не нашего собственного): кнопка, привязка прокрутки, возврат уже подгруженных дней
+  function contAfterBuild(){
+    if(contBusy) return;
+    contPaintBtn();
+    contBind();
+    if(!contOn()){ if(contDays.length) contDrop(); return; }
+    if(contAnchor !== contAnchorTs() || Date.now() - contStamp > CONT_TTL) contFresh();
+    contAttach();
+    var c = scrollHost();
+    contW = c ? c.clientWidth : 0;
+    contSchedule(400); // сначала даём нарисоваться первому экрану
+  }
+  // поворот экрана / смена ширины: снимки собраны под прежнюю ширину колонок — собираем заново
+  function contOnResize(){
+    if(contBusy || !contOn() || !contDays.length) return;
+    var c = scrollHost(), w = c ? c.clientWidth : 0;
+    if(!(w > 0) || !contW || Math.abs(w - contW) <= 1) return;
+    contW = w;
+    contFresh();
+    contSchedule(300);
+  }
+
   function render(a){
     rootToday = true;
     dayMode = false;
@@ -3512,6 +3702,7 @@
       '<h3 class="common-tab-title" id="todayTitle"></h3>' +
       '<div class="mdeditor-tab item-cards-tab today-cards-tab"><div class="today-daybar" id="todayDayBar"></div><div class="item-cards-grid" id="' + GRID_ID + '"></div></div>' +
       '<div class="mdeditor-fab-row fab-row-ext">' +
+      '<button type="button" class="mdeditor-fab-btn" id="todayContBtn"></button>' +
       '<button type="button" class="mdeditor-fab-btn" id="todayToggleBtn"></button>' +
       '<span class="today-flt-wrap"><button type="button" class="mdeditor-fab-btn" id="' + FLT_BTN_ID + '" aria-haspopup="menu" aria-expanded="false" aria-label="Какие карточки показывать">' + FLT_SVG + '</button></span>' +
       '<button type="button" class="mdeditor-fab-btn" id="todayDefaultsBtn" title="Вид карточек по умолчанию" aria-label="Вид карточек по умолчанию">' + DFL_SVG + '</button>' +
@@ -3529,6 +3720,8 @@
       if(tcAllOpen) collapseAll(); else expandAll();
       paintToggle();
     });
+    var contBtn = document.getElementById("todayContBtn");
+    if(contBtn) contBtn.addEventListener("click", contToggle);
     var dflBtn = document.getElementById("todayDefaultsBtn");
     if(dflBtn) dflBtn.addEventListener("click", openDefaults);
     var yearMapBtn = document.getElementById("todayYearMapBtn");
@@ -3587,6 +3780,7 @@
     if(window.requestAnimationFrame) requestAnimationFrame(relayout);
     setTimeout(relayout, 150);
     watch();
+    contAfterBuild();
   }
 
   // ---------------------------------------------------------------- свайп листает дни (как неделя в календаре: соседний день выезжает за пальцем)
