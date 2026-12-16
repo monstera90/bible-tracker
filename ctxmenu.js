@@ -1,5 +1,6 @@
 /* ===========================================================================
    ctxmenu.js
+   Версия: 2.7 (16.12) — тост вверху экрана и вдвое короче (по умолчанию 0,95 с). Откат: ctxmenu.js 2.6.
    Версия: 2.6 (02.12) — «ножницы», «ластик» и «выделить весь текст в области» делят общее место круга поровну: каждой кнопке по 48° (раньше ножницы с ластиком — по 36°, а «выделить всё» — целые 72°); копировать, вставить и история без изменений. Откат: ctxmenu.js 2.5.
    Версия: 2.5 (02.12) — история помнит, какая задача скопирована (кнопка «Копировать» у карточки): `LTClip.push(text, taskId)`, `LTClip.tasks()` — задачи, чей текст ещё лежит в истории (для кнопки «добавить скопированную задачу» на вкладке «Стол», desk.js). В самой истории задача — обычный текст. Откат: ctxmenu.js 2.4.
    Версия: 2.4 (01.12) — «ножницы» и «ластик» делят один сектор пополам (каждая половина — своя кнопка, значки уменьшены); на месте ластика — новая кнопка «Выделить весь текст в области» (пиктограмма: рамка-выделение с строками текста). Она круг НЕ прячет: выделение растягивается на весь текст поля ввода / заметки (CodeMirror) / абзаца-блока страницы (повторное нажатие шагает на блок выше), круг остаётся на месте, «Копировать» (и остальные кнопки) сразу работают с новым выделением. У подчёркнутого фрагмента книги (круг по тапу) новая кнопка неактивна. Хук `cm.selectAll` (mdeditor.js 27.1). Откат: ctxmenu.js 2.3.
@@ -141,7 +142,7 @@
       ".lt-ctx-item:active{background:var(--gold-light);}" +
       ".lt-ctx-item span{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;white-space:pre-wrap;word-wrap:break-word;word-break:break-word;}" +
       ".lt-ctx-empty{padding:14px;font-size:15px;color:var(--ink-soft);text-align:center;}" +
-      ".lt-ctx-toast{position:fixed;left:50%;bottom:96px;-webkit-transform:translateX(-50%);transform:translateX(-50%);max-width:84%;" +
+      ".lt-ctx-toast{position:fixed;left:50%;top:calc(env(safe-area-inset-top, 0px) + 10px);-webkit-transform:translateX(-50%);transform:translateX(-50%);max-width:84%;" +
         "box-sizing:border-box;padding:9px 16px;border-radius:18px;background:var(--ink);color:var(--parchment);z-index:100002;opacity:.96;" +
         "font:15px \"Palatino Linotype\",Georgia,serif;text-align:center;pointer-events:none;}";
     document.head.appendChild(st);
@@ -243,7 +244,7 @@
     d.className = "lt-ctx-toast";
     d.textContent = msg;
     document.body.appendChild(d);
-    setTimeout(function(){ if(d.parentNode) d.parentNode.removeChild(d); }, ms || 1900);
+    setTimeout(function(){ if(d.parentNode) d.parentNode.removeChild(d); }, Math.round((ms || 1900) / 2)); // вдвое короче заданного
   }
   function rectOfRange(range){
     var rs = range.getClientRects();

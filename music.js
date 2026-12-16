@@ -101,7 +101,7 @@
       "#musicTabRoot .music-act svg{width:16px;height:16px;}" +
       "#musicTabRoot .music-act-del{color:var(--danger,#c0392b);}" +
       "@media (hover:hover) and (pointer:fine){#musicTabRoot .music-act:hover{background:var(--parchment-dark,rgba(127,127,127,.18));}}" +
-      "#musicToast{position:fixed;left:50%;bottom:90px;transform:translateX(-50%);max-width:86%;box-sizing:border-box;padding:9px 14px;border-radius:10px;" +
+      "#musicToast{position:fixed;left:50%;top:calc(env(safe-area-inset-top, 0px) + 10px);transform:translateX(-50%);max-width:86%;box-sizing:border-box;padding:9px 14px;border-radius:10px;" +
         "background:rgba(30,30,30,.92);color:#fff;font-size:14px;line-height:1.35;text-align:center;z-index:100000;pointer-events:none;}" +
       "#musicTabRoot .music-empty{padding:28px 14px;text-align:center;font-size:15px;line-height:1.45;opacity:.9;}" +
       "#musicTabRoot .music-big{margin-top:14px;font:inherit;font-size:15px;padding:10px 18px;border-radius:10px;border:1px solid var(--wood,#5b4a8a);" +
@@ -326,7 +326,7 @@
     el.id = "musicToast";
     el.textContent = text;
     document.body.appendChild(el);
-    setTimeout(function(){ if(el.parentNode) el.parentNode.removeChild(el); }, 3200);
+    setTimeout(function(){ if(el.parentNode) el.parentNode.removeChild(el); }, 1600);
   }
 
   // файл удаляется сразу, без вопросов; ответ оболочки: "ok" | "perm" (нужен «Доступ ко всем файлам») | "fail"

@@ -1,6 +1,7 @@
 /* ===========================================================================
    my.js
    Основная логика приложения «График чтения Библии»
+    Версия: 197.4 (16.12) — все тосты приложения рисуются в верхней части экрана и держатся вдвое короче (`showShortToast`, тост общих задач); «Скопировано» — тот же тост приложения, а не системный; `window.LTShortToast` для оболочки. Откат: my.js 197.3.
     Версия: 197.3 (15.12) — ссылка на ролик в тексте задачи (та же, что открывает кнопка «воспроизвести») на карточке становится квадратом с обложкой, как видео из файлов: `splitTaskImages(текст, true)` вынимает такие ссылки из показываемого текста (в правке и в самом тексте задачи они остаются как были), `taskVideosHtml` рисует квадрат (`TaskFiles.linkSquareHtml`), нажатие разворачивает встроенный плеер в карточке (taskfiles.js 5.6). Место, где остановились, плеер пишет в ту же запись задачи `c.vpos`, что и окно «Видео в задаче» (`getTaskVideoPosRaw` / `TaskFiles.init`: `videoPosGet`, `videoPosSave`, `openLink`). Кнопка «воспроизвести» осталась. Нужны taskfiles.js 5.6, components.css 28.15, sw.js. Откат: my.js 197.2.
     Версия: 197.2 (15.12) — файлы из задачи (видео и др.) доходили до другого устройства долго, хотя сама задача с квадратиком файла уже появилась. Причина: обмен по Wi-Fi идёт цепочкой каналов по очереди, и каналы файлов стояли в самом конце — после state, задач, заметок, книг и обновления APK (книги и APK докачивают целые файлы); просьба «принеси файл» ждала всю цепочку. Теперь книги и APK в конце (`lanSyncChannels`), а если обмен просили ради файла (новый файл, `poke` соседа, `want`), каналы файлов (`urgent`) идут первыми; кроме того, пауза между просьбами «принеси файл» больше не растёт до 10 минут (lansync.js 1.5, lanchannels.js: флаг `urgent`). Нужны lansync.js 1.5 и lanchannels.js (с `urgent`). Откат: my.js 197.1, lansync.js 1.4.
     Версия: 197.1 (15.12) — плеер видео в карточке задачи (`.tf-cardvid`, taskfiles.js) больше не будит наблюдатель автоформатирования (`shouldSkip`): раньше каждое обновление времени в плеере (около 4 раз в секунду) запускало `runPass` — обход всех текстовых узлов вкладки, подгонку ВСЕХ карточек и, на «Столе», полную перекладку стола (`deskTasksRelayout` → `relayout`), пока видео играло. Откат: my.js 197.0.
@@ -6389,7 +6390,7 @@
     groupTaskToastEl.textContent = text;
     groupTaskToastEl.style.display = "block";
     if(groupTaskToastTimer) clearTimeout(groupTaskToastTimer);
-    groupTaskToastTimer = setTimeout(hideGroupTaskToast, 7000);
+    groupTaskToastTimer = setTimeout(hideGroupTaskToast, 3500);
   }
 
   // Настройки слежения за общими задачами для оболочки APK (notifications.js → getGroupWatch → LTNotify.setGroupWatch):
@@ -9921,7 +9922,7 @@
     function done(ok){
       try {
         var N = window.LifeTrackerNative;
-        if(ok && N && typeof N.showToast !== "undefined") N.showToast("Скопировано");
+        if(ok){ if(N && typeof N.showToast !== "undefined") showShortToast("Скопировано", 1400); }
       } catch(e){}
       // история «последние 10 скопированных в приложении» кругового меню (ctxmenu.js)
       try { if(ok && window.LTClip) window.LTClip.push(text, opts && opts.taskId); } catch(e){}
@@ -18350,14 +18351,15 @@
     document.getElementById("pdfAddLibNo").addEventListener("click", close);
     document.getElementById("pdfAddLibYes").addEventListener("click", function(){ close(); onYes(); });
   }
-  // Короткий тост внизу окна (своя разметка, а не системный Toast: системный держится ~2 с и этого срока приложение не меняет; работает и в браузере).
+  // Короткий тост вверху окна (своя разметка, а не системный Toast: системный держится ~2 с и этого срока приложение не меняет; работает и в браузере).
+  // Время показа вдвое короче заданного (ms/2); исключение — «процессные» сообщения от 30 с (они висят, пока идёт работа).
   var shortToastEl = null, shortToastTimer = null, shortToastHideTimer = null;
   function showShortToast(text, ms){
     if(!shortToastEl){
       shortToastEl = document.createElement("div");
       shortToastEl.setAttribute("role", "status");
       shortToastEl.style.cssText =
-        "position:fixed;left:50%;bottom:calc(env(safe-area-inset-bottom, 0px) + 96px);z-index:1600;max-width:80vw;box-sizing:border-box;" +
+        "position:fixed;left:50%;top:calc(env(safe-area-inset-top, 0px) + 10px);z-index:1600;max-width:80vw;box-sizing:border-box;" +
         "-webkit-transform:translateX(-50%);transform:translateX(-50%);padding:8px 16px;border-radius:18px;" +
         "background:var(--wood);color:var(--parchment);font-size:14px;line-height:1.3;text-align:center;" +
         "box-shadow:0 2px 10px rgba(0,0,0,.35);pointer-events:none;opacity:0;transition:opacity .18s;";
@@ -18366,20 +18368,17 @@
     if(shortToastTimer) clearTimeout(shortToastTimer);
     if(shortToastHideTimer) clearTimeout(shortToastHideTimer);
     shortToastEl.textContent = text;
-    // пока открыта экранная клавиатура (она перекрывает страницу), сообщение поднимаем над ней, иначе оно скрыто под клавиатурой
-    var kbTop = null;
-    try{ kbTop = (window.AppKeyboard && window.AppKeyboard.getTop) ? window.AppKeyboard.getTop() : null; }catch(e){}
-    shortToastEl.style.bottom = (kbTop != null && kbTop > 0)
-      ? Math.max(96, Math.round(window.innerHeight - kbTop + 16)) + "px"
-      : "calc(env(safe-area-inset-bottom, 0px) + 96px)";
     shortToastEl.style.display = "block";
     void shortToastEl.offsetWidth;
     shortToastEl.style.opacity = "1";
+    var shown = ms || 1400;
+    if(shown < 30000) shown = Math.round(shown / 2);
     shortToastTimer = setTimeout(function(){
       shortToastEl.style.opacity = "0";
       shortToastHideTimer = setTimeout(function(){ shortToastEl.style.display = "none"; }, 220);
-    }, ms || 1400);
+    }, shown);
   }
+  window.LTShortToast = showShortToast; // для native-shell.js, sockets.js: сообщения оболочки рисуем тем же тостом вверху, а не системным
   // Копирует открытую «на лету» книгу (PDF, epub) в библиотеку и превращает текущий экран в обычную книгу (с сохранением места и подчёркиваний).
   function addTransientBookToLibrary(done){
     var st = bookReaderState;

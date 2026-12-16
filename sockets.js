@@ -483,7 +483,9 @@
 
   function toast(text){
     var N = window.LifeTrackerNative;
-    try{ if(N && typeof N.showToast === "function") N.showToast(String(text)); }catch(e){}
+    var shown = false;
+    try{ if(window.LTShortToast){ window.LTShortToast(String(text), 4000); shown = true; } }catch(e0){}
+    try{ if(!shown && N && typeof N.showToast === "function") N.showToast(String(text)); }catch(e){}
     if($(ROOT_ID)) setStatus(text, "ok");
   }
   function setStatus(text, cls){

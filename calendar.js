@@ -478,7 +478,7 @@
     el.textContent = text;
     document.body.appendChild(el);
     clearTimeout(trkToastTimer);
-    trkToastTimer = setTimeout(function(){ if(el.parentNode) el.parentNode.removeChild(el); }, 4000);
+    trkToastTimer = setTimeout(function(){ if(el.parentNode) el.parentNode.removeChild(el); }, 2000);
   }
 
   var weekRenderedAt = 0;      // когда нарисована неделя: от этого дня считается красная линия «сейчас»

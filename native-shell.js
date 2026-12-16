@@ -43,6 +43,7 @@
   function canShareNative() { return has("beginStage") && has("finishStage") && has("shareStaged") && canSave(); }
 
   function toast(text) {
+    try { if (window.LTShortToast) { window.LTShortToast(String(text), 4000); return; } } catch (e0) {}
     try {
       if (has("showToast")) { N.showToast(String(text)); return; }
     } catch (e) {}

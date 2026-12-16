@@ -127,7 +127,7 @@ window.initPhotoEditModule = function(deps){
     if(!text){ t.classList.remove("on"); return; }
     t.textContent = text;
     t.classList.add("on");
-    if(ms) toastTimer = setTimeout(function(){ var t2 = q("peToast"); if(t2) t2.classList.remove("on"); }, ms);
+    if(ms) toastTimer = setTimeout(function(){ var t2 = q("peToast"); if(t2) t2.classList.remove("on"); }, Math.round(ms / 2));
   }
 
   // ---------------------------------------------------------------- стили
