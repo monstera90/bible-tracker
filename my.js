@@ -1,7 +1,8 @@
 /* ===========================================================================
    my.js
    Основная логика приложения «График чтения Библии»
-    Версия: 198.1 (16.12) — сообщения вместо `alert()` — тост вверху окна: `window.ltSay(текст)` (тот же `showShortToast`, что и у остальных сообщений приложения; без `ltSay` — прежний `alert`). Заменены короткие предупреждения («Отметьте хотя бы один пункт…», «Не удалось собрать архив…»); длинные важные (синхронизация отключена, файлы не вошли в архив) остались окнами. Откат: my.js 198.0.
+    Версия: 198.2 (16.12) — окно книги на столе: ряд кнопок ридера и ползунок «Аа» стоят у нижнего края окна и не уезжают с текстом (`dockDeskReaderRow`). Нужны my.js, desk.js 18.5 (+ sw.js). Откат: my.js 198.1 и desk.js 18.4.
+   Версия: 198.1 (16.12) — сообщения вместо `alert()` — тост вверху окна: `window.ltSay(текст)` (тот же `showShortToast`, что и у остальных сообщений приложения; без `ltSay` — прежний `alert`). Заменены короткие предупреждения («Отметьте хотя бы один пункт…», «Не удалось собрать архив…»); длинные важные (синхронизация отключена, файлы не вошли в архив) остались окнами. Откат: my.js 198.0.
     Версия: 198.1 (16.12) — окно книги на столе замораживается вместо закрытия (desk.js 18.4): ридер сообщает столу до разбора (`beforeClose`), «домик» помечается как закрытие человеком (`closeDeskBookReader(true)`), из заморозки книга открывается на последнем месте (`resume`), а не на основной закладке. Откат: my.js 198.0 и desk.js 18.3.
     Версия: 198.0 (16.12) — книги читаются на «Столе» (desk.js 18.0): нажатие на карточку-книгу открывает плавающее окно, в котором работает ТОТ ЖЕ ридер, что на вкладке «Мои книги». Ридер больше не привязан жёстко к `#settingsTabContent`: он рисуется в «хозяине» — `bookReaderHost` (тело окна на столе; null — как раньше, вкладка), а все места, где он искал контейнер (`openBookReader`/`renderBookReader`, позиция чтения, закладки, подчёркивания, метки, смена режима и размера шрифта, переносы слов), берут его через `readerBox()`. Поэтому любая правка логики книг действует и на столе. Новое: `openDeskBookReader(ref, host, hooks, cb)` (открывает по id книги из карточки, как по нажатию в списке: основная закладка, иначе последнее место) и `closeDeskBookReader()` (сохраняет место и основную закладку, снимает слушатели, возвращает книгу вкладки «Мои книги», которую окно вытеснило из памяти). Окно закрывают: «домик» ридера, системное «назад» (шаг `AppNav`, помечается `__navSkip`, если окно закрыли иначе), уход со «Стола» на другую вкладку (`switchSettingsTab`), закрытие окна настроек (`closeSettingsModal`), открытие другой книги где-либо (`openBookReader`). Книга, открытая на столе, не становится «последней открытой» вкладки «Мои книги». Нужны my.js, desk.js 18.0 (+ sw.js). Откат: my.js 197.5 и desk.js 17.11.
     Версия: 197.5 (16.12) — «Карта дней года» больше не вкладка (её язычок убран из ряда «Статистика»): она открывается кнопкой в нижнем ряду экрана «Сегодня» (today.js 26.3, `openYearMapFromToday`) на этом же месте, то же содержимое, что было на вкладке; «назад» возвращает на «Сегодня» (тот же день и место ленты). Пункт «Карта дней года» в списке единого экрана карт остался. Откат: my.js 197.4, today.js 26.2.
@@ -18327,6 +18328,7 @@
     var container = readerBox();
     if(bookTraceOn()) bookTrace("renderBookReader: " + (!container ? "нет #settingsTabContent — выход" : (!bookReaderState ? "нет bookReaderState — выход" : "режим=" + bookReaderState.mode + ", restorePosition=" + posText(bookReaderState.restorePosition) + ", в контейнере сейчас: " + (container.querySelector("#bookChaptersList") ? "список глав" : (container.querySelector(".book-reader-p, .book-reader-image-wrap") ? "текст книги" : "другое")))));
     if(!container || !bookReaderState) return;
+    undockDeskReaderRow();
     if(bookReaderState.pdf){ destroyBookReaderScrollListener(); renderBookReaderPdf(container); return; }
     // Запоминаем позицию ТОГО, что сейчас реально показано в контейнере, ПЕРЕД любой перерисовкой —
     // не только при смене режима текст<->главы (см. switchBookReaderMode ниже, она это уже делала
@@ -18674,6 +18676,7 @@
         renderSettingsTabBooks();
       });
     }
+    dockDeskReaderRow();
     applyReadingModeVisual();
   }
 
@@ -18814,6 +18817,26 @@
   // Обработчики нижнего ряда — навешиваются заново после каждого рендера (innerHTML пересоздаёт
   // узлы), тем же приёмом, что renderEditorScreen в mdeditor.js навешивает их на
   // mdEditorFontSizeBtn/mdEditorHomeBtn2 и т.п.
+  // Окно книги на столе: тело окна прокручивается, и ряд кнопок внутри него уезжал вместе с текстом. Поэтому после привязки
+  // обработчиков ряд и ползунок «Аа» переносятся из тела в само окно — там они стоят у нижнего края, как на вкладке «Мои книги».
+  function undockDeskReaderRow(){
+    var win = bookReaderHost && bookReaderHost.parentNode;
+    if(!win) return;
+    for(var i = win.children.length - 1; i >= 0; i--){
+      var el = win.children[i];
+      if(el.classList.contains("mdeditor-fab-row") || el.classList.contains("fontsize-bar")) win.removeChild(el);
+    }
+  }
+  function dockDeskReaderRow(){
+    var host = bookReaderHost, win = host && host.parentNode;
+    if(!win) return;
+    var row = host.querySelector(".mdeditor-fab-row"), bar = host.querySelector("#bookReaderFontSizeBar");
+    if(!row) return;
+    undockDeskReaderRow();
+    win.appendChild(row);
+    if(bar) win.appendChild(bar);
+  }
+
   function bindBookReaderFabRow(){
     bookReaderFontSizePanelOpen = false; // попап "+"/"-" каждый раз стартует закрытым (та же причина, что у fontSizePanelOpen в renderEditorScreen)
     removeBookReaderUnderlineTrashBtn(); // кнопка-урна тоже не переживает полный рендер — та же причина
@@ -18914,6 +18937,7 @@
       fullscreenBtnR.addEventListener("mousedown", function(ev){ ev.preventDefault(); });
       bindTapOrHold(fullscreenBtnR, handleFullscreenBtnTap, function(){});
     }
+    dockDeskReaderRow();
     applyReadingModeVisual();
   }
 

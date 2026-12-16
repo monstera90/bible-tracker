@@ -1,5 +1,6 @@
 /* ===========================================================================
    desk.js
+   Версия: 18.5 (16.12) — в окне книги на столе внизу видны кнопки: две закладки, «Аа», главы (у PDF — страница и масштаб). Нужны desk.js, my.js 198.2 (+ sw.js). Откат: desk.js 18.4 и my.js 198.1.
    Версия: 18.4 (16.12) — окно чтения книги замораживается, как видео: через 2 мин без касаний и прокрутки, при уходе со стола, закрытии настроек, системном «назад», после 20 с в свёрнутом приложении и после перезапуска. Ридер выгружается, остаётся снимок видимой страницы с обложкой книги по центру; нажатие — читать дальше с того же места. Убирают окно только крестик и «домик». Нужны my.js 198.1 (+ sw.js). Откат: desk.js 18.3 и my.js 198.0.
    Версия: 18.3 (16.12) — окно выбора «Карточка, книга, заметка» (вкладка «Карточки»): карточки-задачи (QR-код, который при скане создаёт задачу, тип `task`) больше не предлагаются для выкладки на стол. Уже лежащие на столе карточки не затронуты. Нужен только desk.js (+ sw.js). Откат: desk.js 18.2.
    Версия: 18.2 (16.12) — список столов: кнопка с названием и пункты одной ширины; открытый стол в списке не повторяется, остальные по алфавиту; общей подложки нет. Нужен desk.js (+ sw.js). Откат: desk.js 18.1.
@@ -2171,8 +2172,14 @@ var MAX_ZOOM = 5;
       "#deskTabRoot .desk-bookwin-cover .item-card.desk-book{position:relative;flex:0 0 auto;width:130px;height:195px;max-height:80%;margin:0;padding:0;overflow:hidden;border-radius:6px;background:#dcd6cc;box-shadow:0 8px 24px rgba(0,0,0,.55);pointer-events:none;}" +
       "#deskTabRoot .desk-bookwin-cover .desk-book img{display:block;width:100%;height:100%;object-fit:cover;}" +
       "#deskTabRoot .desk-bookwin-cover .desk-book-cap{position:absolute;left:0;right:0;bottom:0;padding:18px 8px 8px;background:linear-gradient(to top,rgba(0,0,0,.8),rgba(0,0,0,0));color:#fff;font-size:13px;line-height:1.25;font-weight:600;text-align:center;overflow-wrap:anywhere;}" +
-      // «i» (полноэкранная инструкция подменяет #settingsTabContent) и «во весь экран» (это про окно настроек) в окне на столе не нужны
-      "#deskTabRoot .desk-bookwin #bookReaderInfoBtn,#deskTabRoot .desk-bookwin #bookReaderFullscreenBtn{display:none !important;}" +
+      // в окне на столе остаются закладки, «Аа» и главы (у PDF — страница и масштаб); остальные кнопки ридера не нужны
+      "#deskTabRoot .desk-bookwin #bookReaderInfoBtn,#deskTabRoot .desk-bookwin #bookReaderFlibustaBtn,#deskTabRoot .desk-bookwin #bookReaderFullscreenBtn," +
+        "#deskTabRoot .desk-bookwin #bookReaderHomeBtn,#deskTabRoot .desk-bookwin #bookReaderAddLibBtn{display:none !important;}" +
+      // ряд — в правом нижнем углу окна; отступы широкого окна настроек и сдвиг свайпом сюда не относятся
+      "#deskTabRoot .desk-bookwin>.mdeditor-fab-row{inset-inline-end:var(--fab-gap,8px);bottom:var(--fab-gap,8px);transform:none !important;}" +
+      "#deskTabRoot .desk-bookwin #bookReaderFontSizeWrap{position:relative;inset-inline-end:auto;bottom:auto;}" +
+      "#deskTabRoot .desk-bookwin>.fontsize-bar{inset-inline-end:var(--fab-gap,8px);}" +
+      "html.lefty #deskTabRoot .desk-bookwin>.mdeditor-fab-row{inset-inline-end:28px;}" + // левша: ряд слева — не накрывать ручку размера
       "#deskTabRoot .desk-pick,#deskTabRoot .desk-dlg,#deskTabRoot .desk-tp,#deskTabRoot .desk-plus,#deskTabRoot .desk-texpop,#deskTabRoot .desk-pal,#deskTabRoot .desk-fs,#deskTabRoot .desk-dbar{z-index:100002;}";
     document.head.appendChild(st);
   }
@@ -5730,6 +5737,11 @@ var MAX_ZOOM = 5;
     body.className = "desk-bookwin-body" + (cls ? " " + cls : "");
     w.body.parentNode.replaceChild(body, w.body);
     w.body = body;
+    // ряд кнопок ридера и ползунок «Аа» лежат в самом окне (my.js: dockDeskReaderRow) — уходят вместе с прежним телом
+    for(var i = w.el.children.length - 1; i >= 0; i--){
+      var el = w.el.children[i];
+      if(el.classList.contains("mdeditor-fab-row") || el.classList.contains("fontsize-bar")) w.el.removeChild(el);
+    }
     return body;
   }
   function bookWinShowFrozen(w){
