@@ -1,6 +1,7 @@
 /* ===========================================================================
    components.css
    Версия: 28.14 (15.12) — «Аа» календаря (calendar.js 19.11): размер надписей блоков «Недели» и «Двух недель» (`.cal-wk-ev`, `.cal-wk-trk`, `.cal-wk-et`) умножен на `--cal-fs-k` (ставит calendar.js на `#calWeek`; нет переменной — множитель 1, вид прежний; экран «Сегодня» с колонкой дня `.cal-daycol` не затронут); ползунок `#calendarFontSizeBar` в окне без бокового ряда (`.notes-wide`) стоит так же, как ползунок «Сегодня» (добавлен в то же правило). Откат: components.css 28.13.
+   Версия: 28.17 (16.12) — ролик по ссылке (taskfiles.js 5.10): рамка `.tf-linkvid` той же высоты, что стоп-кадр (`--tfv-h`), кнопки поверх кадра в слое плеера `.tf-linkctl` (те же `.tf-cardvid-bar/-btn/-seek/-time/-big`), полный экран слоя `#tfLinkHost`; нижняя полоса `.tf-linkvid-bar` убрана. Откат: components.css 28.16.
    Версия: 28.16 (16.12) — стоп-кадр развёрнутого видео `.tf-frozen` с названием поверх (taskfiles.js 5.9). Откат: components.css 28.15.
    Версия: 28.15 (15.12) — ролик по ссылке в карточке задачи (taskfiles.js 5.6, my.js 197.3): `.task-link-wrap` (квадрат с обложкой), `.tf-linkvid` (рамка плеера в карточке: кадр `.tf-linkvid-view` 16:9 и полоса `.tf-linkvid-bar`). Откат: components.css 28.14.
    Версия: 28.14 (15.12) — `.tf-cardvid`: высота из `--tfv-h` (px, taskfiles.js 5.4) вместо `aspect-ratio`, который старый WebView планшета не знает. Откат: components.css 28.13.
@@ -5651,11 +5652,15 @@ html[data-theme="14"] .pdf-hl{
 /* ---------- Ролик по ссылке в карточке задачи (taskfiles.js 5.6, 15.12) ----------
    Квадрат `.task-link-wrap` — как квадрат видео из файла (обложка и «плей»; нет сети — тёмный). Нажатие разворачивает в карточке рамку
    `.tf-linkvid`: кадр `.tf-linkvid-view` 16:9 (поверх него лежит постоянный слой #tfLinkHost с самим плеером — см. taskfiles.js linkTrack)
-   и нижняя полоса `.tf-linkvid-bar` с названием, временем и «стоп». Высота — по содержимому (кадр через padding-top: `aspect-ratio`
-   старый WebView планшета не знает). */
+   (с 5.10 — кнопки поверх кадра, высота как у `.tf-cardvid`). */
 .task-img-wrap.task-file-wrap.task-link-wrap{ background:#1c1c1c; border-radius:6px; overflow:hidden; }
-.tf-cardvid.tf-linkvid{ height:auto; max-height:none; cursor:default; background:#000; }
-.tf-linkvid-view{ display:block; position:relative; width:100%; height:0; padding-top:56.25%; background:#000; }
-.tf-linkvid-bar{ display:flex; align-items:center; gap:6px; padding:0 4px 0 10px; min-height:38px; box-sizing:border-box; background:#111; color:#fff; }
-.tf-linkvid-title{ flex:1 1 auto; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:12.5px; line-height:1.2; }
-.tf-linkvid-time{ flex:0 0 auto; font-size:12px; line-height:1; font-variant-numeric:tabular-nums; color:#fff; opacity:.85; }
+.tf-cardvid.tf-linkvid{ cursor:default; background:#000; } /* высота — как у стоп-кадра (--tfv-h из taskfiles.js sizeFrozen) */
+.tf-linkvid-view{ position:absolute; left:0; top:0; width:100%; height:100%; background:#000; }
+/* кнопки поверх плеера лежат в слое #tfLinkHost (над <iframe>): нажатие по кадру — пауза/играть, панель прячется через несколько секунд игры */
+.tf-linkctl{ position:absolute; left:0; top:0; width:100%; height:100%; cursor:pointer; -webkit-tap-highlight-color:transparent; -webkit-user-select:none; user-select:none; -webkit-touch-callout:none; touch-action:manipulation; }
+.tf-linkctl.tfv-idle .tf-cardvid-bar{ opacity:0; pointer-events:none; }
+.tf-linkctl.tfv-playing .tf-cardvid-big{ display:none; }
+#tfLinkHost:fullscreen .tf-cardvid-bar{ padding:18px calc(10px + env(safe-area-inset-right, 0px)) calc(8px + env(safe-area-inset-bottom, 0px)) calc(8px + env(safe-area-inset-left, 0px)); }
+#tfLinkHost:-webkit-full-screen .tf-cardvid-bar{ padding:18px calc(10px + env(safe-area-inset-right, 0px)) calc(8px + env(safe-area-inset-bottom, 0px)) calc(8px + env(safe-area-inset-left, 0px)); }
+#tfLinkHost:fullscreen .tf-cardvid-btn{ width:44px; height:44px; }
+#tfLinkHost:-webkit-full-screen .tf-cardvid-btn{ width:44px; height:44px; }

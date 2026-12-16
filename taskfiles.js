@@ -1,6 +1,7 @@
 /* ===========================================================================
    taskfiles.js
    Файлы, прикреплённые к задачам и заметкам: видео и любые другие (архивы, документы, звук и т.д.).
+   Версия: 5.10 (16.12) — ролик по ссылке: (1) был звук без картинки — слой с плеером `#tfLinkHost` лежал под окном настроек (z-index 900 против 1000), теперь поверх него (1000), а когда карточку закрывает окно/диалог или окно настроек закрыто, слой уезжает за экран (`linkCovered`); (2) у плеера нет своих кнопок — теперь управление как у видео из файла: кнопки поверх кадра (играть/пауза, перемотка, время, на весь экран, стоп), нажатие по кадру — пауза/играть, панель прячется через 2,6 с игры; родные кнопки плеера сервиса выключены (`controls=0`); (3) кадр в карточке того же размера, что стоп-кадр `.tf-frozen` (`--tfv-h`), поэтому развёрнутая карточка не меняет высоту при заморозке и запуске; через 20 с паузы плеер освобождается, остаётся обложка с названием, нажатие — с того же места (5.9). Нужны components.css 28.17, sw.js. Откат: taskfiles.js 5.9.
    Версия: 5.9 (16.12) — развёрнутое видео в карточке задачи не сворачивается до «стоп»: через 20 с паузы (а также когда запустили другое видео или карточка пропала из экрана) плеер освобождается, а на его месте остаётся стоп-кадр `.tf-frozen` с названием (из метаданных файла, иначе имя файла); нажатие по кадру — играть с того же места. Переживает перерисовку и перезапуск (`tf_frozen_v1`, только это устройство). То же для роликов по ссылке. Нужны components.css 28.16, sw.js. Откат: taskfiles.js 5.8.
    Версия: 5.8 (16.12) — стол: играющее видео перетаскивается за кадр; место остановки не затирается, если переход на него не случился с первого раза (повтор). Нужен desk.js 17.10. Откат: taskfiles.js 5.7.
    Версия: 5.7 (16.12) — ролик по ссылке не запускался на Android 16: плеер встраивается в чужой iframe, и WebView главного окна блокировал его автозапуск (нужен MainActivity.kt 22.5: mediaPlaybackRequiresUserGesture = false), а если плеер не отвечал или не мог стартовать (отказ встраивания, нет ответа), карточка просто висела с обложкой. Теперь у встроенного плеера есть сторож: нет ни одного сообщения от плеера за 10 с, или ролик так и не пошёл за 25 с — окно закрывается и ссылка открывается обычным путём (`deps.openLink`: вкладка «Ссылки», выбранное приложение или системный выбор), причина пишется в журнал. Откат: taskfiles.js 5.6.
@@ -2566,7 +2567,7 @@
     return "https://www." + VBASE + ".com/watch?v=" + encodeURIComponent(id) + (list ? "&list=" + encodeURIComponent(list) : "") + (sec > 0 ? "&t=" + Math.floor(sec) + "s" : "");
   }
   function linkEmbedUrl(lv, sec) {
-    var u = "https://www." + VBASE + ".com/embed/" + encodeURIComponent(lv.vid) + "?enablejsapi=1&playsinline=1&autoplay=1&rel=0&modestbranding=1";
+    var u = "https://www." + VBASE + ".com/embed/" + encodeURIComponent(lv.vid) + "?enablejsapi=1&playsinline=1&autoplay=1&rel=0&modestbranding=1&controls=0&fs=0&disablekb=1&iv_load_policy=3";
     if (lv.list) u += "&list=" + encodeURIComponent(lv.list);
     if (sec > 0) u += "&start=" + Math.floor(sec);
     try { if (global.location && /^https?:/.test(global.location.origin)) u += "&origin=" + encodeURIComponent(global.location.origin); } catch (e) {}
@@ -2585,7 +2586,8 @@
     if (!h) {
       h = document.createElement("div");
       h.id = LINK_HOST_ID;
-      h.style.cssText = "position:fixed;left:-4000px;top:0;width:320px;height:180px;z-index:900;background:#000;overflow:hidden;display:none";
+      // z-index 1000 — как у окна настроек (#settingsModalOverlay, раньше стояло 900, и плеер оказывался ПОД окном: звук есть, кадра нет); слой стоит позже окна в body, поэтому поверх него
+      h.style.cssText = "position:fixed;left:-4000px;top:0;width:320px;height:180px;z-index:1000;background:#000;overflow:hidden;display:none";
       document.body.appendChild(h);
     }
     return h;
@@ -2640,6 +2642,9 @@
     var r = view.getBoundingClientRect();
     var vr = (r.width > 2 && r.height > 2) ? linkVisibleRect(view, r) : null;
     if (!vr) { linkPark(lv); lv.tm = setTimeout(linkTrack, 250); return; } // вкладка скрыта / рамка прокручена за край
+    var nowT = Date.now();
+    if (!lv.covAt || nowT - lv.covAt > 200) { lv.covAt = nowT; lv.covered = linkCovered(lv, vr); }
+    if (lv.covered) { linkPark(lv); lv.tm = setTimeout(linkTrack, 250); return; } // рамку закрыло окно, диалог или окно настроек закрыто
     var geo = [r.left, r.top, r.width, r.height, vr.l, vr.t, vr.r, vr.b].map(function (n) { return n.toFixed(1); }).join(",");
     if (geo !== lv.geo) {
       lv.geo = geo;
@@ -2655,6 +2660,86 @@
   }
   function linkCmd(lv, func, args) { linkPost(lv, { event: "command", func: func, args: args || [], id: lv.seq, channel: "widget" }); }
   function linkListen(lv) { linkPost(lv, { event: "listening", id: lv.seq, channel: "widget" }); }
+
+  // Слой плеера лежит на странице отдельно от карточки, поэтому сам «не знает», что карточку закрыло окно, диалог или что окно настроек закрыто
+  // (оно скрыто прозрачностью, а не удалено). Смотрим, что лежит под слоем в центре видимой рамки: если это не рамка плеера — слой уезжает за экран.
+  function linkCovered(lv, vr) {
+    try {
+      if (!document.elementsFromPoint) return false;
+      var x = (vr.l + vr.r) / 2, y = (vr.t + vr.b) / 2, h = document.getElementById(LINK_HOST_ID);
+      var list = document.elementsFromPoint(x, y);
+      for (var i = 0; i < list.length; i++) {
+        var el = list[i];
+        if (h && (el === h || h.contains(el))) continue;
+        return !(lv.stage === el || lv.stage.contains(el));
+      }
+    } catch (e) {}
+    return false;
+  }
+  // время с поправкой на то, сколько прошло с последнего сообщения плеера (сообщения приходят раз в полсекунды-секунду)
+  function linkShownTime(lv) {
+    var t = lv.cur;
+    if (lv.playing && lv.curAt) t += (Date.now() - lv.curAt) / 1000;
+    if (lv.dur > 0 && t > lv.dur) t = lv.dur;
+    return t > 0 ? t : 0;
+  }
+  // кнопки поверх кадра: значок «играть/пауза», большая кнопка, перемотка и время
+  function linkPaint(lv) {
+    var ctl = lv.ctl;
+    if (!ctl) return;
+    var p = lv.state === 1 || lv.state === 3;
+    ctl.classList.toggle("tfv-playing", p);
+    var btn = ctl.querySelector('[data-act="toggle"]');
+    if (btn && btn.getAttribute("data-p") !== (p ? "1" : "0")) {
+      btn.setAttribute("data-p", p ? "1" : "0");
+      btn.innerHTML = p ? SVG_PAUSE : SVG_PLAY;
+      btn.title = p ? "Пауза" : "Играть";
+    }
+    var known = lv.dur > 0, shown = linkShownTime(lv);
+    var sk = ctl.querySelector(".tf-cardvid-seek");
+    if (sk && !lv.dragging && known) sk.value = String(Math.round(Math.min(1, shown / lv.dur) * 1000));
+    var tm = ctl.querySelector(".tf-cardvid-time");
+    if (tm) {
+      var tt = fmtTime(shown) + (known ? " / " + fmtTime(lv.dur) : "");
+      if (tm.textContent !== tt) tm.textContent = tt;
+    }
+  }
+  // «на весь экран»: на весь экран разворачивается слой плеера вместе с кнопками (как у видео из файла — сам кадр карточки)
+  function linkToggleFs(lv) {
+    var h = document.getElementById(LINK_HOST_ID);
+    if (!h || lv.dead) return;
+    if (fsElement() === h) { exitFs(); return; }
+    var req = h.requestFullscreen || h.webkitRequestFullscreen;
+    function fail() {
+      nativeFsMode("");
+      try { linkCmd(lv, "pauseVideo"); } catch (e0) {}
+      try { deps.toast("Полный экран недоступен — открываю ссылку."); } catch (e1) {}
+      try { if (deps.openLink) deps.openLink(linkWatchUrl(lv.vid, lv.list, lv.cur > 0 ? lv.cur : 0)); } catch (e2) {}
+    }
+    if (!req) { fail(); return; }
+    nativeFsMode("landscape");
+    try {
+      var pr = req.call(h);
+      if (pr && pr.catch) pr.catch(fail);
+    } catch (e) { fail(); }
+  }
+  var linkFsBound = false;
+  function bindLinkFs() {
+    if (linkFsBound) return;
+    linkFsBound = true;
+    function onChange() {
+      var lv = linkVid;
+      if (!lv || lv.dead || !lv.ctl) return;
+      var h = document.getElementById(LINK_HOST_ID), on = !!h && fsElement() === h;
+      var fb = lv.ctl.querySelector('[data-act="fs"]');
+      if (fb) { fb.innerHTML = on ? SVG_FS_EXIT : SVG_FS; fb.title = on ? "Выйти из полного экрана" : "На весь экран"; }
+      if (h) { if (on) h.style.clipPath = "none"; else lv.geo = ""; } // вышли — linkTrack снова ставит слой на рамку
+      if (!on) nativeFsMode("");
+      if (lv.showBar) lv.showBar();
+    }
+    document.addEventListener("fullscreenchange", onChange);
+    document.addEventListener("webkitfullscreenchange", onChange);
+  }
 
   // место: сначала запись самой задачи (в т.ч. 0 = «с начала»), потом локальная, потом время из ссылки
   function linkPosGet(taskId, vid) {
@@ -2688,11 +2773,8 @@
     var was = !!lv.playing;
     lv.playing = playing;
     if (playing || lv.state === 2) lv.everPlayed = true; // 2 — пауза: значит, уже играл
-    try {
-      var tEl = lv.stage.querySelector(".tf-linkvid-title"), mEl = lv.stage.querySelector(".tf-linkvid-time");
-      if (tEl && lv.name) tEl.textContent = lv.name;
-      if (mEl && lv.gotInfo) mEl.textContent = fmtTime(lv.cur) + (lv.dur > 0 ? " / " + fmtTime(lv.dur) : "");
-    } catch (e0) {}
+    if (playing && !was) lv.curAt = Date.now(); // отсчёт времени между сообщениями плеера идёт только пока играет
+    try { linkPaint(lv); if (playing !== was && lv.showBar) lv.showBar(); } catch (e0) {}
     var now = Date.now();
     // пауза или конец дольше FREEZE_MS — плеер освобождается, в карточке остаётся стоп-кадр
     if (lv.state === 2 || lv.state === 0) {
@@ -2714,7 +2796,7 @@
   }
   function linkApply(lv, info) {
     if (!info || typeof info !== "object") return;
-    if (typeof info.currentTime === "number" && isFinite(info.currentTime)) { lv.cur = info.currentTime; lv.gotInfo = true; }
+    if (typeof info.currentTime === "number" && isFinite(info.currentTime)) { lv.cur = info.currentTime; lv.curAt = Date.now(); lv.gotInfo = true; }
     if (typeof info.duration === "number" && info.duration > 0) lv.dur = info.duration;
     if (typeof info.playerState === "number") lv.state = info.playerState;
     if (info.videoData && info.videoData.title && lv.name !== String(info.videoData.title)) { lv.name = String(info.videoData.title); rememberLink(lv); }
@@ -2752,6 +2834,7 @@
     lv.card = card;
     lv.view = lv.stage.querySelector(".tf-linkvid-view");
     clearTimeout(lv.lostT); lv.lostT = 0;
+    sizeFrozen(lv.stage); // высота кадра — та же, что у стоп-кадра (по ширине новой карточки)
     linkStartTrack(lv);
   }
   // карточку перерисовали (или вернулись на вкладку), и в ней снова квадрат этого ролика — рамка возвращается, слой встаёт на место
@@ -2790,8 +2873,10 @@
     clearTimeout(lv.freezeT);
     linkStopTrack(lv);
     clearTimeout(lv.lostT); clearInterval(lv.listenT); clearTimeout(lv.watchT1); clearTimeout(lv.watchT2);
+    clearInterval(lv.tickT); clearTimeout(lv.idleT);
+    try { if (lv.ro) lv.ro.disconnect(); } catch (e00) {}
     try { linkPosPersist(lv, true); } catch (e0) {}
-    try { if (fsElement() === lv.frame) exitFs(); } catch (e1) {}
+    try { var fe0 = fsElement(); if (fe0 && (fe0 === lv.frame || fe0 === document.getElementById(LINK_HOST_ID))) { exitFs(); nativeFsMode(""); } } catch (e1) {}
     try { islandEnd(lv); } catch (e2) {}
     if (activePlayer === lv) activePlayer = null;
     try { lv.frame.src = "about:blank"; } catch (e3) {}
@@ -2827,28 +2912,19 @@
     var saved = linkPosGet(taskId, vid), from = saved != null ? saved : start;
     var stage = document.createElement("div");
     stage.className = "tf-cardvid tf-linkvid";
-    stage.innerHTML =
-      '<div class="tf-linkvid-view"></div>' +
-      '<div class="tf-linkvid-bar">' +
-        '<span class="tf-linkvid-title">Видео по ссылке</span>' +
-        '<span class="tf-linkvid-time"></span>' +
-        '<button type="button" class="tf-cardvid-btn" data-act="stop" title="Стоп">' + SVG_STOP + '</button>' +
-      '</div>';
+    stage.innerHTML = '<div class="tf-linkvid-view"></div>'; // пустая рамка в карточке: плеер и кнопки лежат в слое #tfLinkHost поверх неё
     var lv = {
       seq: ++linkSeq, vid: vid, list: list, taskId: taskId, stage: stage, view: stage.querySelector(".tf-linkvid-view"), frame: null, card: card,
       name: "", cur: from, dur: 0, state: -1, playing: false, gotInfo: false, gotMsg: false, dead: false, tracking: false,
       raf: 0, tm: 0, lostT: 0, listenT: 0, geo: "", posAt: 0, taskAt: 0, taskVal: (saved != null ? Math.floor(saved) : null), listenTries: 0, everPlayed: false, watchT1: 0, watchT2: 0,
+      dragging: false, curAt: 0, idleT: 0, tickT: 0, ro: null, ctl: null, showBar: null, covAt: 0, covered: false,
       pause: null, toggle: null, stop: null
     };
     lv.pause = function () { linkCmd(lv, "pauseVideo"); };
     lv.toggle = function () { linkCmd(lv, (lv.state === 1 || lv.state === 3) ? "pauseVideo" : "playVideo"); };
     lv.stop = closeLinkPlayer; // «Стоп» на острове — как «стоп» в рамке
     stopEvents(stage, ["mousedown", "touchstart", "touchmove", "pointerdown", "contextmenu", "dblclick"]);
-    stage.addEventListener("click", function (e) {
-      e.preventDefault(); e.stopPropagation();
-      var b = e.target && e.target.closest ? e.target.closest("[data-act]") : null;
-      if (b && b.getAttribute("data-act") === "stop") closeLinkPlayer();
-    });
+    stage.addEventListener("click", function (e) { e.preventDefault(); e.stopPropagation(); }); // нажатия по кадру принимает слой с кнопками (он лежит поверх)
     var h = linkHost();
     h.innerHTML = "";
     h.style.display = "block";
@@ -2864,15 +2940,74 @@
       if (lv.dead || lv.gotMsg || ++lv.listenTries > 25) { clearInterval(lv.listenT); return; }
       linkListen(lv);
     }, 600);
+
+    // кнопки поверх кадра — те же, что у видео из файла (.tf-cardvid-*): играть/пауза, перемотка, время, на весь экран, стоп
+    var ctl = document.createElement("div");
+    ctl.className = "tf-linkctl";
+    ctl.innerHTML =
+      '<span class="tf-cardvid-big">' + SVG_PLAY + '</span>' +
+      '<span class="tf-cardvid-bar">' +
+        '<button type="button" class="tf-cardvid-btn" data-act="toggle" data-p="0" title="Играть">' + SVG_PLAY + '</button>' +
+        '<input type="range" class="tf-cardvid-seek" min="0" max="1000" step="1" value="0" title="Перемотка">' +
+        '<span class="tf-cardvid-time">0:00</span>' +
+        '<button type="button" class="tf-cardvid-btn" data-act="fs" title="На весь экран">' + SVG_FS + '</button>' +
+        '<button type="button" class="tf-cardvid-btn" data-act="stop" title="Стоп">' + SVG_STOP + '</button>' +
+      '</span>';
+    lv.ctl = ctl;
+    var seek = ctl.querySelector(".tf-cardvid-seek");
+    // панель прячется через 2,6 с игры (на паузе висит), нажатие по кадру показывает её снова
+    lv.showBar = function () {
+      ctl.classList.remove("tfv-idle");
+      clearTimeout(lv.idleT);
+      if (lv.playing && !lv.dragging) {
+        lv.idleT = setTimeout(function () { if (!lv.dead && lv.playing && !lv.dragging) ctl.classList.add("tfv-idle"); }, 2600);
+      }
+    };
+    stopEvents(ctl, ["mousedown", "touchstart", "touchmove", "pointerdown", "contextmenu", "dblclick"]);
+    ctl.addEventListener("click", function (e) {
+      e.preventDefault(); e.stopPropagation();
+      var tg = e.target;
+      if (tg && tg.closest && tg.closest(".tf-cardvid-seek")) { lv.showBar(); return; }
+      var b = tg && tg.closest ? tg.closest("[data-act]") : null;
+      var act = b ? b.getAttribute("data-act") : "";
+      if (act === "stop") { closeLinkPlayer(); return; }
+      if (act === "fs") { linkToggleFs(lv); lv.showBar(); return; }
+      lv.toggle(); lv.showBar(); // кнопка «играть/пауза» и нажатие по самому кадру
+    });
+    seek.addEventListener("input", function () {
+      lv.dragging = true; lv.showBar();
+      if (lv.dur > 0) {
+        var s = seek.value / 1000 * lv.dur;
+        lv.cur = s; lv.curAt = Date.now();
+        linkPaint(lv);
+        linkCmd(lv, "seekTo", [s, false]);
+      }
+    });
+    ["change", "pointerup", "pointercancel", "touchend"].forEach(function (ev) {
+      seek.addEventListener(ev, function () {
+        if (!lv.dragging) return;
+        lv.dragging = false;
+        if (lv.dur > 0) { var s = seek.value / 1000 * lv.dur; lv.cur = s; lv.curAt = Date.now(); linkCmd(lv, "seekTo", [s, true]); }
+        lv.showBar();
+      });
+    });
+    lv.tickT = setInterval(function () { if (!lv.dead && lv.playing && !lv.dragging) linkPaint(lv); }, 500); // время и линия перемотки идут плавно между сообщениями плеера
+
     linkVid = lv;
     bindPosFlush();
+    bindLinkFs();
     var old = directChild(card, "tf-cardvid");
     if (old) card.removeChild(old);
     placeStage(card, stage);
+    sizeFrozen(stage); // та же высота, что у стоп-кадра: карточка не прыгает при заморозке и запуске
+    if (global.ResizeObserver) { lv.ro = new global.ResizeObserver(function () { sizeFrozen(stage); }); lv.ro.observe(stage); }
+    else setTimeout(function () { sizeFrozen(stage); }, 60);
     rememberLink(lv);
     linkPark(lv);
     fr.src = linkEmbedUrl(lv, from);
     h.appendChild(fr);
+    h.appendChild(ctl);
+    linkPaint(lv);
     linkStartTrack(lv);
     // Сторож: плеер, который молчит (отказ встраивания, нет сети) или не может стартовать, не должен оставлять карточку с одной обложкой.
     lv.watchT1 = setTimeout(function () {
