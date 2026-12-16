@@ -1,6 +1,7 @@
 /* ===========================================================================
    taskfiles.js
    Файлы, прикреплённые к задачам и заметкам: видео и любые другие (архивы, документы, звук и т.д.).
+   Версия: 5.8 (16.12) — стол: играющее видео перетаскивается за кадр; место остановки не затирается, если переход на него не случился с первого раза (повтор). Нужен desk.js 17.10. Откат: taskfiles.js 5.7.
    Версия: 5.7 (16.12) — ролик по ссылке не запускался на Android 16: плеер встраивается в чужой iframe, и WebView главного окна блокировал его автозапуск (нужен MainActivity.kt 22.5: mediaPlaybackRequiresUserGesture = false), а если плеер не отвечал или не мог стартовать (отказ встраивания, нет ответа), карточка просто висела с обложкой. Теперь у встроенного плеера есть сторож: нет ни одного сообщения от плеера за 10 с, или ролик так и не пошёл за 25 с — окно закрывается и ссылка открывается обычным путём (`deps.openLink`: вкладка «Ссылки», выбранное приложение или системный выбор), причина пишется в журнал. Откат: taskfiles.js 5.6.
    Версия: 5.6 (15.12) — ссылка на ролик в тексте задачи (my.js 197.3: `taskTextInner` → `linkSquareHtml`) — квадрат с обложкой и «плеем», как у видео из файлов; нажатие разворачивает в карточке встроенный плеер сервиса видео (`openLinkPlayer`): в карточке остаётся рамка `.tf-linkvid` (кадр 16:9 и нижняя полоса с названием, временем и «стоп»), а сам `iframe` живёт в постоянном слое `#tfLinkHost` поверх неё (`linkTrack` следит за рамкой и обрезает слой по прокручиваемым родителям). Поэтому при смене вкладки `iframe` не пересоздаётся и играет дальше: слой уезжает за экран, остров оболочки показывает «Задачи · играет» (название — из плеера), «Пауза» и «Стоп» на острове работают; когда карточка задачи снова рисуется, рамка возвращается (`tryRemountLinkPlayer` из `hydrate`). Без оболочки (нет острова) плеер, потерявший карточку, закрывается через 2,5 с. Управление плеером и чтение места — через `postMessage` (без внешних скриптов). Место запоминается: в самой задаче (`c.vpos`, мост `deps.videoPosGet/videoPosSave`, едет между устройствами; пишется при паузе, «стопе», окончании и не чаще раза в 30 с) и локально (`tf_vidpos_v1`, ключ «v:<id>»); следующий запуск идёт с этого места, дошло до конца — с начала. Ролик, который нельзя встроить, открывается обычной ссылкой (`deps.openLink`). Рамка и квадрат — components.css 28.15. Слово сервиса в коде не пишется (собирается из частей). Нужны my.js 197.3, components.css 28.15, sw.js. Откат: taskfiles.js 5.5.
    Версия: 5.6 (16.12) — видео снова играет в карточке на планшете: причина была в оболочке (WebAssetServer 1.4). С новой оболочкой (tfVersion 2) прежний переход на системный плеер забывается. Откат: taskfiles.js 5.5.
@@ -1463,6 +1464,10 @@
   function posSaveVideo(id, v) {
     try {
       if (!id || !v || v.readyState < 1) return;
+      if (v.__posWant > 0) { // переход на сохранённое место ещё не состоялся — не затираем его началом ролика
+        if (v.currentTime < v.__posWant - 3) return;
+        v.__posWant = 0;
+      }
       posSaveRaw(id, v.currentTime, v.duration);
     } catch (e) {}
   }
@@ -1488,7 +1493,18 @@
       if (v.__posDone) return;
       v.__posDone = true;
       var t = posGet(id), d = v.duration;
-      if (t > 0 && isFinite(d) && t < d - 2) v.currentTime = t;
+      v.__posWant = 0;
+      if (!(t > 0 && isFinite(d) && t < d - 2)) return;
+      v.__posWant = t;
+      v.currentTime = t;
+      // часть WebView переход сразу после метаданных теряет: повторяем, когда ролик пошёл (не больше трёх раз)
+      var tries = 0;
+      var again = function () {
+        if (v.__posWant > 0 && v.currentTime < v.__posWant - 3 && tries < 3) { tries++; try { v.currentTime = v.__posWant; } catch (e) {} return; }
+        v.__posWant = 0;
+        v.removeEventListener("canplay", again); v.removeEventListener("playing", again);
+      };
+      v.addEventListener("canplay", again); v.addEventListener("playing", again);
     } catch (e) {}
   }
   var posBound = false;
@@ -1700,7 +1716,14 @@
     cv.stop = closeCardPlayer; // «Стоп» на острове — как «стоп» плеера: сворачиваем в квадратик
 
     // касания по плееру не должны листать вкладки, двигать карточку на столе и открывать правку/«выполнено» задачи
-    stopEvents(stage, ["mousedown", "touchstart", "touchmove", "pointerdown", "contextmenu", "dblclick"]);
+    stopEvents(stage, ["pointerdown", "contextmenu", "dblclick"]);
+    // на столе кадр не глушит нажатие и сдвиг: за него карточку перетаскивают (desk.js); нижняя панель и полный экран — только плееру
+    ["mousedown", "touchstart", "touchmove"].forEach(function (t) {
+      stage.addEventListener(t, function (e) {
+        var bar = e.target && e.target.closest && e.target.closest(".tf-cardvid-bar");
+        if (bar || fsElement() === stage || !stage.closest("#deskTabRoot")) e.stopPropagation();
+      }, { passive: true });
+    });
     stage.addEventListener("click", function (e) {
       e.preventDefault(); e.stopPropagation();
       var tg = e.target;
@@ -1712,7 +1735,7 @@
       togglePlay(); showBar(); // кнопка «играть/пауза» и нажатие по самому кадру
     });
     seek.addEventListener("input", function () {
-      cv.dragging = true; showBar();
+      cv.dragging = true; video.__posWant = 0; showBar(); // пользователь сам выбрал место
       var d = video.duration;
       if (isFinite(d) && d > 0) { try { video.currentTime = seek.value / 1000 * d; } catch (e) {} }
     });

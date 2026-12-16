@@ -1,5 +1,6 @@
 /* ===========================================================================
    desk.js
+   Версия: 17.10 (16.12) — видео в карточке на столе: перетаскивание за кадр, точка размера поверх плеера и чуть выступает за угол. Нужен taskfiles.js 5.8. Откат: desk.js 17.9.
    Версия: 18.1 (16.12) — (1) название стола на кнопке выбора длиннее 20 букв — первые 20 и «…» (было 10). (2) Порядок кнопок нижнего ряда: справа налево — название стола (раскрывающийся список), «+», «Рисование» (фигуры), «Аа», «во весь экран»; всё остальное (новая задача, текстура, корзина страницы, кнопки выбранного предмета/рисунка) — левее. Кнопки «Рисование» и «+» вынесены в отдельную группу `deskMainTools` (прячется, пока выбран предмет или рисунок, как и прежняя `deskPageTools`). (3) Сообщения стола (`toast`) показываются тем же верхним тостом приложения (`LTShortToast`, my.js), своя плашка осталась запасным вариантом. Нужен только desk.js (+ sw.js). Откат: desk.js 18.0.
    Версия: 18.0 (16.12) — книги читаются прямо на столе: нажатие (без сдвига, недолгое) на карточку-книгу открывает книгу в плавающем окне поверх стола. Окно — не копия ридера, а тот же самый ридер «Мои книги» (my.js 198.0: `openDeskBookReader` рисует его в теле окна вместо `#settingsTabContent`, везде, где ридер искал контейнер, теперь `readerBox()`), поэтому нижний ряд кнопок, главы, закладки, подчёркивания, размер шрифта, PDF страницами и сохранение места чтения работают так же и меняются вместе с книгами. «Домик» в окне закрывает его, системное «назад», уход со стола и закрытие окна настроек — тоже (место чтения при этом сохраняется). Окно двигается за заголовок, размер меняется угловой ручкой слева внизу, положение и размер запоминаются на этом устройстве (`deskBookWin_v1`, в облако не идут). Одно окно: нажатие на другую книгу заменяет прежнюю. Книга, открытая на вкладке «Мои книги», при этом не теряется — возвращается после закрытия окна. Нужны desk.js, my.js 198.0 (+ sw.js). Откат: desk.js 17.11 и my.js 197.5.
    Версия: 17.11 (16.12) — кнопка новой страницы убрана из нижнего ряда в меню «+», пункт «Новый лист» (идентификатор прежний, `deskAddPageBtn`); пункт «Новая задача» переименован в «Задача»; порядок пунктов по-прежнему алфавитный. Откат: desk.js 17.10.
@@ -2085,8 +2086,9 @@ var MAX_ZOOM = 5;
       "#deskTabRoot .desk-item.desk-task .task-editable,#deskTabRoot .desk-item.desk-task .task-editable *{-webkit-user-select:text;user-select:text;-webkit-touch-callout:default;}" +
       "#deskTabRoot .desk-item.desk-task.sel{outline:2px solid #7F00FF;outline-offset:1px;}" +
       "#deskTabRoot .desk-task .task-row{display:block;padding:0;border:0;}" +
-      "#deskTabRoot .desk-task > .desk-handle{right:-5px;bottom:-5px;width:26px;height:26px;}" +
+      "#deskTabRoot .desk-task > .desk-handle{right:-12px;bottom:-12px;width:30px;height:30px;z-index:12;}" +
       "#deskTabRoot .desk-task > .desk-handle:after{right:3px;bottom:3px;}" +
+      "#deskTabRoot .desk-task .tf-cardvid-bar{padding-right:20px;}" + // «стоп» не попадает под точку размера
       "#deskTabRoot .desk-task > .desk-handle{-webkit-transform:scale(var(--desk-inv,1));transform:scale(var(--desk-inv,1));-webkit-transform-origin:100% 100%;transform-origin:100% 100%;}" +
       // на столе карточку двигаем сами: родной скролл браузера по касанию задачи «уводил» жест на одну ось (только вверх-вниз или влево-вправо)
       "#deskTabRoot .desk-task,#deskTabRoot .desk-task *{-ms-touch-action:none;touch-action:none;}" +
@@ -5031,7 +5033,8 @@ var MAX_ZOOM = 5;
   // нажатие мыши на пустом месте карточки задачи: сдвиг мимо порога — перетаскивание карточки, без сдвига — обычное нажатие
   function mouseTaskDown(e, tel){
     if(carry) return;
-    if(e.target && e.target.closest && e.target.closest(CARRY_SKIP_SEL)){ lastPress = null; return; }
+    // за кадр играющего видео карточку тоже таскают мышью: пропускаем только панель плеера
+    if(e.target && e.target.closest && e.target.closest(CARRY_SKIP_SEL.replace(".tf-cardvid", ".tf-cardvid-bar"))){ lastPress = null; return; }
     if(inTaskEditor(e.target, tel) || tel.querySelector(".task-editable, .desk-note-edit")){ lastPress = null; return; } // правка: мышь работает с текстом
     var tid = tel.getAttribute("data-id"), it = findItem(tid), sz = stageSize();
     if(!it || sz.w <= 0) return;
