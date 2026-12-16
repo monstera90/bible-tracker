@@ -1,5 +1,6 @@
 /* ===========================================================================
    today.js
+   Версия: 27.1 (16.12) — кнопка «Сплошная лента дней» не нажималась при переполненном localStorage: режим теперь держится в памяти, а в хранилище только запоминается. Нужны today.js и sw.js. Откат: today.js 27.0, sw.js v0.39.660.
    Версия: 27.0 (16.12) — режим «Сплошная лента дней»: новая кнопка в нижнем ряду экрана «Сегодня» (и экрана дня) — самая левая, слева от «Развернуть все / Свернуть все» (`todayContBtn`, нажатая — режим включён; выбор помнится на этом устройстве, localStorage `todayContinuous_v1`). Включён: после карточек показанного дня лента продолжается карточками следующих дней — на большом экране (от 788 px) колонки идут дальше вправо с той же горизонтальной прокруткой, на телефоне — сплошная прокрутка вниз; каждый день начинается своим заголовком. Дни подгружаются лениво: по два, когда до конца ленты остаётся меньше полутора экранов (на большом — меньше ширины окна), не больше 31 дня; на телефоне блоки дней ещё и не рисуются, пока не подошли к экрану (`content-visibility:auto`). Показанный день — живой, как раньше; подгруженные дни — снимки (без правки на месте): нажатие на карточку такого дня открывает этот день целиком, и лента продолжается уже от него. Снимки не строятся во время правки карточки и при открытом списке («+», фильтр); при повороте экрана и через минуту после построения собираются заново. Нужны today.js и sw.js. Откат: today.js 26.3, sw.js v0.39.656.
    Версия: 26.3 (16.12) — кнопка «Карта дней года» в нижнем ряду (после «Вида карточек по умолчанию»): по нажатию на этом же месте открывается та же карта, что была отдельной вкладкой (`api.openYearMap`, my.js 197.5); «назад» возвращает на тот же день и место ленты. Откат: today.js 26.2, my.js 197.4.
    Версия: 26.2 (15.12) — записи «Что произошло», фото и голосовые записи «+» не появлялись в ленте, если localStorage телефона переполнен: запись в него падала без звука (`try{…}catch(e){}`). Теперь списки пишутся через `kvSet`: при отказе localStorage сначала снимается старое значение и запись повторяется, а если не помогло — список остаётся в памяти и в IndexedDB `todayKvDB_v1`, при входе на экран подхватывается (`kvHydrate`), сбой пишется в журнал («today: не удалось записать …»). Нужны today.js и sw.js. Откат: today.js 26.1.
@@ -3481,8 +3482,17 @@
   var CONT_KEY = "todayContinuous_v1", CONT_MAX = 31, CONT_BATCH = 2, CONT_TTL = 60000;
   var CONT_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="3.5" width="14" height="4.5" rx="1.2"></rect><rect x="5" y="10" width="14" height="4.5" rx="1.2"></rect><path d="M12 17v4"></path><path d="M9.5 19l2.5 2.5 2.5-2.5"></path></svg>';
   var contDays = [], contNextTs = 0, contAnchor = -1, contBusy = false, contStamp = 0, contW = 0, contTimer = 0, contRaf = 0;
-  function contOn(){ try{ return localStorage.getItem(CONT_KEY) === "1"; }catch(e){ return false; } }
-  function contSet(on){ try{ if(on) localStorage.setItem(CONT_KEY, "1"); else localStorage.removeItem(CONT_KEY); }catch(e){} }
+  // режим держится в памяти, localStorage — только чтобы запомнить его: при переполненном хранилище setItem бросает QuotaExceededError,
+  // и если читать режим оттуда, кнопка «не нажимается» (27.1)
+  var contMode = null;
+  function contOn(){
+    if(contMode === null){ try{ contMode = localStorage.getItem(CONT_KEY) === "1"; }catch(e){ contMode = false; } }
+    return contMode;
+  }
+  function contSet(on){
+    contMode = !!on;
+    try{ if(on) localStorage.setItem(CONT_KEY, "1"); else localStorage.removeItem(CONT_KEY); }catch(e){ ptLog("сплошная лента: выбор не запомнен — " + (e && e.name ? e.name : e)); }
+  }
   function dayStartOf(ts){ var d = new Date(ts); return new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime(); }
   function nextDayOf(ts){ var d = new Date(ts); return new Date(d.getFullYear(), d.getMonth(), d.getDate() + 1).getTime(); }
   function contAnchorTs(){ return viewTs ? viewTs : dayStartOf(Date.now()); }
