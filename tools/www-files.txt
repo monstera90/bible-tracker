@@ -56,6 +56,7 @@ s89draw.js
 s89fill.js
 imgresize.js
 desk.js
+dropdowns.js
 photoedit.js
 sockets.js
 cardscan.js
