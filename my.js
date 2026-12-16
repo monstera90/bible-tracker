@@ -1,6 +1,7 @@
 /* ===========================================================================
    my.js
    Основная логика приложения «График чтения Библии»
+    Версия: 197.5 (16.12) — «Карта дней года» больше не вкладка (её язычок убран из ряда «Статистика»): она открывается кнопкой в нижнем ряду экрана «Сегодня» (today.js 26.3, `openYearMapFromToday`) на этом же месте, то же содержимое, что было на вкладке; «назад» возвращает на «Сегодня» (тот же день и место ленты). Пункт «Карта дней года» в списке единого экрана карт остался. Откат: my.js 197.4, today.js 26.2.
     Версия: 197.4 (16.12) — все тосты приложения рисуются в верхней части экрана и держатся вдвое короче (`showShortToast`, тост общих задач); «Скопировано» — тот же тост приложения, а не системный; `window.LTShortToast` для оболочки. Откат: my.js 197.3.
     Версия: 197.3 (15.12) — ссылка на ролик в тексте задачи (та же, что открывает кнопка «воспроизвести») на карточке становится квадратом с обложкой, как видео из файлов: `splitTaskImages(текст, true)` вынимает такие ссылки из показываемого текста (в правке и в самом тексте задачи они остаются как были), `taskVideosHtml` рисует квадрат (`TaskFiles.linkSquareHtml`), нажатие разворачивает встроенный плеер в карточке (taskfiles.js 5.6). Место, где остановились, плеер пишет в ту же запись задачи `c.vpos`, что и окно «Видео в задаче» (`getTaskVideoPosRaw` / `TaskFiles.init`: `videoPosGet`, `videoPosSave`, `openLink`). Кнопка «воспроизвести» осталась. Нужны taskfiles.js 5.6, components.css 28.15, sw.js. Откат: my.js 197.2.
     Версия: 197.2 (15.12) — файлы из задачи (видео и др.) доходили до другого устройства долго, хотя сама задача с квадратиком файла уже появилась. Причина: обмен по Wi-Fi идёт цепочкой каналов по очереди, и каналы файлов стояли в самом конце — после state, задач, заметок, книг и обновления APK (книги и APK докачивают целые файлы); просьба «принеси файл» ждала всю цепочку. Теперь книги и APK в конце (`lanSyncChannels`), а если обмен просили ради файла (новый файл, `poke` соседа, `want`), каналы файлов (`urgent`) идут первыми; кроме того, пауза между просьбами «принеси файл» больше не растёт до 10 минут (lansync.js 1.5, lanchannels.js: флаг `urgent`). Нужны lansync.js 1.5 и lanchannels.js (с `urgent`). Откат: my.js 197.1, lansync.js 1.4.
@@ -2197,10 +2198,10 @@
   var SCREENTIME_TAB_BTN_ID = "settingsTabScreenTimeBtn";
   // «Настройки и статистика» (нижний язычок settingsTabInfoStackBtn, пиктограмма — столбики статистики; отдельной шестерёнки нет): ОДИН боковой ряд набора 1
   // (режим bottomAltMode) из ДВУХ наборов — СТАТИСТИКА (INFO_STACK_TABS, сверху) и НАСТРОЙКИ (вкладки колеса alt1..alt6, «Система», «События», снизу);
-  // между ними одна невидимая вкладка-промежуток (TASKS_GAP_BTN_ID). Вкладки статистики сверху вниз: Забытые заметки, Обзор, Карта дней года, Трекер экранов, Настроение.
+  // между ними одна невидимая вкладка-промежуток (TASKS_GAP_BTN_ID). Вкладки статистики сверху вниз: Забытые заметки, Обзор, Трекер экранов, Настроение (карта дней года — кнопка на экране «Сегодня»).
   var INFO_STACK_BTN_ID = "settingsTabInfoStackBtn";
-  var INFO_STACK_TABS = ["set2s_4", "extra3", "year", "screentime", "mood"];
-  var INFO_STACK_BTN_IDS = { set2s_4: "settingsTabSet2Btn4", extra3: "settingsTabExtra3Btn", year: "settingsTabYearBtn", screentime: "settingsTabScreenTimeBtn", mood: "settingsTabMoodBtn" };
+  var INFO_STACK_TABS = ["set2s_4", "extra3", "screentime", "mood"]; // «Карта дней года» отсюда убрана: кнопка на экране «Сегодня» (openYearMapFromToday)
+  var INFO_STACK_BTN_IDS = { set2s_4: "settingsTabSet2Btn4", extra3: "settingsTabExtra3Btn", screentime: "settingsTabScreenTimeBtn", mood: "settingsTabMoodBtn" };
   function isInfoStackTab(tab){ return INFO_STACK_TABS.indexOf(tab) !== -1; }
   // «Инструменты» (нижний язычок settingsTabToolsStackBtn между шестерёнкой и «Статистикой»): свой боковой ряд набора 1 (режим toolsStackMode),
   // работает как шестерёнка. Вкладки ряда сверху вниз: Поиск, Стол, Изменение размера изображения, Редактор фото, Разделение epub, Извлечение субтитров,
@@ -14015,6 +14016,7 @@
       ipkdPreview: ipkdTodayPreview,
       ipkdPreviewPair: ipkdTodayPair,
       openIpkd: openIpkdFromBooks,
+      openYearMap: function(){ openYearMapFromToday(); }, // кнопка «Карта дней года» в нижнем ряду
       openAgents: function(){ try{ if(window.__ltOpenTab && window.__ltOpenTab("set2s_10") && window.ClaudeTabMod && typeof window.ClaudeTabMod.openAgents === "function") window.ClaudeTabMod.openAgents(); }catch(e){} }, // «Привет» агентам -> вкладка Claude, экран «Агенты»
       applySize: function(el){ ic.applySizeTo(el); },
       agentTasksToday: autoSendToday,
@@ -22275,6 +22277,7 @@
     if(!savedTab){
       savedTab = (savedSet === 1) ? (getShowAllTasksEnabled() ? "red" : "gear") : "set2s_1";
     }
+    if(savedTab === "year") savedTab = TODAY_TAB_KEY; // вкладки «Карта дней года» больше нет (кнопка на экране «Сегодня»)
     if(isOwnStackTab(savedTab)) savedSet = 1; // вкладка по умолчанию набора 2 («Мои заметки») теперь живёт в наборе 1
     // скрытая пользователем вкладка: первая не скрытая того же набора, а если таких нет — вкладка настроек набора 1
     if(savedTab !== "gear" && isSettingsTabUserHidden(savedTab)){
@@ -24720,7 +24723,7 @@
     var shownMap = window.MapsNav ? window.MapsNav.shown() : "";
     if(shownMap && shownMap !== "year") return;
     if(yearDayDetailOpen) return; // на экране день (комментарий, карточки): карту под ним не перерисовываем, при «назад» она строится заново
-    if(yearBtn && yearBtn.classList.contains("active")) renderSettingsTabYear();
+    if((yearBtn && yearBtn.classList.contains("active")) || (yearOpenedFromMaps && shownMap === "year")) renderSettingsTabYear();
   }
 
   // ===================== ЕДИНЫЙ ЭКРАН КАРТ (mapsnav.js) =====================
@@ -24731,6 +24734,25 @@
   // yearOpenedFromMaps — «Карта дней года» показана не на своей вкладке (сбрасывается любым switchSettingsTab); нужна, чтобы «назад» из дня
   // возвращало к сетке года, а не уходило дальше.
   var yearOpenedFromMaps = false;
+  // Кнопка «Карта дней года» в нижнем ряду экрана «Сегодня» (today.js 26.3): та же карта, что была вкладкой, на этом же месте. «Назад» (из дня — к сетке,
+  // затем сюда) возвращает на «Сегодня»: экран помнит показанный день и прокрутку (TodayTab.leave → render с back).
+  function openYearMapFromToday(){
+    var ic = ensureItemCards();
+    try{ if(window.TodayTab && window.TodayTab.leave) window.TodayTab.leave(); }catch(eLeave){}
+    yearOpenedFromMaps = true;
+    renderSettingsTabYear();
+    var box = document.getElementById("settingsTabContent");
+    if(box) box.scrollTop = 0;
+    if(window.AppNav) window.AppNav.push(function(){
+      if(currentSettingsTab === TODAY_TAB_KEY && window.MapsNav && window.MapsNav.shown() && window.TodayTab){
+        yearOpenedFromMaps = false;
+        yearDayDetailOpen = false;
+        window.TodayTab.render(todayApiObject(ic), { back: true });
+      } else {
+        history.back(); // с карты уже ушли на другую вкладку — «назад» не глотаем
+      }
+    });
+  }
   function mapsNavProvider(){
     var shownKey = window.MapsNav ? window.MapsNav.shown() : "";
     var items = [];
@@ -26108,7 +26130,6 @@
     add(WIDGETS_TAB_KEY, "Конструктор виджетов", '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="8" height="10" rx="1.5"></rect><rect x="14" y="3" width="7" height="5" rx="1.5"></rect><rect x="14" y="11" width="7" height="10" rx="1.5"></rect><rect x="3" y="16" width="8" height="5" rx="1.5"></rect></svg>');
     add(SCREENTIME_TAB_KEY, "Трекер экранов", btnSvg(SCREENTIME_TAB_BTN_ID));
     add(WORKOUTS_TAB_KEY, "Тренировки", btnSvg(WORKOUTS_TAB_BTN_ID));
-    add("year", "Карта дней года", btnSvg("settingsTabYearBtn"));
     add("mood", "Диаграмма настроения", btnSvg("settingsTabMoodBtn"));
     var fallback = {set2s_8: "ИПКД", set2s_2: "Закладки"};
     Object.keys(SET2_TAB_IDS).forEach(function(k){
@@ -26124,6 +26145,7 @@
   // Открыть вкладку по ключу: окно настроек (если закрыто) и нужный набор вкладок. false — такого ключа нет.
   function openComboTab(key){
     key = String(key || "");
+    if(key === "year"){ openSettingsTabDirect(TODAY_TAB_KEY); setTimeout(openYearMapFromToday, 60); return true; } // вкладки «Карта дней года» больше нет: открываем «Сегодня» и карту на нём
     if(key === WIDGETS_TAB_KEY){ openSettingsTabDirect(ITEM_CARDS_TAB_KEY); openWidgetsFromCards(); return true; } // конструктор виджетов — экран внутри «QR-кодов»
     if(SET2_TAB_IDS.hasOwnProperty(key) && !isOwnStackTab(key)){ openSettingsTabDirect(key); return true; }
     var set1 = TASK_TAB_IDS.hasOwnProperty(key) || key === EVENTS_TAB_KEY || key === CALENDAR_TAB_KEY || key === WORKOUTS_TAB_KEY || isOwnStackTab(key);

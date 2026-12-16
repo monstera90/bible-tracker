@@ -1,5 +1,6 @@
 /* ===========================================================================
    today.js
+   Версия: 26.3 (16.12) — кнопка «Карта дней года» в нижнем ряду (после «Вида карточек по умолчанию»): по нажатию на этом же месте открывается та же карта, что была отдельной вкладкой (`api.openYearMap`, my.js 197.5); «назад» возвращает на тот же день и место ленты. Откат: today.js 26.2, my.js 197.4.
    Версия: 26.2 (15.12) — записи «Что произошло», фото и голосовые записи «+» не появлялись в ленте, если localStorage телефона переполнен: запись в него падала без звука (`try{…}catch(e){}`). Теперь списки пишутся через `kvSet`: при отказе localStorage сначала снимается старое значение и запись повторяется, а если не помогло — список остаётся в памяти и в IndexedDB `todayKvDB_v1`, при входе на экран подхватывается (`kvHydrate`), сбой пишется в журнал («today: не удалось записать …»). Нужны today.js и sw.js. Откат: today.js 26.1.
    Версия: 26.1 (15.12) — меню «+» на «Сегодня»: вместо плиток с пиктограммами — текстовые кнопки, по алфавиту: «Голосовая запись», «Запись того, что произошло», «Мероприятие», «Настроение», «Новая задача», «Фото из галереи» (`addTextNode`, `.today-add-txt`, меню получает класс `today-add-list`). Панели «Настроение» (смайлы) и записи голоса не менялись. Нужны today.js и sw.js. Откат: today.js 26.0.
    Версия: 26.0 (15.12) — «+» → «Новая задача»: вместо формы сразу карточка задачи в ленте с открытой правкой (нужны my.js 194.0, calendar.js 19.9). Откат: today.js 25.2, my.js 193.1, calendar.js 19.8.
@@ -87,7 +88,8 @@
      cardNode() — лицо карточки «Мой дневник»; run() — нажатие на неё;
      ipkdPreview() — Promise<string>: текст карточки ИПКД; "" — публикации нет или текст не нашёлся (карточки нет); ipkdPreviewPair() — (необязательно) Promise<{text, next}>: то же и следующий абзац для длинной карточки на планшете; openIpkd() — открыть вкладку ИПКД;
      applySize(el) — выставить колонки и ширину карточки для сетки el.
-     openAgents() — (необязательно) открыть экран «Агенты» вкладки Claude: нажатие на карточку «Привет» агентам; без него карточка, как раньше, не реагирует.
+     openYearMap() — (необязательно) открыть на этом месте «Карту дней года» (кнопка в нижнем ряду); без него кнопка ничего не делает.
+   openAgents() — (необязательно) открыть экран «Агенты» вкладки Claude: нажатие на карточку «Привет» агентам; без него карточка, как раньше, не реагирует.
      agentTasksToday() — задачи агентам «по часам» на сегодня: [{id, at, label, state: "planned" | "waiting" | "sent" | "skip", n}] (необязательно).
      taskAlive(id), taskRowHtml(id), taskMount(id, onAfter), taskSig(id) — (необязательно) настоящая карточка задачи под язычком-надписью: та же задача, тот же код
      и те же кнопки, что на вкладках задач и на столе (my.js: buildTaskRowHtml + renderTaskRowView); сделано здесь — делается везде. Без них строка называет задачу в кавычках.
@@ -159,6 +161,7 @@
   var ADD_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14"></path><path d="M5 12h14"></path></svg>'; // плюс
   var HOME_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 11.5L12 4l8 7.5"></path><path d="M6 10v9a1 1 0 0 0 1 1h10a1 1 0 0 0 1-1v-9"></path><path d="M10 20v-5h4v5"></path></svg>'; // тот же «домик», что у calendarHomeBtn
   var FLT_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 5h16l-6 7v6l-4 2v-8z"></path></svg>'; // воронка
+  var YEAR_SVG = '<svg viewBox="0 0 24 24" fill="none"><rect x="3" y="3" width="5" height="5" rx="1.2" fill="currentColor" opacity="0.3"></rect><rect x="9.5" y="3" width="5" height="5" rx="1.2" fill="currentColor" opacity="0.9"></rect><rect x="16" y="3" width="5" height="5" rx="1.2" fill="currentColor" opacity="0.55"></rect><rect x="3" y="9.5" width="5" height="5" rx="1.2" fill="currentColor" opacity="0.55"></rect><rect x="9.5" y="9.5" width="5" height="5" rx="1.2" fill="currentColor" opacity="0.3"></rect><rect x="16" y="9.5" width="5" height="5" rx="1.2" fill="currentColor" opacity="0.9"></rect><rect x="3" y="16" width="5" height="5" rx="1.2" fill="currentColor" opacity="0.9"></rect><rect x="9.5" y="16" width="5" height="5" rx="1.2" fill="currentColor" opacity="0.55"></rect><rect x="16" y="16" width="5" height="5" rx="1.2" fill="currentColor" opacity="0.3"></rect></svg>'; // сетка квадратов — «Карта дней года»
   var DFL_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h9"></path><path d="M17 7h3"></path><circle cx="15" cy="7" r="2"></circle><path d="M4 17h3"></path><path d="M11 17h9"></path><circle cx="9" cy="17" r="2"></circle></svg>'; // ползунки — «вид карточек по умолчанию»
   var BACK_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M15 5l-7 7 7 7"></path></svg>';
   var EXPAND_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M8 9l4-4 4 4"></path><path d="M8 15l4 4 4-4"></path></svg>'; // «развернуть все»: две стрелки врозь
@@ -3512,6 +3515,7 @@
       '<button type="button" class="mdeditor-fab-btn" id="todayToggleBtn"></button>' +
       '<span class="today-flt-wrap"><button type="button" class="mdeditor-fab-btn" id="' + FLT_BTN_ID + '" aria-haspopup="menu" aria-expanded="false" aria-label="Какие карточки показывать">' + FLT_SVG + '</button></span>' +
       '<button type="button" class="mdeditor-fab-btn" id="todayDefaultsBtn" title="Вид карточек по умолчанию" aria-label="Вид карточек по умолчанию">' + DFL_SVG + '</button>' +
+      '<button type="button" class="mdeditor-fab-btn" id="todayYearMapBtn" title="Карта дней года" aria-label="Карта дней года">' + YEAR_SVG + '</button>' +
       // «Аа» — размер текста экрана: справа от «домика» в колонке вкладок (modals.css, как «Аа» блокнота и ридера); ползунок — после ряда (FS_BAR_HTML)
       '<span class="mdeditor-fontsize-wrap" id="todayFontSizeWrap"><button type="button" class="mdeditor-fab-btn mdeditor-fab-btn-text" id="todayFontSizeBtn" title="Размер текста" aria-label="Размер текста">Аа</button></span>' +
       '<span class="today-flt-wrap"><button type="button" class="mdeditor-fab-btn" id="' + ADD_BTN_ID + '" title="Добавить" aria-haspopup="menu" aria-expanded="false" aria-label="Добавить">' + ADD_SVG + '</button></span>' +
@@ -3527,6 +3531,12 @@
     });
     var dflBtn = document.getElementById("todayDefaultsBtn");
     if(dflBtn) dflBtn.addEventListener("click", openDefaults);
+    var yearMapBtn = document.getElementById("todayYearMapBtn");
+    if(yearMapBtn) yearMapBtn.addEventListener("click", function(){
+      fltClose();
+      addClose();
+      if(api && typeof api.openYearMap === "function") api.openYearMap();
+    });
     fltMenu = null;
     fltBind();
     addBind();
