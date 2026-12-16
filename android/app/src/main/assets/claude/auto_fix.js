@@ -1,5 +1,6 @@
 /* auto_fix.js
-    Версия: 2.0 (12.12) — задачи проекта swipeglide: карточка называется fixit.zip (`fixit (1).zip`, `fixit-1.zip`); какое имя искать, подсказывает оболочка (`window.__ltFixCfg.fixit`). fix.zip и fixit.zip не путаются: регулярные выражения не пересекаются. Откат: auto_fix.js 1.9.
+    Версия: 2.1 (16.12) — шаг 2 висел, пока человек не зайдёт на вкладку: о готовности архива скрипт узнавал только из нарисованной страницы, а страница не на экране могла не дорисовываться. Теперь, пока агент ждёт архив (`waiting`), скрипт раз в 20 с спрашивает диалог у самого claude.ai (serverCheck) и, если в последнем ответе отдан нужный zip и ответ закончен, скачивает его без участия карточки и кнопок. Нажатия на странице остались запасным путём. Откат: auto_fix.js 2.0.
+   Версия: 2.0 (12.12) — задачи проекта swipeglide: карточка называется fixit.zip (`fixit (1).zip`, `fixit-1.zip`); какое имя искать, подсказывает оболочка (`window.__ltFixCfg.fixit`). fix.zip и fixit.zip не путаются: регулярные выражения не пересекаются. Откат: auto_fix.js 1.9.
    Версия: 1.9 (03.12) — ожидание между нажатием на карточку fix.zip и нажатием «Скачать» сокращено вдвое: WAIT_CLICK_MS 4 с → 2 с, кнопка «Скачать» нажимается сразу, как только открылся просмотр (раньше ждали все 4 с), а ход ожидания проверяется каждые 250 мс (раньше раз в секунду). Откат: auto_fix.js 1.8.
    Версия: 1.8 (01.12) — после окончательной неудачи скрипт не бросает карточку навсегда: пока оболочка сообщает «агент ждёт fix.zip» (`waiting`) и та же карточка на месте, через 90 с попытки начинаются заново (раньше, если страница была скрыта в свёрнутом приложении, шаг 2 висел до ручного скачивания). Откат: auto_fix.js 1.7.
    Версия: 1.7 (01.12) — автоскачивание больше не сдаётся с первой неудачи. Раньше скрипт ждал страницу через setInterval/setTimeout с жёстким лимитом (≈3 с + 12×0,7 с + 6 с); если страница в это время тормозила (рядом шло полноэкранное видео другой вкладки — все страницы приложения делят один процесс рендера, или таймеры скрытой страницы замедлены), лимит истекал, скрипт записывал ошибку, переставлял baseline и больше карточку не трогал: просмотр fix.zip оставался открытым, шаг 2 в острове вис, пока файл не скачивали руками. Теперь: (1) ожидание ведёт tick() по часам (Date.now), а не отдельные таймеры, и его подталкивает kick() оболочки; каждая фаза получает свежее окно с момента, когда страница реально отозвалась; (2) неудача не ставит baseline — карточка остаётся «новой», повтор через 5/10/20/30/60 с (до MAX_TRIES попыток), кнопка «Скачать» ищется в том числе среди уже открытых элементов (просмотр мог остаться открытым с прошлой попытки); (3) подсказка оболочки window.__ltFixCfg.waiting (агент ждёт fix.zip на шаге 2): ответ мог закончиться между двумя тиками замедленной страницы — рост числа карточек тогда не считается историей; (4) страж зависшего busy (3 мин). Откат: auto_fix.js 1.6.
@@ -276,6 +277,92 @@
   }
   function startFast(){ if(!fastTimer) fastTimer = setInterval(fastTick, 250); }
 
+  // ---------- проверка через сервер claude.ai: не зависит от того, нарисована ли страница ----------
+  // Адреса внутренние (ими пользуется сам сайт). Не ответили — ошибка попадает в «Последний результат», а нажатия на странице работают как раньше.
+  var SRV_MS = 20000, SRV_TIMEOUT_MS = 30000, TAKEN_KEY = "__ltFixSrv:";
+  var srvAt = 0, srvBusy = 0, srvSig = "", srvPath = "", srvNote = "";
+
+  function api(url){
+    return fetch(url, { credentials: "include", cache: "no-store" }).then(function(r){
+      if(!r.ok) throw new Error("ответ сервера " + r.status);
+      return r;
+    });
+  }
+  function orgIds(){
+    var m = /(?:^|;\s*)lastActiveOrg=([^;]+)/.exec(document.cookie || "");
+    if(m) return Promise.resolve([decodeURIComponent(m[1])]);
+    return api("/api/organizations").then(function(r){ return r.json(); }).then(function(a){ return a.map(function(o){ return o.uuid; }); });
+  }
+  function loadChat(ids, conv, i){
+    var base = "/api/organizations/" + encodeURIComponent(ids[i]);
+    return api(base + "/chat_conversations/" + conv + "?tree=True&rendering_mode=messages&render_all_tools=true")
+      .then(function(r){ return r.json(); })
+      .then(function(chat){ return { base: base, chat: chat }; }, function(e){
+        if(i + 1 < ids.length) return loadChat(ids, conv, i + 1);
+        throw e;
+      });
+  }
+  // последнее сообщение текущей ветки диалога
+  function leaf(chat){
+    var list = chat.chat_messages || [], id = chat.current_leaf_message_uuid;
+    for(var i = list.length - 1; i >= 0; i--) if(list[i].uuid === id) return list[i];
+    return list[list.length - 1] || null;
+  }
+  // путь отданного файла нужного имени: только поля file_path / filepaths (упоминание имени в тексте ответа не считается)
+  function findFile(node, key){
+    if(typeof node === "string"){
+      if((key === "file_path" || key === "filepaths") && node.indexOf("/outputs/") !== -1 && nameRe().test(node.split("/").pop())) return node;
+      return "";
+    }
+    if(!node || typeof node !== "object") return "";
+    var keys = Object.keys(node), found = "";
+    for(var i = 0; i < keys.length; i++){
+      var f = findFile(node[keys[i]], Array.isArray(node) ? key : keys[i]);
+      if(f) found = f;
+    }
+    return found;
+  }
+  function taken(id){ try{ return !!localStorage.getItem(TAKEN_KEY + id); }catch(e){ return false; } }
+
+  // отдать файл приложению обычным скачиванием: его перехватит AutoCommit, как и после нажатия «Скачать»
+  function hand(blob, name, id){
+    if(busy || !waitingHint()) return; // пока качали, файл уже забрали нажатием на странице
+    var t0 = Date.now(), url = URL.createObjectURL(blob), a = document.createElement("a");
+    a.href = url; a.download = name;
+    busy = true; busySince = t0; retryAt = 0; srvPath = location.pathname;
+    window.__ltFixExpect = t0;
+    try{ localStorage.setItem(TAKEN_KEY + id, String(t0)); }catch(e){}
+    pend = { phase: "after", t0: t0, until: t0 + WAIT_DL_MS, count: cards().length, snapshot: Array.prototype.slice.call(allControls()) };
+    document.body.appendChild(a);
+    a.click();
+    a.parentNode.removeChild(a);
+    setTimeout(function(){ URL.revokeObjectURL(url); }, 300000);
+    startFast();
+  }
+
+  function serverCheck(){
+    var m = /^\/chat\/([0-9a-fA-F-]+)/.exec(location.pathname), now = Date.now();
+    if(!m || now - srvAt < SRV_MS || (srvBusy && now - srvBusy < SRV_TIMEOUT_MS)) return;
+    srvAt = now; srvBusy = now;
+    var path = location.pathname, conv = m[1];
+    orgIds().then(function(ids){ return loadChat(ids, conv, 0); }).then(function(res){
+      var msg = leaf(res.chat);
+      if(!msg || msg.sender !== "assistant" || taken(msg.uuid)) return;
+      var file = findFile(msg.content, "");
+      if(!file) return;
+      // ответ закончен: сервер это сказал сам, или между двумя проверками он не менялся
+      var sig = msg.uuid + ":" + JSON.stringify(msg.content).length;
+      if(!msg.stop_reason && sig !== srvSig){ srvSig = sig; return; }
+      return api(res.base + "/conversations/" + conv + "/wiggle/download-file?path=" + encodeURIComponent(file))
+        .then(function(r){ return r.blob(); })
+        .then(function(blob){ if(location.pathname === path) hand(blob, file.split("/").pop(), msg.uuid); });
+    }).then(function(){ srvBusy = 0; }, function(e){
+      srvBusy = 0;
+      var note = "проверка " + lbl() + " через сервер: " + (e && e.message ? e.message : "ошибка");
+      if(note !== srvNote){ srvNote = note; errText = note; seq++; }
+    });
+  }
+
   var lastTickAt = 0;
   function tick(){
     lastTickAt = Date.now();
@@ -288,7 +375,13 @@
         else if(busy) return;
       }
       if(location.pathname !== lastPath){ lastPath = location.pathname; lastFailCount = 0; baseline = -1; sawGen = false; stable = 0; resetRetry(); save(); }
+      if(waitingHint()){
+        if(srvPath){ srvPath = ""; baseline = cards().length; sawGen = false; } // в этом же диалоге ждём уже следующий архив
+        serverCheck(); // раньше признаков на странице: у недорисованной они устаревшие (например, «Стоп» всё ещё горит)
+      }
       var list = cards(), n = list.length;
+      // файл уже забран через сервер: его карточка, дорисованная позже, второй раз не скачивается
+      if(srvPath === location.pathname && !waitingHint()){ baseline = n; sawGen = false; stable = 0; return; }
       // повтор после неудачной попытки: карточка всё ещё «новая» (baseline не менялся)
       if(retryAt){
         if(Date.now() < retryAt) return;
