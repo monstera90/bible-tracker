@@ -1,5 +1,6 @@
 /* ===========================================================================
    desk.js
+   Версия: 18.7 (16.12) — у карточки задачи на столе убрана угловая точка размера: размер меняется щипком. У картинок и прочих предметов точка осталась. Откат: desk.js 18.6.
    Версия: 18.6 (16.12)
    Версия: 18.5 (16.12) — в окне книги на столе внизу видны кнопки: две закладки, «Аа», главы (у PDF — страница и масштаб). Нужны desk.js, my.js 198.2 (+ sw.js). Откат: desk.js 18.4 и my.js 198.1.
    Версия: 18.4 (16.12) — окно чтения книги замораживается, как видео: через 2 мин без касаний и прокрутки, при уходе со стола, закрытии настроек, системном «назад», после 20 с в свёрнутом приложении и после перезапуска. Ридер выгружается, остаётся снимок видимой страницы с обложкой книги по центру; нажатие — читать дальше с того же места. Убирают окно только крестик и «домик». Нужны my.js 198.1 (+ sw.js). Откат: desk.js 18.3 и my.js 198.0.
@@ -2092,9 +2093,6 @@ var MAX_ZOOM = 5;
       "#deskTabRoot .desk-item.desk-task .task-editable,#deskTabRoot .desk-item.desk-task .task-editable *{-webkit-user-select:text;user-select:text;-webkit-touch-callout:default;}" +
       "#deskTabRoot .desk-item.desk-task.sel{outline:2px solid #7F00FF;outline-offset:1px;}" +
       "#deskTabRoot .desk-task .task-row{display:block;padding:0;border:0;}" +
-      "#deskTabRoot .desk-task > .desk-handle{right:-12px;bottom:-12px;width:30px;height:30px;z-index:12;}" +
-      "#deskTabRoot .desk-task > .desk-handle:after{right:3px;bottom:3px;}" +
-      "#deskTabRoot .desk-task > .desk-handle{-webkit-transform:scale(var(--desk-inv,1));transform:scale(var(--desk-inv,1));-webkit-transform-origin:100% 100%;transform-origin:100% 100%;}" +
       // на столе карточку двигаем сами: родной скролл браузера по касанию задачи «уводил» жест на одну ось (только вверх-вниз или влево-вправо)
       "#deskTabRoot .desk-task,#deskTabRoot .desk-task *{-ms-touch-action:none;touch-action:none;}" +
       "#deskTabRoot .desk-note .desk-note-edit{-ms-touch-action:auto;touch-action:auto;-webkit-user-select:text;user-select:text;-webkit-touch-callout:default;}" +
@@ -2614,7 +2612,7 @@ var MAX_ZOOM = 5;
       el.className = "desk-item" + (el.getAttribute("data-task") ? " desk-task" : "") + (el.getAttribute("data-note") ? " desk-note" : "") + (el.getAttribute("data-card") ? " desk-card" : "") + (isSel ? " sel" : "");
       var h = null, ch = el.childNodes;
       for(var k = 0; k < ch.length; k++) if(ch[k].className === "desk-handle") h = ch[k];
-      if(isSel && !h){
+      if(isSel && !h && !el.getAttribute("data-task")){ // у карточки задачи точки нет — размер меняется щипком
         h = document.createElement("div");
         h.className = "desk-handle";
         el.appendChild(h);
@@ -2622,7 +2620,6 @@ var MAX_ZOOM = 5;
         el.removeChild(h);
       }
     }
-    syncVideoHandle();
     var pt = q("deskPageTools"), itl = q("deskItemTools"), mt = q("deskMarkTools"), mn = q("deskMainTools");
     if(pt) pt.style.display = (selId || selMark) ? "none" : "flex";
     if(mn) mn.style.display = (selId || selMark) ? "none" : "flex"; // 18.1: «Рисование» и «+» стоят справа, но прячутся так же, как остальные кнопки страницы
@@ -5922,23 +5919,8 @@ var MAX_ZOOM = 5;
   }
 
   // ---------------------------------------------------------------- кнопки и запуск
-  // у развёрнутого видео точки размера нет: карточка и так масштабируется щипком
-  function syncVideoHandle(){
-    var st = stageEl();
-    if(!st) return;
-    var hs = st.querySelectorAll(".desk-task > .desk-handle");
-    for(var i = 0; i < hs.length; i++){
-      var d = hs[i].parentNode.querySelector(".task-card-video") ? "none" : "";
-      if(hs[i].style.display !== d) hs[i].style.display = d;
-    }
-  }
-  function watchVideoHandle(){
-    var st = stageEl();
-    if(st && window.MutationObserver) new MutationObserver(syncVideoHandle).observe(st, { subtree: true, childList: true, attributes: true, attributeFilter: ["class"] });
-  }
   function bindShell(){
     bindStage();
-    watchVideoHandle();
     var fileInput = q("deskFileInput");
     bindPgPop();
     q("deskAddPageBtn").addEventListener("click", addPage);
