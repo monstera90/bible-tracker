@@ -1,4 +1,5 @@
 package com.app.lifetracker
+// Версия: 1.4 (16.12) — видео в карточке на планшете: ответ 206 отдаётся с начала файла, смещение делает сам WebView (раньше пропускалось дважды). Откат: WebAssetServer.kt 1.3.
 // Версия: 1.3 (15.12) — `./__tf/<id>/<имя>`: файл задачи или заметки из папки приложения ([TaskFileStore]) с перемоткой (заголовок Range → 206): видео играет обычным адресом, без blob-ссылок. Откат: WebAssetServer.kt 1.2.
 // Версия: 1.2 (07.12) — `./__lan/in/<id>` и `./__lan/out/<id>`: тела запросов других устройств и ответов им ([LanSync], обмен по Wi-Fi). Откат: WebAssetServer.kt 1.1.
 // Версия: 1.1 (22.11) — этап 2 (Flibusta): `./__dl/<id>` отдаёт готовый файл скачивания, запрошенного страницей (PageHandoff). Откат: WebAssetServer.kt 1.0.
@@ -149,7 +150,8 @@ class WebAssetServer(private val context: Context, private val bundleDir: File?)
                     "Accept-Ranges" to "bytes",
                     "Cache-Control" to "no-store"
                 )
-                WebResourceResponse(mime, null, 206, "Partial Content", h, TaskFileStore.openRange(f, r[0], len))
+                // Начало диапазона WebView пропускает в потоке сам, поэтому поток идёт с нуля и обрывается на конце диапазона
+                WebResourceResponse(mime, null, 206, "Partial Content", h, TaskFileStore.openRange(f, 0L, r[1] + 1))
             } else {
                 val h = mapOf("Content-Length" to size.toString(), "Accept-Ranges" to "bytes", "Cache-Control" to "no-store")
                 WebResourceResponse(mime, null, 200, "OK", h, FileInputStream(f))

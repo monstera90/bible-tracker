@@ -1,4 +1,5 @@
 package com.app.lifetracker
+// Версия: 1.1 (16.12) — BoundedInputStream.skip переставляет позицию файла, а не читает его. Откат: TaskFileStore.kt 1.0.
 // Версия: 1.0 (15.12) — хранилище видео и файлов, прикреплённых к задачам и заметкам (раньше они лежали в OPFS браузерного движка).
 // Откат: файл удалить (страница сама вернётся к OPFS), NativeBridge.kt 35.9, WebAssetServer.kt 1.2, FileSaver.kt, MainActivity.kt прежних версий.
 
@@ -113,6 +114,14 @@ object TaskFileStore {
             val n = inner.read(b, off, minOf(len.toLong(), left).toInt())
             if (n > 0) left -= n.toLong()
             return n
+        }
+
+        // перемотка без чтения пропускаемых байт (WebView так переходит к началу диапазона)
+        override fun skip(n: Long): Long {
+            if (n <= 0 || left <= 0) return 0
+            val s = inner.skip(minOf(n, left))
+            if (s > 0) left -= s
+            return s
         }
 
         override fun available(): Int = minOf(inner.available().toLong(), left).toInt()

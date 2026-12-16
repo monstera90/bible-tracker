@@ -2,6 +2,7 @@
    taskfiles.js
    Файлы, прикреплённые к задачам и заметкам: видео и любые другие (архивы, документы, звук и т.д.).
    Версия: 5.6 (15.12) — ссылка на ролик в тексте задачи (my.js 197.3: `taskTextInner` → `linkSquareHtml`) — квадрат с обложкой и «плеем», как у видео из файлов; нажатие разворачивает в карточке встроенный плеер сервиса видео (`openLinkPlayer`): в карточке остаётся рамка `.tf-linkvid` (кадр 16:9 и нижняя полоса с названием, временем и «стоп»), а сам `iframe` живёт в постоянном слое `#tfLinkHost` поверх неё (`linkTrack` следит за рамкой и обрезает слой по прокручиваемым родителям). Поэтому при смене вкладки `iframe` не пересоздаётся и играет дальше: слой уезжает за экран, остров оболочки показывает «Задачи · играет» (название — из плеера), «Пауза» и «Стоп» на острове работают; когда карточка задачи снова рисуется, рамка возвращается (`tryRemountLinkPlayer` из `hydrate`). Без оболочки (нет острова) плеер, потерявший карточку, закрывается через 2,5 с. Управление плеером и чтение места — через `postMessage` (без внешних скриптов). Место запоминается: в самой задаче (`c.vpos`, мост `deps.videoPosGet/videoPosSave`, едет между устройствами; пишется при паузе, «стопе», окончании и не чаще раза в 30 с) и локально (`tf_vidpos_v1`, ключ «v:<id>»); следующий запуск идёт с этого места, дошло до конца — с начала. Ролик, который нельзя встроить, открывается обычной ссылкой (`deps.openLink`). Рамка и квадрат — components.css 28.15. Слово сервиса в коде не пишется (собирается из частей). Нужны my.js 197.3, components.css 28.15, sw.js. Откат: taskfiles.js 5.5.
+   Версия: 5.6 (16.12) — видео снова играет в карточке на планшете: причина была в оболочке (WebAssetServer 1.4). С новой оболочкой (tfVersion 2) прежний переход на системный плеер забывается. Откат: taskfiles.js 5.5.
    Версия: 5.5 (15.12) — видео из задач на планшете (Android 13, HyperOS 1): окно просмотра и плеер в карточке писали «встроенный плеер не открыл этот файл (код нет данных)». Причина: WebView планшета не получает данные видео по адресу `./__tf/<id>/<имя>` (метаданных нет, а ответ на Range старый WebView обрабатывает плохо), а запасной путь «из памяти» читал файл тем же адресом (`rangeBytes`) и ломался вместе с ним. Правка: при таком сбое видео играет нативный плеер оболочки (`tfPlayVideo` → NativeVideoActivity на системном MediaPlayer, файл по настоящему пути — как у обычных плееров), без ожидания и без попытки «из памяти»; устройство запоминает это (`tf_native_player`) и дальше открывает видео сразу в нём; место остановки забирается из оболочки (`tfVideoPos`). В журнал при сбое пишется «probe:» — версия WebView и ответ оболочки на Range. Нужны оболочка (NativeBridge 36.1, NativeVideoActivity 1.0, AndroidManifest.xml) и sw.js. Откат: taskfiles.js 5.4.
    Версия: 5.4 (15.12) — видео в карточке задачи не показывалось на планшете (Android 13): высота плеера держалась только на CSS `aspect-ratio`, а на старом WebView он не работает (в плеере заметки это учтено — там padding-top), плеер схлопывался в нулевую высоту. Теперь высота считается в пикселях (`--tfv-h`, `layoutStage`: по пропорциям кадра, не выше `--tfv-maxh`) и пересчитывается при загрузке метаданных, повороте экрана и возврате плеера в карточку. Нужны taskfiles.js и components.css 28.14. Откат: taskfiles.js 5.3.
    Версия: 5.3 (15.12) — видео в карточке на столе планшета: время в плеере переписывалось на каждое `timeupdate` (около 4 раз в секунду) даже без изменения, и каждая такая запись будила наблюдатель my.js (обход вкладки и перекладка всего стола); теперь строка пишется, только когда изменилась (раз в секунду), а сам плеер наблюдатель my.js 197.1 не трогает. В журнал «card open» добавлено `where=desk|list` — по нему видно, откуда открыт плеер. Нужны my.js 197.1, desk.js 17.9. Откат: taskfiles.js 5.2.
@@ -282,13 +283,19 @@
   };
   // этот адрес (`./__tf/…`) у данного устройства не играл (WebView не отдал видео по Range) — дальше такое видео играем из памяти
   var NATIVE_BAD_KEY = "tf_nativemedia_bad";
-  function nativeMediaBad() { try { return global.localStorage.getItem(NATIVE_BAD_KEY) === "1"; } catch (e) { return false; } }
-  function markNativeMediaBad() { try { global.localStorage.setItem(NATIVE_BAD_KEY, "1"); } catch (e) {} }
+  // Оболочка с tfVersion >= 2 отдаёт диапазоны правильно: отметки «здесь не играет», поставленные старой оболочкой, не действуют
+  function flagKey(k) {
+    var v = 0;
+    try { v = global.LifeTrackerNative.tfVersion() | 0; } catch (e) {}
+    return v >= 2 ? k + "_v2" : k;
+  }
+  function nativeMediaBad() { try { return global.localStorage.getItem(flagKey(NATIVE_BAD_KEY)) === "1"; } catch (e) { return false; } }
+  function markNativeMediaBad() { try { global.localStorage.setItem(flagKey(NATIVE_BAD_KEY), "1"); } catch (e) {} }
 
   // ---- нативный плеер оболочки (NativeVideoActivity): видео по настоящему пути файла, мимо сети WebView
   var NATIVE_PLAYER_KEY = "tf_native_player";
-  function nativePlayerOn() { try { return global.localStorage.getItem(NATIVE_PLAYER_KEY) === "1"; } catch (e) { return false; } }
-  function markNativePlayer() { try { global.localStorage.setItem(NATIVE_PLAYER_KEY, "1"); } catch (e) {} }
+  function nativePlayerOn() { try { return global.localStorage.getItem(flagKey(NATIVE_PLAYER_KEY)) === "1"; } catch (e) { return false; } }
+  function markNativePlayer() { try { global.localStorage.setItem(flagKey(NATIVE_PLAYER_KEY), "1"); } catch (e) {} }
   function canPlayNative(file) {
     var b = global.LifeTrackerNative;
     return !!(file && file.__native && file.__e && b && typeof b.tfPlayVideo === "function");

@@ -1,4 +1,5 @@
 package com.app.lifetracker
+// Версия: 36.2 (16.12) — tfVersion = 2: по нему страница снова пробует встроенный плеер. Откат: NativeBridge.kt 36.1.
 // Версия: 36.1 (15.12) — `tfPlayVideo` / `tfVideoPos`: видео задач играет системный плеер ([NativeVideoActivity]) прямо из папки приложения, если WebView не отдаёт адрес `./__tf/...` (планшет, Android 13: «код нет данных»). Откат: NativeBridge.kt 36.0.
 // Версия: 36.0 (15.12) — структурная правка: файлы задач и заметок (видео, документы…) лежат в папке приложения, а не в OPFS ([TaskFileStore]): `tfVersion` / `tfList` / `tfBegin` / `tfAppend` / `tfFinish` / `tfAbort` / `tfRemove` / `tfCrc` / `tfOpenExternal` / `appendSaveTaskFile`. Страница читает их адресом `./__tf/<id>/...` (WebAssetServer 1.3, с перемоткой). Версию моста не меняет — страница проверяет наличие методов. Откат: NativeBridge.kt 35.9.
 // Версия: 35.9 (15.12) — `setVideoFullscreenOrientation(mode)`: страница сообщает оболочке, как повернуть экран на время полного экрана видео из карточки задачи ("landscape" | "portrait" | "" — сброс). Версию моста не меняет — страница проверяет наличие метода. Откат: NativeBridge.kt 35.8.
@@ -437,7 +438,7 @@ class NativeBridge(private val activity: MainActivity) {
 
     /** 1 — оболочка умеет хранить файлы задач у себя; 0 — страница не доверенная. */
     @JavascriptInterface
-    fun tfVersion(): Int = if (activity.pageTrusted) 1 else 0
+    fun tfVersion(): Int = if (activity.pageTrusted) 2 else 0 // 2: Range для ./__tf/ отдаётся правильно (WebAssetServer 1.4)
 
     /** JSON-массив [{id, name, size, mtime, crc}] (crc = -1, если ещё не посчитан). Пустая строка — список прочитать не удалось. */
     @JavascriptInterface
