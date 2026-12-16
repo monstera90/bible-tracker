@@ -1,5 +1,6 @@
 /* ===========================================================================
    today.js
+   Версия: 28.0 (16.12) — сплошная лента дней переписана: (1) листается и в прошлое (вверх, на большом экране влево); (2) карточки соседних дней сворачиваются и раскрываются, «Свернуть все» действует на все дни, подгрузка больше не раскрывает свёрнутое; (3) соседний день собирается из данных, без перестройки экрана. Свайп по дням при включённой ленте выключен. Откат: today.js 27.1.
    Версия: 27.1 (16.12) — кнопка «Сплошная лента дней» не нажималась при переполненном localStorage: режим теперь держится в памяти, а в хранилище только запоминается. Нужны today.js и sw.js. Откат: today.js 27.0, sw.js v0.39.660.
    Версия: 27.0 (16.12) — режим «Сплошная лента дней»: новая кнопка в нижнем ряду экрана «Сегодня» (и экрана дня) — самая левая, слева от «Развернуть все / Свернуть все» (`todayContBtn`, нажатая — режим включён; выбор помнится на этом устройстве, localStorage `todayContinuous_v1`). Включён: после карточек показанного дня лента продолжается карточками следующих дней — на большом экране (от 788 px) колонки идут дальше вправо с той же горизонтальной прокруткой, на телефоне — сплошная прокрутка вниз; каждый день начинается своим заголовком. Дни подгружаются лениво: по два, когда до конца ленты остаётся меньше полутора экранов (на большом — меньше ширины окна), не больше 31 дня; на телефоне блоки дней ещё и не рисуются, пока не подошли к экрану (`content-visibility:auto`). Показанный день — живой, как раньше; подгруженные дни — снимки (без правки на месте): нажатие на карточку такого дня открывает этот день целиком, и лента продолжается уже от него. Снимки не строятся во время правки карточки и при открытом списке («+», фильтр); при повороте экрана и через минуту после построения собираются заново. Нужны today.js и sw.js. Откат: today.js 26.3, sw.js v0.39.656.
    Версия: 26.3 (16.12) — кнопка «Карта дней года» в нижнем ряду (после «Вида карточек по умолчанию»): по нажатию на этом же месте открывается та же карта, что была отдельной вкладкой (`api.openYearMap`, my.js 197.5); «назад» возвращает на тот же день и место ленты. Откат: today.js 26.2, my.js 197.4.
@@ -448,8 +449,12 @@
       ".today-cont-day{display:block;box-sizing:border-box;}" +
       ".today-cont-h{margin-top:10px;padding-top:8px;border-top:2px solid var(--groove-shadow);-webkit-column-break-after:avoid;break-after:avoid;-webkit-column-break-inside:avoid;break-inside:avoid;}" +
       ".today-cont-empty{padding:2px 4px 14px;color:var(--ink-soft);font-size:.9em;}" +
+      ".today-cont-h{cursor:pointer;}" +
       ".today-cont-day .today-auto{padding-bottom:0;}" +
-      "@media (max-width:787px){.today-cont-day{content-visibility:auto;contain-intrinsic-size:auto 420px;}}";
+      ".today-has-past > #todayTitle{margin-top:10px;padding-top:8px;border-top:2px solid var(--groove-shadow);}" +
+      // прошлые дни добавляются сверху/слева: на большом экране каждый начинает свою колонку, чтобы подгрузка не перекладывала уже показанное
+      "@media (min-width:788px){.today-cont-day.is-prev,.today-has-past > #todayTitle{-webkit-column-break-before:always;break-before:column;}}" +
+      "@media (max-width:787px){.today-cont-day.is-next{content-visibility:auto;contain-intrinsic-size:auto 420px;}}";
     document.head.appendChild(st);
   }
   function grid(){ return document.getElementById(GRID_ID); }
@@ -527,6 +532,7 @@
       for(var i = 0; i < bs.length; i++){ try{ api.taskFit(bs[i]); }catch(e){} }
     }
     relayout();
+    fitAll();
   }
   function fsRefitSoon(){
     if(fsRaf) return;
@@ -937,7 +943,7 @@
   function dflOpen(cat){ return !!(cat && dflLoad()[cat]); }
   // к какому виду относится карточка (по ключу); пусто — карточка не раскрывается / настройки у неё нет
   function dflCat(key){
-    key = String(key || "");
+    key = String(key || "").split("\u0001")[0]; // в соседних днях к ключу дописан день
     if(key.indexOf("ev:") === 0) return "ev";
     if(key.indexOf("task:") === 0) return taskKindNow(key.slice(5)) === "done" ? "taskdone" : "task"; // выполненная (отмеченная) — своя настройка
     if(key.indexOf("wx:") === 0) return "weather";
@@ -951,8 +957,8 @@
   // «открывающие» карточки (событие, ИПКД, отметка с заметкой) обычно раскрыты по одной; если по умолчанию развёрнуты они — это правило не действует
   function dflAnyGoOpen(){ return dflOpen("ev") || dflOpen("ipkd") || dflOpen("marks"); }
   // новая на экране карточка получает вид по умолчанию один раз; дальше её вид — только то, что выбрал человек
-  function seedDefaults(){
-    tcFaces().forEach(function(f){
+  function seedDefaults(root){
+    tcFaces(root).forEach(function(f){
       var key = f.getAttribute("data-k");
       if(!key || dflSeen[key]) return;
       dflSeen[key] = 1;
@@ -1432,7 +1438,7 @@
     }, 0);
   }
   function photoWrap(id){
-    var box = document.getElementById(AUTO_ID), list = box ? box.querySelectorAll(".today-auto-photo") : [];
+    var list = inBoxes(".today-auto-photo");
     for(var i = 0; i < list.length; i++) if(list[i].getAttribute("data-pid") === id) return list[i];
     return null;
   }
@@ -1836,7 +1842,7 @@
     return null;
   }
   function voiceFace(id){
-    var box = document.getElementById(AUTO_ID), list = box ? box.querySelectorAll(".tc-voice") : [];
+    var list = inBoxes(".tc-voice");
     for(var i = 0; i < list.length; i++) if(list[i].getAttribute("data-vid") === id) return list[i];
     return null;
   }
@@ -2161,14 +2167,38 @@
   function taskSigNow(id){
     try{ return api && typeof api.taskSig === "function" ? String(api.taskSig(id)) : ""; }catch(e){ return ""; }
   }
-  function cardWraps(){
-    var box = document.getElementById(AUTO_ID);
-    return box ? Array.prototype.slice.call(box.querySelectorAll(".today-auto-task")) : [];
+  // блоки карточек всех дней на экране: показанный и соседние (сплошная лента)
+  function allBoxes(){
+    var out = [], main = document.getElementById(AUTO_ID);
+    if(main) out.push(main);
+    contPrev.concat(contNext).forEach(function(sec){ if(sec.isConnected && sec._box) out.push(sec._box); });
+    return out;
   }
+  function inBoxes(sel){
+    var out = [];
+    allBoxes().forEach(function(b){ out = out.concat(Array.prototype.slice.call(b.querySelectorAll(sel))); });
+    return out;
+  }
+  function cardWraps(){ return inBoxes(".today-auto-task"); }
   function cardWrap(id){
     var list = cardWraps();
     for(var i = 0; i < list.length; i++) if(list[i].getAttribute("data-tid") === id) return list[i];
     return null;
+  }
+  // настоящая карточка задачи на экране только одна (my.js ищет её по id по всей странице): в другом дне та же задача сворачивается в строку
+  function otherFull(wrap, id){
+    return cardWraps().filter(function(w){ return w !== wrap && w.getAttribute("data-tid") === id && w.getAttribute("data-full"); });
+  }
+  function unmountCard(w){
+    var face = w.querySelector(".tc"), reg = w.querySelector(".tc-reg"), slot = w.querySelector(".today-task-slot");
+    if(slot){
+      if(slot._topObs){ try{ slot._topObs.disconnect(); }catch(e){} slot._topObs = null; }
+      slot.innerHTML = "";
+    }
+    if(face) face.classList.remove("tc-open");
+    if(reg){ clearTimeout(reg._tcT); reg.style.height = "0px"; reg.style.overflow = "hidden"; }
+    w.removeAttribute("data-full");
+    w.setAttribute("data-lazy", "1");
   }
   // в карточке идёт правка текста (поле в фокусе): перерисовывать её нельзя — оборвётся ввод
   function cardEditing(wrap){
@@ -2201,7 +2231,7 @@
     fold.appendChild(lb);
     fold.addEventListener("click", function(e){
       e.preventDefault(); e.stopPropagation();
-      regSet(wrap, false); fitCompact();
+      regSet(wrap, false); fitAt(wrap);
     });
     row.appendChild(fold);
     if(btn) row.appendChild(btn);
@@ -2228,10 +2258,12 @@
     var slot = wrap.querySelector(".today-task-slot");
     if(!id || !api || !slot) return;
     var done = wrap.getAttribute("data-kind") === "done";
-    if(!force && !wrap.getAttribute("data-full") && !tcOpen["task:" + id] && (done || typeof api.taskFlagClass === "function")){
+    var face = wrap.querySelector(".tc");
+    if(!force && !wrap.getAttribute("data-full") && (otherFull(wrap, id).length || !(face && tcOpen[face.getAttribute("data-k")])) && (done || typeof api.taskFlagClass === "function")){
       lightCard(wrap, id, slot, done);
       return;
     }
+    otherFull(wrap, id).forEach(unmountCard);
     wrap.removeAttribute("data-lazy");
     wrap.setAttribute("data-full", "1");
     if(done){
@@ -2246,7 +2278,7 @@
       if(cardTop(wrap, tb) && api && typeof api.taskFit === "function") api.taskFit(tb);
       watchTop(wrap, slot, tb);
     }
-    autoSigs[id] = taskSigNow(id);
+    wrap._sig = taskSigNow(id);
     updateTaskFace(wrap);
   }
   function colorOk(c){ return c && c !== "transparent" && !/rgba\(\s*0\s*,\s*0\s*,\s*0\s*,\s*0\s*\)/.test(c); }
@@ -2254,7 +2286,7 @@
   function lightCard(wrap, id, slot, done){
     slot.innerHTML = "";
     wrap.setAttribute("data-lazy", "1");
-    autoSigs[id] = taskSigNow(id);
+    wrap._sig = taskSigNow(id);
     var badge = wrap.querySelector(".tc-badge");
     if(!badge) return;
     var col = "#9cdb4e"; // выполненная: салатовая полоса (стиль .today-auto-task.is-done)
@@ -2296,24 +2328,27 @@
   // иначе перерисовываем карточку
   function afterCard(id){
     if(!grid()) return;
-    var w = cardWrap(id);
-    if(!w || w.getAttribute("data-kind") !== taskKindNow(id)){ paintAuto(); return; }
-    mountCard(w);
+    var list = cardWraps().filter(function(w){ return w.getAttribute("data-tid") === id; }), kind = taskKindNow(id);
+    if(!list.length || list.some(function(w){ return w.getAttribute("data-kind") !== kind; })){ paintAuto(); return; }
+    var full = list.filter(function(w){ return w.getAttribute("data-full"); });
+    mountCard(full[0] || list[0]);
+    contRefreshSoon();
   }
   // карточки, у которых вид задачи изменился где-то ещё (вкладка задач, стол, агент, другое устройство), перерисовываются; правка не прерывается
   function syncCards(){
-    var list = cardWraps();
+    var box = document.getElementById(AUTO_ID), list = box ? box.querySelectorAll(".today-auto-task") : [];
     for(var i = 0; i < list.length; i++){
       var id = list[i].getAttribute("data-tid");
-      if(id && autoSigs[id] !== taskSigNow(id) && !cardEditing(list[i])) mountCard(list[i]);
+      if(id && list[i]._sig !== taskSigNow(id) && !cardEditing(list[i])) mountCard(list[i]);
     }
   }
   function refreshTask(id){
     if(!api || !grid() || !id) return;
-    var w = cardWrap(String(id));
-    if(!w) return;
-    if(w.getAttribute("data-kind") !== taskKindNow(String(id))){ paintAuto(); return; }
-    if(!cardEditing(w)) mountCard(w);
+    id = String(id);
+    var list = cardWraps().filter(function(w){ return w.getAttribute("data-tid") === id; }), kind = taskKindNow(id);
+    if(!list.length) return;
+    if(list.some(function(w){ return w.getAttribute("data-kind") !== kind; })){ paintAuto(); return; }
+    list.forEach(function(w){ if(!cardEditing(w) && (w.getAttribute("data-full") || list.length === 1)) mountCard(w); });
   }
   var tasksTimer = null;
   function tasksChanged(){
@@ -2325,10 +2360,7 @@
   }
 
   // ---- карточка записи: вид свёрнутой задачи (modals.css `.task-body.task-card`), корешок салатовый, внизу справа только «удалить»
-  function diaryWraps(){
-    var box = document.getElementById(AUTO_ID);
-    return box ? Array.prototype.slice.call(box.querySelectorAll(".today-auto-diary")) : [];
-  }
+  function diaryWraps(){ return inBoxes(".today-auto-diary"); }
   function diaryWrap(id){
     var list = diaryWraps();
     for(var i = 0; i < list.length; i++) if(list[i].getAttribute("data-did") === id) return list[i];
@@ -2560,9 +2592,16 @@
       '<span class="tc-x">' + (o.noRange ? '' : esc(o.range || o.time || o.title || "")) + '</span>' +
       (o.nochev ? '' : '<span class="tc-chev">' + CHEV + '</span>') + '</div>' + more + '</div>';
   }
-  function tcFaces(){
-    var g = grid(), host = g && g.parentNode;
-    return host ? Array.prototype.slice.call(host.querySelectorAll(".tc")).filter(function(f){ return !(f.closest && f.closest(".today-cont-day")); }) : []; // снимки следующих дней (сплошная лента) не трогаем
+  // строки-карточки: всего экрана (все дни сплошной ленты) или одного блока
+  function tcFaces(root){
+    var g = grid(), host = root || (g && g.parentNode);
+    return host ? Array.prototype.slice.call(host.querySelectorAll(".tc")) : [];
+  }
+  // подгонка только того дня, где стоит карточка: остальные не пересчитываем
+  function fitAt(el){ fitCompact((el && el.closest && el.closest(".today-cont-day")) || null); }
+  function fitAll(){
+    fitCompact();
+    contPrev.concat(contNext).forEach(function(sec){ fitCompact(sec); fitWeather(sec._box); });
   }
   // раскрыть/свернуть карточку с телом внутри (мероприятие, «Привет», трекер, ИПКД…); «открывающая» (go) раскрыта одна за раз
   function tcSetOpen(face, on){
@@ -2579,7 +2618,7 @@
       delete tcOpen[key];
       face.classList.remove("tc-open");
     }
-    fitCompact();
+    fitAt(face);
   }
   // раскрыть/свернуть область под строкой (настоящая карточка задачи, карточка погоды): высота едет от 0 до нужной и потом становится auto
   function regSet(wrap, on, instant){
@@ -2618,7 +2657,7 @@
     var id = wrap.getAttribute("data-tid");
     if(!id || wrap.getAttribute("data-kind") !== "live" || !api || typeof api.taskEdit !== "function") return false;
     regSet(wrap, true, true);
-    fitCompact();
+    fitAt(wrap);
     guarded(function(){ api.taskEdit(id, function(){ afterCard(id); }); })();
     return true;
   }
@@ -2629,7 +2668,7 @@
     var key = face.getAttribute("data-k"), open = !!tcOpen[key];
     if(face.getAttribute("data-reg")){
       if(!viaChev && !open && taskEditFromRow(face.parentNode)) return;
-      regSet(face.parentNode, !open); fitCompact(); return; // строка погоды ⇄ язычок над карточкой: высота пересчитывается сразу
+      regSet(face.parentNode, !open); fitAt(face); return; // строка погоды ⇄ язычок над карточкой: высота пересчитывается сразу
     }
     if(face.getAttribute("data-go") && !viaChev && (open || key !== "ipkd")){ tcGo(face); return; }
     tcSetOpen(face, !open);
@@ -2638,10 +2677,11 @@
     var key = face.getAttribute("data-k");
     delete tcOpen[key];
     face.classList.remove("tc-open");
-    fitCompact();
+    fitAt(face);
+    var sec = face.closest(".today-auto");
     guarded(function(){
       if(key === "ipkd"){ if(typeof ipkdGo === "function") ipkdGo(); return; }
-      if(key.indexOf("ev:") === 0){ openEv(evItems[+face.getAttribute("data-i")]); return; }
+      if(key.indexOf("ev:") === 0){ openEv(((sec && sec._evs) || evItems)[+face.getAttribute("data-i")]); return; }
       var nm = face.getAttribute("data-note");
       if(nm && api && typeof api.openNote === "function") api.openNote(nm);
     })();
@@ -2652,7 +2692,11 @@
     tcAllOpen = true;
     tcFaces().forEach(function(face){
       if(face.getAttribute("data-nochev") || face.classList.contains("tc-open")) return; // привычка и запись не раскрываются здесь; раскрытая (в том числе правится) — как есть
-      if(face.getAttribute("data-reg")){ regSet(face.parentNode, true); return; }
+      if(face.getAttribute("data-reg")){
+        var w = face.parentNode, tid = w.getAttribute("data-tid");
+        if(!(tid && otherFull(w, tid).length)) regSet(w, true, contPrev.length > 0);
+        return;
+      }
       tcOpen[face.getAttribute("data-k")] = 1;
       face.classList.add("tc-open");
     });
@@ -2662,25 +2706,25 @@
       diaryMed[id] = 1;
       mountDiary(w);
     });
-    fitCompact();
+    fitAll();
     fitWeather();
     diaryFitAll();
   }
   function collapseAll(){
     tcAllOpen = false;
     diaryMed = {};
-    var ae = document.activeElement, box = document.getElementById(AUTO_ID);
-    if(ae && box && box.contains(ae)){ try{ ae.blur(); }catch(e){} } // правка закрывается, текст сохраняется (blur у карточки задачи и записи)
+    var ae = document.activeElement;
+    if(ae && allBoxes().some(function(b){ return b.contains(ae); })){ try{ ae.blur(); }catch(e){} } // правка закрывается, текст сохраняется (blur у карточки задачи и записи)
     tcFaces().forEach(function(face){
       if(face.getAttribute("data-nochev") || !face.classList.contains("tc-open")) return;
-      if(face.getAttribute("data-reg")){ regSet(face.parentNode, false); return; }
+      if(face.getAttribute("data-reg")){ regSet(face.parentNode, false, contPrev.length > 0); return; }
       face.classList.remove("tc-open");
     });
     tcOpen = {};
     diaryWraps().forEach(function(w){
       if(w.getAttribute("data-did") !== diaryActiveId) mountDiary(w);
     });
-    fitCompact();
+    fitAll();
     diaryFitAll();
   }
   // одна кнопка вместо двух: значок показывает, что сделает нажатие (свёрнуто — «развернуть», развёрнуто — «свернуть»); кнопка не закрашивается
@@ -2693,25 +2737,27 @@
     b.setAttribute("aria-label", t + " карточки");
   }
   // после перестройки ленты раскрытые карточки снова раскрыты (без анимации)
-  function applyOpenStates(){
-    seedDefaults();
-    tcFaces().forEach(function(f){
+  function applyOpenStates(root){
+    seedDefaults(root);
+    tcFaces(root).forEach(function(f){
       var key = f.getAttribute("data-k");
       if(!tcOpen[key]) return;
-      if(f.getAttribute("data-reg")) regSet(f.parentNode, true, true);
-      else f.classList.add("tc-open");
+      if(f.getAttribute("data-reg")){
+        var w = f.parentNode, tid = w.getAttribute("data-tid");
+        if(!(tid && otherFull(w, tid).length)) regSet(w, true, true);
+      }else f.classList.add("tc-open");
     });
   }
   // размеры: свёрнутая — ширина строки / --tc-ratio / 4 (как карточка привычки), раскрытая — ширина / --tc-ratio (как свёрнутая задача); у карточек с областью под
   // строкой («задача», «погода») сама строка всегда свёрнутого размера. Число строк текста в раскрытой — сколько влезает над подсказкой «Открыть»
-  function fitCompact(){
+  function fitCompact(root){ // root — блок соседнего дня; без него — только показанный день
     var g = grid(), host = g && g.parentNode;
     if(!host) return;
     var ratio = parseFloat(window.getComputedStyle(document.documentElement).getPropertyValue("--tc-ratio")) || 2.113;
     var hcs = window.getComputedStyle(host);
     var fpx = parseFloat(hcs.getPropertyValue("--task-font-size")) || parseFloat(hcs.getPropertyValue("--mdeditor-font-size")) || 14;
     var Hmin = Math.max(34, Math.round(fpx * 1.3 + 14)); // строка растёт вместе с текстом; при обычном размере — прежние 34
-    var faces = host.querySelectorAll(".tc");
+    var faces = root ? root.querySelectorAll(".tc") : Array.prototype.filter.call(host.querySelectorAll(".tc"), function(f){ return !f.closest(".today-cont-day"); });
     // сначала все чтения ширины, потом записи высот: иначе каждое чтение после записи заставляло браузер пересчитывать раскладку заново (на дне с десятками строк — десятки пересчётов)
     var widths = [];
     for(var j = 0; j < faces.length; j++){ var pj = faces[j].parentNode; widths.push(pj ? pj.clientWidth : 0); }
@@ -2784,8 +2830,8 @@
     return { city: city || "Погода", now: now };
   }
   // карточка погоды — как карточка задачи: ширина — вся строка ленты, высота = ширина / --tc-ratio, шрифт от ширины (api.weatherFit)
-  function fitWeather(){
-    var box = document.getElementById(AUTO_ID);
+  function fitWeather(root){
+    var box = root || document.getElementById(AUTO_ID);
     if(!box || !api || typeof api.weatherFit !== "function") return;
     var cards = box.querySelectorAll(".today-auto-wx .wx-card");
     for(var i = 0; i < cards.length; i++){
@@ -2820,10 +2866,10 @@
     if(!(h > 0)) return;
     host.style.height = Math.max(160, h) + "px";
   }
-  function savedScroll(){ return scrollPos(scrollEl()); }
+  function savedScroll(){ return scrollPos(scrollEl()) - contOffset(); }
   function restoreScroll(top){
     var c = scrollHost();
-    if(!c || !(top > 0)) return;
+    if(!c || !top) return;
     var stop = false;
     function halt(){ stop = true; c.removeEventListener("touchstart", halt, true); c.removeEventListener("wheel", halt, true); c.removeEventListener("mousedown", halt, true); }
     c.addEventListener("touchstart", halt, true);
@@ -2834,7 +2880,8 @@
       var el = scrollHost();
       if(el !== c || !document.body.contains(c)){ halt(); return; } // ушли на другой экран
       var tg = scrollEl();
-      if(tg && Math.abs(scrollPos(tg) - top) > 0.5) scrollPut(tg, top);
+      var want = Math.max(0, top + contOffset());
+      if(tg && Math.abs(scrollPos(tg) - want) > 0.5) scrollPut(tg, want);
     }
     apply();
     if(window.requestAnimationFrame) requestAnimationFrame(apply);
@@ -2842,10 +2889,10 @@
     setTimeout(halt, 1200);
   }
   // карта привычки (единый экран карт, mapsnav.js): прокручена к показанному дню, клетка дня подсвечена; «назад» — обратно на этот экран
-  function openHabitMap(id){
+  function openHabitMap(id, ts){
     var MN = window.MapsNav;
     if(!id || !MN || typeof MN.open !== "function") return;
-    var dm = dayMode, vt = viewTs, a = api, d = dayInfo(), keepTop = savedScroll();
+    var dm = dayMode, vt = viewTs, a = api, d = ts ? withDay(ts, dayInfo) : dayInfo(), keepTop = savedScroll();
     MN.open("habit:" + id);
     var sc = document.getElementById("habitMapScroll");
     if(!sc) return; // привычки уже нет — остаёмся здесь
@@ -2904,7 +2951,7 @@
       el = document.createElement("div");
       el.id = "todayDayEmpty";
       el.className = "mood-diagram-empty";
-      g.parentNode.appendChild(el);
+      g.parentNode.insertBefore(el, g.parentNode.querySelector(".today-cont-day.is-next"));
     }
     if(on) el.textContent = txt;
     else if(el && el.parentNode) el.parentNode.removeChild(el);
@@ -3011,23 +3058,8 @@
     bar.setAttribute("aria-label", "Полоса дня");
   }
 
-  function paintAuto(){
-    var g = grid();
-    if(!g || !g.parentNode) return;
-    try{ paintDayBar(); }catch(e){} // полоса дня сама по себе: сбой в ней ленту не трогает
-    var host = g.parentNode, box = document.getElementById(AUTO_ID);
-    var items = collectAuto();
-    pt("  сбор данных");
-    setEmpty(!items.length);
-    if(!items.length){
-      if(box && box.parentNode){
-        box.parentNode.removeChild(box);
-        host.className = host.className.replace(/\s*today-has-auto\b/g, "");
-        autoSkel = "";
-        relayout();
-      }
-      return;
-    }
+  // разметка ленты одного дня (показанного и соседних в сплошной ленте); день берётся из viewTs
+  function autoHtml(items){
     // карточка — под последней строкой каждой задачи (одна задача — одна карточка), надпись стоит язычком над ней; выполненная и отмеченная задача остаётся серой
     // архивной карточкой; задачи нет (удалена) — строка называет её в кавычках
     var last = {}, kinds = {};
@@ -3183,16 +3215,15 @@
       if(nestOpen){ var nx = items[i + 1]; if(!nx || nx.inside !== nestOpen){ html += '</div></div>'; nestOpen = ""; } }
     });
     if(!viewTs && !nowPut) html += NOW_HTML; // всё прошло — линия внизу
-    var fresh = !box;
-    if(fresh){
-      box = document.createElement("div");
-      box.id = AUTO_ID;
-      box.className = "event-center today-auto";
+    return { html: html, evs: evNew };
+  }
+  function bindBox(box){
+    var photoPress = null, photoImgPress = null, voicePress = null;
       box.addEventListener("click", function(e){
         var t = e.target, face = t && t.closest ? t.closest(".tc") : null;
         if(!face){ // раскрытая погода: язычка нет — нажатие на саму карточку сворачивает её до строки
           var wxc = t && t.closest ? t.closest(".today-auto-wx .wx-card") : null, wxw = wxc && wxc.closest ? wxc.closest(".today-auto-wx") : null;
-          if(wxw){ regSet(wxw, false); fitCompact(); }
+          if(wxw){ regSet(wxw, false); fitAt(wxw); }
           return;
         }
         if(face.getAttribute("data-diary")) return; // запись дневника: правку открывает её собственный обработчик
@@ -3206,7 +3237,7 @@
         if(t.closest && t.closest(".today-photo-x")) return;
         if(t.closest && t.closest(".tc-media")) return; // квадрат картинки/видео мероприятия: открывается просмотр, карточка не меняется
         var op = face.getAttribute("data-open");
-        if(op === "habit"){ guarded(function(){ openHabitMap(face.getAttribute("data-hid")); })(); return; }
+        if(op === "habit"){ guarded(function(){ openHabitMap(face.getAttribute("data-hid"), boxTs(box)); })(); return; }
         if(op === "mood"){ guarded(function(){ openMoodMapHere(); })(); return; }
         if(op === "agents"){ guarded(function(){ if(api && typeof api.openAgents === "function") api.openAgents(); })(); return; } // «Привет» агентам -> экран «Агенты»
         if(op === "note"){ guarded(function(){ var nm = face.getAttribute("data-note"); if(nm && api && typeof api.openNote === "function") api.openNote(nm); })(); return; }
@@ -3250,7 +3281,33 @@
         voiceSeek(f.getAttribute("data-vid"), Number(k.value));
       });
       box.addEventListener("change", dragOff);
-      var contFirst = host.querySelector(".today-cont-day");
+  }
+  function paintAuto(periodic){
+    var g = grid();
+    if(!g || !g.parentNode) return;
+    if(periodic !== true) contRefreshSoon(); // что-то изменилось — сверяем и соседние дни сплошной ленты
+    try{ paintDayBar(); }catch(e){} // полоса дня сама по себе: сбой в ней ленту не трогает
+    var host = g.parentNode, box = document.getElementById(AUTO_ID);
+    var items = collectAuto();
+    pt("  сбор данных");
+    setEmpty(!items.length);
+    if(!items.length){
+      if(box && box.parentNode){
+        box.parentNode.removeChild(box);
+        host.className = host.className.replace(/\s*today-has-auto\b/g, "");
+        autoSkel = "";
+        relayout();
+      }
+      return;
+    }
+    var res = autoHtml(items), html = res.html, evNew = res.evs;
+    var fresh = !box;
+    if(fresh){
+      box = document.createElement("div");
+      box.id = AUTO_ID;
+      box.className = "event-center today-auto";
+      bindBox(box);
+      var contFirst = host.querySelector(".today-cont-day.is-next");
       if(contFirst) host.insertBefore(box, contFirst); else host.appendChild(box);
     }
     if(fresh || html !== autoSkel){
@@ -3322,12 +3379,12 @@
     var c = document.getElementById("settingsTabContent"), line = document.getElementById(NOW_ID);
     if(!c) return;
     if(hOn() && hostEl()){ // колонки: к колонке, где проходит красная линия (линия — карточка внутри одной колонки)
-      var hh = hostEl(), lf = 0;
+      var hh = hostEl(), lf = contOffset();
       if(line) lf = Math.max(0, line.getBoundingClientRect().left - hh.getBoundingClientRect().left + hh.scrollLeft - 4);
       scrollSmooth(hh, lf);
       return;
     }
-    var top = 0;
+    var top = contOffset();
     if(line) top = Math.max(0, line.getBoundingClientRect().top - c.getBoundingClientRect().top + c.scrollTop - Math.round(c.clientHeight * 0.35));
     try{ c.scrollTo({ top: top, behavior: "smooth" }); }catch(e){ c.scrollTop = top; }
   }
@@ -3350,8 +3407,12 @@
   function placeTitle(){
     var t = document.getElementById("todayTitle"), host = hostEl();
     if(!t || !host || !host.parentNode) return;
-    if(hOn()){
-      if(t.parentNode !== host) host.insertBefore(t, host.firstChild);
+    if(hOn() || contPrev.length){
+      if(t.parentNode !== host){
+        var ref = host.firstChild;
+        while(ref && ref.classList && ref.classList.contains("is-prev")) ref = ref.nextSibling;
+        host.insertBefore(t, ref);
+      }
     }else if(t.parentNode === host){
       host.parentNode.insertBefore(t, host);
     }
@@ -3468,20 +3529,19 @@
     if(watching) return;
     watching = true;
     // раз в 20 секунд: смена суток (число в заголовке) и блок «Автоматизации» (будущее становится прошедшим)
-    setInterval(function(){ checkDay(); paintAuto(); }, 20000);
+    setInterval(function(){ checkDay(); paintAuto(true); }, 20000);
     document.addEventListener("visibilitychange", function(){
       if(document.visibilityState === "visible"){ checkDay(); paintAuto(); }
     });
   }
 
-  // ---------------------------------------------------------------- сплошная лента дней (27.0)
-  // Включён режим — после карточек показанного дня лента продолжается следующими днями. Показанный день остаётся живым (вся прежняя логика), следующие —
-  // снимки: день строится тем же `showDay`, что и при листании свайпом, его блок карточек копируется (`contSnap`), потом показанный день строится заново на
-  // прежнем месте (так же, как при возврате свайпа). Подгрузка ленивая: по `CONT_BATCH` дней, когда до конца ленты осталось меньше полутора экранов
-  // (на большом экране — меньше ширины окна), не больше `CONT_MAX` дней. Нажатие на снимок открывает этот день целиком.
-  var CONT_KEY = "todayContinuous_v1", CONT_MAX = 31, CONT_BATCH = 2, CONT_TTL = 60000;
+  // ---------------------------------------------------------------- сплошная лента дней (28.0)
+  // Показанный день стоит как обычно, над ним (на большом экране — левее) подгружаются прошлые дни, под ним — следующие. Соседний день — только
+  // блок карточек: он собирается из данных дня (`collectAuto` + `autoHtml`), экран при этом не перестраивается. Карточки в нём раскрываются и
+  // сворачиваются так же, как в показанном; нажатие на заголовок дня открывает этот день целиком.
+  var CONT_MAX_NEXT = 31, CONT_MAX_PREV = 92, CONT_BATCH = 2, CONT_PART = 4;
   var CONT_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="3.5" width="14" height="4.5" rx="1.2"></rect><rect x="5" y="10" width="14" height="4.5" rx="1.2"></rect><path d="M12 17v4"></path><path d="M9.5 19l2.5 2.5 2.5-2.5"></path></svg>';
-  var contDays = [], contNextTs = 0, contAnchor = -1, contBusy = false, contStamp = 0, contW = 0, contTimer = 0, contRaf = 0;
+  var contPrev = [], contNext = [], contAnchor = -1, contW = 0, contTimer = 0, contIdle = 0, contRefTimer = 0, contBusy = false;
   // режим держится в памяти, localStorage — только чтобы запомнить его: при переполненном хранилище setItem бросает QuotaExceededError,
   // и если читать режим оттуда, кнопка «не нажимается» (27.1)
   var contMode = null;
@@ -3496,13 +3556,15 @@
   function dayStartOf(ts){ var d = new Date(ts); return new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime(); }
   function nextDayOf(ts){ var d = new Date(ts); return new Date(d.getFullYear(), d.getMonth(), d.getDate() + 1).getTime(); }
   function contAnchorTs(){ return viewTs ? viewTs : dayStartOf(Date.now()); }
-  function contDrop(){
-    contDays.forEach(function(sec){ if(sec.parentNode) sec.parentNode.removeChild(sec); });
-    contDays = [];
-    contNextTs = 0;
-    contAnchor = -1;
+  function prevDayOf(ts){ var d = new Date(ts); return new Date(d.getFullYear(), d.getMonth(), d.getDate() - 1).getTime(); }
+  // выполнить для другого дня: viewTs и dayMode на время подменяются (всё синхронно)
+  function withDay(ts, fn){
+    var sv = viewTs, sd = dayMode, sh = allHidden;
+    viewTs = (ts === dayStartOf(Date.now())) ? 0 : ts;
+    dayMode = true;
+    try{ return fn(); }finally{ viewTs = sv; dayMode = sd; allHidden = sh; }
   }
-  function contFresh(){ contDrop(); contAnchor = contAnchorTs(); contNextTs = nextDayOf(contAnchor); contStamp = Date.now(); }
+  function boxTs(box){ var s = box && box.closest ? box.closest(".today-cont-day") : null; return s ? Number(s.getAttribute("data-ts")) : 0; }
   function contPaintBtn(){
     var b = document.getElementById("todayContBtn");
     if(!b) return;
@@ -3513,47 +3575,106 @@
     b.setAttribute("aria-pressed", on ? "true" : "false");
     if(on) b.classList.add("pressed"); else b.classList.remove("pressed");
   }
+  // сколько занимают прошлые дни перед показанным (по высоте или по ширине)
+  function contOffset(){
+    var t = document.getElementById("todayTitle"), first = contPrev[contPrev.length - 1];
+    if(!t || !first || !first.isConnected) return 0;
+    var a = first.getBoundingClientRect(), b = t.getBoundingClientRect();
+    return Math.max(0, Math.round(hOn() ? b.left - a.left : b.top - a.top));
+  }
+  // изменить ленту так, чтобы то, что сейчас на экране, осталось на месте
+  function contKeep(fn){
+    var c = scrollHost(), sc = scrollEl(), horiz = hOn();
+    if(!c || !sc){ fn(); return; }
+    var view = sc.getBoundingClientRect(), list = contPrev.slice().reverse(), anchor = null;
+    list.push(document.getElementById("todayTitle"), document.getElementById(AUTO_ID));
+    list = list.concat(contNext);
+    for(var i = 0; i < list.length && !anchor; i++){
+      if(!list[i] || !list[i].isConnected) continue;
+      var r = list[i].getBoundingClientRect();
+      if(horiz ? r.right > view.left + 1 : r.bottom > view.top + 1) anchor = list[i];
+    }
+    sc.style.overflowAnchor = "none"; // иначе браузер поправит прокрутку ещё раз сам
+    var before = anchor ? anchor.getBoundingClientRect() : null;
+    try{ fn(); }finally{
+      if(anchor && anchor.isConnected){
+        var after = anchor.getBoundingClientRect(), d = horiz ? after.left - before.left : after.top - before.top;
+        if(Math.abs(d) > 0.5) scrollPut(sc, scrollPos(sc) + d);
+      }
+      var back = function(){ sc.style.overflowAnchor = ""; };
+      if(window.requestAnimationFrame) requestAnimationFrame(back); else setTimeout(back, 30);
+    }
+  }
+  function contDrop(){
+    contPrev.concat(contNext).forEach(function(sec){ if(sec.parentNode) sec.parentNode.removeChild(sec); });
+    contPrev = [];
+    contNext = [];
+    contAnchor = -1;
+  }
   function contToggle(){
     fltClose();
     addClose();
     var on = !contOn();
+    if(!on){
+      var sc = scrollEl(), pos = Math.max(0, savedScroll()), h0 = hostEl();
+      contDrop();
+      if(h0) h0.classList.remove("today-has-past");
+      placeTitle();
+      scrollPut(sc, pos);
+    }
     contSet(on);
-    contDrop();
     contPaintBtn();
-    if(on){ contFresh(); contBind(); contSchedule(0); }
+    if(on){ contAnchor = contAnchorTs(); contBind(); contSchedule(0); }
     else relayout();
   }
-  // снимок одного дня: показывает день (как свайп), копирует его блок карточек; зовётся только внутри contLoad (contBusy)
-  function contSnap(ts){
-    showDay(api, ts);
-    try{ relayoutRun(); }catch(e){} // размеры карточек — до копирования
-    var sec = document.createElement("div");
-    sec.className = "today-cont-day";
-    sec.setAttribute("data-ts", String(ts));
-    var h = document.createElement("h3");
-    h.className = "common-tab-title today-cont-h";
-    h.textContent = titleText();
-    sec.appendChild(h);
-    var box = document.getElementById(AUTO_ID);
-    if(box && box.firstChild){
-      var cp = box.cloneNode(true), ids = cp.querySelectorAll("[id]");
-      cp.removeAttribute("id");
-      Array.prototype.forEach.call(ids, function(x){ x.removeAttribute("id"); });
-      sec.appendChild(cp);
-    }else{
-      var em = document.createElement("div");
-      em.className = "today-cont-empty";
-      em.textContent = "В этот день ничего не отмечено.";
-      sec.appendChild(em);
-    }
-    sec.addEventListener("click", function(){
-      if(!api) return;
-      try{ var sel = window.getSelection && window.getSelection(); if(sel && String(sel).length) return; }catch(e){}
-      guarded(function(){ contOpenDay(ts); })();
+  // наполнить блок соседнего дня (блок уже в документе: my.js ищет карточки задач по всей странице)
+  function contFill(sec){
+    var ts = Number(sec.getAttribute("data-ts")), box = sec._box;
+    withDay(ts, function(){
+      var res = autoHtml(collectAuto());
+      if(box._sig === res.html) return;
+      box._sig = res.html;
+      box._evs = res.evs;
+      box.innerHTML = res.html.split(' id="' + NOW_ID + '"').join("");
+      sec._empty.style.display = res.html && box.querySelector(".tc,.today-auto-diary") ? "none" : "";
+      // у ключей карточек — свой день: раскрытие в одном дне не трогает другой
+      Array.prototype.forEach.call(box.querySelectorAll(".tc[data-k]"), function(f){
+        var k = f.getAttribute("data-k");
+        if(k.indexOf("diary:") !== 0 && k.indexOf("voice:") !== 0) f.setAttribute("data-k", k + "\u0001" + ts);
+      });
+      Array.prototype.forEach.call(box.querySelectorAll(".today-auto-task"), function(w){ mountCard(w); });
+      Array.prototype.forEach.call(box.querySelectorAll(".today-auto-diary"), mountDiary);
+      try{ window.CalendarTab.paintColors(box); }catch(e){}
     });
+    applyOpenStates(sec);
+    if(tcAllOpen) tcFaces(sec).forEach(function(f){
+      if(f.getAttribute("data-nochev") || f.classList.contains("tc-open")) return;
+      var w = f.parentNode, tid = w.getAttribute("data-tid");
+      if(f.getAttribute("data-reg")){ if(!(tid && otherFull(w, tid).length)) regSet(w, true, true); }
+      else{ tcOpen[f.getAttribute("data-k")] = 1; f.classList.add("tc-open"); }
+    });
+    voiceSyncAll();
+    fitCompact(sec);
+    fitWeather(box);
+    Array.prototype.forEach.call(box.querySelectorAll(".today-auto-diary .task-body"), diaryFit);
+  }
+  function contSection(ts, prev){
+    var sec = document.createElement("div"), h = document.createElement("h3"), em = document.createElement("div"), box = document.createElement("div");
+    sec.className = "today-cont-day " + (prev ? "is-prev" : "is-next");
+    sec.setAttribute("data-ts", String(ts));
+    h.className = "common-tab-title today-cont-h";
+    h.textContent = withDay(ts, titleText);
+    em.className = "today-cont-empty";
+    em.textContent = "В этот день ничего не отмечено.";
+    box.className = "event-center today-auto";
+    sec.appendChild(h); sec.appendChild(em); sec.appendChild(box);
+    sec._box = box;
+    sec._empty = em;
+    bindBox(box);
+    h.addEventListener("click", guarded(function(){ contOpenDay(ts); }));
     return sec;
   }
-  // нажатие на карточку снимка: этот день открывается целиком (тот же выбор «полный экран / экран дня», что у листания свайпом)
+  // нажатие на заголовок дня: этот день открывается целиком (тот же выбор «полный экран / экран дня», что у листания свайпом)
   function contOpenDay(ts){
     if(!api) return;
     fltClose();
@@ -3563,104 +3684,116 @@
     var c = scrollHost();
     if(c) c.scrollTop = 0;
   }
-  function contAttach(){
-    var host = hostEl();
-    if(!host) return;
-    contDays.forEach(function(sec){ host.appendChild(sec); });
-  }
-  // подгрузить n следующих дней; false — сейчас нельзя (правка карточки, открыт список, идёт свайп) или нечего подгружать
-  function contLoad(n){
+  // подгрузить n дней в одну сторону; false — сейчас нельзя (правка карточки, открыт список, идёт свайп) или нечего
+  function contLoad(n, prev){
     if(contBusy || !contOn() || !api || !swipeScreenOn() || slide || sw) return false;
-    if(contDays.length >= CONT_MAX || !contNextTs) return false;
     if(anyCardEditing() || document.querySelector(".today-flt-menu,.today-add-menu")) return false;
-    var c = scrollHost(), h0 = hostEl(), horiz = hOn();
-    if(!c || !h0) return false;
-    var keep = horiz ? h0.scrollLeft : c.scrollTop;
-    var orig = { viewTs: viewTs, dayMode: dayMode, rootToday: rootToday }, svOpen = tcOpen, svAll = tcAllOpen, svSeen = dflSeen;
-    var t0 = nowMs(), made = 0;
-    contBusy = true;
-    try{
-      for(var i = 0; i < n && contDays.length < CONT_MAX; i++){
-        var ts = contNextTs;
-        contDays.push(contSnap(ts));
-        contNextTs = nextDayOf(ts);
+    var list = prev ? contPrev : contNext, max = prev ? CONT_MAX_PREV : CONT_MAX_NEXT, made = 0, t0 = nowMs();
+    if(list.length >= max || !hostEl()) return false;
+    function add(){
+      for(var i = 0; i < n && list.length < max; i++){
+        var last = list.length ? Number(list[list.length - 1].getAttribute("data-ts")) : contAnchor;
+        var sec = contSection(prev ? prevDayOf(last) : nextDayOf(last), prev), host = hostEl();
+        list.push(sec);
+        if(prev){
+          host.classList.add("today-has-past");
+          placeTitle();
+          host.insertBefore(sec, host.firstChild);
+        }else host.appendChild(sec);
+        contFill(sec);
         made++;
       }
+    }
+    contBusy = true;
+    try{
+      if(prev) contKeep(add); else add();
     }catch(e){
       ptLog("сплошная лента: сбой построения дня — " + (e && e.message ? e.message : e));
-    }
-    try{
-      rootToday = orig.rootToday; dayMode = orig.dayMode; viewTs = orig.viewTs;
-      build(api); // показанный день — заново, на прежнем месте
-      tcOpen = svOpen; tcAllOpen = svAll;
-      Object.keys(svSeen).forEach(function(k){ dflSeen[k] = 1; });
-      applyOpenStates();
-      paintToggle();
-      contAttach();
-      contPaintBtn(); // кнопка и привязка прокрутки — на новом экране
-      contBind();
-      relayoutRun();
     }finally{
       contBusy = false;
     }
-    var c2 = scrollHost(), h2 = hostEl();
-    function put(){
-      if(horiz){ if(h2 && hostEl() === h2) h2.scrollLeft = keep; }
-      else if(c2 && scrollHost() === c2) c2.scrollTop = keep;
-    }
-    put();
-    if(window.requestAnimationFrame) requestAnimationFrame(put);
-    contW = c2 ? c2.clientWidth : 0;
-    ptLog("сплошная лента: подгружено дней " + made + ", всего " + contDays.length + ", " + Math.round(nowMs() - t0) + " мс");
+    ptLog("сплошная лента: " + (prev ? "прошлых" : "следующих") + " дней +" + made + ", " + Math.round(nowMs() - t0) + " мс");
     return made > 0;
   }
-  // до конца ленты меньше запаса — пора подгружать
-  function contNeed(){
+  // до края ленты меньше запаса — пора подгружать
+  function contNeed(prev){
     var c = scrollHost(), host = hostEl();
     if(!c || !host) return false;
-    if(hOn()) return host.scrollWidth - host.scrollLeft - host.clientWidth < host.clientWidth * 1.0;
-    return c.scrollHeight - c.scrollTop - c.clientHeight < c.clientHeight * 1.5;
+    if(hOn()) return (prev ? host.scrollLeft : host.scrollWidth - host.scrollLeft - host.clientWidth) < host.clientWidth;
+    return (prev ? c.scrollTop : c.scrollHeight - c.scrollTop - c.clientHeight) < c.clientHeight * 1.2;
   }
   function contCheck(){
     contTimer = 0;
-    if(!contOn() || contBusy || !grid() || contDays.length >= CONT_MAX) return;
-    if(!contNeed()) return;
-    if(contLoad(CONT_BATCH)) contSchedule(250); // вдруг и этого мало (пустые дни, большой экран)
-    else contSchedule(1200);                   // сейчас нельзя — попробуем позже
+    if(!contOn() || contBusy || !grid()) return;
+    var next = contNext.length < CONT_MAX_NEXT && contNeed(false), prev = contPrev.length < CONT_MAX_PREV && contNeed(true);
+    if(!next && !prev) return;
+    var ok = false;
+    if(next) ok = contLoad(CONT_BATCH, false) || ok;
+    if(prev) ok = contLoad(CONT_BATCH, true) || ok;
+    contSchedule(ok ? 120 : 1200); // мало (пустые дни, большой экран) — ещё; сейчас нельзя — позже
   }
   function contSchedule(ms){
     if(contTimer) clearTimeout(contTimer);
     contTimer = setTimeout(contCheck, ms);
   }
+  // подгружаем, когда прокрутка притихла: вставка во время разгона пальцем обрывала бы его
   function contOnScroll(){
-    if(contBusy || contRaf || contTimer || !contOn()) return;
-    var run = function(){ contRaf = 0; if(!contTimer) contCheck(); };
-    contRaf = window.requestAnimationFrame ? requestAnimationFrame(run) : setTimeout(run, 50);
+    if(contBusy || !contOn()) return;
+    if(contIdle) clearTimeout(contIdle);
+    contIdle = setTimeout(function(){ contIdle = 0; contCheck(); }, 90);
   }
   function contBind(){
     var c = scrollHost(), h = hostEl();
     if(c && !c._todayContB){ c._todayContB = 1; c.addEventListener("scroll", contOnScroll, { passive: true }); }
     if(h && !h._todayContB){ h._todayContB = 1; h.addEventListener("scroll", contOnScroll, { passive: true }); }
   }
-  // после каждого построения дня (не нашего собственного): кнопка, привязка прокрутки, возврат уже подгруженных дней
+  // сверить соседние дни с данными (после отметки, правки, фильтра, синхронизации) — порциями, только изменившиеся
+  function contRefreshSoon(){
+    if(contRefTimer || contBusy || !contPrev.length && !contNext.length) return;
+    var from = 0;
+    function part(){
+      contRefTimer = 0;
+      if(!contOn() || !grid()) return;
+      var all = contPrev.concat(contNext), ae = document.activeElement;
+      var some = all.slice(from, from + CONT_PART);
+      contBusy = true;
+      try{
+        contKeep(function(){ some.forEach(function(sec){ if(sec.isConnected && !(ae && sec.contains(ae) && anyCardEditing())) contFill(sec); }); });
+      }finally{ contBusy = false; }
+      from += CONT_PART;
+      if(from < all.length) contRefTimer = setTimeout(part, 30);
+    }
+    contRefTimer = setTimeout(part, 200);
+  }
+  // после каждого построения дня: кнопка, привязка прокрутки; тот же день перестроен — столько же соседних дней сразу на прежние места
   function contAfterBuild(){
-    if(contBusy) return;
     contPaintBtn();
     contBind();
-    if(!contOn()){ if(contDays.length) contDrop(); return; }
-    if(contAnchor !== contAnchorTs() || Date.now() - contStamp > CONT_TTL) contFresh();
-    contAttach();
+    var same = contAnchor === contAnchorTs(), np = same ? contPrev.length : 0, nn = same ? contNext.length : 0;
+    contDrop();
+    if(!contOn()) return;
+    contAnchor = contAnchorTs();
     var c = scrollHost();
     contW = c ? c.clientWidth : 0;
+    if(np || nn){
+      relayout();
+      if(nn) contLoad(nn, false);
+      if(np) contLoad(np, true);
+    }
     contSchedule(400); // сначала даём нарисоваться первому экрану
   }
-  // поворот экрана / смена ширины: снимки собраны под прежнюю ширину колонок — собираем заново
+  // поворот экрана / смена ширины: соседние дни собираются заново под новые колонки
   function contOnResize(){
-    if(contBusy || !contOn() || !contDays.length) return;
+    if(contBusy || !contOn() || !contPrev.length && !contNext.length) return;
     var c = scrollHost(), w = c ? c.clientWidth : 0;
     if(!(w > 0) || !contW || Math.abs(w - contW) <= 1) return;
     contW = w;
-    contFresh();
+    var h = hostEl();
+    contDrop();
+    if(h){ h.classList.remove("today-has-past"); scrollPut(h, 0); }
+    c.scrollTop = 0;
+    contAnchor = contAnchorTs();
+    placeTitle();
     contSchedule(300);
   }
 
@@ -3727,7 +3860,7 @@
     if(homeBtn) homeBtn.addEventListener("click", goNow);
     var tglBtn = document.getElementById("todayToggleBtn");
     if(tglBtn) tglBtn.addEventListener("click", function(){
-      if(tcAllOpen) collapseAll(); else expandAll();
+      contKeep(function(){ if(tcAllOpen) collapseAll(); else expandAll(); }); // сплошная лента: то, что на экране, остаётся на месте
       paintToggle();
     });
     var contBtn = document.getElementById("todayContBtn");
@@ -3943,6 +4076,7 @@
     swBound = true;
     document.addEventListener("touchstart", function(e){
       if(slide) return; // прошлый день ещё доезжает — новый жест не начинаем
+      if(contOn()) return; // сплошная лента: соседние дни уже на экране, листаются прокруткой
       swEnd();
       if(!e.touches || e.touches.length !== 1 || !swipeScreenOn()) return;
       var t = e.touches[0];
