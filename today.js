@@ -1,5 +1,6 @@
 /* ===========================================================================
    today.js
+   Версия: 28.2 (16.12) — сплошная лента на большом экране: (1) убран последний принудительный разрыв колонки — перед «Сегодня» (пустое место в конце колонки прошлого дня); длинная карточка ИПКД при включённой ленте продолжается в следующей колонке, а не прыгает в неё целиком. (2) Лента больше не уезжает вбок, когда прошлые дни меняют высоту после подгрузки (картинки, карточки задач, погода): позиция первой видимой карточки удерживается (`holdCheck`). (3) На большом экране прошлые дни больше не подгружаются сами после открытия: «Сегодня» стоит с начала первой колонки, пока не потянуть ленту вправо — тогда прошлое дописывается перед ним, а заголовок «Сегодня» остаётся в своей колонке. (4) Выбор «сплошная лента» снова запоминается после перезапуска (не был объявлен ключ настройки). Нужны today.js и sw.js. Откат: today.js 28.1, sw.js v0.39.665.
    Версия: 28.1 (16.12) — на большом экране в режиме «Сплошная лента дней» пропали пустые места: прошлые дни больше не начинают каждый свою колонку (`break-before:column` убран с `.today-cont-day.is-prev`), а идут сплошным потоком, как будущие; принудительный разрыв остался только перед заголовком сегодняшнего дня, чтобы «Сегодня» открывалось с первой колонки и подгрузка прошлого не перекладывала сегодня и будущие. При подгрузке прошлого на месте держится первая видимая карточка (`contKeep`), а не левый край целого дня. Производительность прежняя: новых обходов ленты нет, карточка ищется только внутри уже найденного блока. Откат: today.js 28.0.
    Версия: 28.0 (16.12) — сплошная лента дней переписана: (1) листается и в прошлое (вверх, на большом экране влево); (2) карточки соседних дней сворачиваются и раскрываются, «Свернуть все» действует на все дни, подгрузка больше не раскрывает свёрнутое; (3) соседний день собирается из данных, без перестройки экрана. Свайп по дням при включённой ленте выключен. Откат: today.js 27.1.
    Версия: 27.1 (16.12) — кнопка «Сплошная лента дней» не нажималась при переполненном localStorage: режим теперь держится в памяти, а в хранилище только запоминается. Нужны today.js и sw.js. Откат: today.js 27.0, sw.js v0.39.660.
@@ -453,9 +454,13 @@
       ".today-cont-h{cursor:pointer;}" +
       ".today-cont-day .today-auto{padding-bottom:0;}" +
       ".today-has-past > #todayTitle{margin-top:10px;padding-top:8px;border-top:2px solid var(--groove-shadow);}" +
-      // прошлые дни добавляются слева: между собой они идут сплошным потоком (без пустых мест в конце колонок), а сегодняшний день начинает свою колонку —
-      // так подгрузка прошлого не перекладывает сегодняшний день и будущие
-      "@media (min-width:788px){.today-has-past > #todayTitle{-webkit-column-break-before:always;break-before:column;}}" +
+      // сплошная лента на большом экране (28.2): все дни, и сегодняшний тоже, идут одним потоком без принудительных разрывов — пустых мест в конце колонок нет;
+      // длинная карточка ИПКД может продолжаться в следующей колонке. Прокрутку держим сами (`holdCheck`), поэтому привязка прокрутки браузера выключена
+      "@media (min-width:788px){" +
+        ".today-cards-tab.today-cont-flow{overflow-anchor:none;}" +
+        ".today-cards-tab.today-cont-flow > .today-ipkd-row{overflow:visible;-webkit-column-break-inside:auto;page-break-inside:auto;break-inside:auto;}" +
+        ".today-cont-flow .tc-ipkd-long{-webkit-box-decoration-break:clone;box-decoration-break:clone;}" +
+      "}" +
       "@media (max-width:787px){.today-cont-day.is-next{content-visibility:auto;contain-intrinsic-size:auto 420px;}}";
     document.head.appendChild(st);
   }
@@ -2755,6 +2760,7 @@
   function fitCompact(root){ // root — блок соседнего дня; без него — только показанный день
     var g = grid(), host = g && g.parentNode;
     if(!host) return;
+    if(host.classList.contains("today-cont-flow") !== contOn()) host.classList.toggle("today-cont-flow");
     var ratio = parseFloat(window.getComputedStyle(document.documentElement).getPropertyValue("--tc-ratio")) || 2.113;
     var hcs = window.getComputedStyle(host);
     var fpx = parseFloat(hcs.getPropertyValue("--task-font-size")) || parseFloat(hcs.getPropertyValue("--mdeditor-font-size")) || 14;
@@ -2770,6 +2776,7 @@
         var minH = Math.round(W / ratio);
         face.style.maxHeight = ""; face.style.overflowY = "";
         face.classList.remove("is-clip");
+        if(hOn() && contOn()){ face.style.minHeight = ""; continue; } // сплошная лента: высота по тексту, не влезло в колонку — продолжается в следующей
         var avail = hOn() ? ipkdRoom(host, face) : 0;
         if(avail > 0) minH = Math.min(minH, avail); // min-height сильнее max-height: на низком экране его тоже ужимаем
         face.style.minHeight = minH + "px";
@@ -3541,6 +3548,9 @@
   // Показанный день стоит как обычно, над ним (на большом экране — левее) подгружаются прошлые дни, под ним — следующие. Соседний день — только
   // блок карточек: он собирается из данных дня (`collectAuto` + `autoHtml`), экран при этом не перестраивается. Карточки в нём раскрываются и
   // сворачиваются так же, как в показанном; нажатие на заголовок дня открывает этот день целиком.
+  var hold = null, holdFrame = 0; // удержание позиции ленты (holdPick / holdCheck)
+  var contPastAsked = false; // большой экран: прошлые дни строятся только после свайпа в их сторону — сама по себе лента «Сегодня» не переезжает
+  var CONT_KEY = "todayContinuous_v1";
   var CONT_MAX_NEXT = 31, CONT_MAX_PREV = 92, CONT_BATCH = 2, CONT_PART = 4;
   var CONT_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="3.5" width="14" height="4.5" rx="1.2"></rect><rect x="5" y="10" width="14" height="4.5" rx="1.2"></rect><path d="M12 17v4"></path><path d="M9.5 19l2.5 2.5 2.5-2.5"></path></svg>';
   var contPrev = [], contNext = [], contAnchor = -1, contW = 0, contTimer = 0, contIdle = 0, contRefTimer = 0, contBusy = false;
@@ -3584,36 +3594,77 @@
     var a = first.getBoundingClientRect(), b = t.getBoundingClientRect();
     return Math.max(0, Math.round(hOn() ? b.left - a.left : b.top - a.top));
   }
+  // первый видимый блок ленты (прошлый день, заголовок, лента дня, будущий день) и, на большом экране, первая видимая карточка в нём
+  // (карточка ищется только внутри найденного блока — без обхода всей ленты)
+  function contFirstVisible(sc, horiz){
+    var view = sc.getBoundingClientRect(), list = contPrev.slice().reverse(), block = null, card = null;
+    var t = document.getElementById("todayTitle");
+    if(horiz && t){ // заголовок показанного дня на экране — держим его: он не должен переезжать, когда прошлое дописывается перед ним
+      var tr = t.getBoundingClientRect();
+      if(tr.right > view.left + 1 && tr.left < view.right - 1) return { block: t, card: t };
+    }
+    list.push(t, document.getElementById(AUTO_ID));
+    list = list.concat(contNext);
+    for(var i = 0; i < list.length && !block; i++){
+      if(!list[i] || !list[i].isConnected) continue;
+      var r = list[i].getBoundingClientRect();
+      if(horiz ? r.right > view.left + 1 : r.bottom > view.top + 1) block = list[i];
+    }
+    if(horiz && block){
+      var cs = block.querySelectorAll(".tc, .today-cont-h, .today-auto-diary, .today-auto-wx, .today-ipkd-row, .today-nest-head");
+      for(var k = 0; k < cs.length && !card; k++){
+        var cr = cs[k].getBoundingClientRect();
+        if(cr.width > 0 && cr.right > view.left + 1) card = cs[k];
+      }
+    }
+    return { block: block, card: card };
+  }
+  // удержание позиции на большом экране (28.2): слева от экрана лежат прошлые дни, и они меняют высоту ПОСЛЕ подгрузки (картинки, видео, карточки задач,
+  // погода, синхронизация) — колонки перекладываются, и то, на что смотрит человек, уезжает вбок. Запоминаем место первой видимой карточки внутри ленты
+  // (оно не зависит от прокрутки) и, если оно сменилось, двигаем прокрутку на ту же величину. Проверка — одно чтение позиции не чаще раза в кадр
+  function holdX(el, sc){ return el.getBoundingClientRect().left - sc.getBoundingClientRect().left + sc.scrollLeft; }
+  function holdPick(){
+    hold = null;
+    var sc = hOn() && contPrev.length ? hostEl() : null;
+    if(!sc) return;
+    var f = contFirstVisible(sc, true), list = [];
+    [f.card, f.block].forEach(function(el){ if(el) list.push({ el: el, x: holdX(el, sc) }); });
+    hold = { sc: sc, w: sc.clientWidth, list: list };
+  }
+  function holdCheck(){
+    holdFrame = 0;
+    var h = hold;
+    if(h && hOn() && h.sc === hostEl() && h.sc.clientWidth === h.w){
+      for(var i = 0; i < h.list.length; i++){
+        var el = h.list[i].el;
+        if(!el.isConnected || !el.getClientRects().length) continue; // карточку перестроили или скрыли — по запасной (начало дня)
+        var d = holdX(el, h.sc) - h.list[i].x;
+        if(Math.abs(d) > 2) h.sc.scrollLeft += d;
+        break;
+      }
+    }
+    holdPick();
+  }
+  function holdSoon(){
+    if(!holdFrame && hold && window.requestAnimationFrame) holdFrame = requestAnimationFrame(holdCheck); // до отрисовки кадра — без мигания
+  }
   // изменить ленту так, чтобы то, что сейчас на экране, осталось на месте
   function contKeep(fn){
     var c = scrollHost(), sc = scrollEl(), horiz = hOn();
     if(!c || !sc){ fn(); return; }
-    var view = sc.getBoundingClientRect(), list = contPrev.slice().reverse(), anchor = null;
-    list.push(document.getElementById("todayTitle"), document.getElementById(AUTO_ID));
-    list = list.concat(contNext);
-    for(var i = 0; i < list.length && !anchor; i++){
-      if(!list[i] || !list[i].isConnected) continue;
-      var r = list[i].getBoundingClientRect();
-      if(horiz ? r.right > view.left + 1 : r.bottom > view.top + 1) anchor = list[i];
-    }
+    holdCheck(); // ещё не учтённый сдвиг — сначала его
+    var f = contFirstVisible(sc, horiz), anchor = f.block, card = f.card;
     sc.style.overflowAnchor = "none"; // иначе браузер поправит прокрутку ещё раз сам
-    var before = anchor ? anchor.getBoundingClientRect() : null;
+    var before = anchor ? anchor.getBoundingClientRect() : null, cardBefore = card ? card.getBoundingClientRect() : null;
     // на большом экране дни идут сплошным потоком: при подгрузке прошлого колонки перекладываются, и левый край целого дня уезжает не так, как видимые карточки —
-    // поэтому держим на месте первую видимую карточку (список берём только внутри уже найденного блока — без обхода всей ленты)
-    var card = null, cardBefore = null;
-    if(horiz && anchor && anchor.querySelectorAll){
-      var cs = anchor.querySelectorAll(".tc, .today-cont-h, .today-auto-diary, .today-auto-wx, .today-ipkd-row, .today-nest-head");
-      for(var k = 0; k < cs.length && !card; k++){
-        var cr = cs[k].getBoundingClientRect();
-        if(cr.width > 0 && cr.right > view.left + 1){ card = cs[k]; cardBefore = cr; }
-      }
-    }
+    // поэтому держим на месте первую видимую карточку
     try{ fn(); }finally{
       var ref = card && card.isConnected ? card : (anchor && anchor.isConnected ? anchor : null), was = ref === card ? cardBefore : before;
       if(ref){
         var after = ref.getBoundingClientRect(), d = horiz ? after.left - was.left : after.top - was.top;
         if(Math.abs(d) > 0.5) scrollPut(sc, scrollPos(sc) + d);
       }
+      holdPick();
       var back = function(){ sc.style.overflowAnchor = ""; };
       if(window.requestAnimationFrame) requestAnimationFrame(back); else setTimeout(back, 30);
     }
@@ -3623,6 +3674,8 @@
     contPrev = [];
     contNext = [];
     contAnchor = -1;
+    contPastAsked = false;
+    hold = null;
   }
   function contToggle(){
     fltClose();
@@ -3637,7 +3690,7 @@
     }
     contSet(on);
     contPaintBtn();
-    if(on){ contAnchor = contAnchorTs(); contBind(); contSchedule(0); }
+    if(on){ contAnchor = contAnchorTs(); contBind(); relayout(); contSchedule(0); }
     else relayout();
   }
   // наполнить блок соседнего дня (блок уже в документе: my.js ищет карточки задач по всей странице)
@@ -3738,7 +3791,7 @@
   function contCheck(){
     contTimer = 0;
     if(!contOn() || contBusy || !grid()) return;
-    var next = contNext.length < CONT_MAX_NEXT && contNeed(false), prev = contPrev.length < CONT_MAX_PREV && contNeed(true);
+    var next = contNext.length < CONT_MAX_NEXT && contNeed(false), prev = contPrev.length < CONT_MAX_PREV && (!hOn() || contPrev.length > 0 || contPastAsked) && contNeed(true);
     if(!next && !prev) return;
     var ok = false;
     if(next) ok = contLoad(CONT_BATCH, false) || ok;
@@ -3753,12 +3806,43 @@
   function contOnScroll(){
     if(contBusy || !contOn()) return;
     if(contIdle) clearTimeout(contIdle);
-    contIdle = setTimeout(function(){ contIdle = 0; contCheck(); }, 90);
+    contIdle = setTimeout(function(){ contIdle = 0; holdCheck(); contCheck(); }, 90);
+  }
+  // большой экран, лента у левого края и прошлых дней ещё нет: свайп вправо (или колесо влево) просит прошлое
+  function contAskPast(){
+    var h = hostEl();
+    if(!contOn() || !hOn() || !h || contPrev.length || h.scrollLeft > 1) return;
+    contPastAsked = true;
+    if(!contLoad(CONT_BATCH, true)){ contSchedule(1200); return; }
+    var cols = parseInt(window.getComputedStyle(h).columnCount, 10) || 1;
+    scrollSmooth(h, Math.max(0, h.scrollLeft - (h.clientWidth + 8) / cols)); // на колонку назад — видно, что прошлое открылось
+    contSchedule(400);
+  }
+  function contBindPast(h){
+    var x = 0, y = 0, on = false;
+    h.addEventListener("touchstart", function(e){
+      on = e.touches.length === 1 && h.scrollLeft <= 1;
+      if(on){ x = e.touches[0].clientX; y = e.touches[0].clientY; }
+    }, { passive: true });
+    h.addEventListener("touchend", function(e){
+      if(!on || !e.changedTouches.length) return;
+      on = false;
+      var dx = e.changedTouches[0].clientX - x, dy = e.changedTouches[0].clientY - y;
+      if(dx > 40 && dx > Math.abs(dy) * 1.5) contAskPast();
+    }, { passive: true });
+    h.addEventListener("wheel", function(e){ if(e.deltaX < 0 || (e.shiftKey && e.deltaY < 0)) contAskPast(); }, { passive: true });
   }
   function contBind(){
     var c = scrollHost(), h = hostEl();
     if(c && !c._todayContB){ c._todayContB = 1; c.addEventListener("scroll", contOnScroll, { passive: true }); }
-    if(h && !h._todayContB){ h._todayContB = 1; h.addEventListener("scroll", contOnScroll, { passive: true }); }
+    if(h && !h._todayContB){
+      h._todayContB = 1;
+      contBindPast(h);
+      h.addEventListener("scroll", contOnScroll, { passive: true });
+      // всё, что может изменить высоту карточек без подгрузки: изменения разметки, загрузка картинок и видео, конец раскрытия
+      ["load", "loadedmetadata", "transitionend"].forEach(function(n){ h.addEventListener(n, holdSoon, true); });
+      if(window.MutationObserver) new MutationObserver(holdSoon).observe(h, { childList: true, subtree: true, attributes: true, attributeFilter: ["style", "class"] });
+    }
   }
   // сверить соседние дни с данными (после отметки, правки, фильтра, синхронизации) — порциями, только изменившиеся
   function contRefreshSoon(){
