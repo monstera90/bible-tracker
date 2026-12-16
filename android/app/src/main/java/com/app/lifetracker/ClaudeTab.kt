@@ -1,4 +1,5 @@
 package com.app.lifetracker
+// Версия: 5.5 (16.12) — сообщения вкладки Claude — верхним тостом приложения (`MainActivity.toastTop`). Откат: ClaudeTab.kt 5.4.
 // Версия: 5.4 (15.12) — область страницы Claude округляется наружу и по вертикали (верх вниз, низ вверх): раньше высота округлялась отдельно и над рядом нижних вкладок на планшете оставалась щель в 1–2 px — тонкая сиреневая линия. Откат: ClaudeTab.kt 5.3.
 // Версия: 5.3 (15.12) — область страницы Claude (`show`) округляется наружу: левый край вниз, правый вверх, ширина из разности краёв; раньше `roundToInt` отдельно у левого края и у ширины оставлял щель до 1 px у колонки вкладок агентов — тонкую сиреневую линию. Откат: ClaudeTab.kt 5.2.
 // Версия: 5.2 (13.12) — [attachRepo] принимает `fixit`: кнопка «ящик со стрелкой» даёт выбор между fix.zip и fixit.zip; для fixit.zip в диалог прикрепляется архив репозитория swipeglide (адрес из блока «Автокоммит fixit.zip», вложение swipeglide-main.zip), для fix.zip — bible-tracker, как раньше. Откат: ClaudeTab.kt 5.1.
@@ -277,7 +278,7 @@ class ClaudeTab(private val appCtx: Context, val tabId: String = MAIN_ID) {
     }
 
     private fun toast(msg: String) {
-        ClaudeRuntime.ui { try { android.widget.Toast.makeText(appCtx, msg, android.widget.Toast.LENGTH_SHORT).show() } catch (e: Exception) { } }
+        ClaudeRuntime.ui { try { MainActivity.toastTop(appCtx, msg) } catch (e: Exception) { } }
     }
 
     /** JSON для вкладки: настройки + последний прочитанный из страницы статус. */

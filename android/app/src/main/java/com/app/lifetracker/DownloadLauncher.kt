@@ -1,4 +1,5 @@
 package com.app.lifetracker
+// Версия: 1.6 (16.12) — «Проверяем файл…» — верхним тостом страницы (`MainActivity.toast`). Откат: DownloadLauncher.kt 1.5.
 // Версия: 1.5 (24.11) — необязательный параметр `cookies` у [handlePage]/[handle]: вкладка Claude с отдельным профилем WebView отдаёт cookie своего профиля (по умолчанию — общие, как раньше). Откат: DownloadLauncher.kt 1.4.
 // Версия: 1.4 (23.11) — разведка не удалась (размер не получен из-за ошибки) — сразу «В N потоков»: движок при старте разведает файл заново и сам выберет способ; окно только если сервер определённо не отдаёт диапазоны или размер не сообщает. Откат: DownloadLauncher.kt 1.3.
 // Версия: 1.3 (23.11) — окно «Обычное / В N потоков» показывается только если многопоточное скачивание недоступно (сервер без диапазонов, размер неизвестен, разведка не удалась); иначе сразу «В N потоков» ([DownloadLogic.canAutoMulti]). Откат: DownloadLauncher.kt 1.2.
@@ -68,7 +69,7 @@ object DownloadLauncher {
         }
         if (!userAgent.isNullOrBlank()) headers["User-Agent"] = userAgent
         if (!referer.isNullOrBlank() && (referer.startsWith("http://") || referer.startsWith("https://"))) headers["Referer"] = referer
-        Toast.makeText(activity, "Проверяем файл…", Toast.LENGTH_SHORT).show()
+        activity.toast("Проверяем файл…")
         Thread({
             val p = DownloadEngine.probe(u, headers)
             val name = DownloadLogic.pickFileName(p.contentDisposition ?: contentDisposition, u, p.mime.ifEmpty { mimeType ?: "" })
@@ -90,7 +91,7 @@ object DownloadLauncher {
     fun startForPage(activity: MainActivity, url: String, name: String, referer: String?, req: PageHandoff.Req) {
         val headers = LinkedHashMap<String, String>()
         if (!referer.isNullOrBlank() && (referer.startsWith("http://") || referer.startsWith("https://"))) headers["Referer"] = referer
-        Toast.makeText(activity, "Проверяем файл…", Toast.LENGTH_SHORT).show()
+        activity.toast("Проверяем файл…")
         Thread({
             val p = DownloadEngine.probe(url, headers)
             val shown = name.ifEmpty { DownloadLogic.pickFileName(p.contentDisposition, url, p.mime) }

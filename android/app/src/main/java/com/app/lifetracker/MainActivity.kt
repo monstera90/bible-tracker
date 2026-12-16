@@ -1,4 +1,5 @@
 package com.app.lifetracker
+// Версия: 22.6 (16.12) — короткие сообщения приложения (`toast`) показываются верхним тостом страницы (`window.LTShortToast`), а не системным Toast внизу экрана; системный остаётся запасным (страница не готова, приложение не на экране). Статический `MainActivity.toastTop(ctx, text)` — для кода вне окна (AutoCommit, ClaudeTab). Откат: MainActivity.kt 22.5.
 // Версия: 22.5 (16.12) — главный WebView: mediaPlaybackRequiresUserGesture = false, чтобы встроенный плеер ролика по ссылке (taskfiles.js 5.7) запускался сам на Android 16. Откат: MainActivity.kt 22.4.
 // Версия: 22.4 (15.12) — `shouldInterceptRequest` передаёт серверу веб-части заголовки запроса (нужен Range для `./__tf/<id>/...`: перемотка видео из файлов задач, WebAssetServer 1.3). Откат: MainActivity.kt 22.3.
 // Версия: 22.3 (15.12) — видео в карточке задачи «на весь экран»: у WebChromeClient главного WebView появились onShowCustomView / onHideCustomView (раньше кнопку полного экрана WebView молча игнорировал), показ — тот же showSiteFullscreen; поворот экрана выбирает страница (`setPageVideoFsOrientation`: вертикальное видео — портрет, остальное — альбомная), при выходе ориентация возвращается. Откат: MainActivity.kt 22.2.
@@ -145,6 +146,11 @@ class MainActivity : ComponentActivity() {
         /** Запущенная Activity (или null): получатель кнопок уведомления сообщает через неё странице о новом действии. */
         @Volatile
         var instance: MainActivity? = null
+        /** Сообщение вверху окна приложения, если оно открыто; иначе системный Toast (из любого потока, в том числе из служб). */
+        fun toastTop(ctx: android.content.Context, text: String) {
+            val a = instance
+            if (a != null) a.toast(text) else android.os.Handler(android.os.Looper.getMainLooper()).post { try { Toast.makeText(ctx.applicationContext, text, Toast.LENGTH_LONG).show() } catch (e: Exception) { } }
+        }
 
         // До первого сообщения от страницы: theme_color и background_color из manifest.json.
         private const val DEFAULT_STATUS_COLOR = 0xFF8F7FB8.toInt()
@@ -1506,7 +1512,21 @@ class MainActivity : ComponentActivity() {
 
     /** Короткое сообщение внизу экрана (из любого потока). */
     fun toast(text: String) {
-        runOnUiThread { Toast.makeText(this, text, Toast.LENGTH_LONG).show() }
+        runOnUiThread {
+            val flat = text.replace("\n", " · ")
+            val visible = try { pageTrusted && !isFinishing && !isDestroyed && lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED) } catch (e: Exception) { false }
+            if (!visible) {
+                Toast.makeText(this, text, Toast.LENGTH_LONG).show()
+            } else {
+                try {
+                    webView.evaluateJavascript("(window.LTShortToast?(window.LTShortToast(" + org.json.JSONObject.quote(flat) + ",4000),true):false)") { r ->
+                        if (r?.trim() != "true") try { Toast.makeText(this, text, Toast.LENGTH_LONG).show() } catch (e: Exception) { }
+                    }
+                } catch (e: Exception) {
+                    Toast.makeText(this, text, Toast.LENGTH_LONG).show()
+                }
+            }
+        }
     }
 
     /**

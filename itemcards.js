@@ -1,5 +1,6 @@
 /* ===========================================================================
    itemcards.js
+   Версия: 57.5 (16.12) — предупреждения («Карточек пока нет», «Не удалось собрать PDF», «Заметка не найдена», «Закладка не найдена», «Будильник работает только в приложении» и др.) показываются верхним тостом приложения (`window.ltSay`, my.js 198.1), а не окном `alert()`. Откат: itemcards.js 57.4.
    Версия: 57.4 (14.12) — карточка «Мой дневник» в виджете рабочего стола прячется, если на экране «Сегодня» уже есть запись дневника за сегодня (непустой текст): `widgetFace` для `datenote` отдаёт `last` — сегодняшний день, если запись есть (`diaryDayToday`, читает `todayDiaryEntries_v1` напрямую, как today.js); оболочка (QrPriority.kt 6.5) сравнивает его с текущим днём, поэтому после полуночи карточка возвращается сама. Откат: itemcards.js 57.3.
    Версия: 57.3 (11.12) — нажатие на карточку «Мой дневник» в виджете рабочего стола открывает экран «Сегодня» (вкладка set2s_20), а не создаёт заметку дня. Окно ярлыка, открытое нажатием на виджет (`runScannedCode`), помечает нажатие (`widgetTapRun`); `openTodayFromScan` в этом случае зовёт оболочку с служебным id `todayscreen` (`TODAY_SCREEN_ID`, проходит проверку оболочки: 4–32 букв и цифр), а my.js `openCardFromNative` по нему переключает вкладку на «Сегодня». Скан QR-кода «Мой дневник» камерой и нажатие на карточку в сетке «QR-коды» не менялись — по-прежнему создают заметку дня. Откат: itemcards.js 57.2.
    Версия: 57.2 (10.12) — привычка, отмеченная на другом устройстве (телефон), оставалась в виджете планшета: записи карточек из облака подтягивались и сливались с локальными ТОЛЬКО при входе на вкладку «QR-коды» (`cloudSyncOnEnter`), поэтому страница планшета не знала об отметке и слала оболочке старый `last`. Новое `watchCloud()`: подписка на приход записей карточек ставится при запуске и сверка с облаком делается при запуске и при возвращении в приложение (не чаще раза в минуту); слияние, как и раньше, идёт через `reconcileCloud` → `persistCards` → пересылка виджетам. Откат: itemcards.js 57.1.
@@ -1769,8 +1770,8 @@ var PENDING_CLIMB_KEY = "pendingScanClimb_v1"; // очередь «окно яр
     if(pdfBusy) return;
     var allCards = loadCards();
     var cards = allCards.filter(function(c){ return !c.hidden && c.type !== "remind"; }); // скрытые и «Напоминания» (кода нет) в PDF не попадают
-    if(!cards.length){ alert(allCards.length ? "Все карточки скрыты — PDF собирать не из чего." : "Карточек пока нет — PDF собирать не из чего."); return; }
-    if(!window.CardPdf){ alert("Модуль PDF не загружен."); return; }
+    if(!cards.length){ (window.ltSay || window.alert.bind(window))(allCards.length ? "Все карточки скрыты — PDF собирать не из чего." : "Карточек пока нет — PDF собирать не из чего."); return; }
+    if(!window.CardPdf){ (window.ltSay || window.alert.bind(window))("Модуль PDF не загружен."); return; }
     var menu = document.getElementById("itemPdfMenu");
     var status = document.getElementById("itemPdfStatus");
     function setStatus(t){ if(status){ status.style.display = t ? "block" : "none"; status.textContent = t || ""; } }
@@ -1801,7 +1802,7 @@ var PENDING_CLIMB_KEY = "pendingScanClimb_v1"; // очередь «окно яр
       setTimeout(function(){ URL.revokeObjectURL(url); }, 4000);
     }).catch(function(err){
       console.error(err);
-      alert("Не удалось собрать PDF.");
+      (window.ltSay || window.alert.bind(window))("Не удалось собрать PDF.");
     }).then(function(){
       pdfBusy = false; setButtons(false); setStatus("");
       var m = document.getElementById("itemPdfMenu");
@@ -2795,7 +2796,7 @@ var PENDING_CLIMB_KEY = "pendingScanClimb_v1"; // очередь «окно яр
     if(!c || c.type !== "alarm") return 0;
     var hm = alarmHM(c), api = getAlarmApi(), at = 0;
     if(!hm) return 0;
-    if(!api.set){ if(!standalone){ try{ alert("Будильник работает только в приложении на телефоне."); }catch(e){} } return 0; }
+    if(!api.set){ if(!standalone){ try{ (window.ltSay || window.alert.bind(window))("Будильник работает только в приложении на телефоне."); }catch(e){} } return 0; }
     // уже заведён с теми же настройками и звонок ещё впереди: повторное нажатие случайно — ничего заново не заводим (иначе
     // сбросились бы идущие повторы) и в журнал не пишем; пока человек сам не выключит, повторы журнал не засоряют
     refreshAlarms();
@@ -3656,7 +3657,7 @@ var PENDING_CLIMB_KEY = "pendingScanClimb_v1"; // очередь «окно яр
     if(n === 0 && deps.openNotesTab){ try{ deps.openNotesTab(); }catch(e){} }
     if(md && md.createDatedNote && md.createDatedNote()) return;
     if(n < 25){ setTimeout(function(){ createDatedNoteWhenReady(n + 1); }, 300); return; }
-    alert("Заметки ещё не готовы: нужна настроенная синхронизация.");
+    (window.ltSay || window.alert.bind(window))("Заметки ещё не готовы: нужна настроенная синхронизация.");
   }
 
   // ---------- «Напоминалка»: случайное напоминание из вкладки «Комментарии» ----------
@@ -3907,7 +3908,7 @@ var PENDING_CLIMB_KEY = "pendingScanClimb_v1"; // очередь «окно яр
       return;
     }
     if(n < 25){ setTimeout(function(){ openNoteByQrWhenReady(id, n + 1, quiet); }, 300); return; }
-    alert("Заметка не найдена на этом устройстве. Возможно, ещё не синхронизирована.");
+    (window.ltSay || window.alert.bind(window))("Заметка не найдена на этом устройстве. Возможно, ещё не синхронизирована.");
   }
   // скан QR заметки: из окна ярлыка открываем приложение тем же входом, что у «Мой дневник» (mode "note"), иначе открываем сразу
   function openScannedNote(id){
@@ -4318,7 +4319,7 @@ var PENDING_CLIMB_KEY = "pendingScanClimb_v1"; // очередь «окно яр
       return { ok: true, text: "Открывается заметка" };
     }
     if(a.k === "bm"){
-      try{ if(deps.openComboBookmark) deps.openComboBookmark(a.hash, a.bid, function(found){ if(!found) alert("Закладка не найдена на этом устройстве. Возможно, ещё не синхронизирована."); }); }catch(e){}
+      try{ if(deps.openComboBookmark) deps.openComboBookmark(a.hash, a.bid, function(found){ if(!found) (window.ltSay || window.alert.bind(window))("Закладка не найдена на этом устройстве. Возможно, ещё не синхронизирована."); }); }catch(e){}
       return { ok: true, text: "Открывается закладка" };
     }
     return { ok: false, text: "Неизвестное действие" };

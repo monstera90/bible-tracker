@@ -1,5 +1,6 @@
 /* ===========================================================================
    desk.js
+   Версия: 18.1 (16.12) — (1) название стола на кнопке выбора длиннее 20 букв — первые 20 и «…» (было 10). (2) Порядок кнопок нижнего ряда: справа налево — название стола (раскрывающийся список), «+», «Рисование» (фигуры), «Аа», «во весь экран»; всё остальное (новая задача, текстура, корзина страницы, кнопки выбранного предмета/рисунка) — левее. Кнопки «Рисование» и «+» вынесены в отдельную группу `deskMainTools` (прячется, пока выбран предмет или рисунок, как и прежняя `deskPageTools`). (3) Сообщения стола (`toast`) показываются тем же верхним тостом приложения (`LTShortToast`, my.js), своя плашка осталась запасным вариантом. Нужен только desk.js (+ sw.js). Откат: desk.js 18.0.
    Версия: 18.0 (16.12) — книги читаются прямо на столе: нажатие (без сдвига, недолгое) на карточку-книгу открывает книгу в плавающем окне поверх стола. Окно — не копия ридера, а тот же самый ридер «Мои книги» (my.js 198.0: `openDeskBookReader` рисует его в теле окна вместо `#settingsTabContent`, везде, где ридер искал контейнер, теперь `readerBox()`), поэтому нижний ряд кнопок, главы, закладки, подчёркивания, размер шрифта, PDF страницами и сохранение места чтения работают так же и меняются вместе с книгами. «Домик» в окне закрывает его, системное «назад», уход со стола и закрытие окна настроек — тоже (место чтения при этом сохраняется). Окно двигается за заголовок, размер меняется угловой ручкой слева внизу, положение и размер запоминаются на этом устройстве (`deskBookWin_v1`, в облако не идут). Одно окно: нажатие на другую книгу заменяет прежнюю. Книга, открытая на вкладке «Мои книги», при этом не теряется — возвращается после закрытия окна. Нужны desk.js, my.js 198.0 (+ sw.js). Откат: desk.js 17.11 и my.js 197.5.
    Версия: 17.11 (16.12) — кнопка новой страницы убрана из нижнего ряда в меню «+», пункт «Новый лист» (идентификатор прежний, `deskAddPageBtn`); пункт «Новая задача» переименован в «Задача»; порядок пунктов по-прежнему алфавитный. Откат: desk.js 17.10.
    Версия: 17.10 (16.12) — нижний левый угол стола: вместо переключателя страниц «‹ N / M ›» — название стола (`deskPageNameBtn`; слово «Проект:»/«Вкладка:» не пишется, плашка на листе убрана; длиннее 10 букв — первые 10 и «…»; нет названия — «Стол N»; красное, пока у проекта нет задач). Нажатие раскрывает вверх список столов (`deskPgPop`: нижний стол списка — первый, как нижний проект во вкладке «Projects»); выбор открывает стол. Больше 12 столов — список прокручивается; сверху и снизу, где есть что прокрутить, виден градиент с покачивающейся стрелкой (`pgHint`). Открывается прокрученным вниз, а если открытый стол не виден — подвозится в середину. Листать столы по-прежнему можно свайпом по пустому месту. Нужен только desk.js (+ sw.js). Откат: desk.js 17.9.
@@ -2171,6 +2172,7 @@ var MAX_ZOOM = 5;
   function esc(s){ return String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;"); }
 
   function toast(text, ms){
+    try{ if(window.LTShortToast){ window.LTShortToast(String(text), ms || 2400); return; } }catch(e0){} // 18.1: общий верхний тост приложения
     var t = q("deskToast");
     if(!t) return;
     t.textContent = text;
@@ -2268,11 +2270,7 @@ var MAX_ZOOM = 5;
           '<div class="desk-pick-foot"><button type="button" id="deskPickClose">Закрыть</button></div>' +
         '</div></div>' +
         '<div class="desk-bar">' +
-          '<button type="button" class="desk-ib desk-pgname" id="deskPageNameBtn" title="Выбрать стол" aria-expanded="false"></button>' +
-          '<div class="desk-sp"></div>' +
           '<div class="desk-tools" id="deskPageTools">' +
-            '<button type="button" class="desk-ib" id="deskDrawBtn" title="Рисование">' + ICON.draw + '</button>' +
-            '<button type="button" class="desk-ib" id="deskPlusBtn" title="Добавить" aria-expanded="false">' + ICON.plus + '</button>' +
             '<button type="button" class="desk-ib" id="deskNewTaskBtn" title="Новая задача (в проект этого стола)" style="display:none;">' + ICON.newTask + '</button>' +
             '<button type="button" class="desk-ib" id="deskTexBtn" title="Текстура фона этой страницы">' + ICON.tex + '</button>' +
             '<button type="button" class="desk-ib" id="deskDelPageBtn" title="Удалить страницу">' + ICON.trash + '</button>' +
@@ -2288,8 +2286,14 @@ var MAX_ZOOM = 5;
             '<button type="button" class="desk-ib" id="deskMarkEditBtn" title="Изменить текст" style="display:none;">' + ICON.text + '</button>' +
             '<button type="button" class="desk-ib" id="deskDelMarkBtn" title="Удалить рисунок">' + ICON.trash + '</button>' +
           '</div>' +
-          '<button type="button" class="desk-ib desk-aa" id="deskFontBtn" title="Размер шрифта задач">Аа</button>' +
+          '<div class="desk-sp"></div>' +
           '<button type="button" class="desk-ib fullscreen-mode-btn" id="deskFullscreenBtn" title="Полноэкранный режим"></button>' +
+          '<button type="button" class="desk-ib desk-aa" id="deskFontBtn" title="Размер шрифта задач">Аа</button>' +
+          '<div class="desk-tools" id="deskMainTools">' +
+            '<button type="button" class="desk-ib" id="deskDrawBtn" title="Рисование">' + ICON.draw + '</button>' +
+            '<button type="button" class="desk-ib" id="deskPlusBtn" title="Добавить" aria-expanded="false">' + ICON.plus + '</button>' +
+          '</div>' +
+          '<button type="button" class="desk-ib desk-pgname" id="deskPageNameBtn" title="Выбрать стол" aria-expanded="false"></button>' +
         '</div>' +
         '<input type="file" id="deskFileInput" accept="image/*" style="display:none;">' +
       '</div>';
@@ -2598,8 +2602,9 @@ var MAX_ZOOM = 5;
         el.removeChild(h);
       }
     }
-    var pt = q("deskPageTools"), itl = q("deskItemTools"), mt = q("deskMarkTools");
+    var pt = q("deskPageTools"), itl = q("deskItemTools"), mt = q("deskMarkTools"), mn = q("deskMainTools");
     if(pt) pt.style.display = (selId || selMark) ? "none" : "flex";
+    if(mn) mn.style.display = (selId || selMark) ? "none" : "flex"; // 18.1: «Рисование» и «+» стоят справа, но прячутся так же, как остальные кнопки страницы
     if(itl) itl.style.display = selId ? "flex" : "none";
     if(mt) mt.style.display = selMark ? "flex" : "none";
     if((selId || selMark) && texOpen){ texOpen = false; syncTexUi(); } // кнопки страницы (и «Текстура») скрыты, пока выбран предмет
@@ -4202,10 +4207,10 @@ var MAX_ZOOM = 5;
     var idx = pg ? data.pages.indexOf(pg) : -1;
     return "Стол " + visibleNum(idx < 0 ? data.cur : idx).n;
   }
-  function shortDeskName(n){ // длиннее 10 букв — первые 10 и многоточие
+  function shortDeskName(n){ // длиннее 20 букв — первые 20 и многоточие
     var a = Array.from ? Array.from(String(n)) : String(n).split("");
-    if(a.length <= 10) return String(n);
-    return a.slice(0, 10).join("").replace(/\s+$/, "") + "…";
+    if(a.length <= 20) return String(n);
+    return a.slice(0, 20).join("").replace(/\s+$/, "") + "…";
   }
   function pgHint(){ // стрелки-подсказки: есть что прокрутить вверх / вниз
     var pop = q("deskPgPop"), list = q("deskPgList");

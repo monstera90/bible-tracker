@@ -1,4 +1,5 @@
 package com.app.lifetracker
+// Версия: 2.6 (16.12) — «Закоммичено…», «Нечего коммитить» и ошибки — верхним тостом приложения, если оно открыто (`MainActivity.toastTop`), иначе системным. Откат: AutoCommit.kt 2.5.
 // Версия: 2.5 (14.12) — удаление файлов архивом: `_DELETE.txt` в корне fix.zip / fixit.zip (см. GitHubCommit 1.3); архив, где есть только список удаления, больше не считается пустым; в итоге коммита пишется, сколько файлов удалено. Откат: AutoCommit.kt 2.4.
 // Версия: 2.4 (13.12)
 // Версия: 2.3 (12.12) — второй проект «swipeglide»: архив `fixit.zip` (имена `fixit (1).zip`, `fixit-1.zip`) коммитится в репозиторий из настроек fixit_* ([isFixitZipName], [fixitStateJson], [saveFixit], [fixitArchiveUrl]); токен общий. `fix.zip` и `fixit.zip` никогда не путаются: каждое имя проверяется своим регулярным выражением, а zip без имени после автонажатия относится к тому виду, которого ждёт запуск ([intercept] expectedFixit). Ручной коммит [commitFromDownloads] берёт fix.zip или fixit.zip по параметру. Откат: AutoCommit.kt 2.2.
@@ -239,9 +240,7 @@ object AutoCommit {
     }
 
     private fun toast(activity: Context, text: String) {
-        main.post {
-            try { Toast.makeText(activity.applicationContext, text, Toast.LENGTH_LONG).show() } catch (e: Exception) { }
-        }
+        main.post { MainActivity.toastTop(activity, text) }
     }
 
     private fun fail(activity: Context, reason: String, run: AgentRuns.Run? = null, fixit: Boolean = false) {

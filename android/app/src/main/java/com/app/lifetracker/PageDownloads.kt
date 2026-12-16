@@ -1,4 +1,5 @@
 package com.app.lifetracker
+// Версия: 1.3 (16.12) — сообщения идут через `MainActivity.toast` (верхний тост страницы), а не системным Toast внизу. Откат: PageDownloads.kt 1.2.
 // Версия: 1.2 (01.12) — [fetchBlobBytes] принимает Context вместо MainActivity (параметр не использовался; автокоммит fix.zip работает и при закрытом окне приложения, ТЗ «Привет без открытого приложения»). Откат: PageDownloads.kt 1.1.
 // Версия: 1.1 (24.11) — `fetchBlobBytes`: тот же канал, но байты собираются в памяти (автокоммит fix.zip, AutoCommit). Откат: PageDownloads.kt 1.0.
 // Версия: 1.0 (22.11) — ТЗ «скачивание файлов» (TZ_downloads.md 1.1), этап 6 (6.6): сохранение `data:` и `blob:` со вкладок-сайтов и вкладки Claude внутри приложения, без внешнего браузера.
@@ -335,8 +336,6 @@ object PageDownloads {
     }
 
     private fun toast(activity: MainActivity, text: String) {
-        activity.runOnUiThread {
-            try { Toast.makeText(activity, text, Toast.LENGTH_LONG).show() } catch (e: Exception) { }
-        }
+        activity.toast(text)
     }
 }

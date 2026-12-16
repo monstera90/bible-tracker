@@ -1,5 +1,6 @@
 /* ===========================================================================
    mdeditor.js
+   Версия: 32.1 (16.12) — предупреждения при сборе PDF («Нет заметок…», «Модуль PDF не загружен», «Не удалось собрать PDF») — верхним тостом приложения (`window.ltSay`, my.js 198.1), а не `alert()`. Откат: mdeditor.js 32.0.
    Версия: 32.0 (14.12) — структурная правка: задача в заметке — настоящая задача. Строка «- [ ] текст {{task:id}}» привязана к записи задачи: невыполненная появляется во «Входящих» (оттуда её переносят на любую вкладку), выполненная остаётся в заметке карточкой «как в Архиве» и лежит в Архиве (одна и та же запись; вытеснение из показа Архива на заметку не влияет; отметить невыполненной — снова во «Входящих»). В режиме «без кода» строка целиком заменяется настоящей карточкой задачи с полным набором кнопок (`NoteTaskCardWidget`, рисует my.js 195.0 `deps.noteTasks.mount`). Новые функции: `reconcileNoteTasks` (сверка строки с записью: кто менялся с прошлой сверки, тот и побеждает, запись главнее; неотмеченная строка без метки получает запись во «Входящих»; удалённая невыполненная задача убирает свою строку; выполненная строка остаётся, даже если запись удалена), `mountNoteTaskCard`, `scheduleNoteTaskRefresh`. «+ → Задача» создаёт запись сразу и открывает правку в карточке. Старые кнопки «✓ в архив»/«→ перенести» (`TaskActionsWidget`) не рисуются, если my.js передал `deps.noteTasks`. Нужны my.js 195.0 и components.css 28.11. Откат: mdeditor.js 31.2.
    Версия: 31.2 (14.12) — после перемещения заметки в другую папку (`moveNoteToFolder`) список остаётся на том же месте: прокрутка запоминается перед перерисовкой и возвращается после (раньше список бросало в начало). Откат: mdeditor.js 31.1.
    Версия: 31.1 (14.12) — задачи «- [ ] текст» в заметке выглядят как карточка задачи на вкладках задач (стили — components.css 28.10): рамка, скругление, пергамент, цветная полоса слева, нижний ряд круглых кнопок; кнопки лежат в `.task-actions-l`. Откат: mdeditor.js 31.0.
@@ -4050,8 +4051,8 @@ window.initMdEditorModule = function(deps){
     if(notesPdfBusy) return;
     // сканер и оболочка принимают только такие id (см. toggleNoteQr)
     var list = (files || []).filter(function(f){ return f && /^[A-Za-z0-9]{4,32}$/.test(String(f.id)); });
-    if(!list.length){ alert("Здесь нет заметок, для которых можно собрать PDF."); return; }
-    if(!window.CardPdf){ alert("Модуль PDF не загружен."); return; }
+    if(!list.length){ (window.ltSay || window.alert.bind(window))("Здесь нет заметок, для которых можно собрать PDF."); return; }
+    if(!window.CardPdf){ (window.ltSay || window.alert.bind(window))("Модуль PDF не загружен."); return; }
     var forPdf = list.map(function(f){ return { id: f.id, title: f.name, qr: noteQrText(f.id) }; });
     function setStatus(t){
       var st = document.getElementById("mdNotesPdfStatus");
@@ -4077,7 +4078,7 @@ window.initMdEditorModule = function(deps){
       setTimeout(function(){ URL.revokeObjectURL(url); }, 4000); // в APK скачивание перехватывает native-shell.js — даём ему время забрать Blob
     }).catch(function(err){
       console.error(err);
-      alert("Не удалось собрать PDF.");
+      (window.ltSay || window.alert.bind(window))("Не удалось собрать PDF.");
     }).then(function(){
       notesPdfBusy = false; setButtons(false); setStatus("");
       closeNotesPdfMenu();
