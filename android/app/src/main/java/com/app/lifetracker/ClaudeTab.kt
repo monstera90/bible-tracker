@@ -1,4 +1,5 @@
 package com.app.lifetracker
+// Версия: 5.6 (16.12) — `setHoles` принимает пятым числом скругление окна (плашка выбора архива). Откат: ClaudeTab.kt 5.5.
 // Версия: 5.5 (16.12) — сообщения вкладки Claude — верхним тостом приложения (`MainActivity.toastTop`). Откат: ClaudeTab.kt 5.4.
 // Версия: 5.4 (15.12) — область страницы Claude округляется наружу и по вертикали (верх вниз, низ вверх): раньше высота округлялась отдельно и над рядом нижних вкладок на планшете оставалась щель в 1–2 px — тонкая сиреневая линия. Откат: ClaudeTab.kt 5.3.
 // Версия: 5.3 (15.12) — область страницы Claude (`show`) округляется наружу: левый край вниз, правый вверх, ширина из разности краёв; раньше `roundToInt` отдельно у левого края и у ширины оставлял щель до 1 px у колонки вкладок агентов — тонкую сиреневую линию. Откат: ClaudeTab.kt 5.2.
@@ -224,8 +225,9 @@ class ClaudeTab(private val appCtx: Context, val tabId: String = MAIN_ID) {
         if (!spec.isNullOrEmpty() && spec.length < 400) {
             for (part in spec.split(";")) {
                 val nums = part.split(",").mapNotNull { it.trim().toFloatOrNull() }
-                if (nums.size != 4 || nums[2] <= 0f || nums[3] <= 0f) continue
-                list.add(RectF(nums[0] * d, nums[1] * d, (nums[0] + nums[2]) * d, (nums[1] + nums[3]) * d))
+                if (nums.size !in 4..5 || nums[2] <= 0f || nums[3] <= 0f) continue
+                val box = RectF(nums[0] * d, nums[1] * d, (nums[0] + nums[2]) * d, (nums[1] + nums[3]) * d)
+                list.add(if (nums.size == 5) HoleRect(box, nums[4] * d) else box)
                 if (list.size >= 8) break
             }
         }

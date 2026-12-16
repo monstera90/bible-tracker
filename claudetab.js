@@ -1,5 +1,6 @@
 /* ===========================================================================
    claudetab.js
+   Версия: 3.25 (16.12) — плашка выбора архива (fix.zip / fixit.zip) выглядит как плашка чемоданчика; убраны сиреневые уголки: скругление «окна» совпадает со скруглением плашки. Откат: claudetab.js 3.24.
    Версия: 3.24 (15.12) — убрана тонкая сиреневая линия между страницей Claude и рядом нижних вкладок (планшет, горизонтальный режим): высота страницы округлялась вниз (`floor`) и оставляла щель до 1 CSS-px; теперь вверх (`ceil`), как ширина в 3.23. Откат: claudetab.js 3.23.
    Версия: 3.23 (15.12) — убрана тонкая сиреневая линия между страницей Claude и колонкой вкладок агентов (планшет — горизонтально, телефон — вертикальный ряд): ширина страницы округлялась вниз и оставляла щель до 1 CSS-px у колонки; теперь края округляются наружу (`sizeAndPush`). Откат: claudetab.js 3.22.
    Версия: 3.22 (14.12) — `ClaudeTabMod.openAgents()`: открывает экран «Агенты» (не переключает обратно, если он уже открыт, в отличие от `toggleAgents`); зовёт my.js (`todayApiObject.openAgents`) по нажатию на карточку «Привет» на экране «Сегодня». Откат: claudetab.js 3.21.
@@ -175,7 +176,9 @@
       ".claude-pick-mode{display:block;width:100%;box-sizing:border-box;padding:12px 14px;border-radius:12px;border:1px solid var(--wood,#5b4a8a);background:var(--tab-bg,var(--parchment,#f4f0f8));color:var(--wood,#5b4a8a);font:inherit;font-size:15px;line-height:1.2;text-align:center;box-shadow:1px 2px 5px rgba(0,0,0,.3);cursor:pointer;-webkit-appearance:none;appearance:none;-webkit-tap-highlight-color:transparent;}" +
       ".claude-pick-mode:active{background:var(--wood,#5b4a8a);color:var(--parchment,#f4f0f8);}" +
       // плашка выбора архива над кнопкой «ящик со стрелкой» (fix.zip / fixit.zip)
-      ".claude-attach-menu{position:fixed;z-index:1700;display:flex;flex-direction:column;gap:6px;min-width:140px;box-sizing:border-box;padding:8px;border-radius:14px;background:var(--parchment,#f4f0f8);color:var(--wood,#5b4a8a);border:1px solid var(--wood,#5b4a8a);box-shadow:1px 2px 8px rgba(0,0,0,.35);}" +
+      ".claude-pick.claude-attach-menu{position:fixed;z-index:1700;}" +
+      // оболочка без своего скругления «окна» вырезает углы по 8 px — плашка повторяет их, иначе в углах виден сиреневый фон
+      ".claude-pick.claude-attach-menu.sharp{border-radius:8px;}" +
       // второй экран: агенты и «Привет»
       ".claude-agents-note{font-size:13px;line-height:1.4;margin:0 0 10px;}" +
       ".claude-agents-msg{font-size:13px;line-height:1.4;margin:10px 0 0;min-height:1em;}" +
@@ -277,7 +280,11 @@
     ensureStyle();
     var m = document.createElement("div");
     m.id = "claudeAttachMenu";
-    m.className = "claude-attach-menu";
+    // вид — как у плашки чемоданчика: заголовок и крупные кнопки
+    var round = typeof b.claudeHoleRadius === "function"; // оболочка умеет «окно» со своим скруглением
+    m.className = "claude-pick claude-attach-menu" + (round ? "" : " sharp");
+    m.innerHTML = '<div class="claude-pick-title">Какой архив прикрепить</div><div class="claude-pick-modes"></div>';
+    var list = m.querySelector(".claude-pick-modes");
     [["fix", "fix.zip", "Архив bible-tracker"], ["fixit", "fixit.zip", "Архив swipeglide"]].forEach(function(o){
       var it = document.createElement("button");
       it.type = "button";
@@ -285,7 +292,7 @@
       it.textContent = o[1];
       it.title = o[2];
       it.addEventListener("click", function(){ pickAttach(o[0]); });
-      m.appendChild(it);
+      list.appendChild(it);
     });
     document.body.appendChild(m);
     // над кнопкой, левым краем к ней, в пределах экрана
@@ -304,7 +311,9 @@
     if(!m) return "";
     var r = m.getBoundingClientRect();
     if(!(r.width > 0 && r.height > 0)) return "";
-    return [r.left, r.top, r.width, r.height].map(function(n){ return Math.round(n * 10) / 10; }).join(",");
+    var box = [r.left, r.top, r.width, r.height].map(function(n){ return Math.round(n * 10) / 10; });
+    if(!m.classList.contains("sharp")) box.push(16); // пятое число — скругление «окна», как у .claude-pick
+    return box.join(",");
   }
 
   // значки кнопок ряда — те же штрихи, что у остальных кнопок (16px, currentColor)

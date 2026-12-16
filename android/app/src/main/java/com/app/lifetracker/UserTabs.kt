@@ -1,4 +1,5 @@
 package com.app.lifetracker
+// Версия: 10.0 (16.12) — класс `HoleRect`: у «окна» может быть своё скругление. Откат: UserTabs.kt 9.8.
 // Версия: 9.8 (16.12) — «Отдельный вход недоступен…» — верхним тостом страницы. Откат: UserTabs.kt 9.7.
 // Версия: 9.7 (15.12)
 // Версия: 9.6 (02.12) — скругление правого верхнего угла сайта не зависит от обрезки полей: при обрезке WebView шире видимой области, и контур-обрезка (`clipToOutline`) со сдвинутым прямоугольником на WebView не срабатывает (угол оставался прямым). Теперь контур снова по границам вида (как до 9.5), а видимый угол вырезается при отрисовке самого сайта (`SiteWebView.cornerTR`, `clipPath` в `onDraw` — тем же способом, что и окна под кнопками, который работает). Откат: UserTabs.kt 9.5.
@@ -64,6 +65,9 @@ import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.floor
 import kotlin.math.roundToInt
+
+/** «Окно» со своим скруглением (px) — под плашки, у которых оно не такое, как у кнопок. */
+internal class HoleRect(box: RectF, val corner: Float) : RectF(box)
 
 /**
  * WebView вкладки-сайта с «окнами»: прямоугольники (координаты родителя, px), где сайт не рисуется и не принимает нажатия —
@@ -154,17 +158,18 @@ internal class SiteWebView(context: Context) : SelectionMenuWebView(context) {
         // канва WebView смещена на его прокрутку (scrollX/scrollY) — окна должны стоять на месте кнопок, а не ехать вместе с содержимым сайта
         val ox = left - scrollX
         val oy = top - scrollY
-        val local = ArrayList<RectF>(hs.size)
+        val local = ArrayList<HoleRect>(hs.size)
         for (h in hs) {
             val rc = RectF(h.left - ox, h.top - oy, h.right - ox, h.bottom - oy)
-            local.add(rc)
-            path.addRoundRect(rc, radius, radius, Path.Direction.CW)
+            val corner = (h as? HoleRect)?.corner ?: radius
+            local.add(HoleRect(rc, corner))
+            path.addRoundRect(rc, corner, corner, Path.Direction.CW)
         }
         canvas.clipOutPath(path)
         super.onDraw(canvas)
         // тень кнопки (как box-shadow у .mdeditor-fab-btn: 0 2px 6px rgba(0,0,0,.28)) — рисуется вокруг выреза; сама заливка вырезом отсечена
         shadow.setShadowLayer(4.3f * d, 0f, 2f * d, 0x47000000)
-        for (rc in local) canvas.drawRoundRect(rc, radius, radius, shadow)
+        for (rc in local) canvas.drawRoundRect(rc, rc.corner, rc.corner, shadow)
         canvas.restoreToCount(saved)
     }
 
