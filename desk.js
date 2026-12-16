@@ -1,5 +1,6 @@
 /* ===========================================================================
    desk.js
+   Версия: 17.11 (16.12) — кнопка новой страницы убрана из нижнего ряда в меню «+», пункт «Новый лист» (идентификатор прежний, `deskAddPageBtn`); пункт «Новая задача» переименован в «Задача»; порядок пунктов по-прежнему алфавитный. Откат: desk.js 17.10.
    Версия: 17.10 (16.12) — нижний левый угол стола: вместо переключателя страниц «‹ N / M ›» — название стола (`deskPageNameBtn`; слово «Проект:»/«Вкладка:» не пишется, плашка на листе убрана; длиннее 10 букв — первые 10 и «…»; нет названия — «Стол N»; красное, пока у проекта нет задач). Нажатие раскрывает вверх список столов (`deskPgPop`: нижний стол списка — первый, как нижний проект во вкладке «Projects»); выбор открывает стол. Больше 12 столов — список прокручивается; сверху и снизу, где есть что прокрутить, виден градиент с покачивающейся стрелкой (`pgHint`). Открывается прокрученным вниз, а если открытый стол не виден — подвозится в середину. Листать столы по-прежнему можно свайпом по пустому месту. Нужен только desk.js (+ sw.js). Откат: desk.js 17.9.
    Версия: 17.9 (15.12) — видео в карточке задачи на столе (плеер `.tf-cardvid`, taskfiles.js 4.0+): двойной щелчок мышью/трекпадом по кадру или кнопкам плеера «брал» карточку (перенос двойным кликом, `carryFromClick`) и гасил сам щелчок — плеер не отзывался, а карточка уезжала за курсором; удержание тоже не должно считаться удержанием карточки. `.tf-cardvid` добавлен в `CARRY_SKIP_SEL` и в `deskHoldIgnored` (как `TASK_GESTURE_IGNORE_SEL` в my.js). Откат: desk.js 17.8.
    Версия: 17.8 (15.12) — все кнопки добавления убраны из нижнего ряда в меню «+» и подписаны словами, без пиктограмм, по алфавиту: «Задача на стол» (`deskAddTaskBtn`, видна, пока есть что добавить), «Запись», «Картинки» (`deskAddImgBtn`), «Карточка, книга, заметка» (`deskAddCardBtn`), «Новая задача», «Собрать задачи проекта» (`deskGatherBtn`, видна, пока есть что собирать). Пункты — `.desk-mi` (раньше `.desk-ib`); идентификаторы кнопок прежние, поэтому обработчики и Ctrl+N (hotkeys.js) работают как раньше; меню закрывается после выбора пункта. «Новая страница» осталась в нижнем ряду. Нужны desk.js и sw.js. Откат: desk.js 17.7.
@@ -179,7 +180,6 @@ var MAX_ZOOM = 5;
     prev: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 5l-7 7 7 7"></path></svg>',
     next: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 5l7 7-7 7"></path></svg>',
     addImg: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="2.5" y="4.5" width="14" height="12" rx="1.5"></rect><circle cx="7" cy="9" r="1.2" fill="currentColor" stroke="none"></circle><path d="M3.5 14.5l3.4-3.6 2.4 2.2 3-3.4 3.2 4.2"></path><path d="M19 15v6M16 18h6"></path></svg>',
-    addPage: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M5.5 3h8l4 4v6"></path><path d="M5.5 3v17a1 1 0 0 0 1 1H12"></path><path d="M13.5 3v4h4"></path><path d="M18 15.5v6M15 18.5h6"></path></svg>',
     trash: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h16"></path><path d="M9.5 7V4.5h5V7"></path><path d="M6.5 7l1 13h9l1-13"></path><path d="M10 11v6M14 11v6"></path></svg>',
     front: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="12" height="12" rx="1.3"></rect><rect x="9" y="9" width="12" height="12" rx="1.3" fill="currentColor" fill-opacity=".35"></rect></svg>',
     back: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="12" height="12" rx="1.3"></rect><rect x="3" y="3" width="12" height="12" rx="1.3" fill="currentColor" fill-opacity=".35"></rect></svg>'
@@ -2228,11 +2228,12 @@ var MAX_ZOOM = 5;
           '<div class="desk-pgpop-hint hup" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M5 15l7-7 7 7"></path></svg></div>' +
           '<div class="desk-pgpop-hint hdn" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M5 9l7 7 7-7"></path></svg></div></div>' +
         '<div class="desk-plus" id="deskPlusMenu" role="menu">' +
+          '<button type="button" class="desk-mi" id="deskPlusTask" role="menuitem" title="Задача">Задача</button>' +
           '<button type="button" class="desk-mi" id="deskAddTaskBtn" role="menuitem" title="Добавить задачу на стол" style="display:none;">Задача на стол</button>' +
           '<button type="button" class="desk-mi" id="deskPlusNote" role="menuitem" title="Запись">Запись</button>' +
           '<button type="button" class="desk-mi" id="deskAddImgBtn" role="menuitem" title="Добавить картинки">Картинки</button>' +
           '<button type="button" class="desk-mi" id="deskAddCardBtn" role="menuitem" title="Добавить карточку, книгу или заметку">Карточка, книга, заметка</button>' +
-          '<button type="button" class="desk-mi" id="deskPlusTask" role="menuitem" title="Новая задача">Новая задача</button>' +
+          '<button type="button" class="desk-mi" id="deskAddPageBtn" role="menuitem" title="Новый лист">Новый лист</button>' +
           '<button type="button" class="desk-mi" id="deskGatherBtn" role="menuitem" title="Собрать задачи проекта вокруг указанного места" style="display:none;">Собрать задачи проекта</button>' +
         '</div>' +
         '<div class="desk-fs" id="deskFontBar"><div id="deskFontPop" style="display:none;"></div>' +
@@ -2260,7 +2261,6 @@ var MAX_ZOOM = 5;
             '<button type="button" class="desk-ib" id="deskPlusBtn" title="Добавить" aria-expanded="false">' + ICON.plus + '</button>' +
             '<button type="button" class="desk-ib" id="deskNewTaskBtn" title="Новая задача (в проект этого стола)" style="display:none;">' + ICON.newTask + '</button>' +
             '<button type="button" class="desk-ib" id="deskTexBtn" title="Текстура фона этой страницы">' + ICON.tex + '</button>' +
-            '<button type="button" class="desk-ib" id="deskAddPageBtn" title="Новая страница">' + ICON.addPage + '</button>' +
             '<button type="button" class="desk-ib" id="deskDelPageBtn" title="Удалить страницу">' + ICON.trash + '</button>' +
           '</div>' +
           '<div class="desk-tools" id="deskItemTools" style="display:none;">' +
@@ -4158,7 +4158,7 @@ var MAX_ZOOM = 5;
     btn.addEventListener("click", function(e){ e.stopPropagation(); setPlusOpen(!plusOpen); });
     q("deskPlusTask").addEventListener("click", function(e){ e.stopPropagation(); setPlusOpen(false); openNewTask(); });
     q("deskPlusNote").addEventListener("click", function(e){ e.stopPropagation(); setPlusOpen(false); addNoteCard(); });
-    ["deskAddTaskBtn", "deskAddImgBtn", "deskAddCardBtn", "deskGatherBtn"].forEach(function(id){ // остальные пункты: свои обработчики (bindShell), здесь только закрываем окошко
+    ["deskAddTaskBtn", "deskAddImgBtn", "deskAddCardBtn", "deskAddPageBtn", "deskGatherBtn"].forEach(function(id){ // остальные пункты: свои обработчики (bindShell), здесь только закрываем окошко
       var b2 = q(id);
       if(b2) b2.addEventListener("click", function(e){ e.stopPropagation(); setPlusOpen(false); });
     });
