@@ -1,6 +1,7 @@
 /* ===========================================================================
    my.js
    Основная логика приложения «График чтения Библии»
+    Версия: 198.0 (16.12) — книги читаются на «Столе» (desk.js 18.0): нажатие на карточку-книгу открывает плавающее окно, в котором работает ТОТ ЖЕ ридер, что на вкладке «Мои книги». Ридер больше не привязан жёстко к `#settingsTabContent`: он рисуется в «хозяине» — `bookReaderHost` (тело окна на столе; null — как раньше, вкладка), а все места, где он искал контейнер (`openBookReader`/`renderBookReader`, позиция чтения, закладки, подчёркивания, метки, смена режима и размера шрифта, переносы слов), берут его через `readerBox()`. Поэтому любая правка логики книг действует и на столе. Новое: `openDeskBookReader(ref, host, hooks, cb)` (открывает по id книги из карточки, как по нажатию в списке: основная закладка, иначе последнее место) и `closeDeskBookReader()` (сохраняет место и основную закладку, снимает слушатели, возвращает книгу вкладки «Мои книги», которую окно вытеснило из памяти). Окно закрывают: «домик» ридера, системное «назад» (шаг `AppNav`, помечается `__navSkip`, если окно закрыли иначе), уход со «Стола» на другую вкладку (`switchSettingsTab`), закрытие окна настроек (`closeSettingsModal`), открытие другой книги где-либо (`openBookReader`). Книга, открытая на столе, не становится «последней открытой» вкладки «Мои книги». Нужны my.js, desk.js 18.0 (+ sw.js). Откат: my.js 197.5 и desk.js 17.11.
     Версия: 197.5 (16.12) — «Карта дней года» больше не вкладка (её язычок убран из ряда «Статистика»): она открывается кнопкой в нижнем ряду экрана «Сегодня» (today.js 26.3, `openYearMapFromToday`) на этом же месте, то же содержимое, что было на вкладке; «назад» возвращает на «Сегодня» (тот же день и место ленты). Пункт «Карта дней года» в списке единого экрана карт остался. Откат: my.js 197.4, today.js 26.2.
     Версия: 197.4 (16.12) — все тосты приложения рисуются в верхней части экрана и держатся вдвое короче (`showShortToast`, тост общих задач); «Скопировано» — тот же тост приложения, а не системный; `window.LTShortToast` для оболочки. Откат: my.js 197.3.
     Версия: 197.3 (15.12) — ссылка на ролик в тексте задачи (та же, что открывает кнопка «воспроизвести») на карточке становится квадратом с обложкой, как видео из файлов: `splitTaskImages(текст, true)` вынимает такие ссылки из показываемого текста (в правке и в самом тексте задачи они остаются как были), `taskVideosHtml` рисует квадрат (`TaskFiles.linkSquareHtml`), нажатие разворачивает встроенный плеер в карточке (taskfiles.js 5.6). Место, где остановились, плеер пишет в ту же запись задачи `c.vpos`, что и окно «Видео в задаче» (`getTaskVideoPosRaw` / `TaskFiles.init`: `videoPosGet`, `videoPosSave`, `openLink`). Кнопка «воспроизвести» осталась. Нужны taskfiles.js 5.6, components.css 28.15, sw.js. Откат: my.js 197.2.
@@ -8394,6 +8395,8 @@
     cardSources: deskCardSources,
     cardNode: deskCardNodeFor,
     fitCardText: function(el){ var ic = ensureItemCards(); if(ic && typeof ic.fitCardText === "function") ic.fitCardText(el); },
+    openBook: openDeskBookReader, // 198.0: окно чтения книги на столе (desk.js 18.0)
+    closeBook: closeDeskBookReader,
     syncCards: function(){ var ic = ensureItemCards(); if(ic && typeof ic.deskSyncLive === "function") ic.deskSyncLive(); },
     handleFullscreenBtnTap: handleFullscreenBtnTap,
     bindTapOrHold: bindTapOrHold,
@@ -12221,6 +12224,7 @@
     }
     var gearBtn = document.getElementById("settingsGearBtn");
     if(gearBtn) gearBtn.classList.remove("is-open");
+    if(bookReaderHost) closeDeskBookReader(); // 198.0: окно чтения на столе — пока оно ещё видно (после display:none scrollTop сбрасывается)
     settingsModalOverlay.classList.remove("open");
     settingsModalOverlay.style.opacity = "";
   }
@@ -13422,6 +13426,7 @@
     // уходим с «Сегодня»: экран запоминает показанный день (листали свайпом) и прокрутку — «назад» вернёт ровно их, а не сегодняшний день
     if(prevTab === TODAY_TAB_KEY && tab !== prevTab){ try{ if(window.TodayTab && window.TodayTab.leave) window.TodayTab.leave(); }catch(eLeave){} }
 
+    if(bookReaderHost && tab !== prevTab) closeDeskBookReader(); // 198.0: ушли со «Стола» — окно чтения закрывается (место сохраняется, пока контейнер ещё на экране)
     currentSettingsTab = tab;
     closeAppConfirmBar();
     // "Отвязываем" ссылку на предыдущий рендер экрана "Все задачи проекта" от rerenderAllFromState
@@ -17050,6 +17055,70 @@
   // — там понадобился процент из-за растущего .cm-scroller; здесь высота книги стабильна между
   // рендерами одного режима, поэтому пиксельного значения достаточно).
   var bookReaderState = null; // {hash, name, chapters, imageUrls, mode, textScrollTop, chaptersScrollTop, restorePosition}
+  // 198.0 (Стол): плавающее окно чтения книги на столе (desk.js 18.0). Ридер ТОТ ЖЕ, что на вкладке «Мои книги»: те же openBookReader /
+  // renderBookReader / нижний ряд кнопок / закладки / подчёркивания / позиция чтения; меняется только «хозяин» — элемент, в который
+  // он рисуется. `bookReaderHost` — тело окна на столе (null — обычный режим: рисуется в #settingsTabContent). Везде, где ридер искал
+  // #settingsTabContent, теперь `readerBox()`, поэтому любая правка логики книг действует и на столе.
+  var bookReaderHost = null;
+  function readerBox(){ return bookReaderHost || document.getElementById("settingsTabContent"); }
+  var deskReaderGen = 0;       // номер открытия окна: отвечает «этот результат загрузки ещё нужен?»
+  var deskReaderSaved = null;  // { state, owner } — книга вкладки «Мои книги», которую окно на столе вытеснило из памяти; при закрытии окна возвращается
+  var deskReaderHooks = null;  // { onClose } от стола
+  var deskReaderNavFn = null;  // шаг «назад» этого окна (AppNav)
+  // Открыть книгу в окне на столе. ref — id книги в виджете (bookWidgetId), host — тело окна, cb(ok, сообщение) — по готовности/ошибке.
+  function openDeskBookReader(ref, host, hooks, cb){
+    listBooksEntries().then(function(its){
+      var hit = null;
+      its.forEach(function(it){ if(!hit && bookWidgetId(it) === ref) hit = it; });
+      if(!hit){ if(cb) cb(false, "Этой книги нет на этом устройстве."); return; }
+      if(bookReaderHost) closeDeskBookReader();
+      deskReaderGen++;
+      // книгу вкладки «Мои книги» не теряем: убираем её с экрана и возвращаем, когда окно закроется
+      deskReaderSaved = { state: bookReaderState, owner: bookReaderOwnerTab };
+      if(bookReaderState){ leavePdfView(); destroyBookReaderScrollListener(); bookReaderTextRenderGen++; }
+      bookReaderState = null;
+      bookReaderOwnerTab = "set2s_7";
+      bookReaderHost = host;
+      deskReaderHooks = hooks || null;
+      // как при нажатии на книгу в списке «Мои книги»: основная закладка; нет её — последнее место (его openBookReader берёт сам)
+      var mainBm = hit.hash ? getMainBookBookmark(hit.hash) : null;
+      var mainPos = (mainBm && mainBm.position) ? mainBm.position : null;
+      var p = openBookReader(hit.name, mainPos ? function(){ return mainPos; } : null, { desk: true });
+      if(cb) cb(true, "");
+      return p;
+    }).catch(function(e){ if(cb) cb(false, "Не удалось открыть книгу: " + (e && e.message ? e.message : e)); });
+  }
+  // Закрыть окно чтения на столе: место сохраняется (как при уходе с вкладки «Мои книги»), книга вкладки «Мои книги» возвращается.
+  function closeDeskBookReader(){
+    if(!bookReaderHost) return;
+    var host = bookReaderHost, hooks = deskReaderHooks, saved = deskReaderSaved;
+    try{
+      if(bookReaderState){
+        if(bookReaderState.pdf){
+          leavePdfView();
+        } else if(bookReaderState.mode === "chapters"){
+          bookReaderState.chaptersScrollTop = host.scrollTop;
+        } else if(document.body.contains(host)){
+          var trusted = bookReaderPosTrusted();
+          var pos = bookReaderLeavePosition(host);
+          autoUpdateMainBookmarkOnExit(pos);
+          if(pos && trusted) setBookPosition(bookReaderState.hash, pos);
+        }
+        if(bookReaderState.lazy && !bookReaderState.lazy.dead){ try{ bookReaderState.lazy.kill(); }catch(eLazy){} }
+      }
+      destroyBookReaderScrollListener();
+      if(bookReaderState) revokeBookReaderImages();
+    }catch(eClose){}
+    deskReaderGen++;
+    bookReaderTextRenderGen++; // гасим недособранный порциями текст
+    bookReaderState = null;
+    bookReaderHost = null;
+    deskReaderHooks = null;
+    deskReaderSaved = null;
+    if(deskReaderNavFn){ deskReaderNavFn.__navSkip = true; deskReaderNavFn = null; } // запись «назад» остаётся в стеке, но будет пропущена
+    if(saved){ bookReaderState = saved.state; bookReaderOwnerTab = saved.owner; }
+    if(hooks && hooks.onClose){ try{ hooks.onClose(); }catch(eHook){} }
+  }
   // Теперь каждый вызов renderBookReaderText берёт следующий номер, а его тик сверяется с текущим
   // значением перед КАЖДЫМ шагом — если номер уже не совпадает (стартовал более новый рендер),
   // старый цикл просто останавливается, не тратя больше ни одного тика на устаревшую работу.
@@ -17533,7 +17602,7 @@
       if(window.Debug) window.Debug.log("позиция чтения: сохранение пропущено — " + (bookReaderRestoreActive ? "идёт восстановление места" : "текст ещё собирается"));
       return;
     }
-    var container = document.getElementById("settingsTabContent");
+    var container = readerBox();
     var pos = container ? currentBookReaderPosition(container) : null;
     if(pos){
       if(window.Debug){
@@ -17925,6 +17994,8 @@
   // берётся этот File; последняя открытая книга и обложка не запоминаются, в bookReaderState стоит transient.
   function openBookReader(name, resolveRestorePosition, opts){
     var transientFile = (opts && opts.file) ? opts.file : null;
+    var deskOpen = !!(opts && opts.desk), deskGen = deskReaderGen; // 198.0: чтение в окне на столе (хозяин — bookReaderHost)
+    if(!deskOpen && bookReaderHost) closeDeskBookReader(); // книгу открывают в другом месте — окно на столе закрывается, место сохраняется
     // Подчищаем картинки предыдущей открытой книги, если она осталась "подвешенной" в памяти
     // (например, после клика "Домик" — см. bindBookReaderFabRow ниже — без возврата "назад" в ту
     // книгу).
@@ -17985,7 +18056,7 @@
         return parseAsText();
       });
     }).then(function(res){
-      if(currentSettingsTab !== startTab || bookReaderOwnerTab !== startOwner){
+      if(deskOpen ? (deskGen !== deskReaderGen || !bookReaderHost) : (currentSettingsTab !== startTab || bookReaderOwnerTab !== startOwner)){
         if(window.Debug) window.Debug.log("ПЕРЕХОД · openBookReader[" + name + "]: результат отброшен — пользователь ушёл с вкладки " + startTab + " на " + currentSettingsTab);
         return;
       }
@@ -18037,7 +18108,7 @@
       // фоновой вкладки браузером (см. switchSettingsTab, ветка set2s_7). Служебный файл вкладки
       // "ИПКД" (IPKD_BOOK_NAME) сюда не пишем — в "Мои книги" он не показывается, и при первом
       // заходе туда автооткрытие по этому имени подсунуло бы публикацию в чужую вкладку.
-      if(name !== IPKD_BOOK_NAME && !transientFile) saveLastOpenedBookName(name);
+      if(name !== IPKD_BOOK_NAME && !transientFile && !deskOpen) saveLastOpenedBookName(name);
       var savedBookState = getBookState(res.hash);
       var forcedPosition = resolveRestorePosition ? resolveRestorePosition(res.parsed.chapters) : null;
       bookReaderState = {
@@ -18055,7 +18126,10 @@
       // кругу, не доходя до возврата на прошлую вкладку/закрытия окна настроек.
       if(bookTraceOn()) bookTrace("openBookReader[" + name + "]: bookReaderState создан, restorePosition=" + posText(bookReaderState.restorePosition) + " (" + bookReaderState.restoreSource + "), сохранённая позиция=" + posText(savedBookState && savedBookState.position));
       var ipkdRootScreen = (name === IPKD_BOOK_NAME && bookReaderOwnerTab === "set2s_8");
-      if(!ipkdRootScreen) window.AppNav.push(function(){
+      if(deskOpen){
+        deskReaderNavFn = function(){ closeDeskBookReader(); }; // системное «назад» закрывает окно на столе
+        window.AppNav.push(deskReaderNavFn);
+      } else if(!ipkdRootScreen) window.AppNav.push(function(){
         autoUpdateMainBookmarkOnExit();
         destroyBookReaderScrollListener();
         revokeBookReaderImages();
@@ -18075,6 +18149,17 @@
       bookTraceErr("openBookReader[" + name + "] (цепочка открытия книги, включая renderBookReader)", e);
       // Автооткрытие последней книги (вместо списка стояла заглушка): не вышло — показываем список с причиной.
       var failMsg = "Не удалось открыть книгу: " + (e && e.message ? e.message : e);
+      if(deskOpen){
+        var dh = bookReaderHost;
+        if(dh && deskGen === deskReaderGen){
+          var dm = document.createElement("div");
+          dm.className = "desk-bookwin-msg";
+          dm.textContent = failMsg;
+          dh.innerHTML = "";
+          dh.appendChild(dm);
+        }
+        return;
+      }
       if(opts && opts.listOnFail && currentSettingsTab === startTab && bookReaderOwnerTab === startOwner && !bookReaderState){
         renderSettingsTabBooks();
         var failEl = document.getElementById("booksStatus");
@@ -18233,7 +18318,7 @@
   }
 
   function renderBookReader(){
-    var container = document.getElementById("settingsTabContent");
+    var container = readerBox();
     if(bookTraceOn()) bookTrace("renderBookReader: " + (!container ? "нет #settingsTabContent — выход" : (!bookReaderState ? "нет bookReaderState — выход" : "режим=" + bookReaderState.mode + ", restorePosition=" + posText(bookReaderState.restorePosition) + ", в контейнере сейчас: " + (container.querySelector("#bookChaptersList") ? "список глав" : (container.querySelector(".book-reader-p, .book-reader-image-wrap") ? "текст книги" : "другое")))));
     if(!container || !bookReaderState) return;
     if(bookReaderState.pdf){ destroyBookReaderScrollListener(); renderBookReaderPdf(container); return; }
@@ -18408,9 +18493,9 @@
         var coverId = findFirstBookImageId(st.chapters);
         if(coverId && st.imageBase64 && st.imageBase64[coverId]) saveBookCoverIfMissing(result.hash, st.imageBase64[coverId].base64, st.imageBase64[coverId].contentType);
       }
-      var c0 = document.getElementById("settingsTabContent");
+      var c0 = readerBox();
       if(st.pdf){
-        if(c0 && currentSettingsTab === "set2s_7") renderBookReaderPdf(c0); // место чтения сохраняет leavePdfView; ряд кнопок собирается без «В библиотеку»
+        if(c0 && (bookReaderHost || currentSettingsTab === "set2s_7")) renderBookReaderPdf(c0); // место чтения сохраняет leavePdfView; ряд кнопок собирается без «В библиотеку»
       } else {
         var addBtnGone = document.getElementById("bookReaderAddLibBtn");
         if(addBtnGone && addBtnGone.parentNode) addBtnGone.parentNode.removeChild(addBtnGone);
@@ -18569,6 +18654,7 @@
     var homeBtn = document.getElementById("bookReaderHomeBtn");
     if(homeBtn){
       homeBtn.addEventListener("click", function(){
+        if(bookReaderHost){ closeDeskBookReader(); return; } // на столе «домик» закрывает окно чтения
         var snapshot = bookReaderState;
         leavePdfView();
         window.AppNav.push(function(){
@@ -18738,7 +18824,7 @@
       var anchor = captureHyphensAnchor();
       var applied = MdEditor.setFontSizeStep(step);
       keepScrollAnchorPasses(anchor, function(){
-        var c = document.getElementById("settingsTabContent");
+        var c = readerBox();
         if(c && bookReaderState && bookReaderState.mode === "text") calibrateBookReaderSegments(c);
       });
       return applied;
@@ -18778,6 +18864,7 @@
     var homeBtn = document.getElementById("bookReaderHomeBtn");
     if(homeBtn){
       homeBtn.addEventListener("click", function(){
+        if(bookReaderHost){ closeDeskBookReader(); return; } // на столе «домик» закрывает окно чтения
         // ридер ИПКД: «домик» ведёт на вкладку «Книги» (список) обычным переключением — switchSettingsTab сам сохраняет место и закладку
         if(bookReaderOwnerTab === IPKD_TAB_KEY){ openBooksListFromIpkd(); return; }
         // renderSettingsTabBooks() ниже, в отличие от renderBookReader(), не снимает слушатель
@@ -19467,7 +19554,7 @@
   // другой абзац доводит подчёркивание до конца (начала) исходного абзаца.
   function bindBookReaderHoldMarker(rootEl){
     if(!rootEl) return;
-    var container = document.getElementById("settingsTabContent");
+    var container = readerBox();
     var timer = null, start = null, active = null, swallowUntil = 0, lastX = 0, lastY = 0, autoOn = false;
     function cancel(){ if(timer){ clearTimeout(timer); timer = null; } }
 
@@ -19677,7 +19764,7 @@
     var timer = null, on = false, auto = false, done = false;
     function pickContainer(){
       var c = container;
-      if(!c || c.scrollHeight <= c.clientHeight + 1) c = document.getElementById("settingsTabContent");
+      if(!c || c.scrollHeight <= c.clientHeight + 1) c = readerBox();
       return c;
     }
     function cleanup(){
@@ -19872,7 +19959,7 @@
   // своего просмотрщика в ридере не заводим. Кнопка-кнопка — отдельный обработчик со
   // stopPropagation, чтобы клик по ней не долетал до <img> и не открывал просмотрщик заодно.
   function bindBookReaderImages(scope){
-    var container = scope || document.getElementById("settingsTabContent");
+    var container = scope || readerBox();
     if(!container || !bookReaderState) return;
     var wraps = container.querySelectorAll(".book-reader-image-wrap");
     for(var i = 0; i < wraps.length; i++){
@@ -20038,7 +20125,7 @@
   function switchBookReaderMode(mode){
     if(bookTraceOn()) bookTrace("switchBookReaderMode(" + mode + "): " + (!bookReaderState ? "bookReaderState НЕТ — выход" : (bookReaderState.mode === mode ? "режим уже " + mode + " — выход БЕЗ перерисовки" : "режим " + bookReaderState.mode + " → " + mode)));
     if(!bookReaderState || bookReaderState.mode === mode) return;
-    var container = document.getElementById("settingsTabContent");
+    var container = readerBox();
     var prevMode = bookReaderState.mode;
     if(container){
       if(prevMode === "text") bookReaderState.textScrollTop = container.scrollTop;
@@ -20434,7 +20521,7 @@
     if(!bookReaderState || bookReaderState.mode === "chapters") return;
     var hash = bookReaderState.hash;
     if(!isMainBookmarkAuto(hash)) return;
-    var container = document.getElementById("settingsTabContent");
+    var container = readerBox();
     if(!container || !container.offsetHeight) return;
     if(!container.querySelector(".book-reader-p, .book-reader-image-wrap")) return;
     // 69.0: без готового текста/во время восстановления места геометрия DOM недостоверна (начало книги) — берём заплан. место
@@ -20454,9 +20541,9 @@
   // при сворачивании и периодической.
   function isBookReaderTextOnScreen(){
     if(!bookReaderState || bookReaderState.mode === "chapters") return false;
-    if(currentSettingsTab !== "set2s_7" && currentSettingsTab !== "set2s_8") return false;
+    if(!bookReaderHost && currentSettingsTab !== "set2s_7" && currentSettingsTab !== "set2s_8") return false;
     if(typeof settingsModalOverlay === "undefined" || !settingsModalOverlay || !settingsModalOverlay.classList.contains("open")) return false;
-    var container = document.getElementById("settingsTabContent");
+    var container = readerBox();
     if(!container || !container.offsetHeight) return false;
     return !!container.querySelector(".book-reader-p, .book-reader-image-wrap");
   }
@@ -20499,7 +20586,7 @@
   }
   function saveBookReaderBookmark(){
     if(!bookReaderState) return;
-    var container = document.getElementById("settingsTabContent");
+    var container = readerBox();
     var pos = container ? firstVisibleBookBlockPosition(container) : null;
     if(!pos){
       var status0 = document.getElementById("bookReaderStatus");
@@ -20534,7 +20621,7 @@
   // а плодят новые.
   function addSeparateBookReaderBookmark(){
     if(!bookReaderState) return;
-    var container = document.getElementById("settingsTabContent");
+    var container = readerBox();
     var pos = container ? firstVisibleBookBlockPosition(container) : null;
     if(!pos){
       var status0 = document.getElementById("bookReaderStatus");
@@ -20662,7 +20749,7 @@
   // заново обходил ВСЕ метки). Вызов со scope=pEl трогает только метки этого абзаца — на остальные,
   // уже привязанные раньше полным рендером, обработчик по второму разу не вешается.
   function bindBookReaderUnderlineClicks(scope){
-    var container = scope || document.getElementById("settingsTabContent");
+    var container = scope || readerBox();
     if(!container || !bookReaderState) return;
     container.querySelectorAll(".book-reader-underline").forEach(function(mark){
       mark.addEventListener("click", function(ev){
@@ -20717,7 +20804,7 @@
   // Полный обход всех пиктограмм закладок после рендера текста (тем же приёмом, что
   // bindBookReaderUnderlineClicks/bindBookReaderImages выше).
   function bindBookReaderBookmarkMarks(scope){
-    var container = scope || document.getElementById("settingsTabContent");
+    var container = scope || readerBox();
     if(!container) return;
     container.querySelectorAll(".book-reader-bookmark-mark").forEach(function(btn){
       bindBookReaderBookmarkMarkClick(btn);
@@ -20729,7 +20816,7 @@
   // на одном абзаце) — просто переставляет data-bookmark-id на новую закладку, саму кнопку не
   // дублирует.
   function setBookReaderBookmarkMarkInDom(ch, blk, bookmarkId){
-    var container = document.getElementById("settingsTabContent");
+    var container = readerBox();
     if(!container) return;
     var pEl = container.querySelector('.book-reader-p[data-ch="' + ch + '"][data-blk="' + blk + '"]');
     if(!pEl) return;
@@ -20749,7 +20836,7 @@
   // removeBookReaderBookmarkMarkById и setBookReaderBookmarkMarkInDom выше решают парой: снять
   // старую пиктограмму, поставить новую).
   function removeBookReaderBookmarkMarkById(bookmarkId){
-    var container = document.getElementById("settingsTabContent");
+    var container = readerBox();
     if(!container) return;
     var el = container.querySelector('.book-reader-bookmark-mark[data-bookmark-id="' + bookmarkId + '"]');
     if(el) el.remove();
@@ -25681,7 +25768,7 @@
   // (CodeMirror) — через MdEditor.captureScrollAnchor (позиция документа); задачи/книги/ИПКД —
   // обычный DOM: текстовый узел под точкой у верхнего края (caretRangeFromPoint) и его смещение.
   function captureHyphensAnchor(){
-    var sc = document.getElementById("settingsTabContent");
+    var sc = readerBox();
     if(!sc || !sc.clientHeight) return null;
     try{
       if(MdEditor && MdEditor.captureScrollAnchor){
@@ -25730,7 +25817,7 @@
     var wantOffset = t0 - r.top;
     return {
       restore: function(){
-        var sc2 = document.getElementById("settingsTabContent");
+        var sc2 = readerBox();
         if(!sc2) return;
         var t = topNow();
         if(t === null) return;
@@ -25769,7 +25856,7 @@
     // Строки перетекают — та же реакция, что на смену размера шрифта: пересчёт подгонки кнопок
     // строк задач и оценки высоты ещё не сверстанных сегментов книги (calibrateBookReaderSegments).
     refitAllVisibleTaskBodies();
-    var reader = bookReaderState && bookReaderState.mode === "text" && document.querySelector("#settingsTabContent .book-reader");
+    var reader = bookReaderState && bookReaderState.mode === "text" && (readerBox() || document).querySelector(".book-reader");
     // Поправка нужна не один раз: сразу (браузер пересчитает раскладку при чтении прямоугольника),
     // в следующий кадр (подгонка кнопок задач), и после калибровки высот сегментов книги / замера
     // CodeMirror. Если человек сам начал крутить — дальше не вмешиваемся.
@@ -25782,7 +25869,7 @@
     if(window.requestAnimationFrame) window.requestAnimationFrame(function(){ refitAllVisibleTaskBodies(); pass(); });
     if(reader){
       setTimeout(function(){
-        var c2 = document.getElementById("settingsTabContent");
+        var c2 = readerBox();
         if(c2 && bookReaderState && bookReaderState.mode === "text") calibrateBookReaderSegments(c2);
       }, 60);
     }
