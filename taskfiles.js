@@ -1,6 +1,7 @@
 /* ===========================================================================
    taskfiles.js
    Файлы, прикреплённые к задачам и заметкам: видео и любые другие (архивы, документы, звук и т.д.).
+   Версия: 5.11 (16.12) — ролик по ссылке: (1) пауза/играть и остров показывали не то, что делает плеер: ждали сообщение `infoDelta`, а плеер присылает `infoDelivery`, поэтому место и состояние не обновлялись, а время досчитывалось само; (2) при масштабе стола кадр отставал от карточки — слой получает тот же масштаб и переставляется сразу при правке стиля предков; (3) скруглены углы окна; (4) касания по видео на столе идут столу — щипок меняет размер карточки, за кадр она перетаскивается. Нужны desk.js 18.8, components.css 28.18, sw.js. Откат: taskfiles.js 5.10.
    Версия: 5.10 (16.12) — ролик по ссылке: (1) был звук без картинки — слой с плеером `#tfLinkHost` лежал под окном настроек (z-index 900 против 1000), теперь поверх него (1000), а когда карточку закрывает окно/диалог или окно настроек закрыто, слой уезжает за экран (`linkCovered`); (2) у плеера нет своих кнопок — теперь управление как у видео из файла: кнопки поверх кадра (играть/пауза, перемотка, время, на весь экран, стоп), нажатие по кадру — пауза/играть, панель прячется через 2,6 с игры; родные кнопки плеера сервиса выключены (`controls=0`); (3) кадр в карточке того же размера, что стоп-кадр `.tf-frozen` (`--tfv-h`), поэтому развёрнутая карточка не меняет высоту при заморозке и запуске; через 20 с паузы плеер освобождается, остаётся обложка с названием, нажатие — с того же места (5.9). Нужны components.css 28.17, sw.js. Откат: taskfiles.js 5.9.
    Версия: 5.9 (16.12) — развёрнутое видео в карточке задачи не сворачивается до «стоп»: через 20 с паузы (а также когда запустили другое видео или карточка пропала из экрана) плеер освобождается, а на его месте остаётся стоп-кадр `.tf-frozen` с названием (из метаданных файла, иначе имя файла); нажатие по кадру — играть с того же места. Переживает перерисовку и перезапуск (`tf_frozen_v1`, только это устройство). То же для роликов по ссылке. Нужны components.css 28.16, sw.js. Откат: taskfiles.js 5.8.
    Версия: 5.8 (16.12) — стол: играющее видео перетаскивается за кадр; место остановки не затирается, если переход на него не случился с первого раза (повтор). Нужен desk.js 17.10. Откат: taskfiles.js 5.7.
@@ -2587,15 +2588,16 @@
       h = document.createElement("div");
       h.id = LINK_HOST_ID;
       // z-index 1000 — как у окна настроек (#settingsModalOverlay, раньше стояло 900, и плеер оказывался ПОД окном: звук есть, кадра нет); слой стоит позже окна в body, поэтому поверх него
-      h.style.cssText = "position:fixed;left:-4000px;top:0;width:320px;height:180px;z-index:1000;background:#000;overflow:hidden;display:none";
+      h.style.cssText = "position:fixed;left:-4000px;top:0;width:320px;height:180px;z-index:1000;background:#000;overflow:hidden;display:none;transform-origin:0 0";
       document.body.appendChild(h);
+      try { document.dispatchEvent(new CustomEvent("tf-link-layer", { detail: h })); } catch (e) {} // стол подключает к слою свои жесты (desk.js)
     }
     return h;
   }
   // слой за экран: <iframe> остаётся на странице и играет
   function linkPark(lv) {
     var h = linkHost();
-    h.style.left = "-4000px"; h.style.top = "0px"; h.style.width = "320px"; h.style.height = "180px"; h.style.clipPath = "none";
+    h.style.left = "-4000px"; h.style.top = "0px"; h.style.width = "320px"; h.style.height = "180px"; h.style.clipPath = "none"; h.style.transform = "none";
     if (lv) lv.geo = "";
   }
   // видимая часть рамки: пересечение с экраном и с прокручиваемыми/обрезающими родителями; null — не видна
@@ -2617,10 +2619,38 @@
     lv.tracking = false;
     if (lv.raf) { cancelAnimationFrame(lv.raf); lv.raf = 0; }
     if (lv.tm) { clearTimeout(lv.tm); lv.tm = 0; }
+    if (lv.mo) lv.mo.disconnect();
+  }
+  // Карточку двигает и масштабирует transform её предков (стол), а слой плеера лежит отдельно. Следующего кадра не ждём: правка стиля
+  // любого предка переставляет слой сразу, до отрисовки, — иначе кадр видео отстаёт от карточки.
+  function linkWatch(lv) {
+    if (!global.MutationObserver) return;
+    if (!lv.mo) lv.mo = new global.MutationObserver(function () { if (!lv.dead && lv.tracking && lv.stage.isConnected && lv.geo && !fsElement()) linkGeometry(lv); });
+    lv.mo.disconnect();
+    for (var p = lv.stage; p && p !== document.body; p = p.parentElement) lv.mo.observe(p, { attributes: true, attributeFilter: ["style", "class"] });
+  }
+  // Слой имеет размер рамки в раскладке (без масштаба), а масштаб получает тем же transform: плеер внутри не перестраивается на каждом
+  // кадре щипка, кнопки и скругления уменьшаются вместе с карточкой. false — рамки на экране нет.
+  function linkGeometry(lv) {
+    var view = lv.view, h = linkHost(), r = view.getBoundingClientRect();
+    var vr = (r.width > 2 && r.height > 2) ? linkVisibleRect(view, r) : null;
+    var w = view.offsetWidth, ht = view.offsetHeight;
+    if (!vr || !(w > 0) || !(ht > 0)) return null;
+    var geo = [r.left, r.top, r.width, r.height, vr.l, vr.t, vr.r, vr.b].map(function (n) { return n.toFixed(1); }).join(",");
+    if (geo !== lv.geo) {
+      lv.geo = geo;
+      var kx = r.width / w, ky = r.height / ht;
+      h.style.left = r.left + "px"; h.style.top = r.top + "px"; h.style.width = w + "px"; h.style.height = ht + "px";
+      h.style.transform = "scale(" + kx.toFixed(5) + "," + ky.toFixed(5) + ")";
+      h.style.borderRadius = global.getComputedStyle(lv.stage).borderTopLeftRadius;
+      h.style.clipPath = "inset(" + ((vr.t - r.top) / ky) + "px " + ((r.right - vr.r) / kx) + "px " + ((r.bottom - vr.b) / ky) + "px " + ((vr.l - r.left) / kx) + "px)";
+    }
+    return vr;
   }
   function linkStartTrack(lv) {
     linkStopTrack(lv);
     lv.tracking = true;
+    linkWatch(lv);
     linkTrack();
   }
   function linkTrack() {
@@ -2639,18 +2669,11 @@
     }
     var h = linkHost(), fe = fsElement();
     if (fe && (fe === lv.frame || fe === h)) { lv.raf = requestAnimationFrame(linkTrack); return; } // «на весь экран» самого плеера — слой не трогаем
-    var r = view.getBoundingClientRect();
-    var vr = (r.width > 2 && r.height > 2) ? linkVisibleRect(view, r) : null;
+    var vr = linkGeometry(lv);
     if (!vr) { linkPark(lv); lv.tm = setTimeout(linkTrack, 250); return; } // вкладка скрыта / рамка прокручена за край
     var nowT = Date.now();
     if (!lv.covAt || nowT - lv.covAt > 200) { lv.covAt = nowT; lv.covered = linkCovered(lv, vr); }
     if (lv.covered) { linkPark(lv); lv.tm = setTimeout(linkTrack, 250); return; } // рамку закрыло окно, диалог или окно настроек закрыто
-    var geo = [r.left, r.top, r.width, r.height, vr.l, vr.t, vr.r, vr.b].map(function (n) { return n.toFixed(1); }).join(",");
-    if (geo !== lv.geo) {
-      lv.geo = geo;
-      h.style.left = r.left + "px"; h.style.top = r.top + "px"; h.style.width = r.width + "px"; h.style.height = r.height + "px";
-      h.style.clipPath = "inset(" + (vr.t - r.top) + "px " + (r.right - vr.r) + "px " + (r.bottom - vr.b) + "px " + (vr.l - r.left) + "px)";
-    }
     lv.raf = requestAnimationFrame(linkTrack);
   }
 
@@ -2679,7 +2702,8 @@
   // время с поправкой на то, сколько прошло с последнего сообщения плеера (сообщения приходят раз в полсекунды-секунду)
   function linkShownTime(lv) {
     var t = lv.cur;
-    if (lv.playing && lv.curAt) t += (Date.now() - lv.curAt) / 1000;
+    // досчитываем только при настоящем воспроизведении (не при буферизации) и не дольше 1,5 с: замолчавший плеер не «идёт»
+    if (lv.state === 1 && lv.curAt) t += Math.min(1.5, (Date.now() - lv.curAt) / 1000);
     if (lv.dur > 0 && t > lv.dur) t = lv.dur;
     return t > 0 ? t : 0;
   }
@@ -2733,7 +2757,7 @@
       var h = document.getElementById(LINK_HOST_ID), on = !!h && fsElement() === h;
       var fb = lv.ctl.querySelector('[data-act="fs"]');
       if (fb) { fb.innerHTML = on ? SVG_FS_EXIT : SVG_FS; fb.title = on ? "Выйти из полного экрана" : "На весь экран"; }
-      if (h) { if (on) h.style.clipPath = "none"; else lv.geo = ""; } // вышли — linkTrack снова ставит слой на рамку
+      if (h) { if (on) { h.style.clipPath = "none"; h.style.transform = "none"; h.style.borderRadius = "0"; } else lv.geo = ""; } // вышли — linkTrack снова ставит слой на рамку
       if (!on) nativeFsMode("");
       if (lv.showBar) lv.showBar();
     }
@@ -2799,6 +2823,7 @@
     if (typeof info.currentTime === "number" && isFinite(info.currentTime)) { lv.cur = info.currentTime; lv.curAt = Date.now(); lv.gotInfo = true; }
     if (typeof info.duration === "number" && info.duration > 0) lv.dur = info.duration;
     if (typeof info.playerState === "number") lv.state = info.playerState;
+    if (lv.state !== lv.loggedState) { lv.loggedState = lv.state; log("link state: " + lv.state + " at " + Math.floor(lv.cur || 0)); }
     if (info.videoData && info.videoData.title && lv.name !== String(info.videoData.title)) { lv.name = String(info.videoData.title); rememberLink(lv); }
     linkRefresh(lv);
   }
@@ -2822,17 +2847,25 @@
       if (typeof d === "string") { if (d.charAt(0) !== "{") return; try { d = JSON.parse(d); } catch (x) { return; } }
       if (!d || typeof d !== "object") return;
       lv.gotMsg = true;
-      if (d.event === "onStateChange") { if (typeof d.info === "number") { lv.state = d.info; linkRefresh(lv); } }
-      else if (d.event === "initialDelivery" || d.event === "infoDelta") linkApply(lv, d.info);
+      if (!lv.subscribed) { lv.subscribed = true; linkCmd(lv, "addEventListener", ["onStateChange"]); linkCmd(lv, "addEventListener", ["onError"]); }
+      if (d.event === "onStateChange") { if (typeof d.info === "number") linkApply(lv, { playerState: d.info }); }
+      else if (d.event === "initialDelivery" || d.event === "infoDelivery") linkApply(lv, d.info);
       else if (d.event === "onError") linkFailed(lv, d.info);
     });
   }
 
   // ---- рамка в карточке
+  // слой сообщает столу, какой карточке он принадлежит: касания по видео стол считает касаниями по ней (перенос, щипок)
+  function linkAnchor(lv) {
+    var h = linkHost();
+    h.__tfAnchor = lv.stage;
+    if (lv.stage.closest("#deskTabRoot")) h.setAttribute("data-desk", "1"); else h.removeAttribute("data-desk");
+  }
   function placeLinkStage(lv, card) {
     placeStage(card, lv.stage);
     lv.card = card;
     lv.view = lv.stage.querySelector(".tf-linkvid-view");
+    linkAnchor(lv);
     clearTimeout(lv.lostT); lv.lostT = 0;
     sizeFrozen(lv.stage); // высота кадра — та же, что у стоп-кадра (по ширине новой карточки)
     linkStartTrack(lv);
@@ -2881,7 +2914,7 @@
     if (activePlayer === lv) activePlayer = null;
     try { lv.frame.src = "about:blank"; } catch (e3) {}
     var h = document.getElementById(LINK_HOST_ID);
-    if (h) { h.innerHTML = ""; h.style.display = "none"; }
+    if (h) { h.innerHTML = ""; h.style.display = "none"; h.__tfAnchor = null; h.removeAttribute("data-desk"); }
     if (lv.stage.parentNode) lv.stage.parentNode.removeChild(lv.stage);
     if (lv.card) { try { lv.card.classList.remove("task-card-video"); } catch (e4) {} }
   }
@@ -2999,6 +3032,7 @@
     var old = directChild(card, "tf-cardvid");
     if (old) card.removeChild(old);
     placeStage(card, stage);
+    linkAnchor(lv);
     sizeFrozen(stage); // та же высота, что у стоп-кадра: карточка не прыгает при заморозке и запуске
     if (global.ResizeObserver) { lv.ro = new global.ResizeObserver(function () { sizeFrozen(stage); }); lv.ro.observe(stage); }
     else setTimeout(function () { sizeFrozen(stage); }, 60);

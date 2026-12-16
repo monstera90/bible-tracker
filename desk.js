@@ -1,6 +1,7 @@
 /* ===========================================================================
    desk.js
-   Версия: 18.7 (16.12) — у карточки задачи на столе убрана угловая точка размера: размер меняется щипком. У картинок и прочих предметов точка осталась. Откат: desk.js 18.6.
+   Версия: 18.8 (16.12) — видео по ссылке в карточке задачи: касания по нему обрабатывает стол, как по самой карточке (щипок меняет размер, за кадр карточка перетаскивается). Нужен taskfiles.js 5.11. Откат: desk.js 18.7.
+Версия: 18.7 (16.12) — у карточки задачи на столе убрана угловая точка размера: размер меняется щипком. У картинок и прочих предметов точка осталась. Откат: desk.js 18.6.
    Версия: 18.6 (16.12)
    Версия: 18.5 (16.12) — в окне книги на столе внизу видны кнопки: две закладки, «Аа», главы (у PDF — страница и масштаб). Нужны desk.js, my.js 198.2 (+ sw.js). Откат: desk.js 18.4 и my.js 198.1.
    Версия: 18.4 (16.12) — окно чтения книги замораживается, как видео: через 2 мин без касаний и прокрутки, при уходе со стола, закрытии настроек, системном «назад», после 20 с в свёрнутом приложении и после перезапуска. Ридер выгружается, остаётся снимок видимой страницы с обложкой книги по центру; нажатие — читать дальше с того же места. Убирают окно только крестик и «домик». Нужны my.js 198.1 (+ sw.js). Откат: desk.js 18.3 и my.js 198.0.
@@ -4642,8 +4643,14 @@ var MAX_ZOOM = 5;
   }
 
   // ---------------------------------------------------------------- жесты (touch + мышь)
+  // 18.8: видео по ссылке лежит слоем вне стола (#tfLinkHost, taskfiles.js) — касание по нему считается касанием по его рамке в карточке
+  function layerTarget(target){
+    var h = document.getElementById("tfLinkHost");
+    if(!h || !target || !h.contains(target)) return target;
+    return h.__tfAnchor && h.__tfAnchor.isConnected ? h.__tfAnchor : target;
+  }
   function hitItem(target){
-    var n = target;
+    var n = layerTarget(target);
     while(n && n !== document){
       if(n.getAttribute && n.getAttribute("data-id") && n.className && String(n.className).indexOf("desk-item") === 0) return n;
       n = n.parentNode;
@@ -5213,6 +5220,7 @@ var MAX_ZOOM = 5;
     deskHold = null;
   }
   function deskHoldIgnored(target){
+    target = layerTarget(target);
     try{ return !!(target && target.closest && target.closest("a, button, input, textarea, .task-actions, .task-img-wrap, .task-flag-dot, .tf-cardvid, .desk-handle")); }catch(e){ return false; }
   }
   function deskHoldStart(id, touch, target){
@@ -5248,12 +5256,31 @@ var MAX_ZOOM = 5;
     // окно стола двигается только жестами (transform): браузер, показывая поле ввода в карточке, прокрутить его не должен
     st.addEventListener("scroll", function(){ if(st.scrollTop || st.scrollLeft){ st.scrollTop = 0; st.scrollLeft = 0; } });
     bindScrollGuard();
+    // слушатель стола; тот же обработчик получает касания слоя видео по ссылке, когда его карточка на столе
+    var layerFns = [];
+    function onStage(type, fn, opts){
+      st.addEventListener(type, fn, opts);
+      layerFns.push([type, fn]);
+    }
+    function bindLayer(h){
+      if(!h || st.__linkLayer === h) return;
+      st.__linkLayer = h;
+      layerFns.forEach(function(p){
+        h.addEventListener(p[0], function(e){
+          var a = h.__tfAnchor, t = e.target;
+          if(!a || !st.contains(a) || document.fullscreenElement === h) return;
+          if(p[0] !== "click" && t && t.closest && t.closest(".tf-cardvid-bar")) return; // панель кнопок — только плееру
+          p[1](e);
+          if(p[0] !== "click") e.stopPropagation();
+        }, { capture: true, passive: false });
+      });
+    }
     function pointsOf(e){
       var out = [];
       for(var i = 0; i < e.touches.length; i++) out.push(localPoint(e.touches[i]));
       return out;
     }
-    st.addEventListener("touchstart", function(e){
+    onStage("touchstart", function(e){
       lastTouchAt = Date.now();
       flingStop(); // 16.4: касание останавливает инерцию
       panFx = null; panTrack = null;
@@ -5310,7 +5337,7 @@ var MAX_ZOOM = 5;
         beginGesture(pts, e.target);
       }
     }, { passive: false });
-    st.addEventListener("touchmove", function(e){
+    onStage("touchmove", function(e){
       lastTouchAt = Date.now();
       if(barTouch) return;
       deskHoldMove(e);
@@ -5397,8 +5424,8 @@ var MAX_ZOOM = 5;
       if(e.touches && e.touches.length > 0) return;
       endGesture();
     }
-    st.addEventListener("touchend", touchDone, { passive: true });
-    st.addEventListener("touchcancel", function(){
+    onStage("touchend", touchDone, { passive: true });
+    onStage("touchcancel", function(){
       lastTouchAt = Date.now();
       rectCache = null; panTrack = null; // 16.4
       if(barTouch){ barTouch = false; return; }
@@ -5416,10 +5443,13 @@ var MAX_ZOOM = 5;
     }, { passive: true });
 
     // после перетаскивания карточки задачи нажатие в ней не засчитывается (правка, двойное касание, кнопки)
-    st.addEventListener("click", function(e){
+    onStage("click", function(e){
       if(Date.now() < noClickUntil){ e.stopPropagation(); e.preventDefault(); return; }
       if(carryFromClick(e)){ e.stopPropagation(); e.preventDefault(); }
     }, true);
+
+    document.addEventListener("tf-link-layer", function(e){ bindLayer(e.detail); });
+    bindLayer(document.getElementById("tfLinkHost"));
 
     document.addEventListener("click", function(e){
       if(Date.now() < carrySwallowUntil){ e.stopPropagation(); e.preventDefault(); }
