@@ -1,4 +1,5 @@
 package com.app.lifetracker
+// Версия: 22.5 (16.12) — главный WebView: mediaPlaybackRequiresUserGesture = false, чтобы встроенный плеер ролика по ссылке (taskfiles.js 5.7) запускался сам на Android 16. Откат: MainActivity.kt 22.4.
 // Версия: 22.4 (15.12) — `shouldInterceptRequest` передаёт серверу веб-части заголовки запроса (нужен Range для `./__tf/<id>/...`: перемотка видео из файлов задач, WebAssetServer 1.3). Откат: MainActivity.kt 22.3.
 // Версия: 22.3 (15.12) — видео в карточке задачи «на весь экран»: у WebChromeClient главного WebView появились onShowCustomView / onHideCustomView (раньше кнопку полного экрана WebView молча игнорировал), показ — тот же showSiteFullscreen; поворот экрана выбирает страница (`setPageVideoFsOrientation`: вертикальное видео — портрет, остальное — альбомная), при выходе ориентация возвращается. Откат: MainActivity.kt 22.2.
 // Версия: 22.2 (13.12) — планшет: строка состояния была не цвета темы (бледно-розовая). На большом экране окно может не уходить под строку состояния (оконный режим, отступ сверху 0), тогда полоса [statusStrip] её не закрывает и цвет берётся из самого окна. Теперь на большом экране (наименьшая сторона от 600 dp) цвет темы ставится ещё и в `window.statusBarColor` ([applyWindowStatusBarColor]); на телефоне поведение прежнее. В журнал «dbg» пишется, какой отступ сверху получило окно. Откат: MainActivity.kt 22.1.
@@ -1778,6 +1779,9 @@ class MainActivity : ComponentActivity() {
         settings.allowFileAccess = false
         settings.setSupportMultipleWindows(false)
         settings.javaScriptCanOpenWindowsAutomatically = true
+        // Встроенный плеер ролика по ссылке (taskfiles.js) живёт в чужом iframe и стартует сам (autoplay=1); при значении по умолчанию (true)
+        // WebView на новых версиях Android блокирует такой запуск, и в карточке остаётся одна обложка. Видео из файлов задач это не меняет.
+        settings.mediaPlaybackRequiresUserGesture = false
 
         webView.addJavascriptInterface(NativeBridge(this), "LifeTrackerNative")
         // Скачивание http/https из главного WebView — тем же обработчиком, что на вкладках-сайтах (ТЗ скачивания, 6.4). blob: и data: страница

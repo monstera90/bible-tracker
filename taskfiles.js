@@ -1,6 +1,7 @@
 /* ===========================================================================
    taskfiles.js
    Файлы, прикреплённые к задачам и заметкам: видео и любые другие (архивы, документы, звук и т.д.).
+   Версия: 5.7 (16.12) — ролик по ссылке не запускался на Android 16: плеер встраивается в чужой iframe, и WebView главного окна блокировал его автозапуск (нужен MainActivity.kt 22.5: mediaPlaybackRequiresUserGesture = false), а если плеер не отвечал или не мог стартовать (отказ встраивания, нет ответа), карточка просто висела с обложкой. Теперь у встроенного плеера есть сторож: нет ни одного сообщения от плеера за 10 с, или ролик так и не пошёл за 25 с — окно закрывается и ссылка открывается обычным путём (`deps.openLink`: вкладка «Ссылки», выбранное приложение или системный выбор), причина пишется в журнал. Откат: taskfiles.js 5.6.
    Версия: 5.6 (15.12) — ссылка на ролик в тексте задачи (my.js 197.3: `taskTextInner` → `linkSquareHtml`) — квадрат с обложкой и «плеем», как у видео из файлов; нажатие разворачивает в карточке встроенный плеер сервиса видео (`openLinkPlayer`): в карточке остаётся рамка `.tf-linkvid` (кадр 16:9 и нижняя полоса с названием, временем и «стоп»), а сам `iframe` живёт в постоянном слое `#tfLinkHost` поверх неё (`linkTrack` следит за рамкой и обрезает слой по прокручиваемым родителям). Поэтому при смене вкладки `iframe` не пересоздаётся и играет дальше: слой уезжает за экран, остров оболочки показывает «Задачи · играет» (название — из плеера), «Пауза» и «Стоп» на острове работают; когда карточка задачи снова рисуется, рамка возвращается (`tryRemountLinkPlayer` из `hydrate`). Без оболочки (нет острова) плеер, потерявший карточку, закрывается через 2,5 с. Управление плеером и чтение места — через `postMessage` (без внешних скриптов). Место запоминается: в самой задаче (`c.vpos`, мост `deps.videoPosGet/videoPosSave`, едет между устройствами; пишется при паузе, «стопе», окончании и не чаще раза в 30 с) и локально (`tf_vidpos_v1`, ключ «v:<id>»); следующий запуск идёт с этого места, дошло до конца — с начала. Ролик, который нельзя встроить, открывается обычной ссылкой (`deps.openLink`). Рамка и квадрат — components.css 28.15. Слово сервиса в коде не пишется (собирается из частей). Нужны my.js 197.3, components.css 28.15, sw.js. Откат: taskfiles.js 5.5.
    Версия: 5.6 (16.12) — видео снова играет в карточке на планшете: причина была в оболочке (WebAssetServer 1.4). С новой оболочкой (tfVersion 2) прежний переход на системный плеер забывается. Откат: taskfiles.js 5.5.
    Версия: 5.5 (15.12) — видео из задач на планшете (Android 13, HyperOS 1): окно просмотра и плеер в карточке писали «встроенный плеер не открыл этот файл (код нет данных)». Причина: WebView планшета не получает данные видео по адресу `./__tf/<id>/<имя>` (метаданных нет, а ответ на Range старый WebView обрабатывает плохо), а запасной путь «из памяти» читал файл тем же адресом (`rangeBytes`) и ломался вместе с ним. Правка: при таком сбое видео играет нативный плеер оболочки (`tfPlayVideo` → NativeVideoActivity на системном MediaPlayer, файл по настоящему пути — как у обычных плееров), без ожидания и без попытки «из памяти»; устройство запоминает это (`tf_native_player`) и дальше открывает видео сразу в нём; место остановки забирается из оболочки (`tfVideoPos`). В журнал при сбое пишется «probe:» — версия WebView и ответ оболочки на Range. Нужны оболочка (NativeBridge 36.1, NativeVideoActivity 1.0, AndroidManifest.xml) и sw.js. Откат: taskfiles.js 5.4.
@@ -2352,6 +2353,7 @@
     var playing = lv.state === 1 || lv.state === 3; // 3 — буферизация, ролик «играет»
     var was = !!lv.playing;
     lv.playing = playing;
+    if (playing || lv.state === 2) lv.everPlayed = true; // 2 — пауза: значит, уже играл
     try {
       var tEl = lv.stage.querySelector(".tf-linkvid-title"), mEl = lv.stage.querySelector(".tf-linkvid-time");
       if (tEl && lv.name) tEl.textContent = lv.name;
@@ -2377,12 +2379,12 @@
     linkRefresh(lv);
   }
   // ролик нельзя встроить (владелец запретил, удалён…) — обычная ссылка
-  function linkFailed(lv, code) {
+  function linkFailed(lv, code, why) {
     if (lv.dead) return;
     var url = linkWatchUrl(lv.vid, lv.list, lv.cur > 0 ? lv.cur : 0);
     log("ролик по ссылке не открылся во встроенном плеере: код " + code);
     closeLinkPlayer();
-    try { deps.toast("Этот ролик нельзя проиграть во встроенном плеере — открываю ссылку."); } catch (e) {}
+    try { deps.toast(why || "Этот ролик нельзя проиграть во встроенном плеере — открываю ссылку."); } catch (e) {}
     try { if (deps.openLink) deps.openLink(url); } catch (e2) {}
   }
   var linkMsgBound = false;
@@ -2427,7 +2429,7 @@
     linkVid = null;
     lv.dead = true;
     linkStopTrack(lv);
-    clearTimeout(lv.lostT); clearInterval(lv.listenT);
+    clearTimeout(lv.lostT); clearInterval(lv.listenT); clearTimeout(lv.watchT1); clearTimeout(lv.watchT2);
     try { linkPosPersist(lv, true); } catch (e0) {}
     try { if (fsElement() === lv.frame) exitFs(); } catch (e1) {}
     try { islandEnd(lv); } catch (e2) {}
@@ -2475,7 +2477,7 @@
     var lv = {
       seq: ++linkSeq, vid: vid, list: list, taskId: taskId, stage: stage, view: stage.querySelector(".tf-linkvid-view"), frame: null, card: card,
       name: "", cur: from, dur: 0, state: -1, playing: false, gotInfo: false, gotMsg: false, dead: false, tracking: false,
-      raf: 0, tm: 0, lostT: 0, listenT: 0, geo: "", posAt: 0, taskAt: 0, taskVal: (saved != null ? Math.floor(saved) : null), listenTries: 0,
+      raf: 0, tm: 0, lostT: 0, listenT: 0, geo: "", posAt: 0, taskAt: 0, taskVal: (saved != null ? Math.floor(saved) : null), listenTries: 0, everPlayed: false, watchT1: 0, watchT2: 0,
       pause: null, toggle: null, stop: null
     };
     lv.pause = function () { linkCmd(lv, "pauseVideo"); };
@@ -2509,6 +2511,13 @@
     fr.src = linkEmbedUrl(lv, from);
     h.appendChild(fr);
     linkStartTrack(lv);
+    // Сторож: плеер, который молчит (отказ встраивания, нет сети) или не может стартовать, не должен оставлять карточку с одной обложкой.
+    lv.watchT1 = setTimeout(function () {
+      if (!lv.dead && !lv.gotMsg) linkFailed(lv, "нет ответа плеера", "Плеер не ответил — открываю ссылку.");
+    }, 10000);
+    lv.watchT2 = setTimeout(function () {
+      if (!lv.dead && !lv.everPlayed) linkFailed(lv, "ролик не пошёл (состояние " + lv.state + ")", "Видео не запустилось во встроенном плеере — открываю ссылку.");
+    }, 25000);
     log("link open: " + vid + " from=" + Math.floor(from));
   }
 
