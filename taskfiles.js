@@ -1,6 +1,7 @@
 /* ===========================================================================
    taskfiles.js
    Файлы, прикреплённые к задачам и заметкам: видео и любые другие (архивы, документы, звук и т.д.).
+   Версия: 5.9 (16.12) — развёрнутое видео в карточке задачи не сворачивается до «стоп»: через 20 с паузы (а также когда запустили другое видео или карточка пропала из экрана) плеер освобождается, а на его месте остаётся стоп-кадр `.tf-frozen` с названием (из метаданных файла, иначе имя файла); нажатие по кадру — играть с того же места. Переживает перерисовку и перезапуск (`tf_frozen_v1`, только это устройство). То же для роликов по ссылке. Нужны components.css 28.16, sw.js. Откат: taskfiles.js 5.8.
    Версия: 5.8 (16.12) — стол: играющее видео перетаскивается за кадр; место остановки не затирается, если переход на него не случился с первого раза (повтор). Нужен desk.js 17.10. Откат: taskfiles.js 5.7.
    Версия: 5.7 (16.12) — ролик по ссылке не запускался на Android 16: плеер встраивается в чужой iframe, и WebView главного окна блокировал его автозапуск (нужен MainActivity.kt 22.5: mediaPlaybackRequiresUserGesture = false), а если плеер не отвечал или не мог стартовать (отказ встраивания, нет ответа), карточка просто висела с обложкой. Теперь у встроенного плеера есть сторож: нет ни одного сообщения от плеера за 10 с, или ролик так и не пошёл за 25 с — окно закрывается и ссылка открывается обычным путём (`deps.openLink`: вкладка «Ссылки», выбранное приложение или системный выбор), причина пишется в журнал. Откат: taskfiles.js 5.6.
    Версия: 5.6 (15.12) — ссылка на ролик в тексте задачи (my.js 197.3: `taskTextInner` → `linkSquareHtml`) — квадрат с обложкой и «плеем», как у видео из файлов; нажатие разворачивает в карточке встроенный плеер сервиса видео (`openLinkPlayer`): в карточке остаётся рамка `.tf-linkvid` (кадр 16:9 и нижняя полоса с названием, временем и «стоп»), а сам `iframe` живёт в постоянном слое `#tfLinkHost` поверх неё (`linkTrack` следит за рамкой и обрезает слой по прокручиваемым родителям). Поэтому при смене вкладки `iframe` не пересоздаётся и играет дальше: слой уезжает за экран, остров оболочки показывает «Задачи · играет» (название — из плеера), «Пауза» и «Стоп» на острове работают; когда карточка задачи снова рисуется, рамка возвращается (`tryRemountLinkPlayer` из `hydrate`). Без оболочки (нет острова) плеер, потерявший карточку, закрывается через 2,5 с. Управление плеером и чтение места — через `postMessage` (без внешних скриптов). Место запоминается: в самой задаче (`c.vpos`, мост `deps.videoPosGet/videoPosSave`, едет между устройствами; пишется при паузе, «стопе», окончании и не чаще раза в 30 с) и локально (`tf_vidpos_v1`, ключ «v:<id>»); следующий запуск идёт с этого места, дошло до конца — с начала. Ролик, который нельзя встроить, открывается обычной ссылкой (`deps.openLink`). Рамка и квадрат — components.css 28.15. Слово сервиса в коде не пишется (собирается из частей). Нужны my.js 197.3, components.css 28.15, sw.js. Откат: taskfiles.js 5.5.
@@ -899,7 +900,7 @@
   function hydrateOne(wrap) {
     var id = wrap.getAttribute("data-file-id"), cat = wrap.getAttribute("data-file-cat");
     wrap.setAttribute("data-file-ready", "1");
-    if (cat === "video") { try { tryRemountCardPlayer(wrap, id); } catch (eR) {} } // карточку перерисовали, пока видео играло в ней
+    if (cat === "video") { try { tryRemountCardPlayer(wrap, id); showFrozen(wrap); } catch (eR) {} } // карточку перерисовали: вернуть плеер или стоп-кадр
     hasFile(id).then(function (ok) {
       if (!document.body.contains(wrap)) return;
       wrap.classList.toggle("task-file-missing", !ok);
@@ -921,7 +922,7 @@
     var wraps = root.querySelectorAll('.task-file-wrap[data-file-id]:not([data-file-ready])');
     for (var i = 0; i < wraps.length; i++) hydrateOne(wraps[i]);
     var lws = root.querySelectorAll('.task-link-wrap[data-vid]:not([data-file-ready])');
-    for (var j = 0; j < lws.length; j++) { lws[j].setAttribute("data-file-ready", "1"); try { tryRemountLinkPlayer(lws[j]); } catch (eL) {} }
+    for (var j = 0; j < lws.length; j++) { lws[j].setAttribute("data-file-ready", "1"); try { tryRemountLinkPlayer(lws[j]); showFrozen(lws[j]); } catch (eL) {} }
   }
   // Файл появился/пропал (пришёл по Wi-Fi или из облака, удалён): перерисовать его квадратики
   var changeListeners = [];
@@ -1032,8 +1033,8 @@
   }
   function showViewer(file, name, kind, posId) {
     closeViewer();
-    closeCardPlayer(); // видео в карточке и окно просмотра вместе не играют
-    closeLinkPlayer();
+    freezeCardPlayer(); // видео в карточке и окно просмотра вместе не играют
+    freezeLinkPlayer();
     if (kind === "video" && nativePlayerOn() && playNative(file, name, posId)) return; // на этом устройстве WebView видео из папки приложения не отдаёт — играет нативный плеер
     var mime = file.type || mediaMime(name);
     var url = srcUrl(file, mime); // у файла папки приложения — его адрес с перемоткой; у файла OPFS — blob-ссылка с типом по расширению
@@ -1425,8 +1426,7 @@
     if (cv.dead) return;
     nativeFsMode("");
     var pos = cv.video.currentTime || 0, file = cv.file, name = cv.name;
-    closeCardPlayer();
-    showViewer(file, name, "video");
+    showViewer(file, name, "video"); // карточка остаётся развёрнутой стоп-кадром
     try {
       var m = viewer && viewer.overlay ? viewer.overlay.querySelector("video") : null;
       if (m && pos > 0) m.addEventListener("loadedmetadata", function () { try { m.currentTime = pos; } catch (e) {} }, { once: true });
@@ -1513,7 +1513,7 @@
     posBound = true;
     var flush = function () {
       try {
-        if (cardVid && !cardVid.dead) posSaveVideo(cardVid.id, cardVid.video);
+        if (cardVid && !cardVid.dead) { posSaveVideo(cardVid.id, cardVid.video); rememberCard(cardVid); }
         if (linkVid && !linkVid.dead) linkPosPersist(linkVid, true);
         if (viewer && viewer.posId) { var m = viewer.overlay.querySelector("video"); if (m) posSaveVideo(viewer.posId, m); }
       } catch (e) {}
@@ -1545,13 +1545,308 @@
     if (cv.play) cv.play(); // браузер уже поставил снятое видео на паузу — продолжаем
   }
 
-  // свернуть плеер обратно в квадратик
+  // ------------------------------------------------------------------ стоп-кадр: развёрнутое видео без плеера (5.9)
+
+  // Видео остаётся развёрнутым в карточке, пока не нажат «стоп». Сам плеер при этом долго не живёт: на паузе дольше FREEZE_MS
+  // (или когда запустили другое видео, карточка ушла с экрана) он освобождается, а вместо него — картинка последнего кадра с названием.
+  // Что развёрнуто — в localStorage (только это устройство): «вид|id|задача» → { title, img, ar, ts }.
+  var FROZEN_KEY = "tf_frozen_v1", FROZEN_MAX = 12, FREEZE_MS = 20000, FROZEN_W = 640;
+  function frozenKey(kind, id, task) { return kind + "|" + id + "|" + (task || ""); }
+  var frozenCache = null;
+  function frozenAll() {
+    if (!frozenCache) {
+      try { frozenCache = JSON.parse(global.localStorage.getItem(FROZEN_KEY) || "{}") || {}; } catch (e) { frozenCache = {}; }
+    }
+    return frozenCache;
+  }
+  function frozenStore() {
+    var o = frozenAll(), keys = Object.keys(o);
+    if (keys.length > FROZEN_MAX) {
+      keys.sort(function (a, b) { return (o[a].ts || 0) - (o[b].ts || 0); });
+      for (var i = 0; i < keys.length - FROZEN_MAX; i++) delete o[keys[i]];
+    }
+    try { global.localStorage.setItem(FROZEN_KEY, JSON.stringify(o)); }
+    catch (e) { // место кончилось — храним без картинок
+      try {
+        var lite = {};
+        Object.keys(o).forEach(function (k) { lite[k] = { title: o[k].title, ar: o[k].ar, ts: o[k].ts, img: "" }; });
+        global.localStorage.setItem(FROZEN_KEY, JSON.stringify(lite));
+      } catch (e2) {}
+    }
+  }
+  function frozenPut(kind, id, task, data) {
+    var o = frozenAll(), key = frozenKey(kind, id, task), old = o[key] || {};
+    if (task) Object.keys(o).forEach(function (k) { if (k !== key && k.split("|")[2] === task) delete o[k]; }); // в карточке одно развёрнутое видео
+    o[key] = { title: data.title || old.title || "", img: data.img || old.img || "", ar: data.ar || old.ar || 0, ts: Date.now() };
+    frozenStore();
+  }
+  function frozenViews(key) {
+    return Array.prototype.filter.call(document.querySelectorAll(".tf-frozen"), function (el) { return el.getAttribute("data-frozen") === key; });
+  }
+  function removeStageFrom(stage) {
+    var card = stage.parentNode;
+    if (!card) return;
+    card.removeChild(stage);
+    if (!directChild(card, "tf-cardvid")) card.classList.remove("task-card-video");
+  }
+  function frozenForget(kind, id, task) {
+    var key = frozenKey(kind, id, task);
+    delete frozenAll()[key];
+    frozenStore();
+    frozenViews(key).forEach(removeStageFrom);
+  }
+  function grabFrame(v) {
+    try {
+      if (!v || v.readyState < 2 || !v.videoWidth) return "";
+      var k = Math.min(1, FROZEN_W / v.videoWidth), c = document.createElement("canvas");
+      c.width = Math.max(1, Math.round(v.videoWidth * k)); c.height = Math.max(1, Math.round(v.videoHeight * k));
+      c.getContext("2d").drawImage(v, 0, 0, c.width, c.height);
+      return c.toDataURL("image/jpeg", 0.72);
+    } catch (e) { return ""; }
+  }
+  function rememberCard(cv) {
+    if (!cv || cv.dead) return;
+    frozenPut("f", cv.id, cv.taskId, { title: cv.title, img: grabFrame(cv.video), ar: cv.ar });
+  }
+  function sizeFrozen(stage) {
+    var ar = Number(stage.getAttribute("data-ar")) || (16 / 9), sw = stage.clientWidth;
+    if (!(sw > 0)) return;
+    var maxh = Math.round(Math.min((global.innerHeight || 700) * 0.6, sw * 1.15));
+    var h = Math.max(60, Math.min(maxh, Math.round(sw / ar))) + "px";
+    if (stage.style.getPropertyValue("--tfv-h") === h) return;
+    stage.style.setProperty("--tfv-maxh", maxh + "px");
+    stage.style.setProperty("--tfv-h", h);
+  }
+  var frozenResizeBound = false;
+  // карточка с этим квадратом должна быть развёрнута — рисуем стоп-кадр
+  function showFrozen(wrap) {
+    var link = wrap.classList.contains("task-link-wrap"), kind = link ? "l" : "f";
+    var id = wrap.getAttribute(link ? "data-vid" : "data-file-id"), card = cardOfWrap(wrap);
+    if (!card || !id || directChild(card, "tf-cardvid")) return;
+    var task = card.getAttribute("data-id") || "", rec = frozenAll()[frozenKey(kind, id, task)];
+    if (!rec) return;
+    var live = link ? linkVid : cardVid; // плеер этого видео жив (переезжает или играет в скрытом контейнере) — стоп-кадр не нужен
+    if (live && !live.dead && (link ? live.vid : live.id) === id && live.taskId === task) return;
+    var name = wrap.getAttribute("data-file-name") || "";
+    var stage = document.createElement("div");
+    stage.className = "tf-cardvid tf-frozen";
+    stage.setAttribute("data-frozen", frozenKey(kind, id, task));
+    stage.setAttribute("data-ar", String(rec.ar || 0));
+    stage.innerHTML =
+      '<img class="tf-frozen-img" alt="">' +
+      '<span class="tf-frozen-title"></span>' +
+      '<span class="tf-cardvid-big">' + SVG_PLAY + '</span>' +
+      '<span class="tf-cardvid-bar"><button type="button" class="tf-cardvid-btn" data-act="stop" title="Стоп">' + SVG_STOP + '</button></span>';
+    var img = stage.querySelector("img"), title = stage.querySelector(".tf-frozen-title");
+    title.textContent = rec.title || (link ? "Видео по ссылке" : baseName(name));
+    function cover() { // кадр не сняли — обложка с квадратика
+      if (link) { var c = wrap.querySelector("img"); if (c) img.src = c.src; return; }
+      getThumbUrl(id).then(function (u) { if (u) img.src = u; }, function () {});
+    }
+    if (rec.img) img.src = rec.img; else cover();
+    img.addEventListener("load", function () {
+      if (!Number(stage.getAttribute("data-ar")) && img.naturalHeight) stage.setAttribute("data-ar", String(img.naturalWidth / img.naturalHeight));
+      sizeFrozen(stage);
+    });
+    if (!link && !rec.title) {
+      getFileById(id).then(function (f) { return f ? mediaTitle(f, name) : ""; }).then(function (t) {
+        if (!t) return;
+        title.textContent = t;
+        if (frozenAll()[frozenKey(kind, id, task)]) frozenPut(kind, id, task, { title: t });
+      });
+    }
+    stopEvents(stage, ["pointerdown", "contextmenu", "dblclick"]);
+    ["mousedown", "touchstart", "touchmove"].forEach(function (t) { // на столе за кадр карточку перетаскивают (как у плеера)
+      stage.addEventListener(t, function (e) {
+        var bar = e.target && e.target.closest && e.target.closest(".tf-cardvid-bar");
+        if (bar || !stage.closest("#deskTabRoot")) e.stopPropagation();
+      }, { passive: true });
+    });
+    stage.addEventListener("click", function (e) {
+      e.preventDefault(); e.stopPropagation();
+      var host = stage.parentNode;
+      if (e.target && e.target.closest && e.target.closest('[data-act="stop"]')) { frozenForget(kind, id, task); return; }
+      if (!host) return;
+      if (link) openLinkPlayer(host, wrap); else openCardPlayer(host, id, name);
+    });
+    placeStage(card, stage);
+    sizeFrozen(stage);
+    if (global.ResizeObserver) new global.ResizeObserver(function () { sizeFrozen(stage); }).observe(stage);
+    else {
+      setTimeout(function () { sizeFrozen(stage); }, 60);
+      if (!frozenResizeBound) {
+        frozenResizeBound = true;
+        global.addEventListener("resize", function () { Array.prototype.forEach.call(document.querySelectorAll(".tf-frozen"), sizeFrozen); });
+      }
+    }
+  }
+  function showFrozenAll(kind, id) {
+    var sel = kind === "l" ? ".task-link-wrap[data-vid]" : ".task-file-wrap[data-file-id]";
+    var attr = kind === "l" ? "data-vid" : "data-file-id";
+    Array.prototype.forEach.call(document.querySelectorAll(sel), function (w) { if (w.getAttribute(attr) === id) showFrozen(w); });
+  }
+
+  // ---- название видео из полей самого файла (MP4/MOV «title», MKV/WebM Title, AVI INAM); нет поля — имя файла без расширения
+  function baseName(name) { return String(name || "").replace(/\.[^.]{1,5}$/, ""); }
+  function readAt(file, off, len) {
+    return file.slice(off, Math.min(file.size, off + len)).arrayBuffer().then(function (b) { return new Uint8Array(b); });
+  }
+  function decodeText(u8) {
+    var enc = "utf-8";
+    if (u8.length > 1 && u8[0] === 0xFE && u8[1] === 0xFF) enc = "utf-16be";
+    else if (u8.length > 1 && u8[0] === 0xFF && u8[1] === 0xFE) enc = "utf-16le";
+    try { return new TextDecoder(enc).decode(u8).replace(/\u0000[\s\S]*$/, "").replace(/\s+/g, " ").trim(); } catch (e) { return ""; }
+  }
+  function be32(u, i) { return u[i] * 16777216 + (u[i + 1] << 16) + (u[i + 2] << 8) + u[i + 3]; }
+  function fourcc(u, i) { return String.fromCharCode(u[i], u[i + 1], u[i + 2], u[i + 3]); }
+  // боксы MP4 в [from, to): [{type, start (начало содержимого), end}]
+  function mp4Boxes(file, from, to) {
+    var out = [];
+    function step(off) {
+      if (off + 8 > to || out.length > 200) return Promise.resolve(out);
+      return readAt(file, off, 16).then(function (h) {
+        if (h.length < 8) return out;
+        var size = be32(h, 0), head = 8;
+        if (size === 1 && h.length >= 16) { size = be32(h, 8) * 4294967296 + be32(h, 12); head = 16; }
+        else if (size === 0) size = to - off;
+        if (size < head) return out;
+        out.push({ type: fourcc(h, 4), start: off + head, end: Math.min(to, off + size) });
+        return step(off + size);
+      });
+    }
+    return step(from);
+  }
+  function boxOf(list, type) { for (var i = 0; i < list.length; i++) if (list[i].type === type) return list[i]; return null; }
+  function boxBytes(file, b, skip) { return readAt(file, b.start + skip, Math.max(0, Math.min(2048, b.end - b.start - skip))); }
+  function mp4Data(file, item) { // значение элемента ilst лежит в боксе data: 4 байта тип, 4 язык, текст
+    return mp4Boxes(file, item.start, item.end).then(function (kids) {
+      var d = boxOf(kids, "data");
+      return d ? boxBytes(file, d, 8).then(decodeText) : "";
+    });
+  }
+  function mp4Meta(file, meta) {
+    return readAt(file, meta.start, 8).then(function (h) {
+      var from = meta.start + (h.length >= 8 && fourcc(h, 4) === "hdlr" ? 0 : 4); // у QuickTime нет version/flags
+      return mp4Boxes(file, from, meta.end);
+    }).then(function (kids) {
+      var ilst = boxOf(kids, "ilst"), keys = boxOf(kids, "keys");
+      if (!ilst) return "";
+      return mp4Boxes(file, ilst.start, ilst.end).then(function (items) {
+        var nam = boxOf(items, "\u00a9nam");
+        if (nam) return mp4Data(file, nam);
+        if (!keys) return "";
+        return readAt(file, keys.start, Math.min(16384, keys.end - keys.start)).then(function (k) {
+          var n = k.length >= 8 ? be32(k, 4) : 0, p = 8;
+          for (var i = 1; i <= n && p + 8 <= k.length; i++) {
+            var len = be32(k, p);
+            if (len < 8) break;
+            var key = decodeText(k.subarray(p + 8, p + len));
+            if (/(^|\.)title$/.test(key)) {
+              for (var j = 0; j < items.length; j++) {
+                var t = items[j].type;
+                if (t.charCodeAt(0) * 16777216 + (t.charCodeAt(1) << 16) + (t.charCodeAt(2) << 8) + t.charCodeAt(3) === i) return mp4Data(file, items[j]);
+              }
+            }
+            p += len;
+          }
+          return "";
+        });
+      });
+    });
+  }
+  function mp4Title(file) {
+    return mp4Boxes(file, 0, file.size).then(function (top) {
+      var moov = boxOf(top, "moov");
+      if (!moov) return "";
+      return mp4Boxes(file, moov.start, moov.end).then(function (kids) {
+        var udta = boxOf(kids, "udta"), meta = boxOf(kids, "meta");
+        function fromMoovMeta() { return meta ? mp4Meta(file, meta) : ""; }
+        if (!udta) return fromMoovMeta();
+        return mp4Boxes(file, udta.start, udta.end).then(function (u) {
+          var um = boxOf(u, "meta"), nam = boxOf(u, "\u00a9nam"), titl = boxOf(u, "titl");
+          return Promise.resolve(um ? mp4Meta(file, um) : "").then(function (t) {
+            if (t) return t;
+            if (nam) return boxBytes(file, nam, 4).then(decodeText); // QuickTime: 2 байта длина, 2 язык
+            if (titl) return boxBytes(file, titl, 6).then(decodeText); // 3GPP: version/flags + язык
+            return fromMoovMeta();
+          });
+        });
+      });
+    });
+  }
+  // MKV/WebM: Segment → Info → Title
+  function ebmlHead(u) {
+    function vint(i, keepMark) {
+      var first = u[i], mask = 0x80, len = 1;
+      while (len <= 8 && !(first & mask)) { mask >>= 1; len++; }
+      if (len > 8 || i + len > u.length) return null;
+      var val = keepMark ? first : first & (mask - 1), all = !keepMark && (first & (mask - 1)) === mask - 1;
+      for (var k = 1; k < len; k++) { val = val * 256 + u[i + k]; if (u[i + k] !== 255) all = false; }
+      return { val: val, len: len, unknown: all };
+    }
+    var id = u.length ? vint(0, true) : null;
+    var size = id && id.len < u.length ? vint(id.len, false) : null;
+    return size ? { id: id.val, size: size.val, unknown: size.unknown, head: id.len + size.len } : null;
+  }
+  function mkvTitle(file) {
+    function walk(off, end, depth, n) {
+      if (off >= end || n > 100) return Promise.resolve("");
+      return readAt(file, off, 16).then(function (h) {
+        var e = ebmlHead(h);
+        if (!e) return "";
+        var body = off + e.head, stop = e.unknown ? end : Math.min(end, body + e.size);
+        if (e.id === 0x18538067 || e.id === 0x1549A966) return walk(body, stop, depth + 1, 0); // Segment, Info
+        if (e.id === 0x7BA9) return readAt(file, body, Math.min(2048, e.size)).then(decodeText);
+        if (e.id === 0x1F43B675 || e.unknown) return ""; // пошли кадры — названия не было
+        return walk(stop, end, depth, n + 1);
+      });
+    }
+    return walk(0, file.size, 0, 0);
+  }
+  function aviTitle(file) {
+    return readAt(file, 0, 65536).then(function (u) {
+      for (var i = 12; i + 8 < u.length; i++) {
+        if (fourcc(u, i) === "INAM") {
+          var len = u[i + 4] + (u[i + 5] << 8) + (u[i + 6] << 16);
+          return decodeText(u.subarray(i + 8, i + 8 + Math.min(len, 2048)));
+        }
+      }
+      return "";
+    });
+  }
+  function mediaTitle(file, name) {
+    var ext = extOf(name), job;
+    try {
+      if (/^(mp4|m4v|mov|3gp|3g2)$/.test(ext)) job = mp4Title(file);
+      else if (ext === "mkv" || ext === "webm") job = mkvTitle(file);
+      else if (ext === "avi") job = aviTitle(file);
+      else job = Promise.resolve("");
+    } catch (e) { job = Promise.resolve(""); }
+    return job.then(function (t) { return t || baseName(name); }, function () { return baseName(name); });
+  }
+
+  // свернуть плеер обратно в квадратик — только по «стоп» (и когда файл не играется вовсе)
   function closeCardPlayer() {
+    var cv = cardVid;
+    if (!cv) return;
+    dropCardPlayer();
+    frozenForget("f", cv.id, cv.taskId);
+  }
+  // освободить плеер, оставив видео развёрнутым стоп-кадром
+  function freezeCardPlayer() {
+    var cv = cardVid;
+    if (!cv) return;
+    rememberCard(cv);
+    dropCardPlayer();
+    showFrozenAll("f", cv.id);
+  }
+  // убрать сам плеер
+  function dropCardPlayer() {
     var cv = cardVid;
     if (!cv) return;
     cardVid = null;
     cv.dead = true;
-    clearTimeout(cv.idleT); clearTimeout(cv.lostT); clearInterval(cv.watch);
+    clearTimeout(cv.idleT); clearTimeout(cv.lostT); clearTimeout(cv.freezeT); clearInterval(cv.watch);
     try { if (fsElement() === cv.stage) exitFs(); } catch (e0) {}
     unlockOrientation(cv);
     try { islandEnd(cv); } catch (e1) {}
@@ -1591,8 +1886,8 @@
   function openCardPlayer(card, id, name) {
     if (cardVid && cardVid.id === id && cardVid.card === card && cardVid.stage.isConnected) return Promise.resolve();
     var seq = ++cardVidSeq;
-    closeCardPlayer();
-    closeLinkPlayer();
+    freezeCardPlayer();
+    freezeLinkPlayer();
     closeViewer();
     if (activePlayer) activePlayer.pause();
     pauseAudios(null);
@@ -1704,10 +1999,19 @@
       if (pr && pr.catch) pr.catch(function () { paint(); }); // запуск не разрешён — остаётся кнопка «играть»
     }
     function togglePlay() { if (playing()) video.pause(); else tryPlay(); }
+    // пауза дольше FREEZE_MS — плеер освобождается (на полном экране и при перемотке ждём дальше)
+    function armFreeze() {
+      clearTimeout(cv.freezeT);
+      cv.freezeT = setTimeout(function () {
+        if (cv.dead || cardVid !== cv || playing()) return;
+        if (cv.dragging || fsElement() === stage) { armFreeze(); return; }
+        freezeCardPlayer();
+      }, FREEZE_MS);
+    }
     function scheduleLost() {
       if (cv.card) cv.card.classList.remove("task-card-video"); // плеер снят с карточки (её перерисовали): пока он не вернулся, карточка обычного размера
       clearTimeout(cv.lostT);
-      cv.lostT = setTimeout(function () { cv.lostT = 0; if (!cv.dead && !stage.isConnected) closeCardPlayer(); }, 2500);
+      cv.lostT = setTimeout(function () { cv.lostT = 0; if (!cv.dead && !stage.isConnected) freezeCardPlayer(); }, 2500);
     }
     cv.showBar = showBar;
     cv.play = tryPlay;
@@ -1753,7 +2057,7 @@
         setTimeout(function () { try { if (!cv.dead && card.isConnected) card.scrollIntoView({ block: "nearest", behavior: "smooth" }); } catch (e) {} }, 60);
       }
     });
-    video.addEventListener("play", function () { cv.wants = true; activePlayer = cv; pauseAudios(null); paint(); showBar(); island(true); });
+    video.addEventListener("play", function () { clearTimeout(cv.freezeT); cv.wants = true; activePlayer = cv; pauseAudios(null); paint(); showBar(); island(true); });
     video.addEventListener("playing", paint);
     video.addEventListener("pause", function () {
       if (activePlayer === cv) activePlayer = null;
@@ -1766,12 +2070,14 @@
       }
       posSaveVideo(id, video);
       cv.wants = false; paint(); showBar(); island(true);
+      rememberCard(cv); armFreeze();
     });
-    video.addEventListener("seeked", function () { island(true); });
+    video.addEventListener("seeked", function () { island(true); if (!playing()) armFreeze(); });
     video.addEventListener("ended", function () {
       if (activePlayer === cv) activePlayer = null;
       posSaveVideo(id, video); // дошло до конца — место сбрасывается
       cv.wants = false; paint(); stage.classList.remove("tfv-idle"); islandEnd(cv);
+      rememberCard(cv); armFreeze();
     });
     video.addEventListener("timeupdate", function () {
       island(false);
@@ -1844,8 +2150,13 @@
       giveUp(code);
     }
 
+    var old = directChild(card, "tf-cardvid"), oldImg = old && old.querySelector(".tf-frozen-img");
+    if (oldImg && oldImg.src) video.poster = oldImg.src; // пока грузится, виден тот же стоп-кадр
+    if (old) card.removeChild(old);
     placeStage(card, stage);
     cardVid = cv;
+    frozenPut("f", id, cv.taskId, {}); // развёрнуто до «стоп» — в том числе после перезапуска
+    mediaTitle(file, name).then(function (t) { cv.title = t; if (!cv.dead) frozenPut("f", id, cv.taskId, { title: t }); });
     bindPosFlush();
     // пока кадр не загружен — пропорции 16:9, дальше по обложке (она у квадратика уже есть), потом по самому ролику
     setRatio(16, 9);
@@ -1853,7 +2164,7 @@
     watchStart();
     getThumbUrl(id).then(function (u) {
       if (cv.dead || !u) return;
-      try { video.poster = u; } catch (e) {}
+      try { if (!video.poster) video.poster = u; } catch (e) {}
       var im = new Image();
       im.onload = function () { if (!cv.dead && !cv.ratioKnown) setRatio(im.naturalWidth, im.naturalHeight); };
       im.src = u;
@@ -2320,7 +2631,7 @@
       lv.tracking = false;
       if (lv.card) { try { lv.card.classList.remove("task-card-video"); } catch (e0) {} }
       if (!islandBridge() && !lv.lostT) { // без острова остановить фоновый ролик нечем — закрываем, если карточка не вернулась
-        lv.lostT = setTimeout(function () { lv.lostT = 0; if (!lv.dead && !lv.stage.isConnected) closeLinkPlayer(); }, 2500);
+        lv.lostT = setTimeout(function () { lv.lostT = 0; if (!lv.dead && !lv.stage.isConnected) freezeLinkPlayer(); }, 2500);
       }
       return;
     }
@@ -2383,6 +2694,14 @@
       if (mEl && lv.gotInfo) mEl.textContent = fmtTime(lv.cur) + (lv.dur > 0 ? " / " + fmtTime(lv.dur) : "");
     } catch (e0) {}
     var now = Date.now();
+    // пауза или конец дольше FREEZE_MS — плеер освобождается, в карточке остаётся стоп-кадр
+    if (lv.state === 2 || lv.state === 0) {
+      if (!lv.freezeT) lv.freezeT = setTimeout(function () {
+        lv.freezeT = 0;
+        if (lv.dead || linkVid !== lv || (lv.state !== 2 && lv.state !== 0)) return;
+        if (!fsElement()) freezeLinkPlayer();
+      }, FREEZE_MS);
+    } else if (lv.freezeT) { clearTimeout(lv.freezeT); lv.freezeT = 0; }
     if (playing && !was) { activePlayer = lv; pauseAudios(null); linkIsland(lv, true); }
     else if (!playing && was) {
       if (activePlayer === lv) activePlayer = null;
@@ -2398,7 +2717,7 @@
     if (typeof info.currentTime === "number" && isFinite(info.currentTime)) { lv.cur = info.currentTime; lv.gotInfo = true; }
     if (typeof info.duration === "number" && info.duration > 0) lv.dur = info.duration;
     if (typeof info.playerState === "number") lv.state = info.playerState;
-    if (info.videoData && info.videoData.title) lv.name = String(info.videoData.title);
+    if (info.videoData && info.videoData.title && lv.name !== String(info.videoData.title)) { lv.name = String(info.videoData.title); rememberLink(lv); }
     linkRefresh(lv);
   }
   // ролик нельзя встроить (владелец запретил, удалён…) — обычная ссылка
@@ -2449,8 +2768,26 @@
   function closeLinkPlayer() {
     var lv = linkVid;
     if (!lv) return;
+    dropLinkPlayer();
+    frozenForget("l", lv.vid, lv.taskId);
+  }
+  function rememberLink(lv) {
+    var rec = { title: lv.name, ar: 16 / 9 };
+    frozenPut("l", lv.vid, lv.taskId, rec);
+  }
+  function freezeLinkPlayer() {
+    var lv = linkVid;
+    if (!lv) return;
+    rememberLink(lv);
+    dropLinkPlayer();
+    showFrozenAll("l", lv.vid);
+  }
+  function dropLinkPlayer() {
+    var lv = linkVid;
+    if (!lv) return;
     linkVid = null;
     lv.dead = true;
+    clearTimeout(lv.freezeT);
     linkStopTrack(lv);
     clearTimeout(lv.lostT); clearInterval(lv.listenT); clearTimeout(lv.watchT1); clearTimeout(lv.watchT2);
     try { linkPosPersist(lv, true); } catch (e0) {}
@@ -2482,8 +2819,8 @@
       if (!(cur.stage.isConnected && cur.card === card)) placeLinkStage(cur, card);
       return;
     }
-    closeLinkPlayer();
-    closeCardPlayer();
+    freezeLinkPlayer();
+    freezeCardPlayer();
     closeViewer();
     if (activePlayer) activePlayer.pause();
     pauseAudios(null);
@@ -2529,7 +2866,10 @@
     }, 600);
     linkVid = lv;
     bindPosFlush();
+    var old = directChild(card, "tf-cardvid");
+    if (old) card.removeChild(old);
     placeStage(card, stage);
+    rememberLink(lv);
     linkPark(lv);
     fr.src = linkEmbedUrl(lv, from);
     h.appendChild(fr);

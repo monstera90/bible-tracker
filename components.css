@@ -1,6 +1,7 @@
 /* ===========================================================================
    components.css
    Версия: 28.14 (15.12) — «Аа» календаря (calendar.js 19.11): размер надписей блоков «Недели» и «Двух недель» (`.cal-wk-ev`, `.cal-wk-trk`, `.cal-wk-et`) умножен на `--cal-fs-k` (ставит calendar.js на `#calWeek`; нет переменной — множитель 1, вид прежний; экран «Сегодня» с колонкой дня `.cal-daycol` не затронут); ползунок `#calendarFontSizeBar` в окне без бокового ряда (`.notes-wide`) стоит так же, как ползунок «Сегодня» (добавлен в то же правило). Откат: components.css 28.13.
+   Версия: 28.16 (16.12) — стоп-кадр развёрнутого видео `.tf-frozen` с названием поверх (taskfiles.js 5.9). Откат: components.css 28.15.
    Версия: 28.15 (15.12) — ролик по ссылке в карточке задачи (taskfiles.js 5.6, my.js 197.3): `.task-link-wrap` (квадрат с обложкой), `.tf-linkvid` (рамка плеера в карточке: кадр `.tf-linkvid-view` 16:9 и полоса `.tf-linkvid-bar`). Откат: components.css 28.14.
    Версия: 28.14 (15.12) — `.tf-cardvid`: высота из `--tfv-h` (px, taskfiles.js 5.4) вместо `aspect-ratio`, который старый WebView планшета не знает. Откат: components.css 28.13.
    Версия: 28.13 (15.12)
@@ -5638,6 +5639,11 @@ html[data-theme="14"] .pdf-hl{
 .tf-cardvid-btn svg{ width:22px; height:22px; display:block; }
 .tf-cardvid-seek{ flex:1 1 auto; min-width:0; width:100%; height:28px; margin:0; accent-color:#fff; touch-action:pan-y; cursor:pointer; }
 .tf-cardvid-time{ flex:0 0 auto; font-size:12px; line-height:1; font-variant-numeric:tabular-nums; color:#fff; text-shadow:0 1px 2px rgba(0,0,0,.7); }
+.tf-frozen-img{ position:absolute; left:0; top:0; width:100%; height:100%; object-fit:contain; background:#000; display:block; }
+.tf-frozen-img:not([src]){ visibility:hidden; }
+.tf-frozen-title{ position:absolute; left:0; right:0; top:0; box-sizing:border-box; padding:8px 12px 0; border-bottom:18px solid transparent; background:linear-gradient(to bottom, rgba(0,0,0,.8), rgba(0,0,0,0)) border-box no-repeat; color:#fff; font-size:14px; line-height:1.3; font-weight:600; text-shadow:0 1px 2px rgba(0,0,0,.8); display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2; overflow:hidden; overflow-wrap:anywhere; pointer-events:none; }
+.tf-frozen .tf-cardvid-bar{ justify-content:flex-end; background:none; }
+.tf-frozen .tf-cardvid-bar .tf-cardvid-btn{ background:rgba(0,0,0,.55); }
 .tf-cardvid.tfv-fs{ width:100%; height:100%; max-height:none; aspect-ratio:auto; border-radius:0; }
 .tf-cardvid.tfv-fs .tf-cardvid-bar{ padding:18px calc(10px + env(safe-area-inset-right, 0px)) calc(8px + env(safe-area-inset-bottom, 0px)) calc(8px + env(safe-area-inset-left, 0px)); }
 .tf-cardvid.tfv-fs .tf-cardvid-btn{ width:44px; height:44px; }
