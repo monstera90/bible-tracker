@@ -1,4 +1,5 @@
 package com.app.lifetracker
+// Версия: 1.7 (16.12) — исправлена сборка: в [handle] `activity` имеет тип `Activity`, поэтому сообщение идёт через `MainActivity.toastTop`. Откат: DownloadLauncher.kt 1.6.
 // Версия: 1.6 (16.12) — «Проверяем файл…» — верхним тостом страницы (`MainActivity.toast`). Откат: DownloadLauncher.kt 1.5.
 // Версия: 1.5 (24.11) — необязательный параметр `cookies` у [handlePage]/[handle]: вкладка Claude с отдельным профилем WebView отдаёт cookie своего профиля (по умолчанию — общие, как раньше). Откат: DownloadLauncher.kt 1.4.
 // Версия: 1.4 (23.11) — разведка не удалась (размер не получен из-за ошибки) — сразу «В N потоков»: движок при старте разведает файл заново и сам выберет способ; окно только если сервер определённо не отдаёт диапазоны или размер не сообщает. Откат: DownloadLauncher.kt 1.3.
@@ -69,7 +70,7 @@ object DownloadLauncher {
         }
         if (!userAgent.isNullOrBlank()) headers["User-Agent"] = userAgent
         if (!referer.isNullOrBlank() && (referer.startsWith("http://") || referer.startsWith("https://"))) headers["Referer"] = referer
-        activity.toast("Проверяем файл…")
+        MainActivity.toastTop(activity, "Проверяем файл…")
         Thread({
             val p = DownloadEngine.probe(u, headers)
             val name = DownloadLogic.pickFileName(p.contentDisposition ?: contentDisposition, u, p.mime.ifEmpty { mimeType ?: "" })
