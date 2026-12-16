@@ -1,5 +1,6 @@
 /* ===========================================================================
    desk.js
+   Версия: 17.10 (16.12) — нижний левый угол стола: вместо переключателя страниц «‹ N / M ›» — название стола (`deskPageNameBtn`; слово «Проект:»/«Вкладка:» не пишется, плашка на листе убрана; длиннее 10 букв — первые 10 и «…»; нет названия — «Стол N»; красное, пока у проекта нет задач). Нажатие раскрывает вверх список столов (`deskPgPop`: нижний стол списка — первый, как нижний проект во вкладке «Projects»); выбор открывает стол. Больше 12 столов — список прокручивается; сверху и снизу, где есть что прокрутить, виден градиент с покачивающейся стрелкой (`pgHint`). Открывается прокрученным вниз, а если открытый стол не виден — подвозится в середину. Листать столы по-прежнему можно свайпом по пустому месту. Нужен только desk.js (+ sw.js). Откат: desk.js 17.9.
    Версия: 17.9 (15.12) — видео в карточке задачи на столе (плеер `.tf-cardvid`, taskfiles.js 4.0+): двойной щелчок мышью/трекпадом по кадру или кнопкам плеера «брал» карточку (перенос двойным кликом, `carryFromClick`) и гасил сам щелчок — плеер не отзывался, а карточка уезжала за курсором; удержание тоже не должно считаться удержанием карточки. `.tf-cardvid` добавлен в `CARRY_SKIP_SEL` и в `deskHoldIgnored` (как `TASK_GESTURE_IGNORE_SEL` в my.js). Откат: desk.js 17.8.
    Версия: 17.8 (15.12) — все кнопки добавления убраны из нижнего ряда в меню «+» и подписаны словами, без пиктограмм, по алфавиту: «Задача на стол» (`deskAddTaskBtn`, видна, пока есть что добавить), «Запись», «Картинки» (`deskAddImgBtn`), «Карточка, книга, заметка» (`deskAddCardBtn`), «Новая задача», «Собрать задачи проекта» (`deskGatherBtn`, видна, пока есть что собирать). Пункты — `.desk-mi` (раньше `.desk-ib`); идентификаторы кнопок прежние, поэтому обработчики и Ctrl+N (hotkeys.js) работают как раньше; меню закрывается после выбора пункта. «Новая страница» осталась в нижнем ряду. Нужны desk.js и sw.js. Откат: desk.js 17.7.
    Версия: 17.7 (15.12) — у нового проекта, созданного на вкладке задач («Projects»), появляется свой стол. Раньше стол заводил проект себе сам (`ensureProjects`), а в обратную сторону — проект → страница — ничего не происходило, поэтому проект, созданный во вкладке задач, оставался без стола. Теперь `projectAdded(id)` (зовёт my.js, когда у нового проекта появилось название) добавляет страницу с `projectId` этого проекта и режимом «задачи проекта сами встают на стол» (`auto`), ставит её по месту проекта в списке (`syncPageOrder`) и отправляет в облако. Если у проекта страница уже есть — ничего не делает. Нужен my.js 195.4. Откат: desk.js 17.6.
@@ -2044,12 +2045,25 @@ var MAX_ZOOM = 5;
       "#deskTabRoot .desk-dlg-btns{display:flex;justify-content:flex-end;margin-top:8px;}" +
       "#deskTabRoot .desk-dlg-btns button{height:36px;padding:0 16px;margin-left:8px;border-radius:8px;font-size:15px;border:1px solid var(--groove-shadow,rgba(0,0,0,.35));background:#fffef8;color:var(--wood,#5b4a8a);}" +
       "#deskTabRoot .desk-dlg-btns button.ok{background:#7F00FF;border-color:#7F00FF;color:#fff;}" +
-      "#deskTabRoot .desk-pg{flex:0 0 auto;min-width:var(--fab-size,30px);height:var(--fab-size,30px);padding:0 8px;box-sizing:border-box;border-radius:8px;display:flex;align-items:center;justify-content:center;" +
-        "border:1px solid var(--groove-shadow,rgba(0,0,0,.35));background:#fffef8;box-shadow:0 2px 6px rgba(0,0,0,.28);font-size:14px;font-weight:600;pointer-events:none;}" +
-      "#deskTabRoot .desk-proj{position:absolute;left:8px;top:8px;z-index:4;max-width:58%;box-sizing:border-box;padding:2px 9px;border-radius:10px;border:1px solid var(--groove-shadow,rgba(0,0,0,.35));background:#fffef8;color:var(--wood,#5b4a8a);" +
-        "box-shadow:0 1px 4px rgba(0,0,0,.25);font-size:12px;font-weight:600;line-height:18px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;pointer-events:none;display:none;}" +
-      "#deskTabRoot .desk-proj.on{display:block;}" +
-      "#deskTabRoot .desk-proj.empty{color:#ff4d52;border-color:#ff4d52;}" +
+      "#deskTabRoot .desk-ib.desk-pgname{width:auto;min-width:var(--fab-size,30px);padding:0 11px;font-size:14px;font-weight:600;line-height:1;font-family:inherit;white-space:nowrap;}" +
+      "#deskTabRoot .desk-ib.desk-pgname.empty:not(.on){color:#ff4d52;border-color:#ff4d52;}" +
+      "#deskTabRoot .desk-pgpop{position:absolute;left:0;bottom:calc(var(--fab-size,30px) + var(--fab-gap,8px) * 2 + 4px);z-index:7;display:none;box-sizing:border-box;min-width:150px;max-width:calc(100% - 16px);max-height:442px;max-height:min(442px,calc(100% - 90px));\
+        border-radius:10px;border:1px solid var(--groove-shadow,rgba(0,0,0,.35));background:#fffef8;box-shadow:0 2px 8px rgba(0,0,0,.35);overflow:hidden;}" +
+      "#deskTabRoot .desk-pgpop.on{display:flex;flex-direction:column;}" +
+      "#deskTabRoot .desk-pgpop.up{bottom:calc(var(--fab-size,30px) * 2 + var(--fab-gap,8px) * 3 + 4px);}" +
+      "#deskTabRoot .desk-pgpop-list{position:relative;flex:1 1 auto;min-height:0;box-sizing:border-box;padding:4px;overflow-y:auto;-webkit-overflow-scrolling:touch;overscroll-behavior:contain;-ms-touch-action:pan-y;touch-action:pan-y;}" +
+      "#deskTabRoot .desk-pgrow{display:block;width:100%;height:34px;min-height:34px;margin:0 0 2px;padding:0 14px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}" +
+      "#deskTabRoot .desk-pgrow:last-child{margin-bottom:0;}" +
+      "#deskTabRoot .desk-pgpop-hint{position:absolute;left:0;right:0;height:28px;display:none;align-items:center;justify-content:center;color:#7F00FF;pointer-events:none;}" +
+      "#deskTabRoot .desk-pgpop-hint svg{width:20px;height:20px;}" +
+      "#deskTabRoot .desk-pgpop-hint.hup{top:0;background:linear-gradient(#fffef8 35%,rgba(255,254,248,0));align-items:flex-start;}" +
+      "#deskTabRoot .desk-pgpop-hint.hdn{bottom:0;background:linear-gradient(rgba(255,254,248,0),#fffef8 65%);align-items:flex-end;}" +
+      "#deskTabRoot .desk-pgpop.can-up .desk-pgpop-hint.hup{display:flex;}" +
+      "#deskTabRoot .desk-pgpop.can-dn .desk-pgpop-hint.hdn{display:flex;}" +
+      "#deskTabRoot .desk-pgpop-hint.hup svg{-webkit-animation:deskPgNudgeUp 1.1s ease-in-out infinite;animation:deskPgNudgeUp 1.1s ease-in-out infinite;}" +
+      "#deskTabRoot .desk-pgpop-hint.hdn svg{-webkit-animation:deskPgNudgeDn 1.1s ease-in-out infinite;animation:deskPgNudgeDn 1.1s ease-in-out infinite;}" +
+      "@-webkit-keyframes deskPgNudgeUp{0%,100%{-webkit-transform:translateY(2px);}50%{-webkit-transform:translateY(-2px);}}@keyframes deskPgNudgeUp{0%,100%{transform:translateY(2px);}50%{transform:translateY(-2px);}}" +
+      "@-webkit-keyframes deskPgNudgeDn{0%,100%{-webkit-transform:translateY(-2px);}50%{-webkit-transform:translateY(2px);}}@keyframes deskPgNudgeDn{0%,100%{transform:translateY(-2px);}50%{transform:translateY(2px);}}" +
       "#deskTabRoot .desk-sp{flex:1 1 auto;min-width:0;}" +
       "#deskTabRoot .desk-tools{display:flex;flex:0 0 auto;align-items:center;gap:var(--fab-gap,8px);}" +
       "#deskTabRoot .desk-stage{position:relative;flex:1 1 auto;min-height:200px;overflow:hidden;overflow:clip;background:rgba(127,127,127,.13);" +
@@ -2203,7 +2217,6 @@ var MAX_ZOOM = 5;
         '<div class="desk-stage" id="deskStage"><div class="desk-zoom" id="deskZoom"><div class="desk-tex" id="deskTex"></div><div class="desk-texhome" id="deskTexHome"></div><div class="desk-world" id="deskWorld"><div class="desk-sheet" id="deskSheet"></div></div></div>' +
           '<div class="desk-zoom-badge" id="deskZoomBadge">100%</div>' +
           '<div class="desk-empty" id="deskEmpty">Стол пуст.<br>Кнопка «+» — добавить картинки, карточки, книги, заметки и задачи.</div>' +
-          '<div class="desk-proj" id="deskProjLbl"></div>' +
           '<div class="desk-toast" id="deskToast"></div>' +
         '</div>' +
         '<div class="desk-dbar" id="deskDrawBar">' + toolButtonsHtml() +
@@ -2211,6 +2224,9 @@ var MAX_ZOOM = 5;
         '</div>' +
         '<div class="desk-pal" id="deskPalette">' + paletteHtml() + '</div>' +
         '<div class="desk-texpop" id="deskTexPop">' + texPopHtml() + '</div>' +
+        '<div class="desk-pgpop" id="deskPgPop"><div class="desk-pgpop-list" id="deskPgList"></div>' +
+          '<div class="desk-pgpop-hint hup" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M5 15l7-7 7 7"></path></svg></div>' +
+          '<div class="desk-pgpop-hint hdn" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M5 9l7 7 7-7"></path></svg></div></div>' +
         '<div class="desk-plus" id="deskPlusMenu" role="menu">' +
           '<button type="button" class="desk-mi" id="deskAddTaskBtn" role="menuitem" title="Добавить задачу на стол" style="display:none;">Задача на стол</button>' +
           '<button type="button" class="desk-mi" id="deskPlusNote" role="menuitem" title="Запись">Запись</button>' +
@@ -2237,9 +2253,7 @@ var MAX_ZOOM = 5;
           '<div class="desk-pick-foot"><button type="button" id="deskPickClose">Закрыть</button></div>' +
         '</div></div>' +
         '<div class="desk-bar">' +
-          '<button type="button" class="desk-ib" id="deskPrevBtn" title="Предыдущая страница">' + ICON.prev + '</button>' +
-          '<div class="desk-pg" id="deskPageNum"></div>' +
-          '<button type="button" class="desk-ib" id="deskNextBtn" title="Следующая страница">' + ICON.next + '</button>' +
+          '<button type="button" class="desk-ib desk-pgname" id="deskPageNameBtn" title="Выбрать стол" aria-expanded="false"></button>' +
           '<div class="desk-sp"></div>' +
           '<div class="desk-tools" id="deskPageTools">' +
             '<button type="button" class="desk-ib" id="deskDrawBtn" title="Рисование">' + ICON.draw + '</button>' +
@@ -2589,12 +2603,15 @@ var MAX_ZOOM = 5;
   }
 
   function updateBar(){
-    var n = q("deskPageNum");
-    var vn = visibleNum(data.cur);
-    if(n) n.textContent = vn.n + " / " + vn.total;
-    var p = q("deskPrevBtn"), nx = q("deskNextBtn");
-    if(p) p.disabled = stepVisible(data.cur, -1) < 0;
-    if(nx) nx.disabled = stepVisible(data.cur, 1) < 0;
+    var nb = q("deskPageNameBtn"); // 17.10: название стола — вместо переключателя страниц; нажатие открывает список столов
+    if(nb){
+      var full = deskTitle(page());
+      nb.textContent = shortDeskName(full);
+      nb.title = "Стол: " + full + " — выбрать другой";
+      var emp = !page().lst && !!projectName(page()) && !liveTaskCount(page()); // красное название: у проекта на столе нет ни одной задачи
+      nb.className = "desk-ib desk-pgname" + (pgOpen ? " on" : "") + (emp ? " empty" : "");
+    }
+    if(pgOpen) buildPgList();
     var em = q("deskEmpty");
     if(em) em.style.display = (page().items.length || page().marks.length) ? "none" : "";
     var tb = q("deskAddTaskBtn");
@@ -2609,21 +2626,6 @@ var MAX_ZOOM = 5;
     var dpb = q("deskDelPageBtn");
     if(dpb) dpb.title = page().lst ? "Очистить стол вкладки" : "Удалить страницу";
     barPoke(); // кнопки «задачи» / «собрать» могли появиться или исчезнуть
-    // проект этой страницы: плашка слева вверху листа; красная, пока на странице нет ни одной задачи
-    var pl = q("deskProjLbl");
-    if(pl){
-      var pn = projectName(page());
-      if(page().lst){ // 17.0: стол вкладки задач
-        pl.textContent = "Вкладка: " + listName(page());
-        pl.className = "desk-proj on";
-      } else if(pn){
-        pl.textContent = "Проект: " + pn;
-        pl.className = "desk-proj on" + (liveTaskCount(page()) ? "" : " empty");
-      } else {
-        pl.textContent = "";
-        pl.className = "desk-proj";
-      }
-    }
   }
 
   // Полная перерисовка текущей страницы. dir: -1/1 — направление листания для короткой анимации, 0 — без неё.
@@ -2695,6 +2697,7 @@ var MAX_ZOOM = 5;
     saveViewNow(); // вид страницы, которую покидаем
     endPlace();
     if(texOpen) setTexOpen(false);
+    if(pgOpen) setPgOpen(false);
     data.cur = n;
     selId = null; selMark = null;
     saveSoon();
@@ -3847,7 +3850,7 @@ var MAX_ZOOM = 5;
   }
   function setPalette(on){
     paletteOpen = !!on;
-    if(paletteOpen) texOpen = false; // два окошка над рядом разом не нужны
+    if(paletteOpen){ texOpen = false; if(pgOpen) setPgOpen(false); } // два окошка над рядом разом не нужны
     syncDrawUi();
   }
   function setTool(k){
@@ -4137,6 +4140,7 @@ var MAX_ZOOM = 5;
     on = !!on;
     if(on && texOpen){ texOpen = false; syncTexUi(); }
     if(on && paletteOpen){ paletteOpen = false; syncDrawUi(); }
+    if(on && pgOpen) setPgOpen(false);
     plusOpen = on;
     menu.className = "desk-plus" + (on ? " on" : "") + (drawOpen ? " up" : "");
     btn.className = "desk-ib" + (on ? " on" : "");
@@ -4175,6 +4179,111 @@ var MAX_ZOOM = 5;
       if(isTextCard(it)) noteOpen(it.id);
     });
   }
+  // ---- 17.10: название стола слева внизу и список столов, раскрывающийся вверх
+  var pgOpen = false;
+  function deskTitle(pg){ // полное название стола: у вкладки — её название, у проекта — название проекта; нет названия — «Стол N»
+    var n = pg && pg.lst ? listName(pg) : projectName(pg);
+    n = String(n || "").replace(/^\s+|\s+$/g, "");
+    if(n) return n;
+    var idx = pg ? data.pages.indexOf(pg) : -1;
+    return "Стол " + visibleNum(idx < 0 ? data.cur : idx).n;
+  }
+  function shortDeskName(n){ // длиннее 10 букв — первые 10 и многоточие
+    var a = Array.from ? Array.from(String(n)) : String(n).split("");
+    if(a.length <= 10) return String(n);
+    return a.slice(0, 10).join("").replace(/\s+$/, "") + "…";
+  }
+  function pgHint(){ // стрелки-подсказки: есть что прокрутить вверх / вниз
+    var pop = q("deskPgPop"), list = q("deskPgList");
+    if(!pop || !list) return;
+    var up = list.scrollTop > 2, dn = list.scrollTop + list.clientHeight < list.scrollHeight - 2;
+    pop.classList.toggle("can-up", up);
+    pop.classList.toggle("can-dn", dn);
+  }
+  function buildPgList(){ // нижний стол списка — первый (как нижний проект во вкладке «Projects»), выше — следующие
+    var list = q("deskPgList");
+    if(!list || !data) return;
+    var html = "";
+    for(var i = data.pages.length - 1; i >= 0; i--){
+      var pg = data.pages[i];
+      if(pageHidden(pg)) continue;
+      html += '<button type="button" class="desk-mi desk-pgrow' + (i === data.cur ? " on" : "") + '" data-pg="' + esc(pg.id) + '">' + esc(deskTitle(pg)) + '</button>';
+    }
+    var keep = list.scrollTop;
+    list.innerHTML = html;
+    list.scrollTop = keep;
+    pgHint();
+  }
+  function placePgPop(){
+    var pop = q("deskPgPop"), btn = q("deskPageNameBtn"), root = rootEl();
+    if(!pop || !btn || !root) return;
+    var rr = root.getBoundingClientRect(), br = btn.getBoundingClientRect(), gap = 8;
+    var left = br.left - rr.left;
+    left = Math.max(gap, Math.min(rr.width - pop.offsetWidth - gap, left));
+    pop.style.left = Math.round(left) + "px";
+  }
+  function setPgOpen(on){
+    var pop = q("deskPgPop"), btn = q("deskPageNameBtn");
+    if(!pop || !btn) return;
+    on = !!on;
+    if(on){
+      if(texOpen){ texOpen = false; syncTexUi(); }
+      if(paletteOpen){ paletteOpen = false; syncDrawUi(); }
+      if(plusOpen) setPlusOpen(false);
+      if(closeFontUi) closeFontUi();
+    }
+    pgOpen = on;
+    pop.className = "desk-pgpop" + (on ? " on" : "") + (drawOpen ? " up" : "");
+    btn.className = btn.className.replace(/\s+on\b/g, "") + (on ? " on" : "");
+    btn.setAttribute("aria-expanded", on ? "true" : "false");
+    if(!on) return;
+    var list = q("deskPgList");
+    if(list) list.scrollTop = 0;
+    buildPgList();
+    placePgPop();
+    if(list){
+      list.scrollTop = list.scrollHeight; // сначала видны нижние столы; остальные — прокруткой вверх
+      var cur = list.querySelector(".desk-pgrow.on");
+      if(cur && (cur.offsetTop < list.scrollTop || cur.offsetTop + cur.offsetHeight > list.scrollTop + list.clientHeight)){
+        list.scrollTop = Math.max(0, cur.offsetTop - (list.clientHeight - cur.offsetHeight) / 2); // открытый стол вне видимой части — подвозим его
+      }
+    }
+    pgHint();
+  }
+  function bindPgPop(){
+    var btn = q("deskPageNameBtn"), pop = q("deskPgPop"), list = q("deskPgList"), st = stageEl(), root = rootEl();
+    if(!btn || !pop || !list) return;
+    btn.addEventListener("click", function(e){ e.stopPropagation(); setPgOpen(!pgOpen); });
+    list.addEventListener("scroll", pgHint, false);
+    list.addEventListener("click", function(e){
+      var n = e.target;
+      while(n && n !== list){
+        if(n.getAttribute && n.hasAttribute("data-pg")){
+          var pg = localPage(n.getAttribute("data-pg")), idx = pg ? data.pages.indexOf(pg) : -1;
+          setPgOpen(false);
+          if(idx >= 0 && idx !== data.cur) gotoPage(idx, idx > data.cur ? 1 : -1);
+          return;
+        }
+        n = n.parentNode;
+      }
+    });
+    if(st){ // касание самого стола закрывает список
+      var closePg = function(){ if(pgOpen) setPgOpen(false); };
+      st.addEventListener("touchstart", closePg, true);
+      st.addEventListener("mousedown", closePg, true);
+    }
+    var bar = root ? root.querySelector(".desk-bar") : null;
+    if(bar){
+      bar.addEventListener("click", function(e){ // другая кнопка ряда — список закрывается
+        var n = e.target;
+        while(n && n !== bar){ if(n === btn) return; n = n.parentNode; }
+        if(pgOpen) setPgOpen(false);
+      }, true);
+      var px0 = 0;
+      bar.addEventListener("touchstart", function(e){ if(e.touches && e.touches.length) px0 = e.touches[0].clientX; }, true);
+      bar.addEventListener("touchmove", function(e){ if(pgOpen && e.touches && e.touches.length && Math.abs(e.touches[0].clientX - px0) > 10) setPgOpen(false); }, true); // ряд поехал — список не над кнопкой
+    }
+  }
   function setTexOpen(on){
     on = !!on;
     if(on){
@@ -4182,6 +4291,7 @@ var MAX_ZOOM = 5;
       if(closeFontUi) closeFontUi();
     }
     if(on) setPlusOpen(false);
+    if(on && pgOpen) setPgOpen(false);
     texOpen = on;
     if(!on && texDelArm){ texDelArm = ""; if(texDelTimer){ clearTimeout(texDelTimer); texDelTimer = null; } texRebuildPop(); }
     syncTexUi();
@@ -5289,8 +5399,7 @@ var MAX_ZOOM = 5;
   function bindShell(){
     bindStage();
     var fileInput = q("deskFileInput");
-    q("deskPrevBtn").addEventListener("click", function(){ var sp = stepVisible(data.cur, -1); if(sp >= 0) gotoPage(sp, -1); });
-    q("deskNextBtn").addEventListener("click", function(){ var sn = stepVisible(data.cur, 1); if(sn >= 0) gotoPage(sn, 1); });
+    bindPgPop();
     q("deskAddPageBtn").addEventListener("click", addPage);
     bindPlus();
     q("deskAddTaskBtn").addEventListener("click", openTaskPick);
@@ -5407,6 +5516,7 @@ var MAX_ZOOM = 5;
     paletteOpen = false;
     texOpen = false;
     plusOpen = false;
+    pgOpen = false;
     texDelArm = "";
     texShown = ""; texLay = ""; texPos = ""; texReq++; // слой #deskTex создаётся заново — прежние «уже показано» больше не верны (баг 14.7: после выхода со стола фон не возвращался)
     barTouch = false;
