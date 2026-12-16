@@ -1,5 +1,6 @@
 /* ===========================================================================
    today.js
+   Версия: 28.4 (16.12) — сплошная лента дней: (1) когда включён фильтр карточек (кнопка-фильтр внизу, хоть один вид снят), соседние дни, в которых нечего показать, не выводятся совсем — ни заголовок дня, ни строка «В этот день ничего не отмечено» (день сам появляется, как только в нём есть видимая фильтром карточка; без фильтра пустые дни показываются как раньше); сдвиги ленты (`contOffset`, первый видимый блок) считаются только по показанным дням. (2) Карточки больше не «ездят» во время листания: фоновая сверка соседних дней (`contRefreshSoon`), удержание позиции (`holdCheck`, он двигал прокрутку) и подгрузка дней ждут, пока палец на экране или лента ещё едет по инерции (`contUserBusy`), и выполняются сразу после остановки. Откат: today.js 28.3.
    Версия: 28.3 (16.12) — сплошная лента: карточки соседних дней, свёрнутые вручную после «Развернуть все», больше не раскрываются сами при каждом обновлении дня (синхронизация, правка, отметка). «Развернуть все» раскрывает карточку один раз (`allSeen`); раскрываются только карточки, которых на экране ещё не было (новые подгруженные дни). Нужны today.js и sw.js. Откат: today.js 28.2, sw.js v0.39.673.
    Версия: 28.2 (16.12) — сплошная лента на большом экране: (1) убран последний принудительный разрыв колонки — перед «Сегодня» (пустое место в конце колонки прошлого дня); длинная карточка ИПКД при включённой ленте продолжается в следующей колонке, а не прыгает в неё целиком. (2) Лента больше не уезжает вбок, когда прошлые дни меняют высоту после подгрузки (картинки, карточки задач, погода): позиция первой видимой карточки удерживается (`holdCheck`). (3) На большом экране прошлые дни больше не подгружаются сами после открытия: «Сегодня» стоит с начала первой колонки, пока не потянуть ленту вправо — тогда прошлое дописывается перед ним, а заголовок «Сегодня» остаётся в своей колонке. (4) Выбор «сплошная лента» снова запоминается после перезапуска (не был объявлен ключ настройки). Нужны today.js и sw.js. Откат: today.js 28.1, sw.js v0.39.665.
    Версия: 28.1 (16.12) — на большом экране в режиме «Сплошная лента дней» пропали пустые места: прошлые дни больше не начинают каждый свою колонку (`break-before:column` убран с `.today-cont-day.is-prev`), а идут сплошным потоком, как будущие; принудительный разрыв остался только перед заголовком сегодняшнего дня, чтобы «Сегодня» открывалось с первой колонки и подгрузка прошлого не перекладывала сегодня и будущие. При подгрузке прошлого на месте держится первая видимая карточка (`contKeep`), а не левый край целого дня. Производительность прежняя: новых обходов ленты нет, карточка ищется только внутри уже найденного блока. Откат: today.js 28.0.
@@ -3558,6 +3559,9 @@
   var CONT_KEY = "todayContinuous_v1";
   var CONT_MAX_NEXT = 31, CONT_MAX_PREV = 92, CONT_BATCH = 2, CONT_PART = 4;
   var CONT_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="3.5" width="14" height="4.5" rx="1.2"></rect><rect x="5" y="10" width="14" height="4.5" rx="1.2"></rect><path d="M12 17v4"></path><path d="M9.5 19l2.5 2.5 2.5-2.5"></path></svg>';
+  var contTouch = 0, contTouchAt = 0, contLastScroll = 0; // палец на ленте / время последней прокрутки: пока лента едет, её не перекладываем
+  function contTouching(){ return contTouch > 0 && (nowMs() - contTouchAt) < 4000; } // потерянный touchend не должен остановить ленту навсегда
+  function contUserBusy(){ return contTouching() || (nowMs() - contLastScroll) < 180; }
   var contPrev = [], contNext = [], contAnchor = -1, contW = 0, contTimer = 0, contIdle = 0, contRefTimer = 0, contBusy = false;
   // режим держится в памяти, localStorage — только чтобы запомнить его: при переполненном хранилище setItem бросает QuotaExceededError,
   // и если читать режим оттуда, кнопка «не нажимается» (27.1)
@@ -3594,8 +3598,12 @@
   }
   // сколько занимают прошлые дни перед показанным (по высоте или по ширине)
   function contOffset(){
-    var t = document.getElementById("todayTitle"), first = contPrev[contPrev.length - 1];
-    if(!t || !first || !first.isConnected) return 0;
+    var t = document.getElementById("todayTitle"), first = null;
+    for(var q = contPrev.length - 1; q >= 0 && !first; q--){ // самый дальний из показанных: скрытые фильтром пустые дни размера не имеют
+      var ps = contPrev[q];
+      if(ps && ps.isConnected && ps.getClientRects().length) first = ps;
+    }
+    if(!t || !first) return 0;
     var a = first.getBoundingClientRect(), b = t.getBoundingClientRect();
     return Math.max(0, Math.round(hOn() ? b.left - a.left : b.top - a.top));
   }
@@ -3611,7 +3619,7 @@
     list.push(t, document.getElementById(AUTO_ID));
     list = list.concat(contNext);
     for(var i = 0; i < list.length && !block; i++){
-      if(!list[i] || !list[i].isConnected) continue;
+      if(!list[i] || !list[i].isConnected || !list[i].getClientRects().length) continue; // скрытый фильтром пустой день пропускаем
       var r = list[i].getBoundingClientRect();
       if(horiz ? r.right > view.left + 1 : r.bottom > view.top + 1) block = list[i];
     }
@@ -3638,6 +3646,10 @@
   }
   function holdCheck(){
     holdFrame = 0;
+    if(hold && contUserBusy()){ // двигать прокрутку под пальцем или во время инерции нельзя: лента дёрнется — попробуем, когда остановится
+      if(!holdFrame) holdFrame = setTimeout(holdCheck, 200);
+      return;
+    }
     var h = hold;
     if(h && hOn() && h.sc === hostEl() && h.sc.clientWidth === h.w){
       for(var i = 0; i < h.list.length; i++){
@@ -3698,16 +3710,25 @@
     if(on){ contAnchor = contAnchorTs(); contBind(); relayout(); contSchedule(0); }
     else relayout();
   }
+  // фильтр включён, а в дне нечего показать — день не выводится совсем (заголовок и «ничего не отмечено» тоже)
+  function contVisible(sec){
+    var hide = !!(sec._flt && !sec._has);
+    var now = sec.style.display === "none";
+    if(hide !== now) sec.style.display = hide ? "none" : "";
+  }
   // наполнить блок соседнего дня (блок уже в документе: my.js ищет карточки задач по всей странице)
   function contFill(sec){
     var ts = Number(sec.getAttribute("data-ts")), box = sec._box;
     withDay(ts, function(){
       var res = autoHtml(collectAuto());
-      if(box._sig === res.html) return;
+      sec._flt = fltAnyOff(); // внутри withDay: «только для сегодня» виды на прошлых днях не считаются
+      if(box._sig === res.html){ contVisible(sec); return; }
       box._sig = res.html;
       box._evs = res.evs;
       box.innerHTML = res.html.split(' id="' + NOW_ID + '"').join("");
-      sec._empty.style.display = res.html && box.querySelector(".tc,.today-auto-diary") ? "none" : "";
+      sec._has = !!(res.html && box.querySelector(".tc,.today-auto-diary"));
+      sec._empty.style.display = sec._has ? "none" : "";
+      contVisible(sec);
       // у ключей карточек — свой день: раскрытие в одном дне не трогает другой
       Array.prototype.forEach.call(box.querySelectorAll(".tc[data-k]"), function(f){
         var k = f.getAttribute("data-k");
@@ -3799,6 +3820,7 @@
   function contCheck(){
     contTimer = 0;
     if(!contOn() || contBusy || !grid()) return;
+    if(contTouching()){ contSchedule(250); return; } // палец на ленте: вставка дней оборвала бы жест
     var next = contNext.length < CONT_MAX_NEXT && contNeed(false), prev = contPrev.length < CONT_MAX_PREV && (!hOn() || contPrev.length > 0 || contPastAsked) && contNeed(true);
     if(!next && !prev) return;
     var ok = false;
@@ -3812,6 +3834,7 @@
   }
   // подгружаем, когда прокрутка притихла: вставка во время разгона пальцем обрывала бы его
   function contOnScroll(){
+    contLastScroll = nowMs();
     if(contBusy || !contOn()) return;
     if(contIdle) clearTimeout(contIdle);
     contIdle = setTimeout(function(){ contIdle = 0; holdCheck(); contCheck(); }, 90);
@@ -3846,6 +3869,10 @@
     if(h && !h._todayContB){
       h._todayContB = 1;
       contBindPast(h);
+      h.addEventListener("touchstart", function(){ contTouch++; contTouchAt = nowMs(); }, { passive: true });
+      var contUp = function(e){ contTouch = (e && e.touches) ? e.touches.length : 0; };
+      h.addEventListener("touchend", contUp, { passive: true });
+      h.addEventListener("touchcancel", contUp, { passive: true });
       h.addEventListener("scroll", contOnScroll, { passive: true });
       // всё, что может изменить высоту карточек без подгрузки: изменения разметки, загрузка картинок и видео, конец раскрытия
       ["load", "loadedmetadata", "transitionend"].forEach(function(n){ h.addEventListener(n, holdSoon, true); });
@@ -3859,6 +3886,7 @@
     function part(){
       contRefTimer = 0;
       if(!contOn() || !grid()) return;
+      if(contUserBusy()){ contRefTimer = setTimeout(part, 220); return; } // лента едет — сверка после остановки, карточки на ходу не перекладываем
       var all = contPrev.concat(contNext), ae = document.activeElement;
       var some = all.slice(from, from + CONT_PART);
       contBusy = true;
