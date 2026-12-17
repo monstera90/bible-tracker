@@ -1,6 +1,7 @@
 /* ===========================================================================
    taskfiles.js
    Файлы, прикреплённые к задачам и заметкам: видео и любые другие (архивы, документы, звук и т.д.).
+   Версия: 6.2 (17.12)
    Версия: 6.1 (17.12) — место просмотра и стоп-кадры видео передаются на другие устройства аккаунта. Нужен my.js 198.4.
    Версия: 6.0 (17.12) — ролик по ссылке: (1) в полосе кнопок появилась «шестерёнка» качества (`linkQuality`): плеер перезагружается с того же места со своими родными кнопками, качество выбирается в его меню (из кода сервис задавать качество не даёт); слева сверху остаются «галочка» (вернуть кнопки приложения, без перезагрузки), «на весь экран» и «стоп»; (2) стоп-кадр заполняет всю карточку (класс `tf-frozen-link`). Нужен components.css 29.0. Откат: taskfiles.js 5.11 и components.css 28.18.
    Версия: 5.11 (16.12) — ролик по ссылке: (1) пауза/играть и остров показывали не то, что делает плеер: ждали сообщение `infoDelta`, а плеер присылает `infoDelivery`, поэтому место и состояние не обновлялись, а время досчитывалось само; (2) при масштабе стола кадр отставал от карточки — слой получает тот же масштаб и переставляется сразу при правке стиля предков; (3) скруглены углы окна; (4) касания по видео на столе идут столу — щипок меняет размер карточки, за кадр она перетаскивается. Нужны desk.js 18.8, components.css 28.18, sw.js. Откат: taskfiles.js 5.10.
@@ -834,6 +835,7 @@
 
   var urlCache = {};   // id → blob-url кадра видео
   var thumbQueue = Promise.resolve();
+  var THUMB_MAX = 1280, THUMB_EXT = ".hq.jpg"; // новое имя — старые мелкие обложки пересоздаются сами
 
   function makeVideoThumb(file) {
     return new Promise(function (resolve) {
@@ -857,25 +859,25 @@
         try {
           var w = v.videoWidth, h = v.videoHeight;
           if (!w || !h) { fin(null); return; }
-          var s = Math.min(1, 192 / Math.max(w, h)), c = document.createElement("canvas");
+          var s = Math.min(1, THUMB_MAX / Math.max(w, h)), c = document.createElement("canvas");
           c.width = Math.max(1, Math.round(w * s)); c.height = Math.max(1, Math.round(h * s));
           c.getContext("2d").drawImage(v, 0, 0, c.width, c.height);
-          c.toBlob(function (b) { fin(b); }, "image/jpeg", 0.72);
+          c.toBlob(function (b) { fin(b); }, "image/jpeg", 0.9);
         } catch (e) { fin(null); }
       };
       v.src = url;
     });
   }
   function readThumb(id) {
-    return getThumbDir().then(function (dir) { return dir.getFileHandle(id + ".jpg", { create: false }); }).then(function (fh) { return fh.getFile(); }).catch(function () { return null; });
+    return getThumbDir().then(function (dir) { return dir.getFileHandle(id + THUMB_EXT, { create: false }); }).then(function (fh) { return fh.getFile(); }).catch(function () { return null; });
   }
   function saveThumb(id, blob) {
-    return getThumbDir().then(function (dir) { return dir.getFileHandle(id + ".jpg", { create: true }); }).then(function (fh) {
+    return getThumbDir().then(function (dir) { return dir.getFileHandle(id + THUMB_EXT, { create: true }); }).then(function (fh) {
       return fh.createWritable();
     }).then(function (w) { return w.write(blob).then(function () { return w.close(); }); }).catch(function () {});
   }
   function removeThumb(id) {
-    return getThumbDir().then(function (dir) { return dir.removeEntry(id + ".jpg").catch(function () {}); }).catch(function () {});
+    return getThumbDir().then(function (dir) { return Promise.all([THUMB_EXT, ".jpg"].map(function (x) { return dir.removeEntry(id + x).catch(function () {}); })); /* ".jpg" — прежняя мелкая обложка */ }).catch(function () {});
   }
   // Blob-url кадра видео: из кэша на диске, иначе делаем кадр (по одному за раз — несколько видеодекодеров разом телефон не любит)
   function getThumbUrl(id) {
@@ -887,7 +889,7 @@
         return getFileById(id).then(function (file) {
           if (!file) return null;
           return makeVideoThumb(file).then(function (blob) {
-            if (blob) saveThumb(id, blob);
+            if (blob) removeThumb(id).then(function () { saveThumb(id, blob); }); // заодно убираем прежнюю мелкую
             return blob;
           });
         });
@@ -926,7 +928,7 @@
     var wraps = root.querySelectorAll('.task-file-wrap[data-file-id]:not([data-file-ready])');
     for (var i = 0; i < wraps.length; i++) hydrateOne(wraps[i]);
     var lws = root.querySelectorAll('.task-link-wrap[data-vid]:not([data-file-ready])');
-    for (var j = 0; j < lws.length; j++) { lws[j].setAttribute("data-file-ready", "1"); try { tryRemountLinkPlayer(lws[j]); showFrozen(lws[j]); } catch (eL) {} }
+    for (var j = 0; j < lws.length; j++) { lws[j].setAttribute("data-file-ready", "1"); try { var li = lws[j].querySelector("img"); if (li) bindLinkThumb(li, lws[j].getAttribute("data-vid")); tryRemountLinkPlayer(lws[j]); showFrozen(lws[j]); } catch (eL) {} }
   }
   // Файл появился/пропал (пришёл по Wi-Fi или из облака, удалён): перерисовать его квадратики
   var changeListeners = [];
@@ -1673,7 +1675,7 @@
   // Видео остаётся развёрнутым в карточке, пока не нажат «стоп». Сам плеер при этом долго не живёт: на паузе дольше FREEZE_MS
   // (или когда запустили другое видео, карточка ушла с экрана) он освобождается, а вместо него — картинка последнего кадра с названием.
   // Что развёрнуто — в localStorage (только это устройство): «вид|id|задача» → { title, img, ar, ts }.
-  var FROZEN_KEY = "tf_frozen_v1", FROZEN_MAX = 12, FREEZE_MS = 20000, FROZEN_W = 640;
+  var FROZEN_KEY = "tf_frozen_v1", FROZEN_MAX = 12, FREEZE_MS = 20000, FROZEN_W = 960;
   function frozenKey(kind, id, task) { return kind + "|" + id + "|" + (task || ""); }
   var frozenCache = null;
   function frozenAll() {
@@ -1733,7 +1735,7 @@
       var k = Math.min(1, FROZEN_W / v.videoWidth), c = document.createElement("canvas");
       c.width = Math.max(1, Math.round(v.videoWidth * k)); c.height = Math.max(1, Math.round(v.videoHeight * k));
       c.getContext("2d").drawImage(v, 0, 0, c.width, c.height);
-      return c.toDataURL("image/jpeg", 0.72);
+      return c.toDataURL("image/jpeg", 0.8);
     } catch (e) { return ""; }
   }
   function rememberCard(cv) {
@@ -1772,7 +1774,7 @@
     var img = stage.querySelector("img"), title = stage.querySelector(".tf-frozen-title");
     title.textContent = rec.title || (link ? "Видео по ссылке" : baseName(name));
     function cover() { // кадр не сняли — обложка с квадратика
-      if (link) { var c = wrap.querySelector("img"); if (c) img.src = c.src; return; }
+      if (link) { img.src = linkThumbUrl(id); bindLinkThumb(img, id); return; }
       getThumbUrl(id).then(function (u) { if (u) img.src = u; }, function () {});
     }
     if (rec.img) img.src = rec.img; else cover();
@@ -2693,7 +2695,23 @@
   var linkVid = null;   // { vid, list, taskId, stage, view, frame, card, cur, dur, state, playing, … }
   var linkSeq = 0;
 
-  function linkThumbUrl(id) { return "https://i.ytimg.com/vi/" + encodeURIComponent(id) + "/hqdefault.jpg"; }
+  // от лучшей обложки к запасной: не у каждого ролика есть крупные
+  var LINK_THUMBS = ["maxresdefault", "hq720", "sddefault", "hqdefault"], linkThumbAt = {};
+  function linkThumbUrl(id) { return "https://i.ytimg.com/vi/" + encodeURIComponent(id) + "/" + LINK_THUMBS[linkThumbAt[id] || 0] + ".jpg"; }
+  // нет такого размера — ошибка или серая заглушка 120×90: берём следующий
+  function bindLinkThumb(img, id) {
+    function next() {
+      var at = LINK_THUMBS.findIndex(function (n) { return img.src.indexOf("/" + n + ".") >= 0; });
+      if (at < 0 || at >= LINK_THUMBS.length - 1) { img.style.display = "none"; return; }
+      if (global.navigator && global.navigator.onLine === false) { img.style.display = "none"; return; }
+      linkThumbAt[id] = Math.max(linkThumbAt[id] || 0, at + 1);
+      img.src = linkThumbUrl(id);
+    }
+    function check() { if (img.naturalWidth <= 120) next(); }
+    img.addEventListener("error", next);
+    img.addEventListener("load", check);
+    if (img.complete && img.getAttribute("src")) { if (img.naturalWidth) check(); else next(); }
+  }
   function linkWatchUrl(id, list, sec) {
     return "https://www." + VBASE + ".com/watch?v=" + encodeURIComponent(id) + (list ? "&list=" + encodeURIComponent(list) : "") + (sec > 0 ? "&t=" + Math.floor(sec) + "s" : "");
   }
@@ -2708,7 +2726,7 @@
   function linkSquareHtml(vid, side, start, list) {
     return '<span class="task-img-wrap task-file-wrap task-link-wrap' + (side ? ' task-img-side-item' : '') + '" data-vid="' + esc(vid) +
       '" data-vid-start="' + (start > 0 ? Math.floor(start) : 0) + '" data-vid-list="' + esc(list || "") + '" title="Видео по ссылке">' +
-      '<img src="' + esc(linkThumbUrl(vid)) + '" alt="" onerror="this.style.display=\'none\'">' +
+      '<img src="' + esc(linkThumbUrl(vid)) + '" alt="">' +
       '<span class="task-file-play">' + PLAY_SVG + '</span></span>';
   }
 
