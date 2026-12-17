@@ -1,4 +1,5 @@
 /* hotkeys.js
+   Версия: 1.8 (17.12) — правый Alt (и AltGr) теперь работает как левый: Alt+1…Alt+0 переключали столы только левым Alt. Причина: с правым Alt клавиатура/раскладка отдаёт AltGraph (а на Windows ещё и «ложный» Ctrl), и комбинация приходила как `ctrl+alt+…` или вообще без Alt. Теперь состояние Alt отслеживается по физическим клавишам AltLeft/AltRight, AltGraph считается Alt, «ложный» Ctrl от него отбрасывается. Откат: hotkeys.js 1.7.
    Версия: 1.7 (15.12) — Ctrl+N на экране «Все задачи проекта»: новая задача проекта. Там своя кнопка «+» (`#taskProjectCreateFab`, my.js `openTaskNextPicker`; общая `#taskAddFab` на этом экране скрыта), и клавиша её не находила — ничего не происходило. Теперь нажимается именно она, как пальцем (новая задача привязана к проекту, прокрутка к ней, фокус); работает и когда курсор в строке задачи. Остальные экраны не менялись. Откат: hotkeys.js 1.6.
    Версия: 1.6 (06.12) — горячие клавиши с буквами (Ctrl+N, Ctrl+F) теперь работают и на русской/украинской раскладке: если `ev.key` не латинская буква/цифра, берётся физическая клавиша из `ev.code` (`keyOfEvent`). Раньше на «Столе» (и на вкладках задач) Ctrl+N при включённой кириллице приходил как «ctrl+т», не находился в реестре и ничего не делал. Откат: hotkeys.js 1.5.
    Версия: 1.5 (06.12) — Ctrl+N на вкладке «Стол»: новая задача (нажимает кнопку «Новая задача» `#deskNewTaskBtn`, как палец; desk.js 14.0). Работает и когда на столе выбрана карточка (при выборе панель с кнопкой скрыта, поэтому видимость кнопки не проверяется — достаточно, что стол на экране) и когда курсор в карточке задачи; пока на столе открыто окно (выбор карточки, выбор задачи, ввод текста) — клавиша ничего не делает. Откат: hotkeys.js 1.4.
@@ -41,13 +42,29 @@
     ["ctrl", "alt", "shift", "meta"].forEach(function(m){ if(parts.indexOf(m) !== -1) mods.push(m); });
     return mods.concat([key]).join("+");
   }
+  // Правый Alt (AltGr): `ev.altKey` у него бывает false (раскладка считает его третьим уровнем), на Windows он приходит как Ctrl+Alt. Поэтому: AltGraph = Alt, Ctrl от AltGr отбрасываем,
+  // а для цифр дополнительно помним, что физическая клавиша Alt (AltLeft/AltRight) сейчас зажата.
+  var altHeld = false;
+  function trackAlt(ev, down){
+    var c = ev.code || "", k = ev.key || "";
+    if(c === "AltRight" || c === "AltLeft" || k === "Alt" || k === "AltGraph") altHeld = down;
+  }
+  window.addEventListener("keydown", function(ev){ trackAlt(ev, true); }, true);
+  window.addEventListener("keyup", function(ev){ trackAlt(ev, false); }, true);
+  window.addEventListener("blur", function(){ altHeld = false; });
+  document.addEventListener("visibilitychange", function(){ altHeld = false; });
   function comboOfEvent(ev){
     var mods = [];
-    if(ev.ctrlKey) mods.push("ctrl");
-    if(ev.altKey) mods.push("alt");
+    var gr = !!(ev.getModifierState && ev.getModifierState("AltGraph"));
+    var key = keyOfEvent(ev);
+    var ctrl = !!ev.ctrlKey && !gr;
+    var alt = !!ev.altKey || gr;
+    if(!alt && !ctrl && !ev.metaKey && altHeld && /^[0-9]$/.test(key)) alt = true;
+    if(ctrl) mods.push("ctrl");
+    if(alt) mods.push("alt");
     if(ev.shiftKey) mods.push("shift");
     if(ev.metaKey) mods.push("meta");
-    return mods.concat([keyOfEvent(ev)]).join("+");
+    return mods.concat([key]).join("+");
   }
   // Клавиша события. На русской/украинской и других не латинских раскладках `ev.key` для Ctrl+N — «т», для Ctrl+F — «а», и комбинация не находилась в реестре
   // (клавиша «ничего не делала»). Физическая клавиша (`ev.code`: KeyN, Digit1) от раскладки не зависит — берём букву/цифру из неё, если `key` не латинская буква или цифра.

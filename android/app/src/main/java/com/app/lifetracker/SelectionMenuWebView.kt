@@ -1,4 +1,5 @@
 package com.app.lifetracker
+// Версия: 2.4 (17.12) — hotkeyForwarder пересылает и Alt+0…Alt+9 (переключение столов) с вкладок-сайтов. Откат: SelectionMenuWebView.kt 2.3.
 // Версия: 2.3 (14.12) — Ctrl+Пробел (и Ctrl+Shift+Пробел) с физической клавиатуры не отдаётся странице: WebView забирал нажатие себе, и Android (13+) не переключал раскладку. Откат: SelectionMenuWebView.kt 2.2.
 // Версия: 2.2 (30.11) — удержание пальца на месте дольше долгого нажатия сообщает слушателю (`onLongPress`), если у вида задан `eraseSink` (вкладки-сайты): так круговое меню может убрать элемент страницы, а не только выделенный текст (ElementEraser.kt, SiteSelectionMenu 1.4). У видов без `eraseSink` (вкладка Claude) поведение прежнее. Откат: SelectionMenuWebView.kt 2.1.
 // Версия: 2.1 (16.11) — hotkeyForwarder: Ctrl+стрелки / Ctrl+1…9 / Ctrl+F с физической клавиатуры из WebView сайта уходят странице приложения. Откат: SelectionMenuWebView.kt 2.0.
@@ -68,7 +69,11 @@ open class SelectionMenuWebView(context: Context) : WebView(context) {
     var hotkeyForwarder: ((String) -> Unit)? = null
 
     private fun hotkeyComboOf(ev: KeyEvent): String? {
-        if (!ev.isCtrlPressed || ev.isAltPressed || ev.isMetaPressed) return null
+        if (ev.isMetaPressed) return null
+        if (ev.isAltPressed && !ev.isCtrlPressed && !ev.isShiftPressed) {
+            return if (ev.keyCode in KeyEvent.KEYCODE_0..KeyEvent.KEYCODE_9) "alt+" + (ev.keyCode - KeyEvent.KEYCODE_0) else null
+        }
+        if (!ev.isCtrlPressed || ev.isAltPressed) return null
         val key = when (ev.keyCode) {
             KeyEvent.KEYCODE_DPAD_LEFT -> "arrowleft"
             KeyEvent.KEYCODE_DPAD_RIGHT -> "arrowright"

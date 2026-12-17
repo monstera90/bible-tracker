@@ -1,4 +1,5 @@
 package com.app.lifetracker
+// Версия: 22.7 (17.12) — горячие клавиши (Ctrl/Alt + …) работают сразу, без нажатия на содержимое вкладки: если клавиатурный фокус Android не у главного WebView (после касаний язычков, вкладок-сайтов, окон), фокус возвращается ему до разбора нажатия (`dispatchKeyEvent`). Откат: MainActivity.kt 22.6.
 // Версия: 22.6 (16.12) — короткие сообщения приложения (`toast`) показываются верхним тостом страницы (`window.LTShortToast`), а не системным Toast внизу экрана; системный остаётся запасным (страница не готова, приложение не на экране). Статический `MainActivity.toastTop(ctx, text)` — для кода вне окна (AutoCommit, ClaudeTab). Откат: MainActivity.kt 22.5.
 // Версия: 22.5 (16.12) — главный WebView: mediaPlaybackRequiresUserGesture = false, чтобы встроенный плеер ролика по ссылке (taskfiles.js 5.7) запускался сам на Android 16. Откат: MainActivity.kt 22.4.
 // Версия: 22.4 (15.12) — `shouldInterceptRequest` передаёт серверу веб-части заголовки запроса (нужен Range для `./__tf/<id>/...`: перемотка видео из файлов задач, WebAssetServer 1.3). Откат: MainActivity.kt 22.3.
@@ -812,6 +813,20 @@ class MainActivity : ComponentActivity() {
     fun focusPageView() {
         if (isDestroyed) return
         if (!webView.hasFocus()) webView.requestFocus()
+    }
+
+    /**
+     * Горячие клавиши с Ctrl/Alt: если фокус не у WebView и не в поле ввода (после касаний язычков фокус часто «никуда»), отдаём его главному WebView до разбора нажатия —
+     * иначе первое нажатие терялось, пока не коснёшься содержимого вкладки. Фокус в WebView сайта или в поле ввода не трогаем.
+     */
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        if (event.action == KeyEvent.ACTION_DOWN && (event.isCtrlPressed || event.isAltPressed) &&
+            ::webView.isInitialized && !isDestroyed && pageTrusted
+        ) {
+            val f = currentFocus
+            if (f == null || (f !is android.webkit.WebView && f !is android.widget.EditText)) webView.requestFocus()
+        }
+        return super.dispatchKeyEvent(event)
     }
 
     /**
