@@ -1,5 +1,6 @@
 /* ===========================================================================
    itemcards.js
+   Версия: 57.6 (17.12) — карточки погоды на экране «Сегодня» (и на экране дня): если погоду одного места смотрели дважды с промежутком меньше часа, показывается только более свежая карточка (`weatherMarks`, `WX_DEDUP_MS`); журнал просмотров не меняется, просмотры с промежутком больше часа и разные места остаются отдельными карточками. Нужны itemcards.js и sw.js. Откат: itemcards.js 57.5, sw.js v0.39.680.
    Версия: 57.5 (16.12) — предупреждения («Карточек пока нет», «Не удалось собрать PDF», «Заметка не найдена», «Закладка не найдена», «Будильник работает только в приложении» и др.) показываются верхним тостом приложения (`window.ltSay`, my.js 198.1), а не окном `alert()`. Откат: itemcards.js 57.4.
    Версия: 57.4 (14.12) — карточка «Мой дневник» в виджете рабочего стола прячется, если на экране «Сегодня» уже есть запись дневника за сегодня (непустой текст): `widgetFace` для `datenote` отдаёт `last` — сегодняшний день, если запись есть (`diaryDayToday`, читает `todayDiaryEntries_v1` напрямую, как today.js); оболочка (QrPriority.kt 6.5) сравнивает его с текущим днём, поэтому после полуночи карточка возвращается сама. Откат: itemcards.js 57.3.
    Версия: 57.3 (11.12) — нажатие на карточку «Мой дневник» в виджете рабочего стола открывает экран «Сегодня» (вкладка set2s_20), а не создаёт заметку дня. Окно ярлыка, открытое нажатием на виджет (`runScannedCode`), помечает нажатие (`widgetTapRun`); `openTodayFromScan` в этом случае зовёт оболочку с служебным id `todayscreen` (`TODAY_SCREEN_ID`, проходит проверку оболочки: 4–32 букв и цифр), а my.js `openCardFromNative` по нему переключает вкладку на «Сегодня». Скан QR-кода «Мой дневник» камерой и нажатие на карточку в сетке «QR-коды» не менялись — по-прежнему создают заметку дня. Откат: itemcards.js 57.2.
@@ -3002,6 +3003,7 @@ var PENDING_CLIMB_KEY = "pendingScanClimb_v1"; // очередь «окно яр
   var WX_LOG_KEY = "itemCardsWeatherLog_v1"; // [{id, at, title, lat, lon, s}] — s: снимок погоды (res из loadWeather, урезанный до 4 дней)
   var WX_LOG_MAX = 250, WX_LOG_DAYS = 120, WX_LOG_PENDING_MS = 180000; // запись без снимка (погода не загрузилась) через 3 минуты стирается
   var WX_RATIO = 2.113; // ширина / высота карточки задачи (modals.css --tc-ratio)
+  var WX_DEDUP_MS = 3600000; // просмотры погоды одного места ближе часа друг к другу — на экране «Сегодня» одна карточка, свежая
   function wxLogRaw(){
     try{ var a = JSON.parse(localStorage.getItem(WX_LOG_KEY) || "[]"); return Array.isArray(a) ? a : []; }catch(e){ return []; }
   }
@@ -3081,8 +3083,14 @@ var PENDING_CLIMB_KEY = "pendingScanClimb_v1"; // очередь «окно яр
   function weatherMarks(dayTs){
     var d = new Date(Number(dayTs) || Date.now()), out = [];
     var start = new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime(), end = new Date(d.getFullYear(), d.getMonth(), d.getDate() + 1).getTime();
-    wxLogRaw().forEach(function(r){
-      if(!r || !r.s || !r.s.f || !r.s.f.current) return;
+    // дубли: два просмотра погоды одного места с промежутком меньше часа — остаётся более свежий (проверка по всему журналу, чтобы граница суток не рвала пару)
+    var all = wxLogRaw().filter(function(r){ return r && r.s && r.s.f && r.s.f.current; });
+    function wxPlace(r){ return (isFinite(Number(r.lat)) && isFinite(Number(r.lon)) && (Number(r.lat) || Number(r.lon))) ? Number(r.lat).toFixed(2) + "," + Number(r.lon).toFixed(2) : String(r.title || "").toLowerCase(); }
+    all = all.filter(function(r){
+      var k = wxPlace(r), at = Number(r.at) || 0;
+      return !all.some(function(o){ return o !== r && wxPlace(o) === k && (Number(o.at) || 0) > at && (Number(o.at) || 0) - at < WX_DEDUP_MS; });
+    });
+    all.forEach(function(r){
       var at = Number(r.at) || 0;
       if(at < start || at >= end) return;
       out.push({ id: String(r.id), at: at, html: weatherCardHtml(r.title, r.s, at) });
