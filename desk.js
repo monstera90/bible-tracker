@@ -1,5 +1,6 @@
 /* ===========================================================================
    desk.js
+   Версия: 19.0 (17.12) — `listDesks`, `setPage`, `placeNearVideos`: размещение присланного видео на выбранном столе рядом с другими видео. Нужен my.js 199.0. Откат: desk.js 18.9.
    Версия: 18.9 (17.12) — быстрое переключение между столами: Alt+1…Alt+9 открывают стол с этим номером (столы нумеруются так же, как «Стол N»: по порядку проектов, столы скрытых вкладок не считаются). Нет стола с таким номером — клавиша ничего не делает; столов больше девяти — остальные открываются вручную из списка. Клавиши работают, пока «Стол» на экране и открыто окно настроек; пока открыто окно стола (выбор карточки/задачи, ввод текста) или курсор в поле ввода — не срабатывают. Регистрация — через `HotkeysMod` (hotkeys.js). Нужен только desk.js (+ sw.js). Откат: desk.js 18.8.
    Версия: 18.8 (16.12) — видео по ссылке в карточке задачи: касания по нему обрабатывает стол, как по самой карточке (щипок меняет размер, за кадр карточка перетаскивается). Нужен taskfiles.js 5.11. Откат: desk.js 18.7.
 Версия: 18.7 (16.12) — у карточки задачи на столе убрана угловая точка размера: размер меняется щипком. У картинок и прочих предметов точка осталась. Откат: desk.js 18.6.
@@ -1648,6 +1649,50 @@ var MAX_ZOOM = 5;
     }
     if(!bulkPlace){ saveNow(); updateBar(); } // пачка автоматических карточек сохраняется один раз в конце (placeProjectTasks)
     return it.id;
+  }
+  // 19.0: «Поместить видео на стол» (my.js). Список видимых столов: сначала проекты, потом вкладки
+  function listDesks(){
+    if(!data) data = loadData();
+    ensureListPages(); ensureProjects(false); syncPageOrder();
+    var out = [], tabs = [];
+    for(var i = 0; i < data.pages.length; i++){
+      var pg = data.pages[i];
+      if(pageHidden(pg)) continue;
+      (pg.lst ? tabs : out).push({ id: pg.id, name: deskTitle(pg), lst: pg.lst || "", projectId: pg.projectId || null });
+    }
+    return out.concat(tabs);
+  }
+  // какой стол открыть (до или вместо перерисовки вкладки)
+  function setPage(pageId){
+    if(!data) data = loadData();
+    for(var i = 0; i < data.pages.length; i++){
+      if(data.pages[i].id !== pageId) continue;
+      saveViewNow();
+      data.cur = i;
+      persist();
+      return true;
+    }
+    return false;
+  }
+  // карточка задачи на открытом столе: ближайшее свободное место у самой нижней видеокарточки; видео нет — обычное место новой задачи. Вид — на неё
+  function placeNearVideos(taskId){
+    if(!data || !rootEl()) return false;
+    var sz = stageSize(), its = page().items, near = null, low = -Infinity, i;
+    for(i = 0; i < its.length; i++){
+      var o = its[i];
+      if(o.type !== "task" || o.taskId === taskId || !tasksApi.hasVideo(o.taskId) || !(sz.w > 0)) continue;
+      var r = rectOf(o, sz.w, sz.h);
+      if(r.y + r.h > low){ low = r.y + r.h; near = { x: (r.x + r.w / 2) / sz.w, y: (r.y + r.h / 2) / sz.w }; }
+    }
+    if(!onDeskTaskIds()[taskId]) addTaskItem(taskId, null, false, near);
+    var it = findItem("k" + taskId), vs = viewSize();
+    if(!it) return false;
+    var rc = rectOf(it, sz.w, sz.h);
+    Z.tx = vs.w / 2 - (rc.x + rc.w / 2) * Z.z;
+    Z.ty = vs.h / 2 - (rc.y + rc.h / 2) * Z.z;
+    applyZoom(true);
+    saveViewNow();
+    return true;
   }
   function closeTaskPick(){
     var o = q("deskTaskPick");
@@ -6149,6 +6194,9 @@ var MAX_ZOOM = 5;
 
   return {
     renderSettingsTabDesk: renderSettingsTabDesk,
+    listDesks: listDesks,       // my.js 199.0: столы для «Поместить видео на стол»
+    setPage: setPage,
+    placeNearVideos: placeNearVideos,
     projectAdded: projectAdded, // my.js 195.4: создан новый проект — завести ему страницу стола
     tasksChanged: tasksChanged, // my.js: задачи изменились (выполнены/удалены) — убрать их карточки со стола, перерисовать изменившиеся
     relayoutTasks: relayoutTasks, // my.js: общий вид карточек задач изменился (размер шрифта/значков) — пересчитать размеры карточек на столе

@@ -1,6 +1,7 @@
 /* ===========================================================================
    my.js
    Основная логика приложения «График чтения Библии»
+    Версия: 199.0 (17.12) — при «Поделиться» mp4 есть пункт «Поместить видео на стол»: выбор стола (проекты и вкладки), задача с видео встаёт рядом с другими видеокарточками. Нужны desk.js 19.0 и sw.js. Откат: my.js 198.4 и desk.js 18.9.
     Версия: 198.4 (17.12) — место просмотра и стоп-кадры видео синхронизируются между устройствами аккаунта (раздел «ВИДЕО: МЕСТО И СТОП-КАДР»; ветки `playpos`, `playview`, по облаку и Wi-Fi). Нужен taskfiles.js 6.1. Откат: my.js 198.3 и taskfiles.js 6.0.
     Версия: 198.3 (16.12)
     Версия: 198.2 (16.12) — окно книги на столе: ряд кнопок ридера и ползунок «Аа» стоят у нижнего края окна и не уезжают с текстом (`dockDeskReaderRow`). Нужны my.js, desk.js 18.5 (+ sw.js). Откат: my.js 198.1 и desk.js 18.4.
@@ -8094,6 +8095,14 @@
       if(taskDeleteBtnShownOn(body)) return true; // уже показан (сработал и жест строки)
       try{ if(navigator.vibrate) navigator.vibrate(12); }catch(e){}
       return taskShowDeleteBtn(body, g.onDelete);
+    },
+    // 199.0: в задаче есть видео (файл или ссылка на ролик) — рядом с такими карточками стол кладёт новое видео
+    hasVideo: function(id){
+      var t = getTaskById(id), text = String(t && t.c && t.c.text || "");
+      if(/youtu\.be\/|youtube\.com\//i.test(text)) return true;
+      var re = /\u27e6[^|\u27e6\u27e7]+\|([^\u27e6\u27e7]+)\u27e7/g, m;
+      while((m = re.exec(text))) if(TaskFiles.kindOf(m[1]) === "tvideo") return true;
+      return false;
     },
     // ползунок «Аа» на столе: размер шрифта ЗАДАЧ (общий для всего приложения, тот же, что у «Аа» на вкладках задач); возвращает sync()
     fontBind: function(popup, bar){
@@ -32857,6 +32866,36 @@
     assignFileToInput(document.getElementById("srtFileInput"), file);
   }
 
+  // «Поместить видео на стол» (199.0): список столов (проекты и вкладки), затем задача с этим видео и её карточка на выбранном столе
+  function openSharedVideoDeskPick(file){
+    var desks = Desk.listDesks();
+    if(!desks.length){ showShortToast("Нет ни одного стола.", 4000); return; }
+    openSharedFileActionList("На какой стол поместить видео?", desks.map(function(d){
+      return { label: d.lst ? d.name + " (вкладка)" : d.name, onClick: function(){ putSharedVideoOnDesk(file, d); } };
+    }), true);
+  }
+  function putSharedVideoOnDesk(file, desk){
+    function fail(e){
+      var msg = e && e.message ? e.message : e;
+      if(window.Debug) window.Debug.log("Видео на стол: " + msg);
+      showShortToast("Не удалось поместить видео на стол: " + msg, 5000);
+    }
+    showShortToast("Сохраняю видео «" + file.name + "»…", 2500);
+    TaskFiles.addFile(file).then(function(res){
+      // сначала открываем стол, потом заводим задачу: так автоматическая раскладка не успеет положить карточку сама
+      if(!Desk.setPage(desk.id)) desk = { id: null, lst: "", projectId: null };
+      openSettingsTabDirect("set2s_14");
+      setTimeout(function(){
+        try{
+          var id;
+          if(desk.lst){ id = createTask(desk.lst); setTaskText(id, res.token); }
+          else id = deskTasksApi.createInboxTask(res.token, deskTasksApi.projectAlive(desk.projectId) ? desk.projectId : null);
+          Desk.placeNearVideos(id);
+        }catch(e){ fail(e); }
+      }, 100);
+    }).catch(fail);
+  }
+
   // Диалог выбора одного из нескольких действий для расшаренного файла — список СТОЛБИКОМ
   // (.mdeditor-cleanup-actions-list в components.css), а не пара кнопок в ряд, как у обычных
   // диалогов-подтверждений выше: сейчас у .mp4 всего один пункт, но список специально сделан
@@ -32865,7 +32904,7 @@
   // (.mdeditor-cleanup-overlay/-card/-title), что и у остальных диалогов этого файла — добавляется
   // прямо в settingsModalBox, поэтому окно настроек должно быть уже открыто к моменту вызова (см.
   // handleSharedFile).
-  function openSharedFileActionList(title, items){
+  function openSharedFileActionList(title, items, scroll){
     if(!settingsModalBox) return;
     var overlay = document.createElement("div");
     overlay.className = "mdeditor-cleanup-overlay";
@@ -32876,7 +32915,7 @@
     }).join("");
     card.innerHTML =
       '<div class="mdeditor-cleanup-title">' + escapeHtml(title) + '</div>' +
-      '<div class="mdeditor-cleanup-actions-list">' + itemsHtml + '</div>' +
+      '<div class="mdeditor-cleanup-actions-list' + (scroll ? ' notepick-list' : '') + '">' + itemsHtml + '</div>' +
       '<div class="mdeditor-cleanup-actions" style="margin-top:10px;">' +
         '<button type="button" class="mdeditor-cleanup-cancel" id="sharedFileActionCancel">Отмена</button>' +
       '</div>';
@@ -32924,7 +32963,8 @@
     if(/\.mp4$/.test(lower)){
       openSettingsModal();
       openSharedFileActionList("Видео \u00AB" + file.name + "\u00BB — что сделать?", [
-        { label: "Извлечение субтитров", onClick: function(){ openSharedSubtitleExtract(file); } }
+        { label: "Извлечение субтитров", onClick: function(){ openSharedSubtitleExtract(file); } },
+        { label: "Поместить видео на стол", onClick: function(){ openSharedVideoDeskPick(file); } }
       ]);
       return;
     }
