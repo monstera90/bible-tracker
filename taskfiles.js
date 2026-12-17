@@ -1,6 +1,7 @@
 /* ===========================================================================
    taskfiles.js
    Файлы, прикреплённые к задачам и заметкам: видео и любые другие (архивы, документы, звук и т.д.).
+   Версия: 6.1 (17.12) — место просмотра и стоп-кадры видео передаются на другие устройства аккаунта. Нужен my.js 198.4.
    Версия: 6.0 (17.12) — ролик по ссылке: (1) в полосе кнопок появилась «шестерёнка» качества (`linkQuality`): плеер перезагружается с того же места со своими родными кнопками, качество выбирается в его меню (из кода сервис задавать качество не даёт); слева сверху остаются «галочка» (вернуть кнопки приложения, без перезагрузки), «на весь экран» и «стоп»; (2) стоп-кадр заполняет всю карточку (класс `tf-frozen-link`). Нужен components.css 29.0. Откат: taskfiles.js 5.11 и components.css 28.18.
    Версия: 5.11 (16.12) — ролик по ссылке: (1) пауза/играть и остров показывали не то, что делает плеер: ждали сообщение `infoDelta`, а плеер присылает `infoDelivery`, поэтому место и состояние не обновлялись, а время досчитывалось само; (2) при масштабе стола кадр отставал от карточки — слой получает тот же масштаб и переставляется сразу при правке стиля предков; (3) скруглены углы окна; (4) касания по видео на столе идут столу — щипок меняет размер карточки, за кадр она перетаскивается. Нужны desk.js 18.8, components.css 28.18, sw.js. Откат: taskfiles.js 5.10.
    Версия: 5.10 (16.12) — ролик по ссылке: (1) был звук без картинки — слой с плеером `#tfLinkHost` лежал под окном настроек (z-index 900 против 1000), теперь поверх него (1000), а когда карточку закрывает окно/диалог или окно настроек закрыто, слой уезжает за экран (`linkCovered`); (2) у плеера нет своих кнопок — теперь управление как у видео из файла: кнопки поверх кадра (играть/пауза, перемотка, время, на весь экран, стоп), нажатие по кадру — пауза/играть, панель прячется через 2,6 с игры; родные кнопки плеера сервиса выключены (`controls=0`); (3) кадр в карточке того же размера, что стоп-кадр `.tf-frozen` (`--tfv-h`), поэтому развёрнутая карточка не меняет высоту при заморозке и запуске; через 20 с паузы плеер освобождается, остаётся обложка с названием, нажатие — с того же места (5.9). Нужны components.css 28.17, sw.js. Откат: taskfiles.js 5.9.
@@ -1479,19 +1480,135 @@
   function posSaveRaw(id, t, d) {
     try {
       if (!id || !(t >= 0) || !isFinite(d) || d < 0) return;
+      var nv = (t < 1 || d <= 0 || t >= d - 2) ? 0 : Math.round(t * 10) / 10; // начало или конец — начинать заново
+      // этот плеер с прошлой записи не сдвинулся — не затираем более свежее место с другого устройства
+      if (posSeen[id] !== undefined && Math.abs(posSeen[id] - nv) < 1) return;
       var o = posLoad();
-      if (t < 1 || d <= 0 || t >= d - 2) delete o[id]; // начало или конец — начинать заново
-      else {
-        o[id] = [Math.round(t * 10) / 10, Math.round(d), Date.now()];
-        var keys = Object.keys(o);
-        if (keys.length > POS_MAX) {
-          keys.sort(function (a, b) { return (o[a][2] || 0) - (o[b][2] || 0); });
-          for (var i = 0; i < keys.length - POS_MAX; i++) delete o[keys[i]];
-        }
-      }
-      global.localStorage.setItem(POS_KEY, JSON.stringify(o));
+      if (nv === 0 && !o[id]) return;
+      o[id] = [nv, Math.round(d), Date.now(), 1]; // 0 храним: «с начала» тоже передаётся
+      posStore(o);
+      posSeen[id] = nv;
+      posQueue(id);
     } catch (e) {}
   }
+  function posStore(o) {
+    var keys = Object.keys(o);
+    if (keys.length > POS_MAX) {
+      keys.sort(function (a, b) { return (o[a][2] || 0) - (o[b][2] || 0); });
+      for (var i = 0; i < keys.length - POS_MAX; i++) delete o[keys[i]];
+    }
+    global.localStorage.setItem(POS_KEY, JSON.stringify(o));
+  }
+  // место, выбранное не плеером (окно «Видео в задаче»)
+  function noteLinkPos(videoId, sec) {
+    try {
+      var id = "v:" + videoId, o = posLoad(), old = o[id];
+      if (!(sec >= 0) || (old && Math.abs(old[0] - sec) < 1)) return;
+      o[id] = [Math.floor(sec), old ? old[1] : 0, Date.now(), 1];
+      posStore(o);
+      posSeen[id] = Math.floor(sec);
+      posQueue(id);
+    } catch (e) {}
+  }
+
+  // ---- передача места и стоп-кадров между устройствами аккаунта: ветки "playpos" (часто, мелкие) и "playview" (редко, с кадром)
+  var SYNC_AT_KEY = "tf_syncat_v1", POS_SEND_MS = 10000;
+  var posSeen = {}, posSentAt = {}, posTimers = {}, frozenSeen = {}, syncAtCache = null;
+  function syncAt() {
+    if (!syncAtCache) {
+      try { syncAtCache = JSON.parse(global.localStorage.getItem(SYNC_AT_KEY) || "{}") || {}; } catch (e) { syncAtCache = {}; }
+    }
+    return syncAtCache;
+  }
+  function syncAtStore() { try { global.localStorage.setItem(SYNC_AT_KEY, JSON.stringify(syncAt())); } catch (e) {} }
+  function recId(key) { return String(key).replace(/[.#$\[\]\/\u0000-\u001f\u007f]/g, "_"); }
+  function stateSend(branch, key, content, t) {
+    try {
+      var id = recId(key);
+      content.k = key;
+      if (!deps.stateSave || !deps.stateSave(branch, id, content, t)) return;
+      syncAt()[branch + "/" + id] = t;
+      syncAtStore();
+    } catch (e) {}
+  }
+  function posSend(key) {
+    clearTimeout(posTimers[key]);
+    delete posTimers[key];
+    var m = posLoad()[key];
+    if (!m) return;
+    posSentAt[key] = Date.now();
+    stateSend("playpos", key, { p: m[0], d: m[1] }, m[2] || 1);
+  }
+  function posQueue(key) {
+    var wait = (posSentAt[key] || 0) + POS_SEND_MS - Date.now();
+    if (wait <= 0) posSend(key);
+    else if (!posTimers[key]) posTimers[key] = setTimeout(function () { posSend(key); }, wait);
+  }
+  function posFlushSend() { Object.keys(posTimers).forEach(posSend); }
+  function frozenSend(key, rec) {
+    stateSend("playview", key, rec ? { title: rec.title, img: rec.img, ar: rec.ar } : { off: 1 }, rec ? (rec.ts || 1) : Date.now());
+  }
+  function applyPos(c, t) {
+    var o = posLoad(), old = o[c.k];
+    if (old && (old[2] || 0) > t) return;
+    o[c.k] = [Number(c.p) || 0, Number(c.d) || 0, t, 1];
+    posStore(o);
+    clearTimeout(posTimers[c.k]);
+    delete posTimers[c.k];
+    var p = o[c.k][0];
+    if (cardVid && !cardVid.dead && cardVid.id === c.k && cardVid.video.paused && cardVid.video.readyState >= 1) {
+      posSeen[c.k] = p;
+      try { cardVid.video.currentTime = p; } catch (e) {}
+    }
+    // плеер по ссылке на паузе — в стоп-кадр: при запуске начнёт с нового места
+    if (linkVid && !linkVid.dead && "v:" + linkVid.vid === c.k && !linkVid.playing && !fsElement()) {
+      linkVid.gotInfo = false;
+      freezeLinkPlayer();
+    }
+  }
+  function applyFrozen(c, t) {
+    var key = c.k, part = String(key).split("|"), o = frozenAll(), old = o[key];
+    if (old && (old.ts || 0) > t) return;
+    var drop = function (k) { delete o[k]; delete frozenSeen[k]; frozenViews(k).forEach(removeStageFrom); };
+    if (c.off) { if (old) { drop(key); frozenStore(); } return; }
+    if (part[2]) { // в карточке одно развёрнутое видео — остаётся более свежее
+      var newer = false;
+      Object.keys(o).forEach(function (k) {
+        if (k === key || k.split("|")[2] !== part[2]) return;
+        if ((o[k].ts || 0) > t) newer = true; else drop(k);
+      });
+      if (newer) return;
+    }
+    o[key] = { title: c.title || "", img: c.img || "", ar: c.ar || 0, ts: t };
+    frozenViews(key).forEach(removeStageFrom);
+    frozenStore();
+    showFrozenAll(part[0], part[1]);
+  }
+  // записи хранилища движка: { id, c, t, dead }
+  function applyState(branch, records) {
+    var at = syncAt(), changed = false;
+    (records || []).forEach(function (r) {
+      if (!r || r.dead || !r.c || typeof r.c.k !== "string") return;
+      var ak = branch + "/" + r.id;
+      if (r.t <= (at[ak] || 0)) return;
+      at[ak] = r.t;
+      changed = true;
+      try { if (branch === "playpos") applyPos(r.c, r.t); else applyFrozen(r.c, r.t); }
+      catch (e) { log("sync: " + (e && e.message ? e.message : e)); }
+    });
+    if (changed) syncAtStore();
+  }
+  // после сверки с облаком: отправить то, чего там ещё нет (накоплено до обновления или без синхронизации)
+  function resyncState(branch, records) {
+    var have = {};
+    (records || []).forEach(function (r) { have[r.id] = true; });
+    var o = branch === "playpos" ? posLoad() : frozenAll();
+    Object.keys(o).forEach(function (k) {
+      if (have[recId(k)]) return;
+      if (branch === "playpos") posSend(k); else frozenSend(k, o[k]);
+    });
+  }
+  function resetState() { syncAtCache = {}; syncAtStore(); }
   // при загрузке метаданных переходит на сохранённое место (один раз на <video>)
   function posRestore(id, v) {
     try {
@@ -1521,6 +1638,7 @@
         if (cardVid && !cardVid.dead) { posSaveVideo(cardVid.id, cardVid.video); rememberCard(cardVid); }
         if (linkVid && !linkVid.dead) linkPosPersist(linkVid, true);
         if (viewer && viewer.posId) { var m = viewer.overlay.querySelector("video"); if (m) posSaveVideo(viewer.posId, m); }
+        posFlushSend();
       } catch (e) {}
     };
     global.addEventListener("pagehide", flush);
@@ -1564,11 +1682,11 @@
     }
     return frozenCache;
   }
-  function frozenStore() {
+  function frozenStore(send) {
     var o = frozenAll(), keys = Object.keys(o);
     if (keys.length > FROZEN_MAX) {
       keys.sort(function (a, b) { return (o[a].ts || 0) - (o[b].ts || 0); });
-      for (var i = 0; i < keys.length - FROZEN_MAX; i++) delete o[keys[i]];
+      for (var i = 0; i < keys.length - FROZEN_MAX; i++) { delete o[keys[i]]; if (send) frozenSend(keys[i], null); }
     }
     try { global.localStorage.setItem(FROZEN_KEY, JSON.stringify(o)); }
     catch (e) { // место кончилось — храним без картинок
@@ -1580,10 +1698,17 @@
     }
   }
   function frozenPut(kind, id, task, data) {
-    var o = frozenAll(), key = frozenKey(kind, id, task), old = o[key] || {};
-    if (task) Object.keys(o).forEach(function (k) { if (k !== key && k.split("|")[2] === task) delete o[k]; }); // в карточке одно развёрнутое видео
-    o[key] = { title: data.title || old.title || "", img: data.img || old.img || "", ar: data.ar || old.ar || 0, ts: Date.now() };
-    frozenStore();
+    var o = frozenAll(), key = frozenKey(kind, id, task), old = o[key];
+    var sig = [data.title || "", data.img ? data.img.length + ":" + data.img.slice(-64) : "", data.ar || 0].join("|");
+    if (old && data.img && frozenSeen[key] === sig) return; // тот же кадр этого устройства — не затираем более свежий с другого
+    frozenSeen[key] = sig;
+    if (task) Object.keys(o).forEach(function (k) { if (k !== key && k.split("|")[2] === task) { delete o[k]; frozenSend(k, null); } }); // в карточке одно развёрнутое видео
+    var prev = old || {};
+    var rec = { title: data.title || prev.title || "", img: data.img || prev.img || "", ar: data.ar || prev.ar || 0, ts: Date.now() };
+    if (old && old.title === rec.title && old.img === rec.img && old.ar === rec.ar) { frozenStore(true); return; }
+    o[key] = rec;
+    frozenStore(true);
+    frozenSend(key, rec);
   }
   function frozenViews(key) {
     return Array.prototype.filter.call(document.querySelectorAll(".tf-frozen"), function (el) { return el.getAttribute("data-frozen") === key; });
@@ -1597,7 +1722,9 @@
   function frozenForget(kind, id, task) {
     var key = frozenKey(kind, id, task);
     delete frozenAll()[key];
+    delete frozenSeen[key];
     frozenStore();
+    frozenSend(key, null);
     frozenViews(key).forEach(removeStageFrom);
   }
   function grabFrame(v) {
@@ -1856,7 +1983,7 @@
     unlockOrientation(cv);
     try { islandEnd(cv); } catch (e1) {}
     if (activePlayer === cv) activePlayer = null;
-    try { posSaveVideo(cv.id, cv.video); } catch (e1b) {} // «стоп» запоминает место
+    try { posSaveVideo(cv.id, cv.video); posFlushSend(); } catch (e1b) {} // «стоп» запоминает место
     try { cv.video.pause(); cv.video.removeAttribute("src"); cv.video.load(); } catch (e2) {}
     revokeLater(cv.url);
     if (cv.stage.parentNode) cv.stage.parentNode.removeChild(cv.stage);
@@ -2073,7 +2200,7 @@
         if (cv.wants) { parkCardPlayer(cv); return; } // играло — не останавливаем, играет дальше в скрытом контейнере
         scheduleLost(); return;
       }
-      posSaveVideo(id, video);
+      posSaveVideo(id, video); posFlushSend();
       cv.wants = false; paint(); showBar(); island(true);
       rememberCard(cv); armFreeze();
     });
@@ -2799,7 +2926,8 @@
 
   // место: сначала запись самой задачи (в т.ч. 0 = «с начала»), потом локальная, потом время из ссылки
   function linkPosGet(taskId, vid) {
-    var v = null;
+    var v = null, m = posLoad()["v:" + vid];
+    if (m && m[3]) return m[0]; // с временем записи: общее для устройств аккаунта
     try { if (taskId && deps.videoPosGet) v = deps.videoPosGet(taskId, vid); } catch (e) {}
     if (typeof v === "number" && isFinite(v) && v >= 0) return v;
     var l = posGet("v:" + vid);
@@ -2843,7 +2971,7 @@
     if (playing && !was) { activePlayer = lv; pauseAudios(null); linkIsland(lv, true); }
     else if (!playing && was) {
       if (activePlayer === lv) activePlayer = null;
-      linkPosPersist(lv, true);
+      linkPosPersist(lv, true); posFlushSend();
       if (lv.state === 0) { try { islandEnd(lv); } catch (e1) {} } else linkIsland(lv, true);
     } else if (playing) {
       linkIsland(lv, false);
@@ -2941,7 +3069,7 @@
     clearTimeout(lv.lostT); clearInterval(lv.listenT); clearTimeout(lv.watchT1); clearTimeout(lv.watchT2);
     clearInterval(lv.tickT); clearTimeout(lv.idleT);
     try { if (lv.ro) lv.ro.disconnect(); } catch (e00) {}
-    try { linkPosPersist(lv, true); } catch (e0) {}
+    try { linkPosPersist(lv, true); posFlushSend(); } catch (e0) {}
     try { var fe0 = fsElement(); if (fe0 && (fe0 === lv.frame || fe0 === document.getElementById(LINK_HOST_ID))) { exitFs(); nativeFsMode(""); } } catch (e1) {}
     try { islandEnd(lv); } catch (e2) {}
     if (activePlayer === lv) activePlayer = null;
@@ -3167,6 +3295,10 @@
     // перенос файлов из OPFS в папку приложения (при старте в APK запускается сам); Promise<{running, total, moved, failed}>
     migrate: migrateToNative,
     migrationState: function () { return { running: migration.running, total: migration.total, moved: migration.moved, failed: migration.failed }; },
+    applyState: applyState,
+    resyncState: resyncState,
+    resetState: resetState,
+    noteLinkPos: noteLinkPos,
     // где лежат файлы: "native" (папка приложения) или "opfs" (браузер без оболочки)
     storage: function () { return nativeOn() ? "native" : "opfs"; },
     // файлы из архива экспорта (имя «<id>__<имя>»): добавляет недостающие и регистрирует для синхронизации; Resolve: сколько добавлено

@@ -1,6 +1,7 @@
 /* ===========================================================================
    my.js
    Основная логика приложения «График чтения Библии»
+    Версия: 198.4 (17.12) — место просмотра и стоп-кадры видео синхронизируются между устройствами аккаунта (раздел «ВИДЕО: МЕСТО И СТОП-КАДР»; ветки `playpos`, `playview`, по облаку и Wi-Fi). Нужен taskfiles.js 6.1. Откат: my.js 198.3 и taskfiles.js 6.0.
     Версия: 198.3 (16.12)
     Версия: 198.2 (16.12) — окно книги на столе: ряд кнопок ридера и ползунок «Аа» стоят у нижнего края окна и не уезжают с текстом (`dockDeskReaderRow`). Нужны my.js, desk.js 18.5 (+ sw.js). Откат: my.js 198.1 и desk.js 18.4.
    Версия: 198.1 (16.12) — сообщения вместо `alert()` — тост вверху окна: `window.ltSay(текст)` (тот же `showShortToast`, что и у остальных сообщений приложения; без `ltSay` — прежний `alert`). Заменены короткие предупреждения («Отметьте хотя бы один пункт…», «Не удалось собрать архив…»); длинные важные (синхронизация отключена, файлы не вошли в архив) остались окнами. Откат: my.js 198.0.
@@ -868,6 +869,7 @@
     map[videoId] = Math.floor(sec);
     task.c.vpos = map;
     saveTaskData(id, task.c);
+    if(window.TaskFiles && TaskFiles.noteLinkPos) TaskFiles.noteLinkPos(videoId, sec);
     return true;
   }
   function videoUrlAt(v, sec){
@@ -4655,6 +4657,10 @@
     "desk": true,                           // 02.12: раскладка «Стола» (desk.js 7.0, раздел «СТОЛ: СИНХРОНИЗАЦИЯ…» ниже),
                                              // /syncs/<syncId>/desk/<id> = {c,t} — по записи на страницу и запись порядка; свой цикл
                                              // движка, в общий state НЕ подмешивается (как personalTasks/settings/goals)
+    "playpos": true,                        // 17.12: место просмотра видео (раздел «ВИДЕО: МЕСТО И СТОП-КАДР»), свой цикл движка
+    "playpos_meta": true,
+    "playview": true,                       // 17.12: стоп-кадры развёрнутых видео
+    "playview_meta": true,
     "desk_meta": true,                      // маячок того же store (<name>_meta, см. «personalTasks_meta» выше)
     "claudeInbox": true,                    // 05.12: «ящик запросов агенту» (раздел «ЯЩИК ЗАПРОСОВ АГЕНТУ» рядом с claudeRemoteHandle),
                                              // /syncs/<syncId>/claudeInbox/<id задачи> = {t, n} — крошечные записи, которые основное устройство
@@ -5052,6 +5058,7 @@
       deskTasksChanged(); // слияние с облаком могло принести задачи, отмеченные выполненными на другом устройстве
       retryUnresolvedYoutubeLinks();
       touchDeviceRegistry(); // отмечаемся живым устройством для реестра файлов
+      videoStateSyncSoon(3500); // место и стоп-кадры видео
       deskCloudSyncSoon(3500); // раскладка «Стола» (desk.js 7.0): pull → сверка → push, чужие страницы — на стол
       socketsCloudSyncSoon(3500); // «Розетки»: настройки и карточки с других устройств
       diaryCloudSyncSoon(3500); // записи «Что произошло» с других устройств
@@ -5112,6 +5119,7 @@
     doCloudSync();
     personalShadowCloudSyncSoon(3000); // шаг 6: догнать теневой store личных задач (накопленные офлайн правки)
     deskCloudSyncSoon(3500); // раскладка «Стола»: правки, сделанные без сети
+    videoStateSyncSoon(3500);
     socketsCloudSyncSoon(3500); // «Розетки»: правки, сделанные без сети
     diaryCloudSyncSoon(3500); // записи «Что произошло»: правки, сделанные без сети
     if(MdEditor && MdEditor.retryNotesPushOnReconnect) MdEditor.retryNotesPushOnReconnect();
@@ -5225,6 +5233,7 @@
     try{ drainWidgetMood(); }catch(e){} // настроения, отмеченные кнопками карточки «Как настроение?» в виджете
     widgetsFeedTouch(); // карточки «задачи» и «события календаря» в виджетах: время ушло вперёд
     try{ deskCloudSyncSoon(1500); }catch(e){} // раскладка «Стола» с других устройств
+    try{ videoStateSyncSoon(1000); }catch(e){}
     try{ socketsCloudSyncSoon(1500); }catch(e){} // «Розетки» с других устройств
     try{ diaryCloudSyncSoon(1500); }catch(e){} // записи «Что произошло» с других устройств
     try{ claudeAfterMerge(); }catch(e){} // основное устройство: число агентов и запросы, пришедшие пока приложение было свёрнуто
@@ -8230,6 +8239,77 @@
   //   /syncs/<syncId>/desk/pg-<id> = {c:{items,marks}, t}   — страница стола (id страницы — из desk.js);
   //   /syncs/<syncId>/desk/meta    = {c:{order:[id…]}, t}   — порядок страниц.
   // Шифрование личным ключом SHA-256(syncId) (syncengine_personalcrypto.js). Ветка внесена в CLOUD_RESERVED_SUBTREES.
+  // ===================== ВИДЕО: МЕСТО И СТОП-КАДР МЕЖДУ УСТРОЙСТВАМИ =====================
+  // /syncs/<syncId>/{playpos|playview}/<id> = {c,t}, c зашифровано личным ключом; что новее — решает taskfiles.js.
+  var VIDEO_STATE_SCOPE_KEY = "videoSyncScope_v1";
+  var videoStateBindings = {};
+  function getVideoStateBinding(branch){
+    if(videoStateBindings[branch]) return videoStateBindings[branch];
+    if(!window.SyncEnginePersonalBinding || !window.SyncEnginePersonalCrypto) throw new Error("syncengine_personalbinding.js не загружен");
+    var rt = getSyncEngineRuntime();
+    videoStateBindings[branch] = window.SyncEnginePersonalBinding.createPersonalBinding({
+      engine: rt.engine,
+      transport: rt.transport,
+      makeHooks: window.SyncEnginePersonalCrypto.makePersonalHooks,
+      getSyncId: function(){ return syncId; },
+      name: branch,
+      keyPrefix: branch + ":",
+      syncsPath: FIREBASE_SYNCS_PATH,
+      cloudBranch: branch,
+      isCloudEnabled: function(){ return true; },
+      canSync: isNetworkAvailable,
+      onRemoteChange: function(){ videoStateRead(branch, false); },
+      onCloudSynced: function(r){ if(r && r.ok) videoStateRead(branch, true); },
+      log: syncEngineLog
+    });
+    return videoStateBindings[branch];
+  }
+  function videoStateRead(branch, afterCloud){
+    try{
+      return getVideoStateBinding(branch).snapshot().then(function(r){
+        if(!r || !r.ok || !r.value || !window.TaskFiles) return;
+        TaskFiles.applyState(branch, r.value.records);
+        if(afterCloud) TaskFiles.resyncState(branch, r.value.records);
+      });
+    }catch(err){
+      syncEngineLog("Видео: чтение store — " + (err && err.message ? err.message : err));
+      return Promise.resolve();
+    }
+  }
+  function videoStateCheckScope(){
+    var cur = syncId || "local", prev = null;
+    try{ prev = localStorage.getItem(VIDEO_STATE_SCOPE_KEY); }catch(e){}
+    if(prev === cur) return;
+    try{ localStorage.setItem(VIDEO_STATE_SCOPE_KEY, cur); }catch(e2){}
+    if(window.TaskFiles && TaskFiles.resetState) TaskFiles.resetState();
+  }
+  function videoStateSave(branch, id, content, t){
+    if(!syncId) return false;
+    try{
+      videoStateCheckScope();
+      var b = getVideoStateBinding(branch);
+      b.save(id, content, t).then(function(){ b.scheduleCloudSync(300); });
+      return true;
+    }catch(err){
+      syncEngineLog("Видео: запись — " + (err && err.message ? err.message : err));
+      return false;
+    }
+  }
+  function videoStateSyncSoon(delayMs){
+    if(!syncId) return;
+    try{
+      videoStateCheckScope();
+      getVideoStateBinding("playpos").scheduleCloudSync(delayMs);
+      getVideoStateBinding("playview").scheduleCloudSync(delayMs);
+    }catch(err){
+      syncEngineLog("Видео: сверка с облаком — " + (err && err.message ? err.message : err));
+    }
+  }
+  // пока видео на экране — забираем чужие правки (запрос — дешёвый «маячок»)
+  setInterval(function(){
+    if(document.visibilityState === "visible" && document.querySelector('.task-link-wrap, .task-file-wrap[data-file-cat="video"]')) videoStateSyncSoon(0);
+  }, 8000);
+
   // Картинки стола — файлы реестра синхронизации (вид "desk", id файла = id картинки): адаптер регистрируется ниже, после
   // FILE_REGISTRY_ADAPTERS. Сверка: после каждого doCloudSync, при возврате сети, при возврате в приложение и при открытии вкладки «Стол».
   // Смена области (подключились по коду / сменили код): localStorage deskSyncScope_v1 — тогда раскладка отправляется заново (Desk.resyncAll).
@@ -8748,6 +8828,7 @@
       openImage: function(url, name){ if(MdEditor && MdEditor.openImageViewer) MdEditor.openImageViewer(url, name); },
       openBook: function(file){ openViewedBook(file); },
       // ролик по ссылке в карточке задачи (taskfiles.js 5.6): место хранится в записи задачи (c.vpos), как у окна «Видео в задаче»
+      stateSave: function(branch, id, content, t){ return videoStateSave(branch, id, content, t); },
       videoPosGet: function(taskId, videoId){ return getTaskVideoPosRaw(taskId, videoId); },
       videoPosSave: function(taskId, videoId, sec){ return setTaskVideoPos(taskId, videoId, sec); },
       openLink: function(url){ openVideoLinkUrl(url); }
@@ -10110,6 +10191,8 @@
         "socketsDevices_v1": "карточки розеток (ездят между устройствами через облако; состояние и таймеры — только на этом устройстве)",
         "socketsSyncMeta_v1": "метки записей «Розеток» для синхронизации: только на этом устройстве",
         "socketsSyncScope_v1": "к какому коду синхронизации относятся отправленные данные «Розеток»: только на этом устройстве",
+        "tf_syncat_v1": "метки принятых мест и стоп-кадров видео: только на этом устройстве",
+        "videoSyncScope_v1": "к какому коду синхронизации относятся места и стоп-кадры видео: только на этом устройстве",
         "claudeInboxPending_v1": "записи «ящика запросов агенту», ещё не ушедшие в облако (my.js claudeInboxNotify): только на этом устройстве",
         "bibleDebugMode_v1": "технический режим отладки",
         "bibleDebugPersistLog_v1": "журнал отладки"
@@ -33206,6 +33289,8 @@ try{ if(localStorage.getItem("qrWidgets_v1") || stateHasWidgets()){ ensureItemCa
       lanStoreChannel("settings", function(){ return settingsShadowReady; }, getSettingsBinding),
       lanStoreChannel("goals", function(){ return goalsShadowReady; }, getGoalsBinding),
       lanStoreChannel("desk", function(){ return true; }, getDeskBinding),
+      lanStoreChannel("playpos", function(){ return true; }, function(){ return getVideoStateBinding("playpos"); }),
+      lanStoreChannel("playview", function(){ return true; }, function(){ return getVideoStateBinding("playview"); }),
       lanStoreChannel("diary", function(){ return true; }, getDiaryBinding)
     ].concat(lanExtraChannels(), heavy);
   }
