@@ -1,6 +1,7 @@
 /* ===========================================================================
    taskfiles.js
    Файлы, прикреплённые к задачам и заметкам: видео и любые другие (архивы, документы, звук и т.д.).
+   Версия: 6.0 (17.12) — ролик по ссылке: (1) в полосе кнопок появилась «шестерёнка» качества (`linkQuality`): плеер перезагружается с того же места со своими родными кнопками, качество выбирается в его меню (из кода сервис задавать качество не даёт); слева сверху остаются «галочка» (вернуть кнопки приложения, без перезагрузки), «на весь экран» и «стоп»; (2) стоп-кадр заполняет всю карточку (класс `tf-frozen-link`). Нужен components.css 29.0. Откат: taskfiles.js 5.11 и components.css 28.18.
    Версия: 5.11 (16.12) — ролик по ссылке: (1) пауза/играть и остров показывали не то, что делает плеер: ждали сообщение `infoDelta`, а плеер присылает `infoDelivery`, поэтому место и состояние не обновлялись, а время досчитывалось само; (2) при масштабе стола кадр отставал от карточки — слой получает тот же масштаб и переставляется сразу при правке стиля предков; (3) скруглены углы окна; (4) касания по видео на столе идут столу — щипок меняет размер карточки, за кадр она перетаскивается. Нужны desk.js 18.8, components.css 28.18, sw.js. Откат: taskfiles.js 5.10.
    Версия: 5.10 (16.12) — ролик по ссылке: (1) был звук без картинки — слой с плеером `#tfLinkHost` лежал под окном настроек (z-index 900 против 1000), теперь поверх него (1000), а когда карточку закрывает окно/диалог или окно настроек закрыто, слой уезжает за экран (`linkCovered`); (2) у плеера нет своих кнопок — теперь управление как у видео из файла: кнопки поверх кадра (играть/пауза, перемотка, время, на весь экран, стоп), нажатие по кадру — пауза/играть, панель прячется через 2,6 с игры; родные кнопки плеера сервиса выключены (`controls=0`); (3) кадр в карточке того же размера, что стоп-кадр `.tf-frozen` (`--tfv-h`), поэтому развёрнутая карточка не меняет высоту при заморозке и запуске; через 20 с паузы плеер освобождается, остаётся обложка с названием, нажатие — с того же места (5.9). Нужны components.css 28.17, sw.js. Откат: taskfiles.js 5.9.
    Версия: 5.9 (16.12) — развёрнутое видео в карточке задачи не сворачивается до «стоп»: через 20 с паузы (а также когда запустили другое видео или карточка пропала из экрана) плеер освобождается, а на его месте остаётся стоп-кадр `.tf-frozen` с названием (из метаданных файла, иначе имя файла); нажатие по кадру — играть с того же места. Переживает перерисовку и перезапуск (`tf_frozen_v1`, только это устройство). То же для роликов по ссылке. Нужны components.css 28.16, sw.js. Откат: taskfiles.js 5.8.
@@ -1368,6 +1369,8 @@
   var cardVidSeq = 0;
   var SVG_STOP = '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="1.5" fill="currentColor"/></svg>';
   var SVG_FS = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5h5v2H7v3H5V5zm9 0h5v5h-2V7h-3V5zM5 14h2v3h3v2H5v-5zm12 0h2v5h-5v-2h3v-3z" fill="currentColor"/></svg>';
+  var SVG_GEAR = '<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>';
+  var SVG_DONE = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg>';
   var SVG_FS_EXIT = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5v3H5v2h5V5H8zm8 0h-2v5h5V8h-3V5zM5 14v2h3v3h2v-5H5zm9 0v5h2v-3h3v-2h-5z" fill="currentColor"/></svg>';
 
   function directChild(el, cls) {
@@ -1631,7 +1634,7 @@
     if (live && !live.dead && (link ? live.vid : live.id) === id && live.taskId === task) return;
     var name = wrap.getAttribute("data-file-name") || "";
     var stage = document.createElement("div");
-    stage.className = "tf-cardvid tf-frozen";
+    stage.className = "tf-cardvid tf-frozen" + (link ? " tf-frozen-link" : "");
     stage.setAttribute("data-frozen", frozenKey(kind, id, task));
     stage.setAttribute("data-ar", String(rec.ar || 0));
     stage.innerHTML =
@@ -2568,7 +2571,7 @@
     return "https://www." + VBASE + ".com/watch?v=" + encodeURIComponent(id) + (list ? "&list=" + encodeURIComponent(list) : "") + (sec > 0 ? "&t=" + Math.floor(sec) + "s" : "");
   }
   function linkEmbedUrl(lv, sec) {
-    var u = "https://www." + VBASE + ".com/embed/" + encodeURIComponent(lv.vid) + "?enablejsapi=1&playsinline=1&autoplay=1&rel=0&modestbranding=1&controls=0&fs=0&disablekb=1&iv_load_policy=3";
+    var u = "https://www." + VBASE + ".com/embed/" + encodeURIComponent(lv.vid) + "?enablejsapi=1&playsinline=1&autoplay=1&rel=0&modestbranding=1&fs=0&disablekb=1&iv_load_policy=3&controls=" + (lv.native ? 1 : 0);
     if (lv.list) u += "&list=" + encodeURIComponent(lv.list);
     if (sec > 0) u += "&start=" + Math.floor(sec);
     try { if (global.location && /^https?:/.test(global.location.origin)) u += "&origin=" + encodeURIComponent(global.location.origin); } catch (e) {}
@@ -2699,6 +2702,34 @@
     } catch (e) {}
     return false;
   }
+  // плеер начинает присылать состояние после «listening»; повторяем, пока не ответит
+  function linkListenStart(lv) {
+    clearInterval(lv.listenT);
+    lv.gotMsg = false; lv.subscribed = false; lv.listenTries = 0;
+    lv.listenT = setInterval(function () {
+      if (lv.dead || lv.gotMsg || ++lv.listenTries > 25) { clearInterval(lv.listenT); return; }
+      linkListen(lv);
+    }, 600);
+  }
+  // Качество: задать его из кода встроенный плеер не даёт, выбрать можно только в его собственном меню. Первый раз плеер
+  // перезагружается с того же места со своими кнопками, а наш слой перестаёт перехватывать касания. Дальше — без перезагрузки.
+  function linkQuality(lv) {
+    if (lv.dead || !lv.ctl) return;
+    lv.ctl.classList.add("tfv-native");
+    if (lv.native) return;
+    lv.native = true;
+    var at = linkShownTime(lv);
+    linkPosPersist(lv, true);
+    clearTimeout(lv.freezeT); lv.freezeT = 0;
+    clearTimeout(lv.watchT1); clearTimeout(lv.watchT2);
+    lv.cur = at; lv.curAt = Date.now(); lv.state = -1;
+    lv.resumeAt = at > 5 ? at : 0; lv.resumeUntil = Date.now() + 10000; // пока новый плеер не дошёл до места, его «0» не записываем
+    linkListenStart(lv);
+    var url = linkEmbedUrl(lv, at);
+    try { lv.frame.contentWindow.location.replace(url); } // без новой записи в истории (системное «назад»)
+    catch (e) { lv.frame.src = url; }
+    log("link quality: native controls at=" + Math.floor(at));
+  }
   // время с поправкой на то, сколько прошло с последнего сообщения плеера (сообщения приходят раз в полсекунды-секунду)
   function linkShownTime(lv) {
     var t = lv.cur;
@@ -2755,8 +2786,9 @@
       var lv = linkVid;
       if (!lv || lv.dead || !lv.ctl) return;
       var h = document.getElementById(LINK_HOST_ID), on = !!h && fsElement() === h;
-      var fb = lv.ctl.querySelector('[data-act="fs"]');
-      if (fb) { fb.innerHTML = on ? SVG_FS_EXIT : SVG_FS; fb.title = on ? "Выйти из полного экрана" : "На весь экран"; }
+      Array.prototype.forEach.call(lv.ctl.querySelectorAll('[data-act="fs"]'), function (fb) {
+        fb.innerHTML = on ? SVG_FS_EXIT : SVG_FS; fb.title = on ? "Выйти из полного экрана" : "На весь экран";
+      });
       if (h) { if (on) { h.style.clipPath = "none"; h.style.transform = "none"; h.style.borderRadius = "0"; } else lv.geo = ""; } // вышли — linkTrack снова ставит слой на рамку
       if (!on) nativeFsMode("");
       if (lv.showBar) lv.showBar();
@@ -2820,7 +2852,8 @@
   }
   function linkApply(lv, info) {
     if (!info || typeof info !== "object") return;
-    if (typeof info.currentTime === "number" && isFinite(info.currentTime)) { lv.cur = info.currentTime; lv.curAt = Date.now(); lv.gotInfo = true; }
+    if (lv.resumeAt > 0 && (info.currentTime >= lv.resumeAt - 3 || Date.now() > lv.resumeUntil)) lv.resumeAt = 0;
+    if (!lv.resumeAt && typeof info.currentTime === "number" && isFinite(info.currentTime)) { lv.cur = info.currentTime; lv.curAt = Date.now(); lv.gotInfo = true; }
     if (typeof info.duration === "number" && info.duration > 0) lv.dur = info.duration;
     if (typeof info.playerState === "number") lv.state = info.playerState;
     if (lv.state !== lv.loggedState) { lv.loggedState = lv.state; log("link state: " + lv.state + " at " + Math.floor(lv.cur || 0)); }
@@ -2950,7 +2983,7 @@
       seq: ++linkSeq, vid: vid, list: list, taskId: taskId, stage: stage, view: stage.querySelector(".tf-linkvid-view"), frame: null, card: card,
       name: "", cur: from, dur: 0, state: -1, playing: false, gotInfo: false, gotMsg: false, dead: false, tracking: false,
       raf: 0, tm: 0, lostT: 0, listenT: 0, geo: "", posAt: 0, taskAt: 0, taskVal: (saved != null ? Math.floor(saved) : null), listenTries: 0, everPlayed: false, watchT1: 0, watchT2: 0,
-      dragging: false, curAt: 0, idleT: 0, tickT: 0, ro: null, ctl: null, showBar: null, covAt: 0, covered: false,
+      native: false, resumeAt: 0, resumeUntil: 0, dragging: false, curAt: 0, idleT: 0, tickT: 0, ro: null, ctl: null, showBar: null, covAt: 0, covered: false,
       pause: null, toggle: null, stop: null
     };
     lv.pause = function () { linkCmd(lv, "pauseVideo"); };
@@ -2969,10 +3002,7 @@
     fr.style.cssText = "border:0;width:100%;height:100%;display:block;background:#000";
     lv.frame = fr;
     fr.addEventListener("load", function () { if (!lv.dead) linkListen(lv); });
-    lv.listenT = setInterval(function () { // плеер начинает присылать состояние после «listening»; повторяем, пока не ответит
-      if (lv.dead || lv.gotMsg || ++lv.listenTries > 25) { clearInterval(lv.listenT); return; }
-      linkListen(lv);
-    }, 600);
+    linkListenStart(lv);
 
     // кнопки поверх кадра — те же, что у видео из файла (.tf-cardvid-*): играть/пауза, перемотка, время, на весь экран, стоп
     var ctl = document.createElement("div");
@@ -2983,6 +3013,13 @@
         '<button type="button" class="tf-cardvid-btn" data-act="toggle" data-p="0" title="Играть">' + SVG_PLAY + '</button>' +
         '<input type="range" class="tf-cardvid-seek" min="0" max="1000" step="1" value="0" title="Перемотка">' +
         '<span class="tf-cardvid-time">0:00</span>' +
+        '<button type="button" class="tf-cardvid-btn" data-act="quality" title="Качество">' + SVG_GEAR + '</button>' +
+        '<button type="button" class="tf-cardvid-btn" data-act="fs" title="На весь экран">' + SVG_FS + '</button>' +
+        '<button type="button" class="tf-cardvid-btn" data-act="stop" title="Стоп">' + SVG_STOP + '</button>' +
+      '</span>' +
+      // кнопки на время родного управления плеера (выбор качества)
+      '<span class="tf-cardvid-bar tf-linkctl-native">' +
+        '<button type="button" class="tf-cardvid-btn" data-act="ours" title="Готово">' + SVG_DONE + '</button>' +
         '<button type="button" class="tf-cardvid-btn" data-act="fs" title="На весь экран">' + SVG_FS + '</button>' +
         '<button type="button" class="tf-cardvid-btn" data-act="stop" title="Стоп">' + SVG_STOP + '</button>' +
       '</span>';
@@ -3005,6 +3042,8 @@
       var act = b ? b.getAttribute("data-act") : "";
       if (act === "stop") { closeLinkPlayer(); return; }
       if (act === "fs") { linkToggleFs(lv); lv.showBar(); return; }
+      if (act === "quality") { linkQuality(lv); return; }
+      if (act === "ours") { ctl.classList.remove("tfv-native"); lv.showBar(); return; }
       lv.toggle(); lv.showBar(); // кнопка «играть/пауза» и нажатие по самому кадру
     });
     seek.addEventListener("input", function () {

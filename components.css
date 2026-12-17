@@ -1,5 +1,6 @@
 /* ===========================================================================
    components.css
+   Версия: 29.0 (17.12) — видео по ссылке: стоп-кадр `.tf-frozen-link` заполняет всю карточку (чёрные поля миниатюры обрезаются); кнопки `.tf-linkctl-native` и режим `.tfv-native` для выбора качества (taskfiles.js 6.0). Откат: components.css 28.18.
    Версия: 28.14 (15.12) — «Аа» календаря (calendar.js 19.11): размер надписей блоков «Недели» и «Двух недель» (`.cal-wk-ev`, `.cal-wk-trk`, `.cal-wk-et`) умножен на `--cal-fs-k` (ставит calendar.js на `#calWeek`; нет переменной — множитель 1, вид прежний; экран «Сегодня» с колонкой дня `.cal-daycol` не затронут); ползунок `#calendarFontSizeBar` в окне без бокового ряда (`.notes-wide`) стоит так же, как ползунок «Сегодня» (добавлен в то же правило). Откат: components.css 28.13.
    Версия: 28.18 (16.12) — слой видео по ссылке на столе не отдаёт касания прокрутке браузера (desk.js 18.8). Откат: components.css 28.17.
 Версия: 28.17 (16.12) — ролик по ссылке (taskfiles.js 5.10): рамка `.tf-linkvid` той же высоты, что стоп-кадр (`--tfv-h`), кнопки поверх кадра в слое плеера `.tf-linkctl` (те же `.tf-cardvid-bar/-btn/-seek/-time/-big`), полный экран слоя `#tfLinkHost`; нижняя полоса `.tf-linkvid-bar` убрана. Откат: components.css 28.16.
@@ -5643,6 +5644,7 @@ html[data-theme="14"] .pdf-hl{
 .tf-cardvid-time{ flex:0 0 auto; font-size:12px; line-height:1; font-variant-numeric:tabular-nums; color:#fff; text-shadow:0 1px 2px rgba(0,0,0,.7); }
 .tf-frozen-img{ position:absolute; left:0; top:0; width:100%; height:100%; object-fit:contain; background:#000; display:block; }
 .tf-frozen-img:not([src]){ visibility:hidden; }
+.tf-frozen-link > .tf-frozen-img{ object-fit:cover; } /* миниатюра 4:3 с чёрными полосами — в кадре 16:9 остаётся только картинка */
 .tf-frozen-title{ position:absolute; left:0; right:0; top:0; box-sizing:border-box; padding:8px 12px 0; border-bottom:18px solid transparent; background:linear-gradient(to bottom, rgba(0,0,0,.8), rgba(0,0,0,0)) border-box no-repeat; color:#fff; font-size:14px; line-height:1.3; font-weight:600; text-shadow:0 1px 2px rgba(0,0,0,.8); display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2; overflow:hidden; overflow-wrap:anywhere; pointer-events:none; }
 .tf-frozen .tf-cardvid-bar{ justify-content:flex-end; background:none; }
 .tf-frozen .tf-cardvid-bar .tf-cardvid-btn{ background:rgba(0,0,0,.55); }
@@ -5661,6 +5663,12 @@ html[data-theme="14"] .pdf-hl{
 .tf-linkctl{ position:absolute; left:0; top:0; width:100%; height:100%; cursor:pointer; -webkit-tap-highlight-color:transparent; -webkit-user-select:none; user-select:none; -webkit-touch-callout:none; touch-action:manipulation; }
 .tf-linkctl.tfv-idle .tf-cardvid-bar{ opacity:0; pointer-events:none; }
 .tf-linkctl.tfv-playing .tf-cardvid-big{ display:none; }
+/* выбор качества: касания идут в сам плеер, наши — только три кнопки слева сверху */
+.tf-linkctl > .tf-linkctl-native{ display:none; }
+.tf-linkctl.tfv-native{ pointer-events:none; }
+.tf-linkctl.tfv-native > .tf-cardvid-big, .tf-linkctl.tfv-native > .tf-cardvid-bar{ display:none; }
+.tf-linkctl.tfv-native > .tf-linkctl-native{ display:flex; top:0; bottom:auto; right:auto; padding:4px; background:none; opacity:.85; pointer-events:auto; }
+.tf-linkctl-native .tf-cardvid-btn{ background:rgba(0,0,0,.65); }
 #tfLinkHost[data-desk] .tf-linkctl{ touch-action:none; }
 #tfLinkHost:fullscreen .tf-cardvid-bar{ padding:18px calc(10px + env(safe-area-inset-right, 0px)) calc(8px + env(safe-area-inset-bottom, 0px)) calc(8px + env(safe-area-inset-left, 0px)); }
 #tfLinkHost:-webkit-full-screen .tf-cardvid-bar{ padding:18px calc(10px + env(safe-area-inset-right, 0px)) calc(8px + env(safe-area-inset-bottom, 0px)) calc(8px + env(safe-area-inset-left, 0px)); }
