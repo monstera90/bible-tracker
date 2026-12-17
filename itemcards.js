@@ -1,5 +1,6 @@
 /* ===========================================================================
    itemcards.js
+   Версия: 58.0 (17.12)
    Версия: 57.6 (17.12) — карточки погоды на экране «Сегодня» (и на экране дня): если погоду одного места смотрели дважды с промежутком меньше часа, показывается только более свежая карточка (`weatherMarks`, `WX_DEDUP_MS`); журнал просмотров не меняется, просмотры с промежутком больше часа и разные места остаются отдельными карточками. Нужны itemcards.js и sw.js. Откат: itemcards.js 57.5, sw.js v0.39.680.
    Версия: 57.5 (16.12) — предупреждения («Карточек пока нет», «Не удалось собрать PDF», «Заметка не найдена», «Закладка не найдена», «Будильник работает только в приложении» и др.) показываются верхним тостом приложения (`window.ltSay`, my.js 198.1), а не окном `alert()`. Откат: itemcards.js 57.4.
    Версия: 57.4 (14.12) — карточка «Мой дневник» в виджете рабочего стола прячется, если на экране «Сегодня» уже есть запись дневника за сегодня (непустой текст): `widgetFace` для `datenote` отдаёт `last` — сегодняшний день, если запись есть (`diaryDayToday`, читает `todayDiaryEntries_v1` напрямую, как today.js); оболочка (QrPriority.kt 6.5) сравнивает его с текущим днём, поэтому после полуночи карточка возвращается сама. Откат: itemcards.js 57.3.
@@ -341,23 +342,18 @@ var PENDING_CLIMB_KEY = "pendingScanClimb_v1"; // очередь «окно яр
   // без заливки, как раньше. Пустой цвет — по умолчанию; у привычки отметки на карте тогда берут цвет темы (var(--wood)).
   // Палитра: столбец = один оттенок (сверху тёмные и насыщенные, вниз светлее), слева направо — как радуга: красный, оранжевый, жёлтый,
   // зелёный, бирюзовый, синий, фиолетовый, розовый. "" — цвет по умолчанию (DEFAULT_CARD_COLOR), рисуется сиреневым квадратом (в фиолетовом столбце).
-  var CARD_PALETTE_COLS = [
-    ["#ff0000", "#ff6b5d", "#ff9488", "#ffbdb3", "#ffe0db"],
-    ["#8c6e63", "#ef6c00", "#ff9501", "#ffb84d", "#ffcba4"],
-    ["#b58900", "#ffff00", "#fdd84b", "#ffe680", "#fff6c2"],
-    ["#2e7d32", "#43a047", "#59cb01", "#9cdb4e", "#c9ecb0"],
-    ["#00838f", "#15b8a7", "#40d5b5", "#93e9be", "#c8f5e0"],
-    ["#1f3a89", "#1e88e5", "#3fb6f0", "#7ccdf7", "#bfdfff"],
-    ["#6366f1", "#7f00ff", "#d081ff", "", "#d4b8f0"],
-    ["#ad1457", "#d81b60", "#e8457a", "#fe9eb9", "#f8bbd9"]
+  // Палитра: восемь семейств оттенков (кружки сверху); под ними квадраты выбранного семейства, от тёмных к светлым.
+  // "" — цвет по умолчанию (DEFAULT_CARD_COLOR), рисуется сиреневым квадратом (в фиолетовых).
+  var CARD_PALETTE_FAMILIES = [
+    { name: "Красные", dot: "#ff0000", colors: ["#ff0000", "#ff6b5d", "#ff9488", "#ffbdb3", "#ffe0db"] },
+    { name: "Оранжевые", dot: "#ff9501", colors: ["#8c6e63", "#ef6c00", "#ff9501", "#ffb84d", "#ffcba4"] },
+    { name: "Жёлтые", dot: "#fdd84b", colors: ["#b58900", "#fdd84b", "#ffe680", "#fff6c2", "#ffff00"] },
+    { name: "Зелёные", dot: "#43a047", colors: ["#2e7d32", "#43a047", "#59cb01", "#9cdb4e", "#c9ecb0"] },
+    { name: "Бирюзовые", dot: "#15b8a7", colors: ["#031c34", "#022f53", "#014d6b", "#096c94", "#077d9d", "#00838f", "#17a2a6", "#4f9fbc", "#6aaeae", "#15b8a7", "#4ababa", "#94bab3", "#40d5b5", "#93e9be", "#c8f5e0"] },
+    { name: "Синие", dot: "#1e88e5", colors: ["#031c45", "#0e397a", "#1f3a89", "#044dcb", "#0c58b7", "#3b71c3", "#2273e1", "#1e88e5", "#2eb0fa", "#3fb6f0", "#7ccdf7", "#5fd4f0", "#c5ccf9", "#bfdfff", "#eaeef8"] },
+    { name: "Фиолетовые", dot: "#7f00ff", colors: ["#190c26", "#351237", "#2b1a4a", "#301f5d", "#4e2a56", "#571f77", "#551c91", "#483182", "#82269f", "#7b46a2", "#7f00ff", "#7c4cb9", "#8652a0", "#aa3ba5", "#6366f1", "#9c6cb6", "#aa8acd", "#d081ff", "", "#d4b8f0"] },
+    { name: "Розовые", dot: "#e8457a", colors: ["#ad1457", "#d81b60", "#e8457a", "#fe9eb9", "#f8bbd9"] }
   ];
-  // строки сетки из столбцов; в коротком столбце пустые места (undefined) рисуются невидимым квадратом
-  var CARD_PALETTE_ROWS = (function(){
-    var n = 0, rows = [];
-    CARD_PALETTE_COLS.forEach(function(col){ if(col.length > n) n = col.length; });
-    for(var r = 0; r < n; r++) rows.push(CARD_PALETTE_COLS.map(function(col){ return col[r]; }));
-    return rows;
-  })();
   var DEFAULT_CARD_COLOR = "#b9a1ff"; // сиреневый («Пастельные леденцы»): цвет карточки, у которой цвет не задан (в том числе созданной раньше)
   var HABIT_MAX_DAYS = 1830; // пять лет отметок; больше в записи (и в облаке) не держим
   function isCardColor(v){ return /^#[0-9a-fA-F]{6}$/.test(String(v || "")); }
@@ -460,11 +456,13 @@ var PENDING_CLIMB_KEY = "pendingScanClimb_v1"; // очередь «окно яр
     var st = document.createElement("style");
     st.id = "habitCardStyle";
     st.textContent =
-      ".habit-colors{display:flex;flex-direction:column;gap:8px;margin:10px 0;padding:4px;}" +
-      ".habit-color-row{display:flex;gap:6px;}" +
-      // квадрат без aspect-ratio: проценты в padding считаются от ширины строки, поэтому высота = ширине
-      ".habit-color-gap{flex:0 0 calc((100% - 42px) / 8);height:0;padding:0 0 calc((100% - 42px) / 8) 0;}" +
-      ".habit-color{flex:0 0 calc((100% - 42px) / 8);height:0;padding:0 0 calc((100% - 42px) / 8) 0;border:1px solid rgba(0,0,0,.18);border-radius:8px;box-sizing:border-box;cursor:pointer;-webkit-tap-highlight-color:transparent;}" +
+      ".habit-colors{margin:10px 0;padding:4px;}" +
+      ".habit-families{display:flex;justify-content:space-between;margin-bottom:12px;}" +
+      ".habit-family{width:28px;height:28px;padding:0;border-radius:50%;border:1px solid rgba(0,0,0,.18);cursor:pointer;-webkit-tap-highlight-color:transparent;}" +
+      ".habit-family.open{box-shadow:0 0 0 2px var(--parchment,#fff),0 0 0 4px var(--ink,#000);}" +
+      ".habit-shades{display:flex;flex-wrap:wrap;margin:0 -3px;}" +
+      // квадрат без aspect-ratio: проценты в padding считаются от ширины блока, поэтому высота = ширине
+      ".habit-color{flex:0 0 calc(12.5% - 6px);height:0;padding:0 0 calc(12.5% - 6px) 0;margin:3px;border:1px solid rgba(0,0,0,.18);border-radius:8px;box-sizing:border-box;cursor:pointer;-webkit-tap-highlight-color:transparent;}" +
       ".habit-color.selected{box-shadow:0 0 0 2px var(--parchment,#fff),0 0 0 4px var(--ink,#000);}" +
       ".year-grid-v-cell[data-iso]{cursor:pointer;-webkit-tap-highlight-color:transparent;}" +
       ".habit-map-dot{display:inline-block;width:14px;height:14px;border-radius:3px;margin-right:8px;vertical-align:-1px;border:1px solid rgba(0,0,0,.2);}" +
@@ -2012,20 +2010,39 @@ var PENDING_CLIMB_KEY = "pendingScanClimb_v1"; // очередь «окно яр
       : type === "notecard"
       ? 'Цвет карточки заметки. Сиреневый квадрат — вернуть цвет по умолчанию.'
       : 'Цвет карточки — необязательно. Сиреневый квадрат — цвет по умолчанию.') + '</div>';
-    h += '<div class="habit-colors" id="' + (domId || "icfColors") + '">';
-    CARD_PALETTE_ROWS.forEach(function(row){
-      h += '<div class="habit-color-row">';
-      row.forEach(function(hex){
-        h += hex === undefined
-          ? '<span class="habit-color-gap"></span>'
-          : hex
+    var id = domId || "icfColors";
+    h += '<div class="habit-colors" id="' + id + '"><div class="habit-families">';
+    CARD_PALETTE_FAMILIES.forEach(function(f, i){
+      h += '<button type="button" class="habit-family" data-family="' + i + '" style="background:' + f.dot + ';" title="' + f.name + '" aria-label="' + f.name + '"></button>';
+    });
+    h += '</div>';
+    CARD_PALETTE_FAMILIES.forEach(function(f, i){
+      h += '<div class="habit-shades" data-family="' + i + '" style="display:none;">';
+      f.colors.forEach(function(hex){
+        h += hex
           ? '<button type="button" class="habit-color" data-color="' + hex + '" style="background:' + hex + ';" title="' + hex + '"></button>'
           : '<button type="button" class="habit-color" data-color="" style="background:' + DEFAULT_CARD_COLOR + ';" title="По умолчанию"></button>';
       });
       h += '</div>';
     });
+    // форма вставляет разметку и отмечает выбранный цвет сразу — после этого открываем его семейство
+    setTimeout(function(){
+      var root = document.getElementById(id);
+      if(!root) return;
+      var sel = root.querySelector(".habit-color.selected") || root.querySelector('.habit-color[data-color=""]');
+      showColorFamily(root, sel.parentNode.getAttribute("data-family"));
+    }, 0);
     return h + '</div>';
   }
+  function showColorFamily(root, n){
+    var i, groups = root.querySelectorAll(".habit-shades"), dots = root.querySelectorAll(".habit-family");
+    for(i = 0; i < groups.length; i++) groups[i].style.display = groups[i].getAttribute("data-family") === n ? "" : "none";
+    for(i = 0; i < dots.length; i++) dots[i].classList.toggle("open", dots[i].getAttribute("data-family") === n);
+  }
+  document.addEventListener("click", function(e){
+    var b = e.target && e.target.closest ? e.target.closest(".habit-family") : null;
+    if(b) showColorFamily(b.parentNode.parentNode, b.getAttribute("data-family"));
+  });
   function openForm(type, card, forcedId){
     if(type === "combo"){ openComboForm(card); return; }
     screenMode = "form";
