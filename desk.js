@@ -1,5 +1,6 @@
 /* ===========================================================================
    desk.js
+   Версия: 18.9 (17.12) — быстрое переключение между столами: Alt+1…Alt+9 открывают стол с этим номером (столы нумеруются так же, как «Стол N»: по порядку проектов, столы скрытых вкладок не считаются). Нет стола с таким номером — клавиша ничего не делает; столов больше девяти — остальные открываются вручную из списка. Клавиши работают, пока «Стол» на экране и открыто окно настроек; пока открыто окно стола (выбор карточки/задачи, ввод текста) или курсор в поле ввода — не срабатывают. Регистрация — через `HotkeysMod` (hotkeys.js). Нужен только desk.js (+ sw.js). Откат: desk.js 18.8.
    Версия: 18.8 (16.12) — видео по ссылке в карточке задачи: касания по нему обрабатывает стол, как по самой карточке (щипок меняет размер, за кадр карточка перетаскивается). Нужен taskfiles.js 5.11. Откат: desk.js 18.7.
 Версия: 18.7 (16.12) — у карточки задачи на столе убрана угловая точка размера: размер меняется щипком. У картинок и прочих предметов точка осталась. Откат: desk.js 18.6.
    Версия: 18.6 (16.12)
@@ -4347,6 +4348,32 @@ var MAX_ZOOM = 5;
       bar.addEventListener("touchmove", function(e){ if(pgOpen && e.touches && e.touches.length && Math.abs(e.touches[0].clientX - px0) > 10) setPgOpen(false); }, true); // ряд поехал — список не над кнопкой
     }
   }
+  // ---- 18.9: Alt+1…Alt+9 — прямой переход на N-й стол (тот же номер, что в названии «Стол N»; скрытые вкладки не считаются)
+  var deskHotkeysDone = false;
+  function deskOnScreen(){
+    var root = rootEl();
+    return !!(root && root.getClientRects && root.getClientRects().length > 0);
+  }
+  function jumpToDeskNumber(n){
+    if(!data || !deskOnScreen()) return false; // стол не на экране — клавиша не наша
+    var root = rootEl();
+    if(root.querySelector(".desk-dlg.on, .desk-pick.on, .desk-tp.on")) return true; // открыто окно стола — не мешаем ему
+    var vis = [];
+    for(var i = 0; i < data.pages.length; i++) if(!pageHidden(data.pages[i])) vis.push(i);
+    var idx = vis[n - 1];
+    if(idx === undefined || idx === data.cur) return true; // такого номера нет / этот стол уже открыт
+    gotoPage(idx, idx > data.cur ? 1 : -1);
+    return true;
+  }
+  function registerDeskHotkeys(){
+    if(deskHotkeysDone) return;
+    var hk = window.HotkeysMod;
+    if(!hk || typeof hk.register !== "function") return; // hotkeys.js ещё не загружен — попробуем при следующем открытии стола
+    deskHotkeysDone = true;
+    [1, 2, 3, 4, 5, 6, 7, 8, 9].forEach(function(n){
+      hk.register("alt+" + n, function(){ return jumpToDeskNumber(n); });
+    });
+  }
   function setTexOpen(on){
     on = !!on;
     if(on){
@@ -6113,6 +6140,7 @@ var MAX_ZOOM = 5;
     bookWinRestore(); // 18.4: окно книги — замороженным, как оставили
     // размеры стола известны только после раскладки окна — подгоняем картинки ещё раз
     setTimeout(function(){ if(rootEl()) relayout(); }, 60);
+    registerDeskHotkeys(); // 18.9
     grabKeyboardFocus();
     setTimeout(function(){ if(rootEl()) grabKeyboardFocus(); }, 150);
     // нетронутой стартовой странице проект заводим не сразу: за это время с другого устройства могут прийти настоящие страницы (они её заменят)
