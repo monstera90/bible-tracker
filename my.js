@@ -10106,7 +10106,8 @@
   // этот день"), и упаковывает в настоящий ZIP-архив без сторонних библиотек (формат STORED — без
   // сжатия, это самый простой валидный вариант ZIP, полностью совместимый с любым распаковщиком).
   function isoDate(ts){ return new Date(ts).toISOString().slice(0,10); }
-  var EXPORT_FORMAT_VERSION = 3; // 06.10: 3 = добавлены notesIndex и deviceSettings (ТЗ ПЕРЕЕЗД_В_APK, шаг 2а); изменения формата ТОЛЬКО аддитивные
+  var EXPORT_FORMAT_VERSION = 4; // 4 = все ключи localStorage, кроме исключённых, и базы «Стола»/«Сегодня» (local-db.json, voices/)
+  // // 06.10: 3 = добавлены notesIndex и deviceSettings (ТЗ ПЕРЕЕЗД_В_APK, шаг 2а); изменения формата ТОЛЬКО аддитивные
   var DEVICE_SETTINGS_FORMAT_VERSION = 1;
 
   // ТЗ ПЕРЕЕЗД_В_APK, 12.5.11 (06.10.2026): ЕДИНЫЙ реестр данных для экспорта. Экспорт (collectDeviceSettingsForExport),
@@ -10117,6 +10118,8 @@
   // state целиком (прогресс, задачи, цели, закладки заметок __mdBookmark:*, состояние книг book:*) переносится через
   // rawState.data, отдельно здесь не перечисляется.
   var EXPORT_REGISTRY = {
+    // 17.12: в архив идёт КАЖДЫЙ ключ, которого нет в exclude/excludePrefixes (новые данные не теряются по забывчивости);
+    // include ниже — только описание известных ключей.
     localStorage: {
       include: {
         "bibleReadingSyncId_v1": "код синхронизации (ключ шифрования облака; архив хранить как пароль)",
@@ -10167,6 +10170,24 @@
         "bibleHiddenSettingsTabs_v1": "скрытые вкладки окна настроек (id кнопок вкладок) — старое хранилище, читается только для переноса в state"
       },
       exclude: {
+        "deskSyncScope_v1": "служебное: синхронизация «Стола»",
+        "todayDiarySyncScope_v1": "служебное: синхронизация дневника",
+        "todayDiarySyncMeta_v1": "служебное: метки синхронизации дневника",
+        "userTabsSync_v1": "служебное: синхронизация своих вкладок",
+        "deskImgIncoming_v1": "служебное: очередь картинок «Стола»",
+        "deskPickAt_v1": "временная метка выбора файла",
+        "deskBoard_v1": "размер листа под экран этого устройства",
+        "ltOpfsShimActive_v1": "свойство этого WebView",
+        "ltClipTasks_v1": "буфер копирования этого устройства",
+        "itemCardsSharedSeen_v1": "служебное: общие таймеры",
+        "pendingScanClimb_v1": "очередь окна ярлыка",
+        "pendingScanTasks_v1": "очередь окна ярлыка",
+        "pendingScanCombos_v1": "очередь окна ярлыка",
+        "pendingSharedTimers_v1": "очередь окна ярлыка",
+        "bibleEventTimersPending_v1": "незавершённые таймеры этого устройства",
+        "bibleEventAlarmsPending_v1": "будильники этого устройства",
+        "bibleUpdateDismissedVersion_v1": "обновления этой установки",
+        "bibleUpdateSnoozeUntil_v1": "обновления этой установки",
         "bibleReadingProgress_v2": "это сам state, идёт через rawState",
         "bibleReadingProgress_v2_notes": "старый запасной путь заметок state, идёт через rawState",
         "bibleReadingProgress_v1": "старый формат state, не используется",
@@ -10265,18 +10286,18 @@
     if(Object.prototype.hasOwnProperty.call(ls.include, key)) return "include";
     if(Object.prototype.hasOwnProperty.call(ls.exclude, key)) return "exclude";
     if(registryPrefixMatch(ls.excludePrefixes, key)) return "exclude";
-    return null;
+    return "include";
   }
 
   // Только читает localStorage (экспорт ничего не меняет, 12.5.11 п.5).
   function collectLocalStorageForExport(){
     var out = {};
-    Object.keys(EXPORT_REGISTRY.localStorage.include).forEach(function(k){
-      try{
-        var v = localStorage.getItem(k);
-        if(v !== null && v !== undefined) out[k] = String(v);
-      }catch(e){}
-    });
+    for(var i = 0; i < localStorage.length; i++){
+      var k = localStorage.key(i);
+      if(k === null || registryLocalStorageStatus(k) !== "include") continue;
+      var v = localStorage.getItem(k);
+      if(v !== null) out[k] = String(v);
+    }
     return out;
   }
   // Promise<{formatVersion, localStorage, indexedDB:{mdEditorDB}}>
@@ -10293,22 +10314,89 @@
   // Импорт deviceSettings: только ключи из include реестра, только строки; неизвестные ключи и разделы
   // игнорируются. Архив более новой версии: известные ключи применяются (изменения формата аддитивные).
   // Promise<{applied, ignored}>
-  function applyDeviceSettingsFromArchive(ds){
+  function applyDeviceSettingsFromArchive(ds, selection){
     var res = { applied: 0, ignored: 0 };
     if(!ds || typeof ds !== "object") return Promise.resolve(res);
     var ls = ds.localStorage && typeof ds.localStorage === "object" ? ds.localStorage : {};
     Object.keys(ls).forEach(function(k){
-      if(!Object.prototype.hasOwnProperty.call(EXPORT_REGISTRY.localStorage.include, k) || typeof ls[k] !== "string"){
+      if(!(isUserDataKey(k) ? selection.local : selection.device)) return;
+      if(registryLocalStorageStatus(k) !== "include" || typeof ls[k] !== "string"){
         res.ignored++;
         return;
       }
       try{ localStorage.setItem(k, ls[k]); res.applied++; }catch(e){ res.ignored++; }
     });
     var idbVals = ds.indexedDB && ds.indexedDB.mdEditorDB;
-    if(idbVals && MdEditor && MdEditor.applyDeviceSettingsFromImport){
+    if(selection.device && idbVals && MdEditor && MdEditor.applyDeviceSettingsFromImport){
       return MdEditor.applyDeviceSettingsFromImport(idbVals).then(function(n){ res.applied += n; return res; }).catch(function(){ return res; });
     }
     return Promise.resolve(res);
+  }
+
+  // Ключи с тем, что создал сам пользователь (категория импорта «local»); остальные — настройки устройства.
+  function isUserDataKey(k){
+    return /^(deskLayout_|deskImg_|calendar|todayDiaryEntries_|todayPhotos_|todayVoices_|todayMediaLan_|userTab|itemCards_v|itemCardsWeatherLog_|bibleEventLog_|bibleEventDeletedKeys_|readVisits_)/.test(k);
+  }
+  // Базы IndexedDB с данными пользователя: имя → хранилище и ключ (как их создают desk.js и today.js).
+  var LOCAL_DBS = {
+    lt_desk_v1: { store: "img", keyPath: null },            // картинки «Стола»
+    todayKvDB_v1: { store: "kv", keyPath: "k" },            // списки «Сегодня», не поместившиеся в localStorage
+    todayVoiceDB_v1: { store: "clips", keyPath: "id" }      // голосовые записи
+  };
+  function openLocalDb(name){
+    var cfg = LOCAL_DBS[name];
+    return new Promise(function(resolve, reject){
+      var q = indexedDB.open(name, 1);
+      q.onupgradeneeded = function(){ q.result.createObjectStore(cfg.store, cfg.keyPath ? { keyPath: cfg.keyPath } : undefined); };
+      q.onsuccess = function(){ resolve(q.result); };
+      q.onerror = function(){ reject(q.error); };
+    });
+  }
+  // Promise<[{name, content}]>: local-db.json и voices/N. Ошибка чтения срывает экспорт — неполный архив хуже, чем никакого.
+  function getLocalDbFilesForExport(){
+    if(!window.indexedDB) return Promise.resolve([]);
+    var out = {}, files = [];
+    return Object.keys(LOCAL_DBS).reduce(function(chain, name){
+      return chain.then(function(){ return openLocalDb(name); }).then(function(db){
+        return new Promise(function(resolve, reject){
+          var rows = out[name] = [];
+          var tx = db.transaction(LOCAL_DBS[name].store, "readonly");
+          tx.objectStore(LOCAL_DBS[name].store).openCursor().onsuccess = function(ev){
+            var c = ev.target.result;
+            if(!c) return;
+            var v = c.value;
+            if(v && v.buf){
+              var file = "voices/" + files.length;
+              files.push({ name: file, content: new Uint8Array(v.buf) });
+              var copy = {}; Object.keys(v).forEach(function(f){ if(f !== "buf") copy[f] = v[f]; });
+              rows.push({ key: c.key, value: copy, file: file });
+            } else rows.push({ key: c.key, value: v });
+            c.continue();
+          };
+          tx.oncomplete = function(){ db.close(); resolve(); };
+          tx.onerror = tx.onabort = function(){ db.close(); reject(tx.error); };
+        });
+      });
+    }, Promise.resolve()).then(function(){
+      return [{ name: "local-db.json", content: new TextEncoder().encode(JSON.stringify(out)) }].concat(files);
+    });
+  }
+  function restoreLocalDbs(localDb){
+    if(!localDb || !window.indexedDB) return Promise.resolve();
+    return Object.keys(LOCAL_DBS).reduce(function(chain, name){
+      var rows = localDb[name];
+      if(!rows) return chain;
+      return chain.then(function(){ return openLocalDb(name); }).then(function(db){
+        return new Promise(function(resolve, reject){
+          var cfg = LOCAL_DBS[name];
+          var tx = db.transaction(cfg.store, "readwrite"), store = tx.objectStore(cfg.store);
+          store.clear();
+          rows.forEach(function(r){ if(cfg.keyPath) store.put(r.value); else store.put(r.value, r.key); });
+          tx.oncomplete = function(){ db.close(); resolve(); };
+          tx.onerror = tx.onabort = function(){ db.close(); reject(tx.error); };
+        });
+      });
+    }, Promise.resolve());
   }
 
   // Самопроверка полноты экспорта (12.5.11 п.2). НЕ в интерфейсе: вызывать из консоли/отладки.
@@ -10341,7 +10429,7 @@
       steps.push(indexedDB.databases().then(function(list){
         (list || []).forEach(function(d){
           var n = d && d.name;
-          if(!n || n === "mdEditorDB") return;
+          if(!n || n === "mdEditorDB" || LOCAL_DBS[n] || n === "lt_pdf_index_v1") return;
           var cfg = EXPORT_REGISTRY.indexedDB;
           if(Object.prototype.hasOwnProperty.call(cfg.excludeNames, n)) return;
           if(registryPrefixMatch(cfg.excludePrefixes, n)) return;
@@ -10637,9 +10725,9 @@
 
   function exportSectionHtml(){
     return '<div class="modal-section">' +
-      '<p class="modal-note">Скачает ZIP-архив со всеми вашими данными: прогресс чтения, настроение, достижение целей, задачи, тренировки (дата, километры, время, баллы), заметки (с картинками), книги и настройки устройства.</p>' +
+      '<p class="modal-note">Скачает ZIP-архив со всеми вашими данными: прогресс чтения, настроение, достижение целей, задачи, тренировки (дата, километры, время, баллы), заметки (с картинками), книги, «Стол», календарь, «Сегодня» (дневник, фото, голосовые), свои вкладки и настройки устройства.</p>' +
       '<p class="modal-note">⚠️ Файл содержит код синхронизации — это ключ шифрования облачных данных. Храните файл как пароль и никому не отправляйте.</p>' +
-      '<label class="settings-row" style="display:flex;align-items:center;gap:8px;"><input type="checkbox" id="mExportVideoCb"><span>Включить в архив видео из задач и заметок (архив с видео может получиться очень большим)</span></label>' +
+      '<label class="settings-row" style="display:flex;align-items:center;gap:8px;"><input type="checkbox" id="mExportVideoCb" checked><span>Включить в архив видео из задач и заметок (архив с видео может получиться очень большим)</span></label>' +
       '<button class="modal-btn" id="mExportData">Экспортировать личные данные</button>' +
       '</div>';
   }
@@ -10678,7 +10766,8 @@
         MdEditor && MdEditor.getImageFilesForExport ? MdEditor.getImageFilesForExport() : Promise.resolve([]),
         getBookFilesForExport(),
         collectDeviceSettingsForExport(),
-        (window.TaskFiles ? TaskFiles.listForExport() : Promise.resolve([]))
+        (window.TaskFiles ? TaskFiles.listForExport() : Promise.resolve([])),
+        getLocalDbFilesForExport()
       ]).then(function(results){
         var imageFiles = results[0] || [];
         var bookFiles = results[1] || [];
@@ -10735,7 +10824,8 @@
           "Папка taskfiles/ — видео и файлы, прикреплённые к задачам и заметкам (имя «<id>__<имя файла>»; в тексте задачи или заметки они отмечены как ⟦id|имя⟧). Видео входят в архив только если при экспорте была отмечена галочка.\n" +
           "- notesIndex: id заметок (чтобы после импорта заметки книг и «последняя открытая заметка» остались привязаны)\n" +
           "- deviceSettings: настройки устройства (переключатели интерфейса, ссылки S-89/workbooks, настройки flibusta, код синхронизации, размеры шрифта, даты открытия заметок). formatVersion раздела: " + DEVICE_SETTINGS_FORMAT_VERSION + ", формат архива: " + EXPORT_FORMAT_VERSION + ".\n" +
-          "Не переносятся: подложка бланка S-89 (приходит через облако после ввода кода и первого открытия вкладки), обложки книг (создаются при первом открытии книги), кэши и технические ключи.\n"
+          "local-db.json и папка voices/ — картинки «Стола» и голосовые записи.\n" +
+          "Не переносятся: ключи розеток (приходят через облако), подложка бланка S-89 (приходит через облако после ввода кода и первого открытия вкладки), обложки книг (создаются при первом открытии книги), кэши и технические ключи.\n"
         );
 
         var zipFiles = [
@@ -10746,6 +10836,7 @@
         taskFiles.forEach(function(f){ zipFiles.push({name:"tasks/" + f.name, content:f.data}); });
         imageFiles.forEach(function(f){ zipFiles.push({name:"images/" + f.name, content:f.data}); });
         bookFiles.forEach(function(f){ zipFiles.push({name:"books/" + f.name, content:f.data}); });
+        (results[4] || []).forEach(function(f){ zipFiles.push(f); });
         pack.taskFiles.forEach(function(f){ zipFiles.push({name:"taskfiles/" + f.name, blob:f.blob, crc:f.crc, native:f.native}); });
 
         var zipName = "bible-tracker-export-" + isoDate(Date.now()) + ".zip";
@@ -10838,7 +10929,7 @@
           throw new Error("no_raw_state");
         }
         var jmeta = extractArchiveMeta(parsed);
-        return { rawStateData: parsed.rawState.data, noteEntries: [], imageEntries: [], bookEntries: [], taskFileEntries: [],
+        return { rawStateData: parsed.rawState.data, noteEntries: [], imageEntries: [], bookEntries: [], taskFileEntries: [], localDb: null,
           formatVersion: jmeta.formatVersion, deviceSettings: jmeta.deviceSettings, notesIndex: jmeta.notesIndex };
       });
     }
@@ -10894,7 +10985,20 @@
         taskFileEntries.push({ name: rel.slice(rel.lastIndexOf("/") + 1), data: e.data });
       });
 
-      return { rawStateData: parsed.rawState.data, noteEntries: noteEntries, imageEntries: imageEntries, bookEntries: bookEntries, taskFileEntries: taskFileEntries,
+      var localDb = null, byPath = {};
+      entries.forEach(function(e){ byPath[e.path] = e; });
+      if(byPath["local-db.json"]){
+        localDb = JSON.parse(decoder.decode(byPath["local-db.json"].data));
+        Object.keys(localDb).forEach(function(name){
+          localDb[name].forEach(function(r){
+            if(!r.file) return;
+            if(!byPath[r.file]) throw new Error("bad_json");
+            r.value.buf = new Uint8Array(byPath[r.file].data).slice().buffer;
+          });
+        });
+      }
+
+      return { localDb: localDb, rawStateData: parsed.rawState.data, noteEntries: noteEntries, imageEntries: imageEntries, bookEntries: bookEntries, taskFileEntries: taskFileEntries,
         formatVersion: meta.formatVersion, deviceSettings: meta.deviceSettings, notesIndex: meta.notesIndex };
     });
   }
@@ -10942,6 +11046,7 @@
     { key: "books", label: "Книги", countFrom: "bookEntries" },
     { key: "taskfiles", label: "Видео и файлы, прикреплённые к задачам и заметкам (добавляются к имеющимся)", countFrom: "taskFileEntries" },
     { key: "all", label: "Всё остальное (прогресс чтения, счётчик часов, настроение, цели, комментарии)", countFrom: null },
+    { key: "local", label: "Стол (расположение и картинки), календарь, «Сегодня», свои вкладки, карточки (после импорта приложение перезагрузится)", countFrom: null },
     { key: "device", label: "Настройки устройства и код синхронизации (после импорта приложение перезагрузится)", countFrom: null }
   ];
 
@@ -10961,6 +11066,7 @@
       if(def.key === "books") return payload.bookEntries.length > 0 || bookKeysFound;
       if(def.key === "taskfiles") return !!(payload.taskFileEntries && payload.taskFileEntries.length);
       if(def.key === "tasks") return taskKeysFound;
+      if(def.key === "local") return !!(payload.localDb || (payload.deviceSettings && Object.keys(payload.deviceSettings.localStorage || {}).some(isUserDataKey)));
       if(def.key === "device") return !!(payload.deviceSettings && typeof payload.deviceSettings === "object");
       return true; // "all" — data.json (и в нём rawState.data) есть у любого валидного файла
     });
@@ -11033,9 +11139,11 @@
     return Promise.all(jobs.map(function(j){ return Promise.resolve(j).catch(function(){}); }));
   }
   // deviceSettings применяются ПОСЛЕДНИМИ, затем страница перезагружается (12.1.6). Promise<true>, если идёт перезагрузка.
-  function importApplyDeviceAndReload(payload){
+  function importApplyDeviceAndReload(payload, selection){
     modalBox.innerHTML = modalHeader("Применяю настройки устройства…", "Приложение сейчас перезагрузится.");
-    return applyDeviceSettingsFromArchive(payload.deviceSettings).then(function(){
+    return applyDeviceSettingsFromArchive(payload.deviceSettings, selection).then(function(){
+      // до перезагрузки модули (и их обработчики pagehide) не должны затереть восстановленное данными из памяти
+      Storage.prototype.setItem = Storage.prototype.removeItem = function(){};
       setTimeout(function(){ window.location.reload(); }, 600);
       return true;
     }).catch(function(e){
@@ -11090,11 +11198,13 @@
       jobs.push(TaskFiles.restoreFromEntries(payload.taskFileEntries || []));
     }
 
+    if(selection.local) jobs.push(restoreLocalDbs(payload.localDb));
+
     modalBox.innerHTML = modalHeader("Восстанавливаю…", "Это может занять некоторое время, если в архиве много картинок или книг.");
     Promise.all(jobs).then(function(){
       return importPersistAll();
     }).then(function(){
-      if(selection.device) return importApplyDeviceAndReload(payload);
+      if(selection.device || selection.local) return importApplyDeviceAndReload(payload, selection);
       return false;
     }).then(function(reloading){
       if(reloading) return;
