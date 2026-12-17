@@ -1,6 +1,7 @@
 /* ===========================================================================
    my.js
    Основная логика приложения «График чтения Библии»
+    Версия: 199.1 (17.12) — окно книги на столе лежит внутри масштабируемого стола (desk.js 19.1): ридер пересчитывает экранные замеры (высоты сегментов, верх абзаца, подчёркивания) на масштаб стола (`bookScaleK`), поэтому место чтения, переходы по главам и закладкам, подчёркивания работают при любом масштабе. Вне стола ничего не меняется. Нужны desk.js 19.1 и sw.js. Откат: my.js 199.0 и desk.js 19.0.
     Версия: 199.0 (17.12) — при «Поделиться» mp4 есть пункт «Поместить видео на стол»: выбор стола (проекты и вкладки), задача с видео встаёт рядом с другими видеокарточками. Нужны desk.js 19.0 и sw.js. Откат: my.js 198.4 и desk.js 18.9.
     Версия: 198.4 (17.12) — место просмотра и стоп-кадры видео синхронизируются между устройствами аккаунта (раздел «ВИДЕО: МЕСТО И СТОП-КАДР»; ветки `playpos`, `playview`, по облаку и Wi-Fi). Нужен taskfiles.js 6.1. Откат: my.js 198.3 и taskfiles.js 6.0.
     Версия: 198.3 (16.12)
@@ -17291,8 +17292,20 @@
   // и так на экране). Верх элемента в координатах прокручиваемого содержимого контейнера (через
   // getBoundingClientRect, а не offsetTop — не зависит от того, кто offsetParent у
   // абзаца/сегмента).
+  // 199.1: окно книги на столе лежит в масштабируемом слое стола. Экранные прямоугольники (getBoundingClientRect) там искажены
+  // масштабом, а scrollTop, clientTop и высоты сегментов — в собственных пикселях контейнера. k — во сколько раз экран крупнее
+  // собственных пикселей (вне окна на столе всегда ровно 1, ничего не меняется). Берётся по самому окну: его ширина задана в px.
+  function bookScaleK(el){
+    try{
+      var win = el && el.closest ? el.closest(".desk-bookwin") : null;
+      if(!win) return 1;
+      var w = parseFloat(win.style.width), r = win.getBoundingClientRect().width, k = (w > 0 && r > 0) ? r / w : 1;
+      return (isFinite(k) && k > 0.05 && k < 20) ? k : 1;
+    }catch(e){ return 1; }
+  }
   function bookElTopInContainer(container, el){
-    return el.getBoundingClientRect().top - container.getBoundingClientRect().top - container.clientTop + container.scrollTop;
+    var k = bookScaleK(container);
+    return (el.getBoundingClientRect().top - container.getBoundingClientRect().top) / k - container.clientTop + container.scrollTop;
   }
   var BOOK_BLOCK_SELECTOR = ".book-reader-p, .book-reader-image-wrap";
   // Абзац/картинка {ch, blk}, чьё начало последним не превышает текущий scrollTop контейнера.
@@ -17312,7 +17325,7 @@
     if(!blocks.length) return null;
     var best = blocks[0];
     var segTop = bookElTopInContainer(container, seg);
-    if(segTop + seg.getBoundingClientRect().height <= st){
+    if(segTop + seg.getBoundingClientRect().height / bookScaleK(container) <= st){
       // scrollTop уже ниже конца этого сегмента (заголовок следующей главы) — последний блок
       // сегмента, не трогая геометрию его (пропущенных) блоков
       best = blocks[blocks.length - 1];
@@ -17418,7 +17431,8 @@
     if(!idxs.length) return 0;
     var t0 = performance.now(), n = 0;
     for(i = 0; i < idxs.length; i++) segs[idxs[i]].style.contentVisibility = "visible";
-    for(i = 0; i < idxs.length; i++) hs.push(segs[idxs[i]].getBoundingClientRect().height); // первое чтение форсирует вёрстку всех сразу
+    var scK = bookScaleK(container);
+    for(i = 0; i < idxs.length; i++) hs.push(segs[idxs[i]].getBoundingClientRect().height / scK); // первое чтение форсирует вёрстку всех сразу
     for(i = 0; i < idxs.length; i++){
       var sg = segs[idxs[i]];
       sg.style.contentVisibility = "";
@@ -17461,7 +17475,7 @@
       for(i = 0; i < probes.length; i++){
         var sg = segs[probes[i]], want = item.h[probes[i]];
         sg.style.contentVisibility = "visible";
-        var got = sg.getBoundingClientRect().height;
+        var got = sg.getBoundingClientRect().height / bookScaleK(container);
         sg.style.contentVisibility = "";
         if(!(want > 0) || Math.abs(got - want) > Math.max(2, want * 0.01)){
           if(window.Debug) window.Debug.log("кэш высот сегментов: не прошёл проверку (сегмент " + probes[i] + ": кэш " + want + " px, сейчас " + Math.round(got) + " px) — измеряем заново");
@@ -17689,7 +17703,7 @@
       if(!el.isConnected || (seg && !seg.isConnected)){ if(bookTraceOn()) bookTrace("доводка: блок/сегмент отсоединён от DOM — прервана (книгу перерисовали?)"); finish("блок отсоединён"); return; }
       if(userMoved){ finish("человек листает сам"); return; }
       var now = performance.now();
-      var rel = el.getBoundingClientRect().top - container.getBoundingClientRect().top - container.clientTop;
+      var rel = (el.getBoundingClientRect().top - container.getBoundingClientRect().top) / bookScaleK(container) - container.clientTop;
       if(Math.abs(rel) > 1){
         var before = container.scrollTop;
         container.scrollTop = before + rel;
@@ -19135,7 +19149,7 @@
         used[idx] = true;
         if(seg.hasAttribute("data-lazy")) bookLazyHydrateEl(seg);
         seg.style.contentVisibility = "visible";
-        var h = seg.getBoundingClientRect().height;
+        var h = seg.getBoundingClientRect().height / bookScaleK(container);
         seg.style.contentVisibility = "";
         if(h > 0){ sumH += h; sumChars += chars; }
         break;
@@ -19632,14 +19646,14 @@
       rootEl.classList.add("lt-hl-host");
       rootEl.appendChild(ltHlLayer);
     }
-    var rr = rootEl.getBoundingClientRect();
-    var ox = rr.left + (rootEl.clientLeft || 0) - (rootEl.scrollLeft || 0);
-    var oy = rr.top + (rootEl.clientTop || 0) - (rootEl.scrollTop || 0);
+    var rr = rootEl.getBoundingClientRect(), hk = bookScaleK(rootEl); // 199.1: в окне книги на столе экранные размеры крупнее/мельче собственных
+    var ox = rr.left + (rootEl.clientLeft || 0) * hk - (rootEl.scrollLeft || 0) * hk;
+    var oy = rr.top + (rootEl.clientTop || 0) * hk - (rootEl.scrollTop || 0) * hk;
     var html = "", rects = range ? range.getClientRects() : [];
     for(var i = 0; i < rects.length; i++){
       var r = rects[i];
       if(r.width < 1 || r.height < 1) continue;
-      html += '<div class="lt-hl-rect" style="left:' + (r.left - ox) + 'px;top:' + (r.top - oy) + 'px;width:' + r.width + 'px;height:' + r.height + 'px"></div>';
+      html += '<div class="lt-hl-rect" style="left:' + ((r.left - ox) / hk) + 'px;top:' + ((r.top - oy) / hk) + 'px;width:' + (r.width / hk) + 'px;height:' + (r.height / hk) + 'px"></div>';
     }
     ltHlLayer.innerHTML = html;
   }

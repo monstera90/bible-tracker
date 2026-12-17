@@ -1,5 +1,6 @@
 /* ===========================================================================
    desk.js
+   Версия: 19.1 (17.12) — карточка книги на столе: (1) окно чтения лежит внутри стола, на той странице, где книгу открыли: двигается и масштабируется вместе со столом (щипок, колесо), на других столах его нет, положение и размер — в долях ширины листа (`deskBookWin_v2`); (2) пока окно книги открыто (читают или оно заморожено), карточка этой книги на столе полностью скрыта — снова появляется только после крестика. Нужны desk.js, my.js 199.1 (+ sw.js). Откат: desk.js 19.0 и my.js 199.0.
    Версия: 19.0 (17.12) — `listDesks`, `setPage`, `placeNearVideos`: размещение присланного видео на выбранном столе рядом с другими видео. Нужен my.js 199.0. Откат: desk.js 18.9.
    Версия: 18.9 (17.12) — быстрое переключение между столами: Alt+1…Alt+9 открывают стол с этим номером (столы нумеруются так же, как «Стол N»: по порядку проектов, столы скрытых вкладок не считаются). Нет стола с таким номером — клавиша ничего не делает; столов больше девяти — остальные открываются вручную из списка. Клавиши работают, пока «Стол» на экране и открыто окно настроек; пока открыто окно стола (выбор карточки/задачи, ввод текста) или курсор в поле ввода — не срабатывают. Регистрация — через `HotkeysMod` (hotkeys.js). Нужен только desk.js (+ sw.js). Откат: desk.js 18.8.
    Версия: 18.8 (16.12) — видео по ссылке в карточке задачи: касания по нему обрабатывает стол, как по самой карточке (щипок меняет размер, за кадр карточка перетаскивается). Нужен taskfiles.js 5.11. Откат: desk.js 18.7.
@@ -2226,6 +2227,9 @@ var MAX_ZOOM = 5;
       "#deskTabRoot .desk-bookwin #bookReaderFontSizeWrap{position:relative;inset-inline-end:auto;bottom:auto;}" +
       "#deskTabRoot .desk-bookwin>.fontsize-bar{inset-inline-end:var(--fab-gap,8px);}" +
       "html.lefty #deskTabRoot .desk-bookwin>.mdeditor-fab-row{inset-inline-end:28px;}" + // левша: ряд слева — не накрывать ручку размера
+      // 19.1: окно лежит в слое стола (стол запрещает выделение — в окне оно нужно); карточка открытой книги скрыта
+      "#deskTabRoot .desk-bookwin{-webkit-user-select:text;user-select:text;-webkit-touch-callout:default;}" +
+      "#deskTabRoot .desk-item[data-bookopen]{display:none !important;}" +
       "#deskTabRoot .desk-pick,#deskTabRoot .desk-dlg,#deskTabRoot .desk-tp,#deskTabRoot .desk-plus,#deskTabRoot .desk-texpop,#deskTabRoot .desk-pal,#deskTabRoot .desk-fs,#deskTabRoot .desk-dbar{z-index:100002;}";
     document.head.appendChild(st);
   }
@@ -2429,6 +2433,11 @@ var MAX_ZOOM = 5;
         var bb = bboxPx(mk[i], sz.w);
         if(bb.x < x0) x0 = bb.x; if(bb.y < y0) y0 = bb.y;
         if(bb.x + bb.w > x1) x1 = bb.x + bb.w; if(bb.y + bb.h > y1) y1 = bb.y + bb.h;
+      }
+      var bw = bookWinBox(); // 19.1: окно книги тоже лежит на столе — до него можно дотянуться
+      if(bw){
+        if(bw.x0 < x0) x0 = bw.x0; if(bw.y0 < y0) y0 = bw.y0;
+        if(bw.x1 > x1) x1 = bw.x1; if(bw.y1 > y1) y1 = bw.y1;
       }
     }
     return { x0: x0, y0: y0, x1: x1, y1: y1 };
@@ -2742,6 +2751,7 @@ var MAX_ZOOM = 5;
     updateBar();
     applyTexture();
     syncTexUi();
+    bookWinSync(); // 19.1: окно книги — только на своей странице; её карточка скрыта, пока окно открыто
     if(dir){
       sh.style.webkitTransition = "none"; sh.style.transition = "none";
       sh.style.webkitTransform = "translateX(" + (dir * 28) + "%)"; sh.style.transform = "translateX(" + (dir * 28) + "%)";
@@ -5331,8 +5341,10 @@ var MAX_ZOOM = 5;
     // слушатель стола; тот же обработчик получает касания слоя видео по ссылке, когда его карточка на столе
     var layerFns = [];
     function onStage(type, fn, opts){
-      st.addEventListener(type, fn, opts);
-      layerFns.push([type, fn]);
+      // 19.1: окно книги лежит в слое стола, но его касания и щелчки столу не нужны (ни сдвиг, ни щипок, ни выбор карточки)
+      var f = function(e){ if(inBookWin(e.target)) return; fn(e); };
+      st.addEventListener(type, f, opts);
+      layerFns.push([type, f]);
     }
     function bindLayer(h){
       if(!h || st.__linkLayer === h) return;
@@ -5529,6 +5541,7 @@ var MAX_ZOOM = 5;
 
     // колесо мыши (браузер на компьютере) — масштаб стола вокруг указателя
     st.addEventListener("wheel", function(e){
+      if(inBookWin(e.target)) return; // колесо над окном книги листает книгу, а не масштабирует стол
       if(e.cancelable) e.preventDefault();
       var rp = localPoint(e), nz = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, Z.z * (e.deltaY < 0 ? 1.15 : 1 / 1.15)));
       var cx = rp.x, cy = rp.y;
@@ -5537,6 +5550,7 @@ var MAX_ZOOM = 5;
 
     // мышь (браузер на компьютере); после касания эмулированные события мыши игнорируем
     st.addEventListener("mousedown", function(e){
+      if(inBookWin(e.target)) return; // 19.1
       if(Date.now() - lastTouchAt < 700 || e.button !== 0) return;
       if(placeMode && !(e.target && e.target.id === "deskZoomBadge")){ e.preventDefault(); blurTaskEditorOutside(); placeMouseDown(e); return; } // выбор места для задач проекта
       if(isTaskContent(e.target)){ mouseTaskDown(e, hitItem(e.target)); return; }
@@ -5564,53 +5578,96 @@ var MAX_ZOOM = 5;
   // ---------------------------------------------------------------- 18.0: окно чтения книги на столе
   // Книга читается тем же ридером, что на вкладке «Мои книги» (my.js: openDeskBookReader / closeDeskBookReader, deps.openBook / deps.closeBook):
   // стол даёт только плавающее окно — заголовок (двигает окно), крестик, тело (его ридер заполняет сам) и ручку размера.
-  // Окно лежит в #deskTabRoot рядом со столом, а не внутри него: жесты стола (сдвиг, щипок, листание) его не касаются.
-  var BOOKWIN_KEY = "deskBookWin_v1";   // положение и размер окна на ЭТОМ устройстве, в долях окна стола (в облако не идёт)
-  var BOOKWIN_MIN_W = 250, BOOKWIN_MIN_H = 240;
+  // 19.1: окно лежит ВНУТРИ стола — в слое `#deskWorld` рядом с листом, поэтому двигается и масштабируется вместе со столом, как любой его предмет.
+  // Оно принадлежит странице, на которой его открыли (`pg`): на другом столе его нет, при возвращении оно на том же месте. Положение и размер — в
+  // координатах листа (доли его ширины), не экрана. Жесты стола (сдвиг, щипок, листание) окно не получает: стол пропускает всё, что пришло изнутри
+  // окна (`inBookWin`). Пока окно открыто (чтение или заморозка), карточка этой книги на странице скрыта; вернётся она только после крестика.
+  var BOOKWIN_KEY = "deskBookWin_v2";   // { pg, x, y, w, h, k }: положение и размер окна на ЭТОМ устройстве, в долях ширины листа стола (в облако не идёт)
+  var BOOKWIN_MIN_W = 250, BOOKWIN_MIN_H = 240; // наименьшие размеры окна в единицах листа
   var BOOKWIN_K_MIN = 0.6, BOOKWIN_K_MAX = 2.6; // масштаб текста книги в окне (щипок)
-  var bookWin = null;                   // { ref, el, body, g:{x,y,w,h} в px } — окно открыто
+  var bookWin = null;                   // { ref, t, pg, el, body, g:{x,y,w,h} в единицах листа, k } — окно есть (читают или заморожено)
   var bookWinTouchAt = 0;               // последнее касание окна: эмулированные после него события мыши игнорируем
   // 18.4: заморозка. Ридер выгружается, в окне остаётся статичный снимок видимой страницы и обложка книги; нажатие — читать дальше.
   // Окно исчезает только по крестику и «домику»; что оно открыто и что в нём было — в localStorage (только это устройство).
-  var BOOKFROZEN_KEY = "deskBookFrozen_v1"; // { ref, t, shot }
+  var BOOKFROZEN_KEY = "deskBookFrozen_v1"; // { ref, t, pg, shot }
   var BOOK_IDLE_MS = 120000;            // столько без касаний и прокрутки — книгу не читают
   var BOOK_AWAY_MS = 20000;             // приложение было свёрнуто дольше — по возвращении книга заморожена
   var BOOK_SHOT_MAX = 400000;           // предел разметки снимка, знаков
   var bookIdleT = 0, bookShotT = 0, bookLastAct = 0, bookHiddenAt = 0, bookWatchBound = false;
 
+  // касание/щелчок внутри окна книги (оно лежит в слое стола, но жесты стола ему не нужны)
+  function inBookWin(t){
+    return !!(t && t.nodeType === 1 && t.closest && t.closest(".desk-bookwin"));
+  }
+  // Во сколько раз экран крупнее единиц листа внутри окна (масштаб стола). Берётся по ширине самого окна, она задана в единицах листа.
+  function bookWinScaleK(el){
+    try{
+      var win = el && el.closest ? el.closest(".desk-bookwin") : null;
+      if(!win) return 1;
+      var w = parseFloat(win.style.width), r = win.getBoundingClientRect().width, k = (w > 0 && r > 0) ? r / w : 1;
+      return (isFinite(k) && k > 0.05 && k < 20) ? k : 1;
+    }catch(e){ return 1; }
+  }
+  function pageIndexById(id){
+    if(!data || !id) return -1;
+    for(var i = 0; i < data.pages.length; i++) if(data.pages[i].id === id) return i;
+    return -1;
+  }
   function bookWinLoad(){
     try{
       var o = JSON.parse(localStorage.getItem(BOOKWIN_KEY) || "null");
-      if(o && isFinite(o.x) && isFinite(o.y) && isFinite(o.w) && isFinite(o.h) && o.w > 0 && o.h > 0) return o;
+      if(o && typeof o.pg === "string" && isFinite(o.x) && isFinite(o.y) && isFinite(o.w) && isFinite(o.h) && o.w > 0 && o.h > 0) return o;
     }catch(e){}
     return null;
   }
   function bookWinStore(){
     var a = bookWinArea();
-    if(!a || !bookWin || !(a.w > 0) || !(a.h > 0)) return;
+    if(!a || !bookWin) return;
     var g = bookWin.g;
-    try{ localStorage.setItem(BOOKWIN_KEY, JSON.stringify({ x: g.x / a.w, y: g.y / a.h, w: g.w / a.w, h: g.h / a.h, k: bookWin.k })); }catch(e){}
+    try{ localStorage.setItem(BOOKWIN_KEY, JSON.stringify({ pg: bookWin.pg, x: r4(g.x / a.w), y: r4(g.y / a.w), w: r4(g.w / a.w), h: r4(g.h / a.w), k: bookWin.k })); }catch(e){}
   }
-  // Область окна: весь стол, кроме нижнего ряда кнопок (окно на него не заезжает)
+  // Единицы окна — пиксели листа (как у предметов стола: доля ширины листа × её ширина); границы — как у предметов (COORD_LIM ширин листа)
   function bookWinArea(){
-    var r = rootEl();
-    if(!r) return null;
-    var rw = r.clientWidth, rh = r.clientHeight;
-    if(!(rw > 0) || !(rh > 0)) return null;
-    var bar = r.querySelector(".desk-bar");
-    var barH = bar ? (bar.offsetHeight + 8) : 0;
-    return { w: rw, h: rh, bottom: Math.max(140, rh - barH) };
+    var sz = stageSize();
+    if(!rootEl() || !q("deskWorld") || !(sz.w > 0)) return null;
+    var L = COORD_LIM * sz.w;
+    return { w: sz.w, lo: -L, hi: L };
   }
+  // Записанное положение этой страницы (в единицах листа) или null
+  function bookWinSaved(a, pg){
+    var s = bookWinLoad();
+    return (s && s.pg === pg) ? { x: s.x * a.w, y: s.y * a.w, w: s.w * a.w, h: s.h * a.w } : null;
+  }
+  // Первое место окна: по центру той части стола, что сейчас на экране (размер — почти во всю видимую часть)
   function bookWinDefault(a){
-    var w = a.w >= 720 ? Math.round(a.w * 0.56) : Math.round(a.w * 0.96);
-    var h = Math.round(a.bottom * 0.94);
-    return { x: Math.round((a.w - w) / 2), y: Math.round((a.bottom - h) / 2), w: w, h: h };
+    var fr = viewFr(), vx, vy, vw, vh, sz = stageSize();
+    if(fr){ vx = fr.x0 * a.w; vy = fr.y0 * a.w; vw = (fr.x1 - fr.x0) * a.w; vh = (fr.y1 - fr.y0) * a.w; }
+    else { vx = 0; vy = 0; vw = sz.w; vh = sz.h; }
+    var wide = viewSize().w >= 720;
+    var w = Math.round(vw * (wide ? 0.56 : 0.96)), h = Math.round(vh * 0.94);
+    return { x: Math.round(vx + (vw - w) / 2), y: Math.round(vy + (vh - h) / 2), w: w, h: h };
+  }
+  // Окно открывают нажатием на карточку: размер прежний (если на этой странице уже читали), но окно должно быть на виду
+  function bookWinFresh(a, pg){
+    var d = bookWinDefault(a), g = bookWinSaved(a, pg);
+    if(!g) return bookWinClamp(d, a);
+    g.w = Math.min(g.w, d.w); g.h = Math.min(g.h, d.h);
+    var fr = viewFr();
+    if(fr){
+      var cx = (g.x + g.w / 2) / a.w, cy = (g.y + g.h / 2) / a.w;
+      if(!(cx >= fr.x0 && cx <= fr.x1 && cy >= fr.y0 && cy <= fr.y1)){
+        g.x = (fr.x0 + fr.x1) / 2 * a.w - g.w / 2;
+        g.y = (fr.y0 + fr.y1) / 2 * a.w - g.h / 2;
+      }
+    }
+    return bookWinClamp(g, a);
   }
   function bookWinClamp(g, a){
-    g.w = Math.max(Math.min(BOOKWIN_MIN_W, a.w), Math.min(g.w, a.w));
-    g.h = Math.max(Math.min(BOOKWIN_MIN_H, a.bottom), Math.min(g.h, a.bottom));
-    g.x = Math.max(0, Math.min(g.x, a.w - g.w));
-    g.y = Math.max(0, Math.min(g.y, a.bottom - g.h));
+    var minW = Math.min(BOOKWIN_MIN_W, a.w * 0.9), minH = Math.min(BOOKWIN_MIN_H, a.w * 0.9);
+    g.w = Math.max(minW, Math.min(g.w, a.w * 3));
+    g.h = Math.max(minH, Math.min(g.h, a.w * 4));
+    g.x = Math.max(a.lo, Math.min(g.x, a.hi - g.w));
+    g.y = Math.max(a.lo, Math.min(g.y, a.hi - g.h));
     return g;
   }
   function bookWinApply(){
@@ -5621,53 +5678,59 @@ var MAX_ZOOM = 5;
     s.width = Math.round(g.w) + "px";
     s.height = Math.round(g.h) + "px";
   }
+  // save = true — текущее положение записать; иначе вернуть записанное (лист мог поменять ширину, например при повороте экрана)
   function bookWinFit(save){
     var a = bookWinArea();
-    if(!a || !bookWin) return;
-    // без сохранения — место и размер берём заново из записанных долей: пока стол не разложился, окно могло получиться меньше
-    bookWin.g = save ? bookWinClamp(bookWin.g, a) : bookWinGeom(a);
+    if(!a || !bookWin || bookWin.busy) return;
+    if(!save){ var sv = bookWinSaved(a, bookWin.pg); if(sv) bookWin.g = sv; }
+    bookWin.g = bookWinClamp(bookWin.g, a);
     bookWinApply();
     if(save) bookWinStore();
   }
-  function bookWinGeom(a){
-    var s = bookWinLoad();
-    return bookWinClamp(s ? { x: s.x * a.w, y: s.y * a.h, w: s.w * a.w, h: s.h * a.h } : bookWinDefault(a), a);
+  // Границы окна для списка «что есть на столе»: стол можно сдвинуть до окна, где бы оно ни лежало
+  function bookWinBox(){
+    var w = bookWin;
+    if(!w || !data || !data.pages[data.cur] || data.pages[data.cur].id !== w.pg) return null;
+    return { x0: w.g.x, y0: w.g.y, x1: w.g.x + w.g.w, y1: w.g.y + w.g.h };
   }
   function bookWinPtr(e){
     var t = (e.touches && e.touches[0]) || (e.changedTouches && e.changedTouches[0]) || e;
     return { x: t.clientX, y: t.clientY };
   }
-  // Перетаскивание окна за заголовок (mode "move") и изменение размера угловой ручкой слева внизу (mode "size"): касанием и мышью
+  // Перетаскивание окна за заголовок (mode "move") и изменение размера угловой ручкой слева внизу (mode "size"): касанием и мышью.
+  // Сдвиг пальца на экране переводится в единицы листа делением на масштаб стола.
   function bindBookWinDrag(handle, mode){
     var cur = null;
     function down(e){
       if(!bookWin) return;
-      if(e.touches && e.touches.length > 1){ cur = null; return; } // два пальца — щипок
+      if(e.touches && e.touches.length > 1){ cur = null; bookWin.busy = false; return; } // два пальца — щипок
       if(e.type === "mousedown"){ if(e.button !== 0 || Date.now() - bookWinTouchAt < 700) return; }
       else bookWinTouchAt = Date.now();
       if(e.target && e.target.id === "deskBookWinX") return; // крестик — обычное нажатие
       if(e.cancelable) e.preventDefault();
       var p = bookWinPtr(e);
       cur = { px: p.x, py: p.y, g: { x: bookWin.g.x, y: bookWin.g.y, w: bookWin.g.w, h: bookWin.g.h } };
+      bookWin.busy = true;
       if(e.type === "mousedown"){
         document.addEventListener("mousemove", move, false);
         document.addEventListener("mouseup", up, false);
       }
     }
     function move(e){
-      if(e.touches && e.touches.length > 1) cur = null;
+      if(e.touches && e.touches.length > 1){ cur = null; if(bookWin) bookWin.busy = false; }
       if(!cur || !bookWin) return;
       var a = bookWinArea();
       if(!a) return;
       if(e.cancelable) e.preventDefault();
-      var p = bookWinPtr(e), dx = p.x - cur.px, dy = p.y - cur.py, g = { x: cur.g.x, y: cur.g.y, w: cur.g.w, h: cur.g.h };
+      var zz = Z.z > 0 ? Z.z : 1;
+      var p = bookWinPtr(e), dx = (p.x - cur.px) / zz, dy = (p.y - cur.py) / zz, g = { x: cur.g.x, y: cur.g.y, w: cur.g.w, h: cur.g.h };
       if(mode === "move"){
         g.x = cur.g.x + dx; g.y = cur.g.y + dy;
       } else { // ручка слева внизу: левый край едет за пальцем, нижний тоже
         var right = cur.g.x + cur.g.w;
-        g.w = Math.max(Math.min(BOOKWIN_MIN_W, a.w), Math.min(cur.g.w - dx, right));
+        g.w = Math.max(Math.min(BOOKWIN_MIN_W, a.w * 0.9), Math.min(cur.g.w - dx, a.w * 3));
         g.x = right - g.w;
-        g.h = Math.max(Math.min(BOOKWIN_MIN_H, a.bottom - cur.g.y), Math.min(cur.g.h + dy, a.bottom - cur.g.y));
+        g.h = Math.max(Math.min(BOOKWIN_MIN_H, a.w * 0.9), Math.min(cur.g.h + dy, a.w * 4));
       }
       bookWin.g = bookWinClamp(g, a);
       bookWinApply();
@@ -5675,6 +5738,7 @@ var MAX_ZOOM = 5;
     function up(){
       document.removeEventListener("mousemove", move, false);
       document.removeEventListener("mouseup", up, false);
+      if(bookWin) bookWin.busy = false;
       if(!cur) return;
       cur = null;
       bookWinStore();
@@ -5698,8 +5762,10 @@ var MAX_ZOOM = 5;
       if(w.body.querySelector("#pdfPagesRoot") && (w.body.contains(a.target) || w.body.contains(b.target))) return;
       if(e.cancelable) e.preventDefault();
       var r = el.getBoundingClientRect();
-      p = { d0: Math.max(10, dist(a, b)), s: 1, mx: (a.clientX + b.clientX) / 2 - r.left, my: (a.clientY + b.clientY) / 2 - r.top };
+      var zz = Z.z > 0 ? Z.z : 1; // точка щипка — в единицах листа (окно лежит в масштабируемом слое стола)
+      p = { d0: Math.max(10, dist(a, b)), s: 1, mx: ((a.clientX + b.clientX) / 2 - r.left) / zz, my: ((a.clientY + b.clientY) / 2 - r.top) / zz };
       bookWinTouchAt = Date.now();
+      w.busy = true;
       el.style.transformOrigin = p.mx + "px " + p.my + "px";
     }
     function move(e){
@@ -5712,6 +5778,7 @@ var MAX_ZOOM = 5;
     function end(e){
       if(!p || e.touches.length >= 2) return;
       var q = p; p = null;
+      w.busy = false;
       el.style.transform = ""; el.style.transformOrigin = "";
       if(e.cancelable) e.preventDefault();
       bookWinTouchAt = Date.now();
@@ -5738,10 +5805,43 @@ var MAX_ZOOM = 5;
   function bookWinGone(w){
     if(w && w.el && w.el.parentNode) w.el.parentNode.removeChild(w.el);
     if(bookWin === w) bookWin = null;
+    bookCardSync(); // окна нет — карточка книги на столе снова видна
+  }
+  // Пока окно книги открыто (читают или заморожено), карточка этой книги на его странице скрыта полностью; видна только когда окно закрыто крестиком
+  function bookCardSync(){
+    var sh = sheetEl();
+    if(!sh || !data || !data.pages[data.cur]) return;
+    var open = (bookWin && bookWin.pg === data.pages[data.cur].id) ? bookWin.ref : "";
+    var kids = sh.childNodes, hid = false;
+    for(var i = 0; i < kids.length; i++){
+      var el = kids[i];
+      if(!el.getAttribute || el.getAttribute("data-card") !== "1") continue;
+      var it = findItem(el.getAttribute("data-id"));
+      var hide = !!(open && it && it.type === "card" && it.src === "book" && it.ref === open);
+      if(hide){
+        if(!el.hasAttribute("data-bookopen")) el.setAttribute("data-bookopen", "1");
+        if(selId === it.id) hid = true;
+      } else if(el.hasAttribute("data-bookopen")) el.removeAttribute("data-bookopen");
+    }
+    if(hid) clearSel(); // скрытая карточка не может оставаться выбранной (кнопки «вперёд/назад/убрать» относились бы к невидимому)
+  }
+  // Страница стола сменилась или перерисована: окно показывается только на своей странице; на чужой книгу замораживаем и прячем
+  function bookWinSync(){
+    var w = bookWin;
+    if(!w || !data) return;
+    if(pageIndexById(w.pg) < 0){ closeBookWin(); return; } // страницу удалили
+    var here = !!data.pages[data.cur] && data.pages[data.cur].id === w.pg;
+    if(!here){
+      if(!w.frozen) freezeBookWin(); // ушли на другой стол — книгу не читают (снимок видимой страницы снимается, пока окно ещё на виду)
+      w.el.style.display = "none";
+    } else if(w.el.style.display === "none"){
+      w.el.style.display = "";
+    }
+    bookCardSync();
   }
   // ---- 18.4: заморозка окна чтения
   function bookSaveRec(w){
-    var rec = { ref: w.ref, t: w.t, shot: w.shot || null };
+    var rec = { ref: w.ref, t: w.t, pg: w.pg, shot: w.shot || null };
     try{ localStorage.setItem(BOOKFROZEN_KEY, JSON.stringify(rec)); }
     catch(e){ rec.shot = null; try{ localStorage.setItem(BOOKFROZEN_KEY, JSON.stringify(rec)); }catch(e2){} } // место кончилось — без снимка
   }
@@ -5752,6 +5852,7 @@ var MAX_ZOOM = 5;
     }catch(e){}
     return null;
   }
+  var shotK = 1; // масштаб стола для снимка (bookShot): экранные размеры → собственные
   var SHOT_PROPS = ["font-family","font-size","font-weight","font-style","line-height","letter-spacing","text-align","text-indent","text-transform","text-decoration","vertical-align","white-space","overflow-wrap","hyphens","color","background-color","margin-top","margin-bottom","margin-left","margin-right","padding-top","padding-bottom","padding-left","padding-right"];
   function smallImage(img, maxW){
     try{
@@ -5787,7 +5888,7 @@ var MAX_ZOOM = 5;
       var url = smallImage(src, 640);
       if(!url) return null;
       el.setAttribute("src", url);
-      el.setAttribute("style", st + "max-width:100%;width:" + Math.round(src.getBoundingClientRect().width) + "px;height:auto;");
+      el.setAttribute("style", st + "max-width:100%;width:" + Math.round(src.getBoundingClientRect().width / shotK) + "px;height:auto;");
       return el;
     }
     var bf = window.getComputedStyle(src, "::before"); // абзацный отступ ридера — пустой ::before, стилями его не скопировать
@@ -5832,15 +5933,17 @@ var MAX_ZOOM = 5;
     if(!list.length) return null;
     var box = document.createElement("div"), first = list[0].getBoundingClientRect(), rr = root.getBoundingClientRect();
     var rs = window.getComputedStyle(root);
-    var padL = Math.max(0, Math.round(rr.left - br.left + (parseFloat(rs.paddingLeft) || 0)));
-    var padR = Math.max(0, Math.round(br.right - rr.right + (parseFloat(rs.paddingRight) || 0)));
+    var sk = bookWinScaleK(body); // 19.1: окно в масштабируемом слое стола — экранные размеры пересчитываем в собственные
+    shotK = sk;
+    var padL = Math.max(0, Math.round((rr.left - br.left) / sk + (parseFloat(rs.paddingLeft) || 0)));
+    var padR = Math.max(0, Math.round((br.right - rr.right) / sk + (parseFloat(rs.paddingRight) || 0)));
     for(i = 0; i < list.length; i++){
       var node = shotNode(list[i]);
       if(!node) continue;
       box.appendChild(node);
       if(box.innerHTML.length > BOOK_SHOT_MAX){ box.removeChild(node); break; }
     }
-    var mt = Math.round(first.top - br.top - (parseFloat(window.getComputedStyle(list[0]).marginTop) || 0));
+    var mt = Math.round((first.top - br.top) / sk - (parseFloat(window.getComputedStyle(list[0]).marginTop) || 0));
     return { html: box.innerHTML, top: mt, l: padL, r: padR };
   }
   function bookWinCapture(w){
@@ -5865,7 +5968,7 @@ var MAX_ZOOM = 5;
   function bookWinActivity(e){
     if(!bookWin || bookWin.frozen) return;
     var t = e && e.target, stage = stageEl();
-    if(stage && t && t.nodeType === 1 && stage.contains(t)) return;
+    if(stage && t && t.nodeType === 1 && stage.contains(t) && !inBookWin(t)) return; // 19.1: окно лежит в столе — его касания тоже чтение
     bookLastAct = Date.now();
     if(e.type === "scroll" && t === bookWin.body){
       if(bookShotT) clearTimeout(bookShotT);
@@ -5965,10 +6068,10 @@ var MAX_ZOOM = 5;
     if(!w.frozen && deps && typeof deps.closeBook === "function"){ try{ deps.closeBook(true); }catch(e){} } // ридер сохраняет место чтения
     bookWinDrop(w);
   }
-  function bookWinMake(ref, title){
-    var root = rootEl(), a = bookWinArea();
-    if(!root || !a) return null;
-    var g = bookWinGeom(a);
+  function bookWinMake(ref, title, pg, fresh){
+    var root = rootEl(), host = q("deskWorld"), a = bookWinArea();
+    if(!root || !host || !a || !pg) return null;
+    var g = fresh ? bookWinFresh(a, pg) : bookWinClamp(bookWinSaved(a, pg) || bookWinDefault(a), a);
     var el = document.createElement("div");
     el.className = "desk-bookwin";
     el.id = "deskBookWin";
@@ -5977,26 +6080,30 @@ var MAX_ZOOM = 5;
       '<div class="desk-bookwin-body"></div>' +
       '<div class="desk-bookwin-grip" title="Размер окна"></div>';
     el.querySelector(".desk-bookwin-title").textContent = title || "Книга";
-    root.appendChild(el);
-    var w = { ref: ref, t: title || "", el: el, body: el.querySelector(".desk-bookwin-body"), g: g, frozen: false, shot: null, k: bookWinZoomK((bookWinLoad() || {}).k) };
+    host.appendChild(el); // слой стола: окно двигается и масштабируется вместе с ним
+    var sv = bookWinLoad();
+    var w = { ref: ref, t: title || "", pg: pg, el: el, body: el.querySelector(".desk-bookwin-body"), g: g, frozen: false, shot: null, busy: false, k: bookWinZoomK((sv && sv.pg === pg ? sv : {}).k) };
     bookWin = w;
     el.style.setProperty("--desk-book-k", w.k);
     bindBookWinPinch(w);
     bookWinApply();
+    bookWinStore();
     bindBookWinDrag(el.querySelector(".desk-bookwin-head"), "move");
     bindBookWinDrag(el.querySelector(".desk-bookwin-grip"), "size");
     el.querySelector(".desk-bookwin-x").addEventListener("click", function(){ closeBookWin(); });
     bookWinWatch();
+    bookCardSync(); // карточка книги на этой странице прячется на время, пока окно открыто
     return w;
   }
   function openBookWin(it){
-    if(!deps || typeof deps.openBook !== "function") return;
-    if(bookWin && bookWin.ref === it.ref){ if(bookWin.frozen) bookWinResume(bookWin, true); return; } // эта книга уже в окне
+    if(!deps || typeof deps.openBook !== "function" || !data) return;
+    var pg = page().id;
+    if(bookWin && bookWin.ref === it.ref && bookWin.pg === pg){ if(bookWin.frozen) bookWinResume(bookWin, true); return; } // эта книга уже в окне на этом столе
     if(bookWin) closeBookWin();
-    var w = bookWinMake(it.ref, it.t);
+    var w = bookWinMake(it.ref, it.t, pg, true);
     if(w) bookWinResume(w, false);
   }
-  // Стол рисуется заново: прежнее окно убираем (запись о нём остаётся), после отрисовки возвращаем замороженным
+  // Стол рисуется заново целиком: прежнее окно убираем (запись о нём остаётся), после отрисовки возвращаем замороженным
   function bookWinDetach(){
     var w = bookWin;
     if(!w) return;
@@ -6007,10 +6114,13 @@ var MAX_ZOOM = 5;
   function bookWinRestore(){
     var rec = bookLoadRec();
     if(!rec || bookWin) return;
-    var w = bookWinMake(rec.ref, rec.t);
+    var pg = (typeof rec.pg === "string" && rec.pg) ? rec.pg : ((data && data.pages[data.cur]) ? data.pages[data.cur].id : "");
+    if(pageIndexById(pg) < 0){ try{ localStorage.removeItem(BOOKFROZEN_KEY); }catch(e){} return; } // страницы, на которой лежало окно, больше нет
+    var w = bookWinMake(rec.ref, rec.t, pg, false);
     if(!w) return;
     w.shot = rec.shot || null;
     bookWinShowFrozen(w);
+    bookWinSync(); // окно не на текущей странице — спрятано до возвращения на неё
     [80, 400, 1200].forEach(function(ms){ setTimeout(function(){ if(bookWin === w) bookWinFit(false); }, ms); }); // стол ещё раскладывается
   }
   // нажатие на карточку-книгу (без сдвига и недолгое) — читать на столе; удержание и перетаскивание книгу не открывают
