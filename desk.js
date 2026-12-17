@@ -2115,8 +2115,8 @@ var MAX_ZOOM = 5;
       "#deskTabRoot .desk-tp-item,#deskTabRoot .desk-tp-item *{-webkit-user-select:none;user-select:none;}" +
       "#deskTabRoot .desk-tp-item .task-row,#deskTabRoot .desk-tp-item .task-row *{pointer-events:none;}" +
       "#deskTabRoot .desk-empty{position:absolute;left:0;right:0;top:40%;padding:0 20px;text-align:center;font-size:15px;line-height:1.45;opacity:.8;pointer-events:none;}" +
-      "#deskTabRoot .desk-toast{position:fixed;left:10px;right:10px;top:calc(env(safe-area-inset-top, 0px) + 10px);z-index:1600;padding:7px 10px;border-radius:8px;text-align:center;font-size:13px;" +
-        "background:rgba(0,0,0,.72);color:#fff;pointer-events:none;opacity:0;-webkit-transition:opacity .2s;transition:opacity .2s;}" +
+      "#deskTabRoot .desk-toast{position:fixed;left:50%;right:auto;-webkit-transform:translateX(-50%);transform:translateX(-50%);width:max-content;max-width:86%;box-sizing:border-box;top:calc(env(safe-area-inset-top, 0px) + 10px);z-index:1600;padding:12px 20px;border-radius:24px;text-align:center;font:400 14px/1.3 sans-serif;" +
+        "background:#323232;color:#fff;pointer-events:none;opacity:0;-webkit-transition:opacity .2s;transition:opacity .2s;}" +
       "#deskTabRoot .desk-toast.on{opacity:1;}" +
       // карточка на столе: рамки-картинки нет (лицо — сама карточка .item-card из components.css, размер от --item-card-w)
       "#deskTabRoot .desk-item.desk-card{background:transparent;box-shadow:none;}" +

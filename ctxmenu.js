@@ -143,8 +143,8 @@
       ".lt-ctx-item span{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;white-space:pre-wrap;word-wrap:break-word;word-break:break-word;}" +
       ".lt-ctx-empty{padding:14px;font-size:15px;color:var(--ink-soft);text-align:center;}" +
       ".lt-ctx-toast{position:fixed;left:50%;top:calc(env(safe-area-inset-top, 0px) + 10px);-webkit-transform:translateX(-50%);transform:translateX(-50%);max-width:84%;" +
-        "box-sizing:border-box;padding:9px 16px;border-radius:18px;background:var(--ink);color:var(--parchment);z-index:100002;opacity:.96;" +
-        "font:15px \"Palatino Linotype\",Georgia,serif;text-align:center;pointer-events:none;}";
+        "box-sizing:border-box;padding:12px 20px;border-radius:24px;background:#323232;color:#fff;z-index:100002;" +
+        "font:400 14px/1.3 sans-serif;text-align:center;pointer-events:none;}";
     document.head.appendChild(st);
   }
 

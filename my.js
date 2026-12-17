@@ -6393,9 +6393,9 @@
       groupTaskToastEl.setAttribute("role", "status");
       groupTaskToastEl.style.cssText =
         "position:fixed;left:50%;transform:translateX(-50%);max-width:90vw;box-sizing:border-box;" +
-        "top:calc(env(safe-area-inset-top, 0px) + 10px);z-index:1500;padding:10px 14px;" +
-        "border-radius:14px;background:var(--wood);color:var(--parchment);font-size:14px;line-height:1.35;" +
-        "box-shadow:0 2px 10px rgba(0,0,0,.35);cursor:pointer;-webkit-tap-highlight-color:transparent;";
+        "top:calc(env(safe-area-inset-top, 0px) + 10px);z-index:1500;padding:12px 20px;" +
+        "border-radius:24px;background:#323232;color:#fff;font:400 14px/1.3 sans-serif;" +
+        "box-shadow:none;cursor:pointer;-webkit-tap-highlight-color:transparent;";
       groupTaskToastEl.addEventListener("click", function(){
         hideGroupTaskToast();
         openJointTasksFromToast();
@@ -18549,9 +18549,9 @@
       shortToastEl.setAttribute("role", "status");
       shortToastEl.style.cssText =
         "position:fixed;left:50%;top:calc(env(safe-area-inset-top, 0px) + 10px);z-index:1600;max-width:80vw;box-sizing:border-box;" +
-        "-webkit-transform:translateX(-50%);transform:translateX(-50%);padding:8px 16px;border-radius:18px;" +
-        "background:var(--wood);color:var(--parchment);font-size:14px;line-height:1.3;text-align:center;" +
-        "box-shadow:0 2px 10px rgba(0,0,0,.35);pointer-events:none;opacity:0;transition:opacity .18s;";
+        "-webkit-transform:translateX(-50%);transform:translateX(-50%);padding:12px 20px;" +
+        "background:#323232;color:#fff;font:400 14px/1.3 sans-serif;border-radius:24px;text-align:center;" +
+        "box-shadow:none;pointer-events:none;opacity:0;transition:opacity .18s;";
       document.body.appendChild(shortToastEl);
     }
     if(shortToastTimer) clearTimeout(shortToastTimer);
