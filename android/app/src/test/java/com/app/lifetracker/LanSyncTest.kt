@@ -1,4 +1,5 @@
 package com.app.lifetracker
+// Версия: 1.2 (18.12)
 // Версия: 1.1 (08.12) — + правила дежурного режима при заблокированном экране (LanKeepLogic): периоды, окна по часам, разрешение по заряду. Откат: LanSyncTest.kt 1.0.
 // Версия: 1.0 (07.12) — тесты обмена по Wi-Fi без Android: подсети и адреса (LanLogic), маячки поиска и упаковка сообщений (LanWire).
 
@@ -49,6 +50,53 @@ class LanSyncTest {
         assertNull(LanWire.parseBeacon(LanWire.accountKey("other"), text))
         assertNull(LanWire.parseBeacon(key, text.replace("47821", "47822")))
         assertNull(LanWire.parseBeacon(key, "garbage"))
+    }
+
+    // ---------- две области связи: свои устройства и участники группы общих задач ----------
+
+    @Test fun peerKeysByRealm() {
+        assertEquals("dAbc", LanLogic.peerKey(LanWire.REALM_ACCOUNT, "dAbc"))
+        assertEquals("g:dAbc", LanLogic.peerKey(LanWire.REALM_GROUP, "dAbc"))
+        assertEquals(LanWire.REALM_GROUP, LanLogic.realmOfKey("g:dAbc"))
+        assertEquals(LanWire.REALM_ACCOUNT, LanLogic.realmOfKey("dAbc"))
+    }
+
+    @Test fun groupSeesOnlyGroupChannels() {
+        assertTrue(LanLogic.pathAllowed(LanWire.REALM_GROUP, "/lan/grptasks"))
+        assertTrue(LanLogic.pathAllowed(LanWire.REALM_GROUP, "/lan/grparchive"))
+        assertFalse(LanLogic.pathAllowed(LanWire.REALM_GROUP, "/lan/state"))
+        assertFalse(LanLogic.pathAllowed(LanWire.REALM_GROUP, "/lan/notes"))
+        assertFalse(LanLogic.pathAllowed(LanWire.REALM_GROUP, "/lan/grptasks/../state"))
+        assertFalse(LanLogic.pathAllowed(LanWire.REALM_GROUP, "/lan/grp tasks"))
+        assertFalse(LanLogic.pathAllowed(LanWire.REALM_GROUP, "/other"))
+    }
+
+    @Test fun accountDoesNotReachGroupChannels() {
+        assertTrue(LanLogic.pathAllowed(LanWire.REALM_ACCOUNT, "/lan/state"))
+        assertTrue(LanLogic.pathAllowed(LanWire.REALM_ACCOUNT, "/lan/books"))
+        assertFalse(LanLogic.pathAllowed(LanWire.REALM_ACCOUNT, "/lan/grptasks"))
+    }
+
+    @Test fun groupKeyDiffersFromAccountKey() {
+        assertFalse(LanWire.accountKey("same").contentEquals(LanWire.groupKey("same")))
+        assertTrue(LanWire.groupKey("g1").contentEquals(LanWire.groupKey("g1")))
+        assertFalse(LanWire.groupKey("g1").contentEquals(LanWire.groupKey("g2")))
+    }
+
+    @Test fun beaconIsRecognisedByRealm() {
+        val acc = LanWire.realm(LanWire.REALM_ACCOUNT, LanWire.accountKey("s123"))
+        val grp = LanWire.realm(LanWire.REALM_GROUP, LanWire.groupKey("grp1"))
+        val realms = listOf(acc, grp)
+        val fromGroup = LanWire.parseBeacon(realms, LanWire.beaconText(grp.key, "dG", 47821))
+        assertNotNull(fromGroup)
+        assertEquals("dG", fromGroup!![0])
+        assertEquals(LanWire.REALM_GROUP, (fromGroup[2] as LanWire.Realm).name)
+        val fromAccount = LanWire.parseBeacon(realms, LanWire.beaconText(acc.key, "dA", 47822))
+        assertNotNull(fromAccount)
+        assertEquals(LanWire.REALM_ACCOUNT, (fromAccount!![2] as LanWire.Realm).name)
+        // чужая группа и прежний приёмник (знает только личную область) маячок группы не принимают
+        assertNull(LanWire.parseBeacon(realms, LanWire.beaconText(LanWire.groupKey("grp2"), "dX", 47821)))
+        assertNull(LanWire.parseBeacon(listOf(acc), LanWire.beaconText(grp.key, "dG", 47821)))
     }
 
     @Test fun requestAndResponsePacking() {

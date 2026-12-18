@@ -1,4 +1,5 @@
 // syncengine_groupbinding.js
+// Версия: 2.0 (18.12)
 // Версия: 1.3 (22.09) — TASK_UNIFIED_SYNC.md, Шаг 10: moveTo(targetBinding, id, data, opts)
 // принимает необязательный 4-й аргумент opts.toRecordId (id в целевом store, если он должен
 // отличаться от id в этом — граница личное/общее, разные пространства id) и opts.updatedAt;
@@ -283,6 +284,48 @@
       return transport.pushNow(ensure().storeId, pushOpts);
     }
 
+    // ---- обмен записями с другим участником группы по Wi-Fi, без облака (lansync.js, канал grp…) ----
+    // exportRecords: все записи ветки группы, включая тумбстоуны — [{id, data, deleted, updatedAt}]; нет группы — пусто.
+    function exportRecords() {
+      if (!getGroupId()) return Promise.resolve([]);
+      var storeId = ensure().storeId;
+      return engine.listRecords(storeId, { includeDeleted: true }).then(function (list) {
+        return list.map(function (r) {
+          return { id: r.id, data: r.deleted ? null : JSON.parse(JSON.stringify(r.data)), deleted: !!r.deleted, updatedAt: r.updatedAt };
+        });
+      });
+    }
+
+    var lanCloudTimer = null;
+    // ingestRecords: приём записей другого участника. Побеждает запись с большей меткой (engine.mergeIncoming); принятое потом уходит в облако обычной
+    // сверкой (syncNow) с того устройства, у которого есть интернет. Некорректные записи пропускаются. Результат — {applied, skipped}.
+    function ingestRecords(records) {
+      if (!getGroupId()) return Promise.resolve({ applied: 0, skipped: 0 });
+      var incoming = [];
+      (Array.isArray(records) ? records : []).forEach(function (r) {
+        if (!r || typeof r.id !== 'string' || !r.id || r.id.length > 200 || typeof r.updatedAt !== 'number' || !isFinite(r.updatedAt) || r.updatedAt < 0) return;
+        var dead = !!r.deleted;
+        if (!dead && (r.data === undefined || r.data === null)) return;
+        var data = null;
+        if (!dead) { try { data = JSON.parse(JSON.stringify(r.data)); } catch (e) { return; } }
+        incoming.push({ id: r.id, data: data, deleted: dead, updatedAt: r.updatedAt });
+      });
+      if (!incoming.length) return Promise.resolve({ applied: 0, skipped: 0 });
+      var att = ensure();
+      return engine.mergeIncoming(att.storeId, incoming).then(function (merge) {
+        if (merge.applied.length) {
+          log('GroupBinding:' + name + ' по локальной сети применено ' + merge.applied.length + ' зап., уже актуальны ' + merge.skipped.length);
+          try { onRemoteChange({ storeId: att.storeId, applied: merge.applied.length, source: 'lan' }); } catch (err) { log('GroupBinding:' + name + ' onRemoteChange: ' + errMessage(err)); }
+          if (lanCloudTimer) clearTimeout(lanCloudTimer);
+          lanCloudTimer = setTimeout(function () {
+            lanCloudTimer = null;
+            try { Promise.resolve(syncNow()).catch(function (err) { log('GroupBinding:' + name + ' облако после Wi-Fi: ' + errMessage(err)); }); } catch (err) { /* нет группы */ }
+          }, 3000);
+        }
+        return { applied: merge.applied.length, skipped: merge.skipped.length };
+      });
+    }
+
     function destroy() {
       offs.forEach(function (off) { try { off(); } catch (e) { /* ignore */ } });
       offs = [];
@@ -296,6 +339,8 @@
       ensureStoreId: ensureStoreId,
       syncNow: syncNow,
       pushNow: pushNow,
+      exportRecords: exportRecords,
+      ingestRecords: ingestRecords,
       detach: detach,
       getStoreId: function () { return current ? current.storeId : null; },
       destroy: destroy,

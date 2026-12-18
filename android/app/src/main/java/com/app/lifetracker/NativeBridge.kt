@@ -1,4 +1,5 @@
 package com.app.lifetracker
+// Версия: 38.0 (18.12) — структурная правка: `lanGroup(groupId)` — страница сообщает код группы общих задач, оболочка ищет и принимает устройства участников по ключу группы ([LanSync.setGroup], LanWire 2.0). Версию моста не меняет — страница проверяет наличие метода. Откат: NativeBridge.kt 37.0.
 // Версия: 37.0 (16.12) — `claudeHoleRadius`: у окна вкладки Claude может быть своё скругление. Откат: NativeBridge.kt 36.2.
 // Версия: 36.2 (16.12) — tfVersion = 2: по нему страница снова пробует встроенный плеер. Откат: NativeBridge.kt 36.1.
 // Версия: 36.1 (15.12) — `tfPlayVideo` / `tfVideoPos`: видео задач играет системный плеер ([NativeVideoActivity]) прямо из папки приложения, если WebView не отдаёт адрес `./__tf/...` (планшет, Android 13: «код нет данных»). Откат: NativeBridge.kt 36.0.
@@ -2255,6 +2256,13 @@ class NativeBridge(private val activity: MainActivity) {
             if (arr != null) for (i in 0 until arr.length()) ips.add(arr.optString(i, ""))
             LanSync.setHints(ips, o.optInt("port", 0))
         } catch (e: Exception) { }
+    }
+
+    /** Код группы общих задач ("" — группы нет): оболочка находит и принимает устройства участников группы по ключу, построенному на коде группы. */
+    @JavascriptInterface
+    fun lanGroup(groupId: String?) {
+        if (!activity.pageTrusted) return
+        try { LanSync.setGroup(groupId ?: "") } catch (e: Exception) { }
     }
 
     /** Запрос устройству [peerId]; когда ответ готов, страница получает `LanSync.onResponse(reqId, статус)` (0 — не дошли) и читает тело на `__lan/out/<reqId>`. */

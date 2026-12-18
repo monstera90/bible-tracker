@@ -1,4 +1,8 @@
 package com.app.lifetracker;
+// Версия: 2.0 (18.12) — вторая «область» связи для участников общих задач: у них разные коды аккаунта, поэтому ключ связи строится на коде ГРУППЫ
+// ([groupKey]). Область = имя + ключ + метка ([Realm]); рукопожатие группы начинается с «LTL2» и 8 байт метки области — по ней сервер выбирает ключ,
+// не раскрывая его. Личная область идёт по-старому («LTL1»), поэтому устройства с прежней версией приложения продолжают видеть друг друга.
+// Откат: LanWire.java 1.0.
 // Версия: 1.0 (07.12) — обмен между устройствами одного аккаунта по Wi-Fi / точке доступа, без интернета (ядро протокола).
 //
 // Чистая Java без Android: компилируется и проверяется отдельно (LanWireTest). Всё, что связано с Android (сокет-сервер, поиск
@@ -61,6 +65,40 @@ public final class LanWire {
         }
     }
 
+    /** Ключ связи группы общих задач из кода группы. Строка отличается и от ключа аккаунта, и от ключа шифрования данных группы в облаке SHA-256(groupId). */
+    public static byte[] groupKey(String groupId) {
+        try {
+            MessageDigest md = MessageDigest.getInstance("SHA-256");
+            return md.digest(("lifetracker-lan-v1-group:" + groupId).getBytes(StandardCharsets.UTF_8));
+        } catch (GeneralSecurityException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    public static final String REALM_ACCOUNT = "account";
+    public static final String REALM_GROUP = "group";
+    private static final byte[] MAGIC2 = new byte[]{'L', 'T', 'L', '2'};
+    private static final int TAG_LEN = 8;
+
+    /** Область связи: кто имеет право говорить с этим устройством этим ключом (устройства одного аккаунта или участники одной группы). */
+    public static final class Realm {
+        public final String name;
+        public final byte[] key;
+        final byte[] tag; // HMAC(key, "realm") — первые 8 байт: по ней сервер находит нужный ключ, самого ключа она не раскрывает
+
+        Realm(String name, byte[] key) {
+            this.name = name;
+            this.key = key;
+            byte[] full = hmac(key, utf("realm"));
+            this.tag = new byte[TAG_LEN];
+            System.arraycopy(full, 0, this.tag, 0, TAG_LEN);
+        }
+    }
+
+    public static Realm realm(String name, byte[] key) {
+        return new Realm(name, key);
+    }
+
     // ---------- метка «свой» для маячков поиска (UDP): чужой маячок без ключа подделать нельзя ----------
 
     /** 16 hex-символов: HMAC(key, "beacon|id|port"). Маячок не шифруется (id и порт не секрет), но подписан. */
@@ -94,11 +132,23 @@ public final class LanWire {
         return new Object[]{p[1], Integer.valueOf(port)};
     }
 
+    /** Разбор маячка по списку областей: {id, порт, Realm той области, чей ключ подписал маячок} или null. */
+    public static Object[] parseBeacon(java.util.List<Realm> realms, String text) {
+        if (realms == null) return null;
+        for (Realm r : realms) {
+            Object[] p = parseBeacon(r.key, text);
+            if (p != null) return new Object[]{p[0], p[1], r};
+        }
+        return null;
+    }
+
     // ---------- сессия после рукопожатия ----------
 
     /** Зашифрованный канал с уже проверенным собеседником. */
     public static final class Session {
         public final String peerId;
+        /** Имя области, по ключу которой прошло рукопожатие ([REALM_ACCOUNT] / [REALM_GROUP]). */
+        public final String realm;
         private final DataInputStream in;
         private final DataOutputStream out;
         private final byte[] sendKey;
@@ -106,8 +156,9 @@ public final class LanWire {
         private long sendCounter = 0;
         private long recvCounter = 0;
 
-        Session(String peerId, DataInputStream in, DataOutputStream out, byte[] sendKey, byte[] recvKey) {
+        Session(String peerId, String realm, DataInputStream in, DataOutputStream out, byte[] sendKey, byte[] recvKey) {
             this.peerId = peerId;
+            this.realm = realm;
             this.in = in;
             this.out = out;
             this.sendKey = sendKey;
@@ -131,12 +182,26 @@ public final class LanWire {
         }
     }
 
-    /** Клиентская сторона: подключились сокетом → проверили друг друга. Бросает IOException при любом несоответствии. */
+    /** Клиентская сторона личной области (как в 1.0). */
     public static Session clientHandshake(Socket s, byte[] key, String myId) throws IOException {
+        return clientHandshake(s, realm(REALM_ACCOUNT, key), myId);
+    }
+
+    /**
+     * Клиентская сторона: подключились сокетом → проверили друг друга. Бросает IOException при любом несоответствии.
+     * Личная область начинается с «LTL1» (как в 1.0), любая другая — с «LTL2» и метки области.
+     */
+    public static Session clientHandshake(Socket s, Realm realm, String myId) throws IOException {
+        byte[] key = realm.key;
         DataInputStream in = new DataInputStream(s.getInputStream());
         DataOutputStream out = new DataOutputStream(s.getOutputStream());
         byte[] nonceC = randomBytes(NONCE_LEN);
-        out.write(MAGIC);
+        if (REALM_ACCOUNT.equals(realm.name)) {
+            out.write(MAGIC);
+        } else {
+            out.write(MAGIC2);
+            out.write(realm.tag);
+        }
         writeId(out, myId);
         out.write(nonceC);
         out.flush();
@@ -152,16 +217,38 @@ public final class LanWire {
         byte[] macC = hmac(key, concat(utf("C"), nonceS, nonceC, utf(myId), utf("|"), utf(serverId)));
         out.write(macC);
         out.flush();
-        return new Session(serverId, in, out, hmac(key, concat(utf("k1"), nonceC, nonceS)), hmac(key, concat(utf("k2"), nonceC, nonceS)));
+        return new Session(serverId, realm.name, in, out, hmac(key, concat(utf("k1"), nonceC, nonceS)), hmac(key, concat(utf("k2"), nonceC, nonceS)));
     }
 
-    /** Серверная сторона: приняли сокет → проверили друг друга. Бросает IOException (в т.ч. «чужой», если ключ не тот). */
+    /** Серверная сторона личной области (как в 1.0). */
     public static Session serverHandshake(Socket s, byte[] key, String myId) throws IOException {
+        java.util.List<Realm> one = new java.util.ArrayList<Realm>();
+        one.add(realm(REALM_ACCOUNT, key));
+        return serverHandshake(s, one, myId);
+    }
+
+    /**
+     * Серверная сторона: приняли сокет → проверили друг друга. Область определяется по началу рукопожатия: «LTL1» — личная
+     * (первая область с именем account), «LTL2» + метка — та, чья метка совпала. Нет такой области — IOException без единого байта ответа.
+     * Бросает IOException (в т.ч. «чужой», если ключ не тот).
+     */
+    public static Session serverHandshake(Socket s, java.util.List<Realm> realms, String myId) throws IOException {
         DataInputStream in = new DataInputStream(s.getInputStream());
         DataOutputStream out = new DataOutputStream(s.getOutputStream());
         byte[] magic = new byte[4];
         in.readFully(magic);
-        if (!constantTimeEquals(magic, MAGIC)) throw new IOException("bad magic");
+        Realm realm = null;
+        if (constantTimeEquals(magic, MAGIC)) {
+            for (Realm r : realms) if (REALM_ACCOUNT.equals(r.name)) { realm = r; break; }
+        } else if (constantTimeEquals(magic, MAGIC2)) {
+            byte[] tag = new byte[TAG_LEN];
+            in.readFully(tag);
+            for (Realm r : realms) if (constantTimeEquals(tag, r.tag)) { realm = r; break; }
+        } else {
+            throw new IOException("bad magic");
+        }
+        if (realm == null) throw new IOException("unknown realm");
+        byte[] key = realm.key;
         String clientId = readId(in);
         byte[] nonceC = new byte[NONCE_LEN];
         in.readFully(nonceC);
@@ -176,7 +263,7 @@ public final class LanWire {
         byte[] wantC = hmac(key, concat(utf("C"), nonceS, nonceC, utf(clientId), utf("|"), utf(myId)));
         if (!constantTimeEquals(wantC, macC)) throw new IOException("client auth failed");
         // направления зеркально: клиент шлёт ключом k1, сервер — k2
-        return new Session(clientId, in, out, hmac(key, concat(utf("k2"), nonceC, nonceS)), hmac(key, concat(utf("k1"), nonceC, nonceS)));
+        return new Session(clientId, realm.name, in, out, hmac(key, concat(utf("k2"), nonceC, nonceS)), hmac(key, concat(utf("k1"), nonceC, nonceS)));
     }
 
     // ---------- сообщения ----------

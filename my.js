@@ -1,6 +1,7 @@
 /* ===========================================================================
    my.js
    Основная логика приложения «График чтения Библии»
+    Версия: 200.0 (18.12)
     Версия: 199.1 (17.12) — окно книги на столе лежит внутри масштабируемого стола (desk.js 19.1): ридер пересчитывает экранные замеры (высоты сегментов, верх абзаца, подчёркивания) на масштаб стола (`bookScaleK`), поэтому место чтения, переходы по главам и закладкам, подчёркивания работают при любом масштабе. Вне стола ничего не меняется. Нужны desk.js 19.1 и sw.js. Откат: my.js 199.0 и desk.js 19.0.
     Версия: 199.0 (17.12) — при «Поделиться» mp4 есть пункт «Поместить видео на стол»: выбор стола (проекты и вкладки), задача с видео встаёт рядом с другими видеокарточками. Нужны desk.js 19.0 и sw.js. Откат: my.js 198.4 и desk.js 18.9.
     Версия: 198.4 (17.12) — место просмотра и стоп-кадры видео синхронизируются между устройствами аккаунта (раздел «ВИДЕО: МЕСТО И СТОП-КАДР»; ветки `playpos`, `playview`, по облаку и Wi-Fi). Нужен taskfiles.js 6.1. Откат: my.js 198.3 и taskfiles.js 6.0.
@@ -12020,7 +12021,7 @@
       if(!peerBox.checked){ peerNote.style.display = "none"; return; }
       var t;
       if(!hasLanSyncBridge() || !isLanSyncEnabled()){
-        t = "Обмен идёт по Wi-Fi или точке доступа и работает вместе с галочкой «Использовать вай-фай соединение или точку доступа для синхронизации устройств в рамках этого аккаунта» (вкладка «Дополнительные возможности»): сейчас она выключена.";
+        t = "Обмен идёт по Wi-Fi или точке доступа и работает вместе с галочкой «Использовать вай-фай соединение или точку доступа для синхронизации устройств в рамках этого аккаунта и общих задач группы» (вкладка «Дополнительные возможности»): сейчас она выключена.";
       } else {
         var lst = lanSyncCtl ? lanSyncCtl.getStatus() : null;
         t = apkLanProgressText || ((lst && lst.running) ? "Устройств рядом: " + lst.peers + ". Если у кого-то из них сборка новее, она придёт сюда сама." : "Ищу устройства этого аккаунта в сети.");
@@ -13729,7 +13730,6 @@
       if(sharedGroup && isGroupTasksActive()) refreshJointTasksData();
     }
     if(tab === "mood"){ if(Mood.resetMoodTabView) Mood.resetMoodTabView(); renderSettingsTabMood(); }
-    else if(tab === "year") renderSettingsTabYear();
     else if(tab === WORKOUTS_TAB_KEY) renderSettingsTabWorkouts();
     else if(tab === "jointArchive") renderTaskArchiveTab(true);
     else if(tab === "import") renderSettingsTabImportPicker();
@@ -22444,11 +22444,11 @@
   //   flex-direction:column-reverse в CSS и порядок кнопок в index.html — #settingsTabs и
   //   #settingsTabsSet2 построены одинаково, первым в DOM у обоих идёт "нижний" язычок).
   // - нижний ряд (EXTRA_TAB_IDS в TASK_TAB_IDS не входит: вкладки "настройки"/"год"/"настроение"
-  //   переключаются отдельными переменными gearBtn/yearBtn/moodTabBtn, а не через EXTRA_TAB_IDS —
+  //   переключаются отдельными переменными gearBtn/moodTabBtn, а не через EXTRA_TAB_IDS —
   //   поэтому единственный полный список из всех 5 нижних вкладок первого набора собран здесь
   //   вручную, а не через Object.keys(EXTRA_TAB_IDS), в котором только 2 из 5) идёт слева направо.
   var SETTINGS_SIDE_ORDER_1 = [CALENDAR_TAB_KEY].concat(Object.keys(TASK_TAB_IDS)).concat([EVENTS_TAB_KEY, SCREENTIME_TAB_KEY]); // calendar (место для соответствия позиций с набором 2, бокового язычка у него нет), worktasks..archive, events, screentime (снизу вверх)
-  var SETTINGS_BOTTOM_ORDER_1 = ["gear","year","mood"].concat(Object.keys(EXTRA_TAB_IDS)); // gear,year,mood,extra2,extra3
+  var SETTINGS_BOTTOM_ORDER_1 = ["gear","mood"].concat(Object.keys(EXTRA_TAB_IDS)); // gear,mood,extra2,extra3
   var SETTINGS_SIDE_ORDER_2 = Object.keys(SET2_TAB_IDS);              // set2s_15 (физически язычок колеса в стеке набора 1; здесь только ради соответствия позиций наборов), set2s_1..set2s_4, set2s_11, set2s_12, set2s_13, set2s_5, set2s_6, set2s_14, set2s_7..set2s_10 (порядок = порядок вкладок снизу вверх)
   var SETTINGS_BOTTOM_ORDER_2 = ["gear"].concat(Object.keys(SET2_EXTRA_TAB_IDS));
   // последняя реально выбранная вкладка одного из двух стеков (см. switchSettingsTab выше) —
@@ -22920,7 +22920,7 @@
       // Книги ходят ТОЛЬКО так — через интернет они не передаются совсем (08.12).
       (hasLanSyncBridge() ?
         '<h3 class="common-tab-title">Синхронизация через Wi-Fi или точку доступа</h3>' +
-        '<div class="settings-row"><span>Использовать вай-фай соединение или точку доступа для синхронизации устройств в рамках этого аккаунта</span><input type="checkbox" id="settingsLanSyncCb"' + (isLanSyncEnabled() ? " checked" : "") + '></div>' +
+        '<div class="settings-row"><span>Использовать вай-фай соединение или точку доступа для синхронизации устройств в рамках этого аккаунта и общих задач группы</span><input type="checkbox" id="settingsLanSyncCb"' + (isLanSyncEnabled() ? " checked" : "") + '></div>' +
         '<div class="modal-note" id="settingsLanSyncNote" style="display:none;"></div>' +
         (hasLanBgBridge() ?
           '<div class="settings-row"><span>Продолжать при заблокированном экране (чуть больше расходует батарею)</span><input type="checkbox" id="settingsLanBgCb"' + (isLanBgEnabled() ? " checked" : "") + '></div>' +
@@ -23199,7 +23199,6 @@
     });
   }
 
-  var settingsTabYearBtn = document.getElementById("settingsTabYearBtn");
   var settingsTabMoodBtn = document.getElementById("settingsTabMoodBtn");
   // ФИКС — лог показал: клик по кнопке вкладки, которая УЖЕ активна, всё равно заново гоняет
   // switchSettingsTab -> полный innerHTML-ребилд списка (renderTaskTabList и т.п.), хотя показывать
@@ -23224,13 +23223,8 @@
       closeReviewSubScreen();
       return;
     }
-    if(tab === "year" && tab === currentSettingsTab && yearDayDetailOpen){
-      if(window.AppNav) history.back();
-      else renderSettingsTabYear(yearGridScrollKeep);
-      return;
-    }
-    // на языке «Карта дней года» / «Настроение» сейчас карта другого пункта списка (привычка и т.п.) — повторное нажатие открывает карту самого язычка
-    if((tab === "year" || tab === "mood") && tab === currentSettingsTab && window.MapsNav){
+    // на языке «Настроение» сейчас карта другого пункта списка (привычка и т.п.) — повторное нажатие открывает карту самого язычка
+    if(tab === "mood" && tab === currentSettingsTab && window.MapsNav){
       var shownMap = window.MapsNav.shown();
       if(shownMap && shownMap !== tab){ window.MapsNav.open(tab); return; }
     }
@@ -23248,7 +23242,6 @@
     var wkBtn = document.getElementById(WORKOUTS_TAB_BTN_ID);
     if(wkBtn) wkBtn.addEventListener("click", function(){ switchSettingsTabOnClick(WORKOUTS_TAB_KEY); });
   })();
-  if(settingsTabYearBtn) settingsTabYearBtn.addEventListener("click", function(){ switchSettingsTabOnClick("year"); });
   if(settingsTabMoodBtn) settingsTabMoodBtn.addEventListener("click", function(){ switchSettingsTabOnClick("mood"); });
   Object.keys(TASK_TAB_IDS).forEach(function(key){
     var btn = document.getElementById(TASK_TAB_IDS[key]);
@@ -23647,7 +23640,7 @@
   // скрыта ли вкладка с ключом tab (ключи как в switchSettingsTab: "inbox", "year", "set2s_3", "set2b_1" …)
   function isSettingsTabUserHidden(tab){
     var id = TASK_TAB_IDS[tab] || (tab === EVENTS_TAB_KEY ? EVENTS_TAB_BTN_ID : null) || (tab === CALENDAR_TAB_KEY ? CALENDAR_TAB_BTN_ID : null) || (tab === SCREENTIME_TAB_KEY ? SCREENTIME_TAB_BTN_ID : null) || EXTRA_TAB_IDS[tab] || SET2_TAB_IDS[tab] || SET2_EXTRA_TAB_IDS[tab] ||
-      (tab === "year" ? "settingsTabYearBtn" : (tab === "mood" ? "settingsTabMoodBtn" : (tab === WORKOUTS_TAB_KEY ? WORKOUTS_TAB_BTN_ID : null)));
+      (tab === "mood" ? "settingsTabMoodBtn" : (tab === WORKOUTS_TAB_KEY ? WORKOUTS_TAB_BTN_ID : null));
     var btn = id ? document.getElementById(id) : null;
     return !!(btn && btn.classList.contains("settings-tab-user-hidden"));
   }
@@ -23847,9 +23840,7 @@
   // «Активности», «Мои заметки») и вкладки боковых рядов делят одно выделение: нажатие на нижний язычок снимает его с бокового ряда, нажатие на вкладку
   // бокового ряда (или открытие заметок) снимает его с нижнего. bottomHighlightId — id нижнего язычка, нажатого последним; null — выделена вкладка бокового ряда.
   function applySideActive(tab){
-    var yearBtn = document.getElementById("settingsTabYearBtn");
     var moodTabBtn = document.getElementById("settingsTabMoodBtn");
-    if(yearBtn) yearBtn.classList.toggle("active", tab === "year");
     if(moodTabBtn) moodTabBtn.classList.toggle("active", tab === "mood");
     var wkTabBtn = document.getElementById(WORKOUTS_TAB_BTN_ID);
     if(wkTabBtn) wkTabBtn.classList.toggle("active", tab === WORKOUTS_TAB_KEY);
@@ -23943,7 +23934,7 @@
     return BOTTOM_ALT_TAB_IDS[tab] || TASK_TAB_IDS[tab] || (tab === EVENTS_TAB_KEY ? EVENTS_TAB_BTN_ID : null) || (tab === CALENDAR_TAB_KEY ? CALENDAR_TAB_BTN_ID : null) ||
       (tab === SCREENTIME_TAB_KEY ? SCREENTIME_TAB_BTN_ID : null) || EXTRA_TAB_IDS[tab] || SET2_TAB_IDS[tab] || SET2_EXTRA_TAB_IDS[tab] ||
       (window.UserTabsMod && window.UserTabsMod.isKey(tab) ? window.UserTabsMod.buttonId(tab) : null) ||
-      (tab === "year" ? "settingsTabYearBtn" : (tab === "mood" ? "settingsTabMoodBtn" : (tab === WORKOUTS_TAB_KEY ? WORKOUTS_TAB_BTN_ID : null)));
+      (tab === "mood" ? "settingsTabMoodBtn" : (tab === WORKOUTS_TAB_KEY ? WORKOUTS_TAB_BTN_ID : null));
   }
   function readStackLastTabs(){
     try{ var o = JSON.parse(localStorage.getItem(STACK_LAST_TAB_KEY) || "{}"); return (o && typeof o === "object") ? o : {}; }catch(e){ return {}; }
@@ -24604,8 +24595,7 @@
 
   // --- детализация по тапу на день ---
   // Отдельной кнопки закрытия ("крестик") здесь нет: вернуться к сетке можно жестом/кнопкой
-  // "назад" (запись в AppNav кладёт openYearDayDetail) или повторным нажатием на язычок настроек
-  // "Карта дней года" (switchSettingsTabOnClick → history.back()).
+  // "назад" (запись в AppNav кладёт openYearDayDetail).
   // День — отдельный "экран" с точки зрения "назад": без записи в стеке жест уходил на запись
   // переключения вкладки и перебрасывал на прежнюю вкладку, минуя саму карту.
   // yearDayDetailOpen — на экране сейчас день (сбрасывает renderSettingsTabYear); yearGridScrollKeep —
@@ -24618,7 +24608,7 @@
     yearDayDetailOpen = true;
     if(window.AppNav){
       window.AppNav.push(function(){
-        if((currentSettingsTab === "year" || yearOpenedFromMaps) && yearDayDetailOpen){
+        if(yearOpenedFromMaps && yearDayDetailOpen){
           flushPendingYearDayNoteEdit();
           flushPendingYearCommentEdits();
           renderSettingsTabYear(yearGridScrollKeep);
@@ -25063,12 +25053,11 @@
   // если вкладка карты сейчас открыта — перерисовать её немедленно, чтобы только что отмеченное
   // чтение/настроение было видно сразу
   function refreshYearGridIfOpen(){
-    var yearBtn = document.getElementById("settingsTabYearBtn");
-    // на вкладке «Карта дней года» сейчас может быть карта привычки/настроений (список в заголовке, mapsnav.js) — её не затираем
+    // на экране карт сейчас может быть карта привычки/настроений (список в заголовке, mapsnav.js) — её не затираем
     var shownMap = window.MapsNav ? window.MapsNav.shown() : "";
     if(shownMap && shownMap !== "year") return;
     if(yearDayDetailOpen) return; // на экране день (комментарий, карточки): карту под ним не перерисовываем, при «назад» она строится заново
-    if((yearBtn && yearBtn.classList.contains("active")) || (yearOpenedFromMaps && shownMap === "year")) renderSettingsTabYear();
+    if(yearOpenedFromMaps && shownMap === "year") renderSettingsTabYear();
   }
 
   // ===================== ЕДИНЫЙ ЭКРАН КАРТ (mapsnav.js) =====================
@@ -25121,7 +25110,7 @@
       items: items,
       open: function(key){
         if(key === "year"){
-          yearOpenedFromMaps = (currentSettingsTab !== "year");
+          yearOpenedFromMaps = true;
           renderSettingsTabYear();
         } else if(key === "mood"){
           if(Mood && Mood.openMoodMap) Mood.openMoodMap();
@@ -33456,7 +33445,50 @@ try{ if(localStorage.getItem("qrWidgets_v1") || stateHasWidgets()){ ensureItemCa
       lanStoreChannel("playpos", function(){ return true; }, function(){ return getVideoStateBinding("playpos"); }),
       lanStoreChannel("playview", function(){ return true; }, function(){ return getVideoStateBinding("playview"); }),
       lanStoreChannel("diary", function(){ return true; }, getDiaryBinding)
-    ].concat(lanExtraChannels(), heavy);
+    ].concat(lanExtraChannels(), lanGroupChannels(), heavy);
+  }
+
+  // ---------- общие задачи группы по Wi-Fi (200.1) ----------
+  // У участников группы разные коды аккаунта, поэтому они сверяются НЕ личным ключом связи, а ключом от кода группы (оболочка: LanSync 2.0, область «group»).
+  // Каналы `grptasks` / `grparchive` (realm: "group") ходят только с участниками этой группы и только они им доступны: личные данные участнику группы не отдаются.
+  // Записи — те же, что в облачной ветке группы (`/groups/<код>/tasks`, `/archive`): побеждает большая метка; принятое потом уходит в облако обычной сверкой.
+  function lanGroupActiveId(){
+    return (sharedGroup && sharedGroup.groupId && isGroupTasksActive()) ? sharedGroup.groupId : "";
+  }
+  function lanGroupChannel(name, getBinding){
+    return {
+      name: name,
+      realm: "group",
+      export: function(){
+        var gid = lanGroupActiveId();
+        if(!gid) return Promise.resolve({records: [], group: ""});
+        return getBinding().exportRecords().then(function(list){ return {records: list, group: gid}; });
+      },
+      ingest: function(data){
+        var gid = lanGroupActiveId();
+        if(!gid || !data || data.group !== gid || !Array.isArray(data.records)) return Promise.resolve(null); // другая группа или группа уже сменилась — не принимаем
+        return getBinding().ingestRecords(data.records);
+      }
+    };
+  }
+  function lanGroupChannels(){
+    return [
+      lanGroupChannel("grptasks", getGroupTasksBinding),
+      lanGroupChannel("grparchive", getGroupArchiveBinding)
+    ];
+  }
+  // Свои правки общих задач и архива — сверить с участниками рядом
+  var lanGroupDirtyHooked = false;
+  function hookLanGroupDirty(){
+    if(lanGroupDirtyHooked) return;
+    try{
+      var rt = getSyncEngineRuntime();
+      rt.engine.on("dirty", function(e){
+        var id = e && typeof e.storeId === "string" ? e.storeId : "";
+        if(id.indexOf("groupbinding:tasks:") === 0 || id.indexOf("groupbinding:archive:") === 0) lanSyncSoon(true);
+      });
+      lanGroupDirtyHooked = true;
+    }catch(err){ /* движок ещё не загружен — повторим при следующем запуске приёма */ }
   }
 
   // ---------- общее для любых файлов по Wi-Fi: передача кусками (179.0) ----------
@@ -34075,6 +34107,7 @@ try{ if(localStorage.getItem("qrWidgets_v1") || stateHasWidgets()){ ensureItemCa
       isEnabled: isLanSyncEnabled,
       isVisible: function(){ return !lanSyncPaused && document.visibilityState !== "hidden"; },
       isStandby: lanBgWanted, // дежурство в фоне: приём не закрывается при сворачивании (страницу будит оболочка)
+      getGroupId: lanGroupActiveId, // код группы общих задач: оболочка ищет и принимает участников по нему
       channels: lanSyncChannels(),
       log: syncEngineLog,
       publishHint: function(h){
@@ -34090,6 +34123,7 @@ try{ if(localStorage.getItem("qrWidgets_v1") || stateHasWidgets()){ ensureItemCa
       onStatus: lanSyncStatusChanged
     });
     window.LanSync = lanSyncCtl; // сюда звонит оболочка: onRequest / onResponse / onPeers
+    hookLanGroupDirty();
     return lanSyncCtl;
   }
 
@@ -34104,7 +34138,7 @@ try{ if(localStorage.getItem("qrWidgets_v1") || stateHasWidgets()){ ensureItemCa
         return;
       }
       var d = st.lastOkAt ? new Date(st.lastOkAt) : null;
-      text = "Устройств рядом: " + st.peers + (d ? ". Последняя сверка в " + ("0" + d.getHours()).slice(-2) + ":" + ("0" + d.getMinutes()).slice(-2) + "." : ". Ищу устройства этого аккаунта в сети.") +
+      text = "Устройств рядом: " + st.peers + (st.groupPeers ? " (участников группы: " + st.groupPeers + ")" : "") + (d ? ". Последняя сверка в " + ("0" + d.getHours()).slice(-2) + ":" + ("0" + d.getMinutes()).slice(-2) + "." : ". Ищу устройства этого аккаунта в сети.") +
         (st.lastError ? " Последняя ошибка: " + st.lastError + "." : "") +
         (booksLanProgressText ? " " + booksLanProgressText : "");
     }

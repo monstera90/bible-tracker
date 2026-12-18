@@ -1,4 +1,9 @@
 package com.app.lifetracker
+// Версия: 2.0 (18.12) — структурная правка: две области связи. Кроме устройств своего аккаунта (ключ от кода синхронизации) оболочка находит и принимает участников
+// ОБЩИХ ЗАДАЧ: у них разные коды аккаунта, поэтому их ключ связи строится на коде группы ([LanWire.groupKey]); код группы сообщает страница ([setGroup], мост `lanGroup`).
+// В группе доступны только каналы `/lan/grp…` ([LanLogic.pathAllowed]) — личные данные (state, заметки, книги…) участнику группы не отдаются ни при каких условиях;
+// и наоборот, личные устройства к групповым каналам не допускаются. Устройство группы в списке страницы имеет id `g:<id устройства>` и `realm:"group"`.
+// Откат: LanSync.kt 1.1, LanWire.java 1.0, убрать `lanGroup` из NativeBridge.kt.
 // Версия: 1.1 (08.12) — работа при заблокированном экране ([LanKeep]): приём не закрывается при сворачивании; входящее и исходящее обращение будит страницу ([LanKeep.touch]);
 // блокировка multicast держится только в окнах сверки ([setRadioActive]); [nudge] — «ищи прямо сейчас» в начале окна; адреса найденных устройств запоминаются надолго
 // (SharedPreferences `lan_known`) и пробуются рукопожатием, даже когда маячков не слышно, — так спящее устройство, у которого сменился только экран, находится сразу, как проснётся.
@@ -77,6 +82,22 @@ object LanLogic {
         return "" + (g and 0xFF) + "." + ((g shr 8) and 0xFF) + "." + ((g shr 16) and 0xFF) + "." + ((g shr 24) and 0xFF)
     }
 
+    /** Префикс id устройства группы в списке страницы: id одного и того же телефона в личной области и в группе не должны совпасть. */
+    const val GROUP_PREFIX = "g:"
+
+    /** Id в списке страницы: у устройства аккаунта — сам id устройства, у участника группы — `g:<id>`. */
+    fun peerKey(realm: String, deviceId: String): String = if (realm == LanWire.REALM_GROUP) GROUP_PREFIX + deviceId else deviceId
+
+    /** Область по id из списка страницы. */
+    fun realmOfKey(key: String): String = if (key.startsWith(GROUP_PREFIX)) LanWire.REALM_GROUP else LanWire.REALM_ACCOUNT
+
+    /** Групповой канал: `/lan/grp…` (имя из букв, цифр, `_` и `-`). */
+    fun isGroupPath(path: String): Boolean = Regex("^/lan/grp[A-Za-z0-9_-]*$").matches(path)
+
+    /** Какие пути можно в какой области: участнику группы — только групповые каналы, устройству аккаунта — любые, кроме групповых. */
+    fun pathAllowed(realm: String, path: String): Boolean =
+        if (realm == LanWire.REALM_GROUP) isGroupPath(path) else !path.startsWith("/lan/grp")
+
     /** Подходит ли адрес для связи по локальной сети: не пустой IPv4 и не «сам на себя». */
     fun usableLocalV4(ip: ByteArray): Boolean {
         if (ip.size != 4) return false
@@ -99,10 +120,12 @@ object LanSync {
     private const val RESPOND_TIMEOUT_MS = 40000L
     private const val ACK_TIMEOUT_MS = 15000L // страницу, спавшую в фоне, надо сперва разбудить
     private const val LOG_MAX = 60
-    private const val KNOWN_MAX = 8
+    private const val KNOWN_MAX = 16
+    private const val GROUP_ID_MAX = 128
     private const val KNOWN_PREFS = "lan_known"
 
-    class Peer(val id: String, @Volatile var ip: String, @Volatile var port: Int, @Volatile var seen: Long)
+    /** [key] — id в списке страницы (см. [LanLogic.peerKey]), [devId] — настоящий id устройства, [realm] — область, в которой оно найдено. */
+    class Peer(val key: String, val devId: String, val realm: String, @Volatile var ip: String, @Volatile var port: Int, @Volatile var seen: Long)
 
     private class LocalAddr(val ip: Inet4Address, val prefix: Int)
 
@@ -112,7 +135,9 @@ object LanSync {
     private var appCtx: Context? = null
     private var syncId = ""
     private var deviceId = ""
-    private var key = ByteArray(0)
+    private var accountRealm: LanWire.Realm? = null
+    @Volatile private var realms: List<LanWire.Realm> = emptyList() // области, с которыми принимаем и ищем: личная и (если есть код группы) групповая
+    @Volatile private var desiredGroupId = "" // код группы от страницы; живёт между запусками приёма
     private var server: ServerSocket? = null
     private var udpRx: DatagramSocket? = null
     @Volatile private var tcpPort = 0
@@ -149,7 +174,8 @@ object LanSync {
         loadKnown()
         this.syncId = syncId
         this.deviceId = deviceId
-        key = LanWire.accountKey(syncId)
+        accountRealm = LanWire.realm(LanWire.REALM_ACCOUNT, LanWire.accountKey(syncId))
+        rebuildRealmsLocked()
         val ss = openServer()
         if (ss == null) {
             log("не удалось занять порт ${TCP_PORT_BASE}..${TCP_PORT_BASE + TCP_PORT_COUNT - 1}")
@@ -204,11 +230,41 @@ object LanSync {
         multicastLock = null
         peers.clear()
         lastReply.clear()
+        realms = emptyList()
+        accountRealm = null
         for (q in waiters.values) q.offer(Pair(503, ByteArray(0)))
         waiters.clear()
         inBodies.clear()
         outBodies.clear()
         log("остановлено")
+    }
+
+    private fun rebuildRealmsLocked() {
+        val list = ArrayList<LanWire.Realm>(2)
+        accountRealm?.let { list.add(it) }
+        if (accountRealm != null && desiredGroupId.isNotEmpty()) list.add(LanWire.realm(LanWire.REALM_GROUP, LanWire.groupKey(desiredGroupId)))
+        realms = list
+    }
+
+    /**
+     * Код группы общих задач от страницы ("" — группы нет). Устройства группы ищутся и принимаются тем же приёмом, что и свои, но по ключу группы.
+     * Сменилась или пропала группа — найденные устройства прежней группы забываются.
+     */
+    fun setGroup(groupId: String?) {
+        val id = (groupId ?: "").trim().take(GROUP_ID_MAX)
+        synchronized(lock) {
+            if (id == desiredGroupId) return
+            desiredGroupId = id
+            rebuildRealmsLocked()
+            for (p in peers.values.toList()) if (p.realm == LanWire.REALM_GROUP) peers.remove(p.key)
+            for (k in known.keys.toList()) if (k.startsWith(LanLogic.GROUP_PREFIX)) known.remove(k)
+            for (k in lastReply.keys.toList()) if (k.startsWith(LanLogic.GROUP_PREFIX)) lastReply.remove(k)
+            if (running) log(if (id.isEmpty()) "группа общих задач отключена" else "группа общих задач подключена")
+        }
+        if (running) {
+            notifyPeers()
+            nudge()
+        }
     }
 
     private fun openServer(): ServerSocket? {
@@ -238,7 +294,7 @@ object LanSync {
         try {
             s.soTimeout = 15000
             s.tcpNoDelay = true
-            val ses = LanWire.serverHandshake(s, key, deviceId)
+            val ses = LanWire.serverHandshake(s, realms, deviceId)
             appCtx?.let { LanKeep.knock(it) } // достучался свой (рукопожатие прошло): процессору не засыпать, пока придёт запрос (пробные подключения запроса не шлют)
             s.soTimeout = 30000
             val rq = LanWire.unpackRequest(ses.recv())
@@ -251,7 +307,14 @@ object LanSync {
             val path = if (tab >= 0) rawPath.substring(0, tab) else rawPath
             val peerPort = if (tab >= 0) rawPath.substring(tab + 1).toIntOrNull() ?: 0 else 0
             val remote = s.inetAddress?.hostAddress
-            if (remote != null && peerPort in 1..65535) noteSeen(ses.peerId, remote, peerPort)
+            if (remote != null && peerPort in 1..65535) noteSeen(ses.realm, ses.peerId, remote, peerPort)
+            // участник группы получает только групповые каналы, устройство аккаунта — только свои: чужую область страница не видит вовсе
+            if (!LanLogic.pathAllowed(ses.realm, path)) {
+                log("запрос $path от ${ses.peerId} (${ses.realm}) отклонён")
+                ses.send(LanWire.packResponse(wireId, 403, ByteArray(0)))
+                return
+            }
+            val peerKeyForPage = LanLogic.peerKey(ses.realm, ses.peerId)
 
             val id = localReqId.getAndIncrement()
             inBodies[id] = body
@@ -259,7 +322,7 @@ object LanSync {
             waiters[id] = q
             val ack = LinkedBlockingQueue<String>(1)
             val sent = runJs(
-                "window.LanSync&&window.LanSync.onRequest&&window.LanSync.onRequest($id,${JSONObject.quote(ses.peerId)},${JSONObject.quote(path)})"
+                "window.LanSync&&window.LanSync.onRequest&&window.LanSync.onRequest($id,${JSONObject.quote(peerKeyForPage)},${JSONObject.quote(path)})"
             ) { r -> ack.offer(r ?: "null") }
             var res: Pair<Int, ByteArray>? = null
             if (sent && g == gen) {
@@ -287,6 +350,7 @@ object LanSync {
             var status = 0
             try {
                 val peer = peers[peerId] ?: throw IOException("устройство не найдено в сети")
+                if (!LanLogic.pathAllowed(peer.realm, path)) throw IOException("путь $path не для этой области (${peer.realm})")
                 val r = call(peer, path, body)
                 status = r.first
                 appCtx?.let { LanKeep.touch(it) } // обмен идёт — страница и процессор ещё нужны
@@ -303,8 +367,9 @@ object LanSync {
         try {
             s.soTimeout = 15000
             s.tcpNoDelay = true
-            val ses = LanWire.clientHandshake(s, key, deviceId)
-            if (ses.peerId != peer.id) throw IOException("по этому адресу уже другое устройство")
+            val realm = realms.firstOrNull { it.name == peer.realm } ?: throw IOException("область связи уже отключена")
+            val ses = LanWire.clientHandshake(s, realm, deviceId)
+            if (ses.peerId != peer.devId) throw IOException("по этому адресу уже другое устройство")
             s.soTimeout = 90000
             val id = 1 + (wireReqId.incrementAndGet() and 0x3fffffff)
             val r = LanWire.clientCall(ses, id, path + "\t" + tcpPort, body)
@@ -360,14 +425,15 @@ object LanSync {
 
     // ---------- поиск устройств ----------
 
-    private fun noteSeen(id: String, ip: String, port: Int) {
+    private fun noteSeen(realm: String, id: String, ip: String, port: Int) {
         if (id == deviceId) return
+        val key = LanLogic.peerKey(realm, id)
         val now = System.currentTimeMillis()
-        rememberKnown(id, ip, port)
-        val old = peers[id]
+        rememberKnown(key, ip, port)
+        val old = peers[key]
         if (old == null) {
-            peers[id] = Peer(id, ip, port, now)
-            log("найдено устройство $id по адресу $ip:$port")
+            peers[key] = Peer(key, id, realm, ip, port, now)
+            log("найдено устройство $key по адресу $ip:$port")
             notifyPeers()
         } else {
             val changed = old.ip != ip || old.port != port
@@ -390,18 +456,20 @@ object LanSync {
                 val pkt = DatagramPacket(buf, buf.size)
                 rx.receive(pkt)
                 val text = String(pkt.data, 0, pkt.length, Charsets.UTF_8)
-                val parsed = LanWire.parseBeacon(key, text) ?: continue
+                val parsed = LanWire.parseBeacon(realms, text) ?: continue
                 val id = parsed[0] as String
                 val port = parsed[1] as Int
+                val realm = parsed[2] as LanWire.Realm
                 if (id == deviceId) continue
                 val ip = pkt.address?.hostAddress ?: continue
-                noteSeen(id, ip, port)
-                // ответный маячок тому, кто нас нашёл (не чаще раза в 3 с): если наши широковещательные до него не доходят, он узнает о нас отсюда
+                noteSeen(realm.name, id, ip, port)
+                // ответный маячок тому, кто нас нашёл (не чаще раза в 3 с), — той же области, в которой он нас нашёл: если наши широковещательные до него не доходят, он узнает о нас отсюда
                 val now = System.currentTimeMillis()
-                val last = lastReply[id] ?: 0L
+                val rkey = LanLogic.peerKey(realm.name, id)
+                val last = lastReply[rkey] ?: 0L
                 if (now - last > 3000) {
-                    lastReply[id] = now
-                    sendUnicast(ip, beaconBytes())
+                    lastReply[rkey] = now
+                    sendUnicast(ip, beaconBytesFor(realm))
                 }
             } catch (e: SocketTimeoutException) {
                 // тихо ждём дальше
@@ -411,24 +479,31 @@ object LanSync {
         }
     }
 
-    private fun beaconBytes(): ByteArray = LanWire.beaconText(key, deviceId, tcpPort).toByteArray(Charsets.UTF_8)
+    private fun beaconBytesFor(r: LanWire.Realm): ByteArray = LanWire.beaconText(r.key, deviceId, tcpPort).toByteArray(Charsets.UTF_8)
+
+    /** Маячки всех областей: личного и (если есть группа) группового. */
+    private fun allBeacons(): List<ByteArray> = realms.map { beaconBytesFor(it) }
+
+    private fun sendUnicastAll(ip: String, beacons: List<ByteArray>) {
+        for (b in beacons) sendUnicast(ip, b)
+    }
 
     private fun beaconLoop(g: Int) {
         var round = 0
         while (g == gen) {
             try {
-                val bytes = beaconBytes()
+                val beacons = allBeacons()
                 val locals = localAddrs()
                 for (la in locals) {
                     val bc = LanLogic.broadcastOf(la.ip.address, la.prefix)
-                    sendFrom(la, InetAddress.getByAddress(bc), bytes)
+                    for (bytes in beacons) sendFrom(la, InetAddress.getByAddress(bc), bytes)
                 }
                 // шлюз: если мы клиент чужой точки доступа, шлюз — это её хозяин
                 val gw = gatewayIp()
-                if (gw != null) sendUnicast(gw, bytes)
+                if (gw != null) sendUnicastAll(gw, beacons)
                 // адреса-подсказки из облака и последние известные адреса устройств
-                for (ip in hintIps) sendUnicast(ip, bytes)
-                for (p in peers.values) sendUnicast(p.ip, bytes)
+                for (ip in hintIps) sendUnicastAll(ip, beacons)
+                for (p in peers.values) sendUnicastAll(p.ip, beacons)
                 // где UDP закрыт, а TCP пускает: пробуем рукопожатием по шлюзу и подсказкам (раз в несколько кругов, пока никого свежего)
                 if (round % 3 == 0 && !anyFresh()) {
                     if (gw != null) for (i in 0 until 3) probeTcp(gw, TCP_PORT_BASE + i)
@@ -440,6 +515,8 @@ object LanSync {
                     for ((kid, addr) in known) {
                         val p = peers[kid]
                         if (p != null && now0 - p.seen <= PEER_FRESH_MS) continue
+                        val kRealm = LanLogic.realmOfKey(kid)
+                        if (kRealm == LanWire.REALM_GROUP && desiredGroupId.isEmpty()) continue
                         val c = addr.lastIndexOf(':')
                         if (c <= 0) continue
                         val kip = addr.substring(0, c)
@@ -447,11 +524,11 @@ object LanSync {
                         // только адреса из подсетей, в которых мы сейчас есть: адрес чужой (домашней) сети не стоит пробовать — запрос ушёл бы в мобильную сеть и зря будил радио
                         val kb = try { InetAddress.getByName(kip).address } catch (e: Exception) { null } ?: continue
                         if (locals.none { LanLogic.sameSubnet(it.ip.address, kb, it.prefix) }) continue
-                        probeTcp(kip, kport)
+                        probeTcp(kip, kport, kRealm)
                     }
                 }
                 val now = System.currentTimeMillis()
-                for (p in peers.values) if (now - p.seen > PEER_FORGET_MS) peers.remove(p.id)
+                for (p in peers.values) if (now - p.seen > PEER_FORGET_MS) peers.remove(p.key)
             } catch (e: Exception) {
                 log("маячок: ${e.message ?: e.javaClass.simpleName}")
             }
@@ -471,21 +548,24 @@ object LanSync {
         return false
     }
 
-    /** Пробное рукопожатие по TCP: настоящее устройство аккаунта назовёт свой id — запоминаем его адрес. */
-    private fun probeTcp(ip: String, port: Int) {
+    /** Пробное рукопожатие по TCP: настоящее устройство нашего аккаунта (или группы) назовёт свой id — запоминаем его адрес. [only] — пробовать только эту область. */
+    private fun probeTcp(ip: String, port: Int, only: String? = null) {
         if (port !in 1..65535) return
         val g = gen
-        pool.execute {
-            var s: Socket? = null
-            try {
-                s = connect(ip, port, 900)
-                s.soTimeout = 3000
-                val ses = LanWire.clientHandshake(s, key, deviceId)
-                if (g == gen) noteSeen(ses.peerId, ip, port)
-            } catch (e: Exception) {
-                // нет такого устройства по этому адресу
-            } finally {
-                try { s?.close() } catch (e: Exception) { }
+        for (realm in realms) {
+            if (only != null && realm.name != only) continue
+            pool.execute {
+                var s: Socket? = null
+                try {
+                    s = connect(ip, port, 900)
+                    s.soTimeout = 3000
+                    val ses = LanWire.clientHandshake(s, realm, deviceId)
+                    if (g == gen) noteSeen(realm.name, ses.peerId, ip, port)
+                } catch (e: Exception) {
+                    // нет такого устройства по этому адресу
+                } finally {
+                    try { s?.close() } catch (e: Exception) { }
+                }
             }
         }
     }
@@ -635,6 +715,7 @@ object LanSync {
         val o = JSONObject()
         o.put("running", running)
         o.put("port", tcpPort)
+        o.put("group", desiredGroupId.isNotEmpty())
         val ips = JSONArray()
         for (la in localAddrs()) ips.put(la.ip.hostAddress)
         o.put("ips", ips)
@@ -643,7 +724,8 @@ object LanSync {
         for (p in peers.values) {
             if (now - p.seen > PEER_FRESH_MS) continue
             val po = JSONObject()
-            po.put("id", p.id)
+            po.put("id", p.key)
+            po.put("realm", p.realm)
             po.put("ip", p.ip)
             po.put("port", p.port)
             po.put("ageMs", now - p.seen)

@@ -1,4 +1,5 @@
 // lansync.js
+// Версия: 2.0 (18.12)
 // Версия: 1.5 (15.12) — файлы задач (видео и др.) доходили до другого устройства долго, хотя сама задача с квадратиком файла уже появилась. Причины: (1) обмен с соседом идёт цепочкой каналов по порядку, а каналы файлов стояли в самом конце — после полного обмена state/задачами/заметками, после книг и обновления APK (те докачивают целые файлы); просьба «принеси файл» (`want()`, `poke` соседа, новый файл) ждала всю цепочку; (2) просьбы `want()` разрежались вдвое при каждой попытке (20 с, 40 с … до 10 минут) и после неудачной первой попытки следующая могла прийти через минуты. Теперь: у канала может быть `files: true`; если обмен просили ради файла (`want()` или `scheduleSync(задержка, force, true)` — новый файл, `poke`), каналы с `files` идут первыми, остальные — следом, как раньше; предел паузы между просьбами `want()` — 1 минута (окно ожидания всё равно 3 минуты). Откат: lansync.js 1.4.
 // Версия: 1.4 (11.12) — файлы (видео, картинки) доходили до второго устройства, только когда на первом открывали приложение. Причины: (1) просьба «сверься» (после добавления файла, `poke` от соседа), пришедшая во время уже идущей сверки с тем же устройством, молча терялась (`syncAll` пропускал занятое устройство), а следующая плановая сверка была через минуту, причём «сошедшееся» устройство плановой не считалось; (2) просьба, пришедшая во время приёма чужих данных, тоже терялась; (3) принимающее устройство само никогда не шло за файлом, который упомянут в тексте задачи, но ещё не лежит у него. Теперь: `scheduleSync(задержка, force)` ставит метку «есть неотданное» (`dirtyAt`): пока сверка с устройством не началась ПОСЛЕ метки, оно считается «пора» (опрос раз в 5 с) и после занятого обмена сверка повторяется сразу; `force` не гасится приёмом чужих данных; `want()` — «в задаче есть файл, которого нет у меня»: сверка со всеми найденными и с теми, кто найдётся в ближайшие 3 минуты, не чаще раза в 20 с (при повторных безрезультатных просьбах интервал растёт до 10 мин), `wantResolved()` — файл пришёл, интервал сбрасывается. Откат: lansync.js 1.3.
 // Версия: 1.3 (08.12)
@@ -51,6 +52,15 @@
 
   function errText(e) { return e && e.message ? e.message : String(e); }
 
+  // Две области связи (оболочка LanSync.kt 2.0): 'account' — устройства этого аккаунта, 'group' — участники общих задач (у них другой код аккаунта, ключ
+  // связи строится на коде группы). Устройство группы приходит в списке как {id: 'g:<id устройства>', realm: 'group'}. Канал без поля `realm` — личный;
+  // групповые каналы (`realm: 'group'`) называются `grp…` и ходят ТОЛЬКО с участниками группы, личные — ТОЛЬКО со своими устройствами.
+  var GROUP_ID_PREFIX = 'g:';
+  function peerRealm(p) { return p && p.realm === 'group' ? 'group' : 'account'; }
+  function realmOfPeerId(id) { return String(id || '').indexOf(GROUP_ID_PREFIX) === 0 ? 'group' : 'account'; }
+  function channelRealm(ch) { return ch && ch.realm === 'group' ? 'group' : 'account'; }
+  function deviceOf(p) { return peerRealm(p) === 'group' ? String(p.id).slice(GROUP_ID_PREFIX.length) : String(p.id); }
+
   function create(deps) {
     deps = deps || {};
     var log = typeof deps.log === 'function' ? deps.log : function () {};
@@ -87,7 +97,8 @@
     var filesAt = 0;                // когда последний раз просили сверить ради файла (want, новый файл, poke соседа): каналы файлов идут первыми
     var lastWantAt = 0;
     var wantGap = WANT_GAP_MIN_MS;
-    var status = { running: false, peers: 0, lastOkAt: 0, lastError: '', busy: 0, pending: 0 };
+    var status = { running: false, peers: 0, groupPeers: 0, lastOkAt: 0, lastError: '', busy: 0, pending: 0 };
+    var appliedGroupId = null;      // код группы, о котором оболочка уже знает (null — ещё не сообщали)
 
     function nat() {
       var n = typeof deps.native === 'function' ? deps.native() : null;
@@ -99,6 +110,16 @@
         ((typeof deps.isVisible === 'function' ? deps.isVisible() : true) || (typeof deps.isStandby === 'function' && !!deps.isStandby())) && nat());
     }
 
+    // Сообщает оболочке код группы общих задач ("" — группы нет); только когда он изменился (или оболочка перезапускалась). Старая оболочка без `lanGroup` просто не ищет группу.
+    function applyGroup(force) {
+      var n = nat();
+      if (!n || typeof n.lanGroup !== 'function') return;
+      var id = '';
+      try { id = typeof deps.getGroupId === 'function' ? String(deps.getGroupId() || '') : ''; } catch (e) { id = ''; }
+      if (!force && id === appliedGroupId) return;
+      try { n.lanGroup(id); appliedGroupId = id; } catch (e) { /* ignore */ }
+    }
+
     function emitStatus() {
       var t = now();
       var pending = 0;
@@ -106,6 +127,7 @@
       status = {
         running: running,
         peers: lastPeers.length,
+        groupPeers: lastPeers.filter(function (p) { return peerRealm(p) === 'group'; }).length,
         lastOkAt: Math.max.apply(null, [0].concat(Object.keys(lastOk).map(function (k) { return lastOk[k]; }))),
         lastError: lastError,
         busy: Object.keys(busy).filter(function (k) { return busy[k]; }).length,
@@ -117,7 +139,7 @@
     // ---------- запуск / остановка по состоянию (галочка, аккаунт, экран) ----------
 
     function refresh() {
-      if (wantRun()) { if (!running) start(); }
+      if (wantRun()) { if (!running) start(); else applyGroup(false); }
       else if (running) stop();
     }
 
@@ -134,6 +156,7 @@
       }
       running = true;
       lastError = '';
+      applyGroup(true);
       log('LAN: запущено, порт ' + st.port + ', адреса ' + (st.ips || []).join(', '));
       firstSeen = {};
       pollTimer = setI(poll, POLL_MS);
@@ -158,6 +181,7 @@
       if (running && n) { try { n.lanStop(); } catch (e) { /* ignore */ } }
       if (running) log('LAN: остановлено');
       running = false;
+      appliedGroupId = null;
       busy = {};
       lastPeers = [];
       emitStatus();
@@ -209,6 +233,7 @@
         return;
       }
       publishHint(st);
+      applyGroup(false);
       var peers = Array.isArray(st.peers) ? st.peers : [];
       var seen = {};
       peers.forEach(function (p) { seen[p.id] = true; if (!firstSeen[p.id]) firstSeen[p.id] = now(); });
@@ -226,7 +251,7 @@
         if (!due && wantAt && lastOk[p.id] < wantAt && t - wantAt < WANT_WINDOW_MS) due = true;
         if (!due) return;
         // два устройства видят друг друга одновременно: первым идёт то, у которого id «меньше»; второе ждёт и, если к нему не пришли, идёт само
-        if (me > p.id && t - firstSeen[p.id] < YIELD_TO_PEER_MS && !lastOk[p.id]) return;
+        if (me > deviceOf(p) && t - firstSeen[p.id] < YIELD_TO_PEER_MS && !lastOk[p.id]) return;
         syncWith(p);
       });
     }
@@ -275,8 +300,10 @@
       if (filesAt && (lastOk[peer.id] || 0) < filesAt && t0 - filesAt < DIRTY_WINDOW_MS) {
         order = channels.filter(function (c) { return c.files === true; }).concat(channels.filter(function (c) { return c.files !== true; }));
       }
+      var realm = peerRealm(peer);
       order.forEach(function (ch) {
         if (ch.passive) return; // пассивные каналы (serve) только отвечают на чужие запросы
+        if (channelRealm(ch) !== realm) return; // личные каналы — только своим устройствам, групповые — только участникам группы
         chain = chain.then(function () { return exchangeChannel(peer, ch); }).catch(function (e) {
           // 404: сосед прежней версии не знает этого канала — это не сбой связи (иначе сверка повторялась бы каждые 15 с)
           if (e && e.status === 404) { log('LAN: у ' + peer.id + ' нет канала «' + ch.name + '» (прежняя версия)'); return; }
@@ -401,6 +428,8 @@
       var ch = null;
       if (m) channels.forEach(function (c) { if (c.name === m[1]) ch = c; });
       if (!ch) { respond(id, 404, ''); return Promise.resolve(); }
+      // чужая область: участник группы не получает личных каналов, свои устройства — групповых (оболочка проверяет то же самое по имени канала)
+      if (channelRealm(ch) !== realmOfPeerId(peerId)) { respond(id, 403, ''); return Promise.resolve(); }
       return readBody('/__lan/in/' + id).then(function (text) {
         var msg = JSON.parse(text);
         if (!msg || msg.v !== 1) throw new Error('непонятный запрос');

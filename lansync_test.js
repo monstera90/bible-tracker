@@ -20,13 +20,15 @@ function makeNet() {
         lanHint: function () {}, lanLog: function () { return '[]'; }, lanRelease: function () {},
         lanRequest: function (reqId, peerId, path, body) {
           d.requests++;
-          var peer = devices[peerId];
+          var viaGroup = String(peerId).indexOf('g:') === 0; // оболочка 2.0: участник группы виден как «g:<id>» с обеих сторон
+          var peer = devices[viaGroup ? peerId.slice(2) : peerId];
+          var senderId = viaGroup ? 'g:' + id : id;
           setImmediate(function () {
             if (!peer || !peer.started || d.drop) { d.ctl.onResponse(reqId, 0); return; }
             var inId = Math.floor(Math.random() * 1e9);
             bodies['in/' + inId] = body;
             peer.responds[inId] = function (status, resp) { outs['out/' + reqId] = resp; d.ctl.onResponse(reqId, status); };
-            var ok = peer.ctl.onRequest(inId, id, path);
+            var ok = peer.ctl.onRequest(inId, senderId, path);
             if (ok !== true) d.ctl.onResponse(reqId, 503);
           });
         },
@@ -310,6 +312,133 @@ function mk(net, id, store, enabled, extra) {
     var allowed = [];
     for (var i = 0; i < 12; i++) { clock += 70000; allowed.push(C.want()); }
     assert.ok(allowed.every(function (x) { return x === true; }), 'раз в 70 с просьба всегда проходит: ' + allowed);
+  });
+
+  // ---------- две области: свои устройства и участники группы общих задач ----------
+  // Устройства группы в списке оболочки: {id: 'g:<id>', realm: 'group'}; запрос к ним идёт по тому же id, а у принимающего приходит как 'g:<id отправителя>'.
+  function mkRealmNet() {
+    var net = makeNet();
+    function dev(id, groupIdRef, stores) {
+      var d = net.add(id, {});
+      var calls = [];
+      var accountStore = stores.account, groupStore = stores.group;
+      d.groupCalls = calls;
+      d.groupRef = groupIdRef;
+      var accCh = mapChannel(accountStore, 'state');
+      var grpCh = mapChannel(groupStore, 'grptasks'); grpCh.realm = 'group';
+      d.acc = accCh; d.grp = grpCh;
+      d.native.lanGroup = function (gid) { calls.push(gid); };
+      // lanGet отдаёт соседей по области: те же группы — как участников группы, остальные — как свои устройства
+      d.native.lanGet = function () {
+        var peers = [];
+        Object.keys(net.devices).forEach(function (k) {
+          var o = net.devices[k];
+          if (k === id || !o.started) return;
+          if (o.sameAccount && d.sameAccount) peers.push({ id: k, ip: '10.0.0.9', port: 47821, realm: 'account' });
+          if (o.groupRef.id && d.groupRef.id && o.groupRef.id === d.groupRef.id) peers.push({ id: 'g:' + k, ip: '10.0.0.9', port: 47821, realm: 'group' });
+        });
+        return JSON.stringify({ running: d.started, port: 47821, ips: [], peers: peers });
+      };
+      var origReq = d.native.lanRequest;
+      d.native.lanRequest = function (reqId, peerId, path, body) {
+        var isGroup = peerId.indexOf('g:') === 0;
+        // оболочка 2.0: путь проверяется по области до отправки
+        if (isGroup !== /^\/lan\/grp/.test(path)) { setImmediate(function () { d.ctl.onResponse(reqId, 0); }); return; }
+        d.requestedPaths = (d.requestedPaths || []).concat([path]);
+        origReq(reqId, peerId, path, body);
+      };
+      d.ctl = Core.create({
+        native: function () { return d.native; },
+        getSyncId: function () { return 'sync-' + id; }, getDeviceId: function () { return id; },
+        getGroupId: function () { return d.groupRef.id || ''; },
+        isEnabled: function () { return true; }, isVisible: function () { return true; },
+        channels: [accCh, grpCh], readBody: net.readBody, log: function () {},
+        publishHint: function () { return Promise.resolve(); }, fetchHints: function () { return Promise.resolve([]); }
+      });
+      net.devices[id] = d;
+      return d;
+    }
+    net.dev = dev;
+    return net;
+  }
+
+  await t('группа: участники с РАЗНЫМИ аккаунтами сходятся по групповому каналу, личные данные не идут', async function () {
+    var net = mkRealmNet();
+    var sa = { mine: { v: 'A-private', t: 1 } }, sb = { mine: { v: 'B-private', t: 1 } };
+    var ga = { t1: { v: 'task from A', t: 10 } }, gb = { t2: { v: 'task from B', t: 11 } };
+    var A = net.dev('devA', { id: 'GROUP1' }, { account: sa, group: ga });
+    var B = net.dev('devB', { id: 'GROUP1' }, { account: sb, group: gb });
+    A.ctl.refresh(); B.ctl.refresh(); await wait(1500);
+    await A.ctl.syncAll(); await wait(100);
+    assert.deepStrictEqual(Object.keys(ga).sort(), ['t1', 't2'], 'у A появилась задача B');
+    assert.deepStrictEqual(Object.keys(gb).sort(), ['t1', 't2'], 'у B появилась задача A');
+    assert.deepStrictEqual(Object.keys(sa), ['mine'], 'личное A не изменилось');
+    assert.strictEqual(sa.mine.v, 'A-private');
+    assert.strictEqual(sb.mine.v, 'B-private', 'личное B не перезаписано личным A');
+    assert.ok((A.requestedPaths || []).every(function (p) { return /^\/lan\/grp/.test(p); }), 'A обращался только к групповым каналам: ' + A.requestedPaths);
+  });
+
+  await t('группа: разные группы друг друга не видят', async function () {
+    var net = mkRealmNet();
+    var ga = { t1: { v: 'A', t: 5 } }, gb = {};
+    var A = net.dev('devA', { id: 'GROUP1' }, { account: {}, group: ga });
+    var B = net.dev('devB', { id: 'GROUP2' }, { account: {}, group: gb });
+    A.ctl.refresh(); B.ctl.refresh(); await wait(1500);
+    await A.ctl.syncAll(); await B.ctl.syncAll(); await wait(100);
+    assert.deepStrictEqual(Object.keys(gb), []);
+    assert.strictEqual(A.ctl.getStatus().peers, 0);
+  });
+
+  await t('свои устройства и группа одновременно: каждому — свои каналы', async function () {
+    var net = mkRealmNet();
+    var sa = { a: { v: 1, t: 3 } }, sb = {}, ga = { g: { v: 'x', t: 4 } }, gb = {}, sc = {}, gc = {};
+    var A = net.dev('devA', { id: 'GROUP1' }, { account: sa, group: ga });
+    var B = net.dev('devB', { id: 'GROUP1' }, { account: sb, group: gb });   // участник группы (другой аккаунт)
+    var C = net.dev('devC', { id: '' }, { account: sc, group: gc });         // второе устройство того же аккаунта, без группы
+    A.sameAccount = true; C.sameAccount = true; B.sameAccount = false;
+    // C видит A как своё устройство, B — не видит; A видит и B (группа), и C (аккаунт)
+    A.ctl.refresh(); B.ctl.refresh(); C.ctl.refresh(); await wait(1500);
+    await A.ctl.syncAll(); await wait(150);
+    assert.ok(gb.g, 'участник группы получил групповые данные');
+    assert.ok(sc.a, 'второе устройство аккаунта получило личные данные');
+    assert.ok(!sb.a, 'участник группы личных данных не получил');
+    assert.ok(!gc.g, 'устройство аккаунта без группы групповых данных не получило');
+    assert.strictEqual(A.ctl.getStatus().groupPeers, 1);
+  });
+
+  await t('входящий запрос: участник группы к личному каналу → 403, свой к групповому → 403', async function () {
+    var net = mkRealmNet();
+    var B = net.dev('devB', { id: 'GROUP1' }, { account: { x: { v: 1, t: 1 } }, group: {} });
+    B.ctl.refresh(); await wait(50);
+    var got = {};
+    B.responds[901] = function (status) { got.group2account = status; };
+    B.responds[902] = function (status) { got.account2group = status; };
+    assert.strictEqual(B.ctl.onRequest(901, 'g:devX', '/lan/state'), true);
+    assert.strictEqual(B.ctl.onRequest(902, 'devX', '/lan/grptasks'), true);
+    await wait(50);
+    assert.strictEqual(got.group2account, 403, 'участнику группы личный канал не отдаётся');
+    assert.strictEqual(got.account2group, 403, 'устройству аккаунта групповой канал не отдаётся');
+  });
+
+  await t('код группы доходит до оболочки: при запуске, при смене и при исчезновении; без изменений — не повторяется', async function () {
+    var net = mkRealmNet(), ref = { id: 'GROUP1' };
+    var A = net.dev('devA', ref, { account: {}, group: {} });
+    A.ctl.refresh();
+    assert.deepStrictEqual(A.groupCalls, ['GROUP1']);
+    A.ctl.refresh(); A.ctl.refresh();
+    assert.deepStrictEqual(A.groupCalls, ['GROUP1'], 'тот же код — повторно не сообщается');
+    ref.id = 'GROUP2'; A.ctl.refresh();
+    assert.deepStrictEqual(A.groupCalls, ['GROUP1', 'GROUP2']);
+    ref.id = ''; A.ctl.refresh();
+    assert.deepStrictEqual(A.groupCalls, ['GROUP1', 'GROUP2', '']);
+  });
+
+  await t('прежняя оболочка без lanGroup: страница работает как раньше, не падает', async function () {
+    var net = makeNet(), sa = { a: { v: 1, t: 1 } }, sb = {};
+    var A = mk(net, 'devA', sa), B = mk(net, 'devB', sb);
+    A.ctl.refresh(); B.ctl.refresh(); await wait(1500);
+    await A.ctl.syncAll(); await wait(50);
+    assert.ok(sb.a);
   });
 
   console.log(fails ? 'FAILS=' + fails : 'ALL OK');

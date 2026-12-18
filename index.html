@@ -1,6 +1,7 @@
 <!DOCTYPE html>
 <html lang="ru">
 <!-- index.html
+   Версия: 46.0 (18.12)
    Версия: 45.1 (08.12)
    Версия: 45.3 (10.12) — структурная правка: кнопка вкладки «Розетки» `settingsTabSet2Btn21` (set2s_21, ряд «Инструменты», самая нижняя; умные розетки Tuya) и подключён `sockets.js`. Откат: index.html 45.2.
    Версия: 45.2 (09.12) — без изменений в разметке: вложения в заметках (mdeditor.js 29.0, my.js 183.0, taskfiles.js 1.1). Откат: index.html 45.1.
@@ -603,26 +604,6 @@ window.addEventListener("error", function(e){
           <path d="M9.5 2.5h5"></path>
         </svg>
       </button>
-      <button class="settings-tab" id="settingsTabYearBtn" title="Карта дней года" style="display:none;">
-        <svg viewBox="0 0 24 24" fill="none">
-          <rect x="2" y="2" width="4" height="4" rx="1" fill="currentColor" opacity="0.25"></rect>
-          <rect x="8" y="2" width="4" height="4" rx="1" fill="currentColor" opacity="0.9"></rect>
-          <rect x="14" y="2" width="4" height="4" rx="1" fill="currentColor" opacity="0.5"></rect>
-          <rect x="20" y="2" width="2" height="4" rx="1" fill="currentColor" opacity="0.25"></rect>
-          <rect x="2" y="8" width="4" height="4" rx="1" fill="currentColor" opacity="0.5"></rect>
-          <rect x="8" y="8" width="4" height="4" rx="1" fill="currentColor" opacity="0.25"></rect>
-          <rect x="14" y="8" width="4" height="4" rx="1" fill="currentColor" opacity="0.9"></rect>
-          <rect x="20" y="8" width="2" height="4" rx="1" fill="currentColor" opacity="0.5"></rect>
-          <rect x="2" y="14" width="4" height="4" rx="1" fill="currentColor" opacity="0.9"></rect>
-          <rect x="8" y="14" width="4" height="4" rx="1" fill="currentColor" opacity="0.5"></rect>
-          <rect x="14" y="14" width="4" height="4" rx="1" fill="currentColor" opacity="0.25"></rect>
-          <rect x="20" y="14" width="2" height="4" rx="1" fill="currentColor" opacity="0.9"></rect>
-          <rect x="2" y="20" width="4" height="2" rx="1" fill="currentColor" opacity="0.25"></rect>
-          <rect x="8" y="20" width="4" height="2" rx="1" fill="currentColor" opacity="0.5"></rect>
-          <rect x="14" y="20" width="4" height="2" rx="1" fill="currentColor" opacity="0.9"></rect>
-          <rect x="20" y="20" width="2" height="2" rx="1" fill="currentColor" opacity="0.5"></rect>
-        </svg>
-      </button>
       <!-- «Обзор» (settingsTabExtra3Btn, ключ "extra3", renderReviewTab): вкладка бокового ряда «Статистики» (settingsTabInfoStackBtn), под «Забытыми заметками», над «Картой дней года».
            Значок и подпись ставит my.js (refreshExtra3TabAppearance). -->
       <button class="settings-tab" id="settingsTabExtra3Btn" title="Обзор" style="display:none;"></button>
@@ -810,9 +791,6 @@ window.addEventListener("error", function(e){
          и другие пиктограммы: обычный цвет — var(--wood), при .active
          (см. .settings-tab.active в modals.css) — var(--parchment),
          никакого отдельного правила для этого не нужно. Сразу за ней —
-         вкладка "Карта дней
-         года" (settingsTabYearBtn, переехала сюда из вертикального стека
-         #settingsTabs, чтобы быть рядом с шестерёнкой), сразу за ней —
          вкладка диаграммы настроения (settingsTabMoodBtn, заняла место
          бывшей вкладки-заглушки settingsTabExtra1Btn; раньше диаграмма
          открывалась кнопкой "Показать диаграмму настроения" на вкладке
