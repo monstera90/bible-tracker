@@ -1,4 +1,5 @@
 package com.app.lifetracker
+// Версия: 38.1 (18.12) — [setAgentInboxWatch] запускает/останавливает слежение за ящиком запросов агенту ([AgentInboxStream], [AgentKeepAlive.ensure]). Версию моста не меняет. Откат: NativeBridge.kt 38.0.
 // Версия: 38.0 (18.12) — структурная правка: `lanGroup(groupId)` — страница сообщает код группы общих задач, оболочка ищет и принимает устройства участников по ключу группы ([LanSync.setGroup], LanWire 2.0). Версию моста не меняет — страница проверяет наличие метода. Откат: NativeBridge.kt 37.0.
 // Версия: 37.0 (16.12) — `claudeHoleRadius`: у окна вкладки Claude может быть своё скругление. Откат: NativeBridge.kt 36.2.
 // Версия: 36.2 (16.12) — tfVersion = 2: по нему страница снова пробует встроенный плеер. Откат: NativeBridge.kt 36.1.
@@ -717,6 +718,11 @@ class NativeBridge(private val activity: MainActivity) {
         val ctx = activity.applicationContext
         if (!AgentInbox.setWatch(ctx, json)) return false
         GroupWatcher.scheduleNextPoll(ctx)
+        // слежение включено — служба переднего плана с живым соединением к ящику (AgentInboxStream); выключено — служба сама остановится, поток закрываем сразу
+        try {
+            if (json.isNullOrEmpty()) AgentInboxStream.stop() else AgentInboxStream.restart(ctx)
+            AgentKeepAlive.ensure(ctx)
+        } catch (e: Exception) { }
         // основное устройство только принимает задачи и само их не отправляет — без этого окна его могли ни разу не спросить про экономию батареи
         if (!json.isNullOrEmpty()) activity.runOnUiThread { try { AgentKeepAlive.askBatteryExemptionOnce(activity) } catch (e: Exception) { } }
         return true

@@ -1,6 +1,7 @@
 /* ===========================================================================
    my.js
    Основная логика приложения «График чтения Библии»
+    Версия: 200.1 (18.12) — задача, отданная агенту со второго устройства, доходит до агента основного устройства быстрее и надёжнее, когда приложение на нём не открыто. (1) Запись «ящика запросов агенту» с текстом задачи (`tx`) теперь уходит в облако СРАЗУ (`claudeInboxFlush`): оболочке основного устройства (AgentInbox.kt 3.0) нужен только зашифрованный текст в записи, а не сама задача в облаке; раньше запись ждала, пока на втором устройстве закончится полный цикл синхронизации, и это могло занять минуты (или не случиться, если второе устройство тут же уходило в сон). (2) Не ушла запись (нет сети) — повторы через 3, 12, 27 … секунд (`claudeInboxRetrySoon`), а не «при следующей синхронизации». (3) Основное устройство, оболочка которого уже отправила задачу сама, при открытии приложения сразу просит облако прислать эту задачу (`claudeInboxReconcile` → `needPull`): значок агента появляется у задачи в считанные секунды, а не после очередного цикла синхронизации. Откат: my.js 200.0, sw.js v0.39.692.
     Версия: 200.0 (18.12)
     Версия: 199.1 (17.12) — окно книги на столе лежит внутри масштабируемого стола (desk.js 19.1): ридер пересчитывает экранные замеры (высоты сегментов, верх абзаца, подчёркивания) на масштаб стола (`bookScaleK`), поэтому место чтения, переходы по главам и закладкам, подчёркивания работают при любом масштабе. Вне стола ничего не меняется. Нужны desk.js 19.1 и sw.js. Откат: my.js 199.0 и desk.js 19.0.
     Версия: 199.0 (17.12) — при «Поделиться» mp4 есть пункт «Поместить видео на стол»: выбор стола (проекты и вкладки), задача с видео встаёт рядом с другими видеокарточками. Нужны desk.js 19.0 и sw.js. Откат: my.js 198.4 и desk.js 18.9.
@@ -27689,6 +27690,7 @@
     claudeInboxNotify(id, c.claudeReq, inboxText); // основное устройство заметит запрос и при свёрнутом приложении (запись в ящик уйдёт в облако после самой задачи)
     showShortToast(isNetworkAvailable() ? "Задача отдана " + (n > 0 ? "агенту " + n : "свободному агенту") + " основного устройства" : "Нет интернета: задача дойдёт до агента основного устройства, как только появится сеть", 3600);
     claudeInboxSendSoon(); // запрос уходит в облако сразу: не ждём очередной сверки
+    claudeInboxFlush(); // 200.1: запись ящика с текстом задачи (для оболочки основного устройства) уходит сразу, не дожидаясь сверки
     return true;
   }
   // основное устройство: забрать запросы других устройств и отправить задачи своим агентам обычным путём (sendTaskToClaude)
@@ -27715,12 +27717,16 @@
       if(!N || typeof N.agentInboxDone !== "function" || typeof N.agentInboxAck !== "function") return;
       var list = N.agentInboxDone();
       if(!list || !list.length) return;
-      var ack = [], mod = window.ClaudeTabMod;
+      var ack = [], mod = window.ClaudeTabMod, needPull = false;
       list.forEach(function(r){
         try{
           var id = String(r && r.id || ""), sentAt = Number(r && r.sentAt) || 0;
           var task = getTaskById(id);
-          if(!task){ if(Date.now() - sentAt > CLAUDE_REQ_MAX_AGE_MS) ack.push(id); return; } // задача ещё не долетела — ждём
+          if(!task){ // задача ещё не долетела — ждём; 200.1: и просим облако прислать её (не чаще раза в 10 с и не больше 6 раз на задачу), чтобы значок агента появился сразу
+            if(Date.now() - sentAt > CLAUDE_REQ_MAX_AGE_MS) ack.push(id);
+            else if(!(claudeInboxPullAt[id] > Date.now() - 10000) && (claudeInboxPullCnt[id] || 0) < 6){ claudeInboxPullAt[id] = Date.now(); claudeInboxPullCnt[id] = (claudeInboxPullCnt[id] || 0) + 1; needPull = true; }
+            return;
+          }
           var req = task.c.claudeReq;
           if(!req || typeof req !== "object"){ if(Date.now() - sentAt > CLAUDE_REQ_MAX_AGE_MS) ack.push(id); return; }
           if(Number(req.t) !== Number(r.t)) return; // запрос уже другой (задачу отдали заново) — это не его итог
@@ -27738,6 +27744,10 @@
         }catch(e1){ if(window.Debug) window.Debug.log("claudeInboxReconcile: " + (e1 && e1.message ? e1.message : e1)); }
       });
       if(ack.length) N.agentInboxAck(ack);
+      if(needPull){
+        try{ if(personalShadowReady) personalShadowCloudSyncSoon(0); else doCloudSync(); }catch(e3){}
+        setTimeout(claudeRemoteSoon, 2500); // страховка: канал мог ничего не изменить в state
+      }
     }catch(e){}
   }
   function claudeRemoteProcess(){
@@ -27823,6 +27833,8 @@
   var claudeInboxSyncOkStart = 0;  // когда начался последний УСПЕШНО законченный цикл: всё, что было записано в state раньше, уже в облаке
   var claudeInboxPersonalOkAt = 0; // 171.8: когда закончилась последняя успешная сверка канала личных задач (задачи, записанные заметно раньше, уже в облаке)
   var claudeInboxPutting = {};     // записи, что отправляются прямо сейчас (id → true)
+  var claudeInboxRetryN = 0, claudeInboxRetryTimer = null; // 200.1: повторы отправки записи ящика, если не вышло (нет сети)
+  var claudeInboxPullCnt = {};     // 200.1: сколько раз просили облако прислать задачу, которую оболочка уже отправила (id → число)
   function claudeInboxLog(msg){ try{ if(window.Debug) window.Debug.log("ЯщикАгенту: " + msg); }catch(e){} }
   function claudeInboxUrl(id){
     return cloudNodeUrl(syncId, "/" + CLAUDE_INBOX_BRANCH + (id ? "/" + encodeURIComponent(id) : ""));
@@ -27865,7 +27877,8 @@
         }
         var rec = p[id];
         var inCloud = rec && rec.s > 0 && (rec.s <= claudeInboxSyncOkStart || (claudeInboxPersonalOkAt > 0 && rec.s + 400 <= claudeInboxPersonalOkAt)); // долетела старым циклом или сверкой личных задач (с запасом на дребезг)
-        if(!inCloud || claudeInboxPutting[id]) return; // задача ещё не долетела в облако (или запись уже уходит)
+        var direct = !!(rec && rec.tx); // 200.1: запись с текстом оболочка основного устройства выполняет сама — задача в облаке ей не нужна, запись уходит сразу
+        if((!inCloud && !direct) || claudeInboxPutting[id]) return; // задача ещё не долетела в облако (или запись уже уходит)
         claudeInboxPutting[id] = true;
         // с текстом — оболочка основного устройства выполнит запрос без страницы; шифрование тем же ключом, что и у личных задач (SHA-256(syncId))
         var bodyP = rec.tx
@@ -27878,11 +27891,21 @@
           var cur2 = claudeInboxPendingLoad();
           if(cur2[id] && cur2[id].s === rec.s) delete cur2[id]; // за время отправки задачу могли отдать заново — новая запись остаётся
           claudeInboxPendingSave(cur2);
+          claudeInboxRetryN = 0;
           claudeInboxLog("запись о задаче отправлена основному устройству");
         }).catch(function(err){
-          claudeInboxLog("запись не ушла (" + (err && err.message ? err.message : err) + ") — повтор при следующей синхронизации");
+          claudeInboxLog("запись не ушла (" + (err && err.message ? err.message : err) + ") — повтор скоро");
+          claudeInboxRetrySoon();
         }).then(function(){ delete claudeInboxPutting[id]; });
       });
+    }catch(e){}
+  }
+  // второе устройство: запись ящика не ушла — повторить через 3, 12, 27, 48, 60, 60 с (не больше шести раз подряд; дальше — при следующей синхронизации)
+  function claudeInboxRetrySoon(){
+    try{
+      if(claudeInboxRetryTimer || claudeInboxRetryN >= 6) return;
+      claudeInboxRetryN++;
+      claudeInboxRetryTimer = setTimeout(function(){ claudeInboxRetryTimer = null; claudeInboxFlush(); }, Math.min(60000, 3000 * claudeInboxRetryN * claudeInboxRetryN));
     }catch(e){}
   }
   // основное устройство: убрать запись ящика (запрос обработан или снят). Не вышло — её уберёт claudeInboxSweep или оболочка по сроку.

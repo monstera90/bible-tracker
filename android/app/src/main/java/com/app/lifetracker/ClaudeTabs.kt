@@ -1,4 +1,5 @@
 package com.app.lifetracker
+// Версия: 3.8 (18.12) — companion [idsInOrder]: список вкладок по порядку для оболочки ([AgentInbox] 3.0). Откат: ClaudeTabs.kt прежней версии.
 // Версия: 3.7 (13.12) — [attachRepo] с флагом `fixit` (выбор архива на кнопке «ящик со стрелкой»). Откат: ClaudeTabs.kt 3.6.
 // Версия: 3.6 (12.12) — [sendTask] с fixit = true (задача проекта swipeglide): скачивается архив репозитория swipeglide (адрес из настроек блока «Автокоммит fixit.zip»), агента просят отдать fixit.zip ([ClaudeTaskChats.FIXIT_NOTE] / [ClaudeTaskChats.RESUME_TEXT_FIXIT]); запуск в острове помечается fixit. Нет owner / repo — понятная ошибка. Откат: ClaudeTabs.kt 3.5.
 // Версия: 3.5 (07.12) — [sendTask]: архив репозитория скачивается с повторами ([downloadRetrying]); один сбой связи больше не убивает отправку «доделать в том же диалоге». Откат: ClaudeTabs.kt 3.4.
@@ -44,6 +45,16 @@ class ClaudeTabs(private val appCtx: Context) {
 
         /** Круг с треугольником в острове: отправить «Далее» в чат агента (вкладки Claude) [tabId]. Звать из любого потока. */
         fun continueAgent(tabId: String) { inst?.continueTask(tabId) }
+
+        /**
+         * Все вкладки Claude по порядку («main», дальше по порядку создания): i-я вкладка — агент i + 1 (тот же порядок, что у `tabIds()` страницы).
+         * Оболочка берёт отсюда вкладку для запроса агенту со второго устройства, пока страница не прислала свой список ([AgentInbox]).
+         */
+        fun idsInOrder(ctx: Context): List<String> {
+            val saved = (ctx.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(KEY_IDS, "") ?: "")
+                .split(",").map { it.trim() }.filter { ID_RE.matches(it) }.distinct()
+            return listOf(ClaudeTab.MAIN_ID) + saved
+        }
 
         /** Номер вкладки Claude в её ряду (1 — «main», дальше по порядку создания) — это и есть «номер агента» в острове. */
         fun numberOf(ctx: Context, id: String): Int {

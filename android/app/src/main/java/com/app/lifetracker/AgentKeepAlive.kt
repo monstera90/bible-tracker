@@ -1,4 +1,5 @@
 package com.app.lifetracker
+// Версия: 1.5 (18.12) — служба переднего плана живёт и тогда, когда агентам делать нечего, но на основном устройстве включено слежение за «ящиком запросов агенту» ([AgentInbox.active]): она держит живое соединение с базой ([AgentInboxStream]) и по своему страховочному будильнику (раз в минуту; в Doze — как позволит система) сама запускает опрос ящика ([AgentInbox.pollSoon]). Причина: «агент не начинает работать, пока не открою приложение» — без службы процесс засыпал/умирал, а будильник опроса раз в 2 минуты Doze и MIUI растягивали до 9+ минут или обрывали совсем. Процессор в таком режиме НЕ держится (блокировка берётся только на обработку события). В шторке — тихое уведомление «Слежу за задачами с другого устройства»; галочка «Это основное устройство» снята — служба сама останавливается. Откат: AgentKeepAlive.kt 1.4.
 // Версия: 1.4 (09.12) — [ensure] перед решением «жить или нет» поднимает сохранённую очередь задач ([ClaudeQueue.preload]): в свежем процессе (приложение убито, сработал будильник) ждущие задачи были невидимы, служба не запускалась и задачи стояли, пока человек не откроет приложение. Откат: AgentKeepAlive.kt 1.3.
 // Версия: 1.3 (01.12) — служба, пока она работает, создаёт вкладки Claude процесса ([ClaudeRuntime.get], WebView при этом не создаются): так «Привет» по расписанию и очередь ClaudeQueue работают без открытого приложения (ТЗ TASK_HEADLESS_AGENTS.md). Откат: AgentKeepAlive.kt 1.2.
 // Версия: 1.2 (01.12) — «Привет» по расписанию ([AgentHelloSchedule]): [ensure] и служба подгружают расписание и дёргают [AgentHelloSchedule.tick] (раз в 5 с, пока горячо), подпись уведомления показывает ближайшее время «Привета». Откат: AgentKeepAlive.kt 1.1.
@@ -74,10 +75,11 @@ object AgentKeepAlive {
         try { ClaudeQueue.preload(app) } catch (e: Exception) { } // свежий процесс: ждущие в очереди задачи видны до создания вкладок
         try { AgentHelloSchedule.ensureLoaded(app) } catch (e: Exception) { } // свежий процесс (будильник, перезагрузка): расписание нужно знать до решения «жить или нет»
         val keep = try { AgentRuns.keepState() } catch (e: Exception) { return }
-        if (!keep.alive && !serviceUp) return
+        val listening = try { AgentInbox.active(app) } catch (e: Exception) { false } // основное устройство ждёт запросы агентам со второго
+        if (!keep.alive && !serviceUp && !listening) return
         if (!start(app)) {
             // из будильника запуск тоже не вышел — повтор не чаще раза в минуту, чтобы не крутить будильник впустую
-            if (keep.alive) schedule(app, System.currentTimeMillis() + if (fromAlarm) 60_000L else 1_500L)
+            if (keep.alive || listening) schedule(app, System.currentTimeMillis() + if (fromAlarm) 60_000L else 1_500L)
         }
     }
 
@@ -165,6 +167,7 @@ class AgentKeepAliveService : Service() {
         private const val TICK_MS = 5_000L
         private const val WAKE_MS = 10L * 60_000L // блокировка берётся на столько и продлевается, пока горячо: зависшая служба процессор не удержит
         private const val HOT_ALARM_MS = 90_000L // страховочный будильник, пока горячо (если Handler не сработает)
+        private const val LISTEN_ALARM_MS = 60_000L // слежение за ящиком запросов агенту: страховочный будильник (поток событий мог оборваться, процесс — перезапуститься)
         private const val ACCENT = 0xFF8F7FB8.toInt()
     }
 
@@ -174,6 +177,8 @@ class AgentKeepAliveService : Service() {
     private var alarmAt = 0L
     private var lastText = ""
     private var foreground = false
+    /** Включено слежение за ящиком запросов агенту ([AgentInbox.active]): служба нужна, даже когда агентам делать нечего. */
+    private var listening = false
 
     private val tick = Runnable { step() }
 
@@ -186,10 +191,12 @@ class AgentKeepAliveService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         try { AgentHelloSchedule.ensureLoaded(applicationContext) } catch (e: Exception) { }
+        listening = try { AgentInbox.active(applicationContext) } catch (e: Exception) { false }
         // после startForegroundService система требует перейти на передний план сразу
         enterForeground(AgentRuns.keepState())
         step()
-        return START_NOT_STICKY
+        // слежение за ящиком включено — просим систему вернуть службу, если она её убьёт (иначе ей возвращаться незачем)
+        return if (listening) START_STICKY else START_NOT_STICKY
     }
 
     override fun onDestroy() {
@@ -206,9 +213,17 @@ class AgentKeepAliveService : Service() {
         AgentHelloSchedule.tick() // подошло ли время «Привета» по расписанию (дёшево; сам ловит свои сбои)
         val now = System.currentTimeMillis()
         val keep = AgentRuns.keepState(now)
-        if (!keep.alive) {
+        listening = try { AgentInbox.active(applicationContext) } catch (e: Exception) { false }
+        if (!keep.alive && !listening) {
             shutdown()
             return
+        }
+        if (listening) {
+            // живое соединение с ящиком (звонок при новой записи) и страховочный опрос: служба запускается и по будильнику, и системой после убийства процесса
+            try { AgentInboxStream.ensure(applicationContext) } catch (e: Throwable) { }
+            try { AgentInbox.pollSoon(applicationContext) } catch (e: Throwable) { }
+        } else {
+            try { AgentInboxStream.stop() } catch (e: Throwable) { }
         }
         updateNotification(keep)
         if (keep.hot) {
@@ -221,15 +236,22 @@ class AgentKeepAliveService : Service() {
             }
         } else {
             releaseWake()
-            // холодно: ждём момента, к которому нужно проснуться (снятие лимита токенов); до него ни процессор, ни Handler не нужны
-            if (keep.nextAt != alarmAt) {
-                alarmAt = keep.nextAt
+            // холодно: ждём момента, к которому нужно проснуться (снятие лимита токенов); до него ни процессор, ни Handler не нужны.
+            // При слежении за ящиком запросов будим службу ещё и раз в минуту — опросить ящик, если поток событий оборвался
+            var wakeAt = keep.nextAt
+            if (listening) {
+                val check = now + LISTEN_ALARM_MS
+                if (wakeAt == 0L || check < wakeAt) wakeAt = check
+            }
+            if (wakeAt != alarmAt) {
+                alarmAt = wakeAt
                 AgentKeepAlive.schedule(applicationContext, alarmAt)
             }
         }
     }
 
     private fun shutdown() {
+        try { AgentInboxStream.stop() } catch (e: Throwable) { }
         releaseWake()
         if (alarmAt != 0L) {
             alarmAt = 0L
@@ -307,6 +329,7 @@ class AgentKeepAliveService : Service() {
         keep.waitAt > 0L -> "Лимит токенов снят — продолжаю"
         keep.helloRun -> "Отправляю «Привет» агентам"
         keep.helloAt > 0L -> "«Привет» агентам — в " + AgentRuns.clockOf(keep.helloAt)
+        listening -> "Слежу за задачами с другого устройства"
         else -> "Продолжаю задачу"
     }
 
