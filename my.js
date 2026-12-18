@@ -1,7 +1,8 @@
 /* ===========================================================================
    my.js
    Основная логика приложения «График чтения Библии»
-    Версия: 200.1 (18.12) — задача, отданная агенту со второго устройства, доходит до агента основного устройства быстрее и надёжнее, когда приложение на нём не открыто. (1) Запись «ящика запросов агенту» с текстом задачи (`tx`) теперь уходит в облако СРАЗУ (`claudeInboxFlush`): оболочке основного устройства (AgentInbox.kt 3.0) нужен только зашифрованный текст в записи, а не сама задача в облаке; раньше запись ждала, пока на втором устройстве закончится полный цикл синхронизации, и это могло занять минуты (или не случиться, если второе устройство тут же уходило в сон). (2) Не ушла запись (нет сети) — повторы через 3, 12, 27 … секунд (`claudeInboxRetrySoon`), а не «при следующей синхронизации». (3) Основное устройство, оболочка которого уже отправила задачу сама, при открытии приложения сразу просит облако прислать эту задачу (`claudeInboxReconcile` → `needPull`): значок агента появляется у задачи в считанные секунды, а не после очередного цикла синхронизации. Откат: my.js 200.0, sw.js v0.39.692.
+    Версия: 200.2 (18.12) — экран «Все задачи проекта» и вкладки задач открываются сразу на НИЗУ списка: крутить до нужной задачи не нужно. Проект: при открытии `openTaskNextPicker` прокручивает `#taskProjectArea` вниз (сразу, на следующем кадре и через 200 мс — пока досчитываются высоты карточек), прежняя сохранённая позиция не применяется; если человек сам тронул список, повторные прокрутки отменяются. Вкладки задач: при настоящем переключении (`switchSettingsTab`) `#settingsTabContent` так же встаёт на низ; фоновые перерисовки (после синхронизации и правок) позицию не трогают. Нужны my.js и sw.js. Откат: my.js 200.1.
+   Версия: 200.1 (18.12) — задача, отданная агенту со второго устройства, доходит до агента основного устройства быстрее и надёжнее, когда приложение на нём не открыто. (1) Запись «ящика запросов агенту» с текстом задачи (`tx`) теперь уходит в облако СРАЗУ (`claudeInboxFlush`): оболочке основного устройства (AgentInbox.kt 3.0) нужен только зашифрованный текст в записи, а не сама задача в облаке; раньше запись ждала, пока на втором устройстве закончится полный цикл синхронизации, и это могло занять минуты (или не случиться, если второе устройство тут же уходило в сон). (2) Не ушла запись (нет сети) — повторы через 3, 12, 27 … секунд (`claudeInboxRetrySoon`), а не «при следующей синхронизации». (3) Основное устройство, оболочка которого уже отправила задачу сама, при открытии приложения сразу просит облако прислать эту задачу (`claudeInboxReconcile` → `needPull`): значок агента появляется у задачи в считанные секунды, а не после очередного цикла синхронизации. Откат: my.js 200.0, sw.js v0.39.692.
     Версия: 200.0 (18.12)
     Версия: 199.1 (17.12) — окно книги на столе лежит внутри масштабируемого стола (desk.js 19.1): ридер пересчитывает экранные замеры (высоты сегментов, верх абзаца, подчёркивания) на масштаб стола (`bookScaleK`), поэтому место чтения, переходы по главам и закладкам, подчёркивания работают при любом масштабе. Вне стола ничего не меняется. Нужны desk.js 19.1 и sw.js. Откат: my.js 199.0 и desk.js 19.0.
     Версия: 199.0 (17.12) — при «Поделиться» mp4 есть пункт «Поместить видео на стол»: выбор стола (проекты и вкладки), задача с видео встаёт рядом с другими видеокарточками. Нужны desk.js 19.0 и sw.js. Откат: my.js 198.4 и desk.js 18.9.
@@ -13746,7 +13747,22 @@
     else if(tab === WIDGETS_TAB_KEY) renderSettingsTabWidgets();
     else if(tab === CALENDAR_TAB_KEY) renderSettingsTabCalendar();
     else if(tab === SCREENTIME_TAB_KEY) renderSettingsTabScreenTime();
-    else if(TASK_TAB_IDS.hasOwnProperty(tab)) renderSettingsTabTask(tab);
+    else if(TASK_TAB_IDS.hasOwnProperty(tab)){
+      renderSettingsTabTask(tab);
+      // настоящий заход на вкладку задач — сразу низ списка (фоновые перерисовки это не трогают: они идут мимо switchSettingsTab)
+      (function(){
+        var c = document.getElementById("settingsTabContent");
+        if(!c) return;
+        var moved = false;
+        var mark = function(){ moved = true; };
+        c.addEventListener("touchstart", mark, {passive:true, once:true});
+        c.addEventListener("wheel", mark, {passive:true, once:true});
+        var toBottom = function(){ if(!moved && c.isConnected) c.scrollTop = c.scrollHeight; };
+        toBottom();
+        requestAnimationFrame(toBottom);
+        setTimeout(toBottom, 200);
+      })();
+    }
     else if(BOTTOM_ALT_TAB_IDS && BOTTOM_ALT_TAB_IDS.hasOwnProperty(tab)) renderSettingsTabBottomAlt(tab);
     else if(EXTRA_TAB_IDS.hasOwnProperty(tab)) renderSettingsTabExtra(tab);
     else if(tab === "set2b_1") renderSettingsTabWorkbooks();
@@ -31558,7 +31574,20 @@
       }
       if(isFirstRender){
         isFirstRender = false;
-        if(area && resumeScrollTop) area.scrollTop = resumeScrollTop;
+        // при каждом открытии проекта сразу показываем НИЗ списка (там нижний приоритет и новые задачи) — крутить самому не нужно;
+        // прежняя сохранённая позиция (resumeScrollTop) больше не применяется. Повторы на следующем кадре и через 200 мс — когда
+        // досчитались высоты карточек/картинок; если человек уже сам тронул список, не мешаем.
+        if(area){
+          var userMovedArea = false;
+          var markMoved = function(){ userMovedArea = true; };
+          area.addEventListener("touchstart", markMoved, {passive:true});
+          area.addEventListener("wheel", markMoved, {passive:true});
+          area.addEventListener("mousedown", markMoved, {passive:true});
+          var toBottom = function(){ if(!userMovedArea && area.isConnected) area.scrollTop = area.scrollHeight; };
+          toBottom();
+          requestAnimationFrame(toBottom);
+          setTimeout(toBottom, 200);
+        }
         saveProjectPickerResumeState(projectId, area ? area.scrollTop : 0);
         setSavedProjectScrollTop(projectId, area ? area.scrollTop : 0);
       } else if(preservedScrollTop != null && area){
