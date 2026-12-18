@@ -1,6 +1,6 @@
 /* ===========================================================================
    pdfparse.js
-   Версия: 2.0 (13.11)
+   Версия: 2.1 (18.12) — шрифты WtCy… читаются по имени глифа (PdfGlyphs.SCHEME), служебные шрифты jw.org (логотип, ©, маркеры)
    Самописный (без сторонних библиотек) разбор текста из .pdf в ТОЧНО ТАКУЮ ЖЕ
    структуру глав -> абзацев, что у fb2parse.js / epubparse.js, — экран чтения
    в my.js (закладки, подчёркивания, позиция чтения) работает с PDF как с
@@ -653,7 +653,21 @@
   // ToUnicode/имена. Если для кириллицы без латинских двойников они расходятся — шрифт «зашифрован»,
   // и для него (f.shape) берутся буквы по форме. Честные латинские шрифты не затрагиваются.
   var CYR_NOLOOK = /[бгджзийклмнптфцчшщъыьэюяБГДЖЗИЙЛПФЦЧШЩЪЫЬЭЮЯ]/;
+  // Служебные «картиночные» шрифты журнала jw.org (логотип, значки, ©, маркер): буква в них не угадывается
+  // ни по ToUnicode, ни по имени, а по форме глифа их знаем заранее — подставляем по коду.
+  var SYMBOL_FONTS = [
+    [/WtAtArtworkRussian/, { 51: "Сто", 52: "рож", 53: "евая", 54: " ба", 55: "шня" }],   // логотип «Сторожевая башня»
+    [/WtAtArtwork/, { 110: "", 111: "", 112: "", 115: "JW.ORG" }],                         // значки (файл, наушники, книга) и логотип JW.ORG
+    [/WtUtSans/, { 249: "\u00A9" }],                                                       // «©» названа в шрифте «breve»
+    [/WtOnOrnament/, { 250: "\u2022" }],                                                   // маркер списка («dotaccent»)
+    [/WtFoSerif/, { 2: "*" }]                                                              // звёздочка сноски («SOH»)
+  ];
+  var CTRL_NAME = /^(NUL|SOH|STX|ETX|EOT|ENQ|ACK|BEL|BS|HT|LF|VT|FF|CR|SO|SI|DLE|DC[1-4]|NAK|SYN|ETB|CAN|EM|SUB|ESC|FS|GS|RS|US|DEL|x0000|c1\d\d)$/;
   function applyShapeDecode(doc, fd, f, codeNames) {
+    var bfn = (fd.BaseFont instanceof PName) ? fd.BaseFont.n : "", si;
+    for (si = 0; si < SYMBOL_FONTS.length; si++) {
+      if (SYMBOL_FONTS[si][0].test(bfn)) { f.shape = Object.create(null); for (var sk in SYMBOL_FONTS[si][1]) f.shape[sk] = SYMBOL_FONTS[si][1][sk]; return; }
+    }
     var PG = global.PdfGlyphs;
     if (!PG || typeof PG.decodeFont !== "function") return;
     var fdesc = doc.D(fd.FontDescriptor);
@@ -663,7 +677,7 @@
     var bytes = doc.decode(ff);
     if (!bytes || bytes.length < 16) return;
     var res = PG.decodeFont(bytes);
-    if (!res || !res.ok) return;
+    if (!res || !res.font) return;
     if (!codeNames || !Object.keys(codeNames).length) { // кодировка без Differences — встроенная кодировка CFF
       codeNames = Object.create(null);
       var c2g = res.font.code2gid;
@@ -675,6 +689,24 @@
         if (ch0 && ch0.length === 1 && ch0.charCodeAt(0) > 32 && ch0.charCodeAt(0) < 127) codeNames[ch0.charCodeAt(0)] = nm;
       }
     }
+    // Шрифты семейства «WtCy…» (jw.org): буква берётся по ИМЕНИ глифа из общей таблицы PdfGlyphs.SCHEME —
+    // она точнее формы (форма путает а/з, к/х, м/ж…). Признак такого шрифта: «Wt…Cy» в имени шрифта или
+    // не меньше двух «служебных» имён глифов (SOH, DC4, x0000…), и большинство имён есть в таблице.
+    var SCH = PG.SCHEME, scode, nTot = 0, nIn = 0, nCtrl = 0;
+    if (SCH) {
+      for (scode in codeNames) { var snm = codeNames[scode]; nTot++; if (SCH[snm] !== undefined) nIn++; if (CTRL_NAME.test(snm)) nCtrl++; }
+      if ((/Wt[A-Za-z]*Cy|WtCy/.test(bfn) || nCtrl >= 2) && nIn >= 2 && nIn >= nTot * 0.6) {
+        f.shape = Object.create(null);
+        for (scode in codeNames) {
+          var sn = codeNames[scode], sv = SCH[sn], sg = res.glyphs[sn], sc = sg && sg.c ? sg.c : "";
+          if (sv === undefined) sv = sc;
+          else if (Array.isArray(sv)) sv = sv.indexOf(sc) >= 0 ? sc : sv[0];
+          f.shape[scode] = sv;
+        }
+        return;
+      }
+    }
+    if (!res.ok) return;
     var hit = 0, ok = 0, code;
     for (code in codeNames) {
       var g = res.glyphs[codeNames[code]];
@@ -725,7 +757,7 @@
   // подходящей букве ряда; значок лежит по центру буквы, поэтому ищем букву, у которой центр ближе всего.
   function attachMark(chunk, mark, mx, fs) {
     if (!chunk.xs || chunk.xs.length !== chunk.text.length) return false;
-    var re = mark === "\u0308" ? /[еЕ]/ : VOWELS, best = -1, bd = fs * 0.7, i;
+    var re = mark === "\u0308" ? /[еЕaeouAEOU]/ : VOWELS, best = -1, bd = fs * 0.7, i;
     for (i = 0; i < chunk.text.length; i++) {
       if (!re.test(chunk.text.charAt(i))) continue;
       var nx = i + 1 < chunk.xs.length ? chunk.xs[i + 1] : chunk.endX;
@@ -866,6 +898,7 @@
         else { code = str.charCodeAt(k); k++; }
         var w = f ? glyphWidth(f, code) : (code === 32 ? 278 : 550);
         var t = f ? glyphText(f, code) : String.fromCharCode(code);
+        if (t === "\u00A8") t = "\u0308"; // «¨» отдельным глифом (в «gemäß» у jw.org) — как значок, приклеится к букве
         if (t) { var x0 = M[4] + adv * M[0]; text += t; for (var q2 = 0; q2 < t.length; q2++) xsA.push(x0); stats.mapped++; } else if (code !== 32) stats.unmapped++;
         // В последней (растянутой) строке абзаца пробел между словами нередко задан не знаком пробела,
         // а большим межсимвольным интервалом Tc внутри одной строки TJ — читаем его как пробел.

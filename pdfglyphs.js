@@ -1,6 +1,6 @@
 /* ===========================================================================
    pdfglyphs.js
-   Версия: 1.0 (13.11)
+   Версия: 1.1 (18.12) — добавлена таблица SCHEME (имя глифа -> буква)
    Восстановление текста из PDF, у которого буквы «зашифрованы» в самом шрифте
    (кракозябры при копировании). Так устроены, например, журналы jw.org: шрифт
    встроен как CFF (Type1C), но кириллические глифы названы латинскими именами
@@ -303,7 +303,109 @@
     return { glyphs: out, ok: true, font: font };
   }
 
-  var api = { parseCFF: parseCFF, glyphContours: glyphContours, describe: describe, dist: dist, match: match, setRefs: setRefs, decodeFont: decodeFont, PG: PG };
+
+  // ---------------------------------------------------------------- таблица «имя глифа -> буква»
+  // У журналов jw.org имена глифов в «зашифрованных» кириллических шрифтах (WtCy...) ОДИНАКОВЫ во всех
+  // шрифтах семейства: «asterisk» — всегда «а», «backslash» — «о», «DC4» — «Н» и т.д. (сверено по контактным
+  // листам 24 шрифтов журнала «Сторожевая башня» 05-06.2023 и разметке tools/glyph_labels.json: расхождений нет).
+  // Форма глифа ошибается на похожих буквах (а/з, к/х, м/ж…), а имя — нет, поэтому для таких шрифтов
+  // имя главнее формы (см. applyShapeDecode в pdfparse.js). Значение-массив — неоднозначные имена:
+  // буква или цифра (в разных шрифтах семейства), выбор по форме глифа, иначе — первый вариант.
+  var SCHEME = {
+    "B": ":",
+    "C": ";",
+    "CAN": "Р",
+    "CR": "И",
+    "D": ".",
+    "DC1": "Л",
+    "DC3": "М",
+    "DC4": "Н",
+    "DEL": "[",
+    "DLE": "К",
+    "E": ",",
+    "EM": "С",
+    "EOT": "Г",
+    "ETB": "П",
+    "ETX": "В",
+    "FS": "У",
+    "GS": "Ф",
+    "H": "?",
+    "I": "!",
+    "L": "(",
+    "M": ")",
+    "N": "/",
+    "O": "-",
+    "P": "—",
+    "RS": "Х",
+    "S": "и",
+    "SOH": "А",
+    "STX": "Б",
+    "SUB": "Т",
+    "SYN": ["О","0"],
+    "US": "Ц",
+    "V": "к",
+    "W": "л",
+    "Y": "м",
+    "Z": "н",
+    "a": "с",
+    "ampersand": "Ь",
+    "asterisk": "а",
+    "b": "т",
+    "backslash": "о",
+    "bracketright": "п",
+    "bullet": "Й",
+    "c128": "]",
+    "c141": "\u0308",
+    "colon": "6",
+    "comma": "в",
+    "d": "у",
+    "dotaccent": "Д",
+    "e": "ф",
+    "eight": "4",
+    "equal": "9",
+    "f": "х",
+    "five": "1",
+    "four": "з",
+    "g": "ц",
+    "grave": "р",
+    "greater": ["0","О"],
+    "guilsinglleft": "\u0301",
+    "h": "ч",
+    "hungarumlaut": "Ж",
+    "hyphen": "г",
+    "j": "ш",
+    "k": "щ",
+    "l": "ъ",
+    "less": "8",
+    "m": "ы",
+    "n": "ь",
+    "nine": "5",
+    "o": "э",
+    "ogonek": ["З","3"],
+    "one": "е",
+    "p": "ю",
+    "parenleft": "Ю",
+    "parenright": "Я",
+    "percent": "Ы",
+    "plus": "б",
+    "q": "я",
+    "quotedbl": "Ш",
+    "quotesingle": "Э",
+    "r": "“",
+    "ring": "Е",
+    "semicolon": "7",
+    "seven": "3",
+    "six": "2",
+    "slash": "д",
+    "t": "„",
+    "three": "ж",
+    "w": "«",
+    "x": "»",
+    "x0000": "Ч",
+    "y": "й"
+  };
+
+  var api = { parseCFF: parseCFF, glyphContours: glyphContours, describe: describe, dist: dist, match: match, setRefs: setRefs, decodeFont: decodeFont, SCHEME: SCHEME, PG: PG };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   global.PdfGlyphs = api;
 })(typeof window !== "undefined" ? window : (typeof self !== "undefined" ? self : globalThis));
