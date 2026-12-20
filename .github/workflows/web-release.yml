@@ -1,4 +1,5 @@
 name: Web release
+# Версия: 1.2 (20.12) — в version.json добавляется `minWin` (из tools/min-win.txt): минимальный номер сборки Windows-клиента (номер запуска windows.yml), на котором работает эта веб-часть. Android поле не читает.
 # Версия: 1.1 (15.11) — в version.json добавляется `minApk` (из tools/min-apk.txt): минимальный versionCode APK, на котором работает эта веб-часть.
 
 # Выпуск веб-части для live-update (ПЕРЕЕЗД_В_APK.md, 6.5).
@@ -80,8 +81,10 @@ jobs:
           set -euo pipefail
           MIN=$(grep -E '^[0-9]+$' tools/min-apk.txt 2>/dev/null | head -n 1 || true)
           MIN=${MIN:-0}
+          MINW=$(grep -E '^[0-9]+$' tools/min-win.txt 2>/dev/null | head -n 1 || true)
+          MINW=${MINW:-0}
           URL="https://github.com/${GITHUB_REPOSITORY}/releases/download/web-${VER}/${NAME}"
-          jq -n --arg v "$VER" --arg u "$URL" --arg s "$SHA" --argjson m "$MIN" '{version: $v, url: $u, sha256: $s, minApk: $m}' > dist/version.json
+          jq -n --arg v "$VER" --arg u "$URL" --arg s "$SHA" --argjson m "$MIN" --argjson w "$MINW" '{version: $v, url: $u, sha256: $s, minApk: $m, minWin: $w}' > dist/version.json
           cat dist/version.json
 
       - name: Опубликовать Release

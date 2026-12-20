@@ -1,4 +1,5 @@
 name: Windows app
+# Версия: 1.1 (20.12) — автообновление: номер сборки вшивается в exe (LT_BUILD), к релизу прикладывается win-version.json (build, версия, адрес и sha256 zip) — по нему LifeTracker.exe находит новую сборку.
 # Версия: 1.0 (20.12) — каркас Windows-клиента (Rust + WebView2), папка windows/.
 
 # Сборка Windows-клиента: windows/LifeTracker.exe + веб-часть в папке www/ рядом, всё в одном zip.
@@ -54,6 +55,9 @@ jobs:
 
       - name: Собрать LifeTracker.exe
         working-directory: windows
+        env:
+          # Номер сборки оболочки: по нему exe понимает, что в релизах win-v* есть более новая (selfupdate.rs, shell_build()).
+          LT_BUILD: ${{ github.run_number }}
         run: cargo build --release
 
       - name: Собрать папку программы
@@ -70,6 +74,38 @@ jobs:
           echo "name=${NAME}.zip" >> "$GITHUB_OUTPUT"
           ls -l "${NAME}.zip"
 
+      - name: Определить тег и собрать win-version.json
+        env:
+          NAME: ${{ steps.pack.outputs.name }}
+          VER: ${{ steps.prep.outputs.version_name }}
+          BUILD: ${{ github.run_number }}
+          REPO: ${{ github.repository }}
+          PYTHONUTF8: "1"
+        run: |
+          set -euo pipefail
+          if [ "${GITHUB_REF_TYPE}" = "tag" ]; then
+            TAG="${GITHUB_REF_NAME}"
+          else
+            TAG="win-v${VER}-b${BUILD}"
+          fi
+          echo "TAG=$TAG" >> "$GITHUB_ENV"
+          export TAG
+          python - <<'PY'
+          import hashlib, json, os, pathlib
+          name = os.environ["NAME"]
+          p = pathlib.Path(name)
+          data = {
+              "build": int(os.environ["BUILD"]),
+              "version": os.environ["VER"],
+              "name": name,
+              "url": "https://github.com/" + os.environ["REPO"] + "/releases/download/" + os.environ["TAG"] + "/" + name,
+              "sha256": hashlib.sha256(p.read_bytes()).hexdigest(),
+              "size": p.stat().st_size,
+          }
+          pathlib.Path("win-version.json").write_text(json.dumps(data, ensure_ascii=False) + "\n", encoding="utf-8")
+          print(json.dumps(data, ensure_ascii=False))
+          PY
+
       - name: Выгрузить артефакт
         uses: actions/upload-artifact@v4
         with:
@@ -82,18 +118,12 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          if [ "${GITHUB_REF_TYPE}" = "tag" ]; then
-            TAG="${GITHUB_REF_NAME}"
-          else
-            TAG="win-v${{ steps.prep.outputs.version_name }}-b${{ github.run_number }}"
-          fi
-          NOTES="Windows-клиент (каркас). Веб-часть ${{ steps.prep.outputs.version }}. Распаковать zip в любую папку и запустить LifeTracker\\LifeTracker.exe. Нужен Microsoft Edge WebView2 Runtime (есть в Windows 11 и в обновлённой Windows 10)."
-          gh release create "$TAG" "${{ steps.pack.outputs.name }}" \
+          NOTES="Windows-клиент. Веб-часть ${{ steps.prep.outputs.version }}. Распаковать zip в любую папку и запустить LifeTracker\\LifeTracker.exe. Нужен Microsoft Edge WebView2 Runtime (есть в Windows 11 и в обновлённой Windows 10)."
+          gh release create "$TAG" "${{ steps.pack.outputs.name }}" win-version.json \
             --target "$GITHUB_SHA" \
             --title "LifeTracker для Windows ${{ steps.prep.outputs.version_name }} (сборка ${{ github.run_number }})" \
             --notes "$NOTES" \
             --latest=false
-          echo "TAG=$TAG" >> "$GITHUB_ENV"
 
       - name: Оставить только последний Windows-релиз
         env:

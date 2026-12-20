@@ -1,6 +1,7 @@
 /* ===========================================================================
    my.js
    Основная логика приложения «График чтения Библии»
+    Версия: 200.5 (20.12) — Windows-клиент: автообновление. `confirmShellReady` подтверждает запуск и Windows-оболочке (`LifeTrackerWin.call("appReady")`), вкладка «Проверка обновлений» получает переходник `makeWinUpdateFacade` к асинхронному мосту (те же методы, что у LifeTrackerNative: проверка веб-части, перезапуск, обновление самого приложения); при установке сборки по Windows вместо «установщик открыт» пишется ответ оболочки. В APK и в браузере ничего не меняется. Откат: my.js 200.4.
     Версия: 200.4 (20.12) — Windows-клиент: при наличии `window.LifeTrackerWin` service worker не регистрируется (ветка как у APK, версия из version.json); в APK и в браузере ничего не меняется. Откат: my.js 200.3.
     Версия: 200.3 (18.12) — экран «Все задачи проекта»: вместо надписи «Все задачи проекта» сверху всегда видно название проекта (неподвижный заголовок экрана); из прокручиваемого списка оно убрано, чтобы не дублироваться. Изменение в `openTaskNextPicker`. Нужны my.js, modals.css и sw.js. Откат: my.js 200.2 и modals.css 24.21.
     Версия: 200.2 (18.12) — экран «Все задачи проекта» и вкладки задач открываются сразу на НИЗУ списка: крутить до нужной задачи не нужно. Проект: при открытии `openTaskNextPicker` прокручивает `#taskProjectArea` вниз (сразу, на следующем кадре и через 200 мс — пока досчитываются высоты карточек), прежняя сохранённая позиция не применяется; если человек сам тронул список, повторные прокрутки отменяются. Вкладки задач: при настоящем переключении (`switchSettingsTab`) `#settingsTabContent` так же встаёт на низ; фоновые перерисовки (после синхронизации и правок) позицию не трогают. Нужны my.js и sw.js. Откат: my.js 200.1.
@@ -11689,6 +11690,8 @@
   function confirmShellReady(version){
     // Не ждём `load`: он приходит после всех картинок и фоновых скриптов, а нужно знать только, что страница запустилась.
     try{ window.LifeTrackerNative.appReady(version); }catch(e){}
+    // Windows-клиент: мост асинхронный, ответ не нужен (оболочка сама помечает пробную версию подтверждённой).
+    try{ if(!window.LifeTrackerNative && window.LifeTrackerWin) window.LifeTrackerWin.call("appReady", [version]).catch(function(){}); }catch(e){}
   }
 
   if(window.LifeTrackerNative || window.LifeTrackerWin){
@@ -11761,6 +11764,41 @@
   // Вкладка «Проверка обновлений» отдаёт сюда функцию обновления своих строк (null — вкладка закрыта): её зовёт приём сборки по Wi-Fi (раздел «ОБНОВЛЕНИЕ ПРИЛОЖЕНИЯ ПО WI-FI»)
   var updatesTabHook = null;
 
+  // Windows-клиент (windows/): мост LifeTrackerWin асинхронный (Promise), а вкладка ниже написана под синхронный LifeTrackerNative (APK).
+  // Переходник даёт те же методы: checkWebUpdateNow, getWebUpdateState, restartForWebUpdate (веб-часть) и apkGetState, apkCheckNow, apkInstall
+  // (для Windows это обновление самого приложения, exe). Состояние он отдаёт из копии, которую обновляет раз в 300 мс, пока вкладка открыта.
+  var winUpdTimer = null;
+  function makeWinUpdateFacade(){
+    var W = window.LifeTrackerWin;
+    var cache = { web: "{}", apk: "{}" };
+    function pull(){
+      try{
+        W.call("getWebUpdateState").then(function(s){ cache.web = JSON.stringify(s || {}); }).catch(function(){});
+        W.call("apkGetState").then(function(s){ cache.apk = JSON.stringify(s || {}); }).catch(function(){});
+      }catch(e){}
+    }
+    function fire(m){ try{ W.call(m).catch(function(){}); }catch(e){} }
+    pull();
+    if(winUpdTimer) clearInterval(winUpdTimer);
+    winUpdTimer = setInterval(function(){
+      if(!document.getElementById("updatesBtn")){ clearInterval(winUpdTimer); winUpdTimer = null; return; }
+      pull();
+    }, 300);
+    return {
+      getWebUpdateState: function(){ return cache.web; },
+      checkWebUpdateNow: function(){ fire("checkWebUpdateNow"); },
+      restartForWebUpdate: function(){ fire("restartForWebUpdate"); },
+      apkGetState: function(){ return cache.apk; },
+      apkCheckNow: function(){ fire("apkCheckNow"); },
+      apkInstall: function(){
+        // до ответа оболочки не показываем прежнюю ошибку и сразу считаем, что загрузка пошла
+        try{ var o = JSON.parse(cache.apk || "{}"); delete o.note; o.downloading = true; cache.apk = JSON.stringify(o); }catch(e){}
+        fire("apkInstall");
+        return "ok";
+      }
+    };
+  }
+
   function updatesCapFirst(t){
     t = String(t || "");
     return t ? t.charAt(0).toUpperCase() + t.slice(1) : t;
@@ -11794,7 +11832,7 @@
     var statusEl = document.getElementById("updatesStatus");
     if(!btn || !statusEl) return;
 
-    var native = window.LifeTrackerNative || null;
+    var native = window.LifeTrackerNative || (window.LifeTrackerWin ? makeWinUpdateFacade() : null);
     var nativeOk = !!(native && typeof native.checkWebUpdateNow !== "undefined" && typeof native.getWebUpdateState !== "undefined");
     var canRestart = !!(native && typeof native.restartForWebUpdate !== "undefined");
     var readyToReload = false;
@@ -11916,7 +11954,7 @@
           var mb = function(n){ return (n / 1048576).toFixed(1); };
           setApkStatus("Приложение: скачиваю… " + mb(st.downloaded || 0) + (st.size ? " из " + mb(st.size) : "") + " МБ");
         } else if(st.note){
-          finish(st.note.indexOf("ошибка") === 0 ? "Приложение: " + st.note : "Приложение: установщик открыт, подтвердите установку.");
+          finish(st.note.indexOf("ошибка") === 0 || !window.LifeTrackerNative ? "Приложение: " + st.note : "Приложение: установщик открыт, подтвердите установку.");
           return;
         }
         if(Date.now() - started > 600000){ finish("Приложение: скачивание идёт слишком долго, нажмите ещё раз."); return; }
