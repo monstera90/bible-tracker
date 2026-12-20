@@ -1,6 +1,7 @@
 /* ===========================================================================
    my.js
    Основная логика приложения «График чтения Библии»
+    Версия: 200.6 (20.12) — к мероприятию календаря прикрепляется любой файл: `calendarTasksApi.pickMedia` больше не ограничен картинкой и видео (системный диалог без фильтра; картинка пережимается как раньше, всё остальное пишется в taskfiles/ как у скрепки задач). Нужны calendar.js 20.0, components.css 29.2. Откат: my.js 200.5.
     Версия: 200.5 (20.12) — Windows-клиент: автообновление. `confirmShellReady` подтверждает запуск и Windows-оболочке (`LifeTrackerWin.call("appReady")`), вкладка «Проверка обновлений» получает переходник `makeWinUpdateFacade` к асинхронному мосту (те же методы, что у LifeTrackerNative: проверка веб-части, перезапуск, обновление самого приложения); при установке сборки по Windows вместо «установщик открыт» пишется ответ оболочки. В APK и в браузере ничего не меняется. Откат: my.js 200.4.
     Версия: 200.4 (20.12) — Windows-клиент: при наличии `window.LifeTrackerWin` service worker не регистрируется (ветка как у APK, версия из version.json); в APK и в браузере ничего не меняется. Откат: my.js 200.3.
     Версия: 200.3 (18.12) — экран «Все задачи проекта»: вместо надписи «Все задачи проекта» сверху всегда видно название проекта (неподвижный заголовок экрана); из прокручиваемого списка оно убрано, чтобы не дублироваться. Изменение в `openTaskNextPicker`. Нужны my.js, modals.css и sw.js. Откат: my.js 200.2 и modals.css 24.21.
@@ -13238,13 +13239,12 @@
       });
     },
     attachIcon: PAPERCLIP_ICON_SVG,
-    // Картинки и видео МЕРОПРИЯТИЯ календаря: в записи лежат метками — «![[имя]]» (картинка, как у задач) и «⟦id|имя⟧» (видео, taskfiles.js)
-    // выбор в системном диалоге (картинка/видео) → Promise<метка|null>; картинка пережимается как у скрепки, видео пишется в taskfiles/
+    // Вложения МЕРОПРИЯТИЯ календаря: в записи лежат метками — «![[имя]]» (картинка, как у задач) и «⟦id|имя⟧» (видео и любой другой файл, taskfiles.js)
+    // выбор в системном диалоге (любой файл) → Promise<метка|null>; картинка пережимается как у скрепки, остальное пишется в taskfiles/
     pickMedia: function(){
       return new Promise(function(resolve){
         var inp = document.createElement("input");
         inp.type = "file";
-        inp.accept = "image/*,video/*";
         inp.style.display = "none";
         var done = false;
         function finish(v){
@@ -13263,15 +13263,15 @@
             }).then(function(name){ finish(name ? "![[" + name + "]]" : null); }, function(){ finish(null); });
             return;
           }
-          if(window.TaskFiles && (/^video\//.test(f.type || "") || TaskFiles.isVideoName(f.name))){
-            showShortToast("Сохраняю видео «" + f.name + "»…", 2500);
+          if(window.TaskFiles){
+            showShortToast("Сохраняю файл «" + f.name + "»…", 2500);
             TaskFiles.addFile(f).then(function(res){ finish(res && res.token ? res.token : null); }, function(e){
-              showShortToast("Не удалось сохранить видео: " + (e && e.message ? e.message : e), 5000);
+              showShortToast("Не удалось сохранить файл: " + (e && e.message ? e.message : e), 5000);
               finish(null);
             });
             return;
           }
-          showShortToast("К мероприятию можно прикрепить только картинку или видео", 4000);
+          showShortToast("Без хранилища файлов можно прикрепить только картинку", 4000);
           finish(null);
         });
         inp.addEventListener("cancel", function(){ finish(null); });

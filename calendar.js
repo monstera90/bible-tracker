@@ -1,5 +1,6 @@
 /* ===========================================================================
    calendar.js
+   Версия: 20.0 (20.12) — структурная правка: (1) в форме мероприятия поле «Дополнительная информация» (поле записи `info`, обычный текст до 4000 знаков; у задач его нет); (2) к мероприятию прикрепляются любые файлы (документы, pdf, архивы, звук, видео, картинки; кнопка «Прикрепить файл», пишется в `media` как раньше — нужен my.js 200.6); (3) в списке, в «Неделе» / «Двух неделях» и на экране «Сегодня» (today.js 28.5) у мероприятия значки вложений — по одному на вид файла (картинка, видео, звук, pdf, документ, таблица, презентация, архив, книга, прочее) — и карандаш, если заполнена дополнительная информация (`badgesHtml`, `CalendarTab.dayCards` отдаёт ещё `tagsHtml` и `info`). Нужен components.css 29.2. Откат: calendar.js 19.11.
    Версия: 19.11 (15.12) — кнопка «Аа» (`calendarFontSizeBtn`) в нижнем ряду («Список», «Неделя», «Две недели»): размер текста в блоках мероприятий. Стоит там же, где «Аа» везде в приложении, — справа от «домика» в колонке вкладок (без колонки, в полноэкранном режиме, — в самом ряду, слева от «+»; ряд помечен `fab-row-ext`); нажатие открывает ползунок `#calendarFontSizeBar` (повторное — закрывает). Размер свой у календаря (localStorage `calendarFontStep_v1`, на этом устройстве; шаг от −6 до 12, как у «Аа» задач и «Сегодня»; пока не выбран — всё как раньше): в «Неделе»/«Двух неделях» растут надписи блоков мероприятий и трекеров (`--cal-fs-k` на `#calWeek`, components.css 28.14), в «Списке» — текст строк (`--mdeditor-font-size` на `#calendarList`). Шапка с днями недели, часовая шкала и форма мероприятия не меняются. Откат: calendar.js 19.10.
    Версия: 19.10 (15.12) — форма мероприятия/задачи: правка начала (даты или времени) сдвигает окончание, продолжительность не сбивается; менять её — правкой окончания. Откат: calendar.js 19.9.
    Версия: 19.9 (15.12) — `addTaskEntry`, `syncTaskTitle`, `dropTaskEntries` для задач календаря. Откат: calendar.js 19.8.
@@ -659,7 +660,7 @@
       html += '<div class="event-row cal-row cal-c-' + (isTask(r.ev) ? 'task' : calOf(r.ev)) + (isHidden(r.ev.id, r.at) ? ' cal-hid' : '') + (r.at + r.dur < now ? ' cal-row-past' : '') + (r.series && !r.first ? ' cal-row-exp' : '') +
         '" data-id="' + esc(r.ev.id) + '" data-at="' + r.at + '"' + (evColorOf(r.ev) ? ' data-own="1" style="border-left-color:' + evColorOf(r.ev) + ' !important;"' : (r.at + r.dur < now && usePastColor(isHidden(r.ev.id, r.at)) ? ' style="border-left-color:' + userColors.past + ' !important;"' : '')) + '>' +
         '<span class="event-time">' + timeRange(r.at, r.dur) + '</span> ' + (isTask(r.ev) ? taskMark(r.ev) : '') + esc(r.ev.title) +
-        (r.ev.repeat ? '<span class="cal-rep"> · ' + repeatLabel(r.ev.repeat) + '</span>' : '') + badge + '</div>';
+        (r.ev.repeat ? '<span class="cal-rep"> · ' + repeatLabel(r.ev.repeat) + '</span>' : '') + badgesHtml(r.ev) + badge + '</div>';
     });
     return html;
   }
@@ -690,6 +691,53 @@
   // собственный цвет мероприятия (палитра в форме): главнее цветов календаря, скрытых и прошедших
   function evColorOf(ev){ return ev && !isTask(ev) && /^#[0-9a-f]{6}$/i.test(ev.color || "") ? ev.color.toLowerCase() : ""; }
   function evBlockCss(ev){ var c = evColorOf(ev); return c ? "background:" + c + " !important;color:" + fgForHex(c) + " !important;" : ""; }
+  // ---------- значки вложений и заметки (список, неделя, экран «Сегодня») ----------
+  // по одному значку на вид файла (до трёх, остальные — «+N») и карандаш, если заполнена дополнительная информация; рисуются currentColor — подстраиваются под цвет блока
+  var ICO_PEN = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 13l.8-3.2 7.6-7.6a1.3 1.3 0 0 1 1.8 0l.6.6a1.3 1.3 0 0 1 0 1.8L6.2 12.2z" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/><path d="M9.9 3.8l2.3 2.3" fill="none" stroke="currentColor" stroke-width="1.4"/></svg>';
+  var ICO_DOC = '<path d="M4 1.7h5.3L12.7 5v8.3a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V2.7a1 1 0 0 1 1-1z" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/><path d="M9.2 1.8V5h3.4" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/>';
+  var ICO_PATHS = {
+    image: '<rect x="1.5" y="2.5" width="13" height="11" rx="2" fill="none" stroke="currentColor" stroke-width="1.4"/><circle cx="5.3" cy="6.3" r="1.2" fill="currentColor"/><path d="M2.5 12l3.6-3.8 2.7 2.7 2-2 3.2 3.1" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round" stroke-linecap="round"/>',
+    video: '<rect x="1.5" y="3" width="13" height="10" rx="2.2" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M6.6 5.9l3.5 2.1-3.5 2.1z" fill="currentColor"/>',
+    audio: '<circle cx="5" cy="11.6" r="1.9" fill="currentColor"/><circle cx="11.4" cy="10.6" r="1.9" fill="currentColor"/><path d="M6.9 11.6V3.6l6.4-1.5v8.5" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round" stroke-linecap="round"/>',
+    pdf: ICO_DOC + '<rect x="4.7" y="9" width="6.6" height="3.1" rx=".7" fill="currentColor"/>',
+    doc: ICO_DOC + '<path d="M5.4 8.2h5.2M5.4 10.7h3.6" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/>',
+    sheet: '<rect x="1.8" y="2.6" width="12.4" height="10.8" rx="1.6" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M1.8 6.4h12.4M1.8 9.9h12.4M6.1 2.6v10.8" fill="none" stroke="currentColor" stroke-width="1.3"/>',
+    slides: '<rect x="1.6" y="2.4" width="12.8" height="8.4" rx="1.6" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M8 10.8v2.6M5 13.6h6" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/>',
+    archive: '<rect x="2" y="2.4" width="12" height="11.2" rx="1.6" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M8 2.6v5.2" fill="none" stroke="currentColor" stroke-width="1.4" stroke-dasharray="1.3 1.2"/><rect x="6.4" y="8" width="3.2" height="2.8" rx=".8" fill="currentColor"/>',
+    book: '<path d="M1.8 3.6c2.4-.7 4.7-.5 6.2.9 1.5-1.4 3.8-1.6 6.2-.9v8.6c-2.4-.7-4.7-.5-6.2.9-1.5-1.4-3.8-1.6-6.2-.9z" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/><path d="M8 4.6v8.5" fill="none" stroke="currentColor" stroke-width="1.3"/>',
+    other: '<path d="M10.6 5.2L6 9.8a1.6 1.6 0 0 0 2.3 2.3l5-5a3.1 3.1 0 0 0-4.4-4.4L3.6 7.9a4.6 4.6 0 0 0 6.5 6.5l3-3" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>'
+  };
+  var ICO_TITLE = { image: "Картинка", video: "Видео", audio: "Звук", pdf: "PDF", doc: "Документ", sheet: "Таблица", slides: "Презентация", archive: "Архив", book: "Книга", other: "Файл" };
+  var ICO_GROUP = { text: "doc", apk: "other" }; // виды taskfiles.js без своего значка — к ближайшему
+  function infoOf(ev){ return (ev && !isTask(ev) && typeof ev.info === "string") ? ev.info.replace(/^\s+|\s+$/g, "") : ""; }
+  // вид вложения по метке: «![[имя]]» — картинка, «⟦id|имя⟧» — файл (вид по расширению имени, как в taskfiles.js)
+  function mediaCat(tk){
+    var m = String(tk || "");
+    if(/^!\[\[/.test(m)) return "image";
+    var f = /^\u27e6[a-z0-9]{8,24}\|([^\u27e6\u27e7\n]*)\u27e7$/.exec(m);
+    if(!f) return "";
+    var cat = "other";
+    try{ if(window.TaskFiles && window.TaskFiles.categoryOf) cat = window.TaskFiles.categoryOf(f[1]) || "other"; }catch(e){}
+    cat = ICO_GROUP[cat] || cat;
+    return ICO_PATHS[cat] ? cat : "other";
+  }
+  function badgesHtml(ev){
+    if(!ev || isTask(ev)) return "";
+    var seen = {}, order = [];
+    (Array.isArray(ev.media) ? ev.media : []).forEach(function(tk){
+      var c = mediaCat(tk);
+      if(c && !seen[c]){ seen[c] = 1; order.push(c); }
+    });
+    var hasInfo = !!infoOf(ev);
+    if(!order.length && !hasInfo) return "";
+    var h = '<span class="cal-ico-row">';
+    order.slice(0, 3).forEach(function(c){
+      h += '<span class="cal-ico cal-ico-' + c + '" title="' + ICO_TITLE[c] + '"><svg viewBox="0 0 16 16" aria-hidden="true">' + ICO_PATHS[c] + '</svg></span>';
+    });
+    if(order.length > 3) h += '<span class="cal-ico cal-ico-more" title="Ещё виды файлов">+' + (order.length - 3) + '</span>';
+    if(hasInfo) h += '<span class="cal-ico cal-ico-note" title="Есть дополнительная информация">' + ICO_PEN + '</span>';
+    return h + '</span>';
+  }
   function paintPastBlock(el){
     if(!userColors.past || !el || !el.style || !el.style.setProperty) return;
     if(el.getAttribute && el.getAttribute("data-own")) return; // у мероприятия свой цвет
@@ -972,7 +1020,7 @@
       }
       blocks += '<div class="cal-wk-ev cal-c-' + (isTask(sg.ev) ? 'task' : calOf(sg.ev)) + (isHidden(sg.ev.id, sg.at) ? ' cal-hid' : '') + (sg.at + sg.dur < now ? ' cal-wk-past' : '') + '" data-id="' + esc(sg.ev.id) + '" data-at="' + sg.at + '" data-e="' + (sg.at + sg.dur) + '"' +
         (evColorOf(sg.ev) ? ' data-own="1"' : '') + ' data-t="' + sg.top + '" data-b="' + sg.bottom + '" style="top:' + top.toFixed(1) + 'px;height:' + h.toFixed(1) + 'px;' + posCss + (evColorOf(sg.ev) ? ';' + evBlockCss(sg.ev) : (sg.at + sg.dur < now && usePastColor(isHidden(sg.ev.id, sg.at)) ? ';' + pastBlockCss() : '')) + '">' +
-        esc(sg.ev.title) + '</div>';
+        badgesHtml(sg.ev) + esc(sg.ev.title) + '</div>';
     });
     var nowLine = isToday ? '<div class="cal-wk-now" data-m="' + minutesOfDay(now) + '" style="top:' + ((minutesOfDay(now) - off) * hourPx / 60).toFixed(1) + 'px"></div>' : '';
     return '<div class="cal-wk-col' + (isToday ? ' cal-wk-today-col' : '') + '" data-day="' + ds + '">' + blocks + nowLine + '</div>';
@@ -1703,19 +1751,20 @@
       list[i].updatedAt = Date.now();
     }
   }
-  function applyOnlyThis(ev, at, title, s, e, cal, media, color){
+  function applyOnlyThis(ev, at, title, s, e, cal, media, color, info){
     var list = load();
     skipOccurrence(list, ev, at);
     var nid = newId();
     var nrec = { id: nid, title: title, start: s, end: e, repeat: "", cal: cal, updatedAt: Date.now() };
     if(media && media.length) nrec.media = media.slice();
     if(color) nrec.color = color;
+    if(info) nrec.info = info;
     list.push(nrec);
     save(list);
     return nid;
   }
   // «Это и последующие»: первое повторение — серия правится на месте; иначе старая серия обрывается (until), с этого повторения стартует новая
-  function applyFollowing(ev, at, title, s, e, r, cal, media, color){
+  function applyFollowing(ev, at, title, s, e, r, cal, media, color, info){
     var list = load(), now = Date.now();
     var atKey = dateValue(at);
     var same = dateValue(s) === atKey && r === (ev.repeat || "");
@@ -1724,6 +1773,7 @@
       var rec = { id: id, title: title, start: s, end: e, repeat: r, cal: cal, updatedAt: now };
       if(media && media.length) rec.media = media.slice();
       if(color) rec.color = color;
+      if(info) rec.info = info;
       if(r){
         if(ev.until && ev.until > s) rec.until = ev.until;
         if(skip.length) rec.skip = skip;
@@ -1803,7 +1853,7 @@
     }
     askMoveScope(function(following){
       var hide = isHidden(ev.id, at); // скрытое повторение остаётся скрытым на новом месте
-      var nid = following ? applyFollowing(ev, at, ev.title, newStart, newEnd, ev.repeat, calOf(ev), ev.media, ev.color) : applyOnlyThis(ev, at, ev.title, newStart, newEnd, calOf(ev), ev.media, ev.color);
+      var nid = following ? applyFollowing(ev, at, ev.title, newStart, newEnd, ev.repeat, calOf(ev), ev.media, ev.color, infoOf(ev)) : applyOnlyThis(ev, at, ev.title, newStart, newEnd, calOf(ev), ev.media, ev.color, infoOf(ev));
       setHidden(nid, hide);
       done();
     });
@@ -1826,6 +1876,7 @@
       '<input type="text" class="mdeditor-cleanup-input item-form-title" id="calTitle" placeholder="Название мероприятия" maxlength="120" autocomplete="off">' +
       '<div class="cal-field" id="calImgField" style="display:none"><div class="cal-img-row" id="calImgRow"></div><button type="button" class="workbooks-run-btn cal-attach-btn" id="calAttach"></button></div>' +
       '<div class="cal-field" id="calMediaField" style="display:none"><div class="cal-img-row" id="calMediaRow"></div><button type="button" class="workbooks-run-btn cal-attach-btn" id="calMediaAttach"></button></div>' +
+      '<div class="cal-field" id="calInfoField"><div class="item-form-hint">Дополнительная информация</div><textarea class="mdeditor-cleanup-input cal-info" id="calInfo" rows="3" maxlength="4000" placeholder="Адрес, ссылки, что взять с собой…" autocomplete="off"></textarea></div>' +
       '<div class="cal-field"><div class="item-form-hint">Начало</div><div class="cal-dt">' +
         '<input type="date" class="mdeditor-cleanup-input" id="calStartDate" aria-label="Дата начала">' +
         '<input type="time" class="mdeditor-cleanup-input" id="calStartTime" aria-label="Время начала">' +
@@ -1862,6 +1913,7 @@
     var sd = document.getElementById("calStartDate"), st = document.getElementById("calStartTime");
     var ed = document.getElementById("calEndDate"), et = document.getElementById("calEndTime");
     var repEl = document.getElementById("calRepeat"), calEl = document.getElementById("calCal"), visEl = document.getElementById("calVis"), errEl = document.getElementById("calError");
+    var infoEl = document.getElementById("calInfo");
     if(ev){
       titleEl.value = ev.title;
       sd.value = dateValue(baseS); st.value = timeValue(baseS);
@@ -1869,6 +1921,7 @@
       repEl.value = ev.repeat || "";
       calEl.value = calOf(ev);
       visEl.value = isHidden(ev.id, baseS) ? "hide" : "show";
+      infoEl.value = infoOf(ev);
     } else if(preset){
       sd.value = dateValue(preset); st.value = timeValue(preset);
       ed.value = dateValue(preset + HOUR_MS); et.value = timeValue(preset + HOUR_MS);
@@ -1884,7 +1937,7 @@
       for(var li = 0; li < calEl.options.length; li++) if(calEl.options[li].value === lc) calEl.value = lc;
     }
     if(readOnly){
-      [titleEl, sd, st, ed, et, repEl, calEl].forEach(function(el){ el.disabled = true; });
+      [titleEl, sd, st, ed, et, repEl, calEl, infoEl].forEach(function(el){ el.disabled = true; });
       var delRow = document.getElementById("calDelRow"), cnBtn = document.getElementById("calCancel");
       if(delRow) delRow.style.display = "none";
       if(cnBtn) cnBtn.textContent = "Назад";
@@ -1983,7 +2036,7 @@
       renderMedia();
     });
     if(mediaBtn){
-      mediaBtn.innerHTML = ((TASKS && TASKS.attachIcon) || "") + '<span>Прикрепить картинку или видео</span>';
+      mediaBtn.innerHTML = ((TASKS && TASKS.attachIcon) || "") + '<span>Прикрепить файл</span>';
       mediaBtn.addEventListener("click", function(){
         TASKS.pickMedia().then(function(tk){
           if(tk && media.indexOf(tk) < 0){ media.push(tk); renderMedia(); }
@@ -1993,10 +2046,11 @@
     renderMedia();
     function applyKind(){
       var hide = taskMode ? "none" : "";
-      ["calEndField", "calRepField", "calCalField", "calVisField", "calColorField"].forEach(function(id){
+      ["calEndField", "calRepField", "calCalField", "calVisField", "calColorField", "calInfoField"].forEach(function(id){
         var el = document.getElementById(id); if(el) el.style.display = hide;
       });
       if(readOnly) colorField.style.display = "none";
+      if(readOnly && !/\S/.test(infoEl.value)) document.getElementById("calInfoField").style.display = "none";
       var imgField = document.getElementById("calImgField");
       if(imgField) imgField.style.display = (taskMode && canAttach) ? "" : "none";
       var mediaField = document.getElementById("calMediaField");
@@ -2090,19 +2144,20 @@
       if(e <= s) return fail("Окончание должно быть позже начала");
       var r = repEl.value || "";
       var calv = calEl.value === "shared" ? "shared" : "personal";
+      var info = infoEl.value.replace(/^\s+|\s+$/g, "");
 
       if(ev && ev.repeat){ // правка повторения серии
-        if(title === ev.title && s === baseS && e === baseE && r === ev.repeat && calv === calOf(ev) && media.join("\n") === mediaStart && color === colorStart){ // менялось ли только отображение
+        if(title === ev.title && s === baseS && e === baseE && r === ev.repeat && calv === calOf(ev) && media.join("\n") === mediaStart && color === colorStart && info === infoOf(ev)){ // менялось ли только отображение
           if(hideNow === isHidden(ev.id, baseS)) return renderMain();
           // скрыть/показать — как правка и удаление повторения: спрашиваем «только это» или «это и все последующие» (признак на устройстве, серия не трогается)
           return askScope(hideNow ? "Это повторяющееся мероприятие. Скрыть:" : "Это повторяющееся мероприятие. Показать:",
             function(){ hideOccurrence(ev, baseS, hideNow, false); renderMain(); },
             function(){ hideOccurrence(ev, baseS, hideNow, true); renderMain(); });
         }
-        var following = function(){ setHidden(applyFollowing(ev, baseS, title, s, e, r, calv, media, color), hideNow); rememberCal(calv); dropRemovedMedia(); renderMain(); }; // не function-объявление в блоке: старый WebView (Android 5)
+        var following = function(){ setHidden(applyFollowing(ev, baseS, title, s, e, r, calv, media, color, info), hideNow); rememberCal(calv); dropRemovedMedia(); renderMain(); }; // не function-объявление в блоке: старый WebView (Android 5)
         if(r !== ev.repeat) return following(); // менялся вид повтора — это всегда «последующие», вопрос не нужен
         return askScope("Это повторяющееся мероприятие. Сохранить изменения:",
-          function(){ setHidden(applyOnlyThis(ev, baseS, title, s, e, calv, media, color), hideNow); rememberCal(calv); dropRemovedMedia(); renderMain(); },
+          function(){ setHidden(applyOnlyThis(ev, baseS, title, s, e, calv, media, color, info), hideNow); rememberCal(calv); dropRemovedMedia(); renderMain(); },
           following);
       }
 
@@ -2110,6 +2165,7 @@
       var rec = { id: ev ? ev.id : newId(), title: title, start: s, end: e, repeat: r, cal: calv, updatedAt: Date.now() };
       if(media.length) rec.media = media.slice();
       if(color) rec.color = color;
+      if(info) rec.info = info;
       if(!replaceInList(list, rec)) list.push(rec);
       save(list);
       setHidden(rec.id, hideNow);
@@ -2246,7 +2302,8 @@
         id: String(sg.ev.id), at: sg.at, end: sg.at + sg.dur, title: String(sg.ev.title || ""), task: isTask(sg.ev), tid: isTask(sg.ev) ? String(sg.ev.taskId) : "",
         cls: "cal-c-" + (isTask(sg.ev) ? "task" : calOf(sg.ev)) + (hid ? " cal-hid" : ""),
         css: evBlockCss(sg.ev) || (over && usePastColor(hid) ? pastBlockCss() : ""), own: evColorOf(sg.ev), past: over,
-        mediaHtml: (!isTask(sg.ev) && Array.isArray(sg.ev.media) && sg.ev.media.length && TASKS && TASKS.mediaHtml) ? TASKS.mediaHtml(sg.ev.media) : ""
+        mediaHtml: (!isTask(sg.ev) && Array.isArray(sg.ev.media) && sg.ev.media.length && TASKS && TASKS.mediaHtml) ? TASKS.mediaHtml(sg.ev.media) : "",
+        tagsHtml: badgesHtml(sg.ev), info: infoOf(sg.ev)
       });
     });
     out.sort(function(a, b){ return a.at - b.at; });

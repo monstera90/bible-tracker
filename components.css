@@ -1,5 +1,6 @@
 /* ===========================================================================
    components.css
+   Версия: 29.2 (20.12) — календарь (calendar.js 20.0): значки вложений и заметки у мероприятий (`.cal-ico-row`, `.cal-ico`, `.cal-ico-note`) в списке, в блоках «Недели» / «Двух недель» (значки обтекаются названием, `float:right`) и на экране «Сегодня» (today.js 28.5); поле «Дополнительная информация» в форме (`.cal-info`). Откат: components.css 29.1.
    Версия: 29.1 (17.12) — правка текста задачи: переносы слов в поле `.task-editable` выключены — из-за дефиса переноса левый маркер выделения вставал в конец чужой строки (выделено первое слово). В обычном виде переносы как прежде. Откат: components.css 29.0.
    Версия: 29.0 (17.12) — видео по ссылке: стоп-кадр `.tf-frozen-link` заполняет всю карточку (чёрные поля миниатюры обрезаются); кнопки `.tf-linkctl-native` и режим `.tfv-native` для выбора качества (taskfiles.js 6.0). Откат: components.css 28.18.
    Версия: 28.14 (15.12) — «Аа» календаря (calendar.js 19.11): размер надписей блоков «Недели» и «Двух недель» (`.cal-wk-ev`, `.cal-wk-trk`, `.cal-wk-et`) умножен на `--cal-fs-k` (ставит calendar.js на `#calWeek`; нет переменной — множитель 1, вид прежний; экран «Сегодня» с колонкой дня `.cal-daycol` не затронут); ползунок `#calendarFontSizeBar` в окне без бокового ряда (`.notes-wide`) стоит так же, как ползунок «Сегодня» (добавлен в то же правило). Откат: components.css 28.13.
@@ -5681,3 +5682,15 @@ html[data-theme="14"] .pdf-hl{
 #tfLinkHost:-webkit-full-screen .tf-cardvid-bar{ padding:18px calc(10px + env(safe-area-inset-right, 0px)) calc(8px + env(safe-area-inset-bottom, 0px)) calc(8px + env(safe-area-inset-left, 0px)); }
 #tfLinkHost:fullscreen .tf-cardvid-btn{ width:44px; height:44px; }
 #tfLinkHost:-webkit-full-screen .tf-cardvid-btn{ width:44px; height:44px; }
+
+/* ---------- календарь: значки вложений и заметки (calendar.js 20.0) ---------- */
+.cal-ico-row{ display:inline-flex; align-items:center; gap:3px; margin-left:6px; vertical-align:middle; flex:0 0 auto; white-space:nowrap; }
+.cal-ico{ display:inline-flex; align-items:center; justify-content:center; box-sizing:border-box; min-width:1.45em; height:1.45em; padding:0 .12em; border-radius:.45em; background:rgba(127,127,127,.24); color:inherit; font-size:.78em; font-weight:700; line-height:1; }
+.cal-ico svg{ display:block; width:1.05em; height:1.05em; }
+.cal-ico-note{ background:rgba(255,193,7,.32); }
+.cal-wk-ev .cal-ico-row{ float:right; margin:0 0 0 3px; gap:2px; }
+.cal-wk-ev .cal-ico{ font-size:calc(9px * var(--cal-fs-k, 1)); background:rgba(255,255,255,.28); }
+.cal-wk-ev .cal-ico-note{ background:rgba(255,214,64,.45); }
+.cal-wk-two .cal-wk-ev .cal-ico{ font-size:calc(7.5px * var(--cal-fs-k, 1)); }
+.cal-wk-two .cal-wk-ev .cal-ico-row{ gap:1px; margin-left:2px; }
+.cal-info{ box-sizing:border-box; width:100%; min-height:4.8em; resize:vertical; font:inherit; line-height:1.35; padding:8px 10px; }

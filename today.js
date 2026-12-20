@@ -1,5 +1,6 @@
 /* ===========================================================================
    today.js
+   Версия: 28.5 (20.12) — мероприятия календаря: в строке карточки значки вложений (по одному на вид файла: картинка, видео, звук, pdf, документ, таблица, презентация, архив, книга, прочее) и карандаш, если у мероприятия есть дополнительная информация; в раскрытой карточке эта информация стоит под названием (`.tc-info`), высота раскрытой карточки учитывает её. Нужны calendar.js 20.0, components.css 29.2. Откат: today.js 28.4.
    Версия: 28.4 (16.12) — сплошная лента дней: (1) когда включён фильтр карточек (кнопка-фильтр внизу, хоть один вид снят), соседние дни, в которых нечего показать, не выводятся совсем — ни заголовок дня, ни строка «В этот день ничего не отмечено» (день сам появляется, как только в нём есть видимая фильтром карточка; без фильтра пустые дни показываются как раньше); сдвиги ленты (`contOffset`, первый видимый блок) считаются только по показанным дням. (2) Карточки больше не «ездят» во время листания: фоновая сверка соседних дней (`contRefreshSoon`), удержание позиции (`holdCheck`, он двигал прокрутку) и подгрузка дней ждут, пока палец на экране или лента ещё едет по инерции (`contUserBusy`), и выполняются сразу после остановки. Откат: today.js 28.3.
    Версия: 28.3 (16.12) — сплошная лента: карточки соседних дней, свёрнутые вручную после «Развернуть все», больше не раскрываются сами при каждом обновлении дня (синхронизация, правка, отметка). «Развернуть все» раскрывает карточку один раз (`allSeen`); раскрываются только карточки, которых на экране ещё не было (новые подгруженные дни). Нужны today.js и sw.js. Откат: today.js 28.2, sw.js v0.39.673.
    Версия: 28.2 (16.12) — сплошная лента на большом экране: (1) убран последний принудительный разрыв колонки — перед «Сегодня» (пустое место в конце колонки прошлого дня); длинная карточка ИПКД при включённой ленте продолжается в следующей колонке, а не прыгает в неё целиком. (2) Лента больше не уезжает вбок, когда прошлые дни меняют высоту после подгрузки (картинки, карточки задач, погода): позиция первой видимой карточки удерживается (`holdCheck`). (3) На большом экране прошлые дни больше не подгружаются сами после открытия: «Сегодня» стоит с начала первой колонки, пока не потянуть ленту вправо — тогда прошлое дописывается перед ним, а заголовок «Сегодня» остаётся в своей колонке. (4) Выбор «сплошная лента» снова запоминается после перезапуска (не был объявлен ключ настройки). Нужны today.js и sw.js. Откат: today.js 28.1, sw.js v0.39.665.
@@ -332,6 +333,9 @@
       ".tc-time{-webkit-box-flex:0;-ms-flex:0 0 auto;flex:0 0 auto;margin-right:8px;font-size:.8em;font-weight:700;font-variant-numeric:tabular-nums;opacity:.7;}" +
       ".tc-title{-webkit-box-flex:1;-ms-flex:1 1 auto;flex:1 1 auto;min-width:0;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}" +
       ".tc-meta{-webkit-box-flex:0;-ms-flex:0 0 auto;flex:0 0 auto;max-width:38%;margin-left:8px;font-size:.76em;opacity:.72;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}" +
+      ".tc-tags{-webkit-box-flex:0;-ms-flex:0 0 auto;flex:0 0 auto;display:-webkit-box;display:-ms-flexbox;display:flex;-webkit-box-align:center;-ms-flex-align:center;align-items:center;margin-left:8px;}" +
+      ".tc-tags .cal-ico-row{margin-left:0;}" +
+      ".tc-info{white-space:pre-wrap;word-break:break-word;font-size:.9em;line-height:1.35;opacity:.92;max-height:9em;overflow-y:auto;margin-top:6px;padding-top:5px;border-top:1px solid rgba(127,127,127,.35);}" +
       ".tc-x{display:none;}" +
       ".tc-open .tc-c{display:none;}" +
       ".tc-open .tc-x{display:block;-webkit-box-flex:1;-ms-flex:1 1 auto;flex:1 1 auto;min-width:0;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}" +
@@ -2588,7 +2592,7 @@
     return hhmm(c.at);
   }
   // o: key (уникальный ключ), cls, style, attrs (готовые атрибуты), icon (имя значка) или svg (готовый), color (заливка значка), time, title, meta (пометка справа),
-  // range (надпись шапки раскрытой карточки; noRange — без надписи), detail (готовая разметка тела раскрытой), go (второе нажатие «открывает»), goText, reg (раскрывается область под строкой), nochev (не раскрывается)
+  // tags (готовая разметка значков справа от названия; видна и в раскрытой), range (надпись шапки раскрытой карточки; noRange — без надписи), detail (готовая разметка тела раскрытой), go (второе нажатие «открывает»), goText, reg (раскрывается область под строкой), nochev (не раскрывается)
   function tcCard(o){
     var bs = o.color ? ' style="background:' + esc(o.color) + ';color:' + inkOn(o.color) + ';"' : '';
     var svg = o.svg ? o.svg : icon(o.icon);
@@ -2598,6 +2602,7 @@
       '<div class="tc-head"><span class="tc-badge"' + bs + '>' + svg + '</span>' +
       (o.time ? '<span class="tc-time tc-c">' + esc(o.time) + '</span>' : '') +
       '<span class="tc-title tc-c">' + esc(o.title || "") + '</span>' +
+      (o.tags ? '<span class="tc-tags">' + o.tags + '</span>' : '') +
       (o.meta ? '<span class="tc-meta tc-c">' + esc(o.meta) + '</span>' : '') +
       '<span class="tc-x">' + (o.noRange ? '' : esc(o.range || o.time || o.title || "")) + '</span>' +
       (o.nochev ? '' : '<span class="tc-chev">' + CHEV + '</span>') + '</div>' + more + '</div>';
@@ -2798,7 +2803,8 @@
       var Hf = H; // раскрытая погода: строка — язычок над карточкой, ниже обычной строки
       if(open && reg && par && /\btoday-auto-wx\b/.test(par.className || "")) Hf = Math.max(28, Math.round(H * 0.72));
       var mdiv = (open && !reg) ? face.querySelector(".tc-media") : null;
-      var mh = mdiv ? mdiv.offsetHeight + 6 : 0; // картинки/видео мероприятия стоят сверху раскрытой карточки — она вырастает на их высоту
+      var idiv = (open && !reg) ? face.querySelector(".tc-info") : null; // дополнительная информация мероприятия — под названием
+      var mh = (mdiv ? mdiv.offsetHeight + 6 : 0) + (idiv ? idiv.offsetHeight + 6 : 0); // картинки/видео мероприятия стоят сверху раскрытой карточки, заметка — под названием: карточка вырастает на их высоту
       var H4x = H4 + mh;
       // шапка длинной карточки (под ней вложенные отметки) — по высоте содержимого; минимальную высоту раскрытой держит вся карточка
       var nest = (!reg && face.closest && face.closest(".today-nest-head")) ? face.closest(".today-nest") : null;
@@ -3105,8 +3111,8 @@
         var c = it.ev;
         html += '<div class="today-auto-tc">' + tcCard({
           key: "ev:" + c.id + "@" + c.at, cls: "tc-fill today-ev-card " + (c.cls || ""), style: c.css || "", attrs: ' data-i="' + evNew.length + '"',
-          icon: "cal", time: evShortTime(c), title: c.title || "Без названия", range: evTimeText(c),
-          detail: (c.mediaHtml ? '<div class="tc-media">' + c.mediaHtml + '</div>' : '') + '<div class="tc-more-t">' + esc(c.title || "Без названия") + '</div>' + (c.task ? '<div class="tc-more-s">Задача календаря</div>' : ''),
+          icon: "cal", time: evShortTime(c), title: c.title || "Без названия", range: evTimeText(c), tags: c.tagsHtml || "",
+          detail: (c.mediaHtml ? '<div class="tc-media">' + c.mediaHtml + '</div>' : '') + '<div class="tc-more-t">' + esc(c.title || "Без названия") + '</div>' + (c.task ? '<div class="tc-more-s">Задача календаря</div>' : '') + (c.info ? '<div class="tc-info">' + esc(c.info) + '</div>' : ''),
           go: true, noHint: true
         }) + '</div>';
         evNew.push(c);
