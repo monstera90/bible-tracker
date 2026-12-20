@@ -1,3 +1,5 @@
+// Версия: 1.2 (20.12) — файлы задач и заметок на диске (PLAN_WINDOWS.md, этап 2а): taskfiles.rs, адрес ./__tf/<id>/<имя> с перемоткой (Range → 206),
+// синхронный мост tf* для taskfiles.js (window.LifeTrackerWinSync → служебный адрес /__bridge/<метод>, ключ запуска в заголовке X-LT-Token). Откат: main.rs 1.1.
 // Версия: 1.1 (20.12) — автообновление (PLAN_WINDOWS.md, этап 4): живое обновление веб-части (webupdate.rs), обновление самого exe (selfupdate.rs),
 // методы моста обновлений (updates.rs). Веб-часть раздаётся из «текущей папки» (активный скачанный бандл или встроенный www/), которая меняется
 // при перезапуске после обновления без перезапуска процесса: serve_root + перезагрузка страницы. Откат: main.rs 1.0.
@@ -13,6 +15,7 @@ mod assets;
 mod bridge;
 mod net;
 mod selfupdate;
+mod taskfiles;
 mod updates;
 mod webupdate;
 
@@ -88,9 +91,92 @@ fn respond(status: StatusCode, mime: &str, body: Vec<u8>) -> Response<Cow<'stati
         .expect("ответ собирается из корректных частей")
 }
 
-fn serve(root_lock: &RwLock<PathBuf>, request: &Request<Vec<u8>>) -> Response<Cow<'static, [u8]>> {
-    let root = root_lock.read().unwrap_or_else(|e| e.into_inner()).clone();
+/// Ответ служебных адресов (файлы задач, синхронный мост): без CORS-заголовков, чтобы чужие сайты во вкладках «Интернет» не могли его прочитать.
+fn respond_private(status: StatusCode, mime: &str, extra: &[(&str, String)], body: Vec<u8>) -> Response<Cow<'static, [u8]>> {
+    let mut b = Response::builder().status(status).header("Content-Type", mime).header("Cache-Control", "no-store");
+    for (k, v) in extra {
+        b = b.header(*k, v.as_str());
+    }
+    b.body(Cow::Owned(body)).expect("ответ собирается из корректных частей")
+}
+
+fn not_found_private() -> Response<Cow<'static, [u8]>> {
+    respond_private(StatusCode::NOT_FOUND, "text/plain; charset=utf-8", &[], b"not found".to_vec())
+}
+
+/// `./__tf/<id>/<имя>`: файл задачи или заметки из папки приложения. Понимает Range: плеер перематывает, страница читает куски без загрузки файла целиком.
+/// Имя в адресе — для вида, файл берётся по id; чужой и неверный id дают 404.
+fn serve_task_file(tf: &taskfiles::TaskFileStore, rest: &str, request: &Request<Vec<u8>>) -> Response<Cow<'static, [u8]>> {
+    let id = rest.split('/').next().unwrap_or("");
+    let Some((name, path)) = tf.entry_of(id) else {
+        return not_found_private();
+    };
+    let Ok(meta) = std::fs::metadata(&path) else {
+        return not_found_private();
+    };
+    let size = meta.len();
+    let mime = taskfiles::file_mime(&name);
+    let range = request.headers().get("range").and_then(|v| v.to_str().ok());
+    match taskfiles::plan_response(range, size) {
+        taskfiles::Plan::Unsatisfiable => respond_private(
+            StatusCode::RANGE_NOT_SATISFIABLE,
+            mime,
+            &[("Content-Range", format!("bytes */{}", size)), ("Accept-Ranges", "bytes".to_string())],
+            Vec::new(),
+        ),
+        taskfiles::Plan::Part(start, end) => match taskfiles::read_range(&path, start, end - start + 1) {
+            Ok(body) => respond_private(
+                StatusCode::PARTIAL_CONTENT,
+                mime,
+                &[
+                    ("Content-Range", format!("bytes {}-{}/{}", start, end, size)),
+                    ("Content-Length", body.len().to_string()),
+                    ("Accept-Ranges", "bytes".to_string()),
+                ],
+                body,
+            ),
+            Err(_) => not_found_private(),
+        },
+        taskfiles::Plan::Whole => match std::fs::read(&path) {
+            Ok(body) => respond_private(
+                StatusCode::OK,
+                mime,
+                &[("Content-Length", body.len().to_string()), ("Accept-Ranges", "bytes".to_string())],
+                body,
+            ),
+            Err(_) => not_found_private(),
+        },
+    }
+}
+
+/// `/__bridge/<метод>`: синхронные вызовы tf* от страницы (window.LifeTrackerWinSync). Только POST и только с ключом запуска.
+fn serve_sync_bridge(tf: &taskfiles::TaskFileStore, token: &str, method: &str, request: &Request<Vec<u8>>) -> Response<Cow<'static, [u8]>> {
+    let token_ok = request.headers().get("x-lt-token").and_then(|v| v.to_str().ok()) == Some(token);
+    if *request.method() != wry::http::Method::POST || !token_ok {
+        return respond_private(StatusCode::FORBIDDEN, "text/plain; charset=utf-8", &[], b"forbidden".to_vec());
+    }
+    if !taskfiles::is_sync_method(method) {
+        return not_found_private();
+    }
+    let args: Vec<Value> = match serde_json::from_slice::<Value>(request.body()) {
+        Ok(Value::Array(a)) => a,
+        _ => Vec::new(),
+    };
+    match tf.handle_sync(method, &args, &taskfiles::open_with_default) {
+        Ok(v) => respond_private(StatusCode::OK, "application/json; charset=utf-8", &[], json!({ "r": v }).to_string().into_bytes()),
+        Err(e) => respond_private(StatusCode::BAD_REQUEST, "text/plain; charset=utf-8", &[], e.into_bytes()),
+    }
+}
+
+fn serve(root_lock: &RwLock<PathBuf>, tf: &taskfiles::TaskFileStore, token: &str, request: &Request<Vec<u8>>) -> Response<Cow<'static, [u8]>> {
     let path = request.uri().path();
+    if let Some(rest) = path.strip_prefix("/__tf/") {
+        return serve_task_file(tf, rest, request);
+    }
+    if let Some(method) = path.strip_prefix("/__bridge/") {
+        return serve_sync_bridge(tf, token, method, request);
+    }
+    let root = root_lock.read().unwrap_or_else(|e| e.into_inner()).clone();
     let Some(file) = assets::resolve(&root, path) else {
         return respond(StatusCode::BAD_REQUEST, "text/plain; charset=utf-8", b"bad path".to_vec());
     };
@@ -153,6 +239,12 @@ fn main() -> wry::Result<()> {
 
     let mut context = WebContext::new(Some(data_dir()));
 
+    // Файлы задач и заметок (этап 2а): папка на диске, ключ запуска для синхронного моста и скрипт, который кладёт мост в страницы origin lt.localhost.
+    let tf = Arc::new(taskfiles::TaskFileStore::new(base.join(taskfiles::DIR_NAME)));
+    let bridge_token = taskfiles::new_token();
+    let sync_script = taskfiles::sync_init_script(&bridge_token);
+    let protocol_tf = Arc::clone(&tf);
+    let protocol_token = bridge_token.clone();
     let protocol_root = Arc::clone(&serve_root);
     let ipc_root = Arc::clone(&serve_root);
     let ipc_proxy = proxy.clone();
@@ -170,7 +262,8 @@ fn main() -> wry::Result<()> {
         // F12 / Ctrl+Shift+I / правая кнопка -> «Проверить»: консоль нужна для отладки моста, пока приложение в разработке.
         .with_devtools(true)
         .with_initialization_script(bridge::INIT_SCRIPT)
-        .with_custom_protocol(assets::SCHEME.to_string(), move |_id, request| serve(&protocol_root, &request))
+        .with_initialization_script(&sync_script)
+        .with_custom_protocol(assets::SCHEME.to_string(), move |_id, request| serve(&protocol_root, &protocol_tf, &protocol_token, &request))
         .with_ipc_handler(move |req: Request<String>| {
             let call = match bridge::parse_call(req.body()) {
                 Ok(c) => c,

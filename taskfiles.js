@@ -1,6 +1,7 @@
 /* ===========================================================================
    taskfiles.js
    Файлы, прикреплённые к задачам и заметкам: видео и любые другие (архивы, документы, звук и т.д.).
+   Версия: 6.3 (20.12) — Windows-клиент (windows/, PLAN_WINDOWS.md, этап 2а): файлы задач лежат в папке приложения на диске, как в APK. Оболочка Windows не создаёт `LifeTrackerNative` (по нему my.js считает, что он в APK), поэтому её синхронный мост tf* — `window.LifeTrackerWinSync` (те же методы и ответы) — берётся только тогда, когда `LifeTrackerNative` нет: `nbridge()`, `flagKey()`, `openExternal()`. В APK и в браузере ничего не меняется (там либо `LifeTrackerNative`, либо ни того ни другого, и всё идёт через OPFS). Старая оболочка Windows без `LifeTrackerWinSync` работает через OPFS, как раньше. Откат: taskfiles.js 6.2 (файлы в папке приложения Windows при этом перестанут быть видны — перед откатом дождитесь, пока переезд закончится).
    Версия: 6.2 (17.12)
    Версия: 6.1 (17.12) — место просмотра и стоп-кадры видео передаются на другие устройства аккаунта. Нужен my.js 198.4.
    Версия: 6.0 (17.12) — ролик по ссылке: (1) в полосе кнопок появилась «шестерёнка» качества (`linkQuality`): плеер перезагружается с того же места со своими родными кнопками, качество выбирается в его меню (из кода сервис задавать качество не даёт); слева сверху остаются «галочка» (вернуть кнопки приложения, без перезагрузки), «на весь экран» и «стоп»; (2) стоп-кадр заполняет всю карточку (класс `tf-frozen-link`). Нужен components.css 29.0. Откат: taskfiles.js 5.11 и components.css 28.18.
@@ -179,8 +180,10 @@
 
   // ---- мост к папке приложения
   var nativeOnCache = null;
+  // Мост к папке приложения: в APK — LifeTrackerNative, в Windows-клиенте — LifeTrackerWinSync (синхронный мост оболочки, windows/src/taskfiles.rs).
+  function nativeHost() { return global.LifeTrackerNative || global.LifeTrackerWinSync || null; }
   function nbridge() {
-    var b = global.LifeTrackerNative;
+    var b = nativeHost();
     return (b && typeof b.tfVersion === "function" && typeof b.tfBegin === "function" && typeof b.tfAppend === "function" &&
       typeof b.tfFinish === "function" && typeof b.tfAbort === "function" && typeof b.tfList === "function" && typeof b.tfRemove === "function") ? b : null;
   }
@@ -294,7 +297,7 @@
   // Оболочка с tfVersion >= 2 отдаёт диапазоны правильно: отметки «здесь не играет», поставленные старой оболочкой, не действуют
   function flagKey(k) {
     var v = 0;
-    try { v = global.LifeTrackerNative.tfVersion() | 0; } catch (e) {}
+    try { v = nativeHost().tfVersion() | 0; } catch (e) {}
     return v >= 2 ? k + "_v2" : k;
   }
   function nativeMediaBad() { try { return global.localStorage.getItem(flagKey(NATIVE_BAD_KEY)) === "1"; } catch (e) { return false; } }
@@ -1153,7 +1156,7 @@
   function openExternal(file, name) {
     if (file && file.__native && file.__e) {
       // файл лежит в папке приложения: системному выбору программы отдаём его напрямую, без копии
-      var nbx = global.LifeTrackerNative, okN = false;
+      var nbx = nativeHost(), okN = false;
       if (nbx && typeof nbx.tfOpenExternal === "function") { try { okN = !!nbx.tfOpenExternal(file.__e.id, name || file.name); } catch (eN) { okN = false; } }
       if (okN) return Promise.resolve();
       return realBlob(file).then(function (b) {
