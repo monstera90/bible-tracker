@@ -1,4 +1,5 @@
 package com.app.lifetracker
+// Версия: 2.7 (20.12) — ручной коммит («Закоммитить fix.zip» / «Закоммитить fixit.zip»): после успешного коммита (и «нечего коммитить») закоммиченный архив удаляется из «Загрузок» ([deleteCommitted]); при ошибке остаётся. [process] возвращает true, если архив уже в репозитории. Откат: AutoCommit.kt 2.6.
 // Версия: 2.6 (16.12) — «Закоммичено…», «Нечего коммитить» и ошибки — верхним тостом приложения, если оно открыто (`MainActivity.toastTop`), иначе системным. Откат: AutoCommit.kt 2.5.
 // Версия: 2.5 (14.12) — удаление файлов архивом: `_DELETE.txt` в корне fix.zip / fixit.zip (см. GitHubCommit 1.3); архив, где есть только список удаления, больше не считается пустым; в итоге коммита пишется, сколько файлов удалено. Откат: AutoCommit.kt 2.4.
 // Версия: 2.4 (13.12)
@@ -15,6 +16,7 @@ package com.app.lifetracker
 
 import android.content.Context
 import android.content.SharedPreferences
+import android.media.MediaScannerConnection
 import android.os.Build
 import android.os.Environment
 import android.os.Handler
@@ -345,7 +347,8 @@ object AutoCommit {
 
     // ---------- распаковка и коммит ----------
 
-    private fun process(activity: Context, bytes: ByteArray, run: AgentRuns.Run?, fixit: Boolean = false) {
+    /** @return true — архив теперь в репозитории (закоммичен или там уже всё есть); false — ошибка, архив ещё нужен. */
+    private fun process(activity: Context, bytes: ByteArray, run: AgentRuns.Run?, fixit: Boolean = false): Boolean {
         if (run != null) AgentRuns.setStep(run, AgentRuns.STEP_COMMIT, 0f) // шаг 4: коммит (ручной коммит — run = null, плашки нет)
         val p = plain(activity)
         // fix.zip — в репозиторий блока «Автокоммит fix.zip», fixit.zip — в репозиторий блока fixit (swipeglide); токен общий
@@ -353,22 +356,22 @@ object AutoCommit {
         val repo = p.getString(if (fixit) K_F_REPO else K_REPO, "")?.trim().orEmpty()
         val branch = p.getString(if (fixit) K_F_BRANCH else K_BRANCH, "main")?.trim().orEmpty().ifEmpty { "main" }
         val tk = token(activity)
-        if (tk.isEmpty()) { fail(activity, "не задан токен GitHub", run, fixit); return }
-        if (owner.isEmpty() || repo.isEmpty()) { fail(activity, if (fixit) "в блоке «Автокоммит fixit.zip» не заданы owner и repo" else "в настройках не заданы owner и repo", run, fixit); return }
+        if (tk.isEmpty()) { fail(activity, "не задан токен GitHub", run, fixit); return false }
+        if (owner.isEmpty() || repo.isEmpty()) { fail(activity, if (fixit) "в блоке «Автокоммит fixit.zip» не заданы owner и repo" else "в настройках не заданы owner и repo", run, fixit); return false }
 
         val content = try {
             GitHubCommit.readZip(bytes)
         } catch (e: java.io.IOException) {
-            fail(activity, "повреждённый архив (" + (e.message ?: "ошибка чтения") + ")", run, fixit); return
+            fail(activity, "повреждённый архив (" + (e.message ?: "ошибка чтения") + ")", run, fixit); return false
         } catch (e: Exception) {
-            fail(activity, "повреждённый архив", run, fixit); return
+            fail(activity, "повреждённый архив", run, fixit); return false
         }
         if (content.entries.isEmpty() && content.deletions.isEmpty()) {
             fail(activity, if (content.skipped.isEmpty()) "архив пуст или повреждён" else "в архиве нет допустимых файлов (небезопасных путей: ${content.skipped.size})", run, fixit)
-            return
+            return false
         }
         val message = (if (fixit) "fixit.zip " else "fix.zip ") + SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US).format(Date())
-        when (val r = GitHubCommit.commit(GitHubCommit.Config(tk, owner, repo, branch), content.entries, message, content.deletions) { d, t -> if (run != null) AgentRuns.progress(run, d.toFloat() / t) }) {
+        return when (val r = GitHubCommit.commit(GitHubCommit.Config(tk, owner, repo, branch), content.entries, message, content.deletions) { d, t -> if (run != null) AgentRuns.progress(run, d.toFloat() / t) }) {
             is GitHubCommit.Result.Committed -> {
                 val skip = if (content.skipped.isEmpty()) "" else "; пропущено небезопасных путей: ${content.skipped.size}"
                 AgentRuns.resolveUncommitted(run?.tabId, run?.id ?: -1L, fixit) // архив в репозитории — старые плашки «!» не нужны
@@ -379,14 +382,16 @@ object AutoCommit {
                 }
                 record(activity, "ok", "${r.files} файлов$delNote, ${r.sha.take(7)}$skip", fixit)
                 toast(activity, "Закоммичено: ${r.files} файлов$delNote" + (if (content.skipped.isEmpty()) "" else "\nПропущено небезопасных путей: ${content.skipped.size}"))
+                true
             }
             is GitHubCommit.Result.NothingToCommit -> {
                 AgentRuns.resolveUncommitted(run?.tabId, run?.id ?: -1L, fixit)
                 if (run != null) AgentRuns.nothing(run)
                 record(activity, "nothing", "Нечего коммитить", fixit)
                 toast(activity, "Нечего коммитить")
+                true
             }
-            is GitHubCommit.Result.Failed -> fail(activity, r.reason, run, fixit)
+            is GitHubCommit.Result.Failed -> { fail(activity, r.reason, run, fixit); false }
         }
     }
 
@@ -437,7 +442,19 @@ object AutoCommit {
         val bytes = try { file.readBytes() } catch (e: Exception) {
             fail(activity, "не удалось прочитать " + label + ": " + (e.message ?: e.javaClass.simpleName), null, fixit); return
         }
-        process(activity, bytes, null, fixit)
+        // Архив в репозитории — в «Загрузках» он больше не нужен (цепочка агентов вообще не кладёт файл в «Загрузки»: байты идут прямо в коммит).
+        // При ошибке файл остаётся: им можно повторить коммит. Удаляется только тот файл, что закоммитили, другие копии (`fix (1).zip`) не трогаем.
+        if (process(activity, bytes, null, fixit)) deleteCommitted(activity, file, label, fixit)
+    }
+
+    private fun deleteCommitted(activity: Context, file: File, label: String, fixit: Boolean) {
+        val gone = try { file.delete() || !file.exists() } catch (e: Exception) { false }
+        if (gone) {
+            try { MediaScannerConnection.scanFile(activity.applicationContext, arrayOf(file.absolutePath), null, null) } catch (e: Exception) { } // убрать запись из списка загрузок
+            toast(activity, label + " удалён из «Загрузок»")
+        } else {
+            toast(activity, "Закоммичено, но " + label + " из «Загрузок» удалить не удалось: удалите вручную")
+        }
     }
 
     // ---------- blob: на Android 5.0–5.1 ----------
