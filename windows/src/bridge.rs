@@ -1,0 +1,142 @@
+// Версия: 1.0 (20.12) — мост «страница -> оболочка» для Windows-клиента.
+// Android даёт странице синхронный объект window.LifeTrackerNative (JavascriptInterface). В WebView2 синхронных вызовов нет,
+// поэтому здесь свой, асинхронный мост под ДРУГИМ именем — window.LifeTrackerWin. Объект window.LifeTrackerNative на Windows
+// намеренно НЕ создаётся: my.js и native-shell.js по его наличию решают, что они в APK, и вызывают методы без проверки.
+// Страница и оболочка общаются JSON-сообщениями: { "id": 1, "method": "getAppInfo", "args": [...] }.
+// Здесь только разбор и ответы (без окна), чтобы это проверялось `cargo test`.
+
+use serde::Deserialize;
+use serde_json::{json, Value};
+
+/// Скрипт, который оболочка вставляет в каждую страницу до её собственных скриптов.
+pub const INIT_SCRIPT: &str = r#"
+(function () {
+  if (window.LifeTrackerWin) return;
+  var pending = Object.create(null);
+  var seq = 0;
+  window.__ltWinReply = function (id, ok, payload) {
+    var p = pending[id];
+    if (!p) return;
+    delete pending[id];
+    if (ok) p.resolve(payload); else p.reject(new Error(String(payload)));
+  };
+  window.LifeTrackerWin = {
+    platform: "windows",
+    call: function (method, args) {
+      return new Promise(function (resolve, reject) {
+        var id = ++seq;
+        pending[id] = { resolve: resolve, reject: reject };
+        try {
+          window.ipc.postMessage(JSON.stringify({ id: id, method: String(method), args: args || [] }));
+        } catch (e) {
+          delete pending[id];
+          reject(e);
+        }
+      });
+    }
+  };
+})();
+"#;
+
+#[derive(Debug, Deserialize)]
+pub struct Call {
+    pub id: u64,
+    pub method: String,
+    #[serde(default)]
+    pub args: Vec<Value>,
+}
+
+pub fn parse_call(raw: &str) -> Result<Call, String> {
+    serde_json::from_str::<Call>(raw).map_err(|e| format!("некорректное сообщение моста: {e}"))
+}
+
+/// Что оболочка должна сделать помимо ответа странице.
+#[derive(Debug, PartialEq)]
+pub enum Effect {
+    None,
+    /// Открыть адрес во внешнем браузере (допускаются только http/https).
+    OpenExternal(String),
+}
+
+pub struct Outcome {
+    pub result: Result<Value, String>,
+    pub effect: Effect,
+}
+
+pub fn is_safe_external_url(url: &str) -> bool {
+    let u = url.trim();
+    (u.starts_with("https://") || u.starts_with("http://")) && !u.contains(['\n', '\r', '"', ' '])
+}
+
+/// Исполняет вызов. `shell_info` — уже собранные сведения об оболочке (версия, веб-часть).
+/// Новые методы моста добавляются сюда; каждый должен быть описан в PLAN_WINDOWS.md.
+pub fn dispatch(call: &Call, shell_info: &Value) -> Outcome {
+    match call.method.as_str() {
+        "ping" => Outcome { result: Ok(json!("pong")), effect: Effect::None },
+        "getAppInfo" => Outcome { result: Ok(shell_info.clone()), effect: Effect::None },
+        "openExternal" => match call.args.first().and_then(|v| v.as_str()) {
+            Some(url) if is_safe_external_url(url) => Outcome {
+                result: Ok(json!(true)),
+                effect: Effect::OpenExternal(url.trim().to_string()),
+            },
+            _ => Outcome { result: Err("openExternal: нужен адрес http(s)".into()), effect: Effect::None },
+        },
+        other => Outcome { result: Err(format!("метод не поддерживается на Windows: {other}")), effect: Effect::None },
+    }
+}
+
+/// Строка JS, которая вернёт результат странице.
+pub fn reply_script(id: u64, result: &Result<Value, String>) -> String {
+    match result {
+        Ok(v) => format!("window.__ltWinReply({id},true,{});", v),
+        Err(e) => format!("window.__ltWinReply({id},false,{});", Value::String(e.clone())),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn call(method: &str, args: Vec<Value>) -> Call {
+        Call { id: 7, method: method.into(), args }
+    }
+
+    #[test]
+    fn parses_messages() {
+        let c = parse_call(r#"{"id":3,"method":"ping"}"#).unwrap();
+        assert_eq!((c.id, c.method.as_str(), c.args.len()), (3, "ping", 0));
+        assert!(parse_call("not json").is_err());
+        assert!(parse_call(r#"{"method":"ping"}"#).is_err());
+    }
+
+    #[test]
+    fn ping_and_info() {
+        let info = json!({"platform":"windows"});
+        assert_eq!(dispatch(&call("ping", vec![]), &info).result.unwrap(), json!("pong"));
+        assert_eq!(dispatch(&call("getAppInfo", vec![]), &info).result.unwrap(), info);
+    }
+
+    #[test]
+    fn unknown_method_is_error() {
+        let o = dispatch(&call("beginSave", vec![]), &json!({}));
+        assert!(o.result.is_err());
+        assert_eq!(o.effect, Effect::None);
+    }
+
+    #[test]
+    fn open_external_only_http() {
+        let ok = dispatch(&call("openExternal", vec![json!("https://wol.jw.org/ru")]), &json!({}));
+        assert_eq!(ok.effect, Effect::OpenExternal("https://wol.jw.org/ru".into()));
+        for bad in ["file:///C:/Windows", "javascript:alert(1)", "https://a b", "calc.exe", "https://x\"&calc"] {
+            let o = dispatch(&call("openExternal", vec![json!(bad)]), &json!({}));
+            assert!(o.result.is_err(), "{bad}");
+            assert_eq!(o.effect, Effect::None);
+        }
+    }
+
+    #[test]
+    fn reply_scripts_are_valid_js_literals() {
+        assert_eq!(reply_script(1, &Ok(json!({"a":1}))), r#"window.__ltWinReply(1,true,{"a":1});"#);
+        assert_eq!(reply_script(2, &Err("о\"шибка".into())), "window.__ltWinReply(2,false,\"о\\\"шибка\");");
+    }
+}

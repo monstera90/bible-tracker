@@ -1,0 +1,108 @@
+name: Windows app
+# Версия: 1.0 (20.12) — каркас Windows-клиента (Rust + WebView2), папка windows/.
+
+# Сборка Windows-клиента: windows/LifeTracker.exe + веб-часть в папке www/ рядом, всё в одном zip.
+# Запуск: пуш в main с изменениями в windows/** или в этом файле, вручную (Actions → Windows app → Run workflow)
+# или тегом win-v*. Android и веб-часть этот workflow не затрагивает, а их workflow (android.yml, web-release.yml)
+# на изменения в windows/** не реагируют (у них фильтры путей android/** и корневые файлы веб-части).
+# Веб-часть берётся тем же скриптом tools/android_prepare.py, что и для APK (результат лежит только на раннере, в репозиторий ничего не коммитится).
+# Релиз: тег win-v<версия>-b<номер запуска>, флаг --latest=false — иначе «последним релизом» перестала бы быть веб-часть,
+# а по releases/latest/download/version.json живое обновление находит именно её. Остаётся только последний win-релиз.
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - "windows/**"
+      - ".github/workflows/windows.yml"
+    tags:
+      - "win-v*"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: windows-app
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: windows
+
+      - name: Подготовить веб-часть
+        id: prep
+        env:
+          PYTHONUTF8: "1"
+        run: python tools/android_prepare.py
+
+      - name: Тесты (чистая логика, без окна)
+        working-directory: windows
+        run: cargo test --release
+
+      - name: Собрать LifeTracker.exe
+        working-directory: windows
+        run: cargo build --release
+
+      - name: Собрать папку программы
+        id: pack
+        run: |
+          set -euo pipefail
+          NAME="LifeTracker-win-x64-${{ steps.prep.outputs.version_name }}-b${{ github.run_number }}"
+          mkdir -p "pack/LifeTracker"
+          cp windows/target/release/LifeTracker.exe pack/LifeTracker/
+          cp -r android/app/src/main/assets/www pack/LifeTracker/www
+          test -f pack/LifeTracker/www/index.html
+          test -f pack/LifeTracker/www/version.json
+          (cd pack && 7z a -tzip -mx=9 "../${NAME}.zip" LifeTracker > /dev/null)
+          echo "name=${NAME}.zip" >> "$GITHUB_OUTPUT"
+          ls -l "${NAME}.zip"
+
+      - name: Выгрузить артефакт
+        uses: actions/upload-artifact@v4
+        with:
+          name: LifeTracker-windows
+          path: ${{ steps.pack.outputs.name }}
+          retention-days: 30
+
+      - name: Опубликовать Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if [ "${GITHUB_REF_TYPE}" = "tag" ]; then
+            TAG="${GITHUB_REF_NAME}"
+          else
+            TAG="win-v${{ steps.prep.outputs.version_name }}-b${{ github.run_number }}"
+          fi
+          NOTES="Windows-клиент (каркас). Веб-часть ${{ steps.prep.outputs.version }}. Распаковать zip в любую папку и запустить LifeTracker\\LifeTracker.exe. Нужен Microsoft Edge WebView2 Runtime (есть в Windows 11 и в обновлённой Windows 10)."
+          gh release create "$TAG" "${{ steps.pack.outputs.name }}" \
+            --target "$GITHUB_SHA" \
+            --title "LifeTracker для Windows ${{ steps.prep.outputs.version_name }} (сборка ${{ github.run_number }})" \
+            --notes "$NOTES" \
+            --latest=false
+          echo "TAG=$TAG" >> "$GITHUB_ENV"
+
+      - name: Оставить только последний Windows-релиз
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh release view "$TAG" --repo "$GITHUB_REPOSITORY" > /dev/null
+          OLD=$(gh release list --repo "$GITHUB_REPOSITORY" --limit 500 --json tagName --jq '.[].tagName' | grep '^win-v' | grep -vxF "$TAG" || true)
+          for T in $OLD; do
+            echo "Удаляю прежний Windows-релиз $T"
+            gh release delete "$T" --repo "$GITHUB_REPOSITORY" --cleanup-tag --yes
+          done
