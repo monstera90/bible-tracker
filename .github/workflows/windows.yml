@@ -1,4 +1,5 @@
 name: Windows app
+# Версия: 2.0 (20.12) — установщик (Inno Setup, windows/installer/LifeTracker.iss) рядом с zip и необязательная подпись exe и установщика (windows/installer/sign.sh, секреты WIN_CERT_PFX_BASE64 и WIN_CERT_PASSWORD; нет секрета — сборка идёт без подписи).
 # Версия: 1.1 (20.12) — автообновление: номер сборки вшивается в exe (LT_BUILD), к релизу прикладывается win-version.json (build, версия, адрес и sha256 zip) — по нему LifeTracker.exe находит новую сборку.
 # Версия: 1.0 (20.12) — каркас Windows-клиента (Rust + WebView2), папка windows/.
 
@@ -60,6 +61,12 @@ jobs:
           LT_BUILD: ${{ github.run_number }}
         run: cargo build --release
 
+      - name: Подписать LifeTracker.exe (если задан сертификат)
+        env:
+          WIN_CERT_PFX_BASE64: ${{ secrets.WIN_CERT_PFX_BASE64 }}
+          WIN_CERT_PASSWORD: ${{ secrets.WIN_CERT_PASSWORD }}
+        run: bash windows/installer/sign.sh windows/target/release/LifeTracker.exe
+
       - name: Собрать папку программы
         id: pack
         run: |
@@ -73,6 +80,49 @@ jobs:
           (cd pack && 7z a -tzip -mx=9 "../${NAME}.zip" LifeTracker > /dev/null)
           echo "name=${NAME}.zip" >> "$GITHUB_OUTPUT"
           ls -l "${NAME}.zip"
+
+      - name: Скачать загрузчик WebView2 (необязательно)
+        id: wv2
+        run: |
+          # Если скачать не вышло, установщик собирается без него (при отсутствии WebView2 он предупредит сам).
+          curl -fsSL --retry 3 -o MicrosoftEdgeWebview2Setup.exe "https://go.microsoft.com/fwlink/p/?LinkId=2124703" || true
+          if [ -s MicrosoftEdgeWebview2Setup.exe ] && [ "$(head -c 2 MicrosoftEdgeWebview2Setup.exe)" = "MZ" ]; then
+            echo "path=$(cygpath -w "$PWD/MicrosoftEdgeWebview2Setup.exe")" >> "$GITHUB_OUTPUT"
+          else
+            echo "::warning::Загрузчик WebView2 не скачан, установщик будет без него"
+            rm -f MicrosoftEdgeWebview2Setup.exe
+          fi
+
+      - name: Собрать установщик
+        id: setup
+        env:
+          NAME: LifeTracker-Setup-${{ steps.prep.outputs.version_name }}-b${{ github.run_number }}
+          VER: ${{ steps.prep.outputs.version_name }}
+          BUILD: ${{ github.run_number }}
+          WV2: ${{ steps.wv2.outputs.path }}
+          MSYS2_ARG_CONV_EXCL: "*"
+        run: |
+          set -euo pipefail
+          ISCC="/c/Program Files (x86)/Inno Setup 6/ISCC.exe"
+          if [ ! -f "$ISCC" ]; then
+            choco install innosetup --no-progress -y
+          fi
+          test -f "$ISCC"
+          ARGS=("/DAppVersion=${VER}" "/DBuildNumber=${BUILD}" "/DOutName=${NAME}"
+                "/DSourceDir=$(cygpath -w "$PWD/pack/LifeTracker")" "/DOutDir=$(cygpath -w "$PWD")")
+          if [ -n "${WV2:-}" ]; then
+            ARGS+=("/DWebView2Bootstrapper=${WV2}")
+          fi
+          "$ISCC" /Q "${ARGS[@]}" "$(cygpath -w "$PWD/windows/installer/LifeTracker.iss")"
+          test -f "${NAME}.exe"
+          ls -l "${NAME}.exe"
+          echo "name=${NAME}.exe" >> "$GITHUB_OUTPUT"
+
+      - name: Подписать установщик (если задан сертификат)
+        env:
+          WIN_CERT_PFX_BASE64: ${{ secrets.WIN_CERT_PFX_BASE64 }}
+          WIN_CERT_PASSWORD: ${{ secrets.WIN_CERT_PASSWORD }}
+        run: bash windows/installer/sign.sh "${{ steps.setup.outputs.name }}"
 
       - name: Определить тег и собрать win-version.json
         env:
@@ -110,7 +160,9 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: LifeTracker-windows
-          path: ${{ steps.pack.outputs.name }}
+          path: |
+            ${{ steps.pack.outputs.name }}
+            ${{ steps.setup.outputs.name }}
           retention-days: 30
 
       - name: Опубликовать Release
@@ -118,8 +170,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          NOTES="Windows-клиент. Веб-часть ${{ steps.prep.outputs.version }}. Распаковать zip в любую папку и запустить LifeTracker\\LifeTracker.exe. Нужен Microsoft Edge WebView2 Runtime (есть в Windows 11 и в обновлённой Windows 10)."
-          gh release create "$TAG" "${{ steps.pack.outputs.name }}" win-version.json \
+          NOTES="Windows-клиент. Веб-часть ${{ steps.prep.outputs.version }}. Первая установка: запустить LifeTracker-Setup-….exe (ставится в папку пользователя, права администратора не нужны) или распаковать zip в любую папку и запустить LifeTracker\\LifeTracker.exe. Обновления идут из zip сами. Нужен Microsoft Edge WebView2 Runtime (есть в Windows 11 и в обновлённой Windows 10)."
+          gh release create "$TAG" "${{ steps.pack.outputs.name }}" "${{ steps.setup.outputs.name }}" win-version.json \
             --target "$GITHUB_SHA" \
             --title "LifeTracker для Windows ${{ steps.prep.outputs.version_name }} (сборка ${{ github.run_number }})" \
             --notes "$NOTES" \
