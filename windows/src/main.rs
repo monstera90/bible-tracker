@@ -1,3 +1,6 @@
+// Версия: 1.3 (20.12) — уведомления и фон (PLAN_WINDOWS.md, этап 3): напоминания и опрос общих задач работают при закрытом окне (notify.rs, тосты Windows),
+// закрытие окна прячет его в трей (tray.rs; значок, «Запускать вместе с Windows», «Выход»), одно окно на пользователя (instance.rs), запуск `--tray` (автозапуск) без окна.
+// Синхронный мост страницы получил методы nt* (window.LifeTrackerWinNotify → LTNotify в native-shell.js). Откат: main.rs 1.2 (и Cargo.toml 0.3.0).
 // Версия: 1.2 (20.12) — файлы задач и заметок на диске (PLAN_WINDOWS.md, этап 2а): taskfiles.rs, адрес ./__tf/<id>/<имя> с перемоткой (Range → 206),
 // синхронный мост tf* для taskfiles.js (window.LifeTrackerWinSync → служебный адрес /__bridge/<метод>, ключ запуска в заголовке X-LT-Token). Откат: main.rs 1.1.
 // Версия: 1.1 (20.12) — автообновление (PLAN_WINDOWS.md, этап 4): живое обновление веб-части (webupdate.rs), обновление самого exe (selfupdate.rs),
@@ -13,16 +16,20 @@
 
 mod assets;
 mod bridge;
+mod instance;
 mod net;
+mod notify;
 mod selfupdate;
+mod system;
 mod taskfiles;
+mod tray;
 mod updates;
 mod webupdate;
 
 use std::borrow::Cow;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, RwLock};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
 use tao::dpi::LogicalSize;
@@ -43,7 +50,14 @@ enum UserEvent {
     Reload,
     /// Новая сборка exe установлена: запустить её и закрыть это окно.
     ExitForUpdate,
+    /// Показать окно из трея (клик по значку, по тосту, второй запуск программы).
+    Show,
+    /// Действие из меню значка в трее.
+    Tray(tray::TrayAction),
 }
+
+/// Страница узнаёт, что оболочка положила действия (кнопки тоста, клик) в очередь: window.__ltOnNativeAction (native-shell.js).
+const WAKE_PAGE_SCRIPT: &str = "try{window.__ltOnNativeAction&&window.__ltOnNativeAction();}catch(e){}";
 
 /// Папка с встроенной веб-частью: рядом с exe (www/), для разработки можно переопределить переменной LT_WWW.
 fn builtin_www() -> PathBuf {
@@ -149,32 +163,40 @@ fn serve_task_file(tf: &taskfiles::TaskFileStore, rest: &str, request: &Request<
     }
 }
 
-/// `/__bridge/<метод>`: синхронные вызовы tf* от страницы (window.LifeTrackerWinSync). Только POST и только с ключом запуска.
-fn serve_sync_bridge(tf: &taskfiles::TaskFileStore, token: &str, method: &str, request: &Request<Vec<u8>>) -> Response<Cow<'static, [u8]>> {
+/// `/__bridge/<метод>`: синхронные вызовы tf* (window.LifeTrackerWinSync) и nt* (window.LifeTrackerWinNotify) от страницы. Только POST и только с ключом запуска.
+fn serve_sync_bridge(
+    tf: &taskfiles::TaskFileStore,
+    nt: &Arc<notify::Notifier>,
+    token: &str,
+    method: &str,
+    request: &Request<Vec<u8>>,
+) -> Response<Cow<'static, [u8]>> {
     let token_ok = request.headers().get("x-lt-token").and_then(|v| v.to_str().ok()) == Some(token);
     if *request.method() != wry::http::Method::POST || !token_ok {
         return respond_private(StatusCode::FORBIDDEN, "text/plain; charset=utf-8", &[], b"forbidden".to_vec());
     }
-    if !taskfiles::is_sync_method(method) {
+    let is_notify = notify::Notifier::is_sync_method(method);
+    if !is_notify && !taskfiles::is_sync_method(method) {
         return not_found_private();
     }
     let args: Vec<Value> = match serde_json::from_slice::<Value>(request.body()) {
         Ok(Value::Array(a)) => a,
         _ => Vec::new(),
     };
-    match tf.handle_sync(method, &args, &taskfiles::open_with_default) {
+    let handled = if is_notify { nt.handle_sync(method, &args) } else { tf.handle_sync(method, &args, &taskfiles::open_with_default) };
+    match handled {
         Ok(v) => respond_private(StatusCode::OK, "application/json; charset=utf-8", &[], json!({ "r": v }).to_string().into_bytes()),
         Err(e) => respond_private(StatusCode::BAD_REQUEST, "text/plain; charset=utf-8", &[], e.into_bytes()),
     }
 }
 
-fn serve(root_lock: &RwLock<PathBuf>, tf: &taskfiles::TaskFileStore, token: &str, request: &Request<Vec<u8>>) -> Response<Cow<'static, [u8]>> {
+fn serve(root_lock: &RwLock<PathBuf>, tf: &taskfiles::TaskFileStore, nt: &Arc<notify::Notifier>, token: &str, request: &Request<Vec<u8>>) -> Response<Cow<'static, [u8]>> {
     let path = request.uri().path();
     if let Some(rest) = path.strip_prefix("/__tf/") {
         return serve_task_file(tf, rest, request);
     }
     if let Some(method) = path.strip_prefix("/__bridge/") {
-        return serve_sync_bridge(tf, token, method, request);
+        return serve_sync_bridge(tf, nt, token, method, request);
     }
     let root = root_lock.read().unwrap_or_else(|e| e.into_inner()).clone();
     let Some(file) = assets::resolve(&root, path) else {
@@ -214,10 +236,21 @@ fn arm_watchdog(web: Arc<webupdate::Updater>, proxy: EventLoopProxy<UserEvent>) 
 }
 
 fn main() -> wry::Result<()> {
+    let args: Vec<String> = std::env::args().collect();
+    let after_update = args.iter().any(|a| a == "--after-update");
+    // Запуск «в трей» (автозапуск вместе с Windows): окно не показывается, работают напоминания и опрос группы.
+    let start_hidden = args.iter().any(|a| a == system::TRAY_ARG);
     // Новый exe запускается, пока старый ещё закрывается: даём ему освободить папку данных WebView2.
-    if std::env::args().any(|a| a == "--after-update") {
+    if after_update {
         std::thread::sleep(Duration::from_millis(1500));
     }
+    // Одно окно на пользователя: второй запуск просит уже работающий экземпляр показать окно и завершается.
+    let retry = if after_update { Duration::from_secs(15) } else { Duration::ZERO };
+    let lock_listener = match instance::acquire(instance::local_addr(instance::PORT), !start_hidden, retry) {
+        instance::Role::Secondary => return Ok(()),
+        instance::Role::Primary(l) => Some(l),
+        instance::Role::NoLock => None,
+    };
     let exe_path = std::env::current_exe().unwrap_or_else(|_| PathBuf::from(selfupdate::EXE_NAME));
     selfupdate::cleanup_old_in_background(&exe_path);
 
@@ -229,11 +262,43 @@ fn main() -> wry::Result<()> {
 
     let event_loop = EventLoopBuilder::<UserEvent>::with_user_event().build();
     let proxy = event_loop.create_proxy();
+    // Из фоновых потоков (тосты, значок в трее, второй запуск) события в окно уходят через Mutex: так замыкание точно Send + Sync.
+    let shared_proxy = Mutex::new(proxy.clone());
+    let send: Arc<dyn Fn(UserEvent) + Send + Sync> = Arc::new(move |e| {
+        if let Ok(p) = shared_proxy.lock() {
+            let _ = p.send_event(e);
+        }
+    });
+    if let Some(listener) = lock_listener {
+        let s = Arc::clone(&send);
+        instance::serve(listener, move || s(UserEvent::Show));
+    }
+
+    // Значок в трее. Не получился — окно закрывается по-настоящему и при запуске `--tray` всё равно показывается, иначе приложение стало бы недоступным.
+    let tray_send = Arc::clone(&send);
+    let tray = tray::Tray::build(system::autostart_enabled(), Arc::new(move |a| tray_send(UserEvent::Tray(a))));
+    let tray_ok = tray.is_some();
+    let show_window = !start_hidden || !tray_ok;
+
+    // Уведомления и фон (этап 3): планировщик напоминаний и опрос общих задач живут в процессе, пока он запущен (в том числе при скрытом окне).
+    let app_id = if system::register_aumid(notify::APP_ID, APP_TITLE) { notify::APP_ID } else { notify::FALLBACK_APP_ID };
+    let out_send = Arc::clone(&send);
+    let notifier = notify::Notifier::new(
+        base.join(notify::FILE_NAME),
+        app_id,
+        show_window,
+        Box::new(move |o| match o {
+            notify::Outbound::WakePage => out_send(UserEvent::Script(WAKE_PAGE_SCRIPT.to_string())),
+            notify::Outbound::ShowWindow => out_send(UserEvent::Show),
+        }),
+    );
+    notifier.start();
 
     let window = WindowBuilder::new()
         .with_title(APP_TITLE)
         .with_inner_size(LogicalSize::new(1200.0, 800.0))
         .with_min_inner_size(LogicalSize::new(480.0, 600.0))
+        .with_visible(show_window)
         .build(&event_loop)
         .expect("не удалось создать окно");
 
@@ -243,7 +308,9 @@ fn main() -> wry::Result<()> {
     let tf = Arc::new(taskfiles::TaskFileStore::new(base.join(taskfiles::DIR_NAME)));
     let bridge_token = taskfiles::new_token();
     let sync_script = taskfiles::sync_init_script(&bridge_token);
+    let notify_script = notify::init_script(&bridge_token);
     let protocol_tf = Arc::clone(&tf);
+    let protocol_nt = Arc::clone(&notifier);
     let protocol_token = bridge_token.clone();
     let protocol_root = Arc::clone(&serve_root);
     let ipc_root = Arc::clone(&serve_root);
@@ -263,7 +330,8 @@ fn main() -> wry::Result<()> {
         .with_devtools(true)
         .with_initialization_script(bridge::INIT_SCRIPT)
         .with_initialization_script(&sync_script)
-        .with_custom_protocol(assets::SCHEME.to_string(), move |_id, request| serve(&protocol_root, &protocol_tf, &protocol_token, &request))
+        .with_initialization_script(&notify_script)
+        .with_custom_protocol(assets::SCHEME.to_string(), move |_id, request| serve(&protocol_root, &protocol_tf, &protocol_nt, &protocol_token, &request))
         .with_ipc_handler(move |req: Request<String>| {
             let call = match bridge::parse_call(req.body()) {
                 Ok(c) => c,
@@ -308,8 +376,12 @@ fn main() -> wry::Result<()> {
     web.spawn_background();
 
     event_loop.run(move |event, _target, control_flow| {
-        *control_flow = ControlFlow::Wait;
+        // Раз в полсекунды сверяем, на переднем ли плане окно (tao не присылает надёжных событий фокуса, когда фокус у WebView2).
+        *control_flow = ControlFlow::WaitUntil(Instant::now() + Duration::from_millis(500));
         match event {
+            Event::MainEventsCleared => {
+                notifier.set_foreground(window.is_visible() && !window.is_minimized() && window.is_focused());
+            }
             Event::UserEvent(UserEvent::Script(js)) => {
                 let _ = webview.evaluate_script(&js);
             }
@@ -326,8 +398,28 @@ fn main() -> wry::Result<()> {
                 spawn_new_instance(&exe_path);
                 *control_flow = ControlFlow::Exit;
             }
-            Event::WindowEvent { event: WindowEvent::CloseRequested, .. } => {
+            Event::UserEvent(UserEvent::Show) | Event::UserEvent(UserEvent::Tray(tray::TrayAction::Show)) => {
+                window.set_visible(true);
+                window.set_minimized(false);
+                window.set_focus();
+            }
+            Event::UserEvent(UserEvent::Tray(tray::TrayAction::ToggleAutostart)) => {
+                let on = system::set_autostart(!system::autostart_enabled(), &exe_path);
+                if let Some(t) = &tray {
+                    t.set_autostart_checked(on);
+                }
+            }
+            Event::UserEvent(UserEvent::Tray(tray::TrayAction::Quit)) => {
                 *control_flow = ControlFlow::Exit;
+            }
+            Event::WindowEvent { event: WindowEvent::CloseRequested, .. } => {
+                if tray_ok {
+                    // Закрытие прячет окно в трей: приложение остаётся для напоминаний. Выход — в меню значка.
+                    window.set_visible(false);
+                    notifier.set_foreground(false);
+                } else {
+                    *control_flow = ControlFlow::Exit;
+                }
             }
             _ => {}
         }

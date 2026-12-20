@@ -1,6 +1,6 @@
 [package]
 name = "lifetracker-win"
-version = "0.3.0"
+version = "0.4.0"
 edition = "2021"
 description = "LifeTracker: нативный клиент для Windows (Rust + WebView2), оболочка над той же веб-частью, что и в Android-приложении"
 publish = false
@@ -21,6 +21,15 @@ serde_json = "1"
 ureq = "2.10"
 sha2 = "0.10"
 zip = { version = "2.6", default-features = false, features = ["deflate"] }
+# Уведомления и фон (notify.rs, этап 3): расшифровка общих задач (AES-256-GCM, как в syncengine_groupcrypto.js) и местные дата/время для повторов.
+aes-gcm = "0.10"
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+# Значок в трее (tray.rs). Без common-controls-v6: меню рисуется системой, манифест exe для этого не нужен.
+tray-icon = { version = "0.20", default-features = false }
+
+[target.'cfg(windows)'.dependencies]
+# Тосты Windows (кнопки «Готово»/«Завтра», клик по тосту).
+tauri-winrt-notification = "0.7"
 
 [profile.release]
 opt-level = "s"

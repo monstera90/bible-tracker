@@ -1,5 +1,6 @@
 /* ===========================================================================
    native-shell.js
+   Версия: 2.5 (20.12) — Windows-клиент (windows/, PLAN_WINDOWS.md, этап 3): без `LifeTrackerNative`, но с `LifeTrackerWinNotify` (синхронный мост оболочки) собирается `window.LTNotify` — напоминания, уведомление о новых общих задачах и кнопки «Готово»/«Завтра» в тосте работают и при скрытом окне. В APK и в браузере ничего не меняется (там либо `LifeTrackerNative`, либо ни того ни другого). Откат: native-shell.js 2.4.
    Версия: 2.4 (15.12) — `window.LTSaveParts(parts, name)`: файл собирается из частей, а файл задачи из папки приложения копируется с диска прямо в сохраняемый (мост `appendSaveTaskFile`) — архив экспорта с большими видео не проходит через память страницы. Откат: native-shell.js 2.3.
    Версия: 2.3 (11.12) — ссылка с атрибутом `data-lt-replace="1"` сохраняется с заменой: прежний файл с тем же именем в целевой папке удаляется (мост `beginSaveReplace`), без «(1)», «(2)». На старом APK без моста — как раньше. Откат: native-shell.js 2.2.
    Версия: 2.2 (10.12) — `LTNotify.agentInboxDone()` / `agentInboxAck(ids)`: итоги запросов агенту со второго устройства, которые оболочка выполнила сама, без страницы (AgentInbox.kt); `setAgentInboxWatch(cfg)` теперь несёт ещё `tabs` (id агентов по порядку) и `off` (отключённые). Откат: native-shell.js 2.1.
@@ -30,8 +31,53 @@
 (function () {
   "use strict";
 
+  // Windows-клиент (windows/): объекта LifeTrackerNative там нет (по нему my.js считает, что он в APK), но оболочка даёт синхронный мост уведомлений
+  // window.LifeTrackerWinNotify с теми же именами методов. Из него собираем window.LTNotify; остальные возможности этого файла (сохранение, «Поделиться»,
+  // клавиатура) на Windows не нужны. Методов ящика запросов агенту (setAgentInboxWatch, agentInboxDone/Ack) здесь нарочно нет: страница работает как со старой оболочкой.
+  function installWinNotify(W) {
+    function callJson(name, fallback) {
+      try {
+        var value = JSON.parse(W[name]());
+        return value == null ? fallback : value;
+      } catch (e) {
+        return fallback;
+      }
+    }
+    var permissionListeners = [];
+    window.__ltOnNotifyPermission = function (granted) {
+      permissionListeners.slice().forEach(function (cb) { try { cb(!!granted); } catch (e) {} });
+    };
+    var actionListeners = [];
+    window.__ltOnNativeAction = function () {
+      actionListeners.slice().forEach(function (cb) { try { cb(); } catch (e) {} });
+    };
+    window.LTNotify = {
+      available: typeof W.setReminders === "function" && typeof W.takeFiredReminders === "function" && typeof W.takeNotifyActions === "function",
+      state: function () { return callJson("getNotifyState", null); },
+      requestPermission: function () {},
+      openNotifySettings: function () { try { W.openNotifySettings(); } catch (e) {} },
+      openBackgroundSettings: function () {},
+      onPermission: function (cb) { permissionListeners.push(cb); },
+      onAction: function (cb) { actionListeners.push(cb); },
+      setReminders: function (list) { try { return !!W.setReminders(JSON.stringify(list || [])); } catch (e) { return false; } },
+      takeFired: function () { return callJson("takeFiredReminders", {}); },
+      takeActions: function () { return callJson("takeNotifyActions", []); },
+      cancelReminderNotification: function (id) { try { W.cancelReminderNotification(String(id)); } catch (e) {} },
+      postGroupTask: function (title, body, taskId, many) {
+        try { return !!W.postGroupTaskNotification(String(title), String(body), String(taskId), !!many); } catch (e) { return false; }
+      },
+      setGroupWatch: function (cfg) { try { return !!W.setGroupWatch(cfg ? JSON.stringify(cfg) : ""); } catch (e) { return false; } },
+      takeGroupSeen: function () { return callJson("takeGroupSeen", []); },
+      scheduleTestReminder: function (seconds) { try { return !!W.scheduleTestReminder(seconds | 0); } catch (e) { return false; } },
+      runGroupPollNow: function () { try { return !!W.runGroupPollNow(); } catch (e) { return false; } }
+    };
+  }
+
   var N = window.LifeTrackerNative;
-  if (!N) return;
+  if (!N) {
+    if (window.LifeTrackerWinNotify) installWinNotify(window.LifeTrackerWinNotify);
+    return;
+  }
 
   var CHUNK_BYTES = 3 * 1024 * 1024; // кратно 3: base64 каждого куска независим, но так короче на 1-2 символа
   var BLOB_KEEP_MS = 5000;

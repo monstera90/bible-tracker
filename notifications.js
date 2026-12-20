@@ -1,5 +1,6 @@
 /* ===========================================================================
    notifications.js
+   Версия: 5.3 (20.12) — Windows-клиент (windows/): пока окно не на переднем плане (трей, свёрнуто, активно другое окно), напоминания показывает оболочка (тост), а страница свою карточку откладывает — как при `document.hidden` в APK (`shellBackground`, опрос `LifeTrackerWinNotify.isBackground`). В APK и в браузере объекта нет, ничего не меняется. Откат: notifications.js 5.2.
    Версия: 5.2 (09.12) — простые отправки по часам делает сама оболочка (ScheduledSend.kt, my.js): `schedule()` сообщает ей список через `deps.armSends` и не просит будильник будить страницу по тем отправкам, которые оболочка взяла на себя; `runSends()` первым делом забирает итоги оболочки (`deps.reconcileSends`). Остальные отправки (картинки, «+N+», перерыв, другое устройство, нет свободного агента) идут как раньше: будильник будит страницу (5.1). Откат: notifications.js 5.1.
    Версия: 5.1 (04.12) — отправка задачи агенту «по часам» при свёрнутом приложении: срок наступал, а задача уходила, только когда пользователь заходил в приложение (в свёрнутом APK страница стоит на паузе, её таймеры — тоже). Теперь `schedule` сообщает оболочке ближайший срок отправки (`pushSendWake` → `LifeTrackerNative.taskSendWakeSet`), оболочка ставит на него точный будильник и в этот момент будит страницу вызовом `window.__ltSendWake` (в `start`) — наступившие сроки уходят через `runSends` как обычно. Срок со статусом «ждём агента» (`sendRetry`) тоже идёт будильником. Откат: notifications.js 5.0.
    Версия: 5.0 (28.11) — структурная правка: срок у ЗАДАЧИ (не карточки) больше не напоминание, а время отправки задачи свободному агенту Claude. Новый dep `sendDueTask(task, at)` (my.js) → `{state: "sent" | "skip" | "wait", retryAt}`; новая функция `runSends` (зовётся в начале каждого `tick`, в том числе когда приложение не на экране) вызывает его для наступивших сроков; "wait" (нет свободного агента) — повтор в `retryAt`, срок «показанным» не помечается. Уведомления и карточки-напоминания по задачам не показываются, в оболочку (`pushNative`) задачи не уходят — только карточки вкладки 9, их напоминания прежние. Без dep `sendDueTask` всё работает как в 4.5. Откат: notifications.js 4.5.
@@ -127,6 +128,11 @@ window.initNotificationsModule = function(deps){
 
   // Нативная оболочка (APK): уведомления показывает она. null — обычный браузер/PWA.
   var NT = (window.LTNotify && window.LTNotify.available) ? window.LTNotify : null;
+  // Windows-клиент: окно не на переднем плане — напоминание показывает оболочка (тост), страница откладывает карточку. Вне Windows-клиента всегда false.
+  function shellBackground(){
+    try{ return !!(window.LifeTrackerWinNotify && typeof window.LifeTrackerWinNotify.isBackground === "function" && window.LifeTrackerWinNotify.isBackground()); }
+    catch(e){ return false; }
+  }
 
   var FIRED_KEY = "taskRemindersFired_v1";
   var FIRED_KEEP_MS = 60 * 24 * 60 * 60 * 1000; // забываем записи старше ~двух месяцев
@@ -709,7 +715,7 @@ window.initNotificationsModule = function(deps){
     if(NT){
       syncFromNative();
       // приложение не на экране: напоминания показывает оболочка, карточка покажется при возврате
-      if(document.hidden){ schedule(); return; }
+      if(document.hidden || shellBackground()){ schedule(); return; }
     }
     var now = Date.now();
     var fired = loadFired();
