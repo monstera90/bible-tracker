@@ -104,6 +104,8 @@ fn main() -> wry::Result<()> {
     let ipc_proxy = proxy.clone();
 
     let webview = WebViewBuilder::with_web_context(&mut context)
+        // F12 / Ctrl+Shift+I / правая кнопка -> «Проверить»: консоль нужна для отладки моста, пока приложение в разработке.
+        .with_devtools(true)
         .with_initialization_script(bridge::INIT_SCRIPT)
         .with_custom_protocol(assets::SCHEME.to_string(), move |_id, request| serve(&serve_root, &request))
         .with_ipc_handler(move |req: Request<String>| {
