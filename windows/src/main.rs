@@ -103,7 +103,7 @@ fn main() -> wry::Result<()> {
     let ipc_info = info.clone();
     let ipc_proxy = proxy.clone();
 
-    let webview = WebViewBuilder::new_with_web_context(&mut context)
+    let webview = WebViewBuilder::with_web_context(&mut context)
         .with_initialization_script(bridge::INIT_SCRIPT)
         .with_custom_protocol(assets::SCHEME.to_string(), move |_id, request| serve(&serve_root, &request))
         .with_ipc_handler(move |req: Request<String>| {
@@ -127,12 +127,6 @@ fn main() -> wry::Result<()> {
                 }
                 false
             }
-        })
-        .with_new_window_req_handler(|url| {
-            if bridge::is_safe_external_url(&url) {
-                open_external(&url);
-            }
-            false
         })
         .with_url(assets::START_URL)
         .build(&window)?;

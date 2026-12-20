@@ -35,6 +35,25 @@ pub const INIT_SCRIPT: &str = r#"
       });
     }
   };
+  // Внешние ссылки (target=_blank, window.open) открываются в браузере по умолчанию, а не в новом окне WebView2.
+  function external(u) {
+    return typeof u === "string" && /^https?:\/\//i.test(u) && u.indexOf("://lt.localhost") < 0;
+  }
+  document.addEventListener("click", function (e) {
+    var a = e.target && e.target.closest ? e.target.closest("a[target=_blank]") : null;
+    if (a && external(a.href)) {
+      e.preventDefault();
+      window.LifeTrackerWin.call("openExternal", [a.href]).catch(function () {});
+    }
+  }, true);
+  var origOpen = window.open;
+  window.open = function (u) {
+    if (external(String(u || ""))) {
+      window.LifeTrackerWin.call("openExternal", [String(u)]).catch(function () {});
+      return null;
+    }
+    return origOpen.apply(window, arguments);
+  };
 })();
 "#;
 
