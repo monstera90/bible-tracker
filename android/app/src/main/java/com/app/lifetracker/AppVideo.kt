@@ -1,4 +1,5 @@
 package com.app.lifetracker
+// Версия: 1.1 (20.12) — [heldBySite]: видео свёрнутого приложения удерживается службой [SiteMediaService] (см. MainActivity 22.5), остров рисует одну карточку. Откат: AppVideo.kt 1.0.
 // Версия: 1.0 (10.12) — первая версия: состояние «видео из заметок и задач играет» для плавающего острова ([InAppIsland]).
 
 /**
@@ -30,6 +31,10 @@ object AppVideo {
     private val lock = Any()
     private var cur: Snap? = null
     private var updatedAt = 0L
+
+    /** Свёрнутое приложение держит это видео живым через [SiteMedia] / [SiteMediaService]: карточку видео-сайта остров тогда не рисует (есть эта). */
+    @Volatile
+    var heldBySite = false
 
     /** Как отправить команду странице (задаёт мост; null — страницы нет). */
     @Volatile

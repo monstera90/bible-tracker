@@ -2,6 +2,7 @@ package com.app.lifetracker
 // Версия: 22.7 (17.12) — горячие клавиши (Ctrl/Alt + …) работают сразу, без нажатия на содержимое вкладки: если клавиатурный фокус Android не у главного WebView (после касаний язычков, вкладок-сайтов, окон), фокус возвращается ему до разбора нажатия (`dispatchKeyEvent`). Откат: MainActivity.kt 22.6.
 // Версия: 22.6 (16.12) — короткие сообщения приложения (`toast`) показываются верхним тостом страницы (`window.LTShortToast`), а не системным Toast внизу экрана; системный остаётся запасным (страница не готова, приложение не на экране). Статический `MainActivity.toastTop(ctx, text)` — для кода вне окна (AutoCommit, ClaudeTab). Откат: MainActivity.kt 22.5.
 // Версия: 22.5 (16.12) — главный WebView: mediaPlaybackRequiresUserGesture = false, чтобы встроенный плеер ролика по ссылке (taskfiles.js 5.7) запускался сам на Android 16. Откат: MainActivity.kt 22.4.
+// Версия: 22.5 (20.12) — видео из карточки задачи (и заметки, и окна просмотра) продолжает играть при сворачивании приложения: раньше onStop безусловно ставил WebView на паузу ([webView.onPause]), и Chromium глушил ролик. Теперь, если на странице играет видео ([AppVideo]), в onStop WebView не паузится и поднимается служба переднего плана ([SiteMedia] → [SiteMediaService]: удерживает процесс и процессор, уведомление «Пауза/Играть» и «Закрыть» ведут в страницу командами [AppVideo.command]); каждую секунду [checkAppVideoHold] следит за видео: кончилось/закрыто/устарело или стоит на паузе дольше 2 минут — служба снимается и WebView паузится; возврат в приложение (onStart) и onDestroy снимают удержание. Откат: MainActivity.kt 22.4.
 // Версия: 22.4 (15.12) — `shouldInterceptRequest` передаёт серверу веб-части заголовки запроса (нужен Range для `./__tf/<id>/...`: перемотка видео из файлов задач, WebAssetServer 1.3). Откат: MainActivity.kt 22.3.
 // Версия: 22.3 (15.12) — видео в карточке задачи «на весь экран»: у WebChromeClient главного WebView появились onShowCustomView / onHideCustomView (раньше кнопку полного экрана WebView молча игнорировал), показ — тот же showSiteFullscreen; поворот экрана выбирает страница (`setPageVideoFsOrientation`: вертикальное видео — портрет, остальное — альбомная), при выходе ориентация возвращается. Откат: MainActivity.kt 22.2.
 // Версия: 22.2 (13.12) — планшет: строка состояния была не цвета темы (бледно-розовая). На большом экране окно может не уходить под строку состояния (оконный режим, отступ сверху 0), тогда полоса [statusStrip] её не закрывает и цвет берётся из самого окна. Теперь на большом экране (наименьшая сторона от 600 dp) цвет темы ставится ещё и в `window.statusBarColor` ([applyWindowStatusBarColor]); на телефоне поведение прежнее. В журнал «dbg» пишется, какой отступ сверху получило окно. Откат: MainActivity.kt 22.1.
@@ -294,6 +295,64 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    // ---- Видео из карточки задачи при сворачивании (22.5) ----
+    private var appVideoHolding = false
+    private var appVideoPausedSince = 0L
+    private val appVideoWatch = Runnable { checkAppVideoHold() }
+    private val appVideoListener = object : SiteMedia.Listener {
+        override fun onToggle() { AppVideo.command(AppVideo.CMD_TOGGLE) }
+        override fun onClose() { AppVideo.command(AppVideo.CMD_CLOSE) }
+        override fun onToggleFloat() { }
+    }
+
+    /** Приложение уходит с экрана: если на странице играет видео, страницу не усыпляем и держим процесс службой переднего плана. */
+    private fun beginAppVideoHold() {
+        if (appVideoHolding) return
+        val s = AppVideo.snapshot(android.os.SystemClock.elapsedRealtime()) ?: return
+        if (!s.playing) return
+        appVideoHolding = true
+        appVideoPausedSince = 0L
+        if (!SiteMedia.active) { // видео вкладки-сайта служба уже держит — её не трогаем
+            AppVideo.heldBySite = true
+            SiteMedia.begin(applicationContext, if (s.title.isNotBlank()) s.title else "Видео", s.source, appVideoListener)
+        }
+        handler.removeCallbacks(appVideoWatch)
+        handler.postDelayed(appVideoWatch, 1000L)
+    }
+
+    private fun checkAppVideoHold() {
+        if (!appVideoHolding) return
+        if (isDestroyed || lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) { endAppVideoHold(false); return }
+        val now = android.os.SystemClock.elapsedRealtime()
+        val s = AppVideo.snapshot(now)
+        if (s == null) { endAppVideoHold(true); return } // кончилось, закрыто или страница замолчала
+        if (s.playing) {
+            appVideoPausedSince = 0L
+        } else {
+            if (appVideoPausedSince == 0L) appVideoPausedSince = now
+            if (now - appVideoPausedSince > 120_000L) { endAppVideoHold(true); return } // долгая пауза: служба и страница больше не нужны
+        }
+        if (AppVideo.heldBySite && SiteMedia.listener === appVideoListener) {
+            SiteMedia.update(applicationContext, if (s.title.isNotBlank()) s.title else "Видео", s.source, s.playing)
+        }
+        handler.postDelayed(appVideoWatch, 1000L)
+    }
+
+    private fun endAppVideoHold(sleep: Boolean) {
+        handler.removeCallbacks(appVideoWatch)
+        if (!appVideoHolding) return
+        appVideoHolding = false
+        appVideoPausedSince = 0L
+        if (AppVideo.heldBySite) {
+            AppVideo.heldBySite = false
+            if (SiteMedia.listener === appVideoListener) SiteMedia.end(applicationContext)
+        }
+        if (sleep && !isDestroyed && ::webView.isInitialized && !lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED) &&
+            !TaskSendWake.holding && !LanKeep.holding) {
+            try { webView.onPause() } catch (e: Throwable) { } // окно скрыто, видео нет — страница снова может спать
+        }
+    }
+
     private fun releaseLanHold() {
         handler.removeCallbacks(lanHoldEnd)
         if (!LanKeep.holding) return
@@ -305,7 +364,7 @@ class MainActivity : ComponentActivity() {
         LanKeep.endHold()
         if (isDestroyed || !::webView.isInitialized) return
         if (pageTrusted) webView.evaluateJavascript("window.__ltLanHold && window.__ltLanHold(false)", null)
-        if (!lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED) && !TaskSendWake.holding) {
+        if (!lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED) && !TaskSendWake.holding && !appVideoHolding) {
             try { webView.onPause() } catch (e: Throwable) { } // окно скрыто — страница снова может спать
         }
     }
@@ -314,7 +373,7 @@ class MainActivity : ComponentActivity() {
         handler.removeCallbacks(sendHoldEnd)
         TaskSendWake.endHold()
         if (isDestroyed || !::webView.isInitialized) return
-        if (!lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED) && !LanKeep.holding) {
+        if (!lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED) && !LanKeep.holding && !appVideoHolding) {
             try { webView.onPause() } catch (e: Throwable) { } // окно скрыто — страница снова может спать (если её не держит приём по Wi-Fi)
         }
         if (launchedForSend) {
@@ -867,6 +926,7 @@ class MainActivity : ComponentActivity() {
         showResumeShot()
         // WebView паузится только в onStop (см. ниже), а здесь гарантированно «просыпается» при любом возврате в приложение.
         webView.onResume()
+        endAppVideoHold(false) // приложение на экране: служба видео не нужна, ролик играет в странице как обычно
         // Страницы агентов Claude возвращаются из фонового окна-насеста на своё место.
         claudeTab.onAppVisible()
         // Видео, ушедшее в плавающее окно при сворачивании, возвращается на свою (открытую) вкладку.
@@ -1028,7 +1088,9 @@ class MainActivity : ComponentActivity() {
         pageHealthSeq++ // проверка прошлого возврата больше не нужна
         // Окно скрыто: теперь можно остановить анимации и таймеры страницы (страница о паузе уже узнала в onPause).
         // Исключение — страница разбужена ради отправки задачи по часам ([TaskSendWake.holding]): паузится в [releaseSendHold].
-        if (!TaskSendWake.holding && !LanKeep.holding) webView.onPause()
+        // Играет видео из карточки задачи — страницу не усыпляем (иначе Chromium глушит ролик) и держим процесс службой ([beginAppVideoHold]).
+        beginAppVideoHold()
+        if (!TaskSendWake.holding && !LanKeep.holding && !appVideoHolding) webView.onPause()
         // Окно приложения больше не рисуется: страницы агентов Claude с работой переезжают в крошечное окно поверх приложений и продолжают получать кадры
         // (иначе в свёрнутом приложении не достраивается панель просмотра fix.zip и автоскачивание не находит кнопку «Скачать»).
         claudeTab.onAppHidden()
@@ -1215,6 +1277,7 @@ class MainActivity : ComponentActivity() {
         try { LanSync.stop() } catch (e: Exception) { }
         try { LanKeep.onActivityDestroyed(applicationContext) } catch (e: Exception) { }
         NotifyStore.appForeground = false
+        endAppVideoHold(false)
         AppVideo.end() // команды острова не должны держать ссылку на уничтоженное окно
         inAppIsland.onActivityPaused(this) // страховка: Activity уходит насовсем, плашка не должна держать на неё ссылку
         handler.removeCallbacks(trialWatchdog)
