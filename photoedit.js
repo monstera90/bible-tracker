@@ -1,6 +1,6 @@
 /* ===========================================================================
    photoedit.js
-   Версия: 2.0 (09.12) — кнопки панели инструментов стали пиктограммами в стиле нижнего ряда (.mdeditor-fab-btn); название и значение
+   Версия: 2.1 (21.12)
    всплывают на время настройки (#peTip). Окно во всю ширину, как «Стол» (modals.css); фото проходит под кнопками, подложки нет:
    панель лежит поверх, при 100% кадр вписан над ней (bottomInset). Откат: photoedit.js 1.0 + modals.css.
    Вкладка «Редактор фото» (set2s_18, кнопка settingsTabSet2Btn18; боковой ряд «Инструменты», под «Изменением
@@ -667,7 +667,8 @@ window.initPhotoEditModule = function(deps){
     st.addEventListener("wheel", function(e){
       if(!S || !S.img) return;
       if(e.cancelable) e.preventDefault();
-      zoomAt(mouseP(e), Z.z * (e.deltaY < 0 ? 1.15 : 1 / 1.15));
+      // щипок тачпада (ctrlKey) шлёт много мелких шагов — масштаб по величине шага
+      zoomAt(mouseP(e), Z.z * (e.ctrlKey ? Math.exp(-Math.max(-30, Math.min(30, e.deltaY)) * 0.01) : (e.deltaY < 0 ? 1.15 : 1 / 1.15)));
     }, { passive: false });
 
     // мышь; эмулированные после касания события игнорируем
