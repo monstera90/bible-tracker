@@ -1,3 +1,5 @@
+// Версия: 1.3 (21.12) — этап 6, остаток шага 4: claudeSendTask*, claudeQueue*, claudeRest*, scheduledSend* (claude_hub.rs), отправка задач в чат (claude_task.rs),
+// состояние агента из agent_state.js (agent_runs.rs). Коммита fix.zip ещё нет. Откат: claude.rs 1.2 (и main.rs 1.10).
 // Версия: 1.2 (21.12) — этап 6, шаг 4 (часть 1): автоотправка после снятия лимита. auto_next.js (общий с Android) подкладывается в claude.ai,
 // настройки по вкладкам лежат в claude/auto.json, статус читается раз в 3 с. claudeSetAuto / claudeArm / claudeDisarm / claudeSendNow.
 // Вкладки с включённой автоотправкой создаются после запуска сами (за краем окна). Очередей, claudeSendTask* и расписаний ещё нет.
@@ -21,12 +23,15 @@
 // 4) В дочернюю WebView2 мост приложения НЕ добавляется: чужой сайт не получает доступа к приложению. Адреса приложения (http://lt.localhost) ей закрыты.
 // Откат: claude.rs не используется, если убрать mod claude из main.rs (и вернуть main.rs 1.6).
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use serde_json::{json, Value};
 use wry::{WebContext, WebView, WebViewBuilder};
+
+use crate::claude_hub::{self, now_ms, Hub, Task};
+use crate::claude_task::{self, Job, Next, Progress};
 
 /// Куда ведёт вкладка и кнопка «домик».
 pub const CLAUDE_URL: &str = "https://claude.ai/";
@@ -38,10 +43,12 @@ pub const PROFILES_DIR: &str = "claude";
 const OFFSCREEN_X: f64 = -32000.0;
 /// Тот же скрипт автоотправки, что в APK.
 const AUTO_SCRIPT: &str = include_str!("../../android/app/src/main/assets/claude/auto_next.js");
+/// Состояние чата: токены / инструменты кончились, идёт ответ (общий с APK).
+const AGENT_SCRIPT: &str = include_str!("../../android/app/src/main/assets/claude/agent_state.js");
 /// Текст, который уходит в чат, если свой не задан.
 const DEFAULT_TEXT: &str = "Дальше";
 /// Как часто вкладкам отдаются настройки и читается статус.
-const TICK: std::time::Duration = std::time::Duration::from_secs(3);
+const TICK: std::time::Duration = std::time::Duration::from_secs(1);
 /// Размер вкладки, созданной в фоне (пока страница не прислала настоящий).
 const BACK_RECT: Rect = Rect { x: OFFSCREEN_X, y: 0.0, w: 1000.0, h: 700.0 };
 /// Больше этого размера и сдвига не принимаем: страница не может прислать разумный прямоугольник крупнее любого экрана.
@@ -197,7 +204,7 @@ fn cfg_js(a: &Auto) -> String {
 
 /// Скрипт для новой вкладки: работает только на самом claude.ai (на страницах входа Google / Apple его нет).
 fn auto_init_script() -> String {
-    format!("if (location.hostname === 'claude.ai' || location.hostname.endsWith('.claude.ai')) {{\n{AUTO_SCRIPT}\n}}")
+    format!("if (location.hostname === 'claude.ai' || location.hostname.endsWith('.claude.ai')) {{\n{AUTO_SCRIPT}\n{AGENT_SCRIPT}\n}}")
 }
 
 /// Команды окну: исполняются только в его потоке.
@@ -244,11 +251,12 @@ impl Default for State {
 pub struct ClaudeBridge {
     state: Arc<Mutex<State>>,
     send: Arc<dyn Fn(Cmd) + Send + Sync>,
+    hub: Arc<Mutex<Hub>>,
 }
 
 impl ClaudeBridge {
     pub fn new(send: Arc<dyn Fn(Cmd) + Send + Sync>) -> Arc<Self> {
-        Arc::new(ClaudeBridge { state: Arc::new(Mutex::new(State::default())), send })
+        Arc::new(ClaudeBridge { state: Arc::new(Mutex::new(State::default())), send, hub: Arc::new(Mutex::new(Hub::default())) })
     }
 
     /// Общее состояние для Panel.
@@ -256,8 +264,13 @@ impl ClaudeBridge {
         Arc::clone(&self.state)
     }
 
-    /// Поднять сохранённые настройки автоотправки.
+    pub fn hub(&self) -> Arc<Mutex<Hub>> {
+        Arc::clone(&self.hub)
+    }
+
+    /// Поднять сохранённые настройки автоотправки, очередь и расписания.
     pub fn load(&self, base: &Path) {
+        claude_hub::lock(&self.hub).load(&base.join(PROFILES_DIR), now_ms());
         let mut s = self.state.lock().unwrap_or_else(|e| e.into_inner());
         s.auto = load_auto(base);
         s.base = Some(base.to_path_buf());
@@ -279,7 +292,68 @@ impl ClaudeBridge {
     pub fn is_sync_method(m: &str) -> bool {
         matches!(m, "claudeSelect" | "claudeRemove" | "claudeShow" | "claudeHide" | "claudeHome" | "claudeReload" | "claudeGetState"
             | "claudeSetAuto" | "claudeArm" | "claudeDisarm" | "claudeSendNow")
+            || Self::is_task_method(m)
     }
+
+    fn is_task_method(m: &str) -> bool {
+        matches!(m, "claudeSendTask" | "claudeSendTaskImages" | "claudeSendTaskPlain" | "claudeSendTaskNow" | "claudeTaskResults" | "claudeTaskStops" | "claudeQueueTask" | "claudeQueueTaskResume" | "claudeQueueState" | "claudeQueueCancel" | "claudeQueueRelease" | "claudeRestGet" | "claudeRestSet" | "scheduledSendSet" | "scheduledSendCancel" | "scheduledSendArmed" | "scheduledSendTake")
+    }
+
+    /// Отправка задач, очередь, расписания.
+    fn handle_task(&self, method: &str, args: &[Value]) -> Result<Value, String> {
+        let s = |i: usize| args.get(i).and_then(Value::as_str).unwrap_or("");
+        let b = |i: usize| args.get(i).and_then(Value::as_bool).unwrap_or(false);
+        let now = now_ms();
+        let tab = if s(0).is_empty() { MAIN_ID } else { s(0) };
+        let task = |plain, resume| Task { tab, req: s(1), text: s(2), images: s(3), plain, resume };
+        let mut preps = Vec::new();
+        let mut h = claude_hub::lock(&self.hub);
+        let out = match method {
+            "claudeSendTask" | "claudeSendTaskImages" | "claudeSendTaskPlain" => {
+                let (ok, p) = h.send_now(task(method == "claudeSendTaskPlain", false), now);
+                preps = p;
+                json!(ok)
+            }
+            "claudeSendTaskNow" => {
+                // fixit.zip пока не поддерживается
+                let (ok, p) = if s(4) == "fixit" { (false, Vec::new()) } else { h.send_now(task(s(4) == "plain", b(5)), now) };
+                preps = p;
+                json!(ok)
+            }
+            "claudeQueueTask" | "claudeQueueTaskResume" => {
+                let resume = method == "claudeQueueTaskResume";
+                let (st, p) = h.submit(task(!resume && b(4), resume), now);
+                preps = p;
+                json!(st)
+            }
+            "claudeTaskResults" => json!(h.take_results()),
+            "claudeTaskStops" => json!(h.take_stops()),
+            "claudeQueueState" => json!(h.queue.state_json()),
+            "claudeQueueCancel" => json!(h.cancel(s(0))),
+            "claudeQueueRelease" => {
+                let n = h.release(s(0), now);
+                preps = h.pump(now);
+                json!(n)
+            }
+            "claudeRestGet" => json!(h.rest_json(now)),
+            "claudeRestSet" => {
+                let ok = h.set_rest(s(0));
+                preps = h.pump(now);
+                json!(ok)
+            }
+            "scheduledSendSet" => json!(h.sched_set(s(0), now)),
+            "scheduledSendCancel" => json!(h.sched_cancel(s(0))),
+            "scheduledSendArmed" => json!(h.sched_armed()),
+            "scheduledSendTake" => json!(h.sched_take()),
+            other => return Err(format!("метод не поддерживается: {other}")),
+        };
+        h.save();
+        drop(h);
+        claude_hub::dispatch(&self.hub, preps);
+        Ok(out)
+    }
+
+
 
     /// Как у Android: claudeGetState отдаёт JSON строкой, claudeSelect — true/false, остальные ничего не возвращают.
     pub fn state_json(&self) -> String {
@@ -290,6 +364,9 @@ impl ClaudeBridge {
     }
 
     pub fn handle_sync(&self, method: &str, args: &[Value]) -> Result<Value, String> {
+        if Self::is_task_method(method) {
+            return self.handle_task(method, args);
+        }
         match method {
             "claudeSelect" => {
                 let Some(id) = tab_id(args) else { return Ok(Value::Bool(false)) };
@@ -299,6 +376,11 @@ impl ClaudeBridge {
                         s.cur = id.clone();
                         s.shown = false;
                     }
+                }
+                {
+                    let mut h = claude_hub::lock(&self.hub);
+                    h.add_tab(&id);
+                    h.save();
                 }
                 (self.send)(Cmd::Select(id));
                 Ok(Value::Bool(true))
@@ -318,6 +400,11 @@ impl ClaudeBridge {
                             s.cur = MAIN_ID.to_string();
                             s.shown = false;
                         }
+                    }
+                    {
+                        let mut h = claude_hub::lock(&self.hub);
+                        h.forget_tab(&id);
+                        h.save();
                     }
                     (self.send)(Cmd::Remove(id));
                 }
@@ -390,8 +477,8 @@ const CLAUDE_SCRIPT: &str = r#"
     if (x.status !== 200) throw new Error("мост " + method + ": код " + x.status);
     return JSON.parse(x.responseText).r;
   }
-  // Только то, что умеет оболочка на этом шаге. Методы, которых здесь нет (claudeHoles, claudeQueue*, ...), claudetab.js проверяет
-  // через typeof и сам отключает: claude.ai заканчивается над рядом кнопок, очередей нет.
+  // Только то, что умеет оболочка на этом шаге. Методы, которых здесь нет (claudeHoles, claudeTaskFile*, fixit.zip, ...), claudetab.js проверяет
+  // через typeof и сам отключает.
   window.LifeTrackerWinClaude = {
     platform: "windows",
     claudeTabsSupported: function () { return true; },
@@ -405,6 +492,23 @@ const CLAUDE_SCRIPT: &str = r#"
     claudeArm: function (m) { call("claudeArm", [Number(m) || 300]); },
     claudeDisarm: function () { call("claudeDisarm", []); },
     claudeSendNow: function () { call("claudeSendNow", []); },
+    claudeSendTask: function (t, r, x) { return !!call("claudeSendTask", [t, r, x]); },
+    claudeSendTaskImages: function (t, r, x, im) { return !!call("claudeSendTaskImages", [t, r, x, im]); },
+    claudeSendTaskPlain: function (t, r, x, im) { return !!call("claudeSendTaskPlain", [t, r, x, im]); },
+    claudeSendTaskNow: function (t, r, x, im, mode, resume) { return !!call("claudeSendTaskNow", [t, r, x, im, mode, !!resume]); },
+    claudeTaskResults: function () { return String(call("claudeTaskResults", [])); },
+    claudeTaskStops: function () { return String(call("claudeTaskStops", [])); },
+    claudeQueueTask: function (t, r, x, im, plain) { return String(call("claudeQueueTask", [t, r, x, im, !!plain])); },
+    claudeQueueTaskResume: function (t, r, x, im) { return String(call("claudeQueueTaskResume", [t, r, x, im])); },
+    claudeQueueState: function () { return String(call("claudeQueueState", [])); },
+    claudeQueueCancel: function (r) { return !!call("claudeQueueCancel", [r]); },
+    claudeQueueRelease: function (mode) { return Number(call("claudeQueueRelease", [mode])) || 0; },
+    claudeRestGet: function () { return String(call("claudeRestGet", [])); },
+    claudeRestSet: function (j) { return !!call("claudeRestSet", [j]); },
+    scheduledSendSet: function (j) { return !!call("scheduledSendSet", [j]); },
+    scheduledSendCancel: function (id) { return !!call("scheduledSendCancel", [id]); },
+    scheduledSendArmed: function () { return String(call("scheduledSendArmed", [])); },
+    scheduledSendTake: function () { return String(call("scheduledSendTake", [])); },
     claudeGetState: function () { try { var r = call("claudeGetState", []); return r == null ? "{}" : String(r); } catch (e) { return "{}"; } }
   };
 })();
@@ -424,12 +528,18 @@ fn to_wry(r: Rect) -> wry::Rect {
 /// Одна вкладка. Порядок полей важен: сначала закрывается WebView2, потом её WebContext.
 struct Tab {
     view: WebView,
+    /// Идущая отправка задачи и следующие за ней.
+    job: Option<(Job, Progress)>,
+    waiting: VecDeque<Job>,
+    /// Последний ответ страницы на PROBE_JS.
+    probe: Arc<Mutex<Option<Value>>>,
     _context: WebContext,
 }
 
 /// Дочерние WebView2 с claude.ai. Живут в потоке окна (WebView не Send), команды получают из цикла событий.
 pub struct Panel {
     state: Arc<Mutex<State>>,
+    hub: Arc<Mutex<Hub>>,
     base: PathBuf,
     tabs: HashMap<String, Tab>,
     cur: String,
@@ -440,9 +550,9 @@ pub struct Panel {
 }
 
 impl Panel {
-    pub fn new(state: Arc<Mutex<State>>, base: PathBuf) -> Panel {
+    pub fn new(state: Arc<Mutex<State>>, hub: Arc<Mutex<Hub>>, base: PathBuf) -> Panel {
         purge_marked(&base);
-        Panel { state, base, tabs: HashMap::new(), cur: MAIN_ID.to_string(), last: None, hidden: true, restored: false }
+        Panel { state, hub, base, tabs: HashMap::new(), cur: MAIN_ID.to_string(), last: None, hidden: true, restored: false }
     }
 
     pub fn apply(&mut self, window: &tao::window::Window, cmd: Cmd) {
@@ -521,18 +631,94 @@ impl Panel {
                 self.ensure(window, &id);
             }
         }
-        for (id, t) in &self.tabs {
-            let js = format!(
-                "{}(function(){{var a=window.__ltAuto;if(!a)return null;a.kick();return a.status();}})()",
-                cfg_js(&self.auto(id))
-            );
-            let (state, id) = (Arc::clone(&self.state), id.clone());
+        let now = now_ms();
+        let (preps, ready) = {
+            let mut h = claude_hub::lock(&self.hub);
+            let preps = h.tick(now);
+            h.save();
+            (preps, std::mem::take(&mut h.outbox))
+        };
+        claude_hub::dispatch(&self.hub, preps);
+        for job in ready {
+            let id = job.prep.tab.clone();
+            self.ensure(window, &id);
+            match self.tabs.get_mut(&id) {
+                Some(t) => t.waiting.push_back(job),
+                None => claude_hub::lock(&self.hub).finish_send(&job.prep.req, false, "не удалось открыть вкладку Claude", now),
+            }
+        }
+        let ids: Vec<String> = self.tabs.keys().cloned().collect();
+        for id in ids {
+            self.drive(&id, now);
+        }
+    }
+
+    /// Один шаг вкладки: идущая отправка, иначе — статус автоотправки и состояние агента.
+    fn drive(&mut self, id: &str, now: i64) {
+        let cfg = cfg_js(&self.auto(id));
+        let Some(t) = self.tabs.get_mut(id) else { return };
+        if t.job.is_none() {
+            if let Some(job) = t.waiting.pop_front() {
+                load_for(&t.view, &job);
+                *t.probe.lock().unwrap_or_else(|e| e.into_inner()) = None;
+                t.job = Some((job, Progress::new(now)));
+            }
+        }
+        if let Some((job, progress)) = &mut t.job {
+            let answer = t.probe.lock().unwrap_or_else(|e| e.into_inner()).take();
+            let resume = job.prep.resume_path.as_deref();
+            match claude_task::step(progress, answer.as_ref(), &job.prep.req, resume, now) {
+                Next::Wait => {}
+                Next::Reload => load_for(&t.view, job),
+                Next::Upload => {
+                    for js in claude_task::upload_scripts(job, &format!("{}-{now}", job.prep.req)) {
+                        let _ = t.view.evaluate_script(&js);
+                    }
+                }
+                Next::Finish(ok, msg) => {
+                    let mut h = claude_hub::lock(&self.hub);
+                    if ok && !job.prep.plain {
+                        let chat = job.prep.resume_path.clone().unwrap_or_else(|| progress.chat.clone());
+                        h.remember_chat(&job.prep.req, id, &chat);
+                    }
+                    h.finish_send(&job.prep.req, ok, &msg, now);
+                    h.save();
+                    drop(h);
+                    t.job = None;
+                    return;
+                }
+            }
+            let slot = Arc::clone(&t.probe);
+            let _ = t.view.evaluate_script_with_callback(claude_task::PROBE_JS, move |raw| {
+                *slot.lock().unwrap_or_else(|e| e.into_inner()) = serde_json::from_str(&raw).ok();
+            });
+            return;
+        }
+        if claude_hub::lock(&self.hub).runs.auto_next_due(id, now) {
+            let js = format!("{cfg}(window.__ltAgent?window.__ltAgent.next():false)");
+            let (hub, tab) = (Arc::clone(&self.hub), id.to_string());
             let _ = t.view.evaluate_script_with_callback(&js, move |raw| {
-                if let Ok(v @ Value::Object(_)) = serde_json::from_str::<Value>(&raw) {
-                    state.lock().unwrap_or_else(|e| e.into_inner()).status.insert(id.clone(), v);
+                if raw.trim() == "true" {
+                    claude_hub::lock(&hub).runs.resume_tab(&tab, now_ms());
                 }
             });
         }
+        let js = format!(
+            "{cfg}(function(){{var a=window.__ltAuto,g=window.__ltAgent;if(a)a.kick();if(g&&g.kick)g.kick();return {{a:a?a.status():null,g:g?g.status():null}};}})()"
+        );
+        let (state, hub, tab) = (Arc::clone(&self.state), Arc::clone(&self.hub), id.to_string());
+        let _ = t.view.evaluate_script_with_callback(&js, move |raw| {
+            let Ok(v) = serde_json::from_str::<Value>(&raw) else { return };
+            if v["a"].is_object() {
+                state.lock().unwrap_or_else(|e| e.into_inner()).status.insert(tab.clone(), v["a"].clone());
+            }
+            let g = &v["g"];
+            if g.is_object() {
+                let mut h = claude_hub::lock(&hub);
+                let reset = g["resetAt"].as_f64().unwrap_or(0.0) as i64;
+                h.page_state(&tab, g["kind"].as_str().unwrap_or(""), g["gen"].as_bool().unwrap_or(false), reset, now_ms());
+            }
+        });
     }
 
     fn set_shown(&self, shown: bool) {
@@ -578,7 +764,12 @@ impl Panel {
             self.hide();
             self.cur = MAIN_ID.to_string();
         }
-        self.tabs.remove(id);
+        if let Some(mut t) = self.tabs.remove(id) {
+            let mut h = claude_hub::lock(&self.hub);
+            for job in t.job.take().map(|j| j.0).into_iter().chain(std::mem::take(&mut t.waiting)) {
+                h.finish_send(&job.prep.req, false, "вкладка закрыта", now_ms());
+            }
+        }
         let Some(dir) = profile_dir(&self.base, id) else { return };
         if !dir.exists() {
             return;
@@ -610,8 +801,18 @@ impl Panel {
             .with_url(CLAUDE_URL)
             .build_as_child(window)
             .ok()?;
-        Some(Tab { view, _context: context })
+        Some(Tab { view, job: None, waiting: VecDeque::new(), probe: Arc::new(Mutex::new(None)), _context: context })
     }
+}
+
+/// Открыть страницу отправки: новый чат или прежний. Старая страница помечается, чтобы не принять её за новую.
+fn load_for(view: &WebView, job: &Job) {
+    let url = match &job.prep.resume_path {
+        Some(path) => format!("https://claude.ai{path}"),
+        None => format!("{CLAUDE_URL}new"),
+    };
+    let _ = view.evaluate_script("window.__ltStale=1;");
+    let _ = view.load_url(&url);
 }
 
 #[cfg(test)]
@@ -715,7 +916,7 @@ mod tests {
         let (b, log) = bridge_with_log();
         assert!(b.handle_sync("claudeShow", &[json!("x")]).is_err());
         assert!(b.handle_sync("claudeShow", &[json!(0), json!(0), json!(0), json!(0)]).is_err());
-        assert!(b.handle_sync("claudeQueueTask", &[]).is_err());
+        assert!(b.handle_sync("claudeQueueTaskMode", &[]).is_err());
         assert!(log.lock().unwrap().is_empty());
     }
 
@@ -759,7 +960,7 @@ mod tests {
         for m in ["claudeShow", "claudeHide", "claudeHome", "claudeReload", "claudeGetState"] {
             assert!(ClaudeBridge::is_sync_method(m), "{m}");
         }
-        for m in ["claudeHoles", "claudeQueueTask", "musicList", "ntGet", "tfList"] {
+        for m in ["claudeHoles", "claudeQueueTaskMode", "musicList", "ntGet", "tfList"] {
             assert!(!ClaudeBridge::is_sync_method(m), "{m}");
         }
     }
@@ -772,7 +973,7 @@ mod tests {
             assert!(s.contains(m), "{m}");
         }
         // методов вкладок и очередей в объекте на этом шаге нет (в комментарии скрипта они названы, но не определены)
-        for m in ["claudeHoles:", "claudeQueueTask:"] {
+        for m in ["claudeHoles:", "claudeQueueTaskMode:"] {
             assert!(!s.contains(m), "{m}");
         }
     }

@@ -1,3 +1,4 @@
+// Версия: 1.11 (21.12) — этап 6: запуски агента (agent_runs.rs), отправка задач и очередь (claude_hub.rs, claude_task.rs). Откат: main.rs 1.10 (вместе с claude.rs 1.2).
 // Версия: 1.10 (21.12) — этап 6, шаг 3: подключены модули claude_queue.rs, agent_schedule.rs, scheduled_send.rs (компилируются, их тесты идут в cargo test); вызовы из моста — шаг 4. Откат: main.rs 1.9.
 // Версия: 1.9 (21.12) — этап 6, шаг 4 (часть 1): настройки автоотправки Claude поднимаются при запуске, поток опроса вкладок (claude.rs 1.2). Откат: main.rs 1.8 (вместе с claude.rs 1.1 и Cargo.toml 0.7.0).
 // Версия: 1.8 (21.12) — вкладка Claude, этап 6, шаг 2: несколько вкладок (claude.rs 1.1). Откат: main.rs 1.7 (вместе с claude.rs 1.0 и Cargo.toml 0.6.0).
@@ -22,21 +23,20 @@
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-// Логика этапа 3 пока вызывается только тестами: allow(dead_code) снять, когда шаг 4 подключит её к мосту.
-#[allow(dead_code)]
+mod agent_runs;
 mod agent_schedule;
 mod assets;
 mod bridge;
 mod claude;
-#[allow(dead_code)]
+mod claude_hub;
 mod claude_queue;
+mod claude_task;
 mod instance;
 mod lansync;
 mod lanwire;
 mod music;
 mod net;
 mod notify;
-#[allow(dead_code)]
 mod scheduled_send;
 mod selfupdate;
 mod system;
@@ -396,7 +396,7 @@ fn main() -> wry::Result<()> {
     // Вкладка Claude (этап 6, шаг 1): мост принимает команды от страницы, Panel (в потоке окна) двигает дочернюю WebView2 с отдельным профилем.
     let claude_send = Arc::clone(&send);
     let claude_bridge = claude::ClaudeBridge::new(Arc::new(move |c: claude::Cmd| claude_send(UserEvent::Claude(c))));
-    let mut claude_panel = claude::Panel::new(claude_bridge.state(), base.clone());
+    let mut claude_panel = claude::Panel::new(claude_bridge.state(), claude_bridge.hub(), base.clone());
     claude_bridge.load(&base);
     claude_bridge.start_ticker();
 

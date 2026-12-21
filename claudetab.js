@@ -1,5 +1,6 @@
 /* ===========================================================================
    claudetab.js
+   Версия: 3.28 (21.12) — Windows-клиент (windows/, этап 6, шаг 4): отправка задач агентам, очередь, перерывы и отправка по часам берут мост через `bridge()` (раньше только `LifeTrackerNative`). В APK и в браузере ничего не меняется. Откат: claudetab.js 3.27.
    Версия: 3.27 (21.12) — Windows-клиент (windows/, этап 6, шаг 1): `bridge()` берёт `window.LifeTrackerNative`, а если его нет — `window.LifeTrackerWinClaude` (синхронный мост оболочки Windows: claudeShow / claudeHide / claudeHome / claudeReload / claudeGetState). Остальные методы страница уже проверяет через typeof, поэтому на Windows пока одна вкладка и без очередей. В APK и в браузере ничего не меняется. Откат: claudetab.js 3.26.
    Версия: 3.26 (16.12) — выбор архива (fix.zip / fixit.zip) выглядит как список столов на вкладке «Стол»: отдельные кнопки одной ширины над «ящиком со стрелкой», без общей подложки и заголовка; «окно» прорезается под каждую кнопку. Откат: claudetab.js 3.25.
    Версия: 3.25 (16.12) — плашка выбора архива (fix.zip / fixit.zip) выглядит как плашка чемоданчика; убраны сиреневые уголки: скругление «окна» совпадает со скруглением плашки. Откат: claudetab.js 3.24.
@@ -1021,7 +1022,7 @@
   var restDays = null; // [{on, s, e}] — минуты от полуночи; null — оболочка не умеет или не ответила
   var restMsg = "";
   function restBridge(){
-    var b = window.LifeTrackerNative;
+    var b = bridge();
     return (b && typeof b.claudeRestGet === "function" && typeof b.claudeRestSet === "function") ? b : null;
   }
   function restRead(){
@@ -1423,20 +1424,20 @@
     return ids;
   }
   function canSendTask(){
-    var b = window.LifeTrackerNative;
+    var b = bridge();
     return !!(b && typeof b.claudeSendTask === "function" && typeof b.claudeTaskResults === "function");
   }
   function canSendImages(){
-    var b = window.LifeTrackerNative;
+    var b = bridge();
     return !!(canSendTask() && typeof b.claudeSendTaskImages === "function");
   }
   function canSendPlain(){
-    var b = window.LifeTrackerNative;
+    var b = bridge();
     return !!(canSendTask() && typeof b.claudeSendTaskPlain === "function");
   }
   // файлы задачи (видео, документы…): оболочка принимает их кусками (мосты claudeTaskFile*)
   function canSendFiles(){
-    var b = window.LifeTrackerNative;
+    var b = bridge();
     return !!(canSendTask() && typeof b.claudeTaskFileBegin === "function" && typeof b.claudeTaskFileAppend === "function" &&
       typeof b.claudeTaskFileFinish === "function" && typeof b.claudeTaskFileCancel === "function");
   }
@@ -1444,7 +1445,7 @@
   var TASK_FILE_CHUNK = 384 * 1024; // кратно 3: куски base64 склеиваются без «хвостов»
   function uploadTaskFile(file){
     return new Promise(function(resolve, reject){
-      var b = window.LifeTrackerNative, ref = "";
+      var b = bridge(), ref = "";
       try{ ref = canSendFiles() ? String(b.claudeTaskFileBegin() || "") : ""; }catch(e){ ref = ""; }
       if(!ref){ reject(new Error("оболочка не приняла файл")); return; }
       var off = 0, size = file.size;
@@ -1477,12 +1478,12 @@
   }
   // очередь задач (оболочка держит её сама: страница в фоне засыпает, а агенты работают дальше)
   function canQueue(){
-    var b = window.LifeTrackerNative;
+    var b = bridge();
     return !!(canSendTask() && b && typeof b.claudeQueueTask === "function" && typeof b.claudeQueueState === "function" && typeof b.claudeQueueCancel === "function");
   }
   // ждущие в очереди: массив [{id, tab, mode: "fix" | "fixit" | "plain", sending}] по порядку; null — спросить не удалось
   function queueState(){
-    var b = window.LifeTrackerNative;
+    var b = bridge();
     if(!canQueue()) return null;
     try{
       var arr = JSON.parse(b.claudeQueueState() || "[]");
@@ -1490,7 +1491,7 @@
     }catch(e){ return null; }
   }
   function queueCancel(taskId){
-    var b = window.LifeTrackerNative;
+    var b = bridge();
     if(!canQueue() || typeof taskId !== "string") return false;
     var ok = false;
     try{ ok = !!b.claudeQueueCancel(taskId); }catch(e){ ok = false; }
@@ -1507,7 +1508,7 @@
   }
   // «не ждать»: снять ожидание запусков, которые держат очередь mode ("fix" | "fixit" | "plain"); сколько снято
   function queueRelease(mode){
-    var b = window.LifeTrackerNative;
+    var b = bridge();
     if(!canQueue() || typeof b.claudeQueueRelease !== "function") return 0;
     try{ return Number(b.claudeQueueRelease(mode === "plain" || mode === "fixit" ? mode : "fix")) || 0; }catch(e){ return 0; }
   }
@@ -1584,7 +1585,7 @@
     return (rec && typeof rec.tok === "number" && rec.tok > now) ? rec.tok : 0;
   }
   function taskPoll(){
-    var b = window.LifeTrackerNative;
+    var b = bridge();
     if(!b || typeof b.claudeTaskResults !== "function") return;
     // итоги отправок, сделанных оболочкой по часам: сначала страница отмечает эти задачи у себя, потом разбирает их итоги (иначе итог придёт к задаче, которой «нет»)
     try{ if(api && typeof api.onBeforePoll === "function") api.onBeforePoll(); }catch(e0){}
@@ -1610,7 +1611,7 @@
   // images — необязательный массив [{name, mime, b64}] (картинки) и [{name, mime, ref}] (файлы, переданные через uploadTaskFile): всё уйдёт в чат вместе с архивом
   // plain — «Обычная задача»: текст и картинки уходят как есть, без архива репозитория; автокоммит в этом чате не работает
   function sendTask(tabId, taskId, text, images, plain){
-    var b = window.LifeTrackerNative;
+    var b = bridge();
     if(!canSendTask() || typeof taskId !== "string" || !/^[A-Za-z0-9]{1,64}$/.test(taskId)) return false;
     if(taskInflight[taskId] && Date.now() - taskInflight[taskId].t < 6 * 60 * 1000) return true; // эта задача уже отправляется — второй раз не шлём
     var ok = false;
@@ -1640,22 +1641,22 @@
   // доделать в том же диалоге (у задачи стоит +N+): оболочка новая, умеет отправлять в прежний чат агента
   // есть ли сейчас интернет (Wi-Fi или мобильный); оболочка без метода — считаем, что есть
   function netOnline(){
-    var b = window.LifeTrackerNative;
+    var b = bridge();
     try{ if(b && typeof b.claudeNetOnline === "function") return !!b.claudeNetOnline(); }catch(e){}
     return true;
   }
   function canResume(){
-    var b = window.LifeTrackerNative;
+    var b = bridge();
     return !!(canQueue() && b && typeof b.claudeQueueTaskResume === "function");
   }
   // задачи проекта swipeglide (mode «fixit», архив fixit.zip) идут через отдельный мост claudeQueueTaskMode; без него (старая оболочка) не отправляются
   function canFixit(){
-    var b = window.LifeTrackerNative;
+    var b = bridge();
     return !!(canQueue() && b && typeof b.claudeQueueTaskMode === "function");
   }
   // чего не хватает в настройках для задачи fixit.zip; пустая строка — всё готово (или спросить оболочку не удалось — тогда решает она сама)
   function fixitProblem(){
-    var b = window.LifeTrackerNative, a = null;
+    var b = bridge(), a = null;
     try{ a = JSON.parse(b.autoCommitFixitGet() || "{}"); }catch(e){ return ""; }
     if(!a || typeof a.owner !== "string") return "";
     var miss = [];
@@ -1666,7 +1667,7 @@
   }
   function queueTaskResume(tabId, taskId, text, images, mode){ return queueTask(tabId, taskId, text, images, false, true, mode); }
   function queueTask(tabId, taskId, text, images, plain, resume, mode){
-    var b = window.LifeTrackerNative;
+    var b = bridge();
     if(!canQueue() || typeof taskId !== "string" || !/^[A-Za-z0-9]{1,64}$/.test(taskId)) return "";
     var fixit = mode === "fixit" && !plain;
     if(fixit && !canFixit()) return "";
@@ -1690,12 +1691,12 @@
   }
   // кнопка-молния: оболочка умеет отправить сразу, мимо очереди, расписания и ожидания токенов (старая оболочка — нет)
   function canSendNow(){
-    var b = window.LifeTrackerNative;
+    var b = bridge();
     return !!(b && typeof b.claudeSendTaskNow === "function");
   }
   // true — оболочка приняла задачу; mode "fix" | "fixit" | "plain", resume — доделать в прежнем диалоге
   function sendNow(tabId, taskId, text, images, mode, resume){
-    var b = window.LifeTrackerNative;
+    var b = bridge();
     if(!canSendNow() || typeof taskId !== "string" || !/^[A-Za-z0-9]{1,64}$/.test(taskId)) return false;
     var tid = String(tabId || MAIN), ok = false;
     try{ ok = !!b.claudeSendTaskNow(tid, taskId, String(text || ""), JSON.stringify(images || []), String(mode || "fix"), !!resume); }catch(e){ ok = false; }
@@ -1712,7 +1713,7 @@
   function pollResults(){ taskPollStart(); taskPoll(); }
   // успешные коммиты fix.zip: оболочка копит их, пока страница не заберёт (пережили и перезапуск приложения)
   function pollCommits(){
-    var b = window.LifeTrackerNative;
+    var b = bridge();
     if(!b || typeof b.claudeTaskCommits !== "function") return;
     var arr = [];
     try{ arr = JSON.parse(b.claudeTaskCommits() || "[]"); }catch(e){ arr = []; }
@@ -1727,7 +1728,7 @@
   try{ document.addEventListener("visibilitychange", function(){ if(!document.hidden) pollCommits(); }); }catch(e){}
   // остановки «токены кончились» (красный крестик в острове) у задач из сундучка: оболочка копит их, пока страница не заберёт
   function pollStops(){
-    var b = window.LifeTrackerNative;
+    var b = bridge();
     if(!b || typeof b.claudeTaskStops !== "function" || typeof api.onTaskStop !== "function") return; // обработчика ещё нет — не забираем, пусть ждут в оболочке
     var arr = [];
     try{ arr = JSON.parse(b.claudeTaskStops() || "[]"); }catch(e){ arr = []; }
@@ -1757,7 +1758,7 @@
   // ---------- отправка простых задач по часам самой оболочкой (ScheduledSend.kt) ----------
   // Страница, пока жива, сообщает оболочке готовые отправки (кому, когда, что); в срок оболочка отдаёт их очереди сама, без страницы, и кладёт итог в ящик.
   function schedBridge(){
-    var b = window.LifeTrackerNative;
+    var b = bridge();
     return (b && typeof b.scheduledSendSet === "function" && typeof b.scheduledSendCancel === "function" && typeof b.scheduledSendArmed === "function" && typeof b.scheduledSendTake === "function" && canQueue()) ? b : null;
   }
   function canScheduleSend(){ return !!schedBridge(); }

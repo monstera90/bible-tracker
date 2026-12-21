@@ -1,0 +1,312 @@
+// Версия: 1.0 (21.12) — этап 6: запуски агента из этапа 5 (часть AgentRuns.kt): кто занят, держится ли очередь fix.zip, закончил ли агент.
+// Коммита fix.zip на Windows ещё нет: запуск fix.zip после отправки держит агента и очередь, пока человек не нажмёт «не ждать» (release_waiting).
+use serde::{Deserialize, Serialize};
+
+pub const STEP_REPO: u8 = 1;
+pub const STEP_THINK: u8 = 2;
+/// Начало ошибки send_task.js: задача не ушла из-за окна лимита.
+const TOKENS_SEND_PREFIX: &str = "токены кончились: ";
+const STALE_MS: i64 = 45 * 60_000;
+const STOP_HOLD_MS: i64 = 6 * 3_600_000;
+const TOKEN_STOP_CLOSE_MS: i64 = 10_000;
+const RESUME_GRACE_MS: i64 = 12_000;
+const PLAIN_IDLE_MS: i64 = 8_000;
+const AUTO_NEXT_DELAY_MS: i64 = 20_000;
+const AUTO_NEXT_RETRY_MS: i64 = 30_000;
+const AUTO_NEXT_MAX: u32 = 20;
+const RENEW_AFTER_MS: i64 = 60_000;
+const RENEW_FALLBACK_MS: i64 = 5 * 3_600_000;
+const RENEW_MAX_AHEAD_MS: i64 = 30 * 3_600_000;
+const CROSS_WAIT_MAX_MS: i64 = 10 * 60_000;
+const MAX_KEPT: usize = 40;
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
+pub enum St {
+    #[default]
+    Run,
+    Done,
+    Error,
+    NoTokens,
+    Next,
+    Ask,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Run {
+    pub tab: String,
+    pub req: String,
+    pub plain: bool,
+    pub fixit: bool,
+    pub step: u8,
+    pub state: St,
+    pub released: bool,
+    pub changed_at: i64,
+    pub finished_at: i64,
+    resumed_at: i64,
+    sent: bool,
+    saw_gen: bool,
+    idle_since: i64,
+    auto_nexts: u32,
+    auto_next_at: i64,
+    gen_since_resume: bool,
+    fruitless: bool,
+    resume_at: i64,
+}
+
+impl Run {
+    fn end(&mut self, state: St, now: i64) {
+        self.state = state;
+        self.finished_at = now;
+        self.changed_at = now;
+    }
+
+    fn holds(&self, now: i64) -> bool {
+        !self.released
+            && match self.state {
+                St::Run => true,
+                // Автопродления, как в APK, здесь нет: после снятия лимита агент снова свободен.
+                St::NoTokens => now < self.resume_at,
+                St::Next | St::Ask => now - self.finished_at < STOP_HOLD_MS,
+                _ => false,
+            }
+    }
+
+    /// fix.zip мог остаться в чате незакоммиченным.
+    fn uncommitted(&self, now: i64) -> bool {
+        !self.plain && !self.released && self.state == St::Error && self.step >= STEP_THINK && now - self.finished_at < STOP_HOLD_MS
+    }
+
+    fn resume(&mut self, now: i64) {
+        self.state = St::Run;
+        self.step = STEP_THINK;
+        self.finished_at = 0;
+        self.changed_at = now;
+        self.resumed_at = now;
+        self.gen_since_resume = false;
+        self.resume_at = 0;
+    }
+}
+
+fn resume_time(reset_at: i64, now: i64) -> i64 {
+    if reset_at > now && reset_at - now <= RENEW_MAX_AHEAD_MS { reset_at + RENEW_AFTER_MS } else { now + RENEW_FALLBACK_MS + RENEW_AFTER_MS }
+}
+
+#[derive(Debug, Default)]
+pub struct Runs {
+    pub list: Vec<Run>,
+}
+
+impl Runs {
+    pub fn start(&mut self, tab: &str, req: &str, plain: bool, now: i64) {
+        let step = if plain { STEP_THINK } else { STEP_REPO };
+        self.list.push(Run { tab: tab.into(), req: req.into(), plain, step, changed_at: now, gen_since_resume: true, ..Run::default() });
+        while self.list.len() > MAX_KEPT {
+            let gone = self.list.iter().position(|r| !r.holds(now) && !r.uncommitted(now)).unwrap_or(0);
+            self.list.remove(gone);
+        }
+    }
+
+    /// Итог отправки задачи в чат.
+    pub fn task_result(&mut self, req: &str, ok: bool, msg: &str, now: i64) {
+        let Some(r) = self.list.iter_mut().rev().find(|r| r.req == req && r.state == St::Run) else { return };
+        if ok {
+            r.sent = true;
+            r.saw_gen = false;
+            r.idle_since = 0;
+            r.step = STEP_THINK;
+            r.changed_at = now;
+        } else if msg.starts_with(TOKENS_SEND_PREFIX) {
+            r.resume_at = resume_time(0, now);
+            r.end(St::NoTokens, now);
+        } else {
+            r.end(St::Error, now);
+        }
+    }
+
+    /// Состояние чата от agent_state.js. Возвращает id задачи fix.zip, остановленной «токены кончились» (для +N+ на странице).
+    pub fn page_state(&mut self, tab: &str, kind: &str, gen: bool, reset_at: i64, now: i64) -> Option<String> {
+        self.fail_stale(now);
+        if gen {
+            if let Some(r) = self.list.iter_mut().find(|r| r.tab == tab && matches!(r.state, St::NoTokens | St::Next | St::Ask)) {
+                r.resume(now);
+            }
+            for r in self.list.iter_mut().filter(|r| r.tab == tab) {
+                r.gen_since_resume = true;
+                r.fruitless = false;
+                if r.plain && r.state == St::Run && r.sent {
+                    r.saw_gen = true;
+                    r.idle_since = 0;
+                }
+            }
+            return None;
+        }
+        if kind == "ask" {
+            let found = self.list.iter_mut().find(|r| r.tab == tab && r.state == St::Run && r.step == STEP_THINK && (!r.plain || (r.sent && r.saw_gen)));
+            if let Some(r) = found {
+                if r.resumed_at == 0 || now - r.resumed_at >= RESUME_GRACE_MS {
+                    r.idle_since = 0;
+                    r.end(St::Ask, now);
+                }
+            }
+            return None;
+        }
+        if kind != "tokens" && kind != "tools" {
+            for r in self.list.iter_mut().filter(|r| r.plain && r.tab == tab && r.state == St::Run && r.sent && r.saw_gen) {
+                if r.idle_since == 0 {
+                    r.idle_since = now;
+                } else if now - r.idle_since >= PLAIN_IDLE_MS {
+                    r.end(St::Done, now);
+                }
+            }
+            return None;
+        }
+        let tokens = kind == "tokens";
+        let fits = |r: &Run| r.tab == tab && !r.released && ((r.state == St::Run && r.step == STEP_THINK) || (tokens && matches!(r.state, St::Next | St::Ask)));
+        let preferred = if tokens { self.list.iter().rposition(|r| fits(r) && !r.plain) } else { None };
+        let i = preferred.or_else(|| self.list.iter().position(|r| fits(r)))?;
+        let r = &mut self.list[i];
+        if r.state == St::Run && r.resumed_at != 0 && now - r.resumed_at < RESUME_GRACE_MS {
+            return None;
+        }
+        if !tokens && r.resumed_at != 0 && !r.gen_since_resume {
+            r.fruitless = true; // «Далее» не дало ответа
+        }
+        r.resume_at = if tokens { resume_time(reset_at, now) } else { 0 };
+        r.end(if tokens { St::NoTokens } else { St::Next }, now);
+        (tokens && !r.plain).then(|| r.req.clone())
+    }
+
+    /// Пора самим нажать «Далее» (кончились инструменты, а fix.zip ещё не отдан).
+    pub fn auto_next_due(&mut self, tab: &str, now: i64) -> bool {
+        let Some(r) = self.list.iter_mut().find(|r| r.tab == tab && r.state == St::Next && !r.plain && !r.released) else { return false };
+        if now - r.finished_at < AUTO_NEXT_DELAY_MS || r.auto_nexts >= AUTO_NEXT_MAX || r.fruitless || (r.auto_next_at != 0 && now - r.auto_next_at < AUTO_NEXT_RETRY_MS) {
+            return false;
+        }
+        r.auto_nexts += 1;
+        r.auto_next_at = now;
+        true
+    }
+
+    pub fn resume_tab(&mut self, tab: &str, now: i64) {
+        if let Some(r) = self.list.iter_mut().find(|r| r.tab == tab && r.state == St::Next) {
+            r.resume(now);
+        }
+    }
+
+    /// Задачу отправляют заново: прежняя остановка больше не держит агента и очередь.
+    pub fn supersede(&mut self, req: &str) {
+        for r in self.list.iter_mut().filter(|r| r.req == req && !r.plain && r.state != St::Run) {
+            r.released = true;
+        }
+    }
+
+    pub fn fail_stale(&mut self, now: i64) {
+        for r in self.list.iter_mut().filter(|r| r.state == St::Run && now - r.changed_at > STALE_MS) {
+            r.end(St::Error, now);
+        }
+    }
+
+    pub fn tab_busy(&self, tab: &str, now: i64) -> bool {
+        self.list.iter().any(|r| r.tab == tab && r.holds(now))
+    }
+
+    pub fn fix_busy(&self, fixit: bool, now: i64) -> bool {
+        self.list.iter().any(|r| {
+            if r.plain {
+                return false;
+            }
+            if r.fixit != fixit {
+                return r.state == St::Run && r.step != STEP_THINK && now - r.changed_at < CROSS_WAIT_MAX_MS;
+            }
+            let token_closed = r.state == St::NoTokens && now - r.finished_at >= TOKEN_STOP_CLOSE_MS;
+            (r.holds(now) && !token_closed) || r.uncommitted(now)
+        })
+    }
+
+    pub fn release_waiting(&mut self, now: i64, wanted: impl Fn(&Run) -> bool) -> usize {
+        let mut n = 0;
+        for r in self.list.iter_mut() {
+            if !r.released && wanted(r) && (r.holds(now) || r.uncommitted(now)) {
+                r.released = true;
+                n += 1;
+            }
+        }
+        n
+    }
+
+    /// Что должно пережить перезапуск: запуски fix.zip, не снятые человеком.
+    pub fn to_json(&self) -> String {
+        let keep: Vec<&Run> = self.list.iter().filter(|r| !r.plain && !r.released && r.state != St::Done && (r.state != St::Error || r.step >= STEP_THINK)).collect();
+        serde_json::to_string(&keep).unwrap_or_else(|_| "[]".to_string())
+    }
+
+    /// После перезапуска ответа агента мы не видели: запуск держит очередь fix.zip, но не самого агента.
+    pub fn from_json(raw: &str, now: i64) -> Runs {
+        let mut list: Vec<Run> = serde_json::from_str(raw).unwrap_or_default();
+        list.retain(|r| now - r.changed_at < STOP_HOLD_MS);
+        for r in &mut list {
+            r.step = STEP_THINK;
+            r.state = St::Error;
+            r.finished_at = r.changed_at;
+        }
+        Runs { list }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn fix_run_holds_until_released() {
+        let mut r = Runs::default();
+        r.start("main", "a", false, 0);
+        assert!(r.tab_busy("main", 1) && r.fix_busy(false, 1) && !r.tab_busy("x", 1));
+        r.task_result("a", true, "", 2);
+        r.page_state("main", "", true, 0, 3);
+        r.page_state("main", "", false, 0, 100_000);
+        assert!(r.fix_busy(false, 100_001));
+        assert_eq!(r.release_waiting(100_002, |x| !x.plain), 1);
+        assert!(!r.fix_busy(false, 100_003) && !r.tab_busy("main", 100_003));
+    }
+
+    #[test]
+    fn plain_run_ends_after_answer() {
+        let mut r = Runs::default();
+        r.start("main", "p", true, 0);
+        r.task_result("p", true, "", 1);
+        r.page_state("main", "", true, 0, 2);
+        r.page_state("main", "", false, 0, 1_000);
+        assert!(r.tab_busy("main", 1_001) && !r.fix_busy(false, 1_001));
+        r.page_state("main", "", false, 0, 1_000 + PLAIN_IDLE_MS);
+        assert!(!r.tab_busy("main", 20_000));
+    }
+
+    #[test]
+    fn tokens_stop_is_reported_once_and_frees_fix_queue() {
+        let mut r = Runs::default();
+        r.start("main", "a", false, 0);
+        r.task_result("a", true, "", 1);
+        assert_eq!(r.page_state("main", "tokens", false, 0, 2).as_deref(), Some("a"));
+        assert_eq!(r.page_state("main", "tokens", false, 0, 3), None);
+        assert!(r.fix_busy(false, 4));
+        assert!(!r.fix_busy(false, 2 + TOKEN_STOP_CLOSE_MS) && r.tab_busy("main", 2 + TOKEN_STOP_CLOSE_MS));
+        r.supersede("a");
+        assert!(!r.tab_busy("main", 20_000));
+    }
+
+    #[test]
+    fn tools_stop_presses_next_and_restart_keeps_queue() {
+        let mut r = Runs::default();
+        r.start("main", "a", false, 0);
+        r.task_result("a", true, "", 1);
+        r.page_state("main", "tools", false, 0, 2);
+        assert!(!r.auto_next_due("main", 3));
+        assert!(r.auto_next_due("main", 2 + AUTO_NEXT_DELAY_MS));
+        r.resume_tab("main", 30_000);
+        assert!(r.tab_busy("main", 30_001));
+        let back = Runs::from_json(&r.to_json(), 40_000);
+        assert!(back.fix_busy(false, 40_001) && !back.tab_busy("main", 40_001));
+    }
+}
