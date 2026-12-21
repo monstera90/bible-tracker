@@ -1,6 +1,6 @@
 /* ===========================================================================
    claudetab.js
-   Версия: 3.28 (21.12) — Windows-клиент (windows/, этап 6, шаг 4): отправка задач агентам, очередь, перерывы и отправка по часам берут мост через `bridge()` (раньше только `LifeTrackerNative`). В APK и в браузере ничего не меняется. Откат: claudetab.js 3.27.
+   Версия: 3.29 (21.12) — Windows-клиент (windows/, этап 6, шаг 4): отправка задач агентам, очередь, перерывы и отправка по часам берут мост через `bridge()` (раньше только `LifeTrackerNative`). В APK и в браузере ничего не меняется. Откат: claudetab.js 3.27.
    Версия: 3.27 (21.12) — Windows-клиент (windows/, этап 6, шаг 1): `bridge()` берёт `window.LifeTrackerNative`, а если его нет — `window.LifeTrackerWinClaude` (синхронный мост оболочки Windows: claudeShow / claudeHide / claudeHome / claudeReload / claudeGetState). Остальные методы страница уже проверяет через typeof, поэтому на Windows пока одна вкладка и без очередей. В APK и в браузере ничего не меняется. Откат: claudetab.js 3.26.
    Версия: 3.26 (16.12) — выбор архива (fix.zip / fixit.zip) выглядит как список столов на вкладке «Стол»: отдельные кнопки одной ширины над «ящиком со стрелкой», без общей подложки и заголовка; «окно» прорезается под каждую кнопку. Откат: claudetab.js 3.25.
    Версия: 3.25 (16.12) — плашка выбора архива (fix.zip / fixit.zip) выглядит как плашка чемоданчика; убраны сиреневые уголки: скругление «окна» совпадает со скруглением плашки. Откат: claudetab.js 3.24.
@@ -869,6 +869,7 @@
     paintHelloStatus();
     paintCommit();
     paintCommitFixit();
+    paintRuns();
     markWaiting();
   }
   // only — id одного агента (кнопка «Привет» в его клетке); без него — всем, у кого «Привета» ещё нет
@@ -898,8 +899,24 @@
   // Кнопка под «Отправить всем «Привет»»: оболочка (AutoCommit.commitFromDownloads) берёт самый свежий fix.zip из «Загрузок» и коммитит его в репозиторий.
   // Ход и итог страница узнаёт опросом commitFixZipState: busy — идёт коммит; last — последний результат автокоммита (общий с настройками).
   var commitSince = 0, commitPoll = null;
+  // Windows: острова нет, ход запусков агентов показывается здесь (в APK метода claudeRuns нет).
+  function paintRuns(){
+    var box = document.getElementById("claudeRunsList"), b = bridge(), list = [];
+    if(!box || !b || typeof b.claudeRuns !== "function") return;
+    try{ list = JSON.parse(b.claudeRuns()) || []; }catch(e){ list = []; }
+    if(!Array.isArray(list)) list = list.list || [];
+    var names = { Done: "готово", Error: "задача не выполнена", NoTokens: "кончились токены", Next: "ждёт «Далее»", Ask: "ждёт ответа" };
+    var last = {};
+    list.forEach(function(r){ if(!r.released) last[r.tab] = r; });
+    var text = Object.keys(last).map(function(tab){
+      var r = last[tab];
+      return agentName(tab) + ": " + (r.state === "Run" ? "в работе, шаг " + r.step : (names[r.state] || r.state));
+    }).join("\n");
+    box.style.whiteSpace = "pre-line";
+    if(box.textContent !== text) box.textContent = text;
+  }
   function commitBridge(){
-    var b = window.LifeTrackerNative;
+    var b = bridge();
     return (b && typeof b.commitFixZip === "function" && typeof b.commitFixZipState === "function") ? b : null;
   }
   function paintCommit(){
@@ -934,7 +951,7 @@
   // Как «Закоммитить fix.zip», но архив fixit.zip из «Загрузок» уходит в репозиторий блока «Автокоммит fixit.zip» (мост commitFixitZip / commitFixitZipState).
   var commitFixitSince = 0, commitFixitPoll = null;
   function commitFixitBridge(){
-    var b = window.LifeTrackerNative;
+    var b = bridge();
     return (b && typeof b.commitFixitZip === "function" && typeof b.commitFixitZipState === "function") ? b : null;
   }
   function paintCommitFixit(){
@@ -1312,6 +1329,7 @@
         '<button type="button" class="claude-pick-mode" id="claudeCommitFixitBtn">Закоммитить fixit.zip</button>' +
         '<div class="claude-agents-msg" id="claudeCommitFixitMsg"></div>' +
         '<div class="claude-agents-grid" id="claudeAgentsList"></div>' +
+        '<div class="claude-agents-msg" id="claudeRunsList"></div>' +
         '<h4 class="claude-rest-title">Агенты не должны работать</h4>' +
         '<div class="claude-agents-note">Сверху — начало перерыва, снизу — конец. Нажмите на день, чтобы включить или выключить перерыв в этот день. Кнопка «+» под днём — время, в которое в этот день недели всем агентам автоматически уйдёт «Привет» (нажмите на добавленное время, чтобы изменить, на «×» — убрать).</div>' +
         '<div class="claude-rest-grid" id="claudeRestGrid"></div>' +

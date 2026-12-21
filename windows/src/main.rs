@@ -1,4 +1,4 @@
-// Версия: 1.12 (21.12) — этап 6, шаг 5: autocommit.rs, github.rs, claude_files.rs. Откат: main.rs 1.11 (вместе с claude.rs 1.3).
+// Версия: 1.13 (21.12) — этап 6, шаг 5: autocommit.rs, github.rs, claude_files.rs. Откат: main.rs 1.11 (вместе с claude.rs 1.3).
 // Версия: 1.11 (21.12) — этап 6: запуски агента (agent_runs.rs), отправка задач и очередь (claude_hub.rs, claude_task.rs). Откат: main.rs 1.10 (вместе с claude.rs 1.2).
 // Версия: 1.10 (21.12) — этап 6, шаг 3: подключены модули claude_queue.rs, agent_schedule.rs, scheduled_send.rs (компилируются, их тесты идут в cargo test); вызовы из моста — шаг 4. Откат: main.rs 1.9.
 // Версия: 1.9 (21.12) — этап 6, шаг 4 (часть 1): настройки автоотправки Claude поднимаются при запуске, поток опроса вкладок (claude.rs 1.2). Откат: main.rs 1.8 (вместе с claude.rs 1.1 и Cargo.toml 0.7.0).
@@ -25,6 +25,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod agent_runs;
+mod icon;
 mod agent_schedule;
 mod assets;
 mod autocommit;
@@ -404,7 +405,14 @@ fn main() -> wry::Result<()> {
     claude_bridge.load(&base);
     claude_bridge.start_ticker();
 
-    let window = WindowBuilder::new()
+    let builder = WindowBuilder::new()
+        .with_window_icon(tao::window::Icon::from_rgba(icon::icon_rgba(32), 32, 32).ok());
+    #[cfg(windows)]
+    let builder = {
+        use tao::platform::windows::WindowBuilderExtWindows;
+        builder.with_taskbar_icon(tao::window::Icon::from_rgba(icon::icon_rgba(256), 256, 256).ok())
+    };
+    let window = builder
         .with_title(APP_TITLE)
         .with_inner_size(LogicalSize::new(1200.0, 800.0))
         .with_min_inner_size(LogicalSize::new(480.0, 600.0))

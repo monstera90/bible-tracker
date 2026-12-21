@@ -1,8 +1,9 @@
-// Версия: 1.1 (21.12) — коммит fix.zip / fixit.zip, задачи swipeglide, ожидание сети (задача из очереди не теряется), автопродление. Откат: claude_hub.rs 1.0.
+// Версия: 1.2 (21.12) — коммит fix.zip / fixit.zip, задачи swipeglide, ожидание сети (задача из очереди не теряется), автопродление. Откат: claude_hub.rs 1.0.
 // Версия: 1.0 (21.12) — этап 6, шаг 4: состояние отправки задач — очередь, запуски агента, отправка по часам, перерывы, итоги для страницы.
 // Всё, что не требует окна: им пользуются и мост (поток протокола), и Panel (поток окна). Файлы — в папке claude/.
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use chrono::Local;
@@ -443,7 +444,7 @@ pub fn dispatch(hub: &Arc<Mutex<Hub>>, preps: Vec<Prep>) {
 }
 
 /// Вкладка скачала fix.zip / fixit.zip: коммит в отдельном потоке.
-pub fn commit_download(hub: &Arc<Mutex<Hub>>, tab: &str, file: PathBuf, fixit: bool, success: bool) {
+pub fn commit_download(hub: &Arc<Mutex<Hub>>, tab: &str, file: PathBuf, fixit: bool, success: bool) -> std::thread::JoinHandle<()> {
     let (hub, tab) = (Arc::clone(hub), tab.to_string());
     std::thread::spawn(move || {
         let label = if fixit { "fixit.zip" } else { "fix.zip" };
@@ -476,7 +477,52 @@ pub fn commit_download(hub: &Arc<Mutex<Hub>>, tab: &str, file: PathBuf, fixit: b
             Err(e) => h.record(fixit, "error", &e), // архив остаётся в claude/dl
         }
         h.save();
+    })
+}
+
+static MANUAL: [AtomicBool; 2] = [AtomicBool::new(false), AtomicBool::new(false)];
+
+/// «Закоммитить fix.zip / fixit.zip»: самый свежий архив из «Загрузок». false — прошлый коммит ещё идёт.
+pub fn commit_from_downloads(hub: &Arc<Mutex<Hub>>, fixit: bool) -> bool {
+    if MANUAL[fixit as usize].swap(true, Ordering::SeqCst) {
+        return false;
+    }
+    let hub = Arc::clone(hub);
+    std::thread::spawn(move || {
+        let label = if fixit { "fixit.zip" } else { "fix.zip" };
+        let newest = std::env::var_os("USERPROFILE")
+            .and_then(|p| std::fs::read_dir(PathBuf::from(p).join("Downloads")).ok())
+            .and_then(|d| {
+                d.flatten()
+                    .filter(|e| autocommit::zip_kind(&e.file_name().to_string_lossy()) == Some(fixit))
+                    .max_by_key(|e| e.metadata().and_then(|m| m.modified()).ok())
+            });
+        // коммитится копия: файл в «Загрузках» остаётся на месте
+        let dir = lock(&hub).work_dir().join("dl");
+        let _ = std::fs::create_dir_all(&dir);
+        let copy = newest.and_then(|e| {
+            let to = dir.join(format!("{}-{label}", now_ms()));
+            std::fs::copy(e.path(), &to).ok().map(|_| to)
+        });
+        match copy {
+            Some(file) => {
+                let _ = commit_download(&hub, "", file, fixit, true).join();
+            }
+            None => {
+                let mut h = lock(&hub);
+                h.record(fixit, "error", &format!("в «Загрузках» нет {label}"));
+                h.save();
+            }
+        }
+        MANUAL[fixit as usize].store(false, Ordering::SeqCst);
     });
+    true
+}
+
+pub fn commit_state(hub: &Arc<Mutex<Hub>>, fixit: bool) -> String {
+    let busy = MANUAL[fixit as usize].load(Ordering::SeqCst);
+    let last = json!(lock(hub).ac.project(fixit).last);
+    json!({ "busy": busy, "last": last }).to_string()
 }
 
 #[cfg(test)]

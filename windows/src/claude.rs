@@ -1,4 +1,4 @@
-// Версия: 1.4 (21.12) — этап 6, шаг 5: автоскачивание и коммит fix.zip / fixit.zip, файлы задачи, автопродление после лимита, ожидание сети,
+// Версия: 1.5 (21.12) — этап 6, шаг 5: автоскачивание и коммит fix.zip / fixit.zip, файлы задачи, автопродление после лимита, ожидание сети,
 // компьютер не засыпает, пока агент работает. Откат: claude.rs 1.3 (и main.rs 1.11).
 // Версия: 1.3 (21.12) — этап 6, остаток шага 4: claudeSendTask*, claudeQueue*, claudeRest*, scheduledSend* (claude_hub.rs), отправка задач в чат (claude_task.rs),
 // состояние агента из agent_state.js (agent_runs.rs). Коммита fix.zip ещё нет. Откат: claude.rs 1.2 (и main.rs 1.10).
@@ -303,7 +303,8 @@ impl ClaudeBridge {
     fn is_task_method(m: &str) -> bool {
         matches!(m, "claudeSendTask" | "claudeSendTaskImages" | "claudeSendTaskPlain" | "claudeSendTaskNow" | "claudeTaskResults" | "claudeTaskStops" | "claudeQueueTask" | "claudeQueueTaskResume" | "claudeQueueState" | "claudeQueueCancel" | "claudeQueueRelease" | "claudeRestGet" | "claudeRestSet" | "scheduledSendSet" | "scheduledSendCancel" | "scheduledSendArmed" | "scheduledSendTake"
             | "claudeQueueTaskMode" | "claudeTaskFileBegin" | "claudeTaskFileAppend" | "claudeTaskFileFinish" | "claudeTaskFileCancel" | "claudeTaskCommits"
-            | "autoCommitGet" | "autoCommitSave" | "autoCommitFixitGet" | "autoCommitFixitSave" | "autoCommitSetToken")
+            | "autoCommitGet" | "autoCommitSave" | "autoCommitFixitGet" | "autoCommitFixitSave" | "autoCommitSetToken"
+            | "commitFixZip" | "commitFixZipState" | "commitFixitZip" | "commitFixitZipState" | "claudeRuns")
     }
 
     /// Отправка задач, очередь, расписания.
@@ -313,6 +314,12 @@ impl ClaudeBridge {
         let now = now_ms();
         let tab = if s(0).is_empty() { MAIN_ID } else { s(0) };
         let task = |plain, resume| Task { tab, req: s(1), text: s(2), images: s(3), plain, resume, fixit: false };
+        // коммит из «Загрузок» берёт замок сам, поэтому раньше общего
+        match method {
+            "commitFixZip" | "commitFixitZip" => return Ok(json!(claude_hub::commit_from_downloads(&self.hub, method == "commitFixitZip"))),
+            "commitFixZipState" | "commitFixitZipState" => return Ok(json!(claude_hub::commit_state(&self.hub, method == "commitFixitZipState"))),
+            _ => {}
+        }
         let mut preps = Vec::new();
         let mut h = claude_hub::lock(&self.hub);
         let out = match method {
@@ -343,6 +350,7 @@ impl ClaudeBridge {
                 Value::Null
             }
             "claudeTaskCommits" => json!(h.take_commits()),
+            "claudeRuns" => json!(h.runs.to_json()),
             "autoCommitGet" | "autoCommitFixitGet" => {
                 let token = h.has_token;
                 json!(h.ac.state_json(method == "autoCommitFixitGet", token))
@@ -544,6 +552,11 @@ const CLAUDE_SCRIPT: &str = r#"
     claudeTaskFileFinish: function (r) { return String(call("claudeTaskFileFinish", [r])); },
     claudeTaskFileCancel: function (r) { call("claudeTaskFileCancel", [r]); },
     claudeTaskCommits: function () { return String(call("claudeTaskCommits", [])); },
+    commitFixZip: function () { return !!call("commitFixZip", []); },
+    commitFixZipState: function () { return String(call("commitFixZipState", [])); },
+    commitFixitZip: function () { return !!call("commitFixitZip", []); },
+    commitFixitZipState: function () { return String(call("commitFixitZipState", [])); },
+    claudeRuns: function () { return String(call("claudeRuns", [])); },
     autoCommitGet: function () { return String(call("autoCommitGet", [])); },
     autoCommitSave: function (o, r, b, on) { return !!call("autoCommitSave", [o, r, b, !!on]); },
     autoCommitFixitGet: function () { return String(call("autoCommitFixitGet", [])); },
