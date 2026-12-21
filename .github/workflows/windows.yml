@@ -1,4 +1,5 @@
 name: Windows app
+# Версия: 2.1 (21.12) — actions/checkout v4 → v6 и actions/upload-artifact v4 → v6 (работают на Node.js 24: убирает предупреждение «Node.js 20 is deprecated»). Откат: windows.yml 2.0.
 # Версия: 2.0 (20.12) — установщик (Inno Setup, windows/installer/LifeTracker.iss) рядом с zip и необязательная подпись exe и установщика (windows/installer/sign.sh, секреты WIN_CERT_PFX_BASE64 и WIN_CERT_PASSWORD; нет секрета — сборка идёт без подписи).
 # Версия: 1.1 (20.12) — автообновление: номер сборки вшивается в exe (LT_BUILD), к релизу прикладывается win-version.json (build, версия, адрес и sha256 zip) — по нему LifeTracker.exe находит новую сборку.
 # Версия: 1.0 (20.12) — каркас Windows-клиента (Rust + WebView2), папка windows/.
@@ -36,7 +37,7 @@ jobs:
       run:
         shell: bash
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
 
       - uses: dtolnay/rust-toolchain@stable
 
@@ -157,7 +158,7 @@ jobs:
           PY
 
       - name: Выгрузить артефакт
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: LifeTracker-windows
           path: |
