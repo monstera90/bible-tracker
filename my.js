@@ -1,6 +1,7 @@
 /* ===========================================================================
    my.js
    Основная логика приложения «График чтения Библии»
+    Версия: 201.2 (21.12) — книги не доходили до компьютера Windows: у канала `books` не было `lacks`, и когда обмен начинал телефон, компьютер сам за книгами не шёл. Плюс `bookpoke` больше не теряется при идущем обмене. Откат: my.js 201.1.
     Версия: 201.1 (21.12) — Windows-клиент: кнопка полноэкранного режима убирает рамку окна (мост `setFullscreen`). Нужна новая сборка exe. Откат: my.js 201.0.
     Версия: 201.0 (21.12) — нажатие на неполученный файл задачи просит его по Wi-Fi и показывает причину задержки (`lanAskFileHint`). Нужны
     taskfiles.js 7.0, lansync.js 3.0, lanchannels.js 2.0, sw.js. Откат: my.js 200.8.
@@ -33573,7 +33574,7 @@ try{ if(localStorage.getItem("qrWidgets_v1") || stateHasWidgets()){ ensureItemCa
     // Порядок важен: каналы идут по очереди, и всё, что стоит раньше, задерживает всё, что позже. Книги и обновление APK докачивают целые файлы,
     // поэтому они в самом конце — раньше они стояли перед каналами файлов, и видео из задачи ждало их (197.2).
     var heavy = [
-      {name: "books", export: booksLanExport, ingest: booksLanIngest, followUp: booksLanFollowUp},
+      {name: "books", export: booksLanExport, ingest: booksLanIngest, followUp: booksLanFollowUp, lacks: booksLanLacks, files: true},
       {name: "bookget", passive: true, serve: booksLanServeGet},
       {name: "bookpoke", passive: true, serve: booksLanServePoke},
       {name: "apk", export: apkLanExport, ingest: apkLanIngest, followUp: apkLanFollowUp},
@@ -33858,6 +33859,21 @@ try{ if(localStorage.getItem("qrWidgets_v1") || stateHasWidgets()){ ensureItemCa
     });
   }
 
+  // Сосед сам пришёл со списком, а каких-то его книг здесь нет: lansync.js (noticeLack) по этому ответу начинает нашу сверку —
+  // докачивает только начавшая сторона. Отбор тот же, что в booksLanFollowUp.
+  function booksLanLacks(remote){
+    if(!isBooksLanEnabled() || !remote || remote.off || !remote.files || typeof remote.files !== "object") return Promise.resolve([]);
+    return getBooksDirHandle().then(loadBooksManifest).then(function(manifest){
+      var stamps = booksLanReadStamps(), myLim = lanMyFileLimit();
+      return Object.keys(remote.files).filter(function(h){
+        var f = remote.files[h], st = stamps[h];
+        if(!booksLanIsHash(h) || manifest[h] || !f || !booksLanSafeName(f.n)) return false;
+        if(st && st.d && (Number(st.t || 0)) >= (Number(f.t || 0))) return false;
+        return !((Number(f.s) || 0) > myLim);
+      });
+    });
+  }
+
   // Только у инициатора, после обмена списками: докачать недостающее у соседа; если у нас есть то, чего нет у него, — попросить сверить.
   // Сбой сети (запрос не дошёл) обрывает сверку; сбой разбора или записи одной книги — только в журнал, остальные идут дальше.
   function booksLanFollowUp(remote, ctx){
@@ -33951,7 +33967,7 @@ try{ if(localStorage.getItem("qrWidgets_v1") || stateHasWidgets()){ ensureItemCa
   // Ответ на `bookpoke`: у соседа есть то, чего нет у нас, — начинаем свою сверку с ним (и докачиваем сами)
   function booksLanServePoke(){
     if(!isBooksLanEnabled()) return Promise.resolve({off: true});
-    try{ if(lanSyncCtl) lanSyncCtl.scheduleSync(400); }catch(e){}
+    try{ if(lanSyncCtl) lanSyncCtl.scheduleSync(400, true, true); }catch(e){}
     return Promise.resolve({ok: true});
   }
 
