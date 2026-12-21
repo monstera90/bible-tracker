@@ -28,6 +28,12 @@
    Вне этого файла остаются: полноэкранный режим и цвет статус-бара (my.js), приём файлов из «Поделиться»
    (checkForSharedFile в my.js).
    =========================================================================== */
+// Windows (клиент и браузер ноутбука): класс lt-win и порог четырёх колонок задач (modals.css, my.js, desk.js).
+if (/Windows NT/i.test(navigator.userAgent)) {
+  document.documentElement.classList.add("lt-win");
+  window.LT_FOUR_COLS_FROM = 1240;
+}
+
 (function () {
   "use strict";
 

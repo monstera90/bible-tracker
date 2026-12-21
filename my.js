@@ -13559,7 +13559,7 @@
   var taskOrientScrollTimer = null;
   function taskOrientCols(){
     var w = window.innerWidth || document.documentElement.clientWidth || 0;
-    return w >= 1576 ? 4 : (w >= 1182 ? 3 : (w >= 788 ? 2 : 1));
+    return w >= (window.LT_FOUR_COLS_FROM || 1576) ? 4 : (w >= 1182 ? 3 : (w >= 788 ? 2 : 1));
   }
   function taskOrientTab(){
     var tab = currentSettingsTab;
@@ -33748,7 +33748,7 @@ try{ if(localStorage.getItem("qrWidgets_v1") || stateHasWidgets()){ ensureItemCa
   // Новая метка на этом устройстве: строго новее прежней (иначе «добавлена» сразу после «удалена» в ту же миллисекунду проиграла бы)
   function booksLanStamp(hash, dead, atLeast){
     var m = booksLanReadStamps(), prev = m[hash];
-    var t = Math.max(Date.now(), prev ? (prev.t | 0) + 1 : 0, atLeast | 0);
+    var t = Math.max(Date.now(), prev ? (Number(prev.t || 0)) + 1 : 0, Number(atLeast) || 0);
     m[hash] = {t: t, d: dead ? 1 : 0};
     booksLanWriteStamps(m);
     return t;
@@ -33756,7 +33756,7 @@ try{ if(localStorage.getItem("qrWidgets_v1") || stateHasWidgets()){ ensureItemCa
   // Метка с чужим временем (узнали о чужом удалении / приняли книгу)
   function booksLanSetStamp(hash, t, dead){
     var m = booksLanReadStamps();
-    m[hash] = {t: t | 0, d: dead ? 1 : 0};
+    m[hash] = {t: Number(t) || 0, d: dead ? 1 : 0};
     booksLanWriteStamps(m);
   }
   function booksLanFileSize(dir, name){
@@ -33794,11 +33794,11 @@ try{ if(localStorage.getItem("qrWidgets_v1") || stateHasWidgets()){ ensureItemCa
             if(size < 0) return; // в манифесте есть, а файла нет — не предлагаем
             if(!lanFileSizeAllowed(size)) return; // Андроид 10 и ниже, галочка про файлы больше 10 МБ выключена — не предлагаем
             var st = stamps[h];
-            files[h] = {n: manifest[h], s: size, t: (st && !st.d) ? (st.t | 0) : 0};
+            files[h] = {n: manifest[h], s: size, t: (st && !st.d) ? (Number(st.t || 0)) : 0};
           });
         })).then(function(){
           Object.keys(stamps).forEach(function(h){
-            if(booksLanIsHash(h) && stamps[h] && stamps[h].d && !files[h]) dead[h] = {t: stamps[h].t | 0};
+            if(booksLanIsHash(h) && stamps[h] && stamps[h].d && !files[h]) dead[h] = {t: Number(stamps[h].t || 0)};
           });
           var lim = lanMyFileLimit();
           return {v: 1, files: files, dead: dead, max: isFinite(lim) ? lim : 0}; // max: до какого размера принимаем (0 — без предела)
@@ -33815,14 +33815,14 @@ try{ if(localStorage.getItem("qrWidgets_v1") || stateHasWidgets()){ ensureItemCa
       var stamps = booksLanReadStamps(), removed = 0, chain = Promise.resolve();
       Object.keys(data.dead).forEach(function(h){
         if(!booksLanIsHash(h) || !data.dead[h]) return;
-        var t = data.dead[h].t | 0, st = stamps[h], localT = st ? (st.t | 0) : 0;
+        var t = Number(data.dead[h].t || 0), st = stamps[h], localT = st ? (Number(st.t || 0)) : 0;
         if(manifest[h]){
           if(t < localT) return; // у нас книга добавлена позже, чем её там удалили
           chain = chain.then(function(){ return deleteBookFileLocal(h, manifest[h]); }).then(function(){
             booksLanSetStamp(h, t, 1);
             removed++;
           });
-        } else if(!st || (st.t | 0) < t){
+        } else if(!st || (Number(st.t || 0)) < t){
           booksLanSetStamp(h, t, 1);
         }
       });
@@ -33847,14 +33847,14 @@ try{ if(localStorage.getItem("qrWidgets_v1") || stateHasWidgets()){ ensureItemCa
           var f = rf[h];
           if(!booksLanIsHash(h) || manifest[h] || !f || !booksLanSafeName(f.n)) return;
           var st = stamps[h];
-          if(st && st.d && (st.t | 0) >= (f.t | 0)) return; // мы удалили позже (или одновременно)
+          if(st && st.d && (Number(st.t || 0)) >= (Number(f.t || 0))) return; // мы удалили позже (или одновременно)
           if((Number(f.s) || 0) > Math.min(myLim, srcLim)) return; // больше нашего предела (Андроид 10 и ниже без галочки) или сосед такое не отдаёт
           pull.push(h);
         });
         var checkPoke = Object.keys(manifest).filter(function(h){
           if(!booksLanIsHash(h) || rf[h]) return false;
-          var st = stamps[h], myT = (st && !st.d) ? (st.t | 0) : 0;
-          return !(rd[h] && (rd[h].t | 0) >= myT);
+          var st = stamps[h], myT = (st && !st.d) ? (Number(st.t || 0)) : 0;
+          return !(rd[h] && (Number(rd[h].t || 0)) >= myT);
         });
         var got = 0;
         function pullOne(h){
@@ -33865,7 +33865,7 @@ try{ if(localStorage.getItem("qrWidgets_v1") || stateHasWidgets()){ ensureItemCa
               if(hex !== h) throw new Error("хэш книги не совпал");
               return saveBookFile(booksLanSafeName(f.n), bytes);
             }).then(function(){
-              booksLanSetStamp(h, f.t | 0, 0);
+              booksLanSetStamp(h, Number(f.t || 0), 0);
               got++;
             });
           }).catch(function(e){
@@ -33956,7 +33956,7 @@ try{ if(localStorage.getItem("qrWidgets_v1") || stateHasWidgets()){ ensureItemCa
     try{
       if(!LAN_FILE_KINDS[kind] || typeof hash !== "string" || !hash) return;
       var m = lanFileStampsRead(kind), prev = m[hash];
-      m[hash] = {t: Math.max(Date.now(), prev ? (prev.t | 0) + 1 : 0), d: dead ? 1 : 0};
+      m[hash] = {t: Math.max(Date.now(), prev ? Number(prev.t || 0) + 1 : 0), d: dead ? 1 : 0};
       lanFileStampsWrite(kind, m);
       lanSyncSoon(true, true); // новый/удалённый файл: просьба не теряется, даже если с соседом как раз идёт обмен
     }catch(e){}

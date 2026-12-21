@@ -29,6 +29,9 @@
     return chain;
   }
 
+  // Метки — миллисекунды: «| 0» обрезал бы их до 32 бит (отрицательные и перемешанные по порядку)
+  function ms(x) { return Number(x) || 0; }
+
   // ======================= записи с метками времени =======================
   // o: name — имя канала (латиница/цифры); isEnabled() — можно ли обмениваться; index() → {id: [t, удалено 0|1]};
   //    get(ids) → [запись {id, t, ...}]; put(записи) → Promise (запись применяет только если её метка больше своей);
@@ -147,14 +150,14 @@
     // Метки: новая метка на этом устройстве строго новее прежней
     function stamp(hash, dead) {
       var m = o.readStamps() || {}, prev = m[hash];
-      var t = Math.max(now(), prev ? (prev.t | 0) + 1 : 0);
+      var t = Math.max(now(), prev ? ms(prev.t) + 1 : 0);
       m[hash] = { t: t, d: dead ? 1 : 0 };
       o.writeStamps(m);
       return t;
     }
     function setStamp(hash, t, dead) {
       var m = o.readStamps() || {};
-      m[hash] = { t: t | 0, d: dead ? 1 : 0 };
+      m[hash] = { t: ms(t), d: dead ? 1 : 0 };
       o.writeStamps(m);
     }
 
@@ -166,10 +169,10 @@
         Object.keys(manifest).forEach(function (h) {
           if (!o.isHash(h) || !o.safeName(manifest[h])) return;
           var st = stamps[h];
-          files[h] = { n: manifest[h], t: (st && !st.d) ? (st.t | 0) : 0 };
+          files[h] = { n: manifest[h], t: (st && !st.d) ? ms(st.t) : 0 };
         });
         Object.keys(stamps).forEach(function (h) {
-          if (o.isHash(h) && stamps[h] && stamps[h].d && !files[h]) dead[h] = { t: stamps[h].t | 0 };
+          if (o.isHash(h) && stamps[h] && stamps[h].d && !files[h]) dead[h] = { t: ms(stamps[h].t) };
         });
         var lim = myLimit();
         return { v: 1, files: files, dead: dead, max: isFinite(lim) ? lim : 0 };
@@ -184,14 +187,14 @@
         var stamps = o.readStamps() || {}, removed = 0;
         return seq(Object.keys(data.dead), function (h) {
           if (!o.isHash(h) || !data.dead[h]) return null;
-          var t = data.dead[h].t | 0, st = stamps[h], localT = st ? (st.t | 0) : 0;
+          var t = ms(data.dead[h].t), st = stamps[h], localT = st ? ms(st.t) : 0;
           if (manifest[h]) {
             if (t < localT) return null;
             return Promise.resolve(o.adapter().removeLocal(h, manifest[h])).then(function () {
               setStamp(h, t, 1); removed++;
             });
           }
-          if (!st || (st.t | 0) < t) setStamp(h, t, 1);
+          if (!st || ms(st.t) < t) setStamp(h, t, 1);
           return null;
         }).then(function () {
           if (removed) { log('LAN ' + o.name + ': удалено по сигналу соседа: ' + removed); changed(); }
@@ -211,13 +214,13 @@
           var f = rf[h];
           if (!o.isHash(h) || manifest[h] || !f || !o.safeName(f.n)) return;
           var st = stamps[h];
-          if (st && st.d && (st.t | 0) >= (f.t | 0)) return;
+          if (st && st.d && ms(st.t) >= ms(f.t)) return;
           pull.push(h);
         });
         Object.keys(manifest).forEach(function (h) {
           if (!o.isHash(h) || rf[h] || !o.safeName(manifest[h])) return;
-          var st = stamps[h], myT = (st && !st.d) ? (st.t | 0) : 0;
-          if (rd[h] && (rd[h].t | 0) >= myT) return;
+          var st = stamps[h], myT = (st && !st.d) ? ms(st.t) : 0;
+          if (rd[h] && ms(rd[h].t) >= myT) return;
           needPoke = true;
         });
         var got = 0, gotNames = [];
@@ -234,7 +237,7 @@
           function write(bytes) { return Promise.resolve(sink.write(bytes)); }
           return Promise.resolve(o.pullStream(ctx, o.name + 'get', { h: h }, { begin: begin, write: write })).then(function (ok) {
             if (!ok) { if (sink) { try { sink.abort(); } catch (e) { /* ignore */ } } return null; }
-            return Promise.resolve(sink.finish()).then(function () { setStamp(h, f.t | 0, 0); got++; gotNames.push(o.safeName(f.n)); });
+            return Promise.resolve(sink.finish()).then(function () { setStamp(h, ms(f.t), 0); got++; gotNames.push(o.safeName(f.n)); });
           }).catch(function (e) {
             if (sink) { try { sink.abort(); } catch (e2) { /* ignore */ } }
             throw e;
@@ -257,7 +260,7 @@
             return okP.then(function (ok) {
               if (!ok) throw new Error('хэш не совпал');
               return o.adapter().saveIncoming(h, o.safeName(f.n), bytes);
-            }).then(function () { setStamp(h, f.t | 0, 0); got++; gotNames.push(o.safeName(f.n)); });
+            }).then(function () { setStamp(h, ms(f.t), 0); got++; gotNames.push(o.safeName(f.n)); });
           }).catch(function (e) {
             if (e && e.lanNet) throw e; // связь оборвалась — сверка прерывается
             log('LAN ' + o.name + ': не удалось принять «' + f.n + '» — ' + errText(e));

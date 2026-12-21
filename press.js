@@ -99,3 +99,39 @@
     emulated: emulated
   };
 })();
+
+// Ползунки размера (шрифта, значков, карточек) мышью. На них стоит preventDefault на mousedown, чтобы не уводить фокус из
+// правимого поля, — в Chromium (Windows) это отключает и само перетаскивание. Поэтому мышь ведём сами; касания — как были.
+(function(){
+  var SEL = "input.fontsize-bar-range, input.task-iconsize-range";
+  var drag = null;
+  function num(v, d){ var n = parseFloat(v); return isFinite(n) ? n : d; }
+  function move(x){
+    var r = drag.getBoundingClientRect(), thumb = 20;
+    var min = num(drag.min, 0), max = num(drag.max, 100), step = num(drag.step, 1) || 1;
+    var k = Math.max(0, Math.min(1, (x - r.left - thumb / 2) / Math.max(1, r.width - thumb)));
+    if(getComputedStyle(drag).direction === "rtl") k = 1 - k;
+    var before = drag.value;
+    drag.value = String(Math.round((min + Math.round(k * (max - min) / step) * step) * 1000) / 1000);
+    if(drag.value !== before) drag.dispatchEvent(new Event("input", { bubbles: true }));
+  }
+  function stop(){
+    if(!drag) return;
+    var el = drag;
+    drag = null;
+    el.dispatchEvent(new Event("change", { bubbles: true }));
+  }
+  document.addEventListener("mousedown", function(e){
+    var t = e.target;
+    if(e.button !== 0 || !t || !t.matches || !t.matches(SEL) || window.LTPress.emulated()) return;
+    e.preventDefault();
+    drag = t;
+    move(e.clientX);
+  }, true);
+  document.addEventListener("mousemove", function(e){
+    if(!drag) return;
+    if(!(e.buttons & 1)){ stop(); return; }
+    move(e.clientX);
+  }, true);
+  document.addEventListener("mouseup", stop, true);
+})();

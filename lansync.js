@@ -1,4 +1,5 @@
 // lansync.js
+// Версия: 2.1 (21.12) — зависший канал не останавливает остальные (картинки и книги идут в конце очереди). Откат: lansync.js 2.0.
 // Версия: 2.0 (18.12)
 // Версия: 1.5 (15.12) — файлы задач (видео и др.) доходили до другого устройства долго, хотя сама задача с квадратиком файла уже появилась. Причины: (1) обмен с соседом идёт цепочкой каналов по порядку, а каналы файлов стояли в самом конце — после полного обмена state/задачами/заметками, после книг и обновления APK (те докачивают целые файлы); просьба «принеси файл» (`want()`, `poke` соседа, новый файл) ждала всю цепочку; (2) просьбы `want()` разрежались вдвое при каждой попытке (20 с, 40 с … до 10 минут) и после неудачной первой попытки следующая могла прийти через минуты. Теперь: у канала может быть `files: true`; если обмен просили ради файла (`want()` или `scheduleSync(задержка, force, true)` — новый файл, `poke`), каналы с `files` идут первыми, остальные — следом, как раньше; предел паузы между просьбами `want()` — 1 минута (окно ожидания всё равно 3 минуты). Откат: lansync.js 1.4.
 // Версия: 1.4 (11.12) — файлы (видео, картинки) доходили до второго устройства, только когда на первом открывали приложение. Причины: (1) просьба «сверься» (после добавления файла, `poke` от соседа), пришедшая во время уже идущей сверки с тем же устройством, молча терялась (`syncAll` пропускал занятое устройство), а следующая плановая сверка была через минуту, причём «сошедшееся» устройство плановой не считалось; (2) просьба, пришедшая во время приёма чужих данных, тоже терялась; (3) принимающее устройство само никогда не шло за файлом, который упомянут в тексте задачи, но ещё не лежит у него. Теперь: `scheduleSync(задержка, force)` ставит метку «есть неотданное» (`dirtyAt`): пока сверка с устройством не началась ПОСЛЕ метки, оно считается «пора» (опрос раз в 5 с) и после занятого обмена сверка повторяется сразу; `force` не гасится приёмом чужих данных; `want()` — «в задаче есть файл, которого нет у меня»: сверка со всеми найденными и с теми, кто найдётся в ближайшие 3 минуты, не чаще раза в 20 с (при повторных безрезультатных просьбах интервал растёт до 10 мин), `wantResolved()` — файл пришёл, интервал сбрасывается. Откат: lansync.js 1.3.
@@ -48,6 +49,7 @@
   var DIRTY_WINDOW_MS = 30 * 60000; // сколько метка «есть неотданное» (dirtyAt) остаётся в силе для устройств, которые найдутся позже
   var WANT_WINDOW_MS = 3 * 60000;   // сколько после просьбы want() ждём устройства, которых пока не слышно (спят — оболочка их будит стуком)
   var WANT_GAP_MIN_MS = 20000;      // не чаще: просьба «нет файла» приходит при каждой отрисовке списка
+  var STALL_MS = 180000;          // канал без единого запроса столько времени — завис: идём дальше, не держим остальные
   var WANT_GAP_MAX_MS = 60000;      // было 10 минут: после неудачной первой попытки файл ждал следующей просьбы минутами
 
   function errText(e) { return e && e.message ? e.message : String(e); }
@@ -304,7 +306,7 @@
       order.forEach(function (ch) {
         if (ch.passive) return; // пассивные каналы (serve) только отвечают на чужие запросы
         if (channelRealm(ch) !== realm) return; // личные каналы — только своим устройствам, групповые — только участникам группы
-        chain = chain.then(function () { return exchangeChannel(peer, ch); }).catch(function (e) {
+        chain = chain.then(function () { return guarded(peer, ch); }).catch(function (e) {
           // 404: сосед прежней версии не знает этого канала — это не сбой связи (иначе сверка повторялась бы каждые 15 с)
           if (e && e.status === 404) { log('LAN: у ' + peer.id + ' нет канала «' + ch.name + '» (прежняя версия)'); return; }
           failed = failed || e;
@@ -331,8 +333,30 @@
       });
     }
 
-    function exchangeChannel(peer, ch) {
+    // Канал, который так и не завершился (зависло хранилище и т.п.), раньше оставлял устройство «занятым» навсегда:
+    // все следующие каналы (картинки «Стола», книги) не шли до перезапуска приложения.
+    function guarded(peer, ch) {
+      return new Promise(function (resolve, reject) {
+        var timer = null, done = false;
+        function touch() {
+          if (done) return;
+          if (timer) clearT(timer);
+          timer = setT(function () { done = true; reject(new Error('канал завис')); }, STALL_MS);
+        }
+        function end(fn, v) {
+          if (done) return;
+          done = true;
+          clearT(timer);
+          fn(v);
+        }
+        touch();
+        exchangeChannel(peer, ch, touch).then(function (v) { end(resolve, v); }, function (e) { end(reject, e); });
+      });
+    }
+
+    function exchangeChannel(peer, ch, touch) {
       return Promise.resolve(ch.export()).then(function (mine) {
+        touch();
         return request(peer.id, '/lan/' + ch.name, JSON.stringify({ v: 1, from: deps.getDeviceId(), data: mine }));
       }).then(function (text) {
         var msg = JSON.parse(text);
@@ -344,6 +368,7 @@
           var ctx = {
             peerId: peer.id,
             request: function (name, data) {
+              touch();
               return request(peer.id, '/lan/' + name, JSON.stringify({ v: 1, from: deps.getDeviceId(), data: data })).then(function (t) {
                 var m = JSON.parse(t);
                 if (!m || m.v !== 1) throw new Error('непонятный ответ');
@@ -358,11 +383,14 @@
 
     function ingest(ch, data) {
       applying++;
+      var open = true;
+      function fin() { if (open) { open = false; applying--; clearT(timer); } }
+      var timer = setT(fin, STALL_MS); // зависший приём не должен навсегда гасить «изменилось — сверить»
       return Promise.resolve().then(function () { return ch.ingest(data); }).then(function (r) {
-        applying--;
+        fin();
         return r;
       }, function (e) {
-        applying--;
+        fin();
         throw e;
       });
     }

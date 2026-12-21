@@ -2182,6 +2182,12 @@
     .task-grid-list{ grid-template-columns:repeat(4, minmax(0,1fr)); }
     .task-grid-list .task-row:nth-child(-n+4){ border-top:none; }
   }
+  /* Ноутбук с Windows (класс lt-win ставит native-shell.js): четыре колонки уже от 1240 px. Планшет Android сюда не попадает. */
+  @media (min-width:1240px){
+    html.lt-win .task-grid-list{ grid-template-columns:repeat(4, minmax(0,1fr)); }
+    html.lt-win .task-grid-list .task-row:nth-child(-n+4){ border-top:none; }
+    html.lt-win .task-grid-list .task-row.task-row-card:nth-child(4){ padding-top:6px; }
+  }
 
   /* Приклеена к правому нижнему углу окна настроек и не уезжает при
      прокрутке списка задач, т.к. лежит вне #settingsTabContent
