@@ -1,5 +1,5 @@
 /* hotkeys.js
-   Версия: 2.0 (21.12)
+   Версия: 2.1 (21.12)
    Версия: 1.7 (15.12) — Ctrl+N на экране «Все задачи проекта»: новая задача проекта. Там своя кнопка «+» (`#taskProjectCreateFab`, my.js `openTaskNextPicker`; общая `#taskAddFab` на этом экране скрыта), и клавиша её не находила — ничего не происходило. Теперь нажимается именно она, как пальцем (новая задача привязана к проекту, прокрутка к ней, фокус); работает и когда курсор в строке задачи. Остальные экраны не менялись. Откат: hotkeys.js 1.6.
    Версия: 1.6 (06.12) — горячие клавиши с буквами (Ctrl+N, Ctrl+F) теперь работают и на русской/украинской раскладке: если `ev.key` не латинская буква/цифра, берётся физическая клавиша из `ev.code` (`keyOfEvent`). Раньше на «Столе» (и на вкладках задач) Ctrl+N при включённой кириллице приходил как «ctrl+т», не находился в реестре и ничего не делал. Откат: hotkeys.js 1.5.
    Версия: 1.5 (06.12) — Ctrl+N на вкладке «Стол»: новая задача (нажимает кнопку «Новая задача» `#deskNewTaskBtn`, как палец; desk.js 14.0). Работает и когда на столе выбрана карточка (при выборе панель с кнопкой скрыта, поэтому видимость кнопки не проверяется — достаточно, что стол на экране) и когда курсор в карточке задачи; пока на столе открыто окно (выбор карточки, выбор задачи, ввод текста) — клавиша ничего не делает. Откат: hotkeys.js 1.4.
@@ -234,19 +234,25 @@
   // WebView2/Chromium присылает щипок тачпада как wheel с ctrlKey (так же приходит Ctrl+колесо). Превращаем его в касание двумя
   // «пальцами» под курсором — тогда работают те же обработчики щипка, что и на сенсорном экране (стол, окно книги, PDF и т. д.).
   // Кто обрабатывает такой wheel сам (календарь, фоторедактор, просмотр картинки), вызывает preventDefault — их не трогаем.
-  if(/Windows/i.test(navigator.userAgent) && typeof window.Touch === "function" && typeof window.TouchEvent === "function"){
+  // Касания — обычные события с полями touches/changedTouches: на ПК без сенсорного экрана Touch и TouchEvent в Chromium не существует.
+  if(/Windows/i.test(navigator.userAgent)){
     var GAP = 100;        // начальное расстояние между «пальцами», px
     var IDLE_MS = 220;    // столько тишины — жест окончен
     var pinch = null;     // { el, x, y, s, used, timer, ids }
     var nextId = 9000;
+    var inApp = function(){ return !!window.LifeTrackerWin; };
 
     var finger = function(p, i, x){
-      return new Touch({ identifier: p.ids[i], target: p.el, clientX: x, clientY: p.y, pageX: x + window.scrollX, pageY: p.y + window.scrollY, screenX: x, screenY: p.y });
+      return { identifier: p.ids[i], target: p.el, clientX: x, clientY: p.y, pageX: x + window.scrollX, pageY: p.y + window.scrollY, screenX: x, screenY: p.y, radiusX: 1, radiusY: 1, force: 1 };
     };
     var pair = function(p){ var h = GAP * p.s / 2; return [finger(p, 0, p.x - h), finger(p, 1, p.x + h)]; };
     // true — обработчик вызвал preventDefault, то есть жест кому-то нужен
     var send = function(p, type, touches, changed){
-      return !p.el.dispatchEvent(new TouchEvent(type, { bubbles: true, cancelable: true, composed: true, touches: touches, targetTouches: touches, changedTouches: changed }));
+      var ev = new Event(type, { bubbles: true, cancelable: true, composed: true });
+      var def = function(k, v){ try{ Object.defineProperty(ev, k, { value: v }); }catch(err){} };
+      def("touches", touches); def("targetTouches", touches); def("changedTouches", changed);
+      def("ctrlKey", false); def("shiftKey", false); def("altKey", false); def("metaKey", false);
+      return !p.el.dispatchEvent(ev);
     };
     var finish = function(){
       var p = pinch;
@@ -258,6 +264,7 @@
 
     window.addEventListener("wheel", function(e){
       if(!e.ctrlKey || e.defaultPrevented){ finish(); return; }
+      if(inApp()) e.preventDefault(); // в приложении щипок и Ctrl+колесо не должны менять масштаб всей страницы
       var p = pinch;
       if(!p){
         var el = document.elementFromPoint(e.clientX, e.clientY);
@@ -274,12 +281,17 @@
       p.s = Math.max(0.1, Math.min(10, p.s * Math.exp(-dy * 0.01)));
       var now = pair(p);
       if(send(p, "touchmove", now, now)) p.used = true;
-      // в приложении не даём увеличиться всей странице; в обычном браузере — только там, где щипок кому-то нужен
-      if(p.used || window.LifeTrackerWin) e.preventDefault();
+      // в обычном браузере браузерный масштаб гасим только там, где щипок кому-то нужен
+      if(p.used) e.preventDefault();
       clearTimeout(p.timer);
       p.timer = setTimeout(finish, IDLE_MS);
     }, { passive: false });
     window.addEventListener("mousedown", finish, true);
     window.addEventListener("blur", finish);
+    // масштаб страницы клавишами (Ctrl + «+», «−», «0») в приложении не нужен
+    window.addEventListener("keydown", function(e){
+      if(!inApp() || !e.ctrlKey || e.altKey) return;
+      if(e.key === "+" || e.key === "=" || e.key === "-" || e.key === "_" || e.key === "0" || e.code === "NumpadAdd" || e.code === "NumpadSubtract") e.preventDefault();
+    }, true);
   }
 })();

@@ -1,4 +1,4 @@
-// Версия: 1.17 (21.12) — полноэкранный режим без рамки окна (fullscreen.rs, метод setFullscreen). Откат: main.rs 1.16 (вместе с bridge.rs 1.0 и Cargo.toml 0.11.0).
+// Версия: 1.18 (21.12)
 // Версия: 1.16 (21.12) — вкладки-сайты ряда «Интернет» (usertabs.rs, window.LifeTrackerWinUtab); буфер обмена для кругового меню. Откат: main.rs 1.15 (и Cargo.toml 0.10.0).
 // Версия: 1.15 (21.12) — этап 6, шаг 6: claude_health.rs; без WebView2 — окно с объяснением вместо тихого выхода. Откат: main.rs 1.14.
 // Версия: 1.14 (21.12) — этап 6, шаг 5: autocommit.rs, github.rs, claude_files.rs. Откат: main.rs 1.11 (вместе с claude.rs 1.3).
@@ -498,6 +498,8 @@ fn main() -> wry::Result<()> {
     });
 
     let webview = WebViewBuilder::with_web_context(&mut context)
+        // Щипок тачпада и Ctrl+колесо доходят до страницы (wheel с ctrlKey) только при включённом масштабе WebView2; сам масштаб страницы гасит hotkeys.js
+        .with_hotkeys_zoom(true)
         // F12 / Ctrl+Shift+I / правая кнопка -> «Проверить»: консоль нужна для отладки моста, пока приложение в разработке.
         .with_devtools(true)
         .with_initialization_script(bridge::INIT_SCRIPT)
