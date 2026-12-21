@@ -1,3 +1,5 @@
+// Версия: 1.1 (21.12) — таймеры карточек и помодоро (этап 5): ntTimerSet / ntTimerCancel, записи «tm:…» переживают замену списка напоминаний,
+// тост показывается и при открытом окне (страница сама в конце таймера не сигналит). Откат: notify.rs 1.0.
 // Версия: 1.0 (20.12) — уведомления и фон Windows-клиента (PLAN_WINDOWS.md, этап 3). Аналог NotifyStore.kt + ReminderScheduler.kt + NotifyHelper.kt +
 // NotifyReceiver.kt + GroupWatcher.kt из Android-оболочки, без Android:
 //  - хранилище (notify.json в папке приложения): снимок напоминаний от страницы, «уже сработавшие», очередь действий (кнопки «Готово»/«Завтра» и клики),
@@ -221,7 +223,14 @@ pub fn reminder_texts(r: &Reminder, now: i64) -> (String, String) {
         r.text.clone()
     };
     let body = if now - r.at > LATE_MS { format!("{}\n({})", text, format_when(r.at)) } else { text };
-    ("Напоминание".to_string(), body)
+    let title = if r.id.starts_with("tm:pomo") {
+        "Помодоро"
+    } else if r.id.starts_with("tm:") {
+        "Таймер"
+    } else {
+        "Напоминание"
+    };
+    (title.to_string(), body)
 }
 
 // ------------------------------------------------------------------ хранилище
@@ -294,7 +303,11 @@ impl NotifyStore {
     pub fn set_reminders_json(&self, json: &str) -> bool {
         match parse_reminders(json) {
             Some(list) => {
-                self.update(|st| st.reminders = list);
+                self.update(|st| {
+                    // таймеры («tm:…») заводятся отдельно, снимок напоминаний их не трогает
+                    st.reminders.retain(|r| r.id.starts_with("tm:"));
+                    st.reminders.extend(list);
+                });
                 true
             }
             None => false,
@@ -714,8 +727,13 @@ impl Notifier {
         }
         let can_show = !self.foreground.load(Ordering::SeqCst);
         for d in due {
-            let shown = can_show && self.post_reminder(&d.reminder, now);
-            self.store.mark_fired(&d.reminder.id, d.mark_at, shown);
+            let timer = d.reminder.id.starts_with("tm:");
+            let shown = (can_show || timer) && self.post_reminder(&d.reminder, now);
+            // таймерам нет записи в «уже показано»: страница их не разбирает
+            self.store.mark_fired(&d.reminder.id, d.mark_at, shown && !timer);
+            if timer {
+                self.store.remove_reminder(&d.reminder.id);
+            }
             if let Some(next) = d.next_at {
                 self.store.update_reminder_at(&d.reminder.id, next);
             }
@@ -726,7 +744,7 @@ impl Notifier {
         let (title, body) = reminder_texts(r, now);
         // «✓ Готово» и «Завтра» — только у задач; у карточек (id «card:<id>») их нет: клик ведёт к карточке в сетке
         let buttons: Vec<(String, String)> =
-            if r.id.starts_with("card:") { Vec::new() } else { vec![("✓ Готово".to_string(), "done".to_string()), ("Завтра".to_string(), "tomorrow".to_string())] };
+            if r.id.starts_with("card:") || r.id.starts_with("tm:") { Vec::new() } else { vec![("✓ Готово".to_string(), "done".to_string()), ("Завтра".to_string(), "tomorrow".to_string())] };
         let me = Arc::clone(self);
         let (id, at) = (r.id.clone(), r.at);
         let cb: Arc<dyn Fn(Option<String>) + Send + Sync> = Arc::new(move |arg| me.on_reminder_activated(&id, at, arg.as_deref().unwrap_or("")));
@@ -735,6 +753,10 @@ impl Notifier {
 
     /// Кнопка «Готово»/«Завтра» или клик по тосту (порт NotifyReceiver.handleButton).
     fn on_reminder_activated(&self, id: &str, original_at: i64, arg: &str) {
+        if id.starts_with("tm:") {
+            (self.outbound)(Outbound::ShowWindow);
+            return;
+        }
         match arg {
             "done" => {
                 self.store.remove_reminder(id);
@@ -823,6 +845,8 @@ impl Notifier {
                 | "ntTakeFired"
                 | "ntTakeActions"
                 | "ntCancel"
+                | "ntTimerSet"
+                | "ntTimerCancel"
                 | "ntPostGroup"
                 | "ntSetGroupWatch"
                 | "ntTakeGroupSeen"
@@ -863,6 +887,25 @@ impl Notifier {
                     })
                     .to_string(),
                 ))
+            }
+            "ntTimerSet" => {
+                let id = s(args, 0);
+                let at = args.get(1).and_then(|v| v.as_f64()).unwrap_or(0.0) as i64;
+                if !id.starts_with("tm:") || at <= 0 {
+                    return Ok(json!(false));
+                }
+                self.store.add_reminder(Reminder { id: id.to_string(), at, text: s(args, 2).to_string(), repeat_days: 0, repeat_kind: String::new() });
+                self.wake_scheduler();
+                Ok(json!(true))
+            }
+            "ntTimerCancel" => {
+                let id = s(args, 0);
+                // наступивший, но ещё не показанный тост не снимаем: страница переключает фазу в тот же миг
+                let now = now_ms();
+                if id.starts_with("tm:") && self.store.snapshot().0.iter().any(|r| r.id == id && r.at > now) {
+                    self.store.remove_reminder(id);
+                }
+                Ok(json!(true))
             }
             "ntTakeFired" => Ok(Value::String(self.store.take_fired_json())),
             "ntTakeActions" => Ok(Value::String(self.store.take_actions_json())),
@@ -925,6 +968,8 @@ const NOTIFY_SCRIPT: &str = r#"
     takeNotifyActions: function () { return str("ntTakeActions", [], "[]"); },
     takeGroupSeen: function () { return str("ntTakeGroupSeen", [], "[]"); },
     cancelReminderNotification: function (id) { try { call("ntCancel", [String(id)]); } catch (e) {} },
+    setTimer: function (id, at, text) { return bool("ntTimerSet", [String(id), Number(at), String(text)]); },
+    cancelTimer: function (id) { return bool("ntTimerCancel", [String(id)]); },
     postGroupTaskNotification: function (title, body, taskId, many) { return bool("ntPostGroup", [String(title), String(body), String(taskId), !!many]); },
     setGroupWatch: function (json) { return bool("ntSetGroupWatch", [String(json || "")]); },
     requestNotifyPermission: function () {},

@@ -1,5 +1,8 @@
 /* ===========================================================================
    pomodoro.js
+   Версия: 3.1 (21.12) — Windows-клиент (windows/, этап 5): там нет LifeTrackerNative, поэтому тот же мост помодоро собран здесь же на странице
+   (`makeWinBridge`, переходы как в PomodoroTimer.kt), состояние в localStorage, тосты конца фазы показывает оболочка (LifeTrackerWinNotify.setTimer).
+   В APK и браузере ничего не меняется. Откат: pomodoro.js 3.0.
    Версия: 3.0 (05.12) — вкладки «Помодоро» (set2s_16) больше нет: помодоро — карточка в «QR-кодах» (itemcards.js, тип `pomodoro`, форма с
    интервалами, «Таймер» → «Помодоро» в меню «+»). Настройки (название, работа, короткий и длинный перерыв, циклов до длинного) лежат в самой карточке,
    поэтому ходят через облако и попадают в экспорт; прежние `pomodoroCfg_v1` не используются. Этот модуль остался оболочкой над мостом Android:
@@ -43,13 +46,131 @@
   var lastForcePoll = 0;
   var stopArmedAt = 0;
 
+  // ---------- мост Windows-клиента (на странице) ----------
+  var winBridge = null;
+  function makeWinBridge(){
+    var KEY = "pomodoroWinState_v1", DONE = "pomodoroWinDone_v1", MIN = 60000, PLUS = 5 * MIN;
+    function read(k, d){ try{ return JSON.parse(localStorage.getItem(k)) || d; }catch(e){ return d; } }
+    function write(k, v){ try{ localStorage.setItem(k, JSON.stringify(v)); }catch(e){} }
+    var s = read(KEY, { active: false });
+
+    // тосты ставятся заранее: конец работы и конец следующего за ней перерыва
+    function toasts(){
+      var N = window.LifeTrackerWinNotify;
+      if(!N || typeof N.setTimer !== "function") return;
+      var run = s.active && s.running && s.phase !== "wait";
+      var isLong = s.phase === "long" || (s.phase === "work" && s.cycle % s.cycles === 0);
+      var rest = isLong ? s.longMin : s.shortMin;
+      var task = s.task ? "\n" + s.task : "";
+      if(run && s.phase === "work") N.setTimer("tm:pomo-work", s.endAt, "Работа закончена — перерыв " + rest + " мин" + task);
+      else N.cancelTimer("tm:pomo-work");
+      if(run) N.setTimer("tm:pomo-break", s.phase === "work" ? s.endAt + rest * MIN : s.endAt, "Перерыв закончился" + task);
+      else N.cancelTimer("tm:pomo-break");
+    }
+    function commit(){ write(KEY, s); toasts(); }
+    function record(at){
+      if(!s.active || s.phase !== "work" || !(s.phaseStart > 0) || at - s.phaseStart < MIN) return;
+      var arr = read(DONE, []), id = "po" + s.phaseStart;
+      if(arr.some(function(r){ return r.id === id; })) return;
+      arr.push({ id: id, task: s.task, start: s.phaseStart, end: at });
+      write(DONE, arr.slice(-200));
+    }
+    function phase(name, at, ms){
+      s.phase = name; s.running = true; s.totalMs = ms; s.leftMs = ms;
+      s.endAt = ms ? at + ms : 0; s.phaseStart = at; s.waitSince = name === "wait" ? at : 0; s.flashUntil = 0;
+    }
+    // догнать все фазы, срок которых уже вышел (окно было свёрнуто, компьютер спал)
+    function advance(){
+      var now = Date.now(), changed = false;
+      for(var i = 0; i < 8 && s.active && s.running && s.phase !== "wait" && s.endAt <= now; i++){
+        var at = s.endAt;
+        if(s.phase === "work"){
+          record(at);
+          var isLong = s.cycle % s.cycles === 0;
+          phase(isLong ? "long" : "short", at, (isLong ? s.longMin : s.shortMin) * MIN);
+          s.flashUntil = at + 3000;
+        }else{
+          s.cycle = s.phase === "long" ? 1 : s.cycle + 1;
+          phase("wait", at, 0);
+        }
+        changed = true;
+      }
+      if(changed) commit();
+    }
+    function state(){ advance(); return JSON.stringify(s); }
+
+    var api = {
+      pomodoroStart: function(task, work, shortM, longM, cycles){
+        advance();
+        record(Date.now());
+        s = { active: true, task: String(task || "").trim().slice(0, 60), workMin: work, shortMin: shortM, longMin: longM, cycles: cycles, cycle: 1 };
+        phase("work", Date.now(), work * MIN);
+        commit();
+        return state();
+      },
+      pomodoroState: state,
+      pomodoroPause: function(){
+        advance();
+        if(s.active && s.phase !== "wait"){
+          if(s.running){ s.leftMs = Math.max(s.endAt - Date.now(), 0); s.running = false; s.flashUntil = 0; }
+          else{ s.endAt = Date.now() + s.leftMs; s.running = true; }
+          commit();
+        }
+        return state();
+      },
+      pomodoroPlus5: function(){
+        advance();
+        if(s.active && s.phase !== "wait"){
+          var now = Date.now();
+          if(s.phase !== "work" && s.running && now - s.phaseStart < MIN) phase("work", now, PLUS);
+          else{
+            s.totalMs += PLUS;
+            if(s.running) s.endAt += PLUS; else s.leftMs += PLUS;
+          }
+          commit();
+        }
+        return state();
+      },
+      pomodoroSkip: function(){
+        advance();
+        if(s.active && s.phase !== "work"){
+          if(s.phase !== "wait") s.cycle = s.phase === "long" ? 1 : s.cycle + 1;
+          phase("work", Date.now(), s.workMin * MIN);
+          commit();
+        }
+        return state();
+      },
+      pomodoroStop: function(){
+        advance();
+        record(s.running ? Math.min(Date.now(), s.endAt) : Date.now());
+        s.active = false; s.running = false;
+        commit();
+        return state();
+      },
+      pomodoroUi: function(){},
+      pomodoroTakeFinished: function(){ advance(); return JSON.stringify(read(DONE, [])); },
+      pomodoroAckFinished: function(json){
+        var ids = JSON.parse(json);
+        write(DONE, read(DONE, []).filter(function(r){ return ids.indexOf(r.id) < 0; }));
+      }
+    };
+    setInterval(function(){ advance(); drain(); }, 5000);
+    return api;
+  }
+  function shell(){
+    if(window.LifeTrackerNative) return window.LifeTrackerNative;
+    if(!window.LifeTrackerWin) return null;
+    if(!winBridge) winBridge = makeWinBridge();
+    return winBridge;
+  }
+
   function bridge(){
-    var b = window.LifeTrackerNative;
+    var b = shell();
     return (b && typeof b.pomodoroStart === "function" && typeof b.pomodoroState === "function") ? b : null;
   }
   // очередь законченных рабочих отрезков есть у оболочки с мостом ≥26
   function nativeDone(){
-    var b = window.LifeTrackerNative;
+    var b = shell();
     return (b && typeof b.pomodoroTakeFinished === "function" && typeof b.pomodoroAckFinished === "function") ? b : null;
   }
   function esc(s){
