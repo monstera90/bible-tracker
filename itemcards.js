@@ -1,5 +1,6 @@
 /* ===========================================================================
    itemcards.js
+   Версия: 58.4 (21.12) — Windows-клиент и браузер: запущенный таймер виден на самой карточке (отсчёт «М:СС» раз в секунду). Острова там нет, и до конца минуты лицо не менялось — казалось, что таймер не запускается. В Android — по-прежнему минуты. Откат: itemcards.js 58.3.
    Версия: 58.3 (21.12) — Windows-клиент: будильники работают через мост `LifeTrackerWinNotify` (notify.rs 2.0); в Android ничего не меняется. Откат: itemcards.js 58.2.
    Версия: 58.2 (21.12) — Windows-клиент: веб-таймер заводит и снимает тост оболочки (LifeTrackerWinNotify.setTimer/cancelTimer). Откат: itemcards.js 58.1.
    Версия: 58.1 (18.12) — палитра цвета карточек (`CARD_PALETTE_FAMILIES`): добавлены оттенки с палитр «30 shades of Ocean», «Purple» и «Blue» (Бирюзовые, Синие, Фиолетовые), которых не хватало; существующие цвета и сохранённые карточки не тронуты. Откат: itemcards.js 58.0.
@@ -1096,13 +1097,16 @@ var PENDING_CLIMB_KEY = "pendingScanClimb_v1"; // очередь «окно яр
     var info = timerInfo(runId(c)), total = c.seconds | 0;
     if(!info) return { num: timerNumText(total, false), frac: 1, key: "i", running: false, paused: false };
     var sec = Math.ceil(info.leftMs / 1000);
+    var live = !!getTimerApi().web; // Windows и браузер: острова нет, поэтому секунды идут прямо на карточке
     var frac = total > 0 ? Math.max(0, Math.min(1, info.leftMs / (total * 1000))) : 1;
     return {
-      num: timerNumText(sec, info.running), frac: frac,
-      key: (info.running ? "r" + (info.endAt || 0) : "p") + ":" + Math.ceil(sec / 60),
+      num: live ? formatTimer(sec) : timerNumText(sec, info.running), frac: frac,
+      key: (info.running ? "r" + (info.endAt || 0) : "p") + ":" + (live ? sec : Math.ceil(sec / 60)),
       running: !!info.running, paused: !info.running
     };
   }
+  // размер числа в кольце: «Ч:ММ:СС» длиннее остальных и должно помещаться внутрь кольца
+  function timerNumSize(num){ return num.length > 5 ? 14 : (num.length > 3 ? 20 : 29); }
   function timerArcAttrs(frac){
     var full = frac >= 0.999;
     return { dash: full ? "100 100" : (Math.max(0, frac) * 100).toFixed(2) + " 100", trackOpacity: full ? "0" : "0.3" };
@@ -1116,7 +1120,7 @@ var PENDING_CLIMB_KEY = "pendingScanClimb_v1"; // очередь «окно яр
     h += '<text x="50" y="18.4" font-size="10.8" text-anchor="middle" fill="#fff" font-weight="700"' + (tw > 86 ? ' textLength="86" lengthAdjust="spacingAndGlyphs"' : '') + ' font-family="\'Palatino Linotype\',Georgia,serif">' + escapeHtml(title) + '</text>';
     h += '<circle class="tf-track" cx="50" cy="59" r="' + TF_R + '" fill="none" stroke="#fff" stroke-width="3.8" stroke-opacity="' + a.trackOpacity + '"/>';
     h += '<circle class="tf-arc" cx="50" cy="59" r="' + TF_R + '" fill="none" stroke="#fff" stroke-width="3.8" pathLength="100" stroke-dasharray="' + a.dash + '" transform="rotate(-90 50 59)"/>';
-    h += '<text class="tf-num' + (st.paused ? ' paused' : '') + '" data-id="' + escapeHtml(c.id) + '" data-key="' + escapeHtml(st.key) + '" x="50" y="' + (59 + (num.length > 3 ? 20 : 29) * 0.355).toFixed(1) + '" font-size="' + (num.length > 3 ? 20 : 29) + '" text-anchor="middle" fill="#fff" font-family="sans-serif">' + escapeHtml(num) + '</text>';
+    h += '<text class="tf-num' + (st.paused ? ' paused' : '') + '" data-id="' + escapeHtml(c.id) + '" data-key="' + escapeHtml(st.key) + '" x="50" y="' + (59 + timerNumSize(num) * 0.355).toFixed(1) + '" font-size="' + timerNumSize(num) + '" text-anchor="middle" fill="#fff" font-family="sans-serif">' + escapeHtml(num) + '</text>';
     if(c.type === "pomodoro") h += '<text class="tf-cap" x="50" y="98" font-size="8.6" text-anchor="middle" fill="#fff" fill-opacity="0.9" font-family="sans-serif">' + escapeHtml(st.cap || "") + '</text>'; // подпись под кольцом: «25 · 5 мин» / «работа 2/4»
     return h + '</svg>';
   }
@@ -2479,6 +2483,7 @@ var PENDING_CLIMB_KEY = "pendingScanClimb_v1"; // очередь «окно яр
       }
     }
     return {
+      web: true, // острова нет — отсчёт по секундам показывает сама карточка (timerFaceState)
       start: function(id, title, sec){
         var o = read();
         o[id] = { id: id, title: title, durationMs: sec * 1000, running: true, endAt: Date.now() + sec * 1000, remainingMs: 0 };
@@ -2546,8 +2551,8 @@ var PENDING_CLIMB_KEY = "pendingScanClimb_v1"; // очередь «окно яр
       node.setAttribute("data-key", st.key);
       var num = st.num;
       node.textContent = num;
-      node.setAttribute("font-size", num.length > 3 ? 20 : 29);
-      node.setAttribute("y", (59 + (num.length > 3 ? 20 : 29) * 0.355).toFixed(1));
+      node.setAttribute("font-size", timerNumSize(num));
+      node.setAttribute("y", (59 + timerNumSize(num) * 0.355).toFixed(1));
       node.classList.toggle("paused", st.paused);
       var svg = node.parentNode, a = timerArcAttrs(st.frac);
       var arc = svg && svg.querySelector(".tf-arc"), track = svg && svg.querySelector(".tf-track");
@@ -2565,7 +2570,7 @@ var PENDING_CLIMB_KEY = "pendingScanClimb_v1"; // очередь «окно яр
       var active = updateTimerTexts();
       var visible = !!document.querySelector(".tf-num[data-id]");
       if(!active || !visible){ clearInterval(tickTimer); tickTimer = null; }
-    }, 1000);
+    }, getTimerApi().web ? 250 : 1000); // с секундами на карточке чаще, чтобы цифры не перескакивали
   }
   // после отрисовки сетки или показа карточки: подтянуть состояние и, если что-то идёт, запустить обновление цифр
   function syncTimersView(){
