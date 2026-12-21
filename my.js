@@ -1,6 +1,7 @@
 /* ===========================================================================
    my.js
    Основная логика приложения «График чтения Библии»
+    Версия: 201.1 (21.12) — Windows-клиент: кнопка полноэкранного режима убирает рамку окна (мост `setFullscreen`). Нужна новая сборка exe. Откат: my.js 201.0.
     Версия: 201.0 (21.12) — нажатие на неполученный файл задачи просит его по Wi-Fi и показывает причину задержки (`lanAskFileHint`). Нужны
     taskfiles.js 7.0, lansync.js 3.0, lanchannels.js 2.0, sw.js. Откат: my.js 200.8.
     Версия: 200.8 (21.12) — Windows-клиент: вкладка «Проверка обновлений» больше не висит на «Связываюсь с GitHub…». Состояние веб-части читалось только из LifeTrackerNative (APK), поэтому на Windows ответ оболочки не был виден до истечения трёх минут. Откат: my.js 200.7.
@@ -1759,6 +1760,16 @@
       try{ nativeBridge.setFullscreen(!!enable); }catch(e){}
       return;
     }
+    // Windows-клиент: рамку окна с кнопками убирает оболочка (windows/src/fullscreen.rs). Старый exe метода не знает —
+    // тогда прежний Fullscreen API.
+    var win = window.LifeTrackerWin;
+    if(win){
+      win.call("setFullscreen", [!!enable]).catch(function(){ applyDomFullscreen(enable); });
+      return;
+    }
+    applyDomFullscreen(enable);
+  }
+  function applyDomFullscreen(enable){
     var el = document.documentElement;
     if(enable){
       var req = el.requestFullscreen || el.webkitRequestFullscreen || el.mozRequestFullScreen || el.msRequestFullscreen;

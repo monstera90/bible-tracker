@@ -1,5 +1,6 @@
 /* ===========================================================================
    desk.js
+   Версия: 19.6 (21.12) — нижний ряд кнопок стола подхватывает тёмные темы. Откат: desk.js 19.5.
    Версия: 19.5 (21.12) — Windows: стол и текст задачи не «дышат» вверх-вниз: сдвиг слоя `#deskZoom` округляется до целых пикселей экрана (`snapPx`; при масштабе Windows 125–150 % дробный сдвиг менял привязку текста к пикселям), окно вкладки под столом не прокручивается (modals.css 24.23). Откат: desk.js 19.4.
    Версия: 19.4 (21.12)
    Версия: 19.2 (17.12) — Alt+0 открывает стол №10 (Alt+1…Alt+9 — столы 1–9, как раньше); правый Alt работает так же, как левый (hotkeys.js 1.8). Откат: desk.js 19.1.
@@ -2054,6 +2055,8 @@ var MAX_ZOOM = 5;
       "#deskTabRoot .desk-ib{flex:0 0 auto;width:var(--fab-size,30px);height:var(--fab-size,30px);padding:8px;box-sizing:border-box;border-radius:8px;pointer-events:auto;" +
         "border:1px solid var(--groove-shadow,rgba(0,0,0,.35));background:#fffef8;color:var(--wood,#5b4a8a);box-shadow:0 2px 6px rgba(0,0,0,.28);display:flex;align-items:center;justify-content:center;" +
         "-webkit-tap-highlight-color:transparent;}" +
+      // 19.6: тёмные темы (8..14) — та же поверхность и окантовка, что у нижнего ряда других вкладок; :where не поднимает вес, .on/.armed работают
+      ":where(html[data-theme=\"8\"],html[data-theme=\"9\"],html[data-theme=\"10\"],html[data-theme=\"11\"],html[data-theme=\"12\"],html[data-theme=\"13\"],html[data-theme=\"14\"]) #deskTabRoot .desk-ib{background:var(--tab-bg,var(--parchment));border-color:var(--wood);}" +
       "#deskTabRoot .desk-ib svg{width:100%;height:100%;}" +
       "#deskTabRoot .desk-ib[disabled]{opacity:.35;}" +
       "#deskTabRoot .desk-ib.desk-aa{padding:0;font-size:14px;font-weight:700;line-height:1;font-family:inherit;}" +

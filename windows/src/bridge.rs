@@ -1,3 +1,4 @@
+// Версия: 1.1 (21.12) — метод setFullscreen (fullscreen.rs). Откат: bridge.rs 1.0.
 // Версия: 1.0 (20.12) — мост «страница -> оболочка» для Windows-клиента.
 // Android даёт странице синхронный объект window.LifeTrackerNative (JavascriptInterface). В WebView2 синхронных вызовов нет,
 // поэтому здесь свой, асинхронный мост под ДРУГИМ именем — window.LifeTrackerWin. Объект window.LifeTrackerNative на Windows
@@ -75,6 +76,8 @@ pub enum Effect {
     None,
     /// Открыть адрес во внешнем браузере (допускаются только http/https).
     OpenExternal(String),
+    /// Убрать или вернуть рамку окна (fullscreen.rs).
+    Fullscreen(bool),
 }
 
 pub struct Outcome {
@@ -93,6 +96,10 @@ pub fn dispatch(call: &Call, shell_info: &Value) -> Outcome {
     match call.method.as_str() {
         "ping" => Outcome { result: Ok(json!("pong")), effect: Effect::None },
         "getAppInfo" => Outcome { result: Ok(shell_info.clone()), effect: Effect::None },
+        "setFullscreen" => match call.args.first().and_then(|v| v.as_bool()) {
+            Some(on) => Outcome { result: Ok(json!(true)), effect: Effect::Fullscreen(on) },
+            None => Outcome { result: Err("setFullscreen: нужно true или false".into()), effect: Effect::None },
+        },
         "openExternal" => match call.args.first().and_then(|v| v.as_str()) {
             Some(url) if is_safe_external_url(url) => Outcome {
                 result: Ok(json!(true)),

@@ -1,3 +1,4 @@
+// Версия: 1.17 (21.12) — полноэкранный режим без рамки окна (fullscreen.rs, метод setFullscreen). Откат: main.rs 1.16 (вместе с bridge.rs 1.0 и Cargo.toml 0.11.0).
 // Версия: 1.16 (21.12) — вкладки-сайты ряда «Интернет» (usertabs.rs, window.LifeTrackerWinUtab); буфер обмена для кругового меню. Откат: main.rs 1.15 (и Cargo.toml 0.10.0).
 // Версия: 1.15 (21.12) — этап 6, шаг 6: claude_health.rs; без WebView2 — окно с объяснением вместо тихого выхода. Откат: main.rs 1.14.
 // Версия: 1.14 (21.12) — этап 6, шаг 5: autocommit.rs, github.rs, claude_files.rs. Откат: main.rs 1.11 (вместе с claude.rs 1.3).
@@ -38,6 +39,7 @@ mod claude_health;
 mod claude_hub;
 mod claude_queue;
 mod claude_task;
+mod fullscreen;
 mod github;
 mod instance;
 mod lansync;
@@ -78,6 +80,8 @@ enum UserEvent {
     ScriptAck(String, Box<dyn FnOnce(String) + Send>),
     /// Применить ожидающую версию веб-части и перезагрузить страницу.
     Reload,
+    /// Убрать или вернуть рамку окна.
+    Fullscreen(bool),
     /// Новая сборка exe установлена: запустить её и закрыть это окно.
     ExitForUpdate,
     /// Показать окно из трея (клик по значку, по тосту, второй запуск программы).
@@ -520,8 +524,12 @@ fn main() -> wry::Result<()> {
                 let root = ipc_root.read().unwrap_or_else(|e| e.into_inner()).clone();
                 let info = shell_info(&root);
                 let outcome = bridge::dispatch(&call, &info);
-                if let bridge::Effect::OpenExternal(url) = &outcome.effect {
-                    open_external(url);
+                match &outcome.effect {
+                    bridge::Effect::OpenExternal(url) => open_external(url),
+                    bridge::Effect::Fullscreen(on) => {
+                        let _ = ipc_proxy.send_event(UserEvent::Fullscreen(*on));
+                    }
+                    bridge::Effect::None => {}
                 }
                 outcome.result
             };
@@ -553,13 +561,17 @@ fn main() -> wry::Result<()> {
     }
     web.spawn_background();
 
+    let mut fullscreen = fullscreen::Fullscreen::default();
+
     event_loop.run(move |event, _target, control_flow| {
         // Раз в полсекунды сверяем, на переднем ли плане окно (tao не присылает надёжных событий фокуса, когда фокус у WebView2).
         *control_flow = ControlFlow::WaitUntil(Instant::now() + Duration::from_millis(500));
         match event {
             Event::MainEventsCleared => {
+                fullscreen.fit(&window);
                 notifier.set_foreground(window.is_visible() && !window.is_minimized() && window.is_focused());
             }
+            Event::UserEvent(UserEvent::Fullscreen(on)) => fullscreen.set(&window, on),
             Event::UserEvent(UserEvent::Script(js)) => {
                 let _ = webview.evaluate_script(&js);
             }
