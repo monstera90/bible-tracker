@@ -1,5 +1,6 @@
 /* ===========================================================================
    claudetab.js
+   Версия: 3.30 (21.12) — Windows-клиент (этап 6, шаг 6): на месте чата показывается предупреждение оболочки (поле `warn` в claudeGetState: нет сети, вкладка не открылась). В APK и в браузере ничего не меняется. Откат: claudetab.js 3.29.
    Версия: 3.29 (21.12) — Windows-клиент (windows/, этап 6, шаг 4): отправка задач агентам, очередь, перерывы и отправка по часам берут мост через `bridge()` (раньше только `LifeTrackerNative`). В APK и в браузере ничего не меняется. Откат: claudetab.js 3.27.
    Версия: 3.27 (21.12) — Windows-клиент (windows/, этап 6, шаг 1): `bridge()` берёт `window.LifeTrackerNative`, а если его нет — `window.LifeTrackerWinClaude` (синхронный мост оболочки Windows: claudeShow / claudeHide / claudeHome / claudeReload / claudeGetState). Остальные методы страница уже проверяет через typeof, поэтому на Windows пока одна вкладка и без очередей. В APK и в браузере ничего не меняется. Откат: claudetab.js 3.26.
    Версия: 3.26 (16.12) — выбор архива (fix.zip / fixit.zip) выглядит как список столов на вкладке «Стол»: отдельные кнопки одной ширины над «ящиком со стрелкой», без общей подложки и заголовка; «окно» прорезается под каждую кнопку. Откат: claudetab.js 3.25.
@@ -1401,12 +1402,22 @@
     if(!agentsOpen) renderAgents();
   }
 
+  // Windows: предупреждение видно, когда нативной страницы поверх области нет (не открылась или убрана за край)
+  function paintWarn(){
+    if(!window.LifeTrackerWinClaude) return;
+    var v = document.getElementById("claudeTabView");
+    if(!v) return;
+    var w = String(readState().warn || "");
+    if(v.textContent !== w) v.textContent = w;
+    v.classList.toggle("mood-diagram-empty", !!w);
+  }
+
   function startTimer(){
     if(timer) return;
     timer = setInterval(function(){
       sizeAndPush();
       var now = Date.now();
-      if(now - lastPoll > 2000){ lastPoll = now; updateStatus(); markWaiting(); refreshPageBg(); }
+      if(now - lastPoll > 2000){ lastPoll = now; updateStatus(); markWaiting(); refreshPageBg(); paintWarn(); }
     }, 400);
     window.addEventListener("resize", sizeAndPush);
   }

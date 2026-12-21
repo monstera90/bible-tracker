@@ -1,6 +1,6 @@
 [package]
 name = "lifetracker-win"
-version = "0.9.0"
+version = "0.10.0"
 edition = "2021"
 description = "LifeTracker: нативный клиент для Windows (Rust + WebView2), оболочка над той же веб-частью, что и в Android-приложении"
 publish = false

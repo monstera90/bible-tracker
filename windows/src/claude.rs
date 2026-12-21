@@ -1,3 +1,5 @@
+// Версия: 1.6 (21.12) — этап 6, шаг 6: перезапуск зависшей / упавшей вкладки (claude_health.rs), восстановление чатов после перезапуска приложения,
+// предупреждения «нет сети» и «вкладка не открылась» (поле warn в claudeGetState). Откат: claude.rs 1.5 (и main.rs 1.14, claude_hub.rs 1.2).
 // Версия: 1.5 (21.12) — этап 6, шаг 5: автоскачивание и коммит fix.zip / fixit.zip, файлы задачи, автопродление после лимита, ожидание сети,
 // компьютер не засыпает, пока агент работает. Откат: claude.rs 1.3 (и main.rs 1.11).
 // Версия: 1.3 (21.12) — этап 6, остаток шага 4: claudeSendTask*, claudeQueue*, claudeRest*, scheduledSend* (claude_hub.rs), отправка задач в чат (claude_task.rs),
@@ -27,12 +29,14 @@
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use serde_json::{json, Value};
 use wry::{WebContext, WebView, WebViewBuilder};
 
 use crate::agent_runs::Renew;
+use crate::claude_health::{write_atomic, Health, Verdict};
 use crate::claude_hub::{self, now_ms, Hub, Task};
 use crate::claude_task::{self, Job, Next, Progress};
 
@@ -52,6 +56,10 @@ const AGENT_SCRIPT: &str = include_str!("../../android/app/src/main/assets/claud
 const FIX_SCRIPT: &str = include_str!("../../android/app/src/main/assets/claude/auto_fix.js");
 /// Текст, который уходит в чат, если свой не задан.
 const DEFAULT_TEXT: &str = "Дальше";
+/// Как часто проверять связь, пока страница на экране не загрузилась.
+const NET_CHECK_MS: i64 = 5_000;
+const WARN_OFFLINE: &str = "Нет связи с claude.ai. Страница загрузится сама, когда сеть появится.";
+const WARN_CRASH: &str = "Страница Claude перестаёт отвечать раз за разом. Нажмите «⟳», чтобы открыть её заново.";
 /// Как часто вкладкам отдаются настройки и читается статус.
 const TICK: std::time::Duration = std::time::Duration::from_secs(1);
 /// Размер вкладки, созданной в фоне (пока страница не прислала настоящий).
@@ -199,7 +207,7 @@ fn save_auto(base: &Path, auto: &HashMap<String, Auto>) {
     let map: serde_json::Map<String, Value> =
         auto.iter().map(|(id, a)| (id.clone(), json!({ "enabled": a.enabled, "text": a.text }))).collect();
     let _ = std::fs::create_dir_all(base.join(PROFILES_DIR));
-    let _ = std::fs::write(auto_path(base), Value::Object(map).to_string());
+    let _ = write_atomic(&auto_path(base), &Value::Object(map).to_string());
 }
 
 /// Строка JS, отдающая скрипту его настройки.
@@ -242,13 +250,15 @@ pub struct State {
     pub auto: HashMap<String, Auto>,
     /// Последний статус от auto_next.js по вкладкам.
     pub status: HashMap<String, Value>,
+    /// Предупреждение по вкладкам: страница показывает его на месте чата.
+    pub warn: HashMap<String, String>,
     /// Папка приложения для auto.json (None — не сохранять).
     pub base: Option<PathBuf>,
 }
 
 impl Default for State {
     fn default() -> Self {
-        State { cur: MAIN_ID.to_string(), created: HashSet::new(), shown: false, auto: HashMap::new(), status: HashMap::new(), base: None }
+        State { cur: MAIN_ID.to_string(), created: HashSet::new(), shown: false, auto: HashMap::new(), status: HashMap::new(), warn: HashMap::new(), base: None }
     }
 }
 
@@ -397,7 +407,7 @@ impl ClaudeBridge {
         let s = self.state.lock().unwrap_or_else(|e| e.into_inner());
         let a = s.auto.get(&s.cur).cloned().unwrap_or_default();
         let status = s.status.get(&s.cur).cloned().unwrap_or_else(|| json!({}));
-        json!({ "created": s.created.contains(&s.cur), "shown": s.shown, "auto": a.enabled, "text": a.text, "status": status }).to_string()
+        json!({ "created": s.created.contains(&s.cur), "shown": s.shown, "auto": a.enabled, "text": a.text, "status": status, "warn": s.warn.get(&s.cur) }).to_string()
     }
 
     pub fn handle_sync(&self, method: &str, args: &[Value]) -> Result<Value, String> {
@@ -428,6 +438,7 @@ impl ClaudeBridge {
                         let mut s = self.state.lock().unwrap_or_else(|e| e.into_inner());
                         s.created.remove(&id);
                         s.status.remove(&id);
+                        s.warn.remove(&id);
                         if s.auto.remove(&id).is_some() {
                             if let Some(base) = &s.base {
                                 save_auto(base, &s.auto);
@@ -586,6 +597,9 @@ struct Tab {
     waiting: VecDeque<Job>,
     /// Последний ответ страницы на PROBE_JS.
     probe: Arc<Mutex<Option<Value>>>,
+    /// Ответила ли страница с прошлой проверки и на каком она сайте.
+    alive: Arc<AtomicBool>,
+    host: Arc<Mutex<String>>,
     _context: WebContext,
 }
 
@@ -598,14 +612,34 @@ pub struct Panel {
     cur: String,
     last: Option<Rect>,
     hidden: bool,
-    /// Вкладки с включённой автоотправкой уже подняты после запуска.
+    /// Вкладки с автоотправкой и с незаконченной работой уже подняты после запуска.
     restored: bool,
+    health: HashMap<String, Health>,
+    /// Вкладки, которые перестали пересоздавать.
+    dead: HashSet<String>,
+    offline: Arc<AtomicBool>,
+    net_checked: i64,
+    /// Выбранная вкладка убрана за край, чтобы было видно предупреждение о сети.
+    blocked: bool,
+}
+
+/// Открылась ли настоящая страница (а не пустая и не страница ошибки браузера).
+fn page_loaded(host: &str) -> bool {
+    !host.is_empty() && host != "chromewebdata"
+}
+
+fn chat_url(path: Option<&str>) -> String {
+    match path.filter(|p| p.starts_with("/chat/")) {
+        Some(p) => format!("https://claude.ai{p}"),
+        None => CLAUDE_URL.to_string(),
+    }
 }
 
 impl Panel {
     pub fn new(state: Arc<Mutex<State>>, hub: Arc<Mutex<Hub>>, base: PathBuf) -> Panel {
         purge_marked(&base);
-        Panel { state, hub, base, tabs: HashMap::new(), cur: MAIN_ID.to_string(), last: None, hidden: true, restored: false }
+        Panel { state, hub, base, tabs: HashMap::new(), cur: MAIN_ID.to_string(), last: None, hidden: true, restored: false,
+            health: HashMap::new(), dead: HashSet::new(), offline: Arc::default(), net_checked: 0, blocked: false }
     }
 
     pub fn apply(&mut self, window: &tao::window::Window, cmd: Cmd) {
@@ -618,8 +652,12 @@ impl Panel {
                 }
             }
             Cmd::Reload => {
+                self.dead.remove(&self.cur);
+                self.health.remove(&self.cur);
                 if let Some(t) = self.tabs.get(&self.cur) {
-                    let _ = t.view.evaluate_script("location.reload();");
+                    let _ = t.view.load_url(&chat_url(claude_hub::lock(&self.hub).paths.get(&self.cur).map(String::as_str)));
+                } else if let (false, Some(r)) = (self.hidden, self.last) {
+                    self.show(window, r);
                 }
             }
             Cmd::Select(id) => {
@@ -658,13 +696,132 @@ impl Panel {
 
     /// Создать вкладку за краем окна, если её ещё нет.
     fn ensure(&mut self, window: &tao::window::Window, id: &str) {
-        if self.tabs.contains_key(id) {
+        self.open_at(window, id, CLAUDE_URL);
+    }
+
+    fn open_at(&mut self, window: &tao::window::Window, id: &str, url: &str) {
+        if self.tabs.contains_key(id) || self.dead.contains(id) {
             return;
         }
         let rect = self.last.map(Rect::offscreen).unwrap_or(BACK_RECT);
-        if let Some(t) = self.create(window, id, rect, false) {
-            self.add(id.to_string(), t);
+        match self.create(window, id, rect, false, url) {
+            Ok(t) => self.add(id.to_string(), t),
+            Err(e) => self.set_warn(id, Some(&e)),
         }
+    }
+
+    fn set_warn(&self, id: &str, text: Option<&str>) {
+        let mut s = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        match text {
+            Some(t) => s.warn.insert(id.to_string(), t.to_string()),
+            None => s.warn.remove(id),
+        };
+    }
+
+    /// Спросить каждую вкладку, жива ли она; молчащую пересоздать.
+    fn watch(&mut self, window: &tao::window::Window, now: i64) {
+        let mut sick = Vec::new();
+        for (id, t) in &self.tabs {
+            match self.health.entry(id.clone()).or_default().check(t.alive.swap(false, Ordering::SeqCst), now) {
+                Verdict::Fine => {}
+                v => sick.push((id.clone(), v)),
+            }
+            let (alive, host) = (Arc::clone(&t.alive), Arc::clone(&t.host));
+            // упавшая страница не отвечает вовсе или отвечает null
+            let _ = t.view.evaluate_script_with_callback("location.hostname", move |raw| {
+                if let Ok(h) = serde_json::from_str::<String>(&raw) {
+                    *host.lock().unwrap_or_else(|e| e.into_inner()) = h;
+                    alive.store(true, Ordering::SeqCst);
+                }
+            });
+        }
+        for (id, v) in sick {
+            self.revive(window, &id, v == Verdict::GiveUp, now);
+        }
+    }
+
+    /// Пересоздать вкладку на прежнем чате. Неотправленные задачи уходят заново, отправленная повторно не шлётся.
+    fn revive(&mut self, window: &tao::window::Window, id: &str, give_up: bool, now: i64) {
+        let Some(mut old) = self.tabs.remove(id) else { return };
+        let job = old.job.take();
+        let waiting = std::mem::take(&mut old.waiting);
+        drop(old);
+        self.state.lock().unwrap_or_else(|e| e.into_inner()).created.remove(id);
+        let mut again = VecDeque::new();
+        let path = {
+            let mut h = claude_hub::lock(&self.hub);
+            let mut path = h.paths.get(id).cloned();
+            if let Some((job, progress)) = job {
+                if progress.sent_seen || !progress.chat.is_empty() {
+                    if !progress.chat.is_empty() {
+                        if !job.prep.plain {
+                            h.remember_chat(&job.prep.req, id, &progress.chat);
+                        }
+                        path = Some(progress.chat);
+                    }
+                    h.finish_send(&job.prep.req, true, "", now);
+                } else {
+                    again.push_back(job);
+                }
+            }
+            again.extend(waiting);
+            if give_up {
+                for job in again.drain(..) {
+                    h.finish_send(&job.prep.req, false, "страница Claude не отвечает", now);
+                }
+            }
+            h.save();
+            path
+        };
+        if give_up {
+            self.dead.insert(id.to_string());
+            self.set_warn(id, Some(WARN_CRASH));
+            return;
+        }
+        self.open_at(window, id, &chat_url(path.as_deref()));
+        match self.tabs.get_mut(id) {
+            Some(t) => t.waiting = again,
+            None => {
+                let mut h = claude_hub::lock(&self.hub);
+                for job in again {
+                    h.finish_send(&job.prep.req, false, "не удалось открыть вкладку Claude", now);
+                }
+                h.save();
+                return;
+            }
+        }
+        // show() тут не годится: при прежнем прямоугольнике она ничего не двигает, а новая вкладка создана за краем
+        if id == self.cur && !self.hidden && !self.blocked {
+            if let (Some(t), Some(r)) = (self.tabs.get(id), self.last) {
+                let _ = t.view.set_bounds(to_wry(r));
+                self.set_shown(true);
+            }
+        }
+    }
+
+    /// Нет сети, а страница на экране так и не загрузилась: вместо страницы ошибки браузера показать предупреждение.
+    fn watch_network(&mut self, now: i64) {
+        let Some(t) = self.tabs.get(&self.cur) else { return };
+        let loaded = page_loaded(&t.host.lock().unwrap_or_else(|e| e.into_inner()));
+        if !loaded && !self.hidden && now - self.net_checked >= NET_CHECK_MS {
+            self.net_checked = now;
+            let offline = Arc::clone(&self.offline);
+            std::thread::spawn(move || offline.store(!claude_hub::reachable("claude.ai"), Ordering::SeqCst));
+        }
+        let block = !loaded && !self.hidden && self.offline.load(Ordering::SeqCst);
+        if block == self.blocked {
+            return;
+        }
+        self.blocked = block;
+        if let Some(r) = self.last.filter(|_| !self.hidden) {
+            let _ = t.view.set_bounds(to_wry(if block { r.offscreen() } else { r }));
+            self.set_shown(!block);
+        }
+        if !block && !loaded && !self.hidden {
+            let _ = t.view.load_url(&chat_url(claude_hub::lock(&self.hub).paths.get(&self.cur).map(String::as_str)));
+        }
+        let cur = self.cur.clone();
+        self.set_warn(&cur, block.then_some(WARN_OFFLINE));
     }
 
     fn add(&mut self, id: String, tab: Tab) {
@@ -680,11 +837,18 @@ impl Panel {
                 let s = self.state.lock().unwrap_or_else(|e| e.into_inner());
                 s.auto.iter().filter(|(_, a)| a.enabled).map(|(id, _)| id.clone()).collect()
             };
+            // незаконченная работа — на том же чате, чтобы готовый fix.zip скачался и закоммитился
+            let unfinished = claude_hub::lock(&self.hub).unfinished();
+            for (id, path) in unfinished {
+                self.open_at(window, &id, &chat_url(path.as_deref()));
+            }
             for id in on {
                 self.ensure(window, &id);
             }
         }
         let now = now_ms();
+        self.watch(window, now);
+        self.watch_network(now);
         keep_awake(claude_hub::lock(&self.hub).runs.working());
         let (preps, ready) = {
             let mut h = claude_hub::lock(&self.hub);
@@ -831,24 +995,35 @@ impl Panel {
         self.last = Some(r);
         self.hidden = false;
         if let Some(t) = self.tabs.get(&self.cur) {
-            let _ = t.view.set_bounds(to_wry(r));
+            let _ = t.view.set_bounds(to_wry(if self.blocked { r.offscreen() } else { r }));
         } else {
             let id = self.cur.clone();
-            match self.create(window, &id, r, true) {
-                Some(t) => self.add(id, t),
-                None => {
-                    // Нет WebView2 Runtime или профиль занят: вкладка остаётся пустой, страница покажет «Страница загружается…».
-                    self.hidden = true;
+            if self.dead.contains(&id) {
+                return;
+            }
+            let url = chat_url(claude_hub::lock(&self.hub).paths.get(&id).map(String::as_str));
+            match self.create(window, &id, r, true, &url) {
+                Ok(t) => {
+                    self.set_warn(&id, None);
+                    self.add(id, t);
+                }
+                Err(e) => {
+                    // нет WebView2 Runtime или профиль занят: «⟳» пробует ещё раз
+                    self.set_warn(&id, Some(&e));
                     self.set_shown(false);
                     return;
                 }
             }
         }
-        self.set_shown(true);
+        self.set_shown(!self.blocked);
     }
 
     fn hide(&mut self) {
         self.hidden = true;
+        if self.blocked {
+            self.blocked = false;
+            self.set_warn(&self.cur, None);
+        }
         if let (Some(t), Some(r)) = (self.tabs.get(&self.cur), self.last) {
             let _ = t.view.set_bounds(to_wry(r.offscreen()));
         }
@@ -869,6 +1044,8 @@ impl Panel {
                 h.finish_send(&job.prep.req, false, "вкладка закрыта", now_ms());
             }
         }
+        self.health.remove(id);
+        self.dead.remove(id);
         let Some(dir) = profile_dir(&self.base, id) else { return };
         if !dir.exists() {
             return;
@@ -886,8 +1063,8 @@ impl Panel {
         });
     }
 
-    fn create(&self, window: &tao::window::Window, id: &str, r: Rect, focused: bool) -> Option<Tab> {
-        let profile = profile_dir(&self.base, id)?;
+    fn create(&self, window: &tao::window::Window, id: &str, r: Rect, focused: bool, url: &str) -> Result<Tab, String> {
+        let profile = profile_dir(&self.base, id).ok_or("Негодный id вкладки.")?;
         let _ = std::fs::create_dir_all(&profile);
         let mut context = WebContext::new(Some(profile));
         // Скачивания fix.zip / fixit.zip уходят в claude/dl и коммитятся; остальные файлы скачиваются как обычно.
@@ -921,10 +1098,10 @@ impl Panel {
                     claude_hub::commit_download(&hub2, &tab2, file, fixit, success);
                 }
             })
-            .with_url(CLAUDE_URL)
+            .with_url(url)
             .build_as_child(window)
-            .ok()?;
-        Some(Tab { view, job: None, waiting: VecDeque::new(), probe: Arc::new(Mutex::new(None)), _context: context })
+            .map_err(|e| format!("Не удалось открыть вкладку Claude: {e}. Проверьте, что установлен Microsoft Edge WebView2 Runtime, и нажмите «⟳»."))?;
+        Ok(Tab { view, job: None, waiting: VecDeque::new(), probe: Arc::new(Mutex::new(None)), alive: Arc::default(), host: Arc::default(), _context: context })
     }
 }
 

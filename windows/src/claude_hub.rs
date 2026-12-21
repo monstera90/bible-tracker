@@ -1,3 +1,4 @@
+// Версия: 1.3 (21.12) — этап 6, шаг 6: unfinished() для восстановления после перезапуска, reachable(), запись файлов через временный. Откат: claude_hub.rs 1.2.
 // Версия: 1.2 (21.12) — коммит fix.zip / fixit.zip, задачи swipeglide, ожидание сети (задача из очереди не теряется), автопродление. Откат: claude_hub.rs 1.0.
 // Версия: 1.0 (21.12) — этап 6, шаг 4: состояние отправки задач — очередь, запуски агента, отправка по часам, перерывы, итоги для страницы.
 // Всё, что не требует окна: им пользуются и мост (поток протокола), и Panel (поток окна). Файлы — в папке claude/.
@@ -23,8 +24,12 @@ const NET_RETRY_MS: i64 = 30_000;
 
 /// Есть ли связь с GitHub. Блокирует поток до нескольких секунд: не звать из потока окна.
 pub fn online() -> bool {
+    reachable("github.com")
+}
+
+pub fn reachable(host: &str) -> bool {
     use std::net::ToSocketAddrs;
-    let Ok(addrs) = ("github.com", 443).to_socket_addrs() else { return false };
+    let Ok(addrs) = (host, 443).to_socket_addrs() else { return false };
     addrs.take(3).any(|a| std::net::TcpStream::connect_timeout(&a, std::time::Duration::from_secs(4)).is_ok())
 }
 
@@ -129,7 +134,7 @@ impl Hub {
             ("plain.json", json!(self.plain_chats).to_string()),
         ];
         for (name, data) in files {
-            if self.saved.get(name) != Some(&data) && std::fs::write(dir.join(name), &data).is_ok() {
+            if self.saved.get(name) != Some(&data) && crate::claude_health::write_atomic(&dir.join(name), &data).is_ok() {
                 self.saved.insert(name, data);
             }
         }
@@ -145,6 +150,19 @@ impl Hub {
         if id != crate::claude::MAIN_ID && !self.tabs.iter().any(|t| t == id) {
             self.tabs.push(id.to_string());
         }
+    }
+
+    /// Вкладки с незаконченной задачей fix.zip / fixit.zip и чат каждой (для восстановления после перезапуска).
+    pub fn unfinished(&self) -> Vec<(String, Option<String>)> {
+        let mut out: Vec<(String, Option<String>)> = Vec::new();
+        for r in self.runs.list.iter().rev().filter(|r| !r.plain && !r.released && r.state != crate::agent_runs::St::Done) {
+            let known = r.tab == crate::claude::MAIN_ID || self.tabs.contains(&r.tab);
+            if known && !out.iter().any(|o| o.0 == r.tab) {
+                let path = self.chats.iter().rev().find(|c| c.0 == r.req && c.1 == r.tab).map(|c| c.2.clone());
+                out.push((r.tab.clone(), path));
+            }
+        }
+        out
     }
 
     pub fn forget_tab(&mut self, id: &str) {
@@ -555,6 +573,27 @@ mod tests {
         assert!(h.pump(3_000).is_empty());
         assert_eq!(h.pump(2_000 + NET_RETRY_MS).len(), 1);
         assert_eq!(h.take_results(), "[]");
+    }
+
+    #[test]
+    fn restart_resends_unsent_task_and_restores_sent_chat() {
+        let dir = std::env::temp_dir().join(format!("lt-hub-restart-{}", std::process::id()));
+        let now = now_ms();
+        let mut h = Hub::default();
+        h.load(&dir, now);
+        h.days.iter_mut().for_each(|d| d.on = false);
+        h.submit(task("a", "main", false), now);
+        h.save();
+        let mut back = Hub::default();
+        back.load(&dir, now);
+        assert_eq!(back.pump(now).len(), 1); // своя прежняя отправка задачу не держит
+        back.finish_send("a", true, "", now);
+        back.remember_chat("a", "main", "/chat/z");
+        back.save();
+        let mut third = Hub::default();
+        third.load(&dir, now);
+        assert_eq!(third.unfinished(), vec![("main".to_string(), Some("/chat/z".to_string()))]);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

@@ -1,3 +1,4 @@
+// Версия: 1.2 (21.12) — после перезапуска не остаются запуски, чья задача не успела уйти: они держали очередь из-за самих себя. Откат: agent_runs.rs 1.1.
 // Версия: 1.1 (21.12) — запуски знают о коммите fix.zip (begin_fix / end_fix), автопродление после лимита (renew_due). Откат: agent_runs.rs 1.0.
 // Версия: 1.0 (21.12) — этап 6: запуски агента из этапа 5 (часть AgentRuns.kt): кто занят, держится ли очередь fix.zip, закончил ли агент.
 // Коммита fix.zip на Windows ещё нет: запуск fix.zip после отправки держит агента и очередь, пока человек не нажмёт «не ждать» (release_waiting).
@@ -334,7 +335,8 @@ impl Runs {
     /// После перезапуска ответа агента мы не видели: запуск держит очередь fix.zip, но не самого агента.
     pub fn from_json(raw: &str, now: i64) -> Runs {
         let mut list: Vec<Run> = serde_json::from_str(raw).unwrap_or_default();
-        list.retain(|r| now - r.changed_at < STOP_HOLD_MS);
+        // STEP_REPO без sent — задача не ушла: она осталась в очереди и отправится заново
+        list.retain(|r| now - r.changed_at < STOP_HOLD_MS && !(r.state == St::Run && !r.sent && r.step == STEP_REPO));
         for r in &mut list {
             r.step = STEP_THINK;
             r.state = St::Error;

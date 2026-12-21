@@ -1,3 +1,4 @@
+// Версия: 1.15 (21.12) — этап 6, шаг 6: claude_health.rs; без WebView2 — окно с объяснением вместо тихого выхода. Откат: main.rs 1.14.
 // Версия: 1.14 (21.12) — этап 6, шаг 5: autocommit.rs, github.rs, claude_files.rs. Откат: main.rs 1.11 (вместе с claude.rs 1.3).
 // Версия: 1.11 (21.12) — этап 6: запуски агента (agent_runs.rs), отправка задач и очередь (claude_hub.rs, claude_task.rs). Откат: main.rs 1.10 (вместе с claude.rs 1.2).
 // Версия: 1.10 (21.12) — этап 6, шаг 3: подключены модули claude_queue.rs, agent_schedule.rs, scheduled_send.rs (компилируются, их тесты идут в cargo test); вызовы из моста — шаг 4. Откат: main.rs 1.9.
@@ -32,6 +33,7 @@ mod autocommit;
 mod bridge;
 mod claude;
 mod claude_files;
+mod claude_health;
 mod claude_hub;
 mod claude_queue;
 mod claude_task;
@@ -321,6 +323,27 @@ fn arm_watchdog(web: Arc<webupdate::Updater>, proxy: EventLoopProxy<UserEvent>) 
     });
 }
 
+/// Системное окно с сообщением: когда WebView2 нет, показать что-то другое нечем.
+#[cfg(windows)]
+fn error_box(text: &str) {
+    #[link(name = "user32")]
+    extern "system" {
+        fn MessageBoxW(owner: *mut std::ffi::c_void, text: *const u16, caption: *const u16, flags: u32) -> i32;
+    }
+    const ICON_ERROR: u32 = 0x10;
+    let wide = |s: &str| s.encode_utf16().chain(Some(0)).collect::<Vec<u16>>();
+    let (text, caption) = (wide(text), wide(APP_TITLE));
+    // SAFETY: обе строки завершены нулём и живут до конца вызова.
+    unsafe {
+        MessageBoxW(std::ptr::null_mut(), text.as_ptr(), caption.as_ptr(), ICON_ERROR);
+    }
+}
+
+#[cfg(not(windows))]
+fn error_box(text: &str) {
+    eprintln!("{text}");
+}
+
 fn main() -> wry::Result<()> {
     let args: Vec<String> = std::env::args().collect();
     let after_update = args.iter().any(|a| a == "--after-update");
@@ -500,7 +523,11 @@ fn main() -> wry::Result<()> {
             }
         })
         .with_url(assets::START_URL)
-        .build(&window)?;
+        .build(&window)
+        .map_err(|e| {
+            error_box(&format!("Не удалось открыть окно: {e}\n\nНужен Microsoft Edge WebView2 Runtime:\nhttps://developer.microsoft.com/microsoft-edge/webview2/"));
+            e
+        })?;
 
     if web.has_trial() {
         arm_watchdog(Arc::clone(&web), proxy.clone());
