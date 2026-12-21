@@ -45,7 +45,7 @@ const BRIDGE_SCRIPT: &str = r#"
   }
   window.LifeTrackerWinUtab = {
     platform: "windows",
-    utabShow: function (id, home, l, t, w, h) { call("utabShow", [id, home, l, t, w, h]); },
+    utabShow: function (id, home, l, t, w, h) { var k = window.devicePixelRatio || 1; call("utabShow", [id, home, l * k, t * k, w * k, h * k]); },
     utabHide: function () { call("utabHide", []); },
     utabGo: function (id, url) { call("utabGo", [id, url]); },
     utabReload: function (id) { call("utabReload", [id]); },
@@ -202,8 +202,8 @@ impl UtabBridge {
 
 fn to_wry(r: Rect) -> wry::Rect {
     wry::Rect {
-        position: wry::dpi::LogicalPosition::new(r.x, r.y).into(),
-        size: wry::dpi::LogicalSize::new(r.w, r.h).into(),
+        position: wry::dpi::PhysicalPosition::new(r.x, r.y).into(),
+        size: wry::dpi::PhysicalSize::new(r.w, r.h).into(),
     }
 }
 

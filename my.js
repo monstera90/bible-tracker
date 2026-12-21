@@ -30247,7 +30247,7 @@
       var kids = Array.prototype.slice.call(actions.children);
       for(var i = 0; i < kids.length; i++){
         var k = kids[i];
-        if(k.classList.contains("task-sendnow-btn") || k.classList.contains("task-worktasks-btn") || k.classList.contains("task-reminder-btn")) r.appendChild(k);
+        if(k.classList.contains("task-done-btn") || k.classList.contains("task-sendnow-btn") || k.classList.contains("task-worktasks-btn") || k.classList.contains("task-reminder-btn")) r.appendChild(k);
         else l.appendChild(k);
       }
       actions.appendChild(l); actions.appendChild(r);
@@ -30596,6 +30596,7 @@
         '<button type="button" class="task-flag-dot' + flagClass + '" data-id="' + task.id + '" title="Приоритет"><span class="task-flag-dot-inner"></span></button>' +
         taskWorktasksBtnHtml(task, task.id) +
         taskReminderBtnHtml(task) +
+        (!isRoRow && document.documentElement.classList.contains("lt-win") ? '<button type="button" class="task-icon-btn task-done-btn" title="Выполнено"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12.5l5 5L20 6.5"/></svg></button>' : '') +
       '</span>';
     // строка, которую можно править (не чужая/общая «только для чтения») — по этому признаку
     // taskHoldTarget (маркер удержанием в режиме чтения) отличает её от остальных
@@ -30762,18 +30763,19 @@
     // выполнено (в архив), долгое нажатие — плашка с крестиком «удалить». Чужая/общая задача «только
     // для чтения» жестов не получает.
     var isRoRow = (tabKey === "jointtasks" || isGroupTaskId(id)) && isGroupTasksReadOnly();
-    bindTaskRowGestures(body, id, isRoRow ? null : {
-      onTap: function(){
-        taskExpandIfClamped(body, id);
-        renderTaskRowEdit(id, tabKey, onAfterAction);
-      },
-      onDone: function(){
+    function doneRow(){
         flushPendingTaskEdits();
         taskCollapse(id);
         checkTaskDone(id); // одна и та же задача — закрывается везде разом
         if(onAfterAction) onAfterAction();
         else renderTaskTabList(tabKey || task.c.tab);
+      }
+    bindTaskRowGestures(body, id, isRoRow ? null : {
+      onTap: function(){
+        taskExpandIfClamped(body, id);
+        renderTaskRowEdit(id, tabKey, onAfterAction);
       },
+      onDone: doneRow,
       onDelete: function(){
         flushPendingTaskEdits();
         confirmDeskProjectDelete(id, function(){ // проект-страница стола: сначала предупреждение
@@ -30783,6 +30785,8 @@
         });
       }
     });
+    var doneBtn = body.querySelector(".task-done-btn");
+    if(doneBtn) doneBtn.addEventListener("click", doneRow);
     var moveBtn = body.querySelector(".task-move-btn");
     if(moveBtn){
       // нажатие не отнимает фокус у редактируемой строки (плашка встанет над клавиатурой, а строка

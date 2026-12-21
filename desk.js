@@ -940,7 +940,14 @@ var MAX_ZOOM = 5;
   // Ширина карточки задачи на вкладках задач (modals.css, .task-grid-list): одна колонка; от 788 px ширины окна — две, от 1182 — три,
   // от 1576 — четыре; зазор колонок 2 px; поля списка по 8 px. Карточка на столе (пока её не растянули вручную, `fit`) берёт ту же ширину,
   // поэтому вид, размер текста и кнопок у неё такие же, как во вкладках.
+  // Windows: колонка вкладок задач по ширине окна; лист подбирается под неё, чтобы карточка была в масштабе 1:1
+  var WIN = /Windows NT/i.test(navigator.userAgent);
+  function winColW(vw){
+    var cols = vw >= (window.LT_FOUR_COLS_FROM || 1576) ? 4 : vw >= 1182 ? 3 : vw >= 788 ? 2 : 1;
+    return Math.max(1, (vw - 16 - (cols - 1) * 2) / cols);
+  }
   function listCardW(W){
+    if(WIN) return winColW(window.innerWidth || W);
     var vw = (board && board.vw) || window.innerWidth || W; // не зависит от ориентации: карточка задачи на столе не меняет вид при повороте
     var cols = vw >= (window.LT_FOUR_COLS_FROM || 1576) ? 4 : vw >= 1182 ? 3 : vw >= 788 ? 2 : 1;
     return Math.max(1, (W - 16 - (cols - 1) * 2) / cols);
@@ -2374,6 +2381,11 @@ var MAX_ZOOM = 5;
       try{ b = JSON.parse(localStorage.getItem(BOARD_KEY)); }catch(e){ b = null; }
       if(!(b && b.w > 0 && b.ar > 0)) b = null;
     }
+    if(WIN){ // свой размер листа, не запоминается
+      var vw = window.innerWidth || v.w, ww = winColW(vw) / FIT_W;
+      board = { w: ww, ar: v.h / ww, vw: vw };
+      return board;
+    }
     if(isPortrait() && v.h >= v.w){ // окно уже вертикальное, а стол ещё нет (поворот в процессе) — этот размер не запоминаем
       var nb = { w: v.w, ar: v.h / v.w, vw: window.innerWidth || v.w };
       if(!b || Math.abs(b.w - nb.w) > 0.5 || Math.abs(b.ar - nb.ar) > 0.001 || b.vw !== nb.vw){ b = nb; saveBoard(b); }
@@ -2557,6 +2569,7 @@ var MAX_ZOOM = 5;
     var B = listCardW(W), te = itemEl(it.id);
     var w = it.fit ? fitCardW(W) : it.w * W; // B — ширина, на которой карточка сверстана внутри; на экране она масштабируется до w
     if(w > MAX_ITEM_W * W) w = MAX_ITEM_W * W;
+    if(WIN && w < B) w = B; // не мельче, чем на вкладках
     if(w < 1) w = 1;
     if(te && te.style.width !== B + "px") te.style.width = B + "px"; // высота снимается при базовой ширине
     var h0 = (te && te.offsetHeight > 0) ? te.offsetHeight : B * it.ar;
