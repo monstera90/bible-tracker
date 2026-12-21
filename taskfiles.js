@@ -1,6 +1,8 @@
 /* ===========================================================================
    taskfiles.js
    Файлы, прикреплённые к задачам и заметкам: видео и любые другие (архивы, документы, звук и т.д.).
+   Версия: 7.1 (21.12) — Windows: ролик по ссылке открывался заметно дольше, чем на Android. Плеер сервиса видео прогревается заранее (`warmLinkPlayer`):
+   соединения и файлы плеера загружаются скрытой рамкой без запуска, когда на экране появился квадрат ролика и когда на него навели мышь. Откат: taskfiles.js 7.0.
    Версия: 7.0 (21.12) — нажатие на файл, которого ещё нет на этом устройстве, сразу просит его по Wi-Fi и пишет, что мешает (`notHere`, зависимость
    `onMissingClick`). Нужны my.js 201.0, lansync.js 3.0, lanchannels.js 2.0. Откат: taskfiles.js 6.3.
    Версия: 6.3 (20.12) — Windows-клиент (windows/, PLAN_WINDOWS.md, этап 2а): файлы задач лежат в папке приложения на диске, как в APK. Оболочка Windows не создаёт `LifeTrackerNative` (по нему my.js считает, что он в APK), поэтому её синхронный мост tf* — `window.LifeTrackerWinSync` (те же методы и ответы) — берётся только тогда, когда `LifeTrackerNative` нет: `nbridge()`, `flagKey()`, `openExternal()`. В APK и в браузере ничего не меняется (там либо `LifeTrackerNative`, либо ни того ни другого, и всё идёт через OPFS). Старая оболочка Windows без `LifeTrackerWinSync` работает через OPFS, как раньше. Откат: taskfiles.js 6.2 (файлы в папке приложения Windows при этом перестанут быть видны — перед откатом дождитесь, пока переезд закончится).
@@ -934,6 +936,7 @@
     for (var i = 0; i < wraps.length; i++) hydrateOne(wraps[i]);
     var lws = root.querySelectorAll('.task-link-wrap[data-vid]:not([data-file-ready])');
     for (var j = 0; j < lws.length; j++) { lws[j].setAttribute("data-file-ready", "1"); try { var li = lws[j].querySelector("img"); if (li) bindLinkThumb(li, lws[j].getAttribute("data-vid")); tryRemountLinkPlayer(lws[j]); showFrozen(lws[j]); } catch (eL) {} }
+    if (lws.length && global.LifeTrackerWinSync) { var wv = lws[0].getAttribute("data-vid"); setTimeout(function () { warmLinkPlayer(wv); }, 3000); }
   }
   // Файл появился/пропал (пришёл по Wi-Fi или из облака, удалён): перерисовать его квадратики
   var changeListeners = [];
@@ -3110,6 +3113,35 @@
     if (lv.card) { try { lv.card.classList.remove("task-card-video"); } catch (e4) {} }
   }
 
+  // ---- прогрев плеера (только Windows-клиент): первая загрузка плеера в WebView2 шла заметно дольше, чем на Android.
+  // Скрытая рамка без autoplay заранее открывает соединения и кладёт файлы плеера в кэш; сама удаляется.
+  var warmAt = 0, warmFrame = null, warmLinked = false;
+  function warmLinkPlayer(vid) {
+    try {
+      if (!global.LifeTrackerWinSync || !vid || warmFrame || linkVid) return;
+      if (global.navigator && global.navigator.onLine === false) return;
+      if (warmAt && Date.now() - warmAt < 240000) return;
+      warmAt = Date.now();
+      if (!warmLinked) {
+        warmLinked = true;
+        ["https://www." + VBASE + ".com", "https://i.ytimg.com"].forEach(function (href) {
+          var l = document.createElement("link");
+          l.rel = "preconnect"; l.href = href;
+          document.head.appendChild(l);
+        });
+      }
+      var fr = document.createElement("iframe");
+      fr.setAttribute("referrerpolicy", "strict-origin-when-cross-origin");
+      fr.setAttribute("aria-hidden", "true");
+      fr.tabIndex = -1;
+      fr.style.cssText = "position:fixed;left:-4000px;top:0;width:320px;height:180px;border:0;visibility:hidden";
+      fr.src = "https://www." + VBASE + ".com/embed/" + encodeURIComponent(vid) + "?playsinline=1&rel=0";
+      warmFrame = fr;
+      document.body.appendChild(fr);
+      setTimeout(function () { if (fr.parentNode) fr.parentNode.removeChild(fr); warmFrame = null; }, 12000);
+    } catch (e) {}
+  }
+
   function openLinkSquare(wrap) {
     var card = cardOfWrap(wrap);
     if (card) { openLinkPlayer(card, wrap); return; }
@@ -3255,6 +3287,11 @@
   function bindClicks() {
     if (clicksBound) return;
     clicksBound = true;
+    // навели мышь на квадрат ролика — прогреваем плеер до нажатия (Windows)
+    document.addEventListener("pointerover", function (ev) {
+      var hw = ev.target && ev.target.closest ? ev.target.closest(".task-link-wrap[data-vid]") : null;
+      if (hw) warmLinkPlayer(hw.getAttribute("data-vid"));
+    }, { capture: true, passive: true });
     document.addEventListener("click", function (ev) {
       var lw = ev.target && ev.target.closest ? ev.target.closest(".task-link-wrap[data-vid]") : null;
       if (lw) { ev.preventDefault(); ev.stopPropagation(); openLinkSquare(lw); return; } // ролик по ссылке
