@@ -1,6 +1,7 @@
 /* ===========================================================================
    my.js
    Основная логика приложения «График чтения Библии»
+    Версия: 201.7 (22.12) — тема оформления больше не передаётся между устройствами (облако и Wi-Fi): у каждого своя. Нужен sw.js. Откат: my.js 201.6.
     Версия: 201.6 (21.12) — книги не появлялись по Wi-Fi: канал `books` стоял в очереди после всех видео и файлов задач и мог не дойти до своей очереди. Теперь у книг своя параллельная очередь, а под галочками видно состояние книг. Нужны lansync.js 3.1, sw.js. Откат: my.js 201.5.
     Версия: 201.5 (21.12) — большие видео и файлы по Wi-Fi: обрыв связи больше не стирает уже принятое, передача продолжается с того же места. Нужны lanchannels.js 2.1, sw.js. Откат: my.js 201.4.
     Версия: 201.4 (21.12)
@@ -3026,8 +3027,7 @@
     applyThemeToPage(themeId);
     var slider = document.querySelector(".black-level-row input");
     if(slider) slider.disabled = themeId < 8;
-    scheduleCloudPush();
-    settingsShadowSet("theme", themeId, ts); // Шаг 9 — теневая копия в новом сторе настроек
+    // тема — только этого устройства (DEVICE_LOCAL_STATE_KEYS): ни в облако, ни по Wi-Fi она не уходит
   }
 
   function renderThemeDots(holder){
@@ -4466,7 +4466,7 @@
       if(compare && data){
         fetchCloudNodeFull(id, { method: "GET" }).then(function(full){
           var stripped = stripCloudReservedSubtrees(full, "сверка GET");
-          var same = statesEqual(stripped, data);
+          var same = statesEqual(stripped, stripDeviceLocalKeys(data));
           if(window.Debug) window.Debug.log("СВЕРКА GET: фильтрованный == полный (без зарезервированных веток): " + same + " (ключей " + Object.keys(data).length + " / " + Object.keys(stripped || {}).length + ")");
         }).catch(function(err){
           if(window.Debug) window.Debug.log("СВЕРКА GET: не удалась — " + (err && err.message ? err.message : err));
@@ -4567,7 +4567,7 @@
     // отправляемую копию, локальный объект state этим не засоряется.
     var payload = {};
     var src = data || {};
-    Object.keys(src).forEach(function(k){ payload[k] = src[k]; });
+    Object.keys(src).forEach(function(k){ if(!DEVICE_LOCAL_STATE_KEYS[k]) payload[k] = src[k]; });
     payload[LAST_ACTIVE_STATE_KEY] = {c:true, t:Date.now()};
     var body = JSON.stringify(payload);
     if(window.Debug){
@@ -4753,6 +4753,15 @@
                                              // тот же приём и по той же причине, что и три ветки-маячка
                                              // выше — сам не является записью состояния.
   };
+  // Ключи state, которые живут только на этом устройстве: не отправляются (putCloudBlob, канал state по Wi-Fi) и не
+  // принимаются (старые версии на других устройствах и старая запись в облаке их ещё содержат). Из облака не удаляются.
+  var DEVICE_LOCAL_STATE_KEYS = {"__theme": true};
+  function stripDeviceLocalKeys(data){
+    if(!data) return data;
+    var out = {};
+    Object.keys(data).forEach(function(k){ if(!DEVICE_LOCAL_STATE_KEYS[k]) out[k] = data[k]; });
+    return out;
+  }
   function stripCloudReservedSubtrees(cloudData, label){
     if(!cloudData) return cloudData;
     var out = null;
@@ -4766,7 +4775,7 @@
         if(window.Debug) window.Debug.log((label || "stripCloudReservedSubtrees") + ": исключена зарезервированная ветка облака \"" + k + "\" (свой отдельный цикл синхронизации, в общий state не подмешивается)");
       }
     });
-    return out || cloudData;
+    return stripDeviceLocalKeys(out || cloudData);
   }
 
   // Слияние двух версий записи книги book:<hash> ПО ПОЛЯМ (my.js 57.3). Раньше запись целиком решала метка t
@@ -4946,7 +4955,7 @@
     // не место в этой дельте.
     var delta = {};
     Object.keys(merged || {}).forEach(function(k){
-      if(CLOUD_RESERVED_SUBTREES[k]) return;
+      if(CLOUD_RESERVED_SUBTREES[k] || DEVICE_LOCAL_STATE_KEYS[k]) return;
       if(!recordsEqual(merged[k], cloudData ? cloudData[k] : undefined)) delta[k] = merged[k];
     });
     return delta;
@@ -5090,7 +5099,7 @@
         });
       }catch(eDiag){}
       var localChanged = !statesEqual(merged, state);
-      var cloudChanged = !statesEqual(merged, cloudData);
+      var cloudChanged = !statesEqual(stripDeviceLocalKeys(merged), cloudData);
       // дельта считается один раз: и для журнала, и для отправки ниже
       var cloudDelta = cloudChanged ? buildStateDelta(merged, cloudData) : null;
       if(window.Debug){
@@ -11550,6 +11559,7 @@
       // уходило обратно в облако и ломало прогресс на других устройствах. Теперь подключение по
       // коду просто берёт состояние из облака как есть.
       var incoming = cloudData || {};
+      Object.keys(DEVICE_LOCAL_STATE_KEYS).forEach(function(k){ if(state[k]) incoming[k] = state[k]; }); // своя тема остаётся при подключении по коду
       state = incoming;
       syncId = id;
       localStorage.setItem(SYNC_ID_KEY, id);
