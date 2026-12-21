@@ -1,3 +1,4 @@
+// Версия: 1.10 (21.12) — этап 6, шаг 3: подключены модули claude_queue.rs, agent_schedule.rs, scheduled_send.rs (компилируются, их тесты идут в cargo test); вызовы из моста — шаг 4. Откат: main.rs 1.9.
 // Версия: 1.9 (21.12) — этап 6, шаг 4 (часть 1): настройки автоотправки Claude поднимаются при запуске, поток опроса вкладок (claude.rs 1.2). Откат: main.rs 1.8 (вместе с claude.rs 1.1 и Cargo.toml 0.7.0).
 // Версия: 1.8 (21.12) — вкладка Claude, этап 6, шаг 2: несколько вкладок (claude.rs 1.1). Откат: main.rs 1.7 (вместе с claude.rs 1.0 и Cargo.toml 0.6.0).
 // Версия: 1.7 (21.12) — вкладка Claude (этап 6, шаг 1): claude.rs, дочерняя WebView2 с claude.ai поверх страницы (отдельный профиль), синхронный мост claude* (window.LifeTrackerWinClaude), UserEvent::Claude. Откат: main.rs 1.6 (и Cargo.toml 0.5.0).
@@ -21,15 +22,22 @@
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+// Логика этапа 3 пока вызывается только тестами: allow(dead_code) снять, когда шаг 4 подключит её к мосту.
+#[allow(dead_code)]
+mod agent_schedule;
 mod assets;
 mod bridge;
 mod claude;
+#[allow(dead_code)]
+mod claude_queue;
 mod instance;
 mod lansync;
 mod lanwire;
 mod music;
 mod net;
 mod notify;
+#[allow(dead_code)]
+mod scheduled_send;
 mod selfupdate;
 mod system;
 mod taskfiles;
