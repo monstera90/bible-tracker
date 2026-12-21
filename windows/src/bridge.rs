@@ -1,4 +1,4 @@
-// Версия: 1.1 (21.12) — метод setFullscreen (fullscreen.rs). Откат: bridge.rs 1.0.
+// Версия: 1.2 (21.12)
 // Версия: 1.0 (20.12) — мост «страница -> оболочка» для Windows-клиента.
 // Android даёт странице синхронный объект window.LifeTrackerNative (JavascriptInterface). В WebView2 синхронных вызовов нет,
 // поэтому здесь свой, асинхронный мост под ДРУГИМ именем — window.LifeTrackerWin. Объект window.LifeTrackerNative на Windows
@@ -23,6 +23,7 @@ pub const INIT_SCRIPT: &str = r#"
   };
   window.LifeTrackerWin = {
     platform: "windows",
+    pinchZoom: true, // масштаб WebView2 включён (main.rs: with_hotkeys_zoom) — щипок тачпада приходит как wheel с ctrlKey
     call: function (method, args) {
       return new Promise(function (resolve, reject) {
         var id = ++seq;

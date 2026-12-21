@@ -1,5 +1,5 @@
 /* hotkeys.js
-   Версия: 2.1 (21.12)
+   Версия: 2.2 (21.12)
    Версия: 1.7 (15.12) — Ctrl+N на экране «Все задачи проекта»: новая задача проекта. Там своя кнопка «+» (`#taskProjectCreateFab`, my.js `openTaskNextPicker`; общая `#taskAddFab` на этом экране скрыта), и клавиша её не находила — ничего не происходило. Теперь нажимается именно она, как пальцем (новая задача привязана к проекту, прокрутка к ней, фокус); работает и когда курсор в строке задачи. Остальные экраны не менялись. Откат: hotkeys.js 1.6.
    Версия: 1.6 (06.12) — горячие клавиши с буквами (Ctrl+N, Ctrl+F) теперь работают и на русской/украинской раскладке: если `ev.key` не латинская буква/цифра, берётся физическая клавиша из `ev.code` (`keyOfEvent`). Раньше на «Столе» (и на вкладках задач) Ctrl+N при включённой кириллице приходил как «ctrl+т», не находился в реестре и ничего не делал. Откат: hotkeys.js 1.5.
    Версия: 1.5 (06.12) — Ctrl+N на вкладке «Стол»: новая задача (нажимает кнопку «Новая задача» `#deskNewTaskBtn`, как палец; desk.js 14.0). Работает и когда на столе выбрана карточка (при выборе панель с кнопкой скрыта, поэтому видимость кнопки не проверяется — достаточно, что стол на экране) и когда курсор в карточке задачи; пока на столе открыто окно (выбор карточки, выбор задачи, ввод текста) — клавиша ничего не делает. Откат: hotkeys.js 1.4.
@@ -262,7 +262,11 @@
       send(p, "touchend", [], pair(p));
     };
 
+    var logged = 0;
+    var note = function(txt){ try{ if(logged < 12 && window.Debug && window.Debug.log){ logged++; window.Debug.log("щипок: " + txt); } }catch(err){} };
+    if(inApp()) note("оболочка Windows" + (window.LifeTrackerWin.pinchZoom ? ", масштаб WebView2 включён" : " СТАРАЯ: масштаб WebView2 выключен, щипок не придёт — обновите exe"));
     window.addEventListener("wheel", function(e){
+      if(e.ctrlKey) note("wheel ctrl dy=" + (Math.round(e.deltaY * 100) / 100) + " отменён=" + e.defaultPrevented + " на " + ((e.target && e.target.id) || (e.target && e.target.className) || (e.target && e.target.tagName)));
       if(!e.ctrlKey || e.defaultPrevented){ finish(); return; }
       if(inApp()) e.preventDefault(); // в приложении щипок и Ctrl+колесо не должны менять масштаб всей страницы
       var p = pinch;
@@ -288,6 +292,12 @@
     }, { passive: false });
     window.addEventListener("mousedown", finish, true);
     window.addEventListener("blur", finish);
+    // сенсорный экран: щипок двумя пальцами не должен масштабировать всю страницу (масштаб WebView2 включён ради тачпада)
+    if(inApp()){
+      var st = document.createElement("style");
+      st.textContent = "html,body{touch-action:pan-x pan-y;}";
+      (document.head || document.documentElement).appendChild(st);
+    }
     // масштаб страницы клавишами (Ctrl + «+», «−», «0») в приложении не нужен
     window.addEventListener("keydown", function(e){
       if(!inApp() || !e.ctrlKey || e.altKey) return;

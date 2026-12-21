@@ -1,6 +1,6 @@
 /* ===========================================================================
    desk.js
-   Версия: 19.5 (21.12)
+   Версия: 19.6 (21.12)
    Версия: 19.5 (21.12) — Windows: стол и текст задачи не «дышат» вверх-вниз: сдвиг слоя `#deskZoom` округляется до целых пикселей экрана (`snapPx`; при масштабе Windows 125–150 % дробный сдвиг менял привязку текста к пикселям), окно вкладки под столом не прокручивается (modals.css 24.23). Откат: desk.js 19.4.
    Версия: 19.4 (21.12)
    Версия: 19.2 (17.12) — Alt+0 открывает стол №10 (Alt+1…Alt+9 — столы 1–9, как раньше); правый Alt работает так же, как левый (hotkeys.js 1.8). Откат: desk.js 19.1.
@@ -5548,7 +5548,8 @@ var MAX_ZOOM = 5;
       if(inBookWin(e.target)) return; // колесо над окном книги листает книгу, а не масштабирует стол
       if(e.cancelable) e.preventDefault();
       // прокрутка двумя пальцами по тачпаду (мелкие, не кратные 100 шаги) двигает стол; масштаб — щипок (hotkeys.js) или колесо мыши (шаг 100)
-      if(e.deltaMode === 0 && (Math.abs(e.deltaY) % 100 !== 0 || e.deltaX !== 0)){ zoomTo(Z.z, Z.tx - e.deltaX, Z.ty - e.deltaY); return; }
+      var pinchShell = !window.LifeTrackerWin || window.LifeTrackerWin.pinchZoom; // старая оболочка Windows щипок не отдаёт — там масштаб остаётся на прокрутке
+      if(pinchShell && e.deltaMode === 0 && (Math.abs(e.deltaY) % 100 !== 0 || e.deltaX !== 0)){ zoomTo(Z.z, Z.tx - e.deltaX, Z.ty - e.deltaY); return; }
       var rp = localPoint(e), nz = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, Z.z * (e.deltaY < 0 ? 1.15 : 1 / 1.15)));
       var cx = rp.x, cy = rp.y;
       zoomTo(nz, rp.rx - nz * cx, rp.ry - nz * cy);
