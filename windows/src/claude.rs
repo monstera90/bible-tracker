@@ -1,3 +1,7 @@
+// Версия: 1.1 (21.12) — этап 6, шаг 2: несколько вкладок (claudeSelect / claudeRemove / claudeTabsSupported). У каждой своя WebView2 и свой профиль
+// claude/<id>; невыбранные лежат за краем окна (не выгружаются). Закрытая вкладка удаляется вместе со входом; если WebView2 ещё держит файлы,
+// рядом остаётся метка claude/<id>.delete, и папка удаляется при следующем запуске. claudeReload / claudeHome / claudeGetState — о выбранной вкладке.
+// Откат: claude.rs 1.0 (и main.rs 1.7, Cargo.toml 0.6.0).
 // Версия: 1.0 (21.12) — вкладка Claude, этап 6, шаг 1 (PLAN_WINDOWS.md): ОДНА дочерняя WebView2 с https://claude.ai поверх области страницы,
 // отдельный профиль (%LOCALAPPDATA%\LifeTracker\claude\main), показ / скрытие / положение по прямоугольнику от страницы.
 // Аналог ClaudeTab.kt без автоотправки, очередей и нескольких вкладок (шаги 2–5).
@@ -13,6 +17,7 @@
 // 4) В дочернюю WebView2 мост приложения НЕ добавляется: чужой сайт не получает доступа к приложению. Адреса приложения (http://lt.localhost) ей закрыты.
 // Откат: claude.rs не используется, если убрать mod claude из main.rs (и вернуть main.rs 1.6).
 
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
@@ -21,7 +26,7 @@ use wry::{WebContext, WebView, WebViewBuilder};
 
 /// Куда ведёт вкладка и кнопка «домик».
 pub const CLAUDE_URL: &str = "https://claude.ai/";
-/// Первая (пока единственная) вкладка. Те же имена, что у вкладок Android: «main» — первая, остальные — по id от страницы (шаг 2).
+/// Первая вкладка (закрыть её нельзя). Те же имена, что у вкладок Android: «main» — первая, остальные — по id от страницы.
 pub const MAIN_ID: &str = "main";
 /// Подпапка профилей в папке приложения: claude/<id>. Профиль хранит вход в claude.ai (cookie), поэтому на каждую вкладку свой.
 pub const PROFILES_DIR: &str = "claude";
@@ -71,6 +76,43 @@ pub fn profile_dir(base: &Path, id: &str) -> Option<PathBuf> {
     Some(base.join(PROFILES_DIR).join(safe_id(id)?))
 }
 
+/// id вкладки из аргументов: пусто — первая, негодный для имени папки — отказ.
+fn tab_id(args: &[Value]) -> Option<String> {
+    match args.first().and_then(|v| v.as_str()) {
+        None | Some("") => Some(MAIN_ID.to_string()),
+        Some(s) => safe_id(s),
+    }
+}
+
+/// Метка «профиль надо удалить»: claude/<id>.delete.
+fn delete_mark(base: &Path, id: &str) -> PathBuf {
+    base.join(PROFILES_DIR).join(format!("{id}.delete"))
+}
+
+/// Удалить профиль; метка снимается только когда папки действительно нет.
+fn try_purge(base: &Path, id: &str) -> bool {
+    let Some(dir) = profile_dir(base, id) else { return false };
+    let _ = std::fs::remove_dir_all(&dir);
+    let gone = !dir.exists();
+    if gone {
+        let _ = std::fs::remove_file(delete_mark(base, id));
+    }
+    gone
+}
+
+/// Доудалить профили, оставшиеся с прошлого запуска.
+pub fn purge_marked(base: &Path) {
+    let Ok(list) = std::fs::read_dir(base.join(PROFILES_DIR)) else { return };
+    for e in list.flatten() {
+        let name = e.file_name().to_string_lossy().into_owned();
+        if let Some(id) = name.strip_suffix(".delete").and_then(safe_id) {
+            if id != MAIN_ID {
+                try_purge(base, &id);
+            }
+        }
+    }
+}
+
 /// Куда можно переходить внутри вкладки. Только https (вход через Google / Apple идёт внутри вкладки, иначе cookie не вернулись бы в профиль),
 /// плюс about:blank / blob: / data:. Адреса самого приложения и локальные адреса закрыты: чужая страница не должна дотянуться до оболочки.
 pub fn is_allowed_navigation(url: &str) -> bool {
@@ -97,15 +139,25 @@ pub enum Cmd {
     Hide,
     Home,
     Reload,
+    Select(String),
+    Remove(String),
 }
 
-/// Что видит страница в claudeGetState. Пишет Panel, читает мост.
-#[derive(Debug, Default)]
+/// Что видит страница в claudeGetState (о выбранной вкладке).
+#[derive(Debug)]
 pub struct State {
-    /// Дочерняя WebView2 уже создана (до первого показа её нет: claude.ai не грузится, пока вкладку не открыли).
-    pub created: bool,
+    /// Выбранная вкладка. Меняется сразу в мосте: страница читает состояние тут же после claudeSelect.
+    pub cur: String,
+    /// Вкладки, чья WebView2 уже создана (до первого показа её нет: claude.ai не грузится, пока вкладку не открыли).
+    pub created: HashSet<String>,
     /// Сейчас лежит поверх страницы (не сдвинута за край).
     pub shown: bool,
+}
+
+impl Default for State {
+    fn default() -> Self {
+        State { cur: MAIN_ID.to_string(), created: HashSet::new(), shown: false }
+    }
 }
 
 /// Синхронный мост страницы к вкладке Claude (window.LifeTrackerWinClaude).
@@ -125,18 +177,44 @@ impl ClaudeBridge {
     }
 
     pub fn is_sync_method(m: &str) -> bool {
-        matches!(m, "claudeShow" | "claudeHide" | "claudeHome" | "claudeReload" | "claudeGetState")
+        matches!(m, "claudeSelect" | "claudeRemove" | "claudeShow" | "claudeHide" | "claudeHome" | "claudeReload" | "claudeGetState")
     }
 
-    /// Как у Android: claudeGetState отдаёт JSON строкой, остальные методы ничего не возвращают.
+    /// Как у Android: claudeGetState отдаёт JSON строкой, claudeSelect — true/false, остальные ничего не возвращают.
     /// Поле auto — всегда false: автоотправки на этом шаге нет (страница напишет «Автоотправка выключена»).
     pub fn state_json(&self) -> String {
         let s = self.state.lock().unwrap_or_else(|e| e.into_inner());
-        json!({ "created": s.created, "shown": s.shown, "auto": false }).to_string()
+        json!({ "created": s.created.contains(&s.cur), "shown": s.shown, "auto": false }).to_string()
     }
 
     pub fn handle_sync(&self, method: &str, args: &[Value]) -> Result<Value, String> {
         match method {
+            "claudeSelect" => {
+                let Some(id) = tab_id(args) else { return Ok(Value::Bool(false)) };
+                {
+                    let mut s = self.state.lock().unwrap_or_else(|e| e.into_inner());
+                    if s.cur != id {
+                        s.cur = id.clone();
+                        s.shown = false;
+                    }
+                }
+                (self.send)(Cmd::Select(id));
+                Ok(Value::Bool(true))
+            }
+            "claudeRemove" => {
+                if let Some(id) = tab_id(args).filter(|id| id != MAIN_ID) {
+                    {
+                        let mut s = self.state.lock().unwrap_or_else(|e| e.into_inner());
+                        s.created.remove(&id);
+                        if s.cur == id {
+                            s.cur = MAIN_ID.to_string();
+                            s.shown = false;
+                        }
+                    }
+                    (self.send)(Cmd::Remove(id));
+                }
+                Ok(Value::Null)
+            }
             "claudeShow" => match parse_rect(args) {
                 Some(r) => {
                     (self.send)(Cmd::Show(r));
@@ -176,10 +254,13 @@ const CLAUDE_SCRIPT: &str = r#"
     if (x.status !== 200) throw new Error("мост " + method + ": код " + x.status);
     return JSON.parse(x.responseText).r;
   }
-  // Только то, что умеет оболочка на этом шаге. Методы, которых здесь нет (claudeSelect, claudeHoles, claudeQueue*, ...), claudetab.js проверяет
-  // через typeof и сам отключает: вкладка одна, claude.ai заканчивается над рядом кнопок, очередей нет.
+  // Только то, что умеет оболочка на этом шаге. Методы, которых здесь нет (claudeHoles, claudeQueue*, ...), claudetab.js проверяет
+  // через typeof и сам отключает: claude.ai заканчивается над рядом кнопок, очередей нет.
   window.LifeTrackerWinClaude = {
     platform: "windows",
+    claudeTabsSupported: function () { return true; },
+    claudeSelect: function (id) { return !!call("claudeSelect", [id]); },
+    claudeRemove: function (id) { call("claudeRemove", [id]); },
     claudeShow: function (l, t, w, h) { call("claudeShow", [l, t, w, h]); },
     claudeHide: function () { call("claudeHide", []); },
     claudeHome: function () { call("claudeHome", []); },
@@ -200,20 +281,26 @@ fn to_wry(r: Rect) -> wry::Rect {
     }
 }
 
-/// Дочерняя WebView2 с claude.ai. Живёт в потоке окна (WebView не Send), команды получает из цикла событий.
+/// Одна вкладка. Порядок полей важен: сначала закрывается WebView2, потом её WebContext.
+struct Tab {
+    view: WebView,
+    _context: WebContext,
+}
+
+/// Дочерние WebView2 с claude.ai. Живут в потоке окна (WebView не Send), команды получают из цикла событий.
 pub struct Panel {
     state: Arc<Mutex<State>>,
-    profile: PathBuf,
-    // WebContext держим до конца работы: от него зависит папка данных WebView2.
-    context: Option<WebContext>,
-    view: Option<WebView>,
+    base: PathBuf,
+    tabs: HashMap<String, Tab>,
+    cur: String,
     last: Option<Rect>,
     hidden: bool,
 }
 
 impl Panel {
-    pub fn new(state: Arc<Mutex<State>>, profile: PathBuf) -> Panel {
-        Panel { state, profile, context: None, view: None, last: None, hidden: true }
+    pub fn new(state: Arc<Mutex<State>>, base: PathBuf) -> Panel {
+        purge_marked(&base);
+        Panel { state, base, tabs: HashMap::new(), cur: MAIN_ID.to_string(), last: None, hidden: true }
     }
 
     pub fn apply(&mut self, window: &tao::window::Window, cmd: Cmd) {
@@ -221,71 +308,101 @@ impl Panel {
             Cmd::Show(r) => self.show(window, r),
             Cmd::Hide => self.hide(),
             Cmd::Home => {
-                if let Some(v) = &self.view {
-                    let _ = v.load_url(CLAUDE_URL);
+                if let Some(t) = self.tabs.get(&self.cur) {
+                    let _ = t.view.load_url(CLAUDE_URL);
                 }
             }
             Cmd::Reload => {
-                if let Some(v) = &self.view {
-                    let _ = v.evaluate_script("location.reload();");
+                if let Some(t) = self.tabs.get(&self.cur) {
+                    let _ = t.view.evaluate_script("location.reload();");
                 }
             }
+            Cmd::Select(id) => {
+                if id != self.cur {
+                    self.hide();
+                    self.cur = id;
+                }
+            }
+            Cmd::Remove(id) => self.remove(&id),
         }
     }
 
-    fn set_flags(&self, created: Option<bool>, shown: bool) {
-        let mut s = self.state.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some(c) = created {
-            s.created = c;
-        }
-        s.shown = shown;
+    fn set_shown(&self, shown: bool) {
+        self.state.lock().unwrap_or_else(|e| e.into_inner()).shown = shown;
     }
 
     fn show(&mut self, window: &tao::window::Window, r: Rect) {
-        if self.view.is_some() && !self.hidden && self.last == Some(r) {
+        if !self.hidden && self.last == Some(r) && self.tabs.contains_key(&self.cur) {
             return; // страница шлёт тот же прямоугольник при каждой перерисовке
         }
         self.last = Some(r);
         self.hidden = false;
-        if self.view.is_none() {
+        if let Some(t) = self.tabs.get(&self.cur) {
+            let _ = t.view.set_bounds(to_wry(r));
+        } else {
             match self.create(window, r) {
-                Ok(v) => {
-                    self.view = Some(v);
-                    self.set_flags(Some(true), true);
+                Some(t) => {
+                    self.tabs.insert(self.cur.clone(), t);
+                    self.state.lock().unwrap_or_else(|e| e.into_inner()).created.insert(self.cur.clone());
                 }
-                Err(_) => {
+                None => {
                     // Нет WebView2 Runtime или профиль занят: вкладка остаётся пустой, страница покажет «Страница загружается…».
                     self.hidden = true;
-                    self.set_flags(None, false);
+                    self.set_shown(false);
+                    return;
                 }
             }
-            return;
         }
-        if let Some(v) = &self.view {
-            let _ = v.set_bounds(to_wry(r));
-        }
-        self.set_flags(None, true);
+        self.set_shown(true);
     }
 
     fn hide(&mut self) {
         self.hidden = true;
-        if let (Some(v), Some(r)) = (&self.view, self.last) {
-            let _ = v.set_bounds(to_wry(r.offscreen()));
+        if let (Some(t), Some(r)) = (self.tabs.get(&self.cur), self.last) {
+            let _ = t.view.set_bounds(to_wry(r.offscreen()));
         }
-        self.set_flags(None, false);
+        self.set_shown(false);
     }
 
-    fn create(&mut self, window: &tao::window::Window, r: Rect) -> wry::Result<WebView> {
-        let _ = std::fs::create_dir_all(&self.profile);
-        let profile = self.profile.clone();
-        let ctx = self.context.get_or_insert_with(|| WebContext::new(Some(profile)));
-        WebViewBuilder::with_web_context(ctx)
+    fn remove(&mut self, id: &str) {
+        if id == MAIN_ID {
+            return;
+        }
+        if self.cur == id {
+            self.hide();
+            self.cur = MAIN_ID.to_string();
+        }
+        self.tabs.remove(id);
+        let Some(dir) = profile_dir(&self.base, id) else { return };
+        if !dir.exists() {
+            return;
+        }
+        let _ = std::fs::write(delete_mark(&self.base, id), b"");
+        // Процессы WebView2 отпускают профиль не сразу после закрытия: пробуем в стороне от потока окна.
+        let (base, id) = (self.base.clone(), id.to_string());
+        std::thread::spawn(move || {
+            for _ in 0..20 {
+                std::thread::sleep(std::time::Duration::from_millis(500));
+                if try_purge(&base, &id) {
+                    break;
+                }
+            }
+        });
+    }
+
+    fn create(&self, window: &tao::window::Window, r: Rect) -> Option<Tab> {
+        let profile = profile_dir(&self.base, &self.cur)?;
+        let _ = std::fs::create_dir_all(&profile);
+        let mut context = WebContext::new(Some(profile));
+        let view = WebViewBuilder::with_web_context(&mut context)
             .with_bounds(to_wry(r))
             // F12 в дочерней панели: нужна для разбора вёрстки claude.ai, пока автоотправки нет.
             .with_devtools(true)
             .with_navigation_handler(|url: String| is_allowed_navigation(&url))
             .with_url(CLAUDE_URL)
             .build_as_child(window)
+            .ok()?;
+        Some(Tab { view, _context: context })
     }
 }
 
@@ -402,7 +519,7 @@ mod tests {
         {
             let st = b.state();
             let mut s = st.lock().unwrap();
-            s.created = true;
+            s.created.insert(MAIN_ID.to_string());
             s.shown = true;
         }
         let r = b.handle_sync("claudeGetState", &[]).unwrap();
@@ -415,7 +532,7 @@ mod tests {
         for m in ["claudeShow", "claudeHide", "claudeHome", "claudeReload", "claudeGetState"] {
             assert!(ClaudeBridge::is_sync_method(m), "{m}");
         }
-        for m in ["claudeSelect", "claudeHoles", "claudeQueueTask", "musicList", "ntGet", "tfList"] {
+        for m in ["claudeHoles", "claudeQueueTask", "musicList", "ntGet", "tfList"] {
             assert!(!ClaudeBridge::is_sync_method(m), "{m}");
         }
     }
@@ -428,8 +545,37 @@ mod tests {
             assert!(s.contains(m), "{m}");
         }
         // методов вкладок и очередей в объекте на этом шаге нет (в комментарии скрипта они названы, но не определены)
-        for m in ["claudeSelect:", "claudeRemove:", "claudeHoles:", "claudeTabsSupported:", "claudeQueueTask:"] {
+        for m in ["claudeHoles:", "claudeQueueTask:"] {
             assert!(!s.contains(m), "{m}");
         }
+    }
+
+    #[test]
+    fn select_and_remove_change_current_tab_at_once() {
+        let (b, log) = bridge_with_log();
+        b.state().lock().unwrap().created.insert(MAIN_ID.to_string());
+        let created = || serde_json::from_str::<Value>(&b.state_json()).unwrap()["created"].clone();
+        assert_eq!(b.handle_sync("claudeSelect", &[json!("t1")]).unwrap(), json!(true));
+        assert_eq!(created(), json!(false));
+        assert_eq!(b.handle_sync("claudeSelect", &[json!("../x")]).unwrap(), json!(false));
+        b.handle_sync("claudeRemove", &[json!("t1")]).unwrap();
+        assert_eq!(created(), json!(true));
+        b.handle_sync("claudeRemove", &[json!(MAIN_ID)]).unwrap();
+        b.handle_sync("claudeRemove", &[]).unwrap();
+        assert_eq!(*log.lock().unwrap(), vec![Cmd::Select("t1".into()), Cmd::Remove("t1".into())]);
+    }
+
+    #[test]
+    fn marked_profiles_are_purged_but_never_main() {
+        let base = std::env::temp_dir().join(format!("lt-claude-{}", std::process::id()));
+        for id in [MAIN_ID, "old", "keep"] {
+            std::fs::create_dir_all(profile_dir(&base, id).unwrap()).unwrap();
+        }
+        std::fs::write(delete_mark(&base, "old"), b"").unwrap();
+        std::fs::write(delete_mark(&base, MAIN_ID), b"").unwrap();
+        purge_marked(&base);
+        assert!(!profile_dir(&base, "old").unwrap().exists() && !delete_mark(&base, "old").exists());
+        assert!(profile_dir(&base, MAIN_ID).unwrap().exists() && profile_dir(&base, "keep").unwrap().exists());
+        let _ = std::fs::remove_dir_all(&base);
     }
 }

@@ -1,3 +1,4 @@
+// Версия: 1.8 (21.12) — вкладка Claude, этап 6, шаг 2: несколько вкладок (claude.rs 1.1). Откат: main.rs 1.7 (вместе с claude.rs 1.0 и Cargo.toml 0.6.0).
 // Версия: 1.7 (21.12) — вкладка Claude (этап 6, шаг 1): claude.rs, дочерняя WebView2 с claude.ai поверх страницы (отдельный профиль), синхронный мост claude* (window.LifeTrackerWinClaude), UserEvent::Claude. Откат: main.rs 1.6 (и Cargo.toml 0.5.0).
 // Версия: 1.6 (21.12) — будильники: Outbound::AlarmsChanged → событие lt-alarms-changed на странице. Откат: main.rs 1.5.
 // Версия: 1.5 (20.12) — музыка (этап 5): music.rs, мост music* (window.LifeTrackerWinMusic с плеером на <audio>), раздача `/__music/<путь>` с перемоткой (общий разбор Range с файлами задач). Откат: main.rs 1.4.
@@ -386,8 +387,7 @@ fn main() -> wry::Result<()> {
     // Вкладка Claude (этап 6, шаг 1): мост принимает команды от страницы, Panel (в потоке окна) двигает дочернюю WebView2 с отдельным профилем.
     let claude_send = Arc::clone(&send);
     let claude_bridge = claude::ClaudeBridge::new(Arc::new(move |c: claude::Cmd| claude_send(UserEvent::Claude(c))));
-    let claude_profile = claude::profile_dir(&base, claude::MAIN_ID).unwrap_or_else(|| base.join(claude::PROFILES_DIR).join(claude::MAIN_ID));
-    let mut claude_panel = claude::Panel::new(claude_bridge.state(), claude_profile);
+    let mut claude_panel = claude::Panel::new(claude_bridge.state(), base.clone());
 
     let window = WindowBuilder::new()
         .with_title(APP_TITLE)
