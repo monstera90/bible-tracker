@@ -1,5 +1,6 @@
 /* ===========================================================================
    itemcards.js
+   Версия: 58.3 (21.12) — Windows-клиент: будильники работают через мост `LifeTrackerWinNotify` (notify.rs 2.0); в Android ничего не меняется. Откат: itemcards.js 58.2.
    Версия: 58.2 (21.12) — Windows-клиент: веб-таймер заводит и снимает тост оболочки (LifeTrackerWinNotify.setTimer/cancelTimer). Откат: itemcards.js 58.1.
    Версия: 58.1 (18.12) — палитра цвета карточек (`CARD_PALETTE_FAMILIES`): добавлены оттенки с палитр «30 shades of Ocean», «Purple» и «Blue» (Бирюзовые, Синие, Фиолетовые), которых не хватало; существующие цвета и сохранённые карточки не тронуты. Откат: itemcards.js 58.0.
    Версия: 58.0 (17.12)
@@ -1739,7 +1740,12 @@ var PENDING_CLIMB_KEY = "pendingScanClimb_v1"; // очередь «окно яр
     if(c.type === "habit"){ habitTap(c); return; } // привычка — как в виджете: одно нажатие открывает карту дней (отметка — нажатием на день), два подряд отмечают сегодня; скан кода по-прежнему отмечает сегодня
     if(c.type === "alarm" && alarmSupported()){ // будильник — как в виджете: не заведён — заводим (одним или двумя нажатиями); заведён — одно нажатие заглушает звонок (повторы остаются), два подряд выключают совсем; лицо меняет надпись «Не заведён» ↔ «Заведён»
       refreshAlarms();
-      if(!alarmInfo(runId(c))){ alarmUnsetTap(c); return; } // не заведён: одно нажатие заводит, два подряд открывают форму правки
+      if(!alarmInfo(runId(c))){ // не заведён: одно нажатие заводит, два подряд открывают форму правки
+        // Windows: первое нажатие пары заглушило последний звонок и будильника уже нет — второе не заводит его заново
+        var lt = window.LifeTrackerWinNotify && lastAlarmTap[runId(c)];
+        if(lt && lt.d === 1 && Date.now() - lt.t <= 400){ delete lastAlarmTap[runId(c)]; return; }
+        alarmUnsetTap(c); return;
+      }
       var ad = alarmTapDecision(runId(c));
       if(ad === 0){ notifyWidgetFired(c); startAlarmForCard(c); }
       else if(ad === 1) silenceAlarmForCard(c);
@@ -2772,7 +2778,7 @@ var PENDING_CLIMB_KEY = "pendingScanClimb_v1"; // очередь «окно яр
   function getAlarmApi(){
     if(alarmApi) return alarmApi;
     if(deps.alarms){ alarmApi = deps.alarms; return alarmApi; }
-    var N = window.LifeTrackerNative;
+    var N = window.LifeTrackerNative || window.LifeTrackerWinNotify; // второе — Windows-клиент, имена методов те же
     if(N && typeof N.setCardAlarm === "function"){ // мост версии 12
       alarmApi = {
         set: function(id, title, h, m, every, times){ return Number(N.setCardAlarm(id, title, h | 0, m | 0, every | 0, times | 0)) || 0; },
@@ -2817,6 +2823,7 @@ var PENDING_CLIMB_KEY = "pendingScanClimb_v1"; // очередь «окно яр
       nodes[i].textContent = alarmInfo(nodes[i].getAttribute("data-alarm-id")) ? "Заведён" : "Не заведён"; // запись в оболочке есть, пока не отзвонил последний повтор
     }
   }
+  if(window.LifeTrackerWinNotify) window.addEventListener("lt-alarms-changed", syncAlarmsView);
   // заводит будильник карточки; возвращает момент первого звонка (мс) или 0 (нечем завести / ошибка)
   function startAlarmForCard(c){
     if(!c || c.type !== "alarm") return 0;
@@ -2859,7 +2866,8 @@ var PENDING_CLIMB_KEY = "pendingScanClimb_v1"; // очередь «окно яр
     return d2;
   }
   function silenceAlarmForCard(c){
-    try{ var N = window.LifeTrackerNative; if(N && typeof N.silenceCardAlarm === "function") N.silenceCardAlarm(runId(c)); }catch(e){}
+    try{ var N = window.LifeTrackerNative || window.LifeTrackerWinNotify; if(N && typeof N.silenceCardAlarm === "function") N.silenceCardAlarm(runId(c)); }catch(e){}
+    if(window.LifeTrackerWinNotify) syncAlarmsView();
   }
   function stopAlarmForCard(c){
     if(!c || c.type !== "alarm") return;

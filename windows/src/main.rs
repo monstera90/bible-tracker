@@ -1,3 +1,4 @@
+// Версия: 1.6 (21.12) — будильники: Outbound::AlarmsChanged → событие lt-alarms-changed на странице. Откат: main.rs 1.5.
 // Версия: 1.5 (20.12) — музыка (этап 5): music.rs, мост music* (window.LifeTrackerWinMusic с плеером на <audio>), раздача `/__music/<путь>` с перемоткой (общий разбор Range с файлами задач). Откат: main.rs 1.4.
 // Версия: 1.4 (20.12) — обмен по Wi-Fi / точке доступа (PLAN_WINDOWS.md, этап 5): lanwire.rs + lansync.rs, синхронный мост lan* (window.LifeTrackerWinLan), адреса `/__lan/in|out/<id>` для тел запросов,
 // событие ScriptAck (скрипт на странице с разбором его результата: так оболочка узнаёт, что страница приняла входящий запрос другого устройства). Откат: main.rs 1.3 (и Cargo.toml 0.4.0).
@@ -351,6 +352,7 @@ fn main() -> wry::Result<()> {
         Box::new(move |o| match o {
             notify::Outbound::WakePage => out_send(UserEvent::Script(WAKE_PAGE_SCRIPT.to_string())),
             notify::Outbound::ShowWindow => out_send(UserEvent::Show),
+            notify::Outbound::AlarmsChanged => out_send(UserEvent::Script("window.dispatchEvent(new Event('lt-alarms-changed'))".to_string())),
         }),
     );
     notifier.start();

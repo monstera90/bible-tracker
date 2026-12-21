@@ -1,3 +1,5 @@
+// Версия: 2.0 (21.12) — будильники карточек (этап 5): расписание в notify.json, звонок тостом в режиме будильника с «Выкл.», звук по кругу
+// ведёт оболочка (его можно заглушить с карточки), пропущенный во сне — тихий тост; мост ntAlarm*. Откат: notify.rs 1.1.
 // Версия: 1.1 (21.12) — таймеры карточек и помодоро (этап 5): ntTimerSet / ntTimerCancel, записи «tm:…» переживают замену списка напоминаний,
 // тост показывается и при открытом окне (страница сама в конце таймера не сигналит). Откат: notify.rs 1.0.
 // Версия: 1.0 (20.12) — уведомления и фон Windows-клиента (PLAN_WINDOWS.md, этап 3). Аналог NotifyStore.kt + ReminderScheduler.kt + NotifyHelper.kt +
@@ -233,6 +235,146 @@ pub fn reminder_texts(r: &Reminder, now: i64) -> (String, String) {
     (title.to_string(), body)
 }
 
+// ------------------------------------------------------------------ будильники карточек
+
+/// Неотвеченный звонок замолкает сам (как NOTIFY_TIMEOUT_MS в CardAlarms.kt).
+const ALARM_GIVE_UP_MS: i64 = 10 * 60 * 1000;
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Alarm {
+    title: String,
+    hour: i64,
+    minute: i64,
+    /// минут между повторами, 0 — без повторов
+    every: i64,
+    /// повторов после первого звонка
+    times: i64,
+    #[serde(rename = "firstAt")]
+    first_at: i64,
+    /// номер следующего звонка; больше times — всё отзвонило, запись живёт, пока не заглушат
+    k: i64,
+    /// с какого момента звонит (0 — молчит); после перезапуска звонок не продолжается
+    #[serde(skip)]
+    ringing: i64,
+}
+
+impl Alarm {
+    fn ring_at(&self, n: i64) -> i64 {
+        self.first_at + n * self.every * 60_000
+    }
+}
+
+pub struct AlarmEvent {
+    id: String,
+    title: String,
+    text: String,
+    first_at: i64,
+    missed: bool,
+}
+
+/// Ближайшие `hour:minute` по местному времени строго позже now.
+fn next_occurrence(hour: u32, minute: u32, now: i64) -> Option<i64> {
+    let day = local_from_ms(now)?.date_naive();
+    (0..3u64)
+        .filter_map(|d| day.checked_add_days(Days::new(d))?.and_hms_opt(hour, minute, 0)?.and_local_timezone(Local).earliest())
+        .map(|t| t.timestamp_millis())
+        .find(|&t| t > now)
+}
+
+/// Наступившие звонки и истёкшие по времени. Опоздавший больше чем на LATE_MS (сон, программа не работала) не звонит,
+/// а считается пропущенным; повторы переносятся на следующий срок. true — список изменился.
+fn alarm_tick(alarms: &mut BTreeMap<String, Alarm>, now: i64) -> (Vec<AlarmEvent>, bool) {
+    let mut events = Vec::new();
+    let mut changed = false;
+    for (id, a) in alarms.iter_mut() {
+        if a.ringing > 0 && now - a.ringing >= ALARM_GIVE_UP_MS {
+            a.ringing = 0;
+            changed = true;
+        }
+        if a.k > a.times || a.ring_at(a.k) > now {
+            continue;
+        }
+        let mut n = a.k;
+        while n < a.times && a.ring_at(n + 1) <= now {
+            n += 1;
+        }
+        let missed = now - a.ring_at(n) > LATE_MS;
+        let text = if missed {
+            let at = local_from_ms(a.ring_at(n)).map(|t| format!("{:02}:{:02}", t.hour(), t.minute())).unwrap_or_default();
+            format!("Пропущен будильник в {at}")
+        } else {
+            a.ringing = now;
+            let repeat = if n > 0 { format!(" · повтор {n} из {}", a.times) } else { String::new() };
+            format!("Будильник {:02}:{:02}{repeat}", a.hour, a.minute)
+        };
+        a.k = n + 1;
+        changed = true;
+        let title = if a.title.trim().is_empty() { "Будильник".to_string() } else { a.title.clone() };
+        events.push(AlarmEvent { id: id.clone(), title, text, first_at: a.first_at, missed });
+    }
+    let before = alarms.len();
+    alarms.retain(|_, a| a.k <= a.times || a.ringing > 0);
+    changed |= alarms.len() != before;
+    (events, changed)
+}
+
+/// Звук будильника по кругу. Свой, а не из тоста: показанный тост крейт убрать не умеет, а звонок должен гаситься с карточки.
+#[cfg(windows)]
+fn ring_sound(on: bool) {
+    #[link(name = "winmm")]
+    extern "system" {
+        fn PlaySoundW(name: *const u16, module: *const u8, flags: u32) -> i32;
+    }
+    const ASYNC_LOOP: u32 = 0x0001 | 0x0008; // SND_ASYNC | SND_LOOP
+    let wide = |s: String| s.encode_utf16().chain(Some(0)).collect::<Vec<u16>>();
+    // SAFETY: строки заканчиваются нулём и при SND_ASYNC с именем файла или псевдонимом копируются системой
+    unsafe {
+        if !on {
+            PlaySoundW(std::ptr::null(), std::ptr::null(), 0);
+            return;
+        }
+        let root = std::env::var("SystemRoot").unwrap_or_else(|_| "C:\\Windows".to_string());
+        let file = wide(format!("{root}\\Media\\Alarm01.wav"));
+        // SND_FILENAME | SND_NODEFAULT; нет файла — системный звук по псевдониму (SND_ALIAS)
+        if PlaySoundW(file.as_ptr(), std::ptr::null(), ASYNC_LOOP | 0x0002_0000 | 0x0002) == 0 {
+            PlaySoundW(wide("SystemExclamation".to_string()).as_ptr(), std::ptr::null(), ASYNC_LOOP | 0x0001_0000);
+        }
+    }
+}
+
+#[cfg(not(windows))]
+fn ring_sound(_on: bool) {}
+
+/// Тост будильника. `ring` — режим будильника с кнопкой «Выкл.», иначе тихий «пропущен».
+/// `cb(true)` — нажата «Выкл.», `cb(false)` — клик по тосту или (у звонящего) пользователь его закрыл.
+#[cfg(windows)]
+fn show_alarm_toast(app_id: &str, title: &str, body: &str, ring: bool, cb: Arc<dyn Fn(bool) + Send + Sync>) -> bool {
+    use tauri_winrt_notification::{Duration as ToastDuration, Scenario, Toast, ToastDismissalReason};
+    let click = Arc::clone(&cb);
+    let mut toast = Toast::new(app_id).title(title).text1(body).duration(ToastDuration::Long).sound(None);
+    if ring {
+        toast = toast.scenario(Scenario::Alarm).add_button("Выкл.", "off").on_dismissed(move |reason| {
+            if reason == Some(ToastDismissalReason::UserCanceled) {
+                cb(false);
+            }
+            Ok(())
+        });
+    }
+    toast
+        .on_activated(move |action| {
+            click(action.as_deref() == Some("off"));
+            Ok(())
+        })
+        .show()
+        .is_ok()
+}
+
+#[cfg(not(windows))]
+fn show_alarm_toast(_app_id: &str, _title: &str, _body: &str, _ring: bool, _cb: Arc<dyn Fn(bool) + Send + Sync>) -> bool {
+    false
+}
+
 // ------------------------------------------------------------------ хранилище
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -248,6 +390,7 @@ struct Action {
 #[serde(default)]
 struct State {
     reminders: Vec<Reminder>,
+    alarms: BTreeMap<String, Alarm>,
     fired: BTreeMap<String, i64>,
     #[serde(rename = "firedExport")]
     fired_export: BTreeMap<String, i64>,
@@ -340,7 +483,59 @@ impl NotifyStore {
     /// Ближайший срок среди ещё не сработавших напоминаний.
     pub fn next_due(&self) -> Option<i64> {
         let st = lock(&self.state);
-        st.reminders.iter().filter(|r| st.fired.get(&r.id).copied() != Some(r.at)).map(|r| r.at).min()
+        let reminders = st.reminders.iter().filter(|r| st.fired.get(&r.id).copied() != Some(r.at)).map(|r| r.at);
+        let rings = st.alarms.values().filter(|a| a.k <= a.times).map(|a| a.ring_at(a.k));
+        let stops = st.alarms.values().filter(|a| a.ringing > 0).map(|a| a.ringing + ALARM_GIVE_UP_MS);
+        reminders.chain(rings).chain(stops).min()
+    }
+
+    /// Заводит будильник на ближайшее такое время; тот же id — заново. Момент первого звонка или 0 (неверные данные).
+    pub fn alarm_set(&self, id: &str, title: &str, hour: i64, minute: i64, every: i64, times: i64, now: i64) -> i64 {
+        let id_ok = (4..=32).contains(&id.len()) && id.bytes().all(|b| b.is_ascii_alphanumeric());
+        if !id_ok || !(0..24).contains(&hour) || !(0..60).contains(&minute) || ![0, 5, 15, 30].contains(&every) {
+            return 0;
+        }
+        let Some(first_at) = next_occurrence(hour as u32, minute as u32, now) else { return 0 };
+        let times = if every == 0 { 0 } else { times.clamp(1, 4) };
+        let a = Alarm { title: title.chars().take(200).collect(), hour, minute, every, times, first_at, k: 0, ringing: 0 };
+        self.update(|st| st.alarms.insert(id.to_string(), a));
+        first_at
+    }
+
+    /// Гасит идущий звонок; повторы остаются. После последнего звонка будильника больше нет.
+    pub fn alarm_silence(&self, id: &str) {
+        self.update(|st| {
+            let done = st.alarms.get_mut(id).is_some_and(|a| {
+                a.ringing = 0;
+                a.k > a.times
+            });
+            if done {
+                st.alarms.remove(id);
+            }
+        });
+    }
+
+    /// Выключает совсем. `first_at` — только если это всё ещё тот же заведённый будильник (кнопка на старом тосте).
+    pub fn alarm_cancel(&self, id: &str, first_at: Option<i64>) {
+        self.update(|st| {
+            if st.alarms.get(id).is_some_and(|a| first_at.is_none_or(|f| f == a.first_at)) {
+                st.alarms.remove(id);
+            }
+        });
+    }
+
+    /// Список в том же виде, что CardAlarms.listJson в Android.
+    pub fn alarms_json(&self, now: i64) -> String {
+        let st = lock(&self.state);
+        let list: Vec<Value> = st
+            .alarms
+            .iter()
+            .map(|(id, a)| {
+                json!({ "id": id, "title": a.title, "hour": a.hour, "minute": a.minute, "every": a.every, "times": a.times,
+                    "k": a.k.min(a.times), "firstAt": a.first_at, "nextAt": a.ring_at(a.k.min(a.times)), "now": now })
+            })
+            .collect();
+        Value::Array(list).to_string()
     }
 
     /// Отмечает срабатывание. export = true: тост реально показан — страница получит запись (take_fired_json) и не покажет карточку второй раз.
@@ -657,6 +852,8 @@ pub enum Outbound {
     WakePage,
     /// Показать окно (клик по тосту, пока окно было в трее).
     ShowWindow,
+    /// Оболочка сама изменила будильники: странице обновить надписи на карточках.
+    AlarmsChanged,
 }
 
 pub struct Notifier {
@@ -666,6 +863,7 @@ pub struct Notifier {
     foreground: AtomicBool,
     kick: (Mutex<bool>, Condvar),
     poll_force: AtomicBool,
+    sound_on: AtomicBool,
     outbound: Box<dyn Fn(Outbound) + Send + Sync>,
 }
 
@@ -677,6 +875,7 @@ impl Notifier {
             foreground: AtomicBool::new(foreground),
             kick: (Mutex::new(false), Condvar::new()),
             poll_force: AtomicBool::new(false),
+            sound_on: AtomicBool::new(false),
             outbound,
         })
     }
@@ -701,6 +900,7 @@ impl Notifier {
 
     fn scheduler_loop(self: Arc<Self>) {
         loop {
+            self.fire_alarms();
             self.fire_due();
             let now = now_ms();
             let wait_ms = match self.store.next_due() {
@@ -714,6 +914,49 @@ impl Notifier {
                 dirty = guard;
             }
             *dirty = false;
+        }
+    }
+
+    /// Звонки показываются всегда, и при открытом окне тоже.
+    fn fire_alarms(self: &Arc<Self>) {
+        let (events, changed) = {
+            let mut st = lock(&self.store.state);
+            let out = alarm_tick(&mut st.alarms, now_ms());
+            if out.1 {
+                self.store.save(&st);
+            }
+            out
+        };
+        self.sync_sound();
+        for e in events {
+            let me = Arc::clone(self);
+            let (id, first_at, ring) = (e.id, e.first_at, !e.missed);
+            let cb: Arc<dyn Fn(bool) + Send + Sync> = Arc::new(move |off| {
+                if !ring {
+                    (me.outbound)(Outbound::ShowWindow);
+                    return;
+                }
+                if off {
+                    me.store.alarm_cancel(&id, Some(first_at));
+                } else {
+                    me.store.alarm_silence(&id);
+                }
+                me.sync_sound();
+                (me.outbound)(Outbound::AlarmsChanged);
+            });
+            show_alarm_toast(&self.app_id, &e.title, &e.text, ring, cb);
+        }
+        if changed {
+            (self.outbound)(Outbound::AlarmsChanged);
+        }
+    }
+
+    /// Звук идёт, пока звонит хоть один будильник. Под замком хранилища, чтобы потоки не перебивали друг друга.
+    fn sync_sound(&self) {
+        let st = lock(&self.store.state);
+        let on = st.alarms.values().any(|a| a.ringing > 0);
+        if self.sound_on.swap(on, Ordering::SeqCst) != on {
+            ring_sound(on);
         }
     }
 
@@ -847,6 +1090,10 @@ impl Notifier {
                 | "ntCancel"
                 | "ntTimerSet"
                 | "ntTimerCancel"
+                | "ntAlarmSet"
+                | "ntAlarmSilence"
+                | "ntAlarmCancel"
+                | "ntAlarmList"
                 | "ntPostGroup"
                 | "ntSetGroupWatch"
                 | "ntTakeGroupSeen"
@@ -907,6 +1154,24 @@ impl Notifier {
                 }
                 Ok(json!(true))
             }
+            "ntAlarmSet" => {
+                let n = |i: usize| args.get(i).and_then(|v| v.as_i64()).unwrap_or(-1);
+                let at = self.store.alarm_set(s(args, 0), s(args, 1), n(2), n(3), n(4), n(5), now_ms());
+                self.sync_sound();
+                self.wake_scheduler();
+                Ok(json!(at))
+            }
+            "ntAlarmSilence" | "ntAlarmCancel" => {
+                if method == "ntAlarmSilence" {
+                    self.store.alarm_silence(s(args, 0));
+                } else {
+                    self.store.alarm_cancel(s(args, 0), None);
+                }
+                self.sync_sound();
+                self.wake_scheduler();
+                Ok(json!(true))
+            }
+            "ntAlarmList" => Ok(Value::String(self.store.alarms_json(now_ms()))),
             "ntTakeFired" => Ok(Value::String(self.store.take_fired_json())),
             "ntTakeActions" => Ok(Value::String(self.store.take_actions_json())),
             "ntTakeGroupSeen" => Ok(Value::String(self.store.take_seen_json())),
@@ -977,6 +1242,12 @@ const NOTIFY_SCRIPT: &str = r#"
     openBackgroundSettings: function () {},
     scheduleTestReminder: function (seconds) { return bool("ntTest", [seconds | 0]); },
     runGroupPollNow: function () { return bool("ntPollNow", []); },
+    setCardAlarm: function (id, title, h, m, every, times) {
+      try { return Number(call("ntAlarmSet", [String(id), String(title), h | 0, m | 0, every | 0, times | 0])) || 0; } catch (e) { return 0; }
+    },
+    silenceCardAlarm: function (id) { bool("ntAlarmSilence", [String(id)]); },
+    cancelCardAlarm: function (id) { bool("ntAlarmCancel", [String(id)]); },
+    getCardAlarms: function () { return str("ntAlarmList", [], "[]"); },
     // окно не на переднем плане: напоминания в этот момент показывает оболочка (notifications.js откладывает свою карточку)
     isBackground: function () { return bool("ntBackground", []); }
   };
@@ -990,6 +1261,19 @@ pub fn init_script(token: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn alarm_rings_then_skips_missed_repeats() {
+        let a = super::Alarm { every: 5, times: 3, first_at: 1_000_000, ..Default::default() };
+        let mut map = std::collections::BTreeMap::from([("abcd".to_string(), a)]);
+        let (ev, _) = super::alarm_tick(&mut map, 1_000_500);
+        assert!(!ev[0].missed && map["abcd"].k == 1);
+        // проспали два повтора: тост «пропущен», остаётся последний
+        let (ev, _) = super::alarm_tick(&mut map, 1_000_000 + 14 * 60_000);
+        assert!(ev[0].missed && map["abcd"].k == 3);
+        let (ev, _) = super::alarm_tick(&mut map, 1_000_000 + 60 * 60_000);
+        assert!(ev[0].missed && map.is_empty());
+    }
+
     use super::*;
 
     fn temp_file(name: &str) -> PathBuf {
