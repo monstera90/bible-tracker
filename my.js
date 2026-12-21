@@ -1,6 +1,7 @@
 /* ===========================================================================
    my.js
    Основная логика приложения «График чтения Библии»
+    Версия: 201.8 (22.12) — новые коды синхронизации, группы и приглашения создаются криптографическим генератором, а не Math.random. Старые коды не меняются. Нужен sw.js. Откат: my.js 201.7.
     Версия: 201.7 (22.12) — тема оформления больше не передаётся между устройствами (облако и Wi-Fi): у каждого своя. Нужен sw.js. Откат: my.js 201.6.
     Версия: 201.6 (21.12) — книги не появлялись по Wi-Fi: канал `books` стоял в очереди после всех видео и файлов задач и мог не дойти до своей очереди. Теперь у книг своя параллельная очередь, а под галочками видно состояние книг. Нужны lansync.js 3.1, sw.js. Откат: my.js 201.5.
     Версия: 201.5 (21.12) — большие видео и файлы по Wi-Fi: обрыв связи больше не стирает уже принятое, передача продолжается с того же места. Нужны lanchannels.js 2.1, sw.js. Откат: my.js 201.4.
@@ -4318,8 +4319,16 @@
     });
   }
 
+  // Секретная часть кодов: по коду открываются данные в облаке и по нему же строится ключ обмена по Wi-Fi,
+  // поэтому только криптографический генератор (Math.random предсказуем).
+  function secureRandomPart(len){
+    var abc = "0123456789abcdefghijklmnopqrstuvwxyz", buf = new Uint32Array(len), out = "";
+    window.crypto.getRandomValues(buf);
+    for(var i = 0; i < len; i++) out += abc.charAt(buf[i] % 36);
+    return out;
+  }
   function generateSyncId(){
-    return "s" + Date.now().toString(36) + Math.random().toString(36).slice(2,10);
+    return "s" + Date.now().toString(36) + secureRandomPart(16);
   }
 
   // Теперь: 1) shallow-запрос (только имена ключей, килобайты);
@@ -5448,10 +5457,10 @@
   function generatePairCode(){
     // короткий код в своём собственном пространстве имён — не путать по формату с личным sync-кодом
     // (generateSyncId выше)
-    return "p" + Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+    return "p" + Date.now().toString(36) + secureRandomPart(10);
   }
   function generateGroupId(){
-    return "g" + Date.now().toString(36) + Math.random().toString(36).slice(2, 10);
+    return "g" + Date.now().toString(36) + secureRandomPart(16);
   }
 
   function createPairing(pairCode, groupId, adminDeviceId, role){
