@@ -1,4 +1,4 @@
-// Версия: 1.9 (21.12) — этап 6, шаг 3: подключены модули claude_queue, agent_schedule, scheduled_send (поведение не меняется). Откат: main.rs 1.8.
+// Версия: 1.9 (21.12) — этап 6, шаг 4 (часть 1): настройки автоотправки Claude поднимаются при запуске, поток опроса вкладок (claude.rs 1.2). Откат: main.rs 1.8 (вместе с claude.rs 1.1 и Cargo.toml 0.7.0).
 // Версия: 1.8 (21.12) — вкладка Claude, этап 6, шаг 2: несколько вкладок (claude.rs 1.1). Откат: main.rs 1.7 (вместе с claude.rs 1.0 и Cargo.toml 0.6.0).
 // Версия: 1.7 (21.12) — вкладка Claude (этап 6, шаг 1): claude.rs, дочерняя WebView2 с claude.ai поверх страницы (отдельный профиль), синхронный мост claude* (window.LifeTrackerWinClaude), UserEvent::Claude. Откат: main.rs 1.6 (и Cargo.toml 0.5.0).
 // Версия: 1.6 (21.12) — будильники: Outbound::AlarmsChanged → событие lt-alarms-changed на странице. Откат: main.rs 1.5.
@@ -23,14 +23,7 @@
 
 mod assets;
 mod bridge;
-// Логика этапа 6 (шаг 3) пока проверяется только тестами: к вкладке подключается на шаге 4, тогда allow(dead_code) снимается.
-#[allow(dead_code)]
-mod agent_schedule;
 mod claude;
-#[allow(dead_code)]
-mod claude_queue;
-#[allow(dead_code)]
-mod scheduled_send;
 mod instance;
 mod lansync;
 mod lanwire;
@@ -396,6 +389,8 @@ fn main() -> wry::Result<()> {
     let claude_send = Arc::clone(&send);
     let claude_bridge = claude::ClaudeBridge::new(Arc::new(move |c: claude::Cmd| claude_send(UserEvent::Claude(c))));
     let mut claude_panel = claude::Panel::new(claude_bridge.state(), base.clone());
+    claude_bridge.load(&base);
+    claude_bridge.start_ticker();
 
     let window = WindowBuilder::new()
         .with_title(APP_TITLE)

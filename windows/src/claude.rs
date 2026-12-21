@@ -1,3 +1,7 @@
+// Версия: 1.2 (21.12) — этап 6, шаг 4 (часть 1): автоотправка после снятия лимита. auto_next.js (общий с Android) подкладывается в claude.ai,
+// настройки по вкладкам лежат в claude/auto.json, статус читается раз в 3 с. claudeSetAuto / claudeArm / claudeDisarm / claudeSendNow.
+// Вкладки с включённой автоотправкой создаются после запуска сами (за краем окна). Очередей, claudeSendTask* и расписаний ещё нет.
+// Откат: claude.rs 1.1 (и main.rs 1.8, Cargo.toml 0.7.0).
 // Версия: 1.1 (21.12) — этап 6, шаг 2: несколько вкладок (claudeSelect / claudeRemove / claudeTabsSupported). У каждой своя WebView2 и свой профиль
 // claude/<id>; невыбранные лежат за краем окна (не выгружаются). Закрытая вкладка удаляется вместе со входом; если WebView2 ещё держит файлы,
 // рядом остаётся метка claude/<id>.delete, и папка удаляется при следующем запуске. claudeReload / claudeHome / claudeGetState — о выбранной вкладке.
@@ -32,6 +36,14 @@ pub const MAIN_ID: &str = "main";
 pub const PROFILES_DIR: &str = "claude";
 /// Куда уезжает скрытая WebView2 (CSS-пиксели): полностью за левым краем окна даже при ширине до MAX_SIDE.
 const OFFSCREEN_X: f64 = -32000.0;
+/// Тот же скрипт автоотправки, что в APK.
+const AUTO_SCRIPT: &str = include_str!("../../android/app/src/main/assets/claude/auto_next.js");
+/// Текст, который уходит в чат, если свой не задан.
+const DEFAULT_TEXT: &str = "Дальше";
+/// Как часто вкладкам отдаются настройки и читается статус.
+const TICK: std::time::Duration = std::time::Duration::from_secs(3);
+/// Размер вкладки, созданной в фоне (пока страница не прислала настоящий).
+const BACK_RECT: Rect = Rect { x: OFFSCREEN_X, y: 0.0, w: 1000.0, h: 700.0 };
 /// Больше этого размера и сдвига не принимаем: страница не может прислать разумный прямоугольник крупнее любого экрана.
 const MAX_SIDE: f64 = 16000.0;
 
@@ -132,6 +144,62 @@ pub fn is_allowed_navigation(url: &str) -> bool {
     !(host.is_empty() || host == "localhost" || host.ends_with(".localhost") || host.starts_with("127."))
 }
 
+/// Настройки автоотправки одной вкладки.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Auto {
+    pub enabled: bool,
+    pub text: String,
+}
+
+impl Default for Auto {
+    fn default() -> Self {
+        Auto { enabled: false, text: DEFAULT_TEXT.to_string() }
+    }
+}
+
+/// Текст автоотправки: одна строка, не длиннее 200 знаков, пустой — «Дальше» (как в ClaudeTab.kt).
+pub fn clean_text(raw: &str) -> String {
+    let t: String = raw.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(200).collect();
+    if t.is_empty() {
+        DEFAULT_TEXT.to_string()
+    } else {
+        t
+    }
+}
+
+fn auto_path(base: &Path) -> PathBuf {
+    base.join(PROFILES_DIR).join("auto.json")
+}
+
+fn load_auto(base: &Path) -> HashMap<String, Auto> {
+    let raw = std::fs::read_to_string(auto_path(base)).unwrap_or_default();
+    let Ok(Value::Object(map)) = serde_json::from_str::<Value>(&raw) else { return HashMap::new() };
+    map.into_iter()
+        .filter_map(|(id, v)| {
+            let enabled = v.get("enabled").and_then(Value::as_bool).unwrap_or(false);
+            let text = clean_text(v.get("text").and_then(Value::as_str).unwrap_or(""));
+            Some((safe_id(&id)?, Auto { enabled, text }))
+        })
+        .collect()
+}
+
+fn save_auto(base: &Path, auto: &HashMap<String, Auto>) {
+    let map: serde_json::Map<String, Value> =
+        auto.iter().map(|(id, a)| (id.clone(), json!({ "enabled": a.enabled, "text": a.text }))).collect();
+    let _ = std::fs::create_dir_all(base.join(PROFILES_DIR));
+    let _ = std::fs::write(auto_path(base), Value::Object(map).to_string());
+}
+
+/// Строка JS, отдающая скрипту его настройки.
+fn cfg_js(a: &Auto) -> String {
+    format!("window.__ltAutoCfg={};", json!({ "enabled": a.enabled, "text": a.text }))
+}
+
+/// Скрипт для новой вкладки: работает только на самом claude.ai (на страницах входа Google / Apple его нет).
+fn auto_init_script() -> String {
+    format!("if (location.hostname === 'claude.ai' || location.hostname.endsWith('.claude.ai')) {{\n{AUTO_SCRIPT}\n}}")
+}
+
 /// Команды окну: исполняются только в его потоке.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Cmd {
@@ -141,6 +209,12 @@ pub enum Cmd {
     Reload,
     Select(String),
     Remove(String),
+    /// Настройки вкладки изменились: отдать их странице, при включении — создать вкладку.
+    SetAuto(String),
+    Arm(String, u32),
+    Disarm(String),
+    SendNow(String),
+    Tick,
 }
 
 /// Что видит страница в claudeGetState (о выбранной вкладке).
@@ -152,11 +226,17 @@ pub struct State {
     pub created: HashSet<String>,
     /// Сейчас лежит поверх страницы (не сдвинута за край).
     pub shown: bool,
+    /// Настройки автоотправки по вкладкам.
+    pub auto: HashMap<String, Auto>,
+    /// Последний статус от auto_next.js по вкладкам.
+    pub status: HashMap<String, Value>,
+    /// Папка приложения для auto.json (None — не сохранять).
+    pub base: Option<PathBuf>,
 }
 
 impl Default for State {
     fn default() -> Self {
-        State { cur: MAIN_ID.to_string(), created: HashSet::new(), shown: false }
+        State { cur: MAIN_ID.to_string(), created: HashSet::new(), shown: false, auto: HashMap::new(), status: HashMap::new(), base: None }
     }
 }
 
@@ -176,15 +256,37 @@ impl ClaudeBridge {
         Arc::clone(&self.state)
     }
 
+    /// Поднять сохранённые настройки автоотправки.
+    pub fn load(&self, base: &Path) {
+        let mut s = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        s.auto = load_auto(base);
+        s.base = Some(base.to_path_buf());
+    }
+
+    /// Поток, который раз в TICK просит окно опросить вкладки.
+    pub fn start_ticker(&self) {
+        let send = Arc::clone(&self.send);
+        std::thread::spawn(move || loop {
+            std::thread::sleep(TICK);
+            send(Cmd::Tick);
+        });
+    }
+
+    fn current(&self) -> String {
+        self.state.lock().unwrap_or_else(|e| e.into_inner()).cur.clone()
+    }
+
     pub fn is_sync_method(m: &str) -> bool {
-        matches!(m, "claudeSelect" | "claudeRemove" | "claudeShow" | "claudeHide" | "claudeHome" | "claudeReload" | "claudeGetState")
+        matches!(m, "claudeSelect" | "claudeRemove" | "claudeShow" | "claudeHide" | "claudeHome" | "claudeReload" | "claudeGetState"
+            | "claudeSetAuto" | "claudeArm" | "claudeDisarm" | "claudeSendNow")
     }
 
     /// Как у Android: claudeGetState отдаёт JSON строкой, claudeSelect — true/false, остальные ничего не возвращают.
-    /// Поле auto — всегда false: автоотправки на этом шаге нет (страница напишет «Автоотправка выключена»).
     pub fn state_json(&self) -> String {
         let s = self.state.lock().unwrap_or_else(|e| e.into_inner());
-        json!({ "created": s.created.contains(&s.cur), "shown": s.shown, "auto": false }).to_string()
+        let a = s.auto.get(&s.cur).cloned().unwrap_or_default();
+        let status = s.status.get(&s.cur).cloned().unwrap_or_else(|| json!({}));
+        json!({ "created": s.created.contains(&s.cur), "shown": s.shown, "auto": a.enabled, "text": a.text, "status": status }).to_string()
     }
 
     pub fn handle_sync(&self, method: &str, args: &[Value]) -> Result<Value, String> {
@@ -206,6 +308,12 @@ impl ClaudeBridge {
                     {
                         let mut s = self.state.lock().unwrap_or_else(|e| e.into_inner());
                         s.created.remove(&id);
+                        s.status.remove(&id);
+                        if s.auto.remove(&id).is_some() {
+                            if let Some(base) = &s.base {
+                                save_auto(base, &s.auto);
+                            }
+                        }
                         if s.cur == id {
                             s.cur = MAIN_ID.to_string();
                             s.shown = false;
@@ -232,6 +340,34 @@ impl ClaudeBridge {
             }
             "claudeReload" => {
                 (self.send)(Cmd::Reload);
+                Ok(Value::Null)
+            }
+            "claudeSetAuto" => {
+                let enabled = args.first().and_then(Value::as_bool).unwrap_or(false);
+                let text = clean_text(args.get(1).and_then(Value::as_str).unwrap_or(""));
+                let id = {
+                    let mut s = self.state.lock().unwrap_or_else(|e| e.into_inner());
+                    let id = s.cur.clone();
+                    s.auto.insert(id.clone(), Auto { enabled, text });
+                    if let Some(base) = &s.base {
+                        save_auto(base, &s.auto);
+                    }
+                    id
+                };
+                (self.send)(Cmd::SetAuto(id));
+                Ok(Value::Null)
+            }
+            "claudeArm" => {
+                let minutes = args.first().and_then(Value::as_f64).unwrap_or(300.0).clamp(1.0, 360.0) as u32;
+                (self.send)(Cmd::Arm(self.current(), minutes));
+                Ok(Value::Null)
+            }
+            "claudeDisarm" => {
+                (self.send)(Cmd::Disarm(self.current()));
+                Ok(Value::Null)
+            }
+            "claudeSendNow" => {
+                (self.send)(Cmd::SendNow(self.current()));
                 Ok(Value::Null)
             }
             "claudeGetState" => Ok(Value::String(self.state_json())),
@@ -265,6 +401,10 @@ const CLAUDE_SCRIPT: &str = r#"
     claudeHide: function () { call("claudeHide", []); },
     claudeHome: function () { call("claudeHome", []); },
     claudeReload: function () { call("claudeReload", []); },
+    claudeSetAuto: function (on, text) { call("claudeSetAuto", [!!on, String(text || "")]); },
+    claudeArm: function (m) { call("claudeArm", [Number(m) || 300]); },
+    claudeDisarm: function () { call("claudeDisarm", []); },
+    claudeSendNow: function () { call("claudeSendNow", []); },
     claudeGetState: function () { try { var r = call("claudeGetState", []); return r == null ? "{}" : String(r); } catch (e) { return "{}"; } }
   };
 })();
@@ -295,12 +435,14 @@ pub struct Panel {
     cur: String,
     last: Option<Rect>,
     hidden: bool,
+    /// Вкладки с включённой автоотправкой уже подняты после запуска.
+    restored: bool,
 }
 
 impl Panel {
     pub fn new(state: Arc<Mutex<State>>, base: PathBuf) -> Panel {
         purge_marked(&base);
-        Panel { state, base, tabs: HashMap::new(), cur: MAIN_ID.to_string(), last: None, hidden: true }
+        Panel { state, base, tabs: HashMap::new(), cur: MAIN_ID.to_string(), last: None, hidden: true, restored: false }
     }
 
     pub fn apply(&mut self, window: &tao::window::Window, cmd: Cmd) {
@@ -324,6 +466,72 @@ impl Panel {
                 }
             }
             Cmd::Remove(id) => self.remove(&id),
+            Cmd::SetAuto(id) => {
+                let a = self.auto(&id);
+                if a.enabled {
+                    self.ensure(window, &id);
+                }
+                self.eval(&id, &cfg_js(&a));
+            }
+            Cmd::Arm(id, minutes) => self.eval(&id, &format!("window.__ltAuto&&window.__ltAuto.arm({minutes});")),
+            Cmd::Disarm(id) => self.eval(&id, "window.__ltAuto&&window.__ltAuto.disarm();"),
+            Cmd::SendNow(id) => {
+                let js = format!("{}window.__ltAuto&&window.__ltAuto.sendNow();", cfg_js(&self.auto(&id)));
+                self.eval(&id, &js);
+            }
+            Cmd::Tick => self.tick(window),
+        }
+    }
+
+    fn auto(&self, id: &str) -> Auto {
+        self.state.lock().unwrap_or_else(|e| e.into_inner()).auto.get(id).cloned().unwrap_or_default()
+    }
+
+    fn eval(&self, id: &str, js: &str) {
+        if let Some(t) = self.tabs.get(id) {
+            let _ = t.view.evaluate_script(js);
+        }
+    }
+
+    /// Создать вкладку за краем окна, если её ещё нет.
+    fn ensure(&mut self, window: &tao::window::Window, id: &str) {
+        if self.tabs.contains_key(id) {
+            return;
+        }
+        let rect = self.last.map(Rect::offscreen).unwrap_or(BACK_RECT);
+        if let Some(t) = self.create(window, id, rect, false) {
+            self.add(id.to_string(), t);
+        }
+    }
+
+    fn add(&mut self, id: String, tab: Tab) {
+        self.state.lock().unwrap_or_else(|e| e.into_inner()).created.insert(id.clone());
+        self.tabs.insert(id, tab);
+    }
+
+    /// Отдать вкладкам настройки (после перезагрузки страницы их там нет), подтолкнуть таймер и прочитать статус.
+    fn tick(&mut self, window: &tao::window::Window) {
+        if !self.restored {
+            self.restored = true;
+            let on: Vec<String> = {
+                let s = self.state.lock().unwrap_or_else(|e| e.into_inner());
+                s.auto.iter().filter(|(_, a)| a.enabled).map(|(id, _)| id.clone()).collect()
+            };
+            for id in on {
+                self.ensure(window, &id);
+            }
+        }
+        for (id, t) in &self.tabs {
+            let js = format!(
+                "{}(function(){{var a=window.__ltAuto;if(!a)return null;a.kick();return a.status();}})()",
+                cfg_js(&self.auto(id))
+            );
+            let (state, id) = (Arc::clone(&self.state), id.clone());
+            let _ = t.view.evaluate_script_with_callback(&js, move |raw| {
+                if let Ok(v @ Value::Object(_)) = serde_json::from_str::<Value>(&raw) {
+                    state.lock().unwrap_or_else(|e| e.into_inner()).status.insert(id.clone(), v);
+                }
+            });
         }
     }
 
@@ -340,11 +548,9 @@ impl Panel {
         if let Some(t) = self.tabs.get(&self.cur) {
             let _ = t.view.set_bounds(to_wry(r));
         } else {
-            match self.create(window, r) {
-                Some(t) => {
-                    self.tabs.insert(self.cur.clone(), t);
-                    self.state.lock().unwrap_or_else(|e| e.into_inner()).created.insert(self.cur.clone());
-                }
+            let id = self.cur.clone();
+            match self.create(window, &id, r, true) {
+                Some(t) => self.add(id, t),
                 None => {
                     // Нет WebView2 Runtime или профиль занят: вкладка остаётся пустой, страница покажет «Страница загружается…».
                     self.hidden = true;
@@ -390,14 +596,16 @@ impl Panel {
         });
     }
 
-    fn create(&self, window: &tao::window::Window, r: Rect) -> Option<Tab> {
-        let profile = profile_dir(&self.base, &self.cur)?;
+    fn create(&self, window: &tao::window::Window, id: &str, r: Rect, focused: bool) -> Option<Tab> {
+        let profile = profile_dir(&self.base, id)?;
         let _ = std::fs::create_dir_all(&profile);
         let mut context = WebContext::new(Some(profile));
         let view = WebViewBuilder::with_web_context(&mut context)
             .with_bounds(to_wry(r))
-            // F12 в дочерней панели: нужна для разбора вёрстки claude.ai, пока автоотправки нет.
+            // F12 в дочерней панели: нужна для разбора вёрстки claude.ai, если автоотправка перестанет работать.
             .with_devtools(true)
+            .with_focused(focused)
+            .with_initialization_script(&auto_init_script())
             .with_navigation_handler(|url: String| is_allowed_navigation(&url))
             .with_url(CLAUDE_URL)
             .build_as_child(window)
@@ -525,6 +733,25 @@ mod tests {
         let r = b.handle_sync("claudeGetState", &[]).unwrap();
         let v: Value = serde_json::from_str(r.as_str().unwrap()).unwrap();
         assert_eq!((v["created"].clone(), v["shown"].clone()), (json!(true), json!(true)));
+    }
+
+    #[test]
+    fn auto_settings_are_kept_per_tab() {
+        let base = std::env::temp_dir().join(format!("lt-claude-auto-{}", std::process::id()));
+        let (b, log) = bridge_with_log();
+        b.load(&base);
+        b.handle_sync("claudeSetAuto", &[json!(true), json!("  Далее \n дальше ")]).unwrap();
+        let v: Value = serde_json::from_str(&b.state_json()).unwrap();
+        assert_eq!((v["auto"].clone(), v["text"].clone()), (json!(true), json!("Далее дальше")));
+        assert_eq!(load_auto(&base)[MAIN_ID], Auto { enabled: true, text: "Далее дальше".to_string() });
+        b.handle_sync("claudeSelect", &[json!("t2")]).unwrap();
+        let v: Value = serde_json::from_str(&b.state_json()).unwrap();
+        assert_eq!((v["auto"].clone(), v["text"].clone()), (json!(false), json!(DEFAULT_TEXT)));
+        b.handle_sync("claudeArm", &[json!(9999)]).unwrap();
+        assert_eq!(log.lock().unwrap().last(), Some(&Cmd::Arm("t2".into(), 360)));
+        assert_eq!(clean_text("   "), DEFAULT_TEXT);
+        assert_eq!(clean_text(&"я".repeat(300)).chars().count(), 200);
+        let _ = std::fs::remove_dir_all(&base);
     }
 
     #[test]
