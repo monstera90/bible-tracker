@@ -1,3 +1,6 @@
+// Версия: 1.5 (20.12) — музыка (этап 5): music.rs, мост music* (window.LifeTrackerWinMusic с плеером на <audio>), раздача `/__music/<путь>` с перемоткой (общий разбор Range с файлами задач). Откат: main.rs 1.4.
+// Версия: 1.4 (20.12) — обмен по Wi-Fi / точке доступа (PLAN_WINDOWS.md, этап 5): lanwire.rs + lansync.rs, синхронный мост lan* (window.LifeTrackerWinLan), адреса `/__lan/in|out/<id>` для тел запросов,
+// событие ScriptAck (скрипт на странице с разбором его результата: так оболочка узнаёт, что страница приняла входящий запрос другого устройства). Откат: main.rs 1.3 (и Cargo.toml 0.4.0).
 // Версия: 1.3 (20.12) — уведомления и фон (PLAN_WINDOWS.md, этап 3): напоминания и опрос общих задач работают при закрытом окне (notify.rs, тосты Windows),
 // закрытие окна прячет его в трей (tray.rs; значок, «Запускать вместе с Windows», «Выход»), одно окно на пользователя (instance.rs), запуск `--tray` (автозапуск) без окна.
 // Синхронный мост страницы получил методы nt* (window.LifeTrackerWinNotify → LTNotify в native-shell.js). Откат: main.rs 1.2 (и Cargo.toml 0.3.0).
@@ -17,6 +20,9 @@
 mod assets;
 mod bridge;
 mod instance;
+mod lansync;
+mod lanwire;
+mod music;
 mod net;
 mod notify;
 mod selfupdate;
@@ -46,6 +52,8 @@ const TRIAL_TIMEOUT_SECS: u64 = 40;
 enum UserEvent {
     /// Выполнить JS на странице (ответ моста).
     Script(String),
+    /// Выполнить JS и передать его результат (строкой) дальше: обмен по Wi-Fi спрашивает страницу «принимаешь запрос?» (lansync.rs).
+    ScriptAck(String, Box<dyn FnOnce(String) + Send>),
     /// Применить ожидающую версию веб-части и перезагрузить страницу.
     Reload,
     /// Новая сборка exe установлена: запустить её и закрыть это окно.
@@ -125,6 +133,13 @@ fn serve_task_file(tf: &taskfiles::TaskFileStore, rest: &str, request: &Request<
     let Some((name, path)) = tf.entry_of(id) else {
         return not_found_private();
     };
+    serve_path_range(&name, &path, request)
+}
+
+/// Отдаёт файл с диска с поддержкой Range (206 / 416): общий разбор для файлов задач и музыки.
+fn serve_path_range(name: &str, path: &Path, request: &Request<Vec<u8>>) -> Response<Cow<'static, [u8]>> {
+    let path = path.to_path_buf();
+    let name = name.to_string();
     let Ok(meta) = std::fs::metadata(&path) else {
         return not_found_private();
     };
@@ -163,10 +178,13 @@ fn serve_task_file(tf: &taskfiles::TaskFileStore, rest: &str, request: &Request<
     }
 }
 
-/// `/__bridge/<метод>`: синхронные вызовы tf* (window.LifeTrackerWinSync) и nt* (window.LifeTrackerWinNotify) от страницы. Только POST и только с ключом запуска.
+/// `/__bridge/<метод>`: синхронные вызовы tf* (window.LifeTrackerWinSync), nt* (window.LifeTrackerWinNotify) и lan* (window.LifeTrackerWinLan) от страницы. Только POST и только с ключом запуска.
 fn serve_sync_bridge(
     tf: &taskfiles::TaskFileStore,
     nt: &Arc<notify::Notifier>,
+    lan: &Arc<lansync::LanSync>,
+    music: &Arc<music::MusicStore>,
+    on_music_picked: &Arc<dyn Fn(bool) + Send + Sync>,
     token: &str,
     method: &str,
     request: &Request<Vec<u8>>,
@@ -176,27 +194,70 @@ fn serve_sync_bridge(
         return respond_private(StatusCode::FORBIDDEN, "text/plain; charset=utf-8", &[], b"forbidden".to_vec());
     }
     let is_notify = notify::Notifier::is_sync_method(method);
-    if !is_notify && !taskfiles::is_sync_method(method) {
+    let is_lan = lansync::LanSync::is_sync_method(method);
+    let is_music = music::MusicStore::is_sync_method(method);
+    if !is_notify && !is_lan && !is_music && !taskfiles::is_sync_method(method) {
         return not_found_private();
     }
     let args: Vec<Value> = match serde_json::from_slice::<Value>(request.body()) {
         Ok(Value::Array(a)) => a,
         _ => Vec::new(),
     };
-    let handled = if is_notify { nt.handle_sync(method, &args) } else { tf.handle_sync(method, &args, &taskfiles::open_with_default) };
+    let handled = if is_notify {
+        nt.handle_sync(method, &args)
+    } else if is_lan {
+        lan.handle_sync(method, &args)
+    } else if is_music {
+        music.handle_sync(method, &args, Arc::clone(on_music_picked))
+    } else {
+        tf.handle_sync(method, &args, &taskfiles::open_with_default)
+    };
     match handled {
         Ok(v) => respond_private(StatusCode::OK, "application/json; charset=utf-8", &[], json!({ "r": v }).to_string().into_bytes()),
         Err(e) => respond_private(StatusCode::BAD_REQUEST, "text/plain; charset=utf-8", &[], e.into_bytes()),
     }
 }
 
-fn serve(root_lock: &RwLock<PathBuf>, tf: &taskfiles::TaskFileStore, nt: &Arc<notify::Notifier>, token: &str, request: &Request<Vec<u8>>) -> Response<Cow<'static, [u8]>> {
+/// `/__lan/in/<id>` и `/__lan/out/<id>`: тело входящего запроса другого устройства и ответа на наш (обмен по Wi-Fi). Только чтение; без CORS-заголовков, как у файлов задач.
+fn serve_lan_body(lan: &lansync::LanSync, rest: &str, request: &Request<Vec<u8>>) -> Response<Cow<'static, [u8]>> {
+    if *request.method() != wry::http::Method::GET {
+        return not_found_private();
+    }
+    match lansync::body_for(lan, rest) {
+        Some(Some(body)) => respond_private(StatusCode::OK, "text/plain; charset=utf-8", &[], body),
+        _ => not_found_private(),
+    }
+}
+
+fn serve(
+    root_lock: &RwLock<PathBuf>,
+    tf: &taskfiles::TaskFileStore,
+    nt: &Arc<notify::Notifier>,
+    lan: &Arc<lansync::LanSync>,
+    music: &Arc<music::MusicStore>,
+    on_music_picked: &Arc<dyn Fn(bool) + Send + Sync>,
+    token: &str,
+    request: &Request<Vec<u8>>,
+) -> Response<Cow<'static, [u8]>> {
     let path = request.uri().path();
     if let Some(rest) = path.strip_prefix("/__tf/") {
         return serve_task_file(tf, rest, request);
     }
+    if let Some(rest) = path.strip_prefix("/__music/") {
+        // путь в адресе — от корня выбранной папки с музыкой; только звуковые файлы, без выхода за корень
+        let Some(rel) = assets::sanitize(rest) else {
+            return not_found_private();
+        };
+        return match music.track_file(&rel) {
+            Some((name, file)) => serve_path_range(&name, &file, request),
+            None => not_found_private(),
+        };
+    }
+    if let Some(rest) = path.strip_prefix("/__lan/") {
+        return serve_lan_body(lan, rest, request);
+    }
     if let Some(method) = path.strip_prefix("/__bridge/") {
-        return serve_sync_bridge(tf, nt, token, method, request);
+        return serve_sync_bridge(tf, nt, lan, music, on_music_picked, token, method, request);
     }
     let root = root_lock.read().unwrap_or_else(|e| e.into_inner()).clone();
     let Some(file) = assets::resolve(&root, path) else {
@@ -294,6 +355,23 @@ fn main() -> wry::Result<()> {
     );
     notifier.start();
 
+    // Обмен по Wi-Fi (этап 5): скрипты на страницу уходят через то же окно, что и ответы моста; ScriptAck — с разбором результата.
+    let lan_send = Arc::clone(&send);
+    let lan = lansync::LanSync::new(
+        base.join(lansync::KNOWN_FILE),
+        Arc::new(move |js: String, done: Option<Box<dyn FnOnce(String) + Send>>| match done {
+            Some(cb) => lan_send(UserEvent::ScriptAck(js, cb)),
+            None => lan_send(UserEvent::Script(js)),
+        }),
+    );
+
+    // Музыка (этап 5): папка, список, файлы; после выбора папки страница узнаёт об этом через window.__ltOnMusicFolder (music.js).
+    let music = music::MusicStore::new(base.join(music::CONFIG_FILE));
+    let music_send = Arc::clone(&send);
+    let on_music_picked: Arc<dyn Fn(bool) + Send + Sync> = Arc::new(move |ok: bool| {
+        music_send(UserEvent::Script(format!("try{{window.__ltOnMusicFolder&&window.__ltOnMusicFolder({});}}catch(e){{}}", ok)));
+    });
+
     let window = WindowBuilder::new()
         .with_title(APP_TITLE)
         .with_inner_size(LogicalSize::new(1200.0, 800.0))
@@ -309,8 +387,13 @@ fn main() -> wry::Result<()> {
     let bridge_token = taskfiles::new_token();
     let sync_script = taskfiles::sync_init_script(&bridge_token);
     let notify_script = notify::init_script(&bridge_token);
+    let lan_script = lansync::init_script(&bridge_token);
+    let music_script = music::init_script(&bridge_token);
+    let protocol_music = Arc::clone(&music);
+    let protocol_picked = Arc::clone(&on_music_picked);
     let protocol_tf = Arc::clone(&tf);
     let protocol_nt = Arc::clone(&notifier);
+    let protocol_lan = Arc::clone(&lan);
     let protocol_token = bridge_token.clone();
     let protocol_root = Arc::clone(&serve_root);
     let ipc_root = Arc::clone(&serve_root);
@@ -331,7 +414,9 @@ fn main() -> wry::Result<()> {
         .with_initialization_script(bridge::INIT_SCRIPT)
         .with_initialization_script(&sync_script)
         .with_initialization_script(&notify_script)
-        .with_custom_protocol(assets::SCHEME.to_string(), move |_id, request| serve(&protocol_root, &protocol_tf, &protocol_nt, &protocol_token, &request))
+        .with_initialization_script(&lan_script)
+        .with_initialization_script(&music_script)
+        .with_custom_protocol(assets::SCHEME.to_string(), move |_id, request| serve(&protocol_root, &protocol_tf, &protocol_nt, &protocol_lan, &protocol_music, &protocol_picked, &protocol_token, &request))
         .with_ipc_handler(move |req: Request<String>| {
             let call = match bridge::parse_call(req.body()) {
                 Ok(c) => c,
@@ -385,6 +470,16 @@ fn main() -> wry::Result<()> {
             Event::UserEvent(UserEvent::Script(js)) => {
                 let _ = webview.evaluate_script(&js);
             }
+            Event::UserEvent(UserEvent::ScriptAck(js, done)) => {
+                // evaluate_script_with_callback требует Fn: одноразовый обработчик кладём в Mutex<Option<..>> и забираем при первом вызове
+                let slot = Mutex::new(Some(done));
+                let _ = webview.evaluate_script_with_callback(&js, move |result: String| {
+                    let taken = slot.lock().ok().and_then(|mut g| g.take());
+                    if let Some(f) = taken {
+                        f(result);
+                    }
+                });
+            }
             Event::UserEvent(UserEvent::Reload) => {
                 // Аналог recreate() Activity в Android: ожидающая версия становится активной, страница грузится заново из новой папки.
                 let root = web.start_launch();
@@ -410,6 +505,7 @@ fn main() -> wry::Result<()> {
                 }
             }
             Event::UserEvent(UserEvent::Tray(tray::TrayAction::Quit)) => {
+                lan.stop();
                 *control_flow = ControlFlow::Exit;
             }
             Event::WindowEvent { event: WindowEvent::CloseRequested, .. } => {

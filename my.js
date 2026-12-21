@@ -1,6 +1,7 @@
 /* ===========================================================================
    my.js
    Основная логика приложения «График чтения Библии»
+    Версия: 200.7 (20.12) — Windows-клиент (windows/, PLAN_WINDOWS.md, этап 5): синхронизация по Wi-Fi / точке доступа работает и там. Раздел «СИНХРОНИЗАЦИЯ ПО WI-FI» берёт мост не только у `LifeTrackerNative` (APK), но и у `LifeTrackerWinLan` (синхронный мост оболочки Windows, те же имена методов lan*): `lanNative()` вместо прямых обращений к `LifeTrackerNative` (`hasLanSyncBridge`, `hasLanBgBridge`, `pushLanBackground`, `getLanSync`, `lanBgShowNote`, `lanWindowDone`). Под галочкой «Продолжать …» на Windows другая подпись (приложение живёт в трее, приём идёт постоянно). Обновление приложения по Wi-Fi (`apk*`) на Windows не появляется: `apkLanNative()` по-прежнему требует APK. В APK и в браузере ничего не меняется (там либо `LifeTrackerNative`, либо ни того ни другого). Откат: my.js 200.6.
     Версия: 200.6 (20.12) — к мероприятию календаря прикрепляется любой файл: `calendarTasksApi.pickMedia` больше не ограничен картинкой и видео (системный диалог без фильтра; картинка пережимается как раньше, всё остальное пишется в taskfiles/ как у скрепки задач). Нужны calendar.js 20.0, components.css 29.2. Откат: my.js 200.5.
     Версия: 200.5 (20.12) — Windows-клиент: автообновление. `confirmShellReady` подтверждает запуск и Windows-оболочке (`LifeTrackerWin.call("appReady")`), вкладка «Проверка обновлений» получает переходник `makeWinUpdateFacade` к асинхронному мосту (те же методы, что у LifeTrackerNative: проверка веб-части, перезапуск, обновление самого приложения); при установке сборки по Windows вместо «установщик открыт» пишется ответ оболочки. В APK и в браузере ничего не меняется. Откат: my.js 200.4.
     Версия: 200.4 (20.12) — Windows-клиент: при наличии `window.LifeTrackerWin` service worker не регистрируется (ветка как у APK, версия из version.json); в APK и в браузере ничего не меняется. Откат: my.js 200.3.
@@ -22982,7 +22983,7 @@
         '<div class="settings-row"><span>Использовать вай-фай соединение или точку доступа для синхронизации устройств в рамках этого аккаунта и общих задач группы</span><input type="checkbox" id="settingsLanSyncCb"' + (isLanSyncEnabled() ? " checked" : "") + '></div>' +
         '<div class="modal-note" id="settingsLanSyncNote" style="display:none;"></div>' +
         (hasLanBgBridge() ?
-          '<div class="settings-row"><span>Продолжать при заблокированном экране (чуть больше расходует батарею)</span><input type="checkbox" id="settingsLanBgCb"' + (isLanBgEnabled() ? " checked" : "") + '></div>' +
+          '<div class="settings-row"><span>' + (window.LifeTrackerNative ? "Продолжать при заблокированном экране (чуть больше расходует батарею)" : "Продолжать при закрытом окне (приложение остаётся в трее)") + '</span><input type="checkbox" id="settingsLanBgCb"' + (isLanBgEnabled() ? " checked" : "") + '></div>' +
           '<div class="modal-note" id="settingsLanBgNote" style="display:none;"></div>'
           : '') +
         '<div class="settings-row"><span>Синхронизировать книги</span><input type="checkbox" id="settingsBooksSyncCb"' + (booksSyncOn ? " checked" : "") + '></div>' +
@@ -33389,11 +33390,17 @@ try{ if(localStorage.getItem("qrWidgets_v1") || stateHasWidgets()){ ensureItemCa
   var lanSyncDoneTimer = null;
   var lanBgInfo = null;          // последний ответ оболочки lanBackground / lanBackgroundInfo
 
+  // Мост обмена по Wi-Fi: в APK — LifeTrackerNative (JavascriptInterface), в Windows-клиенте — LifeTrackerWinLan (синхронный мост поверх XHR, те же имена lan*).
+  function lanNative(){
+    return window.LifeTrackerNative || window.LifeTrackerWinLan || null;
+  }
   function hasLanSyncBridge(){
-    return !!(window.LifeTrackerNative && typeof window.LifeTrackerNative.lanStart === "function" && typeof window.LifeTrackerNative.lanRequest === "function");
+    var n = lanNative();
+    return !!(n && typeof n.lanStart === "function" && typeof n.lanRequest === "function");
   }
   function hasLanBgBridge(){
-    return !!(window.LifeTrackerNative && typeof window.LifeTrackerNative.lanBackground === "function");
+    var n = lanNative();
+    return !!(n && typeof n.lanBackground === "function");
   }
   function isLanBgEnabled(){
     try{ return localStorage.getItem(LAN_BG_KEY) !== "0"; }catch(e){ return true; }
@@ -33409,7 +33416,7 @@ try{ if(localStorage.getItem("qrWidgets_v1") || stateHasWidgets()){ ensureItemCa
   function pushLanBackground(){
     if(!hasLanBgBridge()) return;
     try{
-      var r = window.LifeTrackerNative.lanBackground(lanBgWanted());
+      var r = lanNative().lanBackground(lanBgWanted());
       lanBgInfo = r ? JSON.parse(String(r)) : null;
     }catch(e){ lanBgInfo = null; }
   }
@@ -34196,7 +34203,7 @@ try{ if(localStorage.getItem("qrWidgets_v1") || stateHasWidgets()){ ensureItemCa
     if(lanSyncCtl) return lanSyncCtl;
     if(!window.LanSyncCore) return null;
     lanSyncCtl = window.LanSyncCore.create({
-      native: function(){ return window.LifeTrackerNative || null; },
+      native: function(){ return lanNative(); },
       getSyncId: function(){ return syncId; },
       getDeviceId: getDeviceId,
       isEnabled: isLanSyncEnabled,
@@ -34251,8 +34258,8 @@ try{ if(localStorage.getItem("qrWidgets_v1") || stateHasWidgets()){ ensureItemCa
         clearTimeout(lanSyncDoneTimer);
         lanSyncDoneTimer = setTimeout(function(){
           var s2 = lanSyncCtl ? lanSyncCtl.getStatus() : null;
-          if(lanSyncHold && s2 && s2.peers > 0 && s2.pending === 0 && !s2.busy && window.LifeTrackerNative && typeof window.LifeTrackerNative.lanWindowDone === "function"){
-            try{ window.LifeTrackerNative.lanWindowDone(); }catch(e){}
+          if(lanSyncHold && s2 && s2.peers > 0 && s2.pending === 0 && !s2.busy && lanNative() && typeof lanNative().lanWindowDone === "function"){
+            try{ lanNative().lanWindowDone(); }catch(e){}
           }
         }, 6000);
       }
@@ -34263,12 +34270,14 @@ try{ if(localStorage.getItem("qrWidgets_v1") || stateHasWidgets()){ ensureItemCa
     var note = document.getElementById("settingsLanBgNote");
     if(!note) return;
     var info = null;
-    try{ info = window.LifeTrackerNative.lanBackgroundInfo ? JSON.parse(String(window.LifeTrackerNative.lanBackgroundInfo() || "{}")) : lanBgInfo; }catch(e){ info = lanBgInfo; }
+    try{ var ln = lanNative(); info = (ln && ln.lanBackgroundInfo) ? JSON.parse(String(ln.lanBackgroundInfo() || "{}")) : lanBgInfo; }catch(e){ info = lanBgInfo; }
     var txt;
     if(!isLanSyncEnabled()){
       txt = "Заработает, когда будет включена галочка выше.";
     }else if(!isLanBgEnabled()){
       txt = "Выключено: при погашенном экране это устройство для остальных не видно — данные сходятся, только когда приложение открыто.";
+    }else if(window.LifeTrackerWinLan && !window.LifeTrackerNative){
+      txt = "Включено: окно можно закрыть — приложение остаётся в области уведомлений (трее), приём по Wi-Fi идёт постоянно, и другие устройства достучатся. Выход — в меню значка в трее. При первом запуске Windows спросит про доступ к сети для LifeTracker: разрешите для частных сетей.";
     }else{
       txt = "Включено: на зарядке приём работает постоянно, от батареи — коротким окном раз в " + ((info && info.periodMin) || 10) + " мин. (в окно устройство просыпается на несколько секунд), а когда другое устройство достучится, сразу просыпается и сверяется." +
         (info && info.saver ? " Включена экономия заряда — окна реже." : "");

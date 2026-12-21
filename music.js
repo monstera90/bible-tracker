@@ -1,5 +1,6 @@
 /* ===========================================================================
    music.js
+   Версия: 2.1 (20.12) — Windows-клиент (PLAN_WINDOWS.md, этап 5): без `LifeTrackerNative` мост берётся у `window.LifeTrackerWinMusic` (оболочка Windows: выбор папки, список, удаление; звук — <audio> внутри страницы, медиаклавиши через mediaSession). В APK и в браузере ничего не меняется. Откат: music.js 2.0.
    Версия: 2.0 (10.11)
    Версия: 1.3 (25.10) — при возврате на вкладку открывается та же папка, где ушли; для каждого сохранённого уровня заново кладутся записи AppNav (после записи переключения вкладки), поэтому «назад» поднимается по папкам, а не уходит на другую вкладку. Сброс в корень из 1.2 убран.
    Версия: 1.2 (25.10) — «назад» уходило на другую вкладку: глубина папок сохранялась при уходе с вкладки, а записей AppNav для неё уже не было (поверх лежала запись переключения вкладки). Теперь при входе на вкладку список начинается с корня, а запись входа в папку проверяет, что она ещё актуальна, иначе передаёт «назад» дальше.
@@ -33,7 +34,10 @@
 
   function bridge(){
     var b = window.LifeTrackerNative;
-    return (b && typeof b.musicList === "function") ? b : null;
+    if(b && typeof b.musicList === "function") return b;
+    // Windows-клиент (windows/): LifeTrackerNative там нет, синхронный мост папки и плеер на <audio> — window.LifeTrackerWinMusic (те же имена методов)
+    var w = window.LifeTrackerNative ? null : window.LifeTrackerWinMusic;
+    return (w && typeof w.musicList === "function") ? w : null;
   }
   function esc(s){
     return String(s == null ? "" : s).replace(/[&<>"']/g, function(c){
