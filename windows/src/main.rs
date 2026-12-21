@@ -1,3 +1,4 @@
+// Версия: 1.16 (21.12) — вкладки-сайты ряда «Интернет» (usertabs.rs, window.LifeTrackerWinUtab); буфер обмена для кругового меню. Откат: main.rs 1.15 (и Cargo.toml 0.10.0).
 // Версия: 1.15 (21.12) — этап 6, шаг 6: claude_health.rs; без WebView2 — окно с объяснением вместо тихого выхода. Откат: main.rs 1.14.
 // Версия: 1.14 (21.12) — этап 6, шаг 5: autocommit.rs, github.rs, claude_files.rs. Откат: main.rs 1.11 (вместе с claude.rs 1.3).
 // Версия: 1.11 (21.12) — этап 6: запуски агента (agent_runs.rs), отправка задач и очередь (claude_hub.rs, claude_task.rs). Откат: main.rs 1.10 (вместе с claude.rs 1.2).
@@ -50,6 +51,7 @@ mod system;
 mod taskfiles;
 mod tray;
 mod updates;
+mod usertabs;
 mod webupdate;
 
 use std::borrow::Cow;
@@ -84,6 +86,8 @@ enum UserEvent {
     Tray(tray::TrayAction),
     /// Команда вкладке Claude (показать / спрятать / домой / обновить): дочерняя WebView2 двигается только в потоке окна.
     Claude(claude::Cmd),
+    /// Команда вкладкам-сайтам ряда «Интернет» (тоже только в потоке окна).
+    Sites(usertabs::Cmd),
 }
 
 /// Страница узнаёт, что оболочка положила действия (кнопки тоста, клик) в очередь: window.__ltOnNativeAction (native-shell.js).
@@ -208,6 +212,7 @@ fn serve_sync_bridge(
     music: &Arc<music::MusicStore>,
     on_music_picked: &Arc<dyn Fn(bool) + Send + Sync>,
     claude: &Arc<claude::ClaudeBridge>,
+    sites: &Arc<usertabs::UtabBridge>,
     token: &str,
     method: &str,
     request: &Request<Vec<u8>>,
@@ -220,7 +225,8 @@ fn serve_sync_bridge(
     let is_lan = lansync::LanSync::is_sync_method(method);
     let is_music = music::MusicStore::is_sync_method(method);
     let is_claude = claude::ClaudeBridge::is_sync_method(method);
-    if !is_notify && !is_lan && !is_music && !is_claude && !taskfiles::is_sync_method(method) {
+    let is_sites = usertabs::UtabBridge::is_sync_method(method);
+    if !is_notify && !is_lan && !is_music && !is_claude && !is_sites && !taskfiles::is_sync_method(method) {
         return not_found_private();
     }
     let args: Vec<Value> = match serde_json::from_slice::<Value>(request.body()) {
@@ -235,6 +241,8 @@ fn serve_sync_bridge(
         music.handle_sync(method, &args, Arc::clone(on_music_picked))
     } else if is_claude {
         claude.handle_sync(method, &args)
+    } else if is_sites {
+        sites.handle_sync(method, &args)
     } else {
         tf.handle_sync(method, &args, &taskfiles::open_with_default)
     };
@@ -263,6 +271,7 @@ fn serve(
     music: &Arc<music::MusicStore>,
     on_music_picked: &Arc<dyn Fn(bool) + Send + Sync>,
     claude: &Arc<claude::ClaudeBridge>,
+    sites: &Arc<usertabs::UtabBridge>,
     token: &str,
     request: &Request<Vec<u8>>,
 ) -> Response<Cow<'static, [u8]>> {
@@ -284,7 +293,7 @@ fn serve(
         return serve_lan_body(lan, rest, request);
     }
     if let Some(method) = path.strip_prefix("/__bridge/") {
-        return serve_sync_bridge(tf, nt, lan, music, on_music_picked, claude, token, method, request);
+        return serve_sync_bridge(tf, nt, lan, music, on_music_picked, claude, sites, token, method, request);
     }
     let root = root_lock.read().unwrap_or_else(|e| e.into_inner()).clone();
     let Some(file) = assets::resolve(&root, path) else {
@@ -428,6 +437,11 @@ fn main() -> wry::Result<()> {
     claude_bridge.load(&base);
     claude_bridge.start_ticker();
 
+    // Вкладки-сайты ряда «Интернет»: мост принимает команды, Panel в потоке окна держит дочерние WebView2.
+    let sites_send = Arc::clone(&send);
+    let sites_bridge = usertabs::UtabBridge::new(&base, Arc::new(move |c: usertabs::Cmd| sites_send(UserEvent::Sites(c))));
+    let mut sites_panel = sites_bridge.panel(&base);
+
     let builder = WindowBuilder::new();
     // значок из ресурса exe (icon.ico, его кладёт build.rs)
     #[cfg(windows)]
@@ -457,6 +471,8 @@ fn main() -> wry::Result<()> {
     let lan_script = lansync::init_script(&bridge_token);
     let music_script = music::init_script(&bridge_token);
     let claude_script = claude::init_script(&bridge_token);
+    let sites_script = usertabs::init_script(&bridge_token);
+    let protocol_sites = Arc::clone(&sites_bridge);
     let protocol_music = Arc::clone(&music);
     let protocol_picked = Arc::clone(&on_music_picked);
     let protocol_claude = Arc::clone(&claude_bridge);
@@ -486,7 +502,10 @@ fn main() -> wry::Result<()> {
         .with_initialization_script(&lan_script)
         .with_initialization_script(&music_script)
         .with_initialization_script(&claude_script)
-        .with_custom_protocol(assets::SCHEME.to_string(), move |_id, request| serve(&protocol_root, &protocol_tf, &protocol_nt, &protocol_lan, &protocol_music, &protocol_picked, &protocol_claude, &protocol_token, &request))
+        .with_initialization_script(&sites_script)
+        // круговое меню «Вставить» читает буфер обмена без запроса разрешения
+        .with_clipboard(true)
+        .with_custom_protocol(assets::SCHEME.to_string(), move |_id, request| serve(&protocol_root, &protocol_tf, &protocol_nt, &protocol_lan, &protocol_music, &protocol_picked, &protocol_claude, &protocol_sites, &protocol_token, &request))
         .with_ipc_handler(move |req: Request<String>| {
             let call = match bridge::parse_call(req.body()) {
                 Ok(c) => c,
@@ -561,10 +580,14 @@ fn main() -> wry::Result<()> {
                 if web.has_trial() {
                     arm_watchdog(Arc::clone(&web), proxy.clone());
                 }
+                sites_panel.hide(); // новая страница сама покажет нужную вкладку
                 let _ = webview.evaluate_script("location.reload();");
             }
             Event::UserEvent(UserEvent::Claude(cmd)) => {
                 claude_panel.apply(&window, cmd);
+            }
+            Event::UserEvent(UserEvent::Sites(cmd)) => {
+                sites_panel.apply(&window, cmd);
             }
             Event::UserEvent(UserEvent::ExitForUpdate) => {
                 spawn_new_instance(&exe_path);

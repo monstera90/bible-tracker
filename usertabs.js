@@ -1,5 +1,6 @@
 /* ===========================================================================
    usertabs.js
+   Версия: 5.15 (21.12) — Windows: вкладки-сайты работают через window.LifeTrackerWinUtab (windows/src/usertabs.rs). Откат: usertabs.js 5.14.
    Версия: 5.14 (15.12)
    Версия: 5.13 (05.12) — значки вкладок ездят между устройствами аккаунта и у НЕзафиксированных вкладок: в записи вкладки (`utab`) поле `icon` теперь всегда несёт значок (у зафиксированной — зафиксированный, у обычной — тот, что отдал сайт), так что на втором устройстве значок появляется и у вкладки, которую там ни разу не открывали. Облачный значок — запасной (`cloudIcons`): пока оболочка своего значка не отдала, на кнопке он; свой значок оболочки всегда главнее и облачный не затирает. В облако свой значок уходит, только если там ещё нет никакого (без `updatedAt`, чтобы не затирать адрес и фиксацию), поэтому устройства не перебивают друг друга. Галочка «Зафиксировать» и так ездила (5.5); зафиксированная вкладка без значка подхватывает облачный. Kotlin не менялся. Откат: usertabs.js 5.12.
    Версия: 5.12 (02.12) — в форме адреса галочка «Вход только на этой вкладке» (по вкладке, по умолчанию выключена, только на этом устройстве): вход на сайт не распространяется на другие вкладки и не берётся из общего. Хранит оболочка (мосты `utabOwnLogin` / `utabOwnLoginGet` / `utabOwnLoginOk`, UserTabs.kt 9.5); без них или без поддержки профилей в WebView галочки нет. Переключение пересоздаёт страницу вкладки — войти на сайте нужно заново. Откат: usertabs.js 5.11.
@@ -65,32 +66,34 @@
   var holeSupport = null;   // умеет ли оболочка «окна» под кнопки страницы (мост ≥24, Android 10+); null — ещё не спрашивали
 
   function el(id){ return document.getElementById(id); }
+  // оболочка: в APK — LifeTrackerNative, в клиенте для Windows — свой объект только для вкладок-сайтов
+  function nativeShell(){ return window.LifeTrackerNative || window.LifeTrackerWinUtab; }
   function bridge(){
-    var b = window.LifeTrackerNative;
+    var b = nativeShell();
     return (b && typeof b.utabShow === "function") ? b : null;
   }
   // скрываются ли на вкладке пустые рекламные блоки: true/false, а null — оболочка так не умеет (галочку не показываем)
   function adHideOn(id){
-    var b = window.LifeTrackerNative;
+    var b = nativeShell();
     if(!b || typeof b.utabAdHide !== "function" || typeof b.utabAdHideGet !== "function") return null;
     try{ return !!b.utabAdHideGet(id); }catch(e){ return null; }
   }
   // отдельный вход на вкладке («Вход только на этой вкладке»): true/false, а null — оболочка так не умеет (галочку не показываем)
   function ownLoginOn(id){
-    var b = window.LifeTrackerNative;
+    var b = nativeShell();
     if(!b || typeof b.utabOwnLogin !== "function" || typeof b.utabOwnLoginGet !== "function" || typeof b.utabOwnLoginOk !== "function") return null;
     try{ return b.utabOwnLoginOk() ? !!b.utabOwnLoginGet(id) : null; }catch(e){ return null; }
   }
   // ширина обрезки полей на вкладке, dp с каждой стороны: число (0 — обрезка выключена), а null — оболочка так не умеет (бегунок не показываем)
   var TRIM_MAX = 40;
   function trimDpOf(id){
-    var b = window.LifeTrackerNative;
+    var b = nativeShell();
     if(!b || typeof b.utabTrimDp !== "function" || typeof b.utabTrimDpGet !== "function") return null;
     try{ return Math.max(0, Math.min(TRIM_MAX, Number(b.utabTrimDpGet(id)) || 0)); }catch(e){ return null; }
   }
   // старая оболочка (мост < 47) умеет только галочку «убирать поля»: true/false, а null — не умеет и её
   function trimOn(id){
-    var b = window.LifeTrackerNative;
+    var b = nativeShell();
     if(!b || typeof b.utabTrim !== "function" || typeof b.utabTrimGet !== "function") return null;
     try{ return !!b.utabTrimGet(id); }catch(e){ return null; }
   }
@@ -103,7 +106,7 @@
     return trimOn(id) === null ? '' : '<label class="ut-lock"><input type="checkbox" id="utTrim"' + (trimOn(id) ? ' checked' : '') + '>Убирать поля на вкладке</label>';
   }
   function bindTrim(id){
-    var nb = window.LifeTrackerNative;
+    var nb = nativeShell();
     var rng = el("utTrimDp");
     if(rng){
       var val = el("utTrimVal");
@@ -122,7 +125,7 @@
   }
   // сколько элементов убрано на вкладке удержанием и ластиком: число, а null — оболочка так не умеет (строку не показываем)
   function erasedN(id){
-    var b = window.LifeTrackerNative;
+    var b = nativeShell();
     if(!b || typeof b.utabErasedCount !== "function" || typeof b.utabErasedClear !== "function") return null;
     try{ return Number(b.utabErasedCount(id)) || 0; }catch(e){ return null; }
   }
@@ -130,7 +133,7 @@
   var ER_SYNC_MAX = 40000;  // символов правил, которые едут в облако; при избытке остаются самые новые
   var erSeen = {};          // id -> метка списка убранного, которую уже видели (опрос состояния)
   function erasedLocal(id){
-    var b = window.LifeTrackerNative;
+    var b = nativeShell();
     if(!b || typeof b.utabErasedGet !== "function" || typeof b.utabErasedSet !== "function") return null;
     try{
       var o = JSON.parse(b.utabErasedGet(id) || "{}");
@@ -162,7 +165,7 @@
   function keyOf(id){ return KEY_PREFIX + id; }
   // оболочка умеет вкладку «Ссылки» (мост ≥ 46: utabOpen) — без неё кнопки нет, а ссылки уходят во внешнее приложение
   function linkOk(){
-    var b = window.LifeTrackerNative;
+    var b = nativeShell();
     return !!(b && typeof b.utabShow === "function" && typeof b.utabOpen === "function");
   }
   function isLinkKey(key){ return key === KEY_PREFIX + LINK_ID; }
@@ -479,7 +482,7 @@
         return;
       }
     }catch(e){}
-    var b = window.LifeTrackerNative;
+    var b = nativeShell();
     try{ if(b && typeof b.shareText === "function" && b.shareText(title, url)) return; }catch(e){}
     try{ if(navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(url); }catch(e){}
   }
@@ -585,7 +588,7 @@
     }
     // клавиатура не сжимает окно (вкладки остаются на местах): поле адреса вверху, его она не закрывает
     function kbOverlay(on){
-      var nb = window.LifeTrackerNative;
+      var nb = nativeShell();
       if(nb && typeof nb.setKeyboardOverlay === "function"){ try{ nb.setKeyboardOverlay(!!on); }catch(e){} }
     }
     input.addEventListener("focus", function(){ kbOverlay(true); });
@@ -717,7 +720,9 @@
   function dropWaitPanel(){
     var v = el("userTabView");
     if(!v || !active || !activeId || v.className.indexOf("ut-wait") < 0) return;
-    if(!readState(activeId).ready) return;
+    var st = readState(activeId);
+    if(st.error){ var box = v.querySelector(".ut-loading"); if(box) box.textContent = st.error; return; }
+    if(!st.ready) return;
     v.className = v.className.replace("ut-wait", "").replace(/\s+$/, "");
     var l = v.querySelector(".ut-loading");
     if(l && l.parentNode) l.parentNode.removeChild(l);
@@ -829,7 +834,7 @@
   }
   // список убранного из облака → оболочке (она берёт его, только если он новее её собственного); true — отдан
   function applyCloudErased(id, r){
-    var b = window.LifeTrackerNative;
+    var b = nativeShell();
     if(!r || !(r.ea > 0) || !b || typeof b.utabErasedSet !== "function") return false;
     try{ b.utabErasedSet(id, r.ea, JSON.stringify(r.er || [])); return true; }catch(e){ return false; }
   }
@@ -1000,7 +1005,7 @@
     if(!linkOk()) return "";
     var u = normalizeUrl(url);
     if(!u) return "";
-    try{ window.LifeTrackerNative.utabOpen(LINK_ID, u); }catch(e){ return ""; }
+    try{ nativeShell().utabOpen(LINK_ID, u); }catch(e){ return ""; }
     linkUrl = u;
     if(formFor === LINK_ID) formFor = null; // новая ссылка — сразу страница, а не настройки
     lastRect = ""; // показанная страница получит прямоугольник заново

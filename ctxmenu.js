@@ -1,5 +1,7 @@
 /* ===========================================================================
    ctxmenu.js
+   Версия: 2.8 (21.12) — Windows: правая кнопка мыши (и клавиша «Меню») открывает круг у курсора вместо меню браузера; на тексте без выделения
+   отмечается слово под курсором. На Android ничего не менялось. Откат: ctxmenu.js 2.7.
    Версия: 2.7 (16.12) — тост вверху экрана и вдвое короче (по умолчанию 0,95 с). Откат: ctxmenu.js 2.6.
    Версия: 2.6 (02.12) — «ножницы», «ластик» и «выделить весь текст в области» делят общее место круга поровну: каждой кнопке по 48° (раньше ножницы с ластиком — по 36°, а «выделить всё» — целые 72°); копировать, вставить и история без изменений. Откат: ctxmenu.js 2.5.
    Версия: 2.5 (02.12) — история помнит, какая задача скопирована (кнопка «Копировать» у карточки): `LTClip.push(text, taskId)`, `LTClip.tasks()` — задачи, чей текст ещё лежит в истории (для кнопки «добавить скопированную задачу» на вкладке «Стол», desk.js). В самой истории задача — обычный текст. Откат: ctxmenu.js 2.4.
@@ -107,7 +109,8 @@
     lpAt: 0,         // когда начато нажатие, подходящее под долгое
     lpGuard: 0,      // до этого момента (мс) смена выделения не прячет круг долгого нажатия
     saGuard: 0,      // то же после «Выделить весь текст в области»: круг остаётся и обновляется на том же месте
-    keepPos: null    // где стоял круг в этот момент
+    keepPos: null,   // где стоял круг в этот момент
+    mouse: false     // круг открыт правой кнопкой (Windows): клик мимо него убирает его
   };
 
   // ===================== СТИЛИ (вставляет сам модуль) =====================
@@ -454,6 +457,7 @@
     var c = S.ctx;
     removeEls();
     S.ctx = null;
+    S.mouse = false;
     if(c && typeof c.onHide === "function"){ try{ c.onHide(); }catch(e){} }
   }
 
@@ -664,7 +668,12 @@
   document.addEventListener("touchcancel", touchEnd, true);
   // Событие contextmenu приходит в тот же миг, что и вибрация долгого нажатия: показываем круг сразу, не дожидаясь таймера.
   document.addEventListener("contextmenu", function(e){
-    if(inOwnUi(e.target)) return;
+    if(inOwnUi(e.target)){ if(isWinMouse(e)) e.preventDefault(); return; }
+    if(isWinMouse(e)){
+      // поля ввода и заметки берём здесь; остальное — ниже, после обработчиков самих элементов
+      if(!skipEl(e.target) && editableAt(e.target, e.clientX, e.clientY)){ e.preventDefault(); openAtPointer(e, true); }
+      return;
+    }
     if(S.lpT){
       clearTimeout(S.lpT); S.lpT = 0;
       S.lpGuard = Date.now() + 700;
@@ -681,13 +690,70 @@
     S.lpGuard = Date.now() + 700;
     setTimeout(onLongPress, 50);
   }, true);
+  // ---- Windows: правая кнопка мыши ----
+  function isWinMouse(e){ return !!(window.LifeTrackerWin && window.LTPress && window.LTPress.fromMouse(e)); }
+  // слово под курсором (то же, что делает долгое нажатие пальцем на Android); null — под курсором текста нет
+  function wordAt(x, y){
+    var r = document.caretRangeFromPoint ? document.caretRangeFromPoint(x, y) : null;
+    var n = r && r.startContainer;
+    if(!n || n.nodeType !== 3 || !n.parentElement) return null;
+    if(window.getComputedStyle(n.parentElement).userSelect === "none") return null;
+    var s = n.nodeValue, a = r.startOffset, b = a, gap = /[\s.,;:!?()\[\]{}"«»„“”—–]/;
+    while(a > 0 && !gap.test(s.charAt(a - 1))) a--;
+    while(b < s.length && !gap.test(s.charAt(b))) b++;
+    if(a === b) return null;
+    var w = document.createRange();
+    w.setStart(n, a); w.setEnd(n, b);
+    var box = w.getBoundingClientRect(); // щелчок по пустому месту правее строки слово не отмечает
+    if(x < box.left - 2 || x > box.right + 2 || y < box.top - 2 || y > box.bottom + 2) return null;
+    return w;
+  }
+  function openAtPointer(e, editable){
+    var x = e.clientX, y = e.clientY, t = e.target;
+    if(!x && !y && t && t.getBoundingClientRect){ // клавиша «Меню»: координат нет
+      var tr = t.getBoundingClientRect();
+      x = tr.left + tr.width / 2; y = tr.top + tr.height / 2;
+    }
+    if(S.root || S.listEl) hide();
+    S.dismissed = null;
+    setTimeout(function(){ // даём Chromium поставить курсор
+      clearTimeout(S.armT); S.armT = 0;
+      var pos = {
+        left: Math.round(Math.max(6, Math.min(window.innerWidth - DISP - 6, x - DISP / 2))),
+        top: Math.round(Math.max(6, Math.min(window.innerHeight - DISP - 6, y - DISP / 2)))
+      };
+      var c = readCtx();
+      if(!editable && !(c && c.text && c.text.replace(/\s+/g, ""))){
+        var w = wordAt(x, y), sel = window.getSelection();
+        if(w){ sel.removeAllRanges(); sel.addRange(w); c = readCtx(); }
+        if(!c){
+          var area = document.createRange();
+          area.selectNodeContents(t); area.collapse(true);
+          c = { kind: "ro", text: "", range: area };
+        }
+      }
+      if(!c) return;
+      S.keepPos = pos;
+      S.saGuard = Date.now() + 400; // запоздавшая смена выделения круг не прячет
+      show(c, null, pos);
+      S.mouse = true;
+    }, 40);
+  }
+  window.addEventListener("contextmenu", function(e){
+    if(e.defaultPrevented || !isWinMouse(e)) return; // у элемента своё действие по правой кнопке
+    var t = e.target;
+    if(!t || !t.closest || inOwnUi(t) || skipEl(t) || t.closest("input, select")) return;
+    e.preventDefault();
+    openAtPointer(e, false);
+  });
   document.addEventListener("mouseup", function(e){
     if(inOwnUi(e.target)) return;
+    if(e.button === 2 && window.LifeTrackerWin) return;
     arm(250);
   }, true);
   document.addEventListener("mousedown", function(e){
     if(inOwnUi(e.target)) return;
-    if(S.ctx && S.ctx.pinned) hide(); // мышь: клик мимо круга убирает его (у касаний это делает touchstart)
+    if((S.ctx && S.ctx.pinned) || S.mouse) hide(); // мышь: клик мимо круга убирает его (у касаний это делает touchstart)
   }, true);
 
   function onLongPress(){

@@ -1,0 +1,349 @@
+// Версия: 1.0 (21.12) — вкладки-сайты ряда «Интернет» и кнопка «+» на Windows. Аналог UserTabs.kt (базовая часть): показ, скрытие,
+// переход по адресу, обновление, удаление, запоминание страницы. Страница (usertabs.js) зовёт синхронный мост window.LifeTrackerWinUtab.
+// Откат: убрать mod usertabs и всё с ним связанное из main.rs (вернуть main.rs 1.15).
+//
+// У каждой вкладки своя дочерняя WebView2 поверх области #userTabView, профиль общий на все вкладки (%LOCALAPPDATA%\LifeTracker\sites),
+// поэтому вход на сайт действует во всех вкладках. Скрытая вкладка уезжает за левый край окна (как вкладка Claude).
+// Мост приложения в эти WebView2 не добавляется, адреса приложения для них закрыты.
+
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, MutexGuard};
+
+use serde_json::{json, Value};
+use wry::{PageLoadEvent, WebContext, WebView, WebViewBuilder};
+
+use crate::claude::{is_allowed_navigation, parse_rect, safe_id, Rect};
+use crate::claude_health::write_atomic;
+
+const PROFILE_DIR: &str = "sites";
+const SAVED_FILE: &str = "sites.json";
+const OFFSCREEN_X: f64 = -32000.0;
+
+/// Ссылки «в новой вкладке» открываются в этой же: отдельного окна под них у вкладки нет.
+const PAGE_SCRIPT: &str = r#"
+document.addEventListener("click", function (e) {
+  var a = e.target && e.target.closest ? e.target.closest("a[target=_blank]") : null;
+  if (a && !e.defaultPrevented && /^https:\/\//i.test(a.href)) { e.preventDefault(); location.href = a.href; }
+}, false);
+"#;
+
+/// Мост для страницы приложения. Методы, которых здесь нет, usertabs.js проверяет через typeof и соответствующие настройки не показывает.
+const BRIDGE_SCRIPT: &str = r#"
+(function () {
+  try { if (location.origin !== "http://lt.localhost") return; } catch (e) { return; }
+  if (window.LifeTrackerWinUtab) return;
+  var TOKEN = "__LT_TOKEN__";
+  function call(method, args) {
+    var x = new XMLHttpRequest();
+    x.open("POST", "/__bridge/" + method, false);
+    x.setRequestHeader("X-LT-Token", TOKEN);
+    x.setRequestHeader("Content-Type", "text/plain");
+    x.send(JSON.stringify(args || []));
+    if (x.status !== 200) throw new Error("мост " + method + ": код " + x.status);
+    return JSON.parse(x.responseText).r;
+  }
+  window.LifeTrackerWinUtab = {
+    platform: "windows",
+    utabShow: function (id, home, l, t, w, h) { call("utabShow", [id, home, l, t, w, h]); },
+    utabHide: function () { call("utabHide", []); },
+    utabGo: function (id, url) { call("utabGo", [id, url]); },
+    utabReload: function (id) { call("utabReload", [id]); },
+    utabRemove: function (id) { call("utabRemove", [id]); },
+    utabGetState: function (id) { return String(call("utabGetState", [id])); },
+    utabGetIcon: function () { return ""; }
+  };
+})();
+"#;
+
+pub fn init_script(token: &str) -> String {
+    BRIDGE_SCRIPT.replace("__LT_TOKEN__", token)
+}
+
+#[derive(Debug, PartialEq)]
+pub enum Cmd {
+    Show(String, String, Rect),
+    Hide,
+    Go(String, String),
+    Reload(String),
+    Remove(String),
+    /// Перечитать адрес открытой страницы (сайты меняют его и без загрузки новой страницы).
+    Poll(String),
+}
+
+#[derive(Default)]
+struct Page {
+    title: String,
+    ready: bool,
+    error: String,
+}
+
+#[derive(Default)]
+struct State {
+    /// id вкладки -> где человек остановился (переживает закрытие приложения).
+    saved: HashMap<String, String>,
+    pages: HashMap<String, Page>,
+    shown: Option<String>,
+}
+
+struct Shared {
+    file: PathBuf,
+    state: Mutex<State>,
+}
+
+impl Shared {
+    fn lock(&self) -> MutexGuard<'_, State> {
+        self.state.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn remember(&self, id: &str, url: &str) {
+        if !url.starts_with("https://") {
+            return; // about:blank и страницы ошибок место на сайте не заменяют
+        }
+        let mut s = self.lock();
+        if s.saved.get(id).map(String::as_str) != Some(url) {
+            s.saved.insert(id.to_string(), url.to_string());
+            self.save(&s);
+        }
+    }
+
+    fn save(&self, s: &State) {
+        if let Ok(data) = serde_json::to_string(&s.saved) {
+            let _ = write_atomic(&self.file, &data);
+        }
+    }
+}
+
+pub struct UtabBridge {
+    shared: Arc<Shared>,
+    send: Arc<dyn Fn(Cmd) + Send + Sync>,
+}
+
+fn site_url(v: Option<&Value>) -> Option<String> {
+    v.and_then(Value::as_str).filter(|u| u.starts_with("https://") && is_allowed_navigation(u)).map(str::to_string)
+}
+
+impl UtabBridge {
+    pub fn new(base: &Path, send: Arc<dyn Fn(Cmd) + Send + Sync>) -> Arc<Self> {
+        let file = base.join(SAVED_FILE);
+        let saved = std::fs::read_to_string(&file).ok().and_then(|raw| serde_json::from_str(&raw).ok()).unwrap_or_default();
+        let state = Mutex::new(State { saved, ..State::default() });
+        Arc::new(UtabBridge { shared: Arc::new(Shared { file, state }), send })
+    }
+
+    pub fn is_sync_method(m: &str) -> bool {
+        matches!(m, "utabShow" | "utabHide" | "utabGo" | "utabReload" | "utabRemove" | "utabGetState")
+    }
+
+    pub fn handle_sync(&self, method: &str, args: &[Value]) -> Result<Value, String> {
+        if method == "utabHide" {
+            self.shared.lock().shown = None;
+            (self.send)(Cmd::Hide);
+            return Ok(Value::Null);
+        }
+        let id = args.first().and_then(Value::as_str).and_then(safe_id).ok_or("негодный id вкладки")?;
+        match method {
+            "utabShow" => {
+                let home = site_url(args.get(1)).ok_or("нужен адрес https")?;
+                let rect = parse_rect(args.get(2..).unwrap_or(&[])).ok_or("негодный прямоугольник")?;
+                self.shared.lock().shown = Some(id.clone());
+                (self.send)(Cmd::Show(id, home, rect));
+            }
+            "utabGo" => {
+                let url = site_url(args.get(1)).ok_or("нужен адрес https")?;
+                self.shared.remember(&id, &url);
+                (self.send)(Cmd::Go(id, url));
+            }
+            "utabReload" => (self.send)(Cmd::Reload(id)),
+            "utabRemove" => {
+                {
+                    let mut s = self.shared.lock();
+                    s.saved.remove(&id);
+                    s.pages.remove(&id);
+                    if s.shown.as_deref() == Some(id.as_str()) {
+                        s.shown = None;
+                    }
+                    self.shared.save(&s);
+                }
+                (self.send)(Cmd::Remove(id));
+            }
+            "utabGetState" => {
+                let json = {
+                    let s = self.shared.lock();
+                    let page = s.pages.get(&id);
+                    let out = json!({
+                        "url": s.saved.get(&id).cloned().unwrap_or_default(),
+                        "title": page.map(|p| p.title.clone()).unwrap_or_default(),
+                        "ready": page.map(|p| p.ready).unwrap_or(false),
+                        "error": page.map(|p| p.error.clone()).unwrap_or_default(),
+                        "shown": s.shown.as_deref() == Some(id.as_str()),
+                        "rev": 0
+                    });
+                    out
+                };
+                (self.send)(Cmd::Poll(id));
+                return Ok(Value::String(json.to_string()));
+            }
+            _ => return Err(format!("метод не поддерживается: {method}")),
+        }
+        Ok(Value::Null)
+    }
+
+    pub fn panel(&self, base: &Path) -> Panel {
+        Panel {
+            views: HashMap::new(),
+            context: WebContext::new(Some(base.join(PROFILE_DIR))),
+            shared: Arc::clone(&self.shared),
+            current: None,
+            rect: None,
+        }
+    }
+}
+
+fn to_wry(r: Rect) -> wry::Rect {
+    wry::Rect {
+        position: wry::dpi::LogicalPosition::new(r.x, r.y).into(),
+        size: wry::dpi::LogicalSize::new(r.w, r.h).into(),
+    }
+}
+
+fn offscreen(r: Rect) -> Rect {
+    Rect { x: OFFSCREEN_X, ..r }
+}
+
+/// Дочерние WebView2 с сайтами; живут в потоке окна. Порядок полей важен: сначала закрываются WebView2, потом их WebContext.
+pub struct Panel {
+    views: HashMap<String, WebView>,
+    context: WebContext,
+    shared: Arc<Shared>,
+    current: Option<String>,
+    rect: Option<Rect>,
+}
+
+impl Panel {
+    pub fn apply(&mut self, window: &tao::window::Window, cmd: Cmd) {
+        match cmd {
+            Cmd::Show(id, home, r) => self.show(window, id, &home, r),
+            Cmd::Hide => self.hide(),
+            Cmd::Go(id, url) => {
+                if let Some(v) = self.views.get(&id) {
+                    let _ = v.load_url(&url);
+                }
+            }
+            Cmd::Reload(id) => {
+                if let Some(v) = self.views.get(&id) {
+                    let _ = v.evaluate_script("location.reload();");
+                }
+            }
+            Cmd::Remove(id) => {
+                if self.current.as_deref() == Some(id.as_str()) {
+                    self.current = None;
+                }
+                self.views.remove(&id);
+            }
+            Cmd::Poll(id) => self.poll(&id),
+        }
+    }
+
+    fn poll(&self, id: &str) {
+        if let Some(url) = self.views.get(id).and_then(|v| v.url().ok()) {
+            self.shared.remember(id, &url);
+        }
+    }
+
+    pub fn hide(&mut self) {
+        let Some(id) = self.current.take() else { return };
+        self.poll(&id);
+        if let (Some(v), Some(r)) = (self.views.get(&id), self.rect) {
+            let _ = v.set_bounds(to_wry(offscreen(r)));
+        }
+    }
+
+    fn show(&mut self, window: &tao::window::Window, id: String, home: &str, r: Rect) {
+        if self.current.as_deref() != Some(id.as_str()) {
+            self.hide();
+        }
+        self.current = Some(id.clone());
+        self.rect = Some(r);
+        if let Some(v) = self.views.get(&id) {
+            let _ = v.set_bounds(to_wry(r));
+            return;
+        }
+        // замок отпускается до создания WebView2: оно крутит цикл сообщений и зовёт обработчики
+        let url = self.shared.lock().saved.get(&id).cloned().unwrap_or_else(|| home.to_string());
+        self.shared.lock().pages.insert(id.clone(), Page::default());
+        match self.create(window, &id, &url, r) {
+            Ok(v) => {
+                self.views.insert(id, v);
+            }
+            Err(e) => {
+                if let Some(p) = self.shared.lock().pages.get_mut(&id) {
+                    p.error = e;
+                }
+            }
+        }
+    }
+
+    fn create(&mut self, window: &tao::window::Window, id: &str, url: &str, r: Rect) -> Result<WebView, String> {
+        let (loaded, titled) = (Arc::clone(&self.shared), Arc::clone(&self.shared));
+        let (id_loaded, id_titled) = (id.to_string(), id.to_string());
+        WebViewBuilder::with_web_context(&mut self.context)
+            .with_bounds(to_wry(r))
+            .with_devtools(true)
+            .with_clipboard(true)
+            .with_initialization_script(PAGE_SCRIPT)
+            .with_navigation_handler(|url: String| is_allowed_navigation(&url))
+            .with_on_page_load_handler(move |event: PageLoadEvent, url: String| {
+                if matches!(event, PageLoadEvent::Finished) {
+                    if let Some(p) = loaded.lock().pages.get_mut(&id_loaded) {
+                        p.ready = true;
+                    }
+                    loaded.remember(&id_loaded, &url);
+                }
+            })
+            .with_document_title_changed_handler(move |title: String| {
+                if let Some(p) = titled.lock().pages.get_mut(&id_titled) {
+                    p.title = title;
+                }
+            })
+            .with_url(url)
+            .build_as_child(window)
+            .map_err(|e| format!("Не удалось открыть сайт: {e}"))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn bridge() -> (Arc<UtabBridge>, Arc<Mutex<Vec<Cmd>>>, PathBuf) {
+        let dir = std::env::temp_dir().join(format!("lt-utab-{}-{:?}", std::process::id(), std::thread::current().id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let log: Arc<Mutex<Vec<Cmd>>> = Arc::default();
+        let sink = Arc::clone(&log);
+        (UtabBridge::new(&dir, Arc::new(move |c| sink.lock().unwrap().push(c))), log, dir)
+    }
+
+    #[test]
+    fn show_and_bad_calls() {
+        let (b, log, _) = bridge();
+        let args = [json!("u1"), json!("https://example.com"), json!(1), json!(2), json!(300), json!(400)];
+        b.handle_sync("utabShow", &args).unwrap();
+        assert_eq!(log.lock().unwrap().len(), 1);
+        assert!(b.handle_sync("utabGo", &[json!("u1"), json!("http://lt.localhost/")]).is_err());
+        assert!(b.handle_sync("utabReload", &[json!("../x")]).is_err());
+        assert_eq!(log.lock().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn place_is_remembered_and_removed() {
+        let (b, _, dir) = bridge();
+        b.handle_sync("utabGo", &[json!("u1"), json!("https://example.com/a")]).unwrap();
+        let again = UtabBridge::new(&dir, Arc::new(|_: Cmd| {}));
+        let state = again.handle_sync("utabGetState", &[json!("u1")]).unwrap();
+        assert!(state.as_str().unwrap().contains("https://example.com/a"));
+        again.handle_sync("utabRemove", &[json!("u1")]).unwrap();
+        assert!(!std::fs::read_to_string(dir.join(SAVED_FILE)).unwrap().contains("example.com"));
+    }
+}
