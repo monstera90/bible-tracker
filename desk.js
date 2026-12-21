@@ -1,5 +1,6 @@
 /* ===========================================================================
    desk.js
+   Версия: 19.3 (21.12) — любая новая карточка, положенная человеком на открытый стол (задача, новая задача, запись, карточка, книга, заметка, картинка, видео), встаёт в середину видимой части поверх всего, что там лежит (`centerSlot`); свободное место больше не ищется. Несколько подряд — лесенкой с малым шагом. Задачи проекта, встающие сами, и «Собрать задачи проекта» — как раньше. Нужны desk.js и sw.js. Откат: desk.js 19.2.
    Версия: 19.2 (17.12) — Alt+0 открывает стол №10 (Alt+1…Alt+9 — столы 1–9, как раньше); правый Alt работает так же, как левый (hotkeys.js 1.8). Откат: desk.js 19.1.
    Версия: 19.1 (17.12) — карточка книги на столе: (1) окно чтения лежит внутри стола, на той странице, где книгу открыли: двигается и масштабируется вместе со столом (щипок, колесо), на других столах его нет, положение и размер — в долях ширины листа (`deskBookWin_v2`); (2) пока окно книги открыто (читают или оно заморожено), карточка этой книги на столе полностью скрыта — снова появляется только после крестика. Нужны desk.js, my.js 199.1 (+ sw.js). Откат: desk.js 19.0 и my.js 199.0.
    Версия: 19.0 (17.12) — `listDesks`, `setPage`, `placeNearVideos`: размещение присланного видео на выбранном столе рядом с другими видео. Нужен my.js 199.0. Откат: desk.js 18.9.
@@ -1543,7 +1544,7 @@ var MAX_ZOOM = 5;
   // другого. Лист не ограничивает: стол — бесконечная плоскость (в пределах ±COORD_LIM), место ищется и за краем листа.
   function nearSlot(pg, cx, cy){
     var sz = stageSize();
-    if(!(sz.w > 0)) return findTaskSlot(pg, 1.3);
+    if(!(sz.w > 0)) return findSlot(FIT_W, FIT_W * TASK_AR, 1.3, pg, true);
     var w = FIT_W, h = w * TASK_AR, gap = 0.012, step = 0.01, rs = itemRects(pg, sz), i;
     var lim = COORD_LIM - 0.5, tx = cx - w / 2, ty = cy - h / 2;
     function free(x, y){
@@ -1578,45 +1579,28 @@ var MAX_ZOOM = 5;
     for(i = 0; i < rs.length; i++){ var be = rs[i].y + rs[i].h; if(be > bot) bot = be; }
     return { x: r4(Math.min(0.02, tx)), y: r4(bot + 0.02) };
   }
-  // Место для НОВОЙ задачи, созданной руками на открытом столе: ближе к центру того, что сейчас видно (с учётом масштаба и сдвига),
-  // и ни на чём не лежит (высоты занятых карточек — настоящие, с экрана). Видимая часть занята целиком — ближайшее свободное место рядом
-  // с ней (вокруг, за краем окна), а не поверх других карточек.
-  function findTaskSlot(pg, hr){
-    var sz = stageSize(), W = sz.w;
-    if(!(W > 0)) return findSlot(FIT_W, FIT_W * TASK_AR, hr, pg, true);
-    // Стол открыт: середина карточки — в середине видимой части (с учётом масштаба и сдвига; нижний ряд кнопок поверх стола не считается), дальше — ближайшее свободное
-    // место (nearSlot не ограничен листом: видимая часть может быть и за его краем). Прежний поиск ниже (в пределах листа) — только когда видимой части нет.
-    var vc = viewFr();
-    if(vc){
-      var barFr = 46 / Z.z / W; // нижний ряд кнопок: ~ высота кнопки + отступы, в долях ширины листа
-      var cy = (vc.y0 + Math.max(vc.y0 + (vc.y1 - vc.y0) / 2, vc.y1 - barFr)) / 2;
-      return nearSlot(pg, (vc.x0 + vc.x1) / 2, cy);
+  // 19.3: середина того, что сейчас видно на открытом столе (с учётом масштаба и сдвига; нижний ряд кнопок не считается),
+  // доли ширины листа. null — стол не показан.
+  function viewCenter(){
+    var vc = viewFr(), sz = stageSize();
+    if(!vc) return null;
+    var barFr = 46 / Z.z / sz.w; // нижний ряд кнопок: ~ высота кнопки + отступы
+    return { x: (vc.x0 + vc.x1) / 2, y: (vc.y0 + Math.max(vc.y0 + (vc.y1 - vc.y0) / 2, vc.y1 - barFr)) / 2 };
+  }
+  // 19.3: место ЛЮБОЙ новой карточки, положенной человеком (задача, запись, карточка, книга, заметка, картинка): серединой в точку c
+  // (по умолчанию — середина видимой части), поверх всего, что там лежит. Ровно в этом месте уже есть предмет (добавляют подряд) —
+  // следующая чуть правее и ниже, чтобы предыдущую было видно. w, h — доли ширины листа. null — стол не показан и точки нет.
+  function centerSlot(pg, w, h, c){
+    c = c || viewCenter();
+    if(!c) return null;
+    var lim = COORD_LIM - 0.5, x = c.x - w / 2, y = c.y - h / 2, step = 0.025, its = pg.items;
+    for(var n = 0; n < its.length; n++){
+      var busy = false;
+      for(var i = 0; i < its.length; i++) if(Math.abs(its[i].x - x) < step / 2 && Math.abs(its[i].y - y) < step / 2){ busy = true; break; }
+      if(!busy) break;
+      x += step; y += step;
     }
-    var w = FIT_W, h = w * TASK_AR, gap = 0.015, rs = itemRects(pg, sz), i;
-    var vr = viewFr() || { x0: 0, y0: 0, x1: 1, y1: hr };
-    var vw = vr.x1 - vr.x0, vh = vr.y1 - vr.y0;
-    var tx = (vr.x0 + vr.x1) / 2 - w / 2, ty = (vr.y0 + vr.y1) / 2 - h / 2; // куда бы хотелось: ровно по центру
-    var xlo = 0.02, xhi = Math.max(xlo, 1 - w - 0.02);
-    var ylo = Math.max(-COORD_LIM + 0.5, vr.y0 - vh), yhi = Math.min(COORD_LIM - 0.5, vr.y1 + 2 * vh);
-    var best = null, bestS = 1e9, step = 0.02;
-    for(var y = ylo; y <= yhi; y += step){
-      for(var x = xlo; x <= xhi + 1e-9; x += step){
-        var free = true;
-        for(i = 0; i < rs.length; i++){
-          var o = rs[i];
-          if(x < o.x + o.w + gap && x + w + gap > o.x && y < o.y + o.h + gap && y + h + gap > o.y){ free = false; break; }
-        }
-        if(!free) continue;
-        var dx = x - tx, dy = y - ty;
-        var sc = Math.sqrt(dx * dx + dy * dy);
-        if(x < vr.x0 || x + w > vr.x1 || y < vr.y0 || y + h > vr.y1) sc += 100; // целиком в видимой части — всегда лучше, чем за её краем
-        if(sc < bestS){ bestS = sc; best = { x: r4(x), y: r4(y) }; }
-      }
-    }
-    if(best) return best;
-    var bot = 0.02;
-    for(i = 0; i < rs.length; i++){ var be = rs[i].y + rs[i].h; if(be > bot) bot = be; }
-    return { x: r4(Math.min(0.02, xhi)), y: r4(bot + 0.02) };
+    return { x: r4(Math.max(-lim, Math.min(lim - w, x))), y: r4(Math.max(-lim, Math.min(lim - h, y))) };
   }
   // pgArg — страница, на которую класть (по умолчанию текущая); не текущая/стол закрыт — карточка просто записывается в раскладку.
   // auto — карточку кладёт сам стол (задача проекта пришла/создана вне стола): место по `autoSlot`, метка `u` = 1, то есть любая
@@ -1632,7 +1616,7 @@ var MAX_ZOOM = 5;
     var sz = cur ? stageSize() : offSize();
     var hr = sz.w > 0 ? sz.h / sz.w : 1.3;
     var nw = FIT_W;
-    var pos = (near && cur) ? nearSlot(pg, near.x, near.y) : auto ? autoSlot(pg, nw, nw * TASK_AR) : (cur ? findTaskSlot(pg, hr) : findSlot(nw, nw * TASK_AR, hr, pg, false));
+    var pos = (near && cur) ? nearSlot(pg, near.x, near.y) : auto ? autoSlot(pg, nw, nw * TASK_AR) : ((cur && centerSlot(pg, nw, nw * TASK_AR)) || findSlot(nw, nw * TASK_AR, hr, pg, false));
     var it = { id: "k" + taskId, type: "task", taskId: taskId, x: pos.x, y: pos.y, w: nw, ar: TASK_AR, fit: true };
     if(pg.lst && (bound === undefined ? inListNow(pg, taskId) : bound)) it.lb = 1;
     var tb = pg.del ? pg.del["k" + taskId] : 0;
@@ -1647,7 +1631,12 @@ var MAX_ZOOM = 5;
       el.style.zIndex = String(pg.items.length);
       sh.appendChild(el);
       mountTask(it);
-      applyRect(el, rectOf(it, sz.w, sz.h));
+      var rr = rectOf(it, sz.w, sz.h);
+      if(!near && !auto && sz.w > 0){ // 19.3: по настоящей высоте — ровно серединой в середину видимой части
+        var c = viewCenter();
+        if(c){ var others = { items: pg.items.slice(0, -1) }; var p2 = centerSlot(others, rr.w / sz.w, rr.h / sz.w, c); it.x = p2.x; it.y = p2.y; elemSigs[it.id] = elemSig(it); rr = rectOf(it, sz.w, sz.h); }
+      }
+      applyRect(el, rr);
     }
     if(!bulkPlace){ saveNow(); updateBar(); } // пачка автоматических карточек сохраняется один раз в конце (placeProjectTasks)
     return it.id;
@@ -1676,18 +1665,11 @@ var MAX_ZOOM = 5;
     }
     return false;
   }
-  // карточка задачи на открытом столе: ближайшее свободное место у самой нижней видеокарточки; видео нет — обычное место новой задачи. Вид — на неё
+  // карточка задачи с видео на открытом столе: новая встаёт в середину видимой части поверх остальных (19.3); уже лежит — вид на неё
   function placeNearVideos(taskId){
     if(!data || !rootEl()) return false;
-    var sz = stageSize(), its = page().items, near = null, low = -Infinity, i;
-    for(i = 0; i < its.length; i++){
-      var o = its[i];
-      if(o.type !== "task" || o.taskId === taskId || !tasksApi.hasVideo(o.taskId) || !(sz.w > 0)) continue;
-      var r = rectOf(o, sz.w, sz.h);
-      if(r.y + r.h > low){ low = r.y + r.h; near = { x: (r.x + r.w / 2) / sz.w, y: (r.y + r.h / 2) / sz.w }; }
-    }
-    if(!onDeskTaskIds()[taskId]) addTaskItem(taskId, null, false, near);
-    var it = findItem("k" + taskId), vs = viewSize();
+    if(!onDeskTaskIds()[taskId]) return !!addTaskItem(taskId);
+    var sz = stageSize(), it = findItem("k" + taskId), vs = viewSize();
     if(!it) return false;
     var rc = rectOf(it, sz.w, sz.h);
     Z.tx = vs.w / 2 - (rc.x + rc.w / 2) * Z.z;
@@ -2893,7 +2875,7 @@ var MAX_ZOOM = 5;
     for(var i = 0; i < files.length; i++) if(!isClearlyNotImage(files[i])) list.push(files[i]);
     if(!list.length){ toast("Нужны файлы-картинки.", 5000); if(onEnd) onEnd(); return; }
     adding = true;
-    var pageId = page().id, added = 0, failed = 0, full = false, idx = 0, firstWhy = "", viaLs = 0;
+    var pageId = page().id, center0 = viewCenter(), added = 0, failed = 0, full = false, idx = 0, firstWhy = "", viaLs = 0;
     function finish(){
       adding = false;
       if(onEnd) onEnd();
@@ -2932,7 +2914,7 @@ var MAX_ZOOM = 5;
           var hr = sz.w > 0 ? sz.h / sz.w : 1.3;
           var ar = res.h / res.w;
           var w = NEW_W;
-          var pos = findSlot(w, w * ar, hr);
+          var pos = centerSlot(pg, w, w * ar, page().id === pageId ? null : center0) || findSlot(w, w * ar, hr);
           var it = { id: id, x: pos.x, y: pos.y, w: w, ar: ar };
           // страница могла смениться, пока читался файл
           var shNow = sheetEl();
@@ -3097,7 +3079,7 @@ var MAX_ZOOM = 5;
     var pg = page();
     if(pg.items.length >= MAX_ITEMS){ toast("На странице уже " + MAX_ITEMS + " элементов."); return; }
     var sz = stageSize(), hr = sz.w > 0 ? sz.h / sz.w : 1.3;
-    var pos = findTaskSlot(pg, hr), id = uid();
+    var pos = centerSlot(pg, FIT_W, FIT_W * TASK_AR) || findSlot(FIT_W, FIT_W * TASK_AR, hr), id = uid();
     var it = { id: id, type: "card", src: "text", ref: id, t: "", txt: "", at: Date.now(), x: pos.x, y: pos.y, w: FIT_W, ar: TASK_AR, fit: true };
     pg.items.push(it);
     var sh = sheetEl();
@@ -3180,7 +3162,7 @@ var MAX_ZOOM = 5;
     if(pg.items.length >= MAX_ITEMS) return "full";
     var sz = stageSize(), hr = sz.w > 0 ? sz.h / sz.w : 1.3;
     var w = NEW_W;
-    var pos = findSlot(w, w * CARD_AR, hr);
+    var pos = centerSlot(pg, w, w * CARD_AR) || findSlot(w, w * CARD_AR, hr);
     var it = { id: uid(), type: "card", src: src, ref: ref, t: String(title || "").slice(0, 60), x: pos.x, y: pos.y, w: w, ar: CARD_AR };
     pg.items.push(it);
     var sh = sheetEl();
