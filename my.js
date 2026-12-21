@@ -1,6 +1,8 @@
 /* ===========================================================================
    my.js
    Основная логика приложения «График чтения Библии»
+    Версия: 201.0 (21.12) — нажатие на неполученный файл задачи просит его по Wi-Fi и показывает причину задержки (`lanAskFileHint`). Нужны
+    taskfiles.js 7.0, lansync.js 3.0, lanchannels.js 2.0, sw.js. Откат: my.js 200.8.
     Версия: 200.8 (21.12) — Windows-клиент: вкладка «Проверка обновлений» больше не висит на «Связываюсь с GitHub…». Состояние веб-части читалось только из LifeTrackerNative (APK), поэтому на Windows ответ оболочки не был виден до истечения трёх минут. Откат: my.js 200.7.
     Версия: 200.7 (20.12) — Windows-клиент (windows/, PLAN_WINDOWS.md, этап 5): синхронизация по Wi-Fi / точке доступа работает и там. Раздел «СИНХРОНИЗАЦИЯ ПО WI-FI» берёт мост не только у `LifeTrackerNative` (APK), но и у `LifeTrackerWinLan` (синхронный мост оболочки Windows, те же имена методов lan*): `lanNative()` вместо прямых обращений к `LifeTrackerNative` (`hasLanSyncBridge`, `hasLanBgBridge`, `pushLanBackground`, `getLanSync`, `lanBgShowNote`, `lanWindowDone`). Под галочкой «Продолжать …» на Windows другая подпись (приложение живёт в трее, приём идёт постоянно). Обновление приложения по Wi-Fi (`apk*`) на Windows не появляется: `apkLanNative()` по-прежнему требует APK. В APK и в браузере ничего не меняется (там либо `LifeTrackerNative`, либо ни того ни другого). Откат: my.js 200.6.
     Версия: 200.6 (20.12) — к мероприятию календаря прикрепляется любой файл: `calendarTasksApi.pickMedia` больше не ограничен картинкой и видео (системный диалог без фильтра; картинка пережимается как раньше, всё остальное пишется в taskfiles/ как у скрепки задач). Нужны calendar.js 20.0, components.css 29.2. Откат: my.js 200.5.
@@ -8838,6 +8840,7 @@
       onAdded: function(kind, id, name, size){ registerFileInRegistry(kind, id, name, size); },
       onRemoved: function(kind, id){ registerFileDeletion(kind, id); },
       onMissing: function(){ if(window.__ltLanWantFiles) window.__ltLanWantFiles(); }, // в задаче файл, которого нет здесь: сходить за ним по Wi-Fi сразу
+      onMissingClick: lanAskFileHint,
       // тексты задач, комментариев И заметок: файл стирается, только если на него не осталось ни одной ссылки; null — заметки ещё не загружены
       getAllTexts: function(excludeNoteId){
         var notes = (MdEditor && MdEditor.getAllNoteTexts) ? MdEditor.getAllNoteTexts(excludeNoteId) : [];
@@ -33488,6 +33491,17 @@ try{ if(localStorage.getItem("qrWidgets_v1") || stateHasWidgets()){ ensureItemCa
   window.__ltLanWantFiles = function(){
     try{ if(lanSyncCtl && hasLanSyncBridge() && isLanSyncEnabled()) lanSyncCtl.want(); }catch(e){}
   };
+  // Нажали на файл, которого здесь нет (taskfiles.js): просим без паузы и возвращаем приписку к сообщению
+  function lanAskFileHint(kind){
+    if(!hasLanSyncBridge()) return "";
+    if(!isLanSyncEnabled()) return " Включите синхронизацию по Wi-Fi.";
+    if(kind === "tvideo" ? !getLanVideoEnabled() : !getLanFilesEnabled()) return " На этом устройстве выключен приём таких файлов по Wi-Fi.";
+    if(!lanSyncCtl) return "";
+    lanSyncCtl.want(true);
+    var st = lanSyncCtl.getStatus();
+    if(!st || !st.peers) return " Устройств рядом не видно — откройте приложение на телефоне.";
+    return " Запрашиваю по Wi-Fi…" + (st.lastError ? " Последняя ошибка связи: " + st.lastError + "." : "");
+  }
   // Файл пришёл по Wi-Fi: картинка в задаче заменяет заглушку-скрепку (раньше это делал только облачный путь), интервал просьб сбрасывается.
   function lanFileArrived(names){
     try{ if(lanSyncCtl) lanSyncCtl.wantResolved(); }catch(e){}

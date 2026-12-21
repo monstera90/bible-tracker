@@ -1,4 +1,8 @@
 // lansync.js
+// Версия: 3.0 (21.12) — видео и файлы не доходили до устройства, к которому с обменом приходят сами (компьютер Windows): файлы докачивает только
+// начавшая сверку сторона, а входящая сверка отменяла свою на минуту. Теперь, увидев в присланном списке файл, которого нет (`lacks` канала,
+// lanchannels.js 2.0), устройство само начинает сверку (тот же набор файлов — не чаще раза в минуту). `want(true)` — нажатие пользователя:
+// просить сразу, без паузы. Откат: lansync.js 2.1.
 // Версия: 2.1 (21.12) — зависший канал не останавливает остальные (картинки и книги идут в конце очереди). Откат: lansync.js 2.0.
 // Версия: 2.0 (18.12)
 // Версия: 1.5 (15.12) — файлы задач (видео и др.) доходили до другого устройства долго, хотя сама задача с квадратиком файла уже появилась. Причины: (1) обмен с соседом идёт цепочкой каналов по порядку, а каналы файлов стояли в самом конце — после полного обмена state/задачами/заметками, после книг и обновления APK (те докачивают целые файлы); просьба «принеси файл» (`want()`, `poke` соседа, новый файл) ждала всю цепочку; (2) просьбы `want()` разрежались вдвое при каждой попытке (20 с, 40 с … до 10 минут) и после неудачной первой попытки следующая могла прийти через минуты. Теперь: у канала может быть `files: true`; если обмен просили ради файла (`want()` или `scheduleSync(задержка, force, true)` — новый файл, `poke`), каналы с `files` идут первыми, остальные — следом, как раньше; предел паузы между просьбами `want()` — 1 минута (окно ожидания всё равно 3 минуты). Откат: lansync.js 1.4.
@@ -98,6 +102,7 @@
     var wantAt = 0;                 // когда последний раз просили сходить за файлом (want)
     var filesAt = 0;                // когда последний раз просили сверить ради файла (want, новый файл, poke соседа): каналы файлов идут первыми
     var lastWantAt = 0;
+    var lackAsked = {};             // «устройство|канал» → {sig, at}: за какими файлами уже пошли сами после чужой сверки
     var wantGap = WANT_GAP_MIN_MS;
     var status = { running: false, peers: 0, groupPeers: 0, lastOkAt: 0, lastError: '', busy: 0, pending: 0 };
     var appliedGroupId = null;      // код группы, о котором оболочка уже знает (null — ещё не сообщали)
@@ -273,10 +278,11 @@
     }
 
     // В задаче, заметке или карточке есть файл, которого нет на этом устройстве: сходить за ним к устройствам рядом, не дожидаясь плановой сверки.
-    function want() {
+    function want(force) {
       if (!running) return false;
       var t = now();
-      if (t - lastWantAt < wantGap) return false;
+      if (force === true) wantGap = WANT_GAP_MIN_MS;
+      else if (t - lastWantAt < wantGap) return false;
       lastWantAt = t;
       wantAt = t;
       filesAt = t;
@@ -285,6 +291,19 @@
       return true;
     }
     function wantResolved() { wantGap = WANT_GAP_MIN_MS; }
+
+    // К нам пришли со списком файлов, и каких-то здесь нет: забрать их можем только сами, своей сверкой
+    function noticeLack(ch, data, peerId) {
+      if (typeof ch.lacks !== 'function') return;
+      Promise.resolve().then(function () { return ch.lacks(data); }).then(function (ids) {
+        if (!running || !ids || !ids.length) return;
+        var key = peerId + '|' + ch.name, sig = ids.slice().sort().join(','), prev = lackAsked[key];
+        if (prev && prev.sig === sig && now() - prev.at < 60000) return;
+        lackAsked[key] = { sig: sig, at: now() };
+        log('LAN ' + ch.name + ': у соседа есть файлы, которых нет здесь (' + ids.length + ') — иду за ними');
+        scheduleSync(800, true, true);
+      }).catch(function (e) { log('LAN ' + ch.name + ': ' + errText(e)); });
+    }
 
     function syncAll() {
       if (!running) return Promise.resolve();
@@ -462,7 +481,10 @@
         var msg = JSON.parse(text);
         if (!msg || msg.v !== 1) throw new Error('непонятный запрос');
         if (typeof ch.serve === 'function') return Promise.resolve(ch.serve(msg.data, peerId)); // пассивный канал: ответ на дозапрос
-        return ingest(ch, msg.data).then(function () { return ch.export(); });
+        return ingest(ch, msg.data).then(function () {
+          noticeLack(ch, msg.data, peerId);
+          return ch.export();
+        });
       }).then(function (mine) {
         // раз к нам пришли и мы сошлись — повторную сверку «от себя» в ближайшую минуту можно не затевать
         // (дозапрос файла сверкой не считается)

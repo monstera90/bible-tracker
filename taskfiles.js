@@ -1,6 +1,8 @@
 /* ===========================================================================
    taskfiles.js
    Файлы, прикреплённые к задачам и заметкам: видео и любые другие (архивы, документы, звук и т.д.).
+   Версия: 7.0 (21.12) — нажатие на файл, которого ещё нет на этом устройстве, сразу просит его по Wi-Fi и пишет, что мешает (`notHere`, зависимость
+   `onMissingClick`). Нужны my.js 201.0, lansync.js 3.0, lanchannels.js 2.0. Откат: taskfiles.js 6.3.
    Версия: 6.3 (20.12) — Windows-клиент (windows/, PLAN_WINDOWS.md, этап 2а): файлы задач лежат в папке приложения на диске, как в APK. Оболочка Windows не создаёт `LifeTrackerNative` (по нему my.js считает, что он в APK), поэтому её синхронный мост tf* — `window.LifeTrackerWinSync` (те же методы и ответы) — берётся только тогда, когда `LifeTrackerNative` нет: `nbridge()`, `flagKey()`, `openExternal()`. В APK и в браузере ничего не меняется (там либо `LifeTrackerNative`, либо ни того ни другого, и всё идёт через OPFS). Старая оболочка Windows без `LifeTrackerWinSync` работает через OPFS, как раньше. Откат: taskfiles.js 6.2 (файлы в папке приложения Windows при этом перестанут быть видны — перед откатом дождитесь, пока переезд закончится).
    Версия: 6.2 (17.12)
    Версия: 6.1 (17.12) — место просмотра и стоп-кадры видео передаются на другие устройства аккаунта. Нужен my.js 198.4.
@@ -1180,10 +1182,17 @@
     return Promise.resolve();
   }
 
+  // Пользователь нажал на файл, которого здесь нет: попросить его по Wi-Fi и сказать, чего ждать
+  function notHere(name) {
+    var extra = "";
+    try { if (deps.onMissingClick) extra = deps.onMissingClick(kindOf(name || "")) || ""; } catch (e) {}
+    deps.toast("Файл ещё не получен на это устройство." + extra);
+  }
+
   // Открыть вложение: встроенными средствами, если умеем, иначе — выбор программы
   function open(id, name) {
     return getFileById(id).then(function (file) {
-      if (!file) { deps.toast("Файл ещё не получен на это устройство."); return; }
+      if (!file) { notHere(name); return; }
       name = name || (file.name || "").replace(/^[a-z0-9]{8,24}__/, "") || "файл";
       var cat = categoryOf(name);
       var named = namedFile(file, name, file.type || "");
@@ -1275,7 +1284,7 @@
       if (loading) return loading;
       loading = getFileById(id).then(function (f) {
         if (destroyed) return false;
-        if (!f) { deps.toast("Файл ещё не получен на это устройство."); return false; }
+        if (!f) { notHere(name); return false; }
         var type = f.type || VIDEO_MIME[extOf(name)] || "";
         fileRef = namedFile(f, name, type);
         url = srcUrl(f, type);
@@ -2030,7 +2039,7 @@
     pauseAudios(null);
     return getFileById(id).then(function (f) {
       if (seq !== cardVidSeq) return; // пока читали файл, нажали другое видео
-      if (!f) { deps.toast("Файл ещё не получен на это устройство."); return; }
+      if (!f) { notHere(name); return; }
       if (!card.isConnected) return; // карточку успели перерисовать
       if (nativePlayerOn() && playNative(f, name, id)) return; // на этом устройстве WebView видео из папки приложения не отдаёт — играет нативный плеер
       var type = f.type || VIDEO_MIME[extOf(name)] || "";

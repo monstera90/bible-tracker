@@ -1,4 +1,6 @@
 // lanchannels.js
+// Версия: 2.0 (21.12) — у файлового канала есть `lacks(список соседа)`: какие файлы соседа отсутствуют здесь. Нужен, чтобы устройство, к которому
+// ПРИШЛИ с обменом, само сходило за файлами (lansync.js 3.0). Откат: lanchannels.js 1.2.
 // Версия: 1.2 (11.12) — `onChanged(имена)`: после приёма файлов вызывающему передаётся список имён принятых файлов (по ним картинка в задаче заменяет заглушку-скрепку). Остальное — как в 1.1. Откат: lanchannels.js 1.1.
 // Версия: 1.1 (08.12) — файловые каналы умеют потоковую передачу: если у адаптера есть readLocalSlice / beginIncoming (а у вызывающего pullStream),
 // большой файл (видео, архив) отдаётся и принимается кусками, без загрузки целиком в память (файлы задач, taskfiles.js). Остальное — как в 1.0.
@@ -203,6 +205,20 @@
       });
     }
 
+    // Каких файлов из списка соседа здесь нет (и не удалены позже) — по тем же правилам, что и докачка в followUp
+    function lacks(remote) {
+      if (!on() || !remote || remote.off || !isObj(remote.files)) return Promise.resolve([]);
+      return Promise.resolve(o.adapter().getLocalManifest()).then(function (manifest) {
+        manifest = manifest || {};
+        var stamps = o.readStamps() || {};
+        return Object.keys(remote.files).filter(function (h) {
+          var f = remote.files[h], st = stamps[h];
+          if (!o.isHash(h) || manifest[h] || !f || !o.safeName(f.n)) return false;
+          return !(st && st.d && ms(st.t) >= ms(f.t));
+        });
+      });
+    }
+
     function followUp(remote, ctx) {
       if (!on() || !remote || remote.off || !isObj(remote.files)) return Promise.resolve(null);
       var rf = remote.files, rd = isObj(remote.dead) ? remote.dead : {};
@@ -316,7 +332,7 @@
 
     return {
       channels: [
-        { name: o.name, export: exportList, ingest: ingestDead, followUp: followUp, files: o.urgent === true },
+        { name: o.name, export: exportList, ingest: ingestDead, followUp: followUp, lacks: lacks, files: o.urgent === true },
         { name: o.name + 'get', passive: true, serve: serveGet },
         { name: o.name + 'poke', passive: true, serve: servePoke }
       ],
