@@ -1,4 +1,5 @@
 package com.app.lifetracker
+// Версия: 2.1 (22.12) — прямая передача файлов задач ([LanFetch]): `/lan/rawfile` обслуживается без страницы; ожидание соединения 6 с. Откат: LanSync.kt 2.0.
 // Версия: 2.0 (18.12) — структурная правка: две области связи. Кроме устройств своего аккаунта (ключ от кода синхронизации) оболочка находит и принимает участников
 // ОБЩИХ ЗАДАЧ: у них разные коды аккаунта, поэтому их ключ связи строится на коде группы ([LanWire.groupKey]); код группы сообщает страница ([setGroup], мост `lanGroup`).
 // В группе доступны только каналы `/lan/grp…` ([LanLogic.pathAllowed]) — личные данные (state, заметки, книги…) участнику группы не отдаются ни при каких условиях;
@@ -314,6 +315,13 @@ object LanSync {
                 ses.send(LanWire.packResponse(wireId, 403, ByteArray(0)))
                 return
             }
+            // кусок файла задачи отдаём прямо с диска (только своим устройствам), страницу не трогаем
+            val ctx = appCtx
+            if (path == LanFetch.PATH && ses.realm == LanWire.REALM_ACCOUNT && ctx != null) {
+                val raw = LanFetch.serve(ctx, body)
+                ses.send(LanWire.packResponseRaw(wireId, raw.first, raw.second))
+                return
+            }
             val peerKeyForPage = LanLogic.peerKey(ses.realm, ses.peerId)
 
             val id = localReqId.getAndIncrement()
@@ -362,8 +370,15 @@ object LanSync {
         }
     }
 
+    /** Запрос найденному устройству для [LanFetch] (только личная область). */
+    fun callPeer(peerId: String, path: String, body: ByteArray): Pair<Int, ByteArray> {
+        val peer = peers[peerId] ?: throw IOException("устройство не найдено в сети")
+        if (peer.realm != LanWire.REALM_ACCOUNT) throw IOException("не своё устройство")
+        return call(peer, path, body)
+    }
+
     private fun call(peer: Peer, path: String, body: ByteArray): Pair<Int, ByteArray> {
-        val s = connect(peer.ip, peer.port, 3000)
+        val s = connect(peer.ip, peer.port, 6000)
         try {
             s.soTimeout = 15000
             s.tcpNoDelay = true

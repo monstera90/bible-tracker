@@ -471,6 +471,7 @@ fn main() -> wry::Result<()> {
 
     // Файлы задач и заметок (этап 2а): папка на диске, ключ запуска для синхронного моста и скрипт, который кладёт мост в страницы origin lt.localhost.
     let tf = Arc::new(taskfiles::TaskFileStore::new(base.join(taskfiles::DIR_NAME)));
+    lan.set_files(Arc::clone(&tf));
     let bridge_token = taskfiles::new_token();
     let sync_script = taskfiles::sync_init_script(&bridge_token);
     let notify_script = notify::init_script(&bridge_token);

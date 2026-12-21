@@ -1,4 +1,5 @@
 // lansync.js
+// Версия: 3.2 (22.12) — одиночный сбой запроса («устройство недоступно», 503) повторяется, а не обрывает сверку; в ctx есть `touch`. Откат: lansync.js 3.1.
 // Версия: 3.1 (21.12) — у канала может быть `lane`: каналы с разными `lane` идут параллельными очередями. Книги (`lane: 'books'`) больше не ждут,
 // пока передадутся все видео и файлы задач. Откат: lansync.js 3.0.
 // Версия: 3.0 (21.12) — видео и файлы не доходили до устройства, к которому с обменом приходят сами (компьютер Windows): файлы докачивает только
@@ -49,6 +50,7 @@
   var RETRY_AFTER_FAIL_MS = 15000;
   var YIELD_TO_PEER_MS = 8000;    // «младшему» устройству даём время: старший сам придёт первым
   var REQUEST_TIMEOUT_MS = 120000;
+  var REQUEST_RETRY_MS = [700, 2000, 4000]; // паузы перед повтором запроса, не дошедшего до соседа
   var HINTS_EVERY_MS = 90000;
   var HINT_REPUBLISH_MS = 5 * 60000;
   var LOCAL_CHANGE_DELAY_MS = 1500;
@@ -389,6 +391,7 @@
           // дозапросы к тому же устройству (файлы): запрос к пассивному каналу `name`, в ответе — его данные
           var ctx = {
             peerId: peer.id,
+            touch: touch,
             request: function (name, data) {
               touch();
               return request(peer.id, '/lan/' + name, JSON.stringify({ v: 1, from: deps.getDeviceId(), data: data })).then(function (t) {
@@ -428,7 +431,16 @@
 
     // ---------- запросы через оболочку ----------
 
-    function request(peerId, path, bodyStr) {
+    // Повторять безопасно: каналы идемпотентны. 0 — не дошли, 503 — страница соседа не успела проснуться.
+    function request(peerId, path, bodyStr, attempt) {
+      var n = attempt || 0;
+      return requestOnce(peerId, path, bodyStr).catch(function (e) {
+        if (!running || n >= REQUEST_RETRY_MS.length || !(e && (e.status === 0 || e.status === 503))) throw e;
+        return new Promise(function (res) { setT(res, REQUEST_RETRY_MS[n]); }).then(function () { return request(peerId, path, bodyStr, n + 1); });
+      });
+    }
+
+    function requestOnce(peerId, path, bodyStr) {
       return new Promise(function (resolve, reject) {
         var n = nat();
         if (!n || !running) { reject(new Error('приём по Wi-Fi не запущен')); return; }

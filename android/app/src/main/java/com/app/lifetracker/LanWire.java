@@ -325,6 +325,19 @@ public final class LanWire {
         return bo.toByteArray();
     }
 
+    /** Ответ без сжатия: для кусков файлов (видео и архивы не сжимаются, а время уходит). Разбирается тем же [unpackResponse]. */
+    public static byte[] packResponseRaw(int reqId, int status, byte[] body) throws IOException {
+        ByteArrayOutputStream bo = new ByteArrayOutputStream(body.length + 16);
+        DataOutputStream d = new DataOutputStream(bo);
+        d.writeByte('R');
+        d.writeInt(reqId);
+        d.writeShort(status);
+        d.writeByte(0);
+        d.write(body);
+        d.flush();
+        return bo.toByteArray();
+    }
+
     /** Разбор ответа: {статус (Integer), тело (byte[])}. reqId обязан совпасть. */
     public static Object[] unpackResponse(byte[] plain, int wantReqId) throws IOException {
         DataInputStream d = new DataInputStream(new ByteArrayInputStream(plain));

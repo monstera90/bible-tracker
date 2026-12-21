@@ -209,9 +209,19 @@ object TaskFileStore {
 
     /** Дописывает кусок (base64 без префикса). false: сессии нет, запись не удалась или файл стал больше заявленного — сессия отменяется. */
     fun append(token: String?, base64: String?): Boolean {
+        val bytes = try {
+            Base64.decode(base64 ?: "", Base64.DEFAULT)
+        } catch (e: Exception) {
+            abort(token)
+            return false
+        }
+        return appendBytes(token, bytes)
+    }
+
+    /** То же для уже готовых байтов ([LanFetch]). */
+    fun appendBytes(token: String?, bytes: ByteArray): Boolean {
         val s = sessions[token ?: return false] ?: return false
         return try {
-            val bytes = Base64.decode(base64 ?: "", Base64.DEFAULT)
             if (s.total > 0 && s.written + bytes.size > s.total) throw IOException("файл больше заявленного размера")
             s.out.write(bytes)
             s.crc.update(bytes, 0, bytes.size)

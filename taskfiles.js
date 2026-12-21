@@ -3313,6 +3313,7 @@
   }
 
   global.TaskFiles = {
+    arrived: arrived,
     init: init,
     KIND_VIDEO: KIND_VIDEO,
     KIND_FILE: KIND_FILE,

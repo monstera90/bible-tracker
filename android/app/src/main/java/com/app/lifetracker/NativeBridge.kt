@@ -2278,6 +2278,20 @@ class NativeBridge(private val activity: MainActivity) {
         LanSync.requestAsync(reqId, peerId ?: "", path ?: "", (body ?: "").toByteArray(Charsets.UTF_8))
     }
 
+    /** Прямой приём файла задачи [id] от устройства [peerId] в папку приложения ([LanFetch]); ход — [lanFetchState]. */
+    @JavascriptInterface
+    fun lanFetchFile(reqId: Int, peerId: String?, id: String?, name: String?, max: Double) {
+        if (!activity.pageTrusted) return
+        LanFetch.start(activity.applicationContext, reqId, peerId ?: "", id ?: "", name ?: "", if (max > 0) max.toLong() else 0L)
+    }
+
+    /** JSON: {s: run|ok|unsupported|gone|toobig|error, d, t, e}. */
+    @JavascriptInterface
+    fun lanFetchState(reqId: Int): String {
+        if (!activity.pageTrusted) return "{\"s\":\"error\"}"
+        return LanFetch.stateJson(reqId)
+    }
+
     /** Ответ страницы на входящий запрос [id] (`LanSync.onRequest`). */
     @JavascriptInterface
     fun lanRespond(id: Int, status: Int, body: String?) {

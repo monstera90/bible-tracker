@@ -28,6 +28,21 @@ use std::time::{Duration, Instant};
 use serde_json::{json, Value};
 
 use crate::lanwire::{self, Realm};
+use crate::taskfiles::TaskFileStore;
+
+// 1.1 (22.12) — прямая передача файлов задач (как LanFetch.kt): `/lan/rawfile` {id, o, n}, ответ — 8 байт «размер» + байты куска.
+const RAW_PATH: &str = "/lan/rawfile";
+const RAW_CHUNK: u64 = 4 * 1024 * 1024;
+const RAW_PAUSES_MS: [u64; 5] = [500, 1500, 3000, 6000, 10000];
+
+/// Ход одной прямой передачи.
+#[derive(Clone, Default)]
+struct Fetch {
+    state: &'static str,
+    done: u64,
+    total: u64,
+    error: String,
+}
 
 pub const UDP_PORT: u16 = 47820;
 pub const TCP_PORT_BASE: u16 = 47821;
@@ -175,6 +190,11 @@ pub struct LanSync {
     local_req: AtomicU32,
     wire_req: AtomicU32,
     log_lines: Mutex<VecDeque<String>>,
+    files: std::sync::OnceLock<Arc<TaskFileStore>>,
+    fetches: Mutex<HashMap<u32, Fetch>>,
+    /// id файла → (сессия записи, принято, всего): недокачанное до перезапуска приложения.
+    partials: Mutex<HashMap<String, (String, u64, u64)>>,
+    active: Mutex<std::collections::HashSet<String>>,
 }
 
 /// Строка JS в кавычках (JSON — частный случай литерала JS).
@@ -233,6 +253,10 @@ impl LanSync {
             local_req: AtomicU32::new(1),
             wire_req: AtomicU32::new(1),
             log_lines: Mutex::new(VecDeque::new()),
+            files: Default::default(),
+            fetches: Default::default(),
+            partials: Default::default(),
+            active: Default::default(),
         })
     }
 
@@ -399,7 +423,7 @@ impl LanSync {
                         let _ = me.serve(g, s); // чужой, оборванный или не прошедший проверку — молча закрываем
                     });
                 }
-                Err(e) if e.kind() == io::ErrorKind::WouldBlock => std::thread::sleep(Duration::from_millis(100)),
+                Err(e) if e.kind() == io::ErrorKind::WouldBlock => std::thread::sleep(Duration::from_millis(10)),
                 Err(_) => {
                     if !self.alive(g) {
                         break;
@@ -438,6 +462,12 @@ impl LanSync {
         if !logic::path_allowed(realm, &path) {
             self.log(&format!("запрос {path} от {peer_id} ({realm}) отклонён"));
             ses.send(&lanwire::pack_response(wire_id, 403, &[])?)?;
+            return Ok(());
+        }
+        // кусок файла задачи отдаём прямо с диска (только своим устройствам), страницу не трогаем
+        if path == RAW_PATH && realm != lanwire::REALM_GROUP {
+            let (status, out) = self.serve_raw(&body);
+            ses.send(&lanwire::pack_response_raw(wire_id, status, &out))?;
             return Ok(());
         }
         let key = logic::peer_key(realm, &peer_id);
@@ -504,10 +534,150 @@ impl LanSync {
         });
     }
 
+    // ---------- прямая передача файлов задач ----------
+
+    pub fn set_files(&self, files: Arc<TaskFileStore>) {
+        let _ = self.files.set(files);
+    }
+
+    fn serve_raw(&self, body: &[u8]) -> (u16, Vec<u8>) {
+        let q: Value = serde_json::from_slice(body).unwrap_or(Value::Null);
+        let id = q.get("id").and_then(|v| v.as_str()).unwrap_or("");
+        let Some((_, path)) = self.files.get().and_then(|f| f.entry_of(id)) else { return (410, Vec::new()) };
+        let Ok(meta) = std::fs::metadata(&path) else { return (410, Vec::new()) };
+        let total = meta.len();
+        let off = q.get("o").and_then(|v| v.as_u64()).unwrap_or(u64::MAX);
+        if off > total {
+            return (410, Vec::new());
+        }
+        let n = q.get("n").and_then(|v| v.as_u64()).unwrap_or(RAW_CHUNK).clamp(1, RAW_CHUNK).min(total - off);
+        let data = if n == 0 { Ok(Vec::new()) } else { crate::taskfiles::read_range(&path, off, n) };
+        match data {
+            Ok(d) if d.len() as u64 == n => {
+                let mut out = Vec::with_capacity(d.len() + 8);
+                out.extend_from_slice(&total.to_be_bytes());
+                out.extend_from_slice(&d);
+                (200, out)
+            }
+            _ => (500, Vec::new()),
+        }
+    }
+
+    fn set_fetch(&self, req: u32, state: &'static str, done: u64, total: u64, error: &str) {
+        lock(&self.fetches).insert(req, Fetch { state, done, total, error: error.to_string() });
+    }
+
+    fn start_fetch(self: &Arc<Self>, req: u32, peer_id: String, id: String, name: String, max: u64) {
+        if !lock(&self.active).insert(id.clone()) {
+            self.set_fetch(req, "error", 0, 0, "этот файл уже принимается");
+            return;
+        }
+        self.set_fetch(req, "run", 0, 0, "");
+        let me = Arc::clone(self);
+        let _ = std::thread::Builder::new().name("lan-fetch".to_string()).spawn(move || {
+            let (state, error) = match me.fetch(req, &peer_id, &id, &name, max) {
+                Ok(s) => (s, String::new()),
+                Err(e) => ("error", e),
+            };
+            lock(&me.active).remove(&id);
+            let mut all = lock(&me.fetches);
+            let f = all.entry(req).or_default();
+            f.state = state;
+            f.error = error;
+        });
+    }
+
+    fn drop_partial(&self, id: &str) {
+        let taken = lock(&self.partials).remove(id);
+        if let (Some((token, _, _)), Some(files)) = (taken, self.files.get()) {
+            files.abort(&token);
+        }
+    }
+
+    fn fetch(&self, req: u32, peer_id: &str, id: &str, name: &str, max: u64) -> Result<&'static str, String> {
+        let Some(files) = self.files.get() else { return Ok("unsupported") };
+        let mut fails = 0usize;
+        loop {
+            let part = lock(&self.partials).get(id).cloned();
+            let off = part.as_ref().map(|p| p.1).unwrap_or(0);
+            self.set_fetch(req, "run", off, part.as_ref().map(|p| p.2).unwrap_or(0), "");
+            let body = json!({ "id": id, "o": off, "n": RAW_CHUNK }).to_string();
+            let peer = lock(&self.peers).get(peer_id).cloned();
+            let res = match peer {
+                Some(p) if p.realm != lanwire::REALM_GROUP => self.call(&p, RAW_PATH, body.as_bytes()).map_err(|e| e.to_string()),
+                _ => Err("устройство не найдено в сети".to_string()),
+            };
+            let failure = match res {
+                Err(e) => e,
+                Ok((404, _)) => return Ok("unsupported"),
+                Ok((503, _)) if part.is_none() => return Ok("unsupported"),
+                Ok((410, _)) => {
+                    self.drop_partial(id);
+                    return Ok("gone");
+                }
+                Ok((200, data)) if data.len() >= 8 => {
+                    fails = 0;
+                    let mut head = [0u8; 8];
+                    head.copy_from_slice(&data[..8]);
+                    let total = u64::from_be_bytes(head);
+                    let bytes = &data[8..];
+                    if max > 0 && total > max {
+                        return Ok("toobig");
+                    }
+                    let (token, done) = match part {
+                        Some((token, done, t)) if t == total => (token, done),
+                        Some(_) => {
+                            self.drop_partial(id); // файл сменился — заново
+                            continue;
+                        }
+                        None => {
+                            let r: Value = serde_json::from_str(&files.begin(id, name, total)).unwrap_or(Value::Null);
+                            let token = r.get("token").and_then(|v| v.as_str()).ok_or("не удалось начать запись")?.to_string();
+                            (token, 0)
+                        }
+                    };
+                    if bytes.is_empty() && done < total {
+                        files.abort(&token);
+                        lock(&self.partials).remove(id);
+                        return Err("пустой кусок".to_string());
+                    }
+                    if !files.append_bytes(&token, bytes) {
+                        lock(&self.partials).remove(id);
+                        return Err("запись прервалась (нет места?)".to_string());
+                    }
+                    let done = done + bytes.len() as u64;
+                    self.set_fetch(req, "run", done, total, "");
+                    if done >= total {
+                        lock(&self.partials).remove(id);
+                        let r: Value = serde_json::from_str(&files.finish(&token, total as i64)).unwrap_or(Value::Null);
+                        return if r.get("ok").and_then(|v| v.as_bool()) == Some(true) { Ok("ok") } else { Err("запись не завершилась".to_string()) };
+                    }
+                    lock(&self.partials).insert(id.to_string(), (token, done, total));
+                    continue;
+                }
+                Ok((code, _)) => format!("ответ {code}"),
+            };
+            if fails >= RAW_PAUSES_MS.len() || !self.is_running() {
+                return Err(failure); // недокачанное остаётся: продолжим со следующей сверкой
+            }
+            std::thread::sleep(Duration::from_millis(RAW_PAUSES_MS[fails]));
+            fails += 1;
+        }
+    }
+
+    fn fetch_json(&self, req: u32) -> String {
+        let mut all = lock(&self.fetches);
+        let Some(f) = all.get(&req).cloned() else { return json!({ "s": "error", "e": "нет такой передачи" }).to_string() };
+        if f.state != "run" {
+            all.remove(&req);
+        }
+        json!({ "s": f.state, "d": f.done, "t": f.total, "e": f.error }).to_string()
+    }
+
     fn call(&self, peer: &Peer, path: &str, body: &[u8]) -> io::Result<(u16, Vec<u8>)> {
         let cfg = self.cfg_snapshot();
         let ip: IpAddr = peer.ip.parse().map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "неверный адрес устройства"))?;
-        let s = TcpStream::connect_timeout(&SocketAddr::new(ip, peer.port), Duration::from_secs(3))?;
+        let s = TcpStream::connect_timeout(&SocketAddr::new(ip, peer.port), Duration::from_secs(6))?;
         s.set_read_timeout(Some(Duration::from_secs(15)))?;
         s.set_write_timeout(Some(Duration::from_secs(90)))?;
         let _ = s.set_nodelay(true);
@@ -842,6 +1012,8 @@ impl LanSync {
                 | "lanHint"
                 | "lanGroup"
                 | "lanRequest"
+                | "lanFetchFile"
+                | "lanFetchState"
                 | "lanRespond"
                 | "lanRelease"
                 | "lanLog"
@@ -889,6 +1061,16 @@ impl LanSync {
                 self.request_async(id as u32, s(args, 1), s(args, 2), s(args, 3).as_bytes().to_vec());
                 Ok(Value::Null)
             }
+            "lanFetchFile" => {
+                let id = n(args, 0);
+                if id <= 0 || id > u32::MAX as i64 {
+                    return Err("lanFetchFile: неверный номер запроса".to_string());
+                }
+                let max = args.get(4).and_then(|v| v.as_f64()).unwrap_or(0.0).max(0.0) as u64;
+                self.start_fetch(id as u32, s(args, 1).to_string(), s(args, 2).to_string(), s(args, 3).to_string(), max);
+                Ok(Value::Null)
+            }
+            "lanFetchState" => Ok(Value::String(self.fetch_json(n(args, 0).clamp(0, u32::MAX as i64) as u32))),
             "lanRespond" => {
                 let id = n(args, 0);
                 if id <= 0 || id > u32::MAX as i64 {
@@ -951,6 +1133,8 @@ const LAN_SCRIPT: &str = r#"
     lanHint: function (json) { try { call("lanHint", [String(json || "{}")]); } catch (e) {} },
     lanGroup: function (id) { try { call("lanGroup", [String(id || "")]); } catch (e) {} },
     lanRequest: function (reqId, peerId, path, body) { call("lanRequest", [reqId | 0, String(peerId || ""), String(path || ""), String(body || "")]); },
+    lanFetchFile: function (reqId, peerId, id, name, max) { call("lanFetchFile", [reqId | 0, String(peerId || ""), String(id || ""), String(name || ""), Number(max) || 0]); },
+    lanFetchState: function (reqId) { return str("lanFetchState", [reqId | 0], '{"s":"error"}'); },
     lanRespond: function (id, status, body) { try { call("lanRespond", [id | 0, status | 0, String(body || "")]); } catch (e) {} },
     lanRelease: function (id) { try { call("lanRelease", [id | 0]); } catch (e) {} },
     lanLog: function () { return str("lanLog", [], "[]"); },

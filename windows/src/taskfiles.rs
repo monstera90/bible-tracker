@@ -533,23 +533,27 @@ impl TaskFileStore {
 
     /// Дописывает кусок (base64). false: сессии нет, запись не удалась или файл стал больше заявленного — сессия отменяется.
     pub fn append(&self, token: &str, b64: &str) -> bool {
-        let bytes = match base64_decode(b64) {
-            Some(b) => b,
+        match base64_decode(b64) {
+            Some(bytes) => self.append_bytes(token, &bytes),
             None => {
                 self.abort(token);
-                return false;
+                false
             }
-        };
+        }
+    }
+
+    /// То же для уже готовых байтов (прямой приём по Wi-Fi, lanfetch).
+    pub fn append_bytes(&self, token: &str, bytes: &[u8]) -> bool {
         let mut g = lock(&self.sessions);
         let ok = match g.get_mut(token) {
             None => return false,
             Some(s) => {
                 if s.total > 0 && s.written + bytes.len() as u64 > s.total {
                     false
-                } else if s.out.write_all(&bytes).is_err() {
+                } else if s.out.write_all(bytes).is_err() {
                     false
                 } else {
-                    s.crc.update(&bytes);
+                    s.crc.update(bytes);
                     s.written += bytes.len() as u64;
                     true
                 }

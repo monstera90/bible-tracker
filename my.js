@@ -14921,6 +14921,16 @@
   // миллисекунды, и браузер успевает рисовать кадры/реагировать на тапы между пачками. Текстовые
   // bytesToBase64/base64ToBytes выше не тронуты — там данных всегда мало, chunking там не нужен.
   var B64_CHUNK_BYTES = 65536; // 64 КБ/пачка — с большим запасом ниже порога Long Task API (50мс) даже на слабом устройстве
+  var yieldQueue = [], yieldChannel = null;
+  function yieldFast(fn){
+    if(typeof MessageChannel !== "function"){ setTimeout(fn, 0); return; }
+    if(!yieldChannel){
+      yieldChannel = new MessageChannel();
+      yieldChannel.port1.onmessage = function(){ var f = yieldQueue.shift(); if(f) f(); };
+    }
+    yieldQueue.push(fn);
+    yieldChannel.port2.postMessage(0);
+  }
   function bytesToBase64Async(bytes){
     var arr = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
     return new Promise(function(resolve){
@@ -14932,7 +14942,7 @@
         // зависнуть целиком на большом файле.
         parts.push(String.fromCharCode.apply(null, arr.subarray(i, end)));
         i = end;
-        if(i < arr.length) setTimeout(step, 0);
+        if(i < arr.length) yieldFast(step);
         else resolve(btoa(parts.join("")));
       }
       step();
@@ -14946,7 +14956,7 @@
         var end = Math.min(i + B64_CHUNK_BYTES, bin.length);
         for(var j=i;j<end;j++) arr[j] = bin.charCodeAt(j);
         i = end;
-        if(i < bin.length) setTimeout(step, 0);
+        if(i < bin.length) yieldFast(step);
         else resolve(arr);
       }
       step();
@@ -34145,12 +34155,46 @@ try{ if(localStorage.getItem("qrWidgets_v1") || stateHasWidgets()){ ensureItemCa
     if(typeof n !== "string" || !n || n.length > 200 || n.charAt(0) === "." || /[\\\/\u0000-\u001f]/.test(n)) return ""; // имя зашито в тексты заметок как есть: не переписываем, а отвергаем
     return n;
   }
+  // 201.x: большие файлы задач оболочка качает сама, с диска на диск. Resolve false — оболочка или сосед этого не умеют (качаем по-старому).
+  var lanFetchSeq = 0;
+  function lanNativeFetch(ctx, id, name, limit){
+    var n = window.LifeTrackerNative || window.LifeTrackerWinLan;
+    if(!n || typeof n.lanFetchFile !== "function" || typeof n.lanFetchState !== "function") return Promise.resolve(false);
+    var req = ++lanFetchSeq, last = -1;
+    try{ n.lanFetchFile(req, ctx.peerId, id, name, isFinite(limit) ? limit : 0); }catch(e){ return Promise.resolve(false); }
+    return new Promise(function(resolve, reject){
+      function mb(x){ return (x / 1048576).toFixed(0); }
+      function finish(){ booksLanProgressText = ""; lanSyncShowNote(null); }
+      function tick(){
+        var st;
+        try{ st = JSON.parse(String(n.lanFetchState(req))); }catch(e){ st = {s: "error", e: String(e)}; }
+        if(st.s === "run"){
+          if(st.d !== last){
+            last = st.d;
+            if(ctx.touch) ctx.touch();
+            if(st.t > 0){ booksLanProgressText = "Получаю файл «" + String(name).slice(0, 40) + "»: " + mb(st.d) + " из " + mb(st.t) + " МБ."; lanSyncShowNote(null); }
+          }
+          setTimeout(tick, 500);
+          return;
+        }
+        finish();
+        if(st.s === "ok"){ try{ window.TaskFiles.arrived(id); }catch(e){} resolve(true); }
+        else if(st.s === "unsupported") resolve(false);
+        else if(st.s === "gone") reject(new Error("на другом устройстве файла уже нет"));
+        else if(st.s === "toobig") reject(new Error("файл больше предела этого устройства"));
+        else { var er = new Error(st.e || "передача прервалась"); er.lanNet = true; reject(er); }
+      }
+      setTimeout(tick, 200);
+    });
+  }
   function lanFileChannelsFor(LC, kind, isHash, safeName, verify, enabledFn, onChanged){
     return LC.fileChannels({
       name: LAN_FILE_KINDS[kind],
       urgent: kind !== "tvoice", // файлы идут первыми, когда обмен просили ради файла (lansync.js 1.5); голос зависит от записи в канале todaymedia — он остаётся на своём месте
       isEnabled: function(){ return lanOn() && (!enabledFn || enabledFn()); },
       pullStream: lanPullFileToSink,
+      nativeFetch: (kind === "tvideo" || kind === "tfile") ? lanNativeFetch : null,
+      lane: (kind === "tvideo" || kind === "tfile") ? "files" : "", // видео не задерживают задачи и картинки
       adapter: function(){ return FILE_REGISTRY_ADAPTERS[kind]; },
       readStamps: function(){ return lanFileStampsRead(kind); },
       writeStamps: function(m){ lanFileStampsWrite(kind, m); },

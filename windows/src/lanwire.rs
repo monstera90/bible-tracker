@@ -219,6 +219,17 @@ pub fn pack_response(req_id: u32, status: u16, body: &[u8]) -> io::Result<Vec<u8
     Ok(out)
 }
 
+/// Ответ без сжатия: для кусков файлов. Разбирается тем же `unpack_response`.
+pub fn pack_response_raw(req_id: u32, status: u16, body: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(body.len() + 8);
+    out.push(b'R');
+    out.extend_from_slice(&req_id.to_be_bytes());
+    out.extend_from_slice(&status.to_be_bytes());
+    out.push(0);
+    out.extend_from_slice(body);
+    out
+}
+
 /// Разбор ответа: (статус, тело). reqId обязан совпасть.
 pub fn unpack_response(plain: &[u8], want_req_id: u32) -> io::Result<(u16, Vec<u8>)> {
     if plain.len() < 8 || plain[0] != b'R' {

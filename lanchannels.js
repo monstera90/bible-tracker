@@ -1,4 +1,5 @@
 // lanchannels.js
+// Версия: 2.2 (22.12) — `nativeFetch(ctx, хэш, имя, предел)` → Promise<bool>: прямой приём оболочкой (false — качать по-старому); `lane` — своя очередь канала. Откат: lanchannels.js 2.1.
 // Версия: 2.1 (21.12) — потоковый приём продолжается после обрыва связи с того же места. Нужен my.js 201.5. Откат: lanchannels.js 2.0.
 // Версия: 2.0 (21.12) — у файлового канала есть `lacks(список соседа)`: какие файлы соседа отсутствуют здесь. Нужен, чтобы устройство, к которому
 // ПРИШЛИ с обменом, само сходило за файлами (lansync.js 3.0). Откат: lanchannels.js 1.2.
@@ -280,7 +281,13 @@
             if (total > myLimit()) throw new Error('файл больше предела этого устройства');
           }
           if (streaming) {
-            return pullStreaming(h, f).catch(function (e) {
+            var direct = typeof o.nativeFetch === 'function' && !partials[h]
+              ? o.nativeFetch(ctx, h, o.safeName(f.n), myLimit())
+              : Promise.resolve(false);
+            return direct.then(function (done) {
+              if (!done) return pullStreaming(h, f);
+              setStamp(h, ms(f.t), 0); got++; gotNames.push(o.safeName(f.n));
+            }).catch(function (e) {
               if (e && e.lanNet) throw e; // связь оборвалась — сверка прерывается
               log('LAN ' + o.name + ': не удалось принять «' + f.n + '» — ' + errText(e));
             });
@@ -347,7 +354,7 @@
 
     return {
       channels: [
-        { name: o.name, export: exportList, ingest: ingestDead, followUp: followUp, lacks: lacks, files: o.urgent === true },
+        { name: o.name, export: exportList, ingest: ingestDead, followUp: followUp, lacks: lacks, files: o.urgent === true, lane: o.lane || '' },
         { name: o.name + 'get', passive: true, serve: serveGet },
         { name: o.name + 'poke', passive: true, serve: servePoke }
       ],
