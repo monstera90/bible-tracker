@@ -1,6 +1,7 @@
 /* ===========================================================================
    my.js
    Основная логика приложения «График чтения Библии»
+    Версия: 200.8 (21.12) — Windows-клиент: вкладка «Проверка обновлений» больше не висит на «Связываюсь с GitHub…». Состояние веб-части читалось только из LifeTrackerNative (APK), поэтому на Windows ответ оболочки не был виден до истечения трёх минут. Откат: my.js 200.7.
     Версия: 200.7 (20.12) — Windows-клиент (windows/, PLAN_WINDOWS.md, этап 5): синхронизация по Wi-Fi / точке доступа работает и там. Раздел «СИНХРОНИЗАЦИЯ ПО WI-FI» берёт мост не только у `LifeTrackerNative` (APK), но и у `LifeTrackerWinLan` (синхронный мост оболочки Windows, те же имена методов lan*): `lanNative()` вместо прямых обращений к `LifeTrackerNative` (`hasLanSyncBridge`, `hasLanBgBridge`, `pushLanBackground`, `getLanSync`, `lanBgShowNote`, `lanWindowDone`). Под галочкой «Продолжать …» на Windows другая подпись (приложение живёт в трее, приём идёт постоянно). Обновление приложения по Wi-Fi (`apk*`) на Windows не появляется: `apkLanNative()` по-прежнему требует APK. В APK и в браузере ничего не меняется (там либо `LifeTrackerNative`, либо ни того ни другого). Откат: my.js 200.6.
     Версия: 200.6 (20.12) — к мероприятию календаря прикрепляется любой файл: `calendarTasksApi.pickMedia` больше не ограничен картинкой и видео (системный диалог без фильтра; картинка пережимается как раньше, всё остальное пишется в taskfiles/ как у скрепки задач). Нужны calendar.js 20.0, components.css 29.2. Откат: my.js 200.5.
     Версия: 200.5 (20.12) — Windows-клиент: автообновление. `confirmShellReady` подтверждает запуск и Windows-оболочке (`LifeTrackerWin.call("appReady")`), вкладка «Проверка обновлений» получает переходник `makeWinUpdateFacade` к асинхронному мосту (те же методы, что у LifeTrackerNative: проверка веб-части, перезапуск, обновление самого приложения); при установке сборки по Windows вместо «установщик открыт» пишется ответ оболочки. В APK и в браузере ничего не меняется. Откат: my.js 200.4.
@@ -11759,8 +11760,10 @@
   var UPDATES_POLL_MS = 700;
   var UPDATES_POLL_MAX_MS = 180000;
 
+  var updatesNative = null; // мост открытой вкладки: LifeTrackerNative (APK) или переходник к LifeTrackerWin (Windows)
+
   function updatesReadNativeState(){
-    try{ return JSON.parse(window.LifeTrackerNative.getWebUpdateState() || "{}") || {}; }catch(e){ return {}; }
+    try{ return JSON.parse(updatesNative.getWebUpdateState() || "{}") || {}; }catch(e){ return {}; }
   }
 
   // Вкладка «Проверка обновлений» отдаёт сюда функцию обновления своих строк (null — вкладка закрыта): её зовёт приём сборки по Wi-Fi (раздел «ОБНОВЛЕНИЕ ПРИЛОЖЕНИЯ ПО WI-FI»)
@@ -11775,18 +11778,21 @@
     var cache = { web: "{}", apk: "{}" };
     function pull(){
       try{
-        W.call("getWebUpdateState").then(function(s){ cache.web = JSON.stringify(s || {}); }).catch(function(){});
-        W.call("apkGetState").then(function(s){ cache.apk = JSON.stringify(s || {}); }).catch(function(){});
-      }catch(e){}
+        return Promise.all([
+          W.call("getWebUpdateState").then(function(s){ cache.web = JSON.stringify(s || {}); }).catch(function(){}),
+          W.call("apkGetState").then(function(s){ cache.apk = JSON.stringify(s || {}); }).catch(function(){})
+        ]);
+      }catch(e){ return Promise.resolve(); }
     }
     function fire(m){ try{ W.call(m).catch(function(){}); }catch(e){} }
-    pull();
+    var ready = pull(); // первое состояние оболочки: до него копия пустая
     if(winUpdTimer) clearInterval(winUpdTimer);
     winUpdTimer = setInterval(function(){
       if(!document.getElementById("updatesBtn")){ clearInterval(winUpdTimer); winUpdTimer = null; return; }
       pull();
     }, 300);
     return {
+      ready: ready,
       getWebUpdateState: function(){ return cache.web; },
       checkWebUpdateNow: function(){ fire("checkWebUpdateNow"); },
       restartForWebUpdate: function(){ fire("restartForWebUpdate"); },
@@ -11835,6 +11841,7 @@
     if(!btn || !statusEl) return;
 
     var native = window.LifeTrackerNative || (window.LifeTrackerWin ? makeWinUpdateFacade() : null);
+    updatesNative = native;
     var nativeOk = !!(native && typeof native.checkWebUpdateNow !== "undefined" && typeof native.getWebUpdateState !== "undefined");
     var canRestart = !!(native && typeof native.restartForWebUpdate !== "undefined");
     var readyToReload = false;
@@ -11854,6 +11861,11 @@
     var webCheckedAt = 0;
 
     function alive(){ return document.getElementById("updatesBtn") === btn; } // вкладку могли закрыть
+    // на Windows состояние приходит асинхронно: ждём первый ответ оболочки; в APK выполняется сразу
+    function whenReady(fn){
+      if(native && native.ready) native.ready.then(function(){ if(alive()) fn(); });
+      else fn();
+    }
     function setStatus(t){ statusEl.textContent = t || ""; }
     function setApkStatus(t){ if(apkStatusEl) apkStatusEl.textContent = t || ""; }
     function webDone(){
@@ -11889,8 +11901,11 @@
       }
     }
     function nativeCheck(){
-      var before = updatesReadNativeState().checkSeq || 0;
       showBusy("Связываюсь с GitHub…");
+      whenReady(nativeCheckStart);
+    }
+    function nativeCheckStart(){
+      var before = updatesReadNativeState().checkSeq || 0;
       try{ native.checkWebUpdateNow(); }catch(e){ showCheck(); setStatus("Не удалось запустить проверку: " + e); return; }
       var started = Date.now();
       (function poll(){
@@ -11925,6 +11940,9 @@
     function apkCheck(done, quiet){
       if(!apkOk || apkChecking){ if(done) done(); return; }
       apkChecking = true;
+      whenReady(function(){ apkCheckStart(done, quiet); });
+    }
+    function apkCheckStart(done, quiet){
       var before = apkReadState().checkSeq || 0;
       if(!quiet){
         if(apkStatusEl) apkStatusEl.style.display = "";
@@ -12105,19 +12123,22 @@
     if(apkOk && apkOnlyBtn){
       apkOnlyBtn.style.display = "";
       apkOnlyBtn.addEventListener("click", function(){ apkCheck(); });
-      var ast = apkReadState();
-      if(ast.latestBuild) apkRender(ast); // уже найденная автопроверкой новая сборка видна сразу
+      whenReady(function(){
+        var ast = apkReadState();
+        if(ast.latestBuild) apkRender(ast); // уже найденная автопроверкой новая сборка видна сразу
+      });
     }
 
     // уже скачанное, но не применённое обновление — сразу предлагаем перезагрузку
-    if(nativeOk){
+    if(nativeOk) whenReady(function(){
+      if(busy || readyToReload) return;
       var st0 = updatesReadNativeState();
       if(st0.pending && canRestart){
         showReload("Обновление " + st0.pending + " уже скачано. Осталось перезагрузить приложение.");
         if(apkOk) apkCheck(null, true); // веб-обновление ждёт ответа — проверку приложения не пропускаем
       }
       else if(st0.busy) setStatus("Сейчас идёт фоновая проверка. Нажмите «" + UPDATES_LABEL_CHECK + "», чтобы дождаться результата.");
-    }
+    });
   }
 
   // общий обработчик для всех 9 вкладок задач
