@@ -46,6 +46,7 @@ Compression=lzma2/max
 SolidCompression=yes
 WizardStyle=modern
 UninstallDisplayName=LifeTracker
+SetupIconFile=..\icon.ico
 UninstallDisplayIcon={app}\LifeTracker.exe
 ; Запущенное приложение закрываем сами (taskkill в [Code]): оно прячется в трей, Restart Manager его не завершает.
 CloseApplications=no
