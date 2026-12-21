@@ -1,5 +1,6 @@
 /* ===========================================================================
    modals.css
+Версия: 24.24 (21.12)
 Версия: 24.23 (21.12) — на «Столе» `#settingsTabContent` не прокручивается вообще (`overflow:clip`): браузер, показывая курсор при вводе, и колесо мыши двигали весь стол вверх-вниз. Откат: modals.css 24.22.
 Версия: 24.22 (18.12) — заголовок экрана «Все задачи проекта» (`.task-project-title`) — название проекта: длинное название обрезается тремя строками с многоточием, заголовок не растёт без предела. Откат: modals.css 24.21.
 Версия: 24.21 (15.12) — при редактировании задачи кнопка-молния (`.task-sendnow-btn`) скрыта: кнопки в нижнем ряду не накладываются друг на друга. Откат: modals.css 24.20.
@@ -3487,3 +3488,9 @@ html.lefty .task-joint-menu-popup > *{ direction:ltr; }
 }
 /* нижняя надпись не прячется под нижним рядом кнопок */
 .task-archive-note.task-archive-foot{ padding-bottom:56px; }
+
+/* галочка «выполнено»: левый верхний угол карточки (my.js taskShowDoneCorner) */
+.task-body.task-card > .task-icon-btn.task-done-corner{
+  position:absolute; top:6px; left:6px; z-index:6; margin:0;
+  background:var(--parchment); box-shadow:0 1px 4px rgba(0,0,0,.28), 0 0 0 1px var(--groove-shadow);
+}

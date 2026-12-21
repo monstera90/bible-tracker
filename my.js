@@ -1,6 +1,7 @@
 /* ===========================================================================
    my.js
    Основная логика приложения «График чтения Библии»
+    Версия: 201.4 (21.12)
     Версия: 201.3 (21.12) — Windows-клиент не запускался: ReferenceError `isRoRow is not defined` в `renderTaskRowView` (кнопка «Выполнено» ссылалась на переменную из другой функции). Теперь там `isJointReadOnlyRow`. Нужны my.js и sw.js. Откат: my.js 201.2.
     Версия: 201.2 (21.12) — книги не доходили до компьютера Windows: у канала `books` не было `lacks`, и когда обмен начинал телефон, компьютер сам за книгами не шёл. Плюс `bookpoke` больше не теряется при идущем обмене. Откат: my.js 201.1.
     Версия: 201.1 (21.12) — Windows-клиент: кнопка полноэкранного режима убирает рамку окна (мост `setFullscreen`). Нужна новая сборка exe. Откат: my.js 201.0.
@@ -2880,6 +2881,7 @@
     document.documentElement.setAttribute("data-theme", String(themeId));
     // номер темы — отдельным крошечным ключом: index.html читает его до первой отрисовки (state слишком велик для head-скрипта)
     try{ localStorage.setItem("ltBootTheme_v1", String(themeId)); }catch(e){}
+    applyBlackLevel(themeId);
     if(typeof window.syncMoodJoyColor === "function") window.syncMoodJoyColor();
     var dots = document.querySelectorAll(".theme-dot");
     dots.forEach(function(dot){
@@ -2973,11 +2975,55 @@
     return pct;
   }
 
+  // «Глубина чёрного» тёмных тем: 0 — обычная тёмная, 100 — чистый чёрный фон.
+  // Кнопки и вложенные поверхности остаются серыми, чтобы не сливаться с фоном. Только на этом устройстве.
+  var BLACK_KEY = "ltBlackLevel_v1";
+  var BLACK_VARS = {
+    "--parchment":["#212c37","#000000"], "--parchment-dark":["#151d25","#0d0d0d"],
+    "--bg-top":["#141d26","#000000"], "--bg-mid":["#0e151c","#000000"], "--bg-bottom":["#090e13","#000000"],
+    "--theme-color":["#1f2b36","#000000"], "--surface-raised":["#2e3c4a","#1c1c1c"],
+    "--gold-light":["#3b566a","#2e2e2e"], "--groove-shadow":["#4d6175","#3d3d3d"]
+  };
+  function getBlackLevel(){
+    var v = 0;
+    try{ v = parseInt(localStorage.getItem(BLACK_KEY), 10) || 0; }catch(e){}
+    return Math.max(0, Math.min(100, v));
+  }
+  function applyBlackLevel(themeId){
+    var root = document.documentElement, k = themeId >= 8 ? getBlackLevel() / 100 : 0;
+    Object.keys(BLACK_VARS).forEach(function(name){
+      if(!k){ root.style.removeProperty(name); return; }
+      var a = BLACK_VARS[name][0], b = BLACK_VARS[name][1];
+      var hex = "#" + [1,3,5].map(function(i){
+        var x = parseInt(a.substr(i,2),16), y = parseInt(b.substr(i,2),16);
+        return ("0" + Math.round(x + (y - x) * k).toString(16)).slice(-2);
+      }).join("");
+      root.style.setProperty(name, hex);
+    });
+    if(k) root.setAttribute("data-black", ""); else root.removeAttribute("data-black");
+  }
+  function renderBlackSlider(holder){
+    var row = document.createElement("label");
+    row.className = "black-level-row";
+    row.innerHTML = '<span>Глубина чёрного</span><input type="range" min="0" max="100" step="1">';
+    var input = row.querySelector("input");
+    input.value = getBlackLevel();
+    input.disabled = getCurrentThemeId() < 8;
+    input.addEventListener("input", function(){
+      try{ localStorage.setItem(BLACK_KEY, input.value); }catch(e){}
+      applyBlackLevel(getCurrentThemeId());
+      syncThemeColorMeta();
+    });
+    holder.appendChild(row);
+  }
+
   function selectTheme(themeId){
     var ts = Date.now();
     state[THEME_KEY] = {c: themeId, t: ts};
     saveLocalStateNow();
     applyThemeToPage(themeId);
+    var slider = document.querySelector(".black-level-row input");
+    if(slider) slider.disabled = themeId < 8;
     scheduleCloudPush();
     settingsShadowSet("theme", themeId, ts); // Шаг 9 — теневая копия в новом сторе настроек
   }
@@ -3011,6 +3057,7 @@
       dot.addEventListener("click", function(){ selectTheme(theme.id); });
       holder.appendChild(dot);
     });
+    renderBlackSlider(holder);
   }
 
   // Цвета кружка темы: [главный, второстепенный]. Главный — правая нижняя половина круга и цвет
@@ -10173,6 +10220,7 @@
         "leftHandedLayout": "левша",
         "bibleBookColumns_v1": "колонки списка книг",
         "bibleTabSize_v1": "размер язычков окна настроек на этом устройстве",
+        "ltBlackLevel_v1": "глубина чёрного тёмных тем на этом устройстве",
         "bibleTabOrder_v1": "порядок язычков окна настроек (по группам) — старое хранилище, читается только для переноса в state",
         "bibleBooksViewMode_v1": "вид списка книг — старое хранилище, читается только для переноса в state (`__booksViewMode`)",
         "bibleBooksHideTitles_v1": "скрытие заголовков книг",
@@ -30597,7 +30645,6 @@
         '<button type="button" class="task-flag-dot' + flagClass + '" data-id="' + task.id + '" title="Приоритет"><span class="task-flag-dot-inner"></span></button>' +
         taskWorktasksBtnHtml(task, task.id) +
         taskReminderBtnHtml(task) +
-        (!isJointReadOnlyRow && document.documentElement.classList.contains("lt-win") ? '<button type="button" class="task-icon-btn task-done-btn" title="Выполнено"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12.5l5 5L20 6.5"/></svg></button>' : '') +
       '</span>';
     // строка, которую можно править (не чужая/общая «только для чтения») — по этому признаку
     // taskHoldTarget (маркер удержанием в режиме чтения) отличает её от остальных
@@ -30788,6 +30835,7 @@
     });
     var doneBtn = body.querySelector(".task-done-btn");
     if(doneBtn) doneBtn.addEventListener("click", doneRow);
+    if(!isRoRow) taskBindDoneCorner(body, doneRow);
     var moveBtn = body.querySelector(".task-move-btn");
     if(moveBtn){
       // нажатие не отнимает фокус у редактируемой строки (плашка встанет над клавиатурой, а строка
@@ -32426,6 +32474,68 @@
       document.addEventListener("mousedown", onOutside, true);
     }, 0);
     return true;
+  }
+  // галочка «выполнено» в левом верхнем углу карточки: только по нажатию двумя пальцами
+  // (в Windows — двумя пальцами по тачпаду / правой кнопкой)
+  function taskShowDoneCorner(body){
+    if(!body.isConnected || !body.classList.contains("task-card") || body.querySelector(":scope > .task-done-corner")) return;
+    var btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "task-icon-btn task-done-corner";
+    btn.title = "Выполнено";
+    btn.setAttribute("aria-label", "Выполнено");
+    btn.innerHTML = '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12.5l5 5L20 6.5"/></svg>';
+    body.appendChild(btn);
+    function hide(){
+      document.removeEventListener("touchstart", outside, true);
+      document.removeEventListener("mousedown", outside, true);
+      if(btn.parentNode) btn.parentNode.removeChild(btn);
+    }
+    function outside(e){ if(!btn.contains(e.target)) setTimeout(hide, 300); }
+    btn.addEventListener("mousedown", function(e){ e.preventDefault(); });
+    btn.addEventListener("click", function(e){
+      e.stopPropagation();
+      var done = body.__taskDone;
+      hide();
+      if(done) done();
+    });
+    setTimeout(function(){
+      document.addEventListener("touchstart", outside, true);
+      document.addEventListener("mousedown", outside, true);
+    }, 0);
+  }
+  function taskBindDoneCorner(body, onDone){
+    body.__taskDone = onDone;
+    if(body.__taskDoneBound) return;
+    body.__taskDoneBound = true;
+    var tap = null;
+    body.addEventListener("touchstart", function(e){
+      if(e.touches.length === 2){
+        tap = { at: Date.now(), p: [].map.call(e.touches, function(t){ return { id: t.identifier, x: t.clientX, y: t.clientY }; }) };
+      } else if(e.touches.length > 2) tap = null;
+    }, { passive: true });
+    body.addEventListener("touchmove", function(e){
+      if(!tap) return;
+      [].forEach.call(e.touches, function(t){
+        tap.p.forEach(function(p){
+          if(p.id === t.identifier && Math.abs(t.clientX - p.x) + Math.abs(t.clientY - p.y) > 24) tap = null;
+        });
+      });
+    }, { passive: true });
+    body.addEventListener("touchend", function(e){
+      if(!tap || e.touches.length) return;
+      var quick = Date.now() - tap.at < 600;
+      tap = null;
+      if(!quick) return;
+      if(e.cancelable) e.preventDefault();
+      taskShowDoneCorner(body);
+    });
+    body.addEventListener("touchcancel", function(){ tap = null; });
+    body.addEventListener("contextmenu", function(e){
+      if(!document.documentElement.classList.contains("lt-win")) return;
+      e.preventDefault();
+      taskShowDoneCorner(body);
+    }, true);
   }
   function bindTaskRowGestures(body, id, cfg){
     if(!body) return;

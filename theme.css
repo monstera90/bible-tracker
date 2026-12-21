@@ -1,5 +1,6 @@
 /* ===========================================================================
    theme.css
+Версия: 1.0 (21.12)
    Цветовые переменные (:root) и палитры тем оформления (data-theme 1..7)
    =========================================================================== */
 
@@ -293,3 +294,13 @@ html:is([data-theme="8"],[data-theme="9"],[data-theme="10"],[data-theme="11"],[d
   /* цвет надписи о пропущенном чтении (.warn-text) — теперь единый для
      всех тем, как и у остальных прогресс-баров (см. .xp-text в
      components.css), без переопределений по темам */
+
+/* бегунок «Глубина чёрного» (my.js renderBlackSlider) */
+.black-level-row{ grid-column:1 / -1; display:flex; align-items:center; gap:10px; margin-top:8px; color:var(--ink); font-size:14px; }
+.black-level-row input{ flex:1 1 auto; min-width:0; accent-color:var(--wood); }
+.black-level-row input:disabled{ opacity:.35; }
+/* на чёрном фоне края карточек и кнопок видны по тонкой линии, а не по тени */
+html[data-black] .task-card,
+html[data-black] .book-card,
+html[data-black] .task-add-fab,
+html[data-black] .mdeditor-fab-btn{ box-shadow:0 0 0 1px var(--edge); }
