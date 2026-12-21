@@ -4348,6 +4348,19 @@
     line-height:1.35;
   }
   .search-block .task-row{ margin-top:5px; }
+  /* Задачи в поиске на широком экране — колонками, чтобы карточка (высота = ширина / пропорция) не становилась огромной:
+     планшет Android — 3 или 4 колонки по ширине окна, ноутбук — 4. Пороги повторяет taskColumns() в search.js. */
+  @media (min-width:700px){
+    .search-block .search-tasks-grid{ display:grid; grid-template-columns:repeat(3, minmax(0,1fr)); column-gap:2px; align-items:start; margin-top:5px; }
+    .search-block .search-tasks-grid .task-row.task-row-card{ margin-top:0; padding:1px 0; border-top:none; }
+    .search-block .search-tasks-grid .task-row.task-row-wide{ grid-column:1 / -1; box-sizing:border-box; width:100%; max-width:720px; margin-left:auto; margin-right:auto; }
+  }
+  @media (min-width:1100px){
+    .search-block .search-tasks-grid{ grid-template-columns:repeat(4, minmax(0,1fr)); }
+  }
+  @media (min-width:1000px){
+    html.lt-win .search-block .search-tasks-grid{ grid-template-columns:repeat(4, minmax(0,1fr)); }
+  }
   .search-block-more{
     display:block;
     width:100%;

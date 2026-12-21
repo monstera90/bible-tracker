@@ -309,7 +309,17 @@ window.initSearchModule = function(deps){
         if(spare > 0 && lim[k] < Math.min(state[k].items.length, EXPANDED_CAP)){ lim[k]++; spare--; moved = true; }
       });
     }
+    // в сетке задач (широкий экран) добираем до полного ряда: при 4 колонках — не 3 задачи, а 4
+    var cols = taskColumns();
+    if(!expanded.tasks && lim.tasks) lim.tasks = Math.min(state.tasks.items.length, Math.ceil(lim.tasks / cols) * cols);
     return lim;
+  }
+
+  // Число колонок задач — те же пороги, что у .search-tasks-grid в components.css
+  function taskColumns(){
+    var w = window.innerWidth;
+    if(w >= 1100 || (w >= 1000 && document.documentElement.classList.contains("lt-win"))) return 4;
+    return w >= 700 ? 3 : 1;
   }
 
   function paintBlock(kind, limits){
@@ -340,9 +350,9 @@ window.initSearchModule = function(deps){
       html += '<div class="search-block-msg">' + escapeHtml(kind === "books" && st.note ? "Ничего не найдено. " + st.note : "Ничего не найдено.") + '</div>';
       empty = true;
     } else if(kind === "tasks"){
-      html += shown.map(function(m){
+      html += '<div class="task-grid-list search-tasks-grid">' + shown.map(function(m){
         return '<div class="task-row" data-id="' + escapeHtml(String(m.id)) + '"><div class="task-body" data-id="' + escapeHtml(String(m.id)) + '"></div></div>';
-      }).join("");
+      }).join("") + '</div>';
     } else {
       html += shown.map(function(r){
         return '<div class="search-result-card" data-kind="' + kind + '" data-id="' + escapeHtml(String(r.id)) + '">' +
