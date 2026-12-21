@@ -1,6 +1,7 @@
 /* ===========================================================================
    my.js
    Основная логика приложения «График чтения Библии»
+    Версия: 201.3 (21.12) — Windows-клиент не запускался: ReferenceError `isRoRow is not defined` в `renderTaskRowView` (кнопка «Выполнено» ссылалась на переменную из другой функции). Теперь там `isJointReadOnlyRow`. Нужны my.js и sw.js. Откат: my.js 201.2.
     Версия: 201.2 (21.12) — книги не доходили до компьютера Windows: у канала `books` не было `lacks`, и когда обмен начинал телефон, компьютер сам за книгами не шёл. Плюс `bookpoke` больше не теряется при идущем обмене. Откат: my.js 201.1.
     Версия: 201.1 (21.12) — Windows-клиент: кнопка полноэкранного режима убирает рамку окна (мост `setFullscreen`). Нужна новая сборка exe. Откат: my.js 201.0.
     Версия: 201.0 (21.12) — нажатие на неполученный файл задачи просит его по Wi-Fi и показывает причину задержки (`lanAskFileHint`). Нужны
@@ -30596,7 +30597,7 @@
         '<button type="button" class="task-flag-dot' + flagClass + '" data-id="' + task.id + '" title="Приоритет"><span class="task-flag-dot-inner"></span></button>' +
         taskWorktasksBtnHtml(task, task.id) +
         taskReminderBtnHtml(task) +
-        (!isRoRow && document.documentElement.classList.contains("lt-win") ? '<button type="button" class="task-icon-btn task-done-btn" title="Выполнено"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12.5l5 5L20 6.5"/></svg></button>' : '') +
+        (!isJointReadOnlyRow && document.documentElement.classList.contains("lt-win") ? '<button type="button" class="task-icon-btn task-done-btn" title="Выполнено"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12.5l5 5L20 6.5"/></svg></button>' : '') +
       '</span>';
     // строка, которую можно править (не чужая/общая «только для чтения») — по этому признаку
     // taskHoldTarget (маркер удержанием в режиме чтения) отличает её от остальных
