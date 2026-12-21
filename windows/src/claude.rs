@@ -1,3 +1,4 @@
+// Версия: 1.8 (21.12) — на claude.ai не видно полос прокрутки (holes::NO_SCROLLBAR_SCRIPT). Откат: claude.rs 1.7.
 // Версия: 1.7 (21.12) — страница claude.ai занимает всю область (физические пиксели, как у вкладок-сайтов) и заходит под кнопки нижнего ряда
 // (claudeHoles, holes.rs). Откат: claude.rs 1.6, usertabs.rs 1.0, main.rs без mod holes.
 // Версия: 1.6 (21.12) — этап 6, шаг 6: перезапуск зависшей / упавшей вкладки (claude_health.rs), восстановление чатов после перезапуска приложения,
@@ -1105,6 +1106,7 @@ impl Panel {
             .with_devtools(true)
             .with_focused(focused)
             .with_initialization_script(&auto_init_script())
+            .with_initialization_script(holes::NO_SCROLLBAR_SCRIPT)
             .with_navigation_handler(|url: String| is_allowed_navigation(&url))
             .with_download_started_handler(move |url: String, path: &mut PathBuf| {
                 let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();

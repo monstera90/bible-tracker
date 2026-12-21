@@ -1,3 +1,4 @@
+// Версия: 1.2 (21.12) — на сайтах не видно полос прокрутки (holes::NO_SCROLLBAR_SCRIPT). Откат: usertabs.rs 1.1.
 // Версия: 1.1 (21.12) — сайт растянут под кнопки нижнего ряда, в местах кнопок «окна» (utabHoles, holes.rs). Откат: usertabs.rs 1.0.
 // Версия: 1.0 (21.12) — вкладки-сайты ряда «Интернет» и кнопка «+» на Windows. Аналог UserTabs.kt (базовая часть): показ, скрытие,
 // переход по адресу, обновление, удаление, запоминание страницы. Страница (usertabs.js) зовёт синхронный мост window.LifeTrackerWinUtab.
@@ -317,6 +318,7 @@ impl Panel {
             .with_devtools(true)
             .with_clipboard(true)
             .with_initialization_script(PAGE_SCRIPT)
+            .with_initialization_script(holes::NO_SCROLLBAR_SCRIPT)
             .with_navigation_handler(|url: String| is_allowed_navigation(&url))
             .with_on_page_load_handler(move |event: PageLoadEvent, url: String| {
                 if matches!(event, PageLoadEvent::Finished) {

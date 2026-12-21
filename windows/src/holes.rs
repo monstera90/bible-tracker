@@ -1,3 +1,4 @@
+// Версия: 1.1 (21.12) — «окно» на 1 CSS-px шире кнопки: рамка и сглаженные углы кнопки не обрезаются; NO_SCROLLBAR_SCRIPT прячет полосы прокрутки на сайтах. Откат: holes.rs 1.0 (и usertabs.rs 1.1, claude.rs 1.7).
 // Версия: 1.0 (21.12) — «окна» под кнопки нижнего ряда в дочерних WebView2 (вкладки Claude и «Интернет»), как setHoles в UserTabs.kt:
 // сайт растянут под ряд кнопок, а в местах кнопок его окно вырезано (SetWindowRgn) — видно и нажимается то, что под ним, то есть страница приложения.
 // Откат: убрать mod holes из main.rs и вернуть claude.rs / usertabs.rs прежних версий.
@@ -16,6 +17,25 @@ const MAX_HOLES: usize = 8;
 /// Скругление по умолчанию в CSS-пикселях (как в APK).
 const RADIUS: f64 = 8.0;
 
+/// Запас вокруг кнопки в CSS-пикселях: край окна (SetWindowRgn) не сглаживается и без запаса режет рамку кнопки.
+const GROW: f64 = 1.0;
+
+/// Прячет полосы прокрутки на чужом сайте (колесо, тачпад и клавиши прокручивают как раньше).
+/// adoptedStyleSheets не блокируется CSP сайта; сайт может заменить список — поэтому проверяем повторно.
+pub const NO_SCROLLBAR_SCRIPT: &str = r#"
+(function () {
+  try {
+    var s = new CSSStyleSheet();
+    s.replaceSync("*{scrollbar-width:none !important}*::-webkit-scrollbar{display:none !important}");
+    var add = function () {
+      if (document.adoptedStyleSheets.indexOf(s) < 0) document.adoptedStyleSheets = Array.from(document.adoptedStyleSheets).concat(s);
+    };
+    add();
+    setInterval(add, 2000);
+  } catch (e) {}
+})();
+"#;
+
 /// «x,y,w,h[,r];…» в CSS-пикселях; k — devicePixelRatio страницы. Негодные части пропускаются.
 pub fn parse(spec: &str, k: f64) -> Vec<Hole> {
     let k = if k.is_finite() && k > 0.0 && k <= 16.0 { k } else { 1.0 };
@@ -26,7 +46,8 @@ pub fn parse(spec: &str, k: f64) -> Vec<Hole> {
                 return None;
             }
             let r = n.get(4).copied().unwrap_or(RADIUS).max(0.0);
-            Some(Hole { rect: Rect { x: n[0] * k, y: n[1] * k, w: n[2] * k, h: n[3] * k }, r: r * k })
+            let rect = Rect { x: (n[0] - GROW) * k, y: (n[1] - GROW) * k, w: (n[2] + GROW * 2.0) * k, h: (n[3] + GROW * 2.0) * k };
+            Some(Hole { rect, r: if r > 0.0 { (r + GROW) * k } else { 0.0 } })
         })
         .take(MAX_HOLES)
         .collect()
@@ -144,7 +165,7 @@ mod tests {
     fn parses_and_scales() {
         let h = parse("10,20,30,40;1,2,3,4,0;мусор;5,5,0,5", 1.5);
         assert_eq!(h.len(), 2);
-        assert_eq!(h[0], Hole { rect: Rect { x: 15.0, y: 30.0, w: 45.0, h: 60.0 }, r: 12.0 });
+        assert_eq!(h[0], Hole { rect: Rect { x: 13.5, y: 28.5, w: 48.0, h: 63.0 }, r: 13.5 });
         assert_eq!(h[1].r, 0.0);
         assert!(parse("", 1.0).is_empty());
     }
