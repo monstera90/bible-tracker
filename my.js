@@ -1,6 +1,7 @@
 /* ===========================================================================
    my.js
    Основная логика приложения «График чтения Библии»
+    Версия: 201.5 (21.12) — большие видео и файлы по Wi-Fi: обрыв связи больше не стирает уже принятое, передача продолжается с того же места. Нужны lanchannels.js 2.1, sw.js. Откат: my.js 201.4.
     Версия: 201.4 (21.12)
     Версия: 201.3 (21.12) — Windows-клиент не запускался: ReferenceError `isRoRow is not defined` в `renderTaskRowView` (кнопка «Выполнено» ссылалась на переменную из другой функции). Теперь там `isJointReadOnlyRow`. Нужны my.js и sw.js. Откат: my.js 201.2.
     Версия: 201.2 (21.12) — книги не доходили до компьютера Windows: у канала `books` не было `lacks`, и когда обмен начинал телефон, компьютер сам за книгами не шёл. Плюс `bookpoke` больше не теряется при идущем обмене. Откат: my.js 201.1.
@@ -33817,15 +33818,25 @@ try{ if(localStorage.getItem("qrWidgets_v1") || stateHasWidgets()){ ensureItemCa
   // Resolve: true — файл принят целиком; false — сосед файл не отдаёт (ответ off / none на первом куске). Сбой сети помечен e.lanNet.
   function lanPullFileToSink(ctx, channel, params, sink){
     var total = 0, off = 0, started = false;
+    // 201.5: докачка — sink.from / sink.total говорят, сколько уже принято в прошлый раз; обрыв на одном куске
+    // не бросает всю передачу: кусок просится ещё несколько раз с паузами.
+    if(sink.from > 0 && sink.total > sink.from){ off = sink.from; total = sink.total; started = true; }
+    var PAUSES = [1000, 3000, 6000, 10000];
+    function ask(req, attempt){
+      return ctx.request(channel, req).catch(function(e){
+        if(attempt < PAUSES.length){
+          return new Promise(function(res){ setTimeout(res, PAUSES[attempt]); }).then(function(){ return ask(req, attempt + 1); });
+        }
+        if(e && typeof e === "object") e.lanNet = true;
+        throw e;
+      });
+    }
     function step(){
       var req = {};
       Object.keys(params).forEach(function(k){ req[k] = params[k]; });
       req.o = off;
       req.n = LAN_FILE_CHUNK;
-      return ctx.request(channel, req).catch(function(e){
-        if(e && typeof e === "object") e.lanNet = true;
-        throw e;
-      }).then(function(r){
+      return ask(req, 0).then(function(r){
         if(!r || r.off || r.none || typeof r.b64 !== "string"){
           if(off === 0) return false;
           throw new Error("сосед перестал отдавать файл");

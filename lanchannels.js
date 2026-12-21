@@ -1,4 +1,5 @@
 // lanchannels.js
+// Версия: 2.1 (21.12) — потоковый приём продолжается после обрыва связи с того же места. Нужен my.js 201.5. Откат: lanchannels.js 2.0.
 // Версия: 2.0 (21.12) — у файлового канала есть `lacks(список соседа)`: какие файлы соседа отсутствуют здесь. Нужен, чтобы устройство, к которому
 // ПРИШЛИ с обменом, само сходило за файлами (lansync.js 3.0). Откат: lanchannels.js 1.2.
 // Версия: 1.2 (11.12) — `onChanged(имена)`: после приёма файлов вызывающему передаётся список имён принятых файлов (по ним картинка в задаче заменяет заглушку-скрепку). Остальное — как в 1.1. Откат: lanchannels.js 1.1.
@@ -219,6 +220,8 @@
       });
     }
 
+    var partials = {}; // хэш → {sink, done, total}: недокачанные большие файлы
+
     function followUp(remote, ctx) {
       if (!on() || !remote || remote.off || !isObj(remote.files)) return Promise.resolve(null);
       var rf = remote.files, rd = isObj(remote.dead) ? remote.dead : {};
@@ -244,21 +247,33 @@
         var streaming = !!(ad && typeof ad.beginIncoming === 'function' && typeof o.pullStream === 'function');
         // Потоковый приём (большие файлы: видео и т.п.): куски пишутся в файл по мере прихода, в памяти — только один кусок.
         // Файл появляется на диске только после finish(); при сбое abort() ничего не оставляет.
+        // 2.1: при обрыве связи недокачанное остаётся (до перезапуска приложения) и в следующую сверку принимается дальше.
         function pullStreaming(h, f) {
-          var sink = null;
+          var old = partials[h] || null;
+          delete partials[h];
+          var sink = old ? old.sink : null, done = old ? old.done : 0, size = old ? old.total : 0;
           function begin(total) {
             if (total > myLimit()) throw new Error('файл больше предела этого устройства');
-            return Promise.resolve(ad.beginIncoming(h, o.safeName(f.n), total)).then(function (s) { sink = s; });
+            return Promise.resolve(ad.beginIncoming(h, o.safeName(f.n), total)).then(function (s) { sink = s; size = total; });
           }
-          function write(bytes) { return Promise.resolve(sink.write(bytes)); }
-          return Promise.resolve(o.pullStream(ctx, o.name + 'get', { h: h }, { begin: begin, write: write })).then(function (ok) {
+          function write(bytes) {
+            return Promise.resolve(sink.write(bytes)).then(function () { done += bytes.length; });
+          }
+          return Promise.resolve(o.pullStream(ctx, o.name + 'get', { h: h }, { begin: begin, write: write, from: done, total: size })).then(function (ok) {
             if (!ok) { if (sink) { try { sink.abort(); } catch (e) { /* ignore */ } } return null; }
             return Promise.resolve(sink.finish()).then(function () { setStamp(h, ms(f.t), 0); got++; gotNames.push(o.safeName(f.n)); });
           }).catch(function (e) {
-            if (sink) { try { sink.abort(); } catch (e2) { /* ignore */ } }
+            if (e && e.lanNet && sink && done > 0 && done < size && !partials[h]) partials[h] = { sink: sink, done: done, total: size };
+            else if (sink) { try { sink.abort(); } catch (e2) { /* ignore */ } }
             throw e;
           });
         }
+        // файл уже появился другим путём или удалён — недокачанное больше не нужно
+        Object.keys(partials).forEach(function (h) {
+          if (!manifest[h] && !(stamps[h] && stamps[h].d)) return;
+          try { partials[h].sink.abort(); } catch (e) { /* ignore */ }
+          delete partials[h];
+        });
         return seq(pull, function (h) {
           var f = rf[h];
           function onProgress(done, total) {
