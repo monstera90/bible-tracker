@@ -1,0 +1,151 @@
+// Версия: 1.0 (21.12) — «окна» под кнопки нижнего ряда в дочерних WebView2 (вкладки Claude и «Интернет»), как setHoles в UserTabs.kt:
+// сайт растянут под ряд кнопок, а в местах кнопок его окно вырезано (SetWindowRgn) — видно и нажимается то, что под ним, то есть страница приложения.
+// Откат: убрать mod holes из main.rs и вернуть claude.rs / usertabs.rs прежних версий.
+
+use crate::claude::Rect;
+
+/// Окно в физических пикселях относительно страницы приложения; r — скругление углов.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Hole {
+    pub rect: Rect,
+    pub r: f64,
+}
+
+/// Больше окон не бывает (кнопки ряда и пункты выбора архива).
+const MAX_HOLES: usize = 8;
+/// Скругление по умолчанию в CSS-пикселях (как в APK).
+const RADIUS: f64 = 8.0;
+
+/// «x,y,w,h[,r];…» в CSS-пикселях; k — devicePixelRatio страницы. Негодные части пропускаются.
+pub fn parse(spec: &str, k: f64) -> Vec<Hole> {
+    let k = if k.is_finite() && k > 0.0 && k <= 16.0 { k } else { 1.0 };
+    spec.split(';')
+        .filter_map(|part| {
+            let n: Vec<f64> = part.split(',').filter_map(|v| v.trim().parse::<f64>().ok()).filter(|v| v.is_finite()).collect();
+            if n.len() < 4 || n[2] <= 0.0 || n[3] <= 0.0 {
+                return None;
+            }
+            let r = n.get(4).copied().unwrap_or(RADIUS).max(0.0);
+            Some(Hole { rect: Rect { x: n[0] * k, y: n[1] * k, w: n[2] * k, h: n[3] * k }, r: r * k })
+        })
+        .take(MAX_HOLES)
+        .collect()
+}
+
+/// Вырезать окна в дочерней WebView2, стоящей на месте `view`; пустой список возвращает ей целый прямоугольник.
+#[cfg(windows)]
+pub fn apply(window: &tao::window::Window, view: Rect, holes: &[Hole]) {
+    use tao::platform::windows::WindowExtWindows;
+    win::apply(window.hwnd() as *mut std::ffi::c_void, view, holes);
+}
+
+#[cfg(not(windows))]
+pub fn apply(_window: &tao::window::Window, _view: Rect, _holes: &[Hole]) {}
+
+#[cfg(windows)]
+mod win {
+    use std::ffi::c_void;
+    use std::ptr::null_mut;
+
+    use super::Hole;
+    use crate::claude::Rect;
+
+    #[repr(C)]
+    #[derive(Clone, Copy, Default)]
+    struct WinRect {
+        left: i32,
+        top: i32,
+        right: i32,
+        bottom: i32,
+    }
+
+    #[repr(C)]
+    #[derive(Default)]
+    struct Point {
+        x: i32,
+        y: i32,
+    }
+
+    #[link(name = "user32")]
+    extern "system" {
+        fn FindWindowExW(parent: *mut c_void, after: *mut c_void, class: *const u16, title: *const u16) -> *mut c_void;
+        fn GetWindowRect(hwnd: *mut c_void, rect: *mut WinRect) -> i32;
+        fn ClientToScreen(hwnd: *mut c_void, point: *mut Point) -> i32;
+        fn SetWindowRgn(hwnd: *mut c_void, rgn: *mut c_void, redraw: i32) -> i32;
+    }
+
+    #[link(name = "gdi32")]
+    extern "system" {
+        fn CreateRectRgn(l: i32, t: i32, r: i32, b: i32) -> *mut c_void;
+        fn CreateRoundRectRgn(l: i32, t: i32, r: i32, b: i32, w: i32, h: i32) -> *mut c_void;
+        fn CombineRgn(to: *mut c_void, a: *mut c_void, b: *mut c_void, mode: i32) -> i32;
+        fn DeleteObject(obj: *mut c_void) -> i32;
+    }
+
+    const RGN_DIFF: i32 = 4;
+
+    fn px(v: f64) -> i32 {
+        v.round() as i32
+    }
+
+    /// Прямое дочернее окно (контейнер WebView2 от wry), стоящее ровно на этом месте. Спрятанные стоят за краем и не совпадают.
+    unsafe fn child_at(parent: *mut c_void, view: Rect) -> Option<*mut c_void> {
+        let mut origin = Point::default();
+        if ClientToScreen(parent, &mut origin) == 0 {
+            return None;
+        }
+        let near = |a: i32, b: f64| (a - px(b)).abs() <= 2;
+        let mut child = null_mut();
+        loop {
+            child = FindWindowExW(parent, child, std::ptr::null(), std::ptr::null());
+            if child.is_null() {
+                return None;
+            }
+            let mut r = WinRect::default();
+            if GetWindowRect(child, &mut r) != 0
+                && near(r.left - origin.x, view.x)
+                && near(r.top - origin.y, view.y)
+                && near(r.right - r.left, view.w)
+                && near(r.bottom - r.top, view.h)
+            {
+                return Some(child);
+            }
+        }
+    }
+
+    pub fn apply(parent: *mut c_void, view: Rect, holes: &[Hole]) {
+        // SAFETY: parent — живое окно этого потока; области GDI либо удаляются здесь, либо переходят окну (SetWindowRgn).
+        unsafe {
+            let Some(child) = child_at(parent, view) else { return };
+            if holes.is_empty() {
+                SetWindowRgn(child, null_mut(), 1);
+                return;
+            }
+            let all = CreateRectRgn(0, 0, px(view.w) + 1, px(view.h) + 1);
+            for hole in holes {
+                let (l, t) = (hole.rect.x - view.x, hole.rect.y - view.y);
+                let d = px(hole.r * 2.0);
+                let cut = CreateRoundRectRgn(px(l), px(t), px(l + hole.rect.w) + 1, px(t + hole.rect.h) + 1, d, d);
+                CombineRgn(all, all, cut, RGN_DIFF);
+                DeleteObject(cut);
+            }
+            if SetWindowRgn(child, all, 1) == 0 {
+                DeleteObject(all);
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_and_scales() {
+        let h = parse("10,20,30,40;1,2,3,4,0;мусор;5,5,0,5", 1.5);
+        assert_eq!(h.len(), 2);
+        assert_eq!(h[0], Hole { rect: Rect { x: 15.0, y: 30.0, w: 45.0, h: 60.0 }, r: 12.0 });
+        assert_eq!(h[1].r, 0.0);
+        assert!(parse("", 1.0).is_empty());
+    }
+}

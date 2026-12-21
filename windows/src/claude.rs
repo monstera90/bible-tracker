@@ -1,3 +1,5 @@
+// Версия: 1.7 (21.12) — страница claude.ai занимает всю область (физические пиксели, как у вкладок-сайтов) и заходит под кнопки нижнего ряда
+// (claudeHoles, holes.rs). Откат: claude.rs 1.6, usertabs.rs 1.0, main.rs без mod holes.
 // Версия: 1.6 (21.12) — этап 6, шаг 6: перезапуск зависшей / упавшей вкладки (claude_health.rs), восстановление чатов после перезапуска приложения,
 // предупреждения «нет сети» и «вкладка не открылась» (поле warn в claudeGetState). Откат: claude.rs 1.5 (и main.rs 1.14, claude_hub.rs 1.2).
 // Версия: 1.5 (21.12) — этап 6, шаг 5: автоскачивание и коммит fix.zip / fixit.zip, файлы задачи, автопродление после лимита, ожидание сети,
@@ -37,6 +39,7 @@ use wry::{WebContext, WebView, WebViewBuilder};
 
 use crate::agent_runs::Renew;
 use crate::claude_health::{write_atomic, Health, Verdict};
+use crate::holes::{self, Hole};
 use crate::claude_hub::{self, now_ms, Hub, Task};
 use crate::claude_task::{self, Job, Next, Progress};
 
@@ -67,7 +70,7 @@ const BACK_RECT: Rect = Rect { x: OFFSCREEN_X, y: 0.0, w: 1000.0, h: 700.0 };
 /// Больше этого размера и сдвига не принимаем: страница не может прислать разумный прямоугольник крупнее любого экрана.
 const MAX_SIDE: f64 = 16000.0;
 
-/// Прямоугольник в CSS-пикселях относительно левого верхнего угла страницы (она занимает всю клиентскую область окна).
+/// Прямоугольник в физических пикселях (страница шлёт CSS-пиксели, мост умножает на devicePixelRatio, как у вкладок-сайтов) относительно левого верхнего угла страницы (она занимает всю клиентскую область окна).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Rect {
     pub x: f64,
@@ -224,6 +227,8 @@ fn auto_init_script() -> String {
 #[derive(Debug, Clone, PartialEq)]
 pub enum Cmd {
     Show(Rect),
+    /// «Окна» под кнопки нижнего ряда.
+    Holes(Vec<Hole>),
     Hide,
     Home,
     Reload,
@@ -305,7 +310,7 @@ impl ClaudeBridge {
     }
 
     pub fn is_sync_method(m: &str) -> bool {
-        matches!(m, "claudeSelect" | "claudeRemove" | "claudeShow" | "claudeHide" | "claudeHome" | "claudeReload" | "claudeGetState"
+        matches!(m, "claudeSelect" | "claudeRemove" | "claudeShow" | "claudeHoles" | "claudeHide" | "claudeHome" | "claudeReload" | "claudeGetState"
             | "claudeSetAuto" | "claudeArm" | "claudeDisarm" | "claudeSendNow")
             || Self::is_task_method(m)
     }
@@ -465,6 +470,12 @@ impl ClaudeBridge {
                 }
                 None => Err("claudeShow: нужны left, top, width, height (числа, размер больше нуля)".to_string()),
             },
+            "claudeHoles" => {
+                let spec = args.first().and_then(Value::as_str).unwrap_or("");
+                let k = args.get(1).and_then(Value::as_f64).unwrap_or(1.0);
+                (self.send)(Cmd::Holes(holes::parse(spec, k)));
+                Ok(Value::Bool(true))
+            }
             "claudeHide" => {
                 (self.send)(Cmd::Hide);
                 Ok(Value::Null)
@@ -525,14 +536,15 @@ const CLAUDE_SCRIPT: &str = r#"
     if (x.status !== 200) throw new Error("мост " + method + ": код " + x.status);
     return JSON.parse(x.responseText).r;
   }
-  // Только то, что умеет оболочка на этом шаге. Методы, которых здесь нет (claudeHoles, claudeTaskFile*, fixit.zip, ...), claudetab.js проверяет
+  // Только то, что умеет оболочка на этом шаге. Методы, которых здесь нет (claudeTaskFile*, fixit.zip, ...), claudetab.js проверяет
   // через typeof и сам отключает.
   window.LifeTrackerWinClaude = {
     platform: "windows",
     claudeTabsSupported: function () { return true; },
     claudeSelect: function (id) { return !!call("claudeSelect", [id]); },
     claudeRemove: function (id) { call("claudeRemove", [id]); },
-    claudeShow: function (l, t, w, h) { call("claudeShow", [l, t, w, h]); },
+    claudeShow: function (l, t, w, h) { var k = window.devicePixelRatio || 1; call("claudeShow", [l * k, t * k, w * k, h * k]); },
+    claudeHoles: function (spec) { return !!call("claudeHoles", [String(spec || ""), window.devicePixelRatio || 1]); },
     claudeHide: function () { call("claudeHide", []); },
     claudeHome: function () { call("claudeHome", []); },
     claudeReload: function () { call("claudeReload", []); },
@@ -584,8 +596,8 @@ pub fn init_script(token: &str) -> String {
 
 fn to_wry(r: Rect) -> wry::Rect {
     wry::Rect {
-        position: wry::dpi::LogicalPosition::new(r.x, r.y).into(),
-        size: wry::dpi::LogicalSize::new(r.w, r.h).into(),
+        position: wry::dpi::PhysicalPosition::new(r.x, r.y).into(),
+        size: wry::dpi::PhysicalSize::new(r.w, r.h).into(),
     }
 }
 
@@ -611,6 +623,7 @@ pub struct Panel {
     tabs: HashMap<String, Tab>,
     cur: String,
     last: Option<Rect>,
+    holes: Vec<Hole>,
     hidden: bool,
     /// Вкладки с автоотправкой и с незаконченной работой уже подняты после запуска.
     restored: bool,
@@ -638,13 +651,17 @@ fn chat_url(path: Option<&str>) -> String {
 impl Panel {
     pub fn new(state: Arc<Mutex<State>>, hub: Arc<Mutex<Hub>>, base: PathBuf) -> Panel {
         purge_marked(&base);
-        Panel { state, hub, base, tabs: HashMap::new(), cur: MAIN_ID.to_string(), last: None, hidden: true, restored: false,
+        Panel { state, hub, base, tabs: HashMap::new(), cur: MAIN_ID.to_string(), last: None, holes: Vec::new(), hidden: true, restored: false,
             health: HashMap::new(), dead: HashSet::new(), offline: Arc::default(), net_checked: 0, blocked: false }
     }
 
     pub fn apply(&mut self, window: &tao::window::Window, cmd: Cmd) {
         match cmd {
             Cmd::Show(r) => self.show(window, r),
+            Cmd::Holes(h) => {
+                self.holes = h;
+                self.cut(window);
+            }
             Cmd::Hide => self.hide(),
             Cmd::Home => {
                 if let Some(t) = self.tabs.get(&self.cur) {
@@ -795,12 +812,13 @@ impl Panel {
             if let (Some(t), Some(r)) = (self.tabs.get(id), self.last) {
                 let _ = t.view.set_bounds(to_wry(r));
                 self.set_shown(true);
+                self.cut(window);
             }
         }
     }
 
     /// Нет сети, а страница на экране так и не загрузилась: вместо страницы ошибки браузера показать предупреждение.
-    fn watch_network(&mut self, now: i64) {
+    fn watch_network(&mut self, window: &tao::window::Window, now: i64) {
         let Some(t) = self.tabs.get(&self.cur) else { return };
         let loaded = page_loaded(&t.host.lock().unwrap_or_else(|e| e.into_inner()));
         if !loaded && !self.hidden && now - self.net_checked >= NET_CHECK_MS {
@@ -822,6 +840,7 @@ impl Panel {
         }
         let cur = self.cur.clone();
         self.set_warn(&cur, block.then_some(WARN_OFFLINE));
+        self.cut(window);
     }
 
     fn add(&mut self, id: String, tab: Tab) {
@@ -848,7 +867,7 @@ impl Panel {
         }
         let now = now_ms();
         self.watch(window, now);
-        self.watch_network(now);
+        self.watch_network(window, now);
         keep_awake(claude_hub::lock(&self.hub).runs.working());
         let (preps, ready) = {
             let mut h = claude_hub::lock(&self.hub);
@@ -1016,6 +1035,14 @@ impl Panel {
             }
         }
         self.set_shown(!self.blocked);
+        self.cut(window);
+    }
+
+    /// Вырезать окна в той вкладке, что сейчас на экране.
+    fn cut(&self, window: &tao::window::Window) {
+        if let Some(r) = self.last.filter(|_| !self.hidden && !self.blocked && self.tabs.contains_key(&self.cur)) {
+            holes::apply(window, r, &self.holes);
+        }
     }
 
     fn hide(&mut self) {
@@ -1234,7 +1261,7 @@ mod tests {
         let (b, log) = bridge_with_log();
         assert!(b.handle_sync("claudeShow", &[json!("x")]).is_err());
         assert!(b.handle_sync("claudeShow", &[json!(0), json!(0), json!(0), json!(0)]).is_err());
-        assert!(b.handle_sync("claudeHoles", &[]).is_err());
+        assert!(b.handle_sync("claudeAttachRepo", &[]).is_err());
         assert!(log.lock().unwrap().is_empty());
     }
 
@@ -1275,10 +1302,10 @@ mod tests {
 
     #[test]
     fn sync_method_names() {
-        for m in ["claudeShow", "claudeHide", "claudeHome", "claudeReload", "claudeGetState"] {
+        for m in ["claudeShow", "claudeHoles", "claudeHide", "claudeHome", "claudeReload", "claudeGetState"] {
             assert!(ClaudeBridge::is_sync_method(m), "{m}");
         }
-        for m in ["claudeHoles", "claudeAttachRepo", "musicList", "ntGet", "tfList"] {
+        for m in ["claudeAttachRepo", "musicList", "ntGet", "tfList"] {
             assert!(!ClaudeBridge::is_sync_method(m), "{m}");
         }
     }
@@ -1287,11 +1314,11 @@ mod tests {
     fn init_script_has_token_and_only_known_methods() {
         let s = init_script("TOK123");
         assert!(s.contains("\"TOK123\"") && !s.contains("__LT_TOKEN__"));
-        for m in ["claudeShow", "claudeHide", "claudeHome", "claudeReload", "claudeGetState"] {
+        for m in ["claudeShow", "claudeHoles", "claudeHide", "claudeHome", "claudeReload", "claudeGetState"] {
             assert!(s.contains(m), "{m}");
         }
         // методов вкладок и очередей в объекте на этом шаге нет (в комментарии скрипта они названы, но не определены)
-        for m in ["claudeHoles:", "claudeAttachRepo:"] {
+        for m in ["claudeAttachRepo:"] {
             assert!(!s.contains(m), "{m}");
         }
     }

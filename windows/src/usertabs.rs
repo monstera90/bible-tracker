@@ -1,3 +1,4 @@
+// Версия: 1.1 (21.12) — сайт растянут под кнопки нижнего ряда, в местах кнопок «окна» (utabHoles, holes.rs). Откат: usertabs.rs 1.0.
 // Версия: 1.0 (21.12) — вкладки-сайты ряда «Интернет» и кнопка «+» на Windows. Аналог UserTabs.kt (базовая часть): показ, скрытие,
 // переход по адресу, обновление, удаление, запоминание страницы. Страница (usertabs.js) зовёт синхронный мост window.LifeTrackerWinUtab.
 // Откат: убрать mod usertabs и всё с ним связанное из main.rs (вернуть main.rs 1.15).
@@ -15,6 +16,7 @@ use wry::{PageLoadEvent, WebContext, WebView, WebViewBuilder};
 
 use crate::claude::{is_allowed_navigation, parse_rect, safe_id, Rect};
 use crate::claude_health::write_atomic;
+use crate::holes::{self, Hole};
 
 const PROFILE_DIR: &str = "sites";
 const SAVED_FILE: &str = "sites.json";
@@ -47,6 +49,7 @@ const BRIDGE_SCRIPT: &str = r#"
     platform: "windows",
     utabShow: function (id, home, l, t, w, h) { var k = window.devicePixelRatio || 1; call("utabShow", [id, home, l * k, t * k, w * k, h * k]); },
     utabHide: function () { call("utabHide", []); },
+    utabHoles: function (spec) { return !!call("utabHoles", [String(spec || ""), window.devicePixelRatio || 1]); },
     utabGo: function (id, url) { call("utabGo", [id, url]); },
     utabReload: function (id) { call("utabReload", [id]); },
     utabRemove: function (id) { call("utabRemove", [id]); },
@@ -64,6 +67,7 @@ pub fn init_script(token: &str) -> String {
 pub enum Cmd {
     Show(String, String, Rect),
     Hide,
+    Holes(Vec<Hole>),
     Go(String, String),
     Reload(String),
     Remove(String),
@@ -132,7 +136,7 @@ impl UtabBridge {
     }
 
     pub fn is_sync_method(m: &str) -> bool {
-        matches!(m, "utabShow" | "utabHide" | "utabGo" | "utabReload" | "utabRemove" | "utabGetState")
+        matches!(m, "utabShow" | "utabHide" | "utabHoles" | "utabGo" | "utabReload" | "utabRemove" | "utabGetState")
     }
 
     pub fn handle_sync(&self, method: &str, args: &[Value]) -> Result<Value, String> {
@@ -140,6 +144,12 @@ impl UtabBridge {
             self.shared.lock().shown = None;
             (self.send)(Cmd::Hide);
             return Ok(Value::Null);
+        }
+        if method == "utabHoles" {
+            let spec = args.first().and_then(Value::as_str).unwrap_or("");
+            let k = args.get(1).and_then(Value::as_f64).unwrap_or(1.0);
+            (self.send)(Cmd::Holes(holes::parse(spec, k)));
+            return Ok(Value::Bool(true));
         }
         let id = args.first().and_then(Value::as_str).and_then(safe_id).ok_or("негодный id вкладки")?;
         match method {
@@ -196,6 +206,7 @@ impl UtabBridge {
             shared: Arc::clone(&self.shared),
             current: None,
             rect: None,
+            holes: Vec::new(),
         }
     }
 }
@@ -218,6 +229,7 @@ pub struct Panel {
     shared: Arc<Shared>,
     current: Option<String>,
     rect: Option<Rect>,
+    holes: Vec<Hole>,
 }
 
 impl Panel {
@@ -225,6 +237,10 @@ impl Panel {
         match cmd {
             Cmd::Show(id, home, r) => self.show(window, id, &home, r),
             Cmd::Hide => self.hide(),
+            Cmd::Holes(h) => {
+                self.holes = h;
+                self.cut(window);
+            }
             Cmd::Go(id, url) => {
                 if let Some(v) = self.views.get(&id) {
                     let _ = v.load_url(&url);
@@ -267,6 +283,7 @@ impl Panel {
         self.rect = Some(r);
         if let Some(v) = self.views.get(&id) {
             let _ = v.set_bounds(to_wry(r));
+            self.cut(window);
             return;
         }
         // замок отпускается до создания WebView2: оно крутит цикл сообщений и зовёт обработчики
@@ -275,12 +292,20 @@ impl Panel {
         match self.create(window, &id, &url, r) {
             Ok(v) => {
                 self.views.insert(id, v);
+                self.cut(window);
             }
             Err(e) => {
                 if let Some(p) = self.shared.lock().pages.get_mut(&id) {
                     p.error = e;
                 }
             }
+        }
+    }
+
+    /// Вырезать окна в той вкладке, что сейчас на экране.
+    fn cut(&self, window: &tao::window::Window) {
+        if let (Some(r), true) = (self.rect, self.current.as_ref().is_some_and(|id| self.views.contains_key(id))) {
+            holes::apply(window, r, &self.holes);
         }
     }
 

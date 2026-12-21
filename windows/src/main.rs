@@ -1,5 +1,6 @@
 // Версия: 1.18 (21.12)
 // Версия: 1.16 (21.12) — вкладки-сайты ряда «Интернет» (usertabs.rs, window.LifeTrackerWinUtab); буфер обмена для кругового меню. Откат: main.rs 1.15 (и Cargo.toml 0.10.0).
+// Версия: 1.16 (21.12) — holes.rs: «окна» под кнопки нижнего ряда на вкладках Claude и «Интернет». Откат: main.rs 1.15.
 // Версия: 1.15 (21.12) — этап 6, шаг 6: claude_health.rs; без WebView2 — окно с объяснением вместо тихого выхода. Откат: main.rs 1.14.
 // Версия: 1.14 (21.12) — этап 6, шаг 5: autocommit.rs, github.rs, claude_files.rs. Откат: main.rs 1.11 (вместе с claude.rs 1.3).
 // Версия: 1.11 (21.12) — этап 6: запуски агента (agent_runs.rs), отправка задач и очередь (claude_hub.rs, claude_task.rs). Откат: main.rs 1.10 (вместе с claude.rs 1.2).
@@ -41,6 +42,7 @@ mod claude_queue;
 mod claude_task;
 mod fullscreen;
 mod github;
+mod holes;
 mod instance;
 mod lansync;
 mod lanwire;
