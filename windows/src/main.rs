@@ -1,3 +1,4 @@
+// Версия: 1.12 (21.12) — этап 6, шаг 5: autocommit.rs, github.rs, claude_files.rs. Откат: main.rs 1.11 (вместе с claude.rs 1.3).
 // Версия: 1.11 (21.12) — этап 6: запуски агента (agent_runs.rs), отправка задач и очередь (claude_hub.rs, claude_task.rs). Откат: main.rs 1.10 (вместе с claude.rs 1.2).
 // Версия: 1.10 (21.12) — этап 6, шаг 3: подключены модули claude_queue.rs, agent_schedule.rs, scheduled_send.rs (компилируются, их тесты идут в cargo test); вызовы из моста — шаг 4. Откат: main.rs 1.9.
 // Версия: 1.9 (21.12) — этап 6, шаг 4 (часть 1): настройки автоотправки Claude поднимаются при запуске, поток опроса вкладок (claude.rs 1.2). Откат: main.rs 1.8 (вместе с claude.rs 1.1 и Cargo.toml 0.7.0).
@@ -26,11 +27,14 @@
 mod agent_runs;
 mod agent_schedule;
 mod assets;
+mod autocommit;
 mod bridge;
 mod claude;
+mod claude_files;
 mod claude_hub;
 mod claude_queue;
 mod claude_task;
+mod github;
 mod instance;
 mod lansync;
 mod lanwire;

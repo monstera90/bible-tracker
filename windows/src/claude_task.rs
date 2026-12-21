@@ -1,3 +1,4 @@
+// Версия: 1.1 (21.12) — задачи swipeglide (fixit.zip) и файлы / видео задачи ({ref}). Откат: claude_task.rs 1.0.
 // Версия: 1.0 (21.12) — этап 6, шаг 4: подготовка задачи (архив репозитория, картинки) и ход отправки в чат тем же send_task.js, что в APK.
 // Перенос ClaudeTask.kt и части ClaudeTab.kt. Само окно (WebView2) — в claude.rs.
 use std::path::Path;
@@ -26,6 +27,7 @@ pub struct Prep {
     pub tab: String,
     pub text: String,
     pub plain: bool,
+    pub fixit: bool,
     pub resume_path: Option<String>,
     pub images: String,
 }
@@ -62,33 +64,42 @@ pub fn base64_encode(data: &[u8]) -> String {
 }
 
 /// Картинки от страницы: JSON-массив [{name, mime, b64}].
-pub fn parse_images(raw: &str) -> Result<Vec<Attach>, String> {
+pub fn parse_images(raw: &str, dir: &Path) -> Result<Vec<Attach>, String> {
     if raw.trim().is_empty() {
         return Ok(Vec::new());
     }
     let arr: Vec<Value> = serde_json::from_str(raw).map_err(|_| "список картинок повреждён".to_string())?;
     let mut out = Vec::new();
     let mut total = 0;
+    let mut file_total = 0;
     for (i, v) in arr.iter().take(MAX_IMAGES).enumerate() {
-        if v.get("ref").is_some() {
-            return Err("файлы задачи на Windows пока не отправляются".to_string());
-        }
-        let b64 = v.get("b64").and_then(Value::as_str).unwrap_or("");
-        let bytes = crate::taskfiles::base64_decode(b64).ok_or("картинка повреждена")?;
+        let file = v.get("ref").and_then(Value::as_str);
+        let bytes = match file {
+            Some(r) => crate::claude_files::read(dir, r)?,
+            None => crate::taskfiles::base64_decode(v.get("b64").and_then(Value::as_str).unwrap_or("")).ok_or("картинка повреждена")?,
+        };
         if bytes.is_empty() {
             continue;
         }
-        total += bytes.len();
-        if bytes.len() > MAX_IMAGE || total > MAX_IMAGES_TOTAL {
-            return Err("картинки слишком большие".to_string());
+        if file.is_some() {
+            file_total += bytes.len();
+            if file_total > crate::claude_files::MAX_TOTAL {
+                return Err("файлы слишком большие".to_string());
+            }
+        } else {
+            total += bytes.len();
+            if bytes.len() > MAX_IMAGE || total > MAX_IMAGES_TOTAL {
+                return Err("картинки слишком большие".to_string());
+            }
         }
-        let mime = v.get("mime").and_then(Value::as_str).filter(|m| m.starts_with("image/")).unwrap_or("image/png").to_string();
+        let mime = v.get("mime").and_then(Value::as_str).filter(|m| file.is_some() || m.starts_with("image/"))
+            .unwrap_or(if file.is_some() { "application/octet-stream" } else { "image/png" }).to_string();
         let raw_name = v.get("name").and_then(Value::as_str).unwrap_or("");
         let mut name: String = raw_name.chars().map(|c| if c.is_control() || "\\/:*?\"<>|".contains(c) { '_' } else { c }).take(120).collect();
         if name.trim().is_empty() {
             name = format!("image{}", i + 1);
         }
-        if !name.contains('.') {
+        if file.is_none() && !name.contains('.') {
             name.push_str(if mime == "image/jpeg" { ".jpg" } else { ".png" });
         }
         out.push(Attach { name, mime, bytes });
@@ -96,12 +107,12 @@ pub fn parse_images(raw: &str) -> Result<Vec<Attach>, String> {
     Ok(out)
 }
 
-fn download_repo(dir: &Path, req: &str) -> Result<Vec<u8>, String> {
+fn download_repo(dir: &Path, req: &str, url: &str) -> Result<Vec<u8>, String> {
     let file = dir.join(format!("{req}.zip"));
     let mut last = String::new();
     for delay in [0u64, 4, 12, 30] {
         std::thread::sleep(std::time::Duration::from_secs(delay));
-        match crate::net::download_file(REPO_URL, &file, MAX_ZIP, None, &mut |_, _| {}) {
+        match crate::net::download_file(url, &file, MAX_ZIP, None, &mut |_, _| {}) {
             Ok(()) => {
                 let bytes = std::fs::read(&file).map_err(|e| e.to_string());
                 let _ = std::fs::remove_file(&file);
@@ -116,8 +127,17 @@ fn download_repo(dir: &Path, req: &str) -> Result<Vec<u8>, String> {
 
 /// Скачать архив и разобрать картинки. Блокирует поток.
 pub fn prepare(dir: &Path, prep: Prep) -> Result<Job, String> {
-    let images = parse_images(&prep.images).map_err(|e| format!("не удалось принять картинки задачи: {e}"))?;
-    let zip = if prep.plain { None } else { Some(download_repo(dir, &prep.req).map_err(|e| format!("не удалось скачать репозиторий: {e}"))?) };
+    let images = parse_images(&prep.images, dir).map_err(|e| format!("не удалось принять картинки задачи: {e}"))?;
+    let zip = if prep.plain {
+        None
+    } else {
+        let url = if prep.fixit {
+            crate::autocommit::Settings::load(dir).fixit_url().ok_or("не заданы owner и repo для fixit.zip")?
+        } else {
+            REPO_URL.to_string()
+        };
+        Some(download_repo(dir, &prep.req, &url).map_err(|e| format!("не удалось скачать репозиторий: {e}"))?)
+    };
     Ok(Job { prep, zip, images })
 }
 
@@ -133,8 +153,8 @@ pub fn upload_scripts(job: &Job, attempt: &str) -> Vec<String> {
     }
     let images: Vec<Value> = job.images.iter().map(|a| json!({ "name": a.name, "type": a.mime })).collect();
     let cfg = json!({
-        "reqId": job.prep.req, "text": job.prep.text, "name": if job.zip.is_some() { ZIP_NAME } else { "" },
-        "plain": job.prep.plain, "fixit": false, "resume": job.prep.resume_path.is_some(), "images": images, "attempt": attempt,
+        "reqId": job.prep.req, "text": job.prep.text, "name": if job.zip.is_none() { "" } else if job.prep.fixit { "swipeglide-main.zip" } else { ZIP_NAME },
+        "plain": job.prep.plain, "fixit": job.prep.fixit, "resume": job.prep.resume_path.is_some(), "images": images, "attempt": attempt,
     });
     out.push(format!("window.__ltTaskStart({cfg});"));
     out
@@ -241,10 +261,11 @@ mod tests {
 
     #[test]
     fn images_are_checked() {
-        let a = parse_images(r#"[{"name":"a/b","mime":"image/jpeg","b64":"Zm9v"}]"#).unwrap();
+        let d = Path::new("no-such-dir");
+        let a = parse_images(r#"[{"name":"a/b","mime":"image/jpeg","b64":"Zm9v"}]"#, d).unwrap();
         assert_eq!((a[0].name.as_str(), a[0].bytes.as_slice()), ("a_b.jpg", &b"foo"[..]));
-        assert!(parse_images(r#"[{"ref":"f1"}]"#).is_err());
-        assert!(parse_images("").unwrap().is_empty());
+        assert!(parse_images(r#"[{"ref":"f1"}]"#, d).is_err());
+        assert!(parse_images("", d).unwrap().is_empty());
     }
 
     #[test]

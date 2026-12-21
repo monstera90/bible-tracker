@@ -1,9 +1,23 @@
+// Версия: 1.1 (21.12) — запуски знают о коммите fix.zip (begin_fix / end_fix), автопродление после лимита (renew_due). Откат: agent_runs.rs 1.0.
 // Версия: 1.0 (21.12) — этап 6: запуски агента из этапа 5 (часть AgentRuns.kt): кто занят, держится ли очередь fix.zip, закончил ли агент.
 // Коммита fix.zip на Windows ещё нет: запуск fix.zip после отправки держит агента и очередь, пока человек не нажмёт «не ждать» (release_waiting).
 use serde::{Deserialize, Serialize};
 
 pub const STEP_REPO: u8 = 1;
 pub const STEP_THINK: u8 = 2;
+pub const STEP_COMMIT: u8 = 3;
+const RENEW_GRACE_MS: i64 = 2 * 60_000;
+const RENEW_SETTLE_MS: i64 = 20_000;
+const RENEW_RELOAD_RETRY_MS: i64 = 5 * 60_000;
+const RENEW_SEND_RETRY_MS: i64 = 60_000;
+const RENEW_MAX: u32 = 6;
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Renew {
+    No,
+    Reload,
+    Send,
+}
 /// Начало ошибки send_task.js: задача не ушла из-за окна лимита.
 const TOKENS_SEND_PREFIX: &str = "токены кончились: ";
 const STALE_MS: i64 = 45 * 60_000;
@@ -52,6 +66,9 @@ pub struct Run {
     gen_since_resume: bool,
     fruitless: bool,
     resume_at: i64,
+    renew_tries: u32,
+    renew_at: i64,
+    renew_sent: bool,
 }
 
 impl Run {
@@ -65,8 +82,8 @@ impl Run {
         !self.released
             && match self.state {
                 St::Run => true,
-                // Автопродления, как в APK, здесь нет: после снятия лимита агент снова свободен.
-                St::NoTokens => now < self.resume_at,
+                // ещё две минуты после снятия лимита агент занят: за это время уходит автопродление
+                St::NoTokens => now < self.resume_at + RENEW_GRACE_MS,
                 St::Next | St::Ask => now - self.finished_at < STOP_HOLD_MS,
                 _ => false,
             }
@@ -85,6 +102,9 @@ impl Run {
         self.resumed_at = now;
         self.gen_since_resume = false;
         self.resume_at = 0;
+        self.renew_tries = 0;
+        self.renew_at = 0;
+        self.renew_sent = false;
     }
 }
 
@@ -174,6 +194,8 @@ impl Runs {
         }
         r.resume_at = if tokens { resume_time(reset_at, now) } else { 0 };
         r.end(if tokens { St::NoTokens } else { St::Next }, now);
+        r.renew_tries = 0;
+        r.renew_at = 0;
         (tokens && !r.plain).then(|| r.req.clone())
     }
 
@@ -192,6 +214,74 @@ impl Runs {
         if let Some(r) = self.list.iter_mut().find(|r| r.tab == tab && r.state == St::Next) {
             r.resume(now);
         }
+    }
+
+    /// Лимит должен был сняться: сначала перезагрузить чат, если плашка ещё на странице, иначе отправить «Дальше».
+    pub fn renew_due(&mut self, tab: &str, kind: &str, in_chat: bool, now: i64) -> Renew {
+        let Some(r) = self.list.iter_mut().find(|r| r.tab == tab && r.state == St::NoTokens && !r.released && r.resume_at > 0) else { return Renew::No };
+        if now < r.resume_at || r.renew_tries >= RENEW_MAX {
+            return Renew::No;
+        }
+        let gap = if r.renew_sent { RENEW_SEND_RETRY_MS } else { RENEW_SETTLE_MS };
+        if r.renew_at != 0 && now - r.renew_at < gap {
+            return Renew::No;
+        }
+        let out = if kind == "tokens" {
+            if r.renew_at != 0 && now - r.renew_at < RENEW_RELOAD_RETRY_MS {
+                return Renew::No;
+            }
+            Renew::Reload
+        } else if in_chat {
+            Renew::Send
+        } else {
+            return Renew::No; // не в чате: «Дальше» ушло бы в новый диалог
+        };
+        r.renew_at = now;
+        r.renew_sent = out == Renew::Send;
+        r.renew_tries += 1;
+        out
+    }
+
+    /// Пришёл fix.zip / fixit.zip: запуск переходит на коммит. Возвращает id задачи.
+    pub fn begin_fix(&mut self, tab: &str, hint: Option<&str>, fixit: bool, now: i64) -> Option<String> {
+        let open = |r: &Run| !r.plain && !r.released && r.fixit == fixit && r.state != St::Done;
+        let i = hint
+            .and_then(|h| self.list.iter().rposition(|r| open(r) && r.req == h))
+            .or_else(|| self.list.iter().rposition(|r| open(r) && r.tab == tab))?;
+        let r = &mut self.list[i];
+        r.state = St::Run;
+        r.step = STEP_COMMIT;
+        r.finished_at = 0;
+        r.changed_at = now;
+        Some(r.req.clone())
+    }
+
+    pub fn end_fix(&mut self, req: &str, ok: bool, now: i64) {
+        let Some(i) = self.list.iter().rposition(|r| r.req == req && !r.plain && r.step == STEP_COMMIT) else { return };
+        self.list[i].end(if ok { St::Done } else { St::Error }, now);
+        if ok {
+            // архив в репозитории: прежние незакоммиченные запуски этой вкладки очередь больше не держат
+            let (tab, fixit) = (self.list[i].tab.clone(), self.list[i].fixit);
+            for r in self.list.iter_mut().filter(|r| r.tab == tab && r.fixit == fixit && r.state == St::Error) {
+                r.released = true;
+            }
+        }
+    }
+
+    /// Ждёт ли вкладка архив: Some(fixit).
+    pub fn awaiting_fix(&self, tab: &str) -> Option<bool> {
+        self.list.iter().rev().find(|r| r.tab == tab && !r.plain && !r.released && r.state != St::Done).map(|r| r.fixit)
+    }
+
+    /// Отправка не состоялась (нет сети): запуска как будто не было.
+    pub fn drop_req(&mut self, req: &str) {
+        if let Some(i) = self.list.iter().rposition(|r| r.req == req && r.state == St::Run) {
+            self.list.remove(i);
+        }
+    }
+
+    pub fn working(&self) -> bool {
+        self.list.iter().any(|r| r.state == St::Run && !r.released)
     }
 
     /// Задачу отправляют заново: прежняя остановка больше не держит агента и очередь.
@@ -269,6 +359,21 @@ mod tests {
         assert!(r.fix_busy(false, 100_001));
         assert_eq!(r.release_waiting(100_002, |x| !x.plain), 1);
         assert!(!r.fix_busy(false, 100_003) && !r.tab_busy("main", 100_003));
+    }
+
+    #[test]
+    fn renew_after_limit_then_commit() {
+        let mut r = Runs::default();
+        r.start("main", "a", false, 0);
+        r.task_result("a", true, "", 1);
+        r.page_state("main", "tokens", false, 1_000_000, 2);
+        let at = 1_000_000 + RENEW_AFTER_MS;
+        assert_eq!(r.renew_due("main", "tokens", true, at - 1), Renew::No);
+        assert_eq!(r.renew_due("main", "tokens", true, at), Renew::Reload);
+        assert_eq!(r.renew_due("main", "", true, at + RENEW_SETTLE_MS), Renew::Send);
+        assert_eq!(r.begin_fix("main", None, false, at + 30_000).as_deref(), Some("a"));
+        r.end_fix("a", true, at + 40_000);
+        assert!(!r.tab_busy("main", at + 40_001) && !r.fix_busy(false, at + 40_001));
     }
 
     #[test]

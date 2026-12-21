@@ -1,3 +1,4 @@
+// Версия: 1.1 (21.12) — коммит fix.zip / fixit.zip, задачи swipeglide, ожидание сети (задача из очереди не теряется), автопродление. Откат: claude_hub.rs 1.0.
 // Версия: 1.0 (21.12) — этап 6, шаг 4: состояние отправки задач — очередь, запуски агента, отправка по часам, перерывы, итоги для страницы.
 // Всё, что не требует окна: им пользуются и мост (поток протокола), и Panel (поток окна). Файлы — в папке claude/.
 use std::collections::{HashMap, HashSet};
@@ -9,6 +10,7 @@ use serde_json::{json, Value};
 
 use crate::agent_runs::Runs;
 use crate::agent_schedule;
+use crate::autocommit::{self, Settings};
 use crate::claude_queue::{self, Queue};
 use crate::claude_task::{self, Job, Prep};
 use crate::scheduled_send::Store;
@@ -16,6 +18,14 @@ use crate::scheduled_send::Store;
 const MAX_TEXT: usize = 100_000;
 const MAX_CHATS: usize = 200;
 const MAX_STOPS: usize = 50;
+const NET_RETRY_MS: i64 = 30_000;
+
+/// Есть ли связь с GitHub. Блокирует поток до нескольких секунд: не звать из потока окна.
+pub fn online() -> bool {
+    use std::net::ToSocketAddrs;
+    let Ok(addrs) = ("github.com", 443).to_socket_addrs() else { return false };
+    addrs.take(3).any(|a| std::net::TcpStream::connect_timeout(&a, std::time::Duration::from_secs(4)).is_ok())
+}
 
 pub fn now_ms() -> i64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0)
@@ -29,6 +39,7 @@ pub struct Task<'a> {
     pub images: &'a str,
     pub plain: bool,
     pub resume: bool,
+    pub fixit: bool,
 }
 
 pub struct Hub {
@@ -48,6 +59,16 @@ pub struct Hub {
     /// Подготовленные задачи, ждущие окна.
     pub outbox: Vec<Job>,
     saved: HashMap<&'static str, String>,
+    pub ac: Settings,
+    pub has_token: bool,
+    commits: Vec<Value>,
+    /// Чаты обычных задач: fix.zip из них не коммитится.
+    plain_chats: Vec<String>,
+    /// Открытый адрес и состояние чата по вкладкам.
+    pub paths: HashMap<String, String>,
+    pub kinds: HashMap<String, String>,
+    pub fix_seq: HashMap<String, i64>,
+    net_until: i64,
 }
 
 impl Default for Hub {
@@ -56,6 +77,8 @@ impl Default for Hub {
             dir: None, queue: Queue::default(), runs: Runs::default(), sched: Store::default(), days: agent_schedule::default_days(),
             tabs: Vec::new(), chats: Vec::new(), images: HashMap::new(), results: Vec::new(), stops: Vec::new(),
             in_flight: HashSet::new(), outbox: Vec::new(), saved: HashMap::new(),
+            ac: Settings::default(), has_token: false, commits: Vec::new(), plain_chats: Vec::new(), paths: HashMap::new(),
+            kinds: HashMap::new(), fix_seq: HashMap::new(), net_until: 0,
         }
     }
 }
@@ -82,6 +105,11 @@ impl Hub {
         self.tabs = serde_json::from_str(&read(dir, "tabs.json")).unwrap_or_default();
         self.chats = serde_json::from_str(&read(dir, "chats.json")).unwrap_or_default();
         self.stops = serde_json::from_str(&read(dir, "stops.json")).unwrap_or_default();
+        self.ac = Settings::load(dir);
+        self.has_token = !autocommit::token(dir).is_empty();
+        self.commits = serde_json::from_str(&read(dir, "commits.json")).unwrap_or_default();
+        self.plain_chats = serde_json::from_str(&read(dir, "plain.json")).unwrap_or_default();
+        crate::claude_files::purge_old(dir);
         self.dir = Some(dir.to_path_buf());
     }
 
@@ -96,6 +124,8 @@ impl Hub {
             ("tabs.json", json!(self.tabs).to_string()),
             ("chats.json", json!(self.chats).to_string()),
             ("stops.json", json!(self.stops).to_string()),
+            ("commits.json", json!(self.commits).to_string()),
+            ("plain.json", json!(self.plain_chats).to_string()),
         ];
         for (name, data) in files {
             if self.saved.get(name) != Some(&data) && std::fs::write(dir.join(name), &data).is_ok() {
@@ -135,6 +165,58 @@ impl Hub {
         self.chats.drain(..extra);
     }
 
+    pub fn remember_plain(&mut self, path: &str) {
+        if path.starts_with("/chat/") && !self.plain_chats.iter().any(|p| p == path) {
+            self.plain_chats.push(path.into());
+            let extra = self.plain_chats.len().saturating_sub(MAX_CHATS);
+            self.plain_chats.drain(..extra);
+        }
+    }
+
+    // ---------- автокоммит ----------
+
+    fn in_plain_chat(&self, tab: &str) -> bool {
+        self.paths.get(tab).is_some_and(|p| self.plain_chats.contains(p))
+    }
+
+    /// Забирать ли скачивание этой вкладки в коммит.
+    pub fn commit_wanted(&mut self, tab: &str, fixit: bool) -> bool {
+        self.has_token && self.ac.project(fixit).enabled && !self.in_plain_chat(tab)
+    }
+
+    /// Настройка для auto_fix.js вкладки.
+    pub fn fix_cfg_js(&mut self, tab: &str) -> String {
+        let awaiting = self.runs.awaiting_fix(tab);
+        let fixit = awaiting.unwrap_or(false);
+        let enabled = self.commit_wanted(tab, fixit);
+        format!("window.__ltFixCfg={};", json!({ "enabled": enabled, "waiting": awaiting.is_some(), "fixit": fixit }))
+    }
+
+    pub fn save_project(&mut self, fixit: bool, owner: &str, repo: &str, branch: &str, enabled: bool) -> bool {
+        let p = self.ac.project(fixit);
+        p.owner = owner.trim().into();
+        p.repo = repo.trim().into();
+        p.branch = Some(branch.trim()).filter(|b| !b.is_empty()).unwrap_or("main").into();
+        p.enabled = enabled;
+        self.ac.store(&self.work_dir())
+    }
+
+    pub fn set_token(&mut self, value: &str) -> bool {
+        let dir = self.work_dir();
+        let done = autocommit::set_token(&dir, value);
+        self.has_token = !autocommit::token(&dir).is_empty();
+        done
+    }
+
+    pub fn record(&mut self, fixit: bool, status: &str, text: &str) {
+        self.ac.project(fixit).last = autocommit::Last { time: now_ms(), status: status.into(), text: text.into() };
+        self.ac.store(&self.work_dir());
+    }
+
+    pub fn take_commits(&mut self) -> String {
+        Value::Array(std::mem::take(&mut self.commits)).to_string()
+    }
+
     // ---------- отправка ----------
 
     fn accepts(t: &Task) -> bool {
@@ -149,12 +231,15 @@ impl Hub {
         if resume && !prep.plain {
             if let Some(c) = self.chats.iter().find(|c| c.0 == prep.req && c.1 == prep.tab) {
                 prep.resume_path = Some(c.2.clone());
-                prep.text = claude_task::RESUME_TEXT.to_string();
+                prep.text = if prep.fixit { claude_task::RESUME_TEXT.replace("fix.zip", "fixit.zip") } else { claude_task::RESUME_TEXT.to_string() };
                 prep.images.clear(); // картинки задачи в том чате уже есть
             }
         }
         self.runs.supersede(&prep.req);
         self.runs.start(&prep.tab, &prep.req, prep.plain, now);
+        if let Some(r) = self.runs.list.last_mut() {
+            r.fixit = prep.fixit;
+        }
         Some(prep)
     }
 
@@ -168,15 +253,17 @@ impl Hub {
     /// Всё, что в очереди может уйти сейчас.
     pub fn pump(&mut self, now: i64) -> Vec<Prep> {
         self.runs.fail_stale(now);
+        if now < self.net_until {
+            return Vec::new();
+        }
         let allowed = agent_schedule::rest_end(&Local, &self.days, now) == 0;
         let runs = &self.runs;
         let ready = self.queue.take_ready(|t| runs.tab_busy(t, now), |f| runs.fix_busy(f, now), allowed);
         let mut out = Vec::new();
         for i in ready {
-            self.queue.finish(&i.id);
             let images = self.images.get(&i.id).cloned().unwrap_or_default();
-            self.drop_images(&i.id);
-            let prep = Prep { req: i.id, tab: i.tab, text: i.text, plain: i.plain, resume_path: None, images };
+            // задача остаётся в очереди (sending), пока не известен итог
+            let prep = Prep { fixit: i.fixit, req: i.id, tab: i.tab, text: i.text, plain: i.plain, resume_path: None, images };
             out.extend(self.begin(prep, i.resume, now));
         }
         out
@@ -184,7 +271,7 @@ impl Hub {
 
     /// В очередь: "sent" | "queued" | "" (не принята).
     pub fn submit(&mut self, t: Task, now: i64) -> (&'static str, Vec<Prep>) {
-        if !Self::accepts(&t) {
+        if !Self::accepts(&t) || (t.fixit && !t.plain && self.ac.fixit_url().is_none()) {
             return ("", Vec::new());
         }
         if self.in_flight.contains(t.req) {
@@ -193,7 +280,7 @@ impl Hub {
         let img = !t.images.trim().is_empty() && t.images.trim() != "[]";
         let item = claude_queue::Item {
             id: t.req.into(), tab: t.tab.into(), plain: t.plain, text: t.text.chars().take(MAX_TEXT).collect(),
-            img, at: now, resume: t.resume, fixit: false, sending: false,
+            img, at: now, resume: t.resume, fixit: t.fixit, sending: false,
         };
         if !self.queue.submit(item) {
             return ("", Vec::new());
@@ -215,7 +302,7 @@ impl Hub {
 
     /// Мимо очереди, расписания и занятости агента (кнопки «отправить сейчас»).
     pub fn send_now(&mut self, t: Task, now: i64) -> (bool, Vec<Prep>) {
-        if !Self::accepts(&t) {
+        if !Self::accepts(&t) || (t.fixit && !t.plain && self.ac.fixit_url().is_none()) {
             return (false, Vec::new());
         }
         self.queue.cancel(t.req);
@@ -223,7 +310,7 @@ impl Hub {
         self.add_tab(t.tab);
         let prep = Prep {
             req: t.req.into(), tab: t.tab.into(), text: t.text.trim().chars().take(MAX_TEXT).collect(),
-            plain: t.plain, resume_path: None, images: t.images.into(),
+            plain: t.plain, fixit: t.fixit && !t.plain, resume_path: None, images: t.images.into(),
         };
         (true, self.begin(prep, t.resume, now).into_iter().collect())
     }
@@ -231,10 +318,24 @@ impl Hub {
     /// Итог отправки: странице и запуску агента.
     pub fn finish_send(&mut self, req: &str, ok: bool, msg: &str, now: i64) {
         self.in_flight.remove(req);
+        self.queue.finish(req);
+        self.drop_images(req);
         self.results.push(json!({ "id": req, "ok": ok, "msg": msg }));
         let extra = self.results.len().saturating_sub(MAX_STOPS);
         self.results.drain(..extra);
         self.runs.task_result(req, ok, msg, now);
+    }
+
+    /// Отправка не удалась. Без сети задача из очереди остаётся в ней и уходит позже.
+    pub fn fail_send(&mut self, req: &str, msg: &str, offline: bool, now: i64) {
+        if offline && self.queue.items.iter().any(|i| i.id == req && i.sending) {
+            self.in_flight.remove(req);
+            self.runs.drop_req(req);
+            self.queue.requeue(req);
+            self.net_until = now + NET_RETRY_MS;
+        } else {
+            self.finish_send(req, false, msg, now);
+        }
     }
 
     pub fn take_results(&mut self) -> String {
@@ -308,9 +409,8 @@ impl Hub {
         let mut preps = Vec::new();
         let mut results = Vec::new();
         for d in self.sched.due(now) {
-            let task = Task { tab: &d.tab, req: &d.id, text: &d.text, images: "", plain: d.plain, resume: false };
-            // fixit.zip на Windows ещё не поддерживается: пустой итог — задача остаётся за страницей
-            let (st, p) = if d.fixit { ("", Vec::new()) } else { self.submit(task, now) };
+            let task = Task { tab: &d.tab, req: &d.id, text: &d.text, images: "", plain: d.plain, resume: false, fixit: d.fixit && !d.plain };
+            let (st, p) = self.submit(task, now);
             preps.extend(p);
             results.push((d, st));
         }
@@ -331,14 +431,52 @@ pub fn dispatch(hub: &Arc<Mutex<Hub>>, preps: Vec<Prep>) {
         std::thread::spawn(move || {
             let (dir, req) = (lock(&hub).work_dir(), prep.req.clone());
             let ready = claude_task::prepare(&dir, prep);
+            let offline = ready.is_err() && !online();
             let mut h = lock(&hub);
             match ready {
                 Ok(job) => h.outbox.push(job),
-                Err(e) => h.finish_send(&req, false, &e, now_ms()),
+                Err(e) => h.fail_send(&req, &e, offline, now_ms()),
             }
             h.save();
         });
     }
+}
+
+/// Вкладка скачала fix.zip / fixit.zip: коммит в отдельном потоке.
+pub fn commit_download(hub: &Arc<Mutex<Hub>>, tab: &str, file: PathBuf, fixit: bool, success: bool) {
+    let (hub, tab) = (Arc::clone(hub), tab.to_string());
+    std::thread::spawn(move || {
+        let label = if fixit { "fixit.zip" } else { "fix.zip" };
+        let (req, project, dir) = {
+            let mut h = lock(&hub);
+            let path = h.paths.get(&tab).cloned().unwrap_or_default();
+            let hint = h.chats.iter().rev().find(|c| c.1 == tab && c.2 == path).map(|c| c.0.clone());
+            let req = h.runs.begin_fix(&tab, hint.as_deref(), fixit, now_ms());
+            (req, h.ac.project(fixit).clone(), h.work_dir())
+        };
+        let result = match std::fs::read(&file) {
+            Ok(bytes) if success => autocommit::process(&bytes, &project, &autocommit::token(&dir), label),
+            _ => Err(format!("не удалось скачать {label}")),
+        };
+        let mut h = lock(&hub);
+        let now = now_ms();
+        if let Some(req) = &req {
+            h.runs.end_fix(req, result.is_ok(), now);
+        }
+        match result {
+            Ok((status, text)) => {
+                h.record(fixit, status, &text);
+                let _ = std::fs::remove_file(&file);
+                if let (Some(req), "ok") = (req, status) {
+                    h.commits.push(json!({ "id": req, "tab": tab, "t": now }));
+                    let extra = h.commits.len().saturating_sub(MAX_STOPS);
+                    h.commits.drain(..extra);
+                }
+            }
+            Err(e) => h.record(fixit, "error", &e), // архив остаётся в claude/dl
+        }
+        h.save();
+    });
 }
 
 #[cfg(test)]
@@ -346,7 +484,7 @@ mod tests {
     use super::*;
 
     fn task<'a>(req: &'a str, tab: &'a str, plain: bool) -> Task<'a> {
-        Task { tab, req, text: "t", images: "[]", plain, resume: false }
+        Task { tab, req, text: "t", images: "[]", plain, resume: false, fixit: false }
     }
 
     #[test]
@@ -360,6 +498,17 @@ mod tests {
         assert!(h.take_results().contains("\"ok\":false"));
         assert_eq!(h.take_results(), "[]");
         assert_eq!(h.submit(task("bad id", "main", true), 1_004).0, "");
+    }
+
+    #[test]
+    fn offline_task_stays_in_queue() {
+        let mut h = Hub::default();
+        h.submit(task("a", "main", true), 1_000);
+        h.fail_send("a", "нет сети", true, 2_000);
+        assert_eq!(h.queue.status("a"), claude_queue::ST_QUEUED);
+        assert!(h.pump(3_000).is_empty());
+        assert_eq!(h.pump(2_000 + NET_RETRY_MS).len(), 1);
+        assert_eq!(h.take_results(), "[]");
     }
 
     #[test]

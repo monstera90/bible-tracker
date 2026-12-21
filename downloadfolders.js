@@ -1,6 +1,7 @@
 /* ===========================================================================
    downloadfolders.js
-   Версия: 1.4 (13.12)
+   Версия: 1.5 (21.12)
+    1.5 (21.12): в Windows-клиенте (window.LifeTrackerWinClaude) вкладка показывает только блоки автокоммита fix.zip / fixit.zip; в APK без изменений. Откат: downloadfolders.js 1.4.
     1.3 (12.12): блок «Автокоммит fixit.zip (swipeglide)» под блоком fix.zip: owner / repo / branch, переключатель и «Последний результат» второго проекта (мост autoCommitFixitGet / autoCommitFixitSave); токен общий с fix.zip. Откат: downloadfolders.js 1.2.
    1.2 (24.11): в подсказке блока «Автокоммит» сказано про автоскачивание карточки fix.zip (auto_fix.js).
    1.1 (24.11): блок «Автокоммит fix.zip» внизу вкладки (ТЗ TASK_AUTO_COMMIT.md): токен GitHub, owner / repo / branch, переключатель и «Последний результат». Всё решает оболочка (AutoCommit.kt через мост: autoCommitGet / autoCommitSave / autoCommitSetToken); токен уходит в оболочку и страницей не хранится (ни в localStorage, ни в my.js). Откат: downloadfolders.js 1.0.
@@ -29,11 +30,11 @@
     return (b && typeof b.downloadFoldersGet === "function" && typeof b.downloadFolderPick === "function") ? b : null;
   }
   function acBridge(){
-    var b = window.LifeTrackerNative;
+    var b = window.LifeTrackerNative || window.LifeTrackerWinClaude;
     return (b && typeof b.autoCommitGet === "function" && typeof b.autoCommitSave === "function" && typeof b.autoCommitSetToken === "function") ? b : null;
   }
   function fxBridge(){
-    var b = window.LifeTrackerNative;
+    var b = window.LifeTrackerNative || window.LifeTrackerWinClaude;
     return (b && typeof b.autoCommitFixitGet === "function" && typeof b.autoCommitFixitSave === "function") ? b : null;
   }
   function esc(s){
@@ -254,6 +255,16 @@
     if(!c) return;
     ensureStyle();
     var b = bridge();
+    if(!b && window.LifeTrackerWinClaude && acBridge()){ // Windows: папок загрузок нет, только автокоммит
+      var keepAc = document.getElementById("acOwner") ? acRead() : {};
+      var keepFx = document.getElementById("fxOwner") ? fxRead() : {};
+      c.innerHTML = '<div id="' + ROOT_ID + '">' + acSection(keepAc) + fxSection(keepFx) +
+        '<div class="dlf-status ' + statusCls + '" id="dlFoldersStatus">' + esc(statusText) + '</div></div>';
+      var tok = document.getElementById("acToken");
+      if(tok && keepAc.token) tok.value = keepAc.token;
+      bind();
+      return;
+    }
     if(!b){
       c.innerHTML =
         '<h3 class="common-tab-title">Сохранение загрузок</h3>' +
@@ -333,7 +344,7 @@
   }
 
   function onClick(ev){
-    var b = bridge(); if(!b) return;
+    var b = bridge() || acBridge(); if(!b) return;
     var t = ev.target;
     while(t && t.nodeType === 1 && !(t.getAttribute && t.getAttribute("data-act"))) t = t.parentNode;
     if(!t || t.nodeType !== 1) return;
@@ -367,7 +378,7 @@
   }
 
   function onChange(ev){
-    var b = bridge(); if(!b) return;
+    var b = bridge() || acBridge(); if(!b) return;
     var t = ev.target;
     if(t && t.id === "acEnabled"){ acSave(false); return; }
     if(t && t.id === "fxEnabled"){ fxSave(); return; }

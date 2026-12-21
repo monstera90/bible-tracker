@@ -1,3 +1,5 @@
+// Версия: 1.4 (21.12) — этап 6, шаг 5: автоскачивание и коммит fix.zip / fixit.zip, файлы задачи, автопродление после лимита, ожидание сети,
+// компьютер не засыпает, пока агент работает. Откат: claude.rs 1.3 (и main.rs 1.11).
 // Версия: 1.3 (21.12) — этап 6, остаток шага 4: claudeSendTask*, claudeQueue*, claudeRest*, scheduledSend* (claude_hub.rs), отправка задач в чат (claude_task.rs),
 // состояние агента из agent_state.js (agent_runs.rs). Коммита fix.zip ещё нет. Откат: claude.rs 1.2 (и main.rs 1.10).
 // Версия: 1.2 (21.12) — этап 6, шаг 4 (часть 1): автоотправка после снятия лимита. auto_next.js (общий с Android) подкладывается в claude.ai,
@@ -30,6 +32,7 @@ use std::sync::{Arc, Mutex};
 use serde_json::{json, Value};
 use wry::{WebContext, WebView, WebViewBuilder};
 
+use crate::agent_runs::Renew;
 use crate::claude_hub::{self, now_ms, Hub, Task};
 use crate::claude_task::{self, Job, Next, Progress};
 
@@ -45,6 +48,8 @@ const OFFSCREEN_X: f64 = -32000.0;
 const AUTO_SCRIPT: &str = include_str!("../../android/app/src/main/assets/claude/auto_next.js");
 /// Состояние чата: токены / инструменты кончились, идёт ответ (общий с APK).
 const AGENT_SCRIPT: &str = include_str!("../../android/app/src/main/assets/claude/agent_state.js");
+/// Автоскачивание карточки fix.zip (общий с APK).
+const FIX_SCRIPT: &str = include_str!("../../android/app/src/main/assets/claude/auto_fix.js");
 /// Текст, который уходит в чат, если свой не задан.
 const DEFAULT_TEXT: &str = "Дальше";
 /// Как часто вкладкам отдаются настройки и читается статус.
@@ -204,7 +209,7 @@ fn cfg_js(a: &Auto) -> String {
 
 /// Скрипт для новой вкладки: работает только на самом claude.ai (на страницах входа Google / Apple его нет).
 fn auto_init_script() -> String {
-    format!("if (location.hostname === 'claude.ai' || location.hostname.endsWith('.claude.ai')) {{\n{AUTO_SCRIPT}\n{AGENT_SCRIPT}\n}}")
+    format!("if (location.hostname === 'claude.ai' || location.hostname.endsWith('.claude.ai')) {{\n{AUTO_SCRIPT}\n{AGENT_SCRIPT}\n{FIX_SCRIPT}\n}}")
 }
 
 /// Команды окну: исполняются только в его потоке.
@@ -296,7 +301,9 @@ impl ClaudeBridge {
     }
 
     fn is_task_method(m: &str) -> bool {
-        matches!(m, "claudeSendTask" | "claudeSendTaskImages" | "claudeSendTaskPlain" | "claudeSendTaskNow" | "claudeTaskResults" | "claudeTaskStops" | "claudeQueueTask" | "claudeQueueTaskResume" | "claudeQueueState" | "claudeQueueCancel" | "claudeQueueRelease" | "claudeRestGet" | "claudeRestSet" | "scheduledSendSet" | "scheduledSendCancel" | "scheduledSendArmed" | "scheduledSendTake")
+        matches!(m, "claudeSendTask" | "claudeSendTaskImages" | "claudeSendTaskPlain" | "claudeSendTaskNow" | "claudeTaskResults" | "claudeTaskStops" | "claudeQueueTask" | "claudeQueueTaskResume" | "claudeQueueState" | "claudeQueueCancel" | "claudeQueueRelease" | "claudeRestGet" | "claudeRestSet" | "scheduledSendSet" | "scheduledSendCancel" | "scheduledSendArmed" | "scheduledSendTake"
+            | "claudeQueueTaskMode" | "claudeTaskFileBegin" | "claudeTaskFileAppend" | "claudeTaskFileFinish" | "claudeTaskFileCancel" | "claudeTaskCommits"
+            | "autoCommitGet" | "autoCommitSave" | "autoCommitFixitGet" | "autoCommitFixitSave" | "autoCommitSetToken")
     }
 
     /// Отправка задач, очередь, расписания.
@@ -305,7 +312,7 @@ impl ClaudeBridge {
         let b = |i: usize| args.get(i).and_then(Value::as_bool).unwrap_or(false);
         let now = now_ms();
         let tab = if s(0).is_empty() { MAIN_ID } else { s(0) };
-        let task = |plain, resume| Task { tab, req: s(1), text: s(2), images: s(3), plain, resume };
+        let task = |plain, resume| Task { tab, req: s(1), text: s(2), images: s(3), plain, resume, fixit: false };
         let mut preps = Vec::new();
         let mut h = claude_hub::lock(&self.hub);
         let out = match method {
@@ -315,11 +322,33 @@ impl ClaudeBridge {
                 json!(ok)
             }
             "claudeSendTaskNow" => {
-                // fixit.zip пока не поддерживается
-                let (ok, p) = if s(4) == "fixit" { (false, Vec::new()) } else { h.send_now(task(s(4) == "plain", b(5)), now) };
+                let mut t = task(s(4) == "plain", b(5));
+                t.fixit = s(4) == "fixit";
+                let (ok, p) = h.send_now(t, now);
                 preps = p;
                 json!(ok)
             }
+            "claudeQueueTaskMode" => {
+                let mut t = task(s(4) == "plain", b(5));
+                t.fixit = s(4) == "fixit";
+                let (st, p) = h.submit(t, now);
+                preps = p;
+                json!(st)
+            }
+            "claudeTaskFileBegin" => json!(crate::claude_files::begin(&h.work_dir())),
+            "claudeTaskFileAppend" => json!(crate::claude_files::append(&h.work_dir(), s(0), s(1))),
+            "claudeTaskFileFinish" => json!(crate::claude_files::finish(&h.work_dir(), s(0))),
+            "claudeTaskFileCancel" => {
+                crate::claude_files::cancel(&h.work_dir(), s(0));
+                Value::Null
+            }
+            "claudeTaskCommits" => json!(h.take_commits()),
+            "autoCommitGet" | "autoCommitFixitGet" => {
+                let token = h.has_token;
+                json!(h.ac.state_json(method == "autoCommitFixitGet", token))
+            }
+            "autoCommitSave" | "autoCommitFixitSave" => json!(h.save_project(method == "autoCommitFixitSave", s(0), s(1), s(2), b(3))),
+            "autoCommitSetToken" => json!(h.set_token(s(0))),
             "claudeQueueTask" | "claudeQueueTaskResume" => {
                 let resume = method == "claudeQueueTaskResume";
                 let (st, p) = h.submit(task(!resume && b(4), resume), now);
@@ -509,6 +538,17 @@ const CLAUDE_SCRIPT: &str = r#"
     scheduledSendCancel: function (id) { return !!call("scheduledSendCancel", [id]); },
     scheduledSendArmed: function () { return String(call("scheduledSendArmed", [])); },
     scheduledSendTake: function () { return String(call("scheduledSendTake", [])); },
+    claudeQueueTaskMode: function (t, r, x, im, mode, resume) { return String(call("claudeQueueTaskMode", [t, r, x, im, mode, !!resume])); },
+    claudeTaskFileBegin: function () { return String(call("claudeTaskFileBegin", [])); },
+    claudeTaskFileAppend: function (r, d) { return !!call("claudeTaskFileAppend", [r, d]); },
+    claudeTaskFileFinish: function (r) { return String(call("claudeTaskFileFinish", [r])); },
+    claudeTaskFileCancel: function (r) { call("claudeTaskFileCancel", [r]); },
+    claudeTaskCommits: function () { return String(call("claudeTaskCommits", [])); },
+    autoCommitGet: function () { return String(call("autoCommitGet", [])); },
+    autoCommitSave: function (o, r, b, on) { return !!call("autoCommitSave", [o, r, b, !!on]); },
+    autoCommitFixitGet: function () { return String(call("autoCommitFixitGet", [])); },
+    autoCommitFixitSave: function (o, r, b, on) { return !!call("autoCommitFixitSave", [o, r, b, !!on]); },
+    autoCommitSetToken: function (t) { return !!call("autoCommitSetToken", [String(t || "")]); },
     claudeGetState: function () { try { var r = call("claudeGetState", []); return r == null ? "{}" : String(r); } catch (e) { return "{}"; } }
   };
 })();
@@ -632,6 +672,7 @@ impl Panel {
             }
         }
         let now = now_ms();
+        keep_awake(claude_hub::lock(&self.hub).runs.working());
         let (preps, ready) = {
             let mut h = claude_hub::lock(&self.hub);
             let preps = h.tick(now);
@@ -676,7 +717,22 @@ impl Panel {
                     }
                 }
                 Next::Finish(ok, msg) => {
+                    if !ok && !progress.sent_seen {
+                        // сообщение не ушло: проверка сети в стороне от потока окна, без сети задача остаётся в очереди
+                        let (hub, req) = (Arc::clone(&self.hub), job.prep.req.clone());
+                        std::thread::spawn(move || {
+                            let offline = !claude_hub::online();
+                            let mut h = claude_hub::lock(&hub);
+                            h.fail_send(&req, &msg, offline, now_ms());
+                            h.save();
+                        });
+                        t.job = None;
+                        return;
+                    }
                     let mut h = claude_hub::lock(&self.hub);
+                    if ok && job.prep.plain {
+                        h.remember_plain(&progress.chat);
+                    }
                     if ok && !job.prep.plain {
                         let chat = job.prep.resume_path.clone().unwrap_or_else(|| progress.chat.clone());
                         h.remember_chat(&job.prep.req, id, &chat);
@@ -694,6 +750,24 @@ impl Panel {
             });
             return;
         }
+        let (fix_cfg, renew) = {
+            let mut h = claude_hub::lock(&self.hub);
+            let in_chat = h.paths.get(id).is_some_and(|p| p.starts_with("/chat/"));
+            let kind = h.kinds.get(id).cloned().unwrap_or_default();
+            let renew = h.runs.renew_due(id, &kind, in_chat, now);
+            (h.fix_cfg_js(id), renew)
+        };
+        let cfg = format!("{cfg}{fix_cfg}");
+        match renew {
+            Renew::Reload => {
+                let _ = t.view.evaluate_script("location.reload();");
+            }
+            // итог виден по началу ответа: запуск оживёт в page_state
+            Renew::Send => {
+                let _ = t.view.evaluate_script(&format!("{cfg}window.__ltAuto&&window.__ltAuto.sendNow();"));
+            }
+            Renew::No => {}
+        }
         if claude_hub::lock(&self.hub).runs.auto_next_due(id, now) {
             let js = format!("{cfg}(window.__ltAgent?window.__ltAgent.next():false)");
             let (hub, tab) = (Arc::clone(&self.hub), id.to_string());
@@ -704,7 +778,7 @@ impl Panel {
             });
         }
         let js = format!(
-            "{cfg}(function(){{var a=window.__ltAuto,g=window.__ltAgent;if(a)a.kick();if(g&&g.kick)g.kick();return {{a:a?a.status():null,g:g?g.status():null}};}})()"
+            "{cfg}(function(){{var a=window.__ltAuto,g=window.__ltAgent,f=window.__ltFix;if(a)a.kick();if(g&&g.kick)g.kick();if(f&&f.kick)f.kick();return {{a:a?a.status():null,g:g?g.status():null,f:f?f.status():null,p:location.pathname}};}})()"
         );
         let (state, hub, tab) = (Arc::clone(&self.state), Arc::clone(&self.hub), id.to_string());
         let _ = t.view.evaluate_script_with_callback(&js, move |raw| {
@@ -712,10 +786,22 @@ impl Panel {
             if v["a"].is_object() {
                 state.lock().unwrap_or_else(|e| e.into_inner()).status.insert(tab.clone(), v["a"].clone());
             }
+            {
+                let mut h = claude_hub::lock(&hub);
+                if let Some(p) = v["p"].as_str() {
+                    h.paths.insert(tab.clone(), p.to_string());
+                }
+                let (seq, err) = (v["f"]["seq"].as_i64().unwrap_or(0), v["f"]["error"].as_str().unwrap_or(""));
+                if !err.is_empty() && h.fix_seq.insert(tab.clone(), seq) != Some(seq) {
+                    let fixit = h.runs.awaiting_fix(&tab).unwrap_or(false);
+                    h.record(fixit, "error", err);
+                }
+            }
             let g = &v["g"];
             if g.is_object() {
                 let mut h = claude_hub::lock(&hub);
                 let reset = g["resetAt"].as_f64().unwrap_or(0.0) as i64;
+                h.kinds.insert(tab.clone(), g["kind"].as_str().unwrap_or("").to_string());
                 h.page_state(&tab, g["kind"].as_str().unwrap_or(""), g["gen"].as_bool().unwrap_or(false), reset, now_ms());
             }
         });
@@ -791,6 +877,11 @@ impl Panel {
         let profile = profile_dir(&self.base, id)?;
         let _ = std::fs::create_dir_all(&profile);
         let mut context = WebContext::new(Some(profile));
+        // Скачивания fix.zip / fixit.zip уходят в claude/dl и коммитятся; остальные файлы скачиваются как обычно.
+        let pending: Arc<Mutex<HashMap<String, (PathBuf, bool)>>> = Arc::default();
+        let (started, completed) = (Arc::clone(&pending), pending);
+        let (hub1, hub2) = (Arc::clone(&self.hub), Arc::clone(&self.hub));
+        let (tab1, tab2) = (id.to_string(), id.to_string());
         let view = WebViewBuilder::with_web_context(&mut context)
             .with_bounds(to_wry(r))
             // F12 в дочерней панели: нужна для разбора вёрстки claude.ai, если автоотправка перестанет работать.
@@ -798,12 +889,49 @@ impl Panel {
             .with_focused(focused)
             .with_initialization_script(&auto_init_script())
             .with_navigation_handler(|url: String| is_allowed_navigation(&url))
+            .with_download_started_handler(move |url: String, path: &mut PathBuf| {
+                let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+                if let Some(fixit) = crate::autocommit::zip_kind(&name) {
+                    let mut h = claude_hub::lock(&hub1);
+                    if h.commit_wanted(&tab1, fixit) {
+                        let dir = h.work_dir().join("dl");
+                        let _ = std::fs::create_dir_all(&dir);
+                        *path = dir.join(format!("{}-{name}", now_ms()));
+                        started.lock().unwrap_or_else(|e| e.into_inner()).insert(url, (path.clone(), fixit));
+                    }
+                }
+                true
+            })
+            .with_download_completed_handler(move |url: String, _path: Option<PathBuf>, success: bool| {
+                let found = completed.lock().unwrap_or_else(|e| e.into_inner()).remove(&url);
+                if let Some((file, fixit)) = found {
+                    claude_hub::commit_download(&hub2, &tab2, file, fixit, success);
+                }
+            })
             .with_url(CLAUDE_URL)
             .build_as_child(window)
             .ok()?;
         Some(Tab { view, job: None, waiting: VecDeque::new(), probe: Arc::new(Mutex::new(None)), _context: context })
     }
 }
+
+/// Не давать компьютеру засыпать, пока агент работает (зовётся только из потока окна).
+#[cfg(windows)]
+fn keep_awake(on: bool) {
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn SetThreadExecutionState(flags: u32) -> u32;
+    }
+    const CONTINUOUS: u32 = 0x8000_0000;
+    const SYSTEM_REQUIRED: u32 = 0x0000_0001;
+    // SAFETY: вызов без указателей, меняет только состояние текущего потока.
+    unsafe {
+        SetThreadExecutionState(if on { CONTINUOUS | SYSTEM_REQUIRED } else { CONTINUOUS });
+    }
+}
+
+#[cfg(not(windows))]
+fn keep_awake(_: bool) {}
 
 /// Открыть страницу отправки: новый чат или прежний. Старая страница помечается, чтобы не принять её за новую.
 fn load_for(view: &WebView, job: &Job) {
@@ -916,7 +1044,7 @@ mod tests {
         let (b, log) = bridge_with_log();
         assert!(b.handle_sync("claudeShow", &[json!("x")]).is_err());
         assert!(b.handle_sync("claudeShow", &[json!(0), json!(0), json!(0), json!(0)]).is_err());
-        assert!(b.handle_sync("claudeQueueTaskMode", &[]).is_err());
+        assert!(b.handle_sync("claudeHoles", &[]).is_err());
         assert!(log.lock().unwrap().is_empty());
     }
 
@@ -960,7 +1088,7 @@ mod tests {
         for m in ["claudeShow", "claudeHide", "claudeHome", "claudeReload", "claudeGetState"] {
             assert!(ClaudeBridge::is_sync_method(m), "{m}");
         }
-        for m in ["claudeHoles", "claudeQueueTaskMode", "musicList", "ntGet", "tfList"] {
+        for m in ["claudeHoles", "claudeAttachRepo", "musicList", "ntGet", "tfList"] {
             assert!(!ClaudeBridge::is_sync_method(m), "{m}");
         }
     }
@@ -973,7 +1101,7 @@ mod tests {
             assert!(s.contains(m), "{m}");
         }
         // методов вкладок и очередей в объекте на этом шаге нет (в комментарии скрипта они названы, но не определены)
-        for m in ["claudeHoles:", "claudeQueueTaskMode:"] {
+        for m in ["claudeHoles:", "claudeAttachRepo:"] {
             assert!(!s.contains(m), "{m}");
         }
     }
