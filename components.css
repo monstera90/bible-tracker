@@ -1,5 +1,6 @@
 /* ===========================================================================
    components.css
+   Версия: 29.3 (21.12) — задачи в заметке больше не растягиваются на всю область чтения: ширина карточки (и строки «- [ ]») равна одной колонке сетки вкладок задач — 1 / 2 / 3 / 4 по ширине экрана (Windows — 4 уже от 1240 px). Откат: components.css 29.2.
    Версия: 29.2 (20.12) — календарь (calendar.js 20.0): значки вложений и заметки у мероприятий (`.cal-ico-row`, `.cal-ico`, `.cal-ico-note`) в списке, в блоках «Недели» / «Двух недель» (значки обтекаются названием, `float:right`) и на экране «Сегодня» (today.js 28.5); поле «Дополнительная информация» в форме (`.cal-info`). Откат: components.css 29.1.
    Версия: 29.1 (17.12) — правка текста задачи: переносы слов в поле `.task-editable` выключены — из-за дефиса переноса левый маркер выделения вставал в конец чужой строки (выделено первое слово). В обычном виде переносы как прежде. Откат: components.css 29.0.
    Версия: 29.0 (17.12) — видео по ссылке: стоп-кадр `.tf-frozen-link` заполняет всю карточку (чёрные поля миниатюры обрезаются); кнопки `.tf-linkctl-native` и режим `.tfv-native` для выбора качества (taskfiles.js 6.0). Откат: components.css 28.18.
@@ -3561,6 +3562,28 @@
   .cm-md-taskcard-wrap .task-row.task-row-card{
     border-top:none;
     padding:1px 0;
+  }
+  /* ширина задачи в заметке = одна колонка сетки вкладок задач (.task-grid-list в modals.css: те же пороги и зазор 2px).
+     Высота карточки следует за шириной (--tc-ratio). Задачи в заметке идут по одной на строку, у левого края. */
+  @media (min-width:788px){
+    .cm-md-taskcard-wrap .task-row,
+    .mdeditor-editor-host .cm-line.cm-md-task-line{ width:calc((100% - 2px) / 2); }
+  }
+  @media (min-width:1182px){
+    .cm-md-taskcard-wrap .task-row,
+    .mdeditor-editor-host .cm-line.cm-md-task-line{ width:calc((100% - 4px) / 3); }
+  }
+  @media (min-width:1576px){
+    .cm-md-taskcard-wrap .task-row,
+    .mdeditor-editor-host .cm-line.cm-md-task-line{ width:calc((100% - 6px) / 4); }
+  }
+  @media (min-width:1240px){
+    html.lt-win .cm-md-taskcard-wrap .task-row,
+    html.lt-win .mdeditor-editor-host .cm-line.cm-md-task-line{ width:calc((100% - 6px) / 4); }
+  }
+  /* большая редактируемая задача расширяется, как на вкладках (класс ставит setTaskRowWide в my.js); перебивает и правило Windows */
+  @media (min-width:788px){
+    html .cm-md-taskcard-wrap .task-row.task-row-card.task-row-wide{ width:100%; max-width:720px; }
   }
   /* «Все задачи проекта» заменило бы экран заметки целиком — в заметке этой кнопки нет */
   .cm-md-taskcard-wrap .task-next-btn{ display:none; }
