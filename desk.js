@@ -1,5 +1,6 @@
 /* ===========================================================================
    desk.js
+   Версия: 19.5 (21.12) — Windows: стол и текст задачи не «дышат» вверх-вниз: сдвиг слоя `#deskZoom` округляется до целых пикселей экрана (`snapPx`; при масштабе Windows 125–150 % дробный сдвиг менял привязку текста к пикселям), окно вкладки под столом не прокручивается (modals.css 24.23). Откат: desk.js 19.4.
    Версия: 19.4 (21.12)
    Версия: 19.2 (17.12) — Alt+0 открывает стол №10 (Alt+1…Alt+9 — столы 1–9, как раньше); правый Alt работает так же, как левый (hotkeys.js 1.8). Откат: desk.js 19.1.
    Версия: 19.1 (17.12) — карточка книги на столе: (1) окно чтения лежит внутри стола, на той странице, где книгу открыли: двигается и масштабируется вместе со столом (щипок, колесо), на других столах его нет, положение и размер — в долях ширины листа (`deskBookWin_v2`); (2) пока окно книги открыто (читают или оно заморожено), карточка этой книги на столе полностью скрыта — снова появляется только после крестика. Нужны desk.js, my.js 199.1 (+ sw.js). Откат: desk.js 19.0 и my.js 199.0.
@@ -2517,6 +2518,8 @@ var MAX_ZOOM = 5;
     }, 180);
   }
   // noClamp — вид только перерисовывается (фоновая перерисовка, смена содержимого): сдвиг не «поправляется», окно остаётся там, где его оставили
+  // сдвиг стола — только по целым пикселям экрана (дробный при масштабе Windows 125–150 % сдвигает текст на долю пикселя)
+  function snapPx(v){ var d = window.devicePixelRatio || 1; return (Math.round(v * d) / d).toFixed(3); }
   function applyZoom(noClamp){
     var el = q("deskZoom");
     if(!el) return;
@@ -2526,7 +2529,7 @@ var MAX_ZOOM = 5;
     if(noClamp === true) Z.z = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, Z.z)); else clampZoom();
     rkPick(); rkSync();
     var sc = Z.z / rk;
-    var tr = (Math.abs(sc - 1) < 0.0005 && Math.abs(Z.tx) < 0.5 && Math.abs(Z.ty) < 0.5) ? "" : "translate(" + Z.tx.toFixed(1) + "px," + Z.ty.toFixed(1) + "px) scale(" + sc.toFixed(4) + ")";
+    var tr = (Math.abs(sc - 1) < 0.0005 && Math.abs(Z.tx) < 0.5 && Math.abs(Z.ty) < 0.5) ? "" : "translate(" + snapPx(Z.tx) + "px," + snapPx(Z.ty) + "px) scale(" + sc.toFixed(4) + ")";
     el.style.webkitTransform = tr;
     el.style.transform = tr;
     texLayout(false); // поверхность лежит в этом же слое: двигается и масштабируется вместе со столом и карточками
@@ -4813,7 +4816,7 @@ var MAX_ZOOM = 5;
     var el = q("deskZoom");
     if(!el) return false;
     if(rkSync()) texLayout(false);
-    var tr = "translate3d(" + Z.tx.toFixed(2) + "px," + Z.ty.toFixed(2) + "px,0) scale(" + (Z.z / rk).toFixed(4) + ")";
+    var tr = "translate3d(" + snapPx(Z.tx) + "px," + snapPx(Z.ty) + "px,0) scale(" + (Z.z / rk).toFixed(4) + ")";
     el.style.webkitTransform = tr;
     el.style.transform = tr;
     texHop();
