@@ -1,3 +1,4 @@
+// Версия: 1.7 (21.12) — вкладка Claude (этап 6, шаг 1): claude.rs, дочерняя WebView2 с claude.ai поверх страницы (отдельный профиль), синхронный мост claude* (window.LifeTrackerWinClaude), UserEvent::Claude. Откат: main.rs 1.6 (и Cargo.toml 0.5.0).
 // Версия: 1.6 (21.12) — будильники: Outbound::AlarmsChanged → событие lt-alarms-changed на странице. Откат: main.rs 1.5.
 // Версия: 1.5 (20.12) — музыка (этап 5): music.rs, мост music* (window.LifeTrackerWinMusic с плеером на <audio>), раздача `/__music/<путь>` с перемоткой (общий разбор Range с файлами задач). Откат: main.rs 1.4.
 // Версия: 1.4 (20.12) — обмен по Wi-Fi / точке доступа (PLAN_WINDOWS.md, этап 5): lanwire.rs + lansync.rs, синхронный мост lan* (window.LifeTrackerWinLan), адреса `/__lan/in|out/<id>` для тел запросов,
@@ -20,6 +21,7 @@
 
 mod assets;
 mod bridge;
+mod claude;
 mod instance;
 mod lansync;
 mod lanwire;
@@ -63,6 +65,8 @@ enum UserEvent {
     Show,
     /// Действие из меню значка в трее.
     Tray(tray::TrayAction),
+    /// Команда вкладке Claude (показать / спрятать / домой / обновить): дочерняя WebView2 двигается только в потоке окна.
+    Claude(claude::Cmd),
 }
 
 /// Страница узнаёт, что оболочка положила действия (кнопки тоста, клик) в очередь: window.__ltOnNativeAction (native-shell.js).
@@ -179,13 +183,14 @@ fn serve_path_range(name: &str, path: &Path, request: &Request<Vec<u8>>) -> Resp
     }
 }
 
-/// `/__bridge/<метод>`: синхронные вызовы tf* (window.LifeTrackerWinSync), nt* (window.LifeTrackerWinNotify) и lan* (window.LifeTrackerWinLan) от страницы. Только POST и только с ключом запуска.
+/// `/__bridge/<метод>`: синхронные вызовы tf* (window.LifeTrackerWinSync), nt* (window.LifeTrackerWinNotify), lan* (window.LifeTrackerWinLan), music* и claude* (window.LifeTrackerWinClaude) от страницы. Только POST и только с ключом запуска.
 fn serve_sync_bridge(
     tf: &taskfiles::TaskFileStore,
     nt: &Arc<notify::Notifier>,
     lan: &Arc<lansync::LanSync>,
     music: &Arc<music::MusicStore>,
     on_music_picked: &Arc<dyn Fn(bool) + Send + Sync>,
+    claude: &Arc<claude::ClaudeBridge>,
     token: &str,
     method: &str,
     request: &Request<Vec<u8>>,
@@ -197,7 +202,8 @@ fn serve_sync_bridge(
     let is_notify = notify::Notifier::is_sync_method(method);
     let is_lan = lansync::LanSync::is_sync_method(method);
     let is_music = music::MusicStore::is_sync_method(method);
-    if !is_notify && !is_lan && !is_music && !taskfiles::is_sync_method(method) {
+    let is_claude = claude::ClaudeBridge::is_sync_method(method);
+    if !is_notify && !is_lan && !is_music && !is_claude && !taskfiles::is_sync_method(method) {
         return not_found_private();
     }
     let args: Vec<Value> = match serde_json::from_slice::<Value>(request.body()) {
@@ -210,6 +216,8 @@ fn serve_sync_bridge(
         lan.handle_sync(method, &args)
     } else if is_music {
         music.handle_sync(method, &args, Arc::clone(on_music_picked))
+    } else if is_claude {
+        claude.handle_sync(method, &args)
     } else {
         tf.handle_sync(method, &args, &taskfiles::open_with_default)
     };
@@ -237,6 +245,7 @@ fn serve(
     lan: &Arc<lansync::LanSync>,
     music: &Arc<music::MusicStore>,
     on_music_picked: &Arc<dyn Fn(bool) + Send + Sync>,
+    claude: &Arc<claude::ClaudeBridge>,
     token: &str,
     request: &Request<Vec<u8>>,
 ) -> Response<Cow<'static, [u8]>> {
@@ -258,7 +267,7 @@ fn serve(
         return serve_lan_body(lan, rest, request);
     }
     if let Some(method) = path.strip_prefix("/__bridge/") {
-        return serve_sync_bridge(tf, nt, lan, music, on_music_picked, token, method, request);
+        return serve_sync_bridge(tf, nt, lan, music, on_music_picked, claude, token, method, request);
     }
     let root = root_lock.read().unwrap_or_else(|e| e.into_inner()).clone();
     let Some(file) = assets::resolve(&root, path) else {
@@ -374,6 +383,12 @@ fn main() -> wry::Result<()> {
         music_send(UserEvent::Script(format!("try{{window.__ltOnMusicFolder&&window.__ltOnMusicFolder({});}}catch(e){{}}", ok)));
     });
 
+    // Вкладка Claude (этап 6, шаг 1): мост принимает команды от страницы, Panel (в потоке окна) двигает дочернюю WebView2 с отдельным профилем.
+    let claude_send = Arc::clone(&send);
+    let claude_bridge = claude::ClaudeBridge::new(Arc::new(move |c: claude::Cmd| claude_send(UserEvent::Claude(c))));
+    let claude_profile = claude::profile_dir(&base, claude::MAIN_ID).unwrap_or_else(|| base.join(claude::PROFILES_DIR).join(claude::MAIN_ID));
+    let mut claude_panel = claude::Panel::new(claude_bridge.state(), claude_profile);
+
     let window = WindowBuilder::new()
         .with_title(APP_TITLE)
         .with_inner_size(LogicalSize::new(1200.0, 800.0))
@@ -391,8 +406,10 @@ fn main() -> wry::Result<()> {
     let notify_script = notify::init_script(&bridge_token);
     let lan_script = lansync::init_script(&bridge_token);
     let music_script = music::init_script(&bridge_token);
+    let claude_script = claude::init_script(&bridge_token);
     let protocol_music = Arc::clone(&music);
     let protocol_picked = Arc::clone(&on_music_picked);
+    let protocol_claude = Arc::clone(&claude_bridge);
     let protocol_tf = Arc::clone(&tf);
     let protocol_nt = Arc::clone(&notifier);
     let protocol_lan = Arc::clone(&lan);
@@ -418,7 +435,8 @@ fn main() -> wry::Result<()> {
         .with_initialization_script(&notify_script)
         .with_initialization_script(&lan_script)
         .with_initialization_script(&music_script)
-        .with_custom_protocol(assets::SCHEME.to_string(), move |_id, request| serve(&protocol_root, &protocol_tf, &protocol_nt, &protocol_lan, &protocol_music, &protocol_picked, &protocol_token, &request))
+        .with_initialization_script(&claude_script)
+        .with_custom_protocol(assets::SCHEME.to_string(), move |_id, request| serve(&protocol_root, &protocol_tf, &protocol_nt, &protocol_lan, &protocol_music, &protocol_picked, &protocol_claude, &protocol_token, &request))
         .with_ipc_handler(move |req: Request<String>| {
             let call = match bridge::parse_call(req.body()) {
                 Ok(c) => c,
@@ -490,6 +508,9 @@ fn main() -> wry::Result<()> {
                     arm_watchdog(Arc::clone(&web), proxy.clone());
                 }
                 let _ = webview.evaluate_script("location.reload();");
+            }
+            Event::UserEvent(UserEvent::Claude(cmd)) => {
+                claude_panel.apply(&window, cmd);
             }
             Event::UserEvent(UserEvent::ExitForUpdate) => {
                 spawn_new_instance(&exe_path);

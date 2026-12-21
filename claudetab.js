@@ -1,5 +1,6 @@
 /* ===========================================================================
    claudetab.js
+   Версия: 3.27 (21.12) — Windows-клиент (windows/, этап 6, шаг 1): `bridge()` берёт `window.LifeTrackerNative`, а если его нет — `window.LifeTrackerWinClaude` (синхронный мост оболочки Windows: claudeShow / claudeHide / claudeHome / claudeReload / claudeGetState). Остальные методы страница уже проверяет через typeof, поэтому на Windows пока одна вкладка и без очередей. В APK и в браузере ничего не меняется. Откат: claudetab.js 3.26.
    Версия: 3.26 (16.12) — выбор архива (fix.zip / fixit.zip) выглядит как список столов на вкладке «Стол»: отдельные кнопки одной ширины над «ящиком со стрелкой», без общей подложки и заголовка; «окно» прорезается под каждую кнопку. Откат: claudetab.js 3.25.
    Версия: 3.25 (16.12) — плашка выбора архива (fix.zip / fixit.zip) выглядит как плашка чемоданчика; убраны сиреневые уголки: скругление «окна» совпадает со скруглением плашки. Откат: claudetab.js 3.24.
    Версия: 3.24 (15.12) — убрана тонкая сиреневая линия между страницей Claude и рядом нижних вкладок (планшет, горизонтальный режим): высота страницы округлялась вниз (`floor`) и оставляла щель до 1 CSS-px; теперь вверх (`ceil`), как ширина в 3.23. Откат: claudetab.js 3.23.
@@ -107,7 +108,8 @@
   }
 
   function bridge(){
-    var b = window.LifeTrackerNative;
+    // APK: LifeTrackerNative. Windows-клиент (windows/): его там нет, но есть LifeTrackerWinClaude (claudeShow/Hide/Home/Reload/GetState); остальное ниже проверяется через typeof.
+    var b = window.LifeTrackerNative || window.LifeTrackerWinClaude;
     return (b && typeof b.claudeShow === "function") ? b : null;
   }
   function esc(s){
