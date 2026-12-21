@@ -1,4 +1,6 @@
 // lansync.js
+// Версия: 3.1 (21.12) — у канала может быть `lane`: каналы с разными `lane` идут параллельными очередями. Книги (`lane: 'books'`) больше не ждут,
+// пока передадутся все видео и файлы задач. Откат: lansync.js 3.0.
 // Версия: 3.0 (21.12) — видео и файлы не доходили до устройства, к которому с обменом приходят сами (компьютер Windows): файлы докачивает только
 // начавшая сверку сторона, а входящая сверка отменяла свою на минуту. Теперь, увидев в присланном списке файл, которого нет (`lacks` канала,
 // lanchannels.js 2.0), устройство само начинает сверку (тот же набор файлов — не чаще раза в минуту). `want(true)` — нажатие пользователя:
@@ -315,7 +317,7 @@
       busy[peer.id] = true;
       var t0 = now();
       var failed = null;
-      var chain = Promise.resolve();
+      var lanes = {};                 // имя очереди → её цепочка; очереди идут параллельно
       var order = channels;
       // обмен просили ради файла, а с этим устройством после просьбы ещё не сверялись: файлы — первыми (иначе они ждут весь обмен state, книги и APK)
       if (filesAt && (lastOk[peer.id] || 0) < filesAt && t0 - filesAt < DIRTY_WINDOW_MS) {
@@ -325,14 +327,15 @@
       order.forEach(function (ch) {
         if (ch.passive) return; // пассивные каналы (serve) только отвечают на чужие запросы
         if (channelRealm(ch) !== realm) return; // личные каналы — только своим устройствам, групповые — только участникам группы
-        chain = chain.then(function () { return guarded(peer, ch); }).catch(function (e) {
+        var lane = ch.lane || '';
+        lanes[lane] = (lanes[lane] || Promise.resolve()).then(function () { return guarded(peer, ch); }).catch(function (e) {
           // 404: сосед прежней версии не знает этого канала — это не сбой связи (иначе сверка повторялась бы каждые 15 с)
           if (e && e.status === 404) { log('LAN: у ' + peer.id + ' нет канала «' + ch.name + '» (прежняя версия)'); return; }
           failed = failed || e;
           log('LAN: канал «' + ch.name + '» с ' + peer.id + ' — ' + errText(e));
         });
       });
-      return chain.then(function () {
+      return Promise.all(Object.keys(lanes).map(function (k) { return lanes[k]; })).then(function () {
         busy[peer.id] = false;
         if (failed) {
           lastFail[peer.id] = now();

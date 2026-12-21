@@ -1,6 +1,7 @@
 /* ===========================================================================
    my.js
    Основная логика приложения «График чтения Библии»
+    Версия: 201.6 (21.12) — книги не появлялись по Wi-Fi: канал `books` стоял в очереди после всех видео и файлов задач и мог не дойти до своей очереди. Теперь у книг своя параллельная очередь, а под галочками видно состояние книг. Нужны lansync.js 3.1, sw.js. Откат: my.js 201.5.
     Версия: 201.5 (21.12) — большие видео и файлы по Wi-Fi: обрыв связи больше не стирает уже принятое, передача продолжается с того же места. Нужны lanchannels.js 2.1, sw.js. Откат: my.js 201.4.
     Версия: 201.4 (21.12)
     Версия: 201.3 (21.12) — Windows-клиент не запускался: ReferenceError `isRoRow is not defined` в `renderTaskRowView` (кнопка «Выполнено» ссылалась на переменную из другой функции). Теперь там `isJointReadOnlyRow`. Нужны my.js и sw.js. Откат: my.js 201.2.
@@ -33687,10 +33688,10 @@ try{ if(localStorage.getItem("qrWidgets_v1") || stateHasWidgets()){ ensureItemCa
     };
   }
   function lanSyncChannels(){
-    // Порядок важен: каналы идут по очереди, и всё, что стоит раньше, задерживает всё, что позже. Книги и обновление APK докачивают целые файлы,
+    // Порядок важен: каналы одной очереди идут друг за другом. Книги — в отдельной очереди (lane), остальное в общей. Книги и обновление APK докачивают целые файлы,
     // поэтому они в самом конце — раньше они стояли перед каналами файлов, и видео из задачи ждало их (197.2).
     var heavy = [
-      {name: "books", export: booksLanExport, ingest: booksLanIngest, followUp: booksLanFollowUp, lacks: booksLanLacks, files: true},
+      {name: "books", export: booksLanExport, ingest: booksLanIngest, followUp: booksLanFollowUp, lacks: booksLanLacks, files: true, lane: "books"}, // своя очередь: не ждёт видео и файлы задач (201.6)
       {name: "bookget", passive: true, serve: booksLanServeGet},
       {name: "bookpoke", passive: true, serve: booksLanServePoke},
       {name: "apk", export: apkLanExport, ingest: apkLanIngest, followUp: apkLanFollowUp},
@@ -33877,6 +33878,12 @@ try{ if(localStorage.getItem("qrWidgets_v1") || stateHasWidgets()){ ensureItemCa
   var BOOKS_LAN_STAMPS_KEY = "bibleBooksLanStamps_v1";
   var booksLanUiTimer = null;
   var booksLanProgressText = "";   // строка под галочками, пока принимается большая книга
+  var booksLanStateText = "";      // строка там же: чем закончилась последняя сверка книг
+  var BOOKS_LAN_PEER_OFF_TEXT = "Книги: на другом устройстве выключена галочка «Синхронизировать книги».";
+  function booksLanSetState(text){
+    booksLanStateText = text;
+    lanSyncShowNote(null);
+  }
 
   function isBooksLanEnabled(){ return hasLanSyncBridge() && isLanSyncEnabled() && getBooksSyncEnabled(); }
   function booksLanIsHash(h){ return typeof h === "string" && /^[0-9a-f]{64}$/.test(h); }
@@ -34003,6 +34010,8 @@ try{ if(localStorage.getItem("qrWidgets_v1") || stateHasWidgets()){ ensureItemCa
   // Только у инициатора, после обмена списками: докачать недостающее у соседа; если у нас есть то, чего нет у него, — попросить сверить.
   // Сбой сети (запрос не дошёл) обрывает сверку; сбой разбора или записи одной книги — только в журнал, остальные идут дальше.
   function booksLanFollowUp(remote, ctx){
+    if(!isBooksLanEnabled()) booksLanSetState("Книги: на этом устройстве выключена галочка «Синхронизировать книги».");
+    else if(remote && remote.off) booksLanSetState(BOOKS_LAN_PEER_OFF_TEXT);
     if(!isBooksLanEnabled() || !remote || remote.off || !remote.files || typeof remote.files !== "object") return Promise.resolve(null);
     return getBooksDirHandle().then(function(dir){
       return loadBooksManifest(dir).then(function(manifest){
@@ -34023,7 +34032,9 @@ try{ if(localStorage.getItem("qrWidgets_v1") || stateHasWidgets()){ ensureItemCa
           var st = stamps[h], myT = (st && !st.d) ? (Number(st.t || 0)) : 0;
           return !(rd[h] && (Number(rd[h].t || 0)) >= myT);
         });
-        var got = 0;
+        var got = 0, failText = "";
+        var summary = "Книги: на другом устройстве " + Object.keys(rf).length + ", здесь " + Object.keys(manifest).filter(booksLanIsHash).length;
+        booksLanSetState(summary + (pull.length ? ", получаю " + pull.length + "." : "."));
         function pullOne(h){
           var f = rf[h];
           return lanPullFileChunked(ctx, "bookget", {h: h}, Number(f.s) || 0, function(done, total){ booksLanProgress(f.n, done, total); }).then(function(bytes){
@@ -34037,6 +34048,7 @@ try{ if(localStorage.getItem("qrWidgets_v1") || stateHasWidgets()){ ensureItemCa
             });
           }).catch(function(e){
             if(e && e.lanNet) throw e; // связь оборвалась — сверка прерывается, как и раньше
+            failText = " Не удалось принять «" + f.n + "»: " + (e && e.message ? e.message : e) + ".";
             syncEngineLog("LAN книги: не удалось принять «" + f.n + "» — " + (e && e.message ? e.message : e));
           }).then(function(){
             booksLanProgress(null);
@@ -34048,6 +34060,7 @@ try{ if(localStorage.getItem("qrWidgets_v1") || stateHasWidgets()){ ensureItemCa
         var chain = Promise.resolve();
         pull.forEach(function(h){ chain = chain.then(function(){ return pullOne(h); }); });
         return chain.then(function(){
+          if(pull.length) booksLanSetState("Книги: получено " + got + " из " + pull.length + "." + failText);
           if(got){ syncEngineLog("LAN книги: получено по Wi-Fi: " + got); booksLanRefreshUi(); }
           // что-то у нас есть, а у соседа нет (и размер подходит): пусть сам начнёт сверку и докачает
           return Promise.all(checkPoke.map(function(h){
@@ -34430,7 +34443,7 @@ try{ if(localStorage.getItem("qrWidgets_v1") || stateHasWidgets()){ ensureItemCa
       var d = st.lastOkAt ? new Date(st.lastOkAt) : null;
       text = "Устройств рядом: " + st.peers + (st.groupPeers ? " (участников группы: " + st.groupPeers + ")" : "") + (d ? ". Последняя сверка в " + ("0" + d.getHours()).slice(-2) + ":" + ("0" + d.getMinutes()).slice(-2) + "." : ". Ищу устройства этого аккаунта в сети.") +
         (st.lastError ? " Последняя ошибка: " + st.lastError + "." : "") +
-        (booksLanProgressText ? " " + booksLanProgressText : "");
+        (booksLanProgressText ? " " + booksLanProgressText : (booksLanStateText ? " " + booksLanStateText : ""));
     }
     note.className = "modal-note" + (isError ? " error" : "");
     note.textContent = text;
