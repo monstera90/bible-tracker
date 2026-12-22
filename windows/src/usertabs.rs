@@ -336,6 +336,7 @@ impl Panel {
             .with_url(url)
             .build_as_child(window)
             .map_err(|e| format!("Не удалось открыть сайт: {e}"))
+            .inspect(|v| crate::traffic::watch(v, "Сайты"))
     }
 }
 

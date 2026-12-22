@@ -33,6 +33,9 @@ if-addrs = "0.13"
 tray-icon = { version = "0.20", default-features = false }
 
 [target.'cfg(windows)'.dependencies]
+# Счётчик трафика (traffic.rs): те же версии, что у wry 0.50.5.
+webview2-com = "0.36"
+windows-core = "0.60"
 # Тосты Windows (кнопки «Готово»/«Завтра», клик по тосту).
 tauri-winrt-notification = "0.7"
 # Системный диалог выбора папки с музыкой (music.rs, этап 5). Без окна-владельца и без лишних возможностей.

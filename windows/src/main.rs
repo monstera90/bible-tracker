@@ -55,6 +55,7 @@ mod system;
 mod taskfiles;
 mod tray;
 mod updates;
+mod traffic;
 mod usertabs;
 mod webupdate;
 
@@ -560,6 +561,7 @@ fn main() -> wry::Result<()> {
             error_box(&format!("Не удалось открыть окно: {e}\n\nНужен Microsoft Edge WebView2 Runtime:\nhttps://developer.microsoft.com/microsoft-edge/webview2/"));
             e
         })?;
+    traffic::watch(&webview, "Приложение и облако");
 
     if web.has_trial() {
         arm_watchdog(Arc::clone(&web), proxy.clone());

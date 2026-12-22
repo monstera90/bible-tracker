@@ -36,10 +36,16 @@ object TrafficMeter {
                 st.getNextBucket(b)
                 val n = b.rxBytes + b.txBytes
                 total += n
-                if (b.state != NetworkStats.Bucket.STATE_FOREGROUND) back += n
                 hours[b.startTimeStamp] = (hours[b.startTimeStamp] ?: 0L) + n
             }
             st.close()
+            if (android.os.Build.VERSION.SDK_INT >= 28) {
+                val f = m.queryDetailsForUidTagState(ConnectivityManager.TYPE_MOBILE, null, from, to, android.os.Process.myUid(), NetworkStats.Bucket.TAG_NONE, NetworkStats.Bucket.STATE_FOREGROUND)
+                var front = 0L
+                while (f.hasNextBucket()) { f.getNextBucket(b); front += b.rxBytes + b.txBytes }
+                f.close()
+                back = maxOf(0L, total - front)
+            } else back = -1L
             var repo = 0L
             for (l in log) {
                 val p = l.split(' ')

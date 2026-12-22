@@ -108,7 +108,7 @@ pub fn dispatch(call: &Call, shell_info: &Value) -> Outcome {
             },
             _ => Outcome { result: Err("openExternal: нужен адрес http(s)".into()), effect: Effect::None },
         },
-        "getTraffic" => Outcome { result: Ok(json!(crate::net::DOWNLOADED.load(std::sync::atomic::Ordering::Relaxed))), effect: Effect::None },
+        "getTraffic" => Outcome { result: Ok(json!(crate::traffic::snapshot())), effect: Effect::None },
         other => Outcome { result: Err(format!("метод не поддерживается на Windows: {other}")), effect: Effect::None },
     }
 }

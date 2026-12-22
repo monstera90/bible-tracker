@@ -1130,6 +1130,7 @@ impl Panel {
             .with_url(url)
             .build_as_child(window)
             .map_err(|e| format!("Не удалось открыть вкладку Claude: {e}. Проверьте, что установлен Microsoft Edge WebView2 Runtime, и нажмите «⟳»."))?;
+        crate::traffic::watch(&view, "Claude");
         Ok(Tab { view, job: None, waiting: VecDeque::new(), probe: Arc::new(Mutex::new(None)), alive: Arc::default(), host: Arc::default(), _context: context })
     }
 }
