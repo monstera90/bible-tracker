@@ -59,6 +59,7 @@ desk.js
 dropdowns.js
 photoedit.js
 sockets.js
+traffic.js
 cardscan.js
 cardpdf.js
 itemcards.js

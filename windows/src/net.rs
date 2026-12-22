@@ -10,6 +10,9 @@ use std::time::Duration;
 
 use sha2::{Digest, Sha256};
 
+/// Сколько байт скачано файлами с запуска (вкладка «Трафик»).
+pub static DOWNLOADED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
 fn agent() -> ureq::Agent {
     ureq::AgentBuilder::new()
         .timeout_connect(Duration::from_secs(15))
@@ -89,6 +92,7 @@ pub fn download_file(
                 break;
             }
             done += n as u64;
+            DOWNLOADED.fetch_add(n as u64, std::sync::atomic::Ordering::Relaxed);
             if max_bytes > 0 && done > max_bytes {
                 return Err("файл слишком большой".to_string());
             }

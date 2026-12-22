@@ -102,6 +102,9 @@ import org.json.JSONObject
  */
 class NativeBridge(private val activity: MainActivity) {
 
+    @android.webkit.JavascriptInterface
+    fun trafficGet(): String = TrafficMeter.json(activity)
+
     companion object {
         /**
          * 1: шаги 2-3 (статус-бар, live-update); 2: шаг 4 (сохранение, «Поделиться», полный экран, приём файлов);

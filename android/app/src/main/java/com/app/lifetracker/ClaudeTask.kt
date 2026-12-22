@@ -70,6 +70,7 @@ object ClaudeTaskZip {
             }
             out.delete()
             if (!part.renameTo(out)) throw IOException("не удалось сохранить архив")
+            TrafficMeter.addRepo(cache, total)
             return out
         } catch (e: IOException) {
             part.delete()
