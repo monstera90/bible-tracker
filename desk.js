@@ -1,5 +1,6 @@
 /* ===========================================================================
    desk.js
+   Версия: 19.9 (23.12) — при наборе текста в задаче или записи стол сам едет за строкой с кареткой (с запасом снизу), чтобы она не уходила под клавиатуру и за край экрана. Нужен desk.js (+ sw.js). Откат: desk.js 19.8.
    Версия: 19.8 (23.12) — в тёмных темах меню столов, «+» и окна стола не белые; мышью пустое место тянет стол всегда (в том числе сразу после масштабирования).
    Версия: 19.7 (21.12) — листание столов свайпом влево/вправо убрано (Android и Windows): столы переключаются только горячими клавишами и через меню. Вертикальный сдвиг листа пальцем остался. Откат: desk.js 19.6.
    Версия: 19.6 (21.12)
@@ -2786,6 +2787,7 @@ var MAX_ZOOM = 5;
     refitCards();
     renderMarks();
     applyZoom(clamp !== true); // подгоняем вид к границам только при смене размера окна; фоновая пересборка (шрифт, задачи) его не двигает
+    followSoon(); // 19.9: окно изменилось (клавиатура, поворот) — строка с кареткой остаётся на виду
   }
 
   // ---------------------------------------------------------------- страницы
@@ -5335,11 +5337,132 @@ var MAX_ZOOM = 5;
     if(Math.sqrt(dx * dx + dy * dy) > DESK_HOLD_TOL_PX) deskHoldCancel();
   }
 
+  // ---------------------------------------------------------------- 19.9: стол едет за строкой, которую печатают
+  // Карточка растёт вниз и уходит под клавиатуру / за край экрана. Прокрутки у стола нет, поэтому сдвигаем сам стол (Z.tx/Z.ty),
+  // чтобы строка с кареткой оставалась видна с запасом снизу в несколько строк.
+  var followBound = false, followRaf = 0, followAnim = 0, followTo = null;
+  var FOLLOW_LINES = 3, FOLLOW_MIN_PX = 64, FOLLOW_SIDE_PX = 16;
+  function followEditor(){
+    var ae = document.activeElement, st = stageEl();
+    return (ae && st && st.contains(ae) && isEditCls(ae)) ? ae : null;
+  }
+  // каретка textarea (записи на столе): повторяем текст до курсора в невидимом блоке с теми же стилями
+  function textareaCaret(ta){
+    var cs = window.getComputedStyle(ta), m = document.createElement("div"), mark = document.createElement("span");
+    var props = ["boxSizing", "paddingTop", "paddingRight", "paddingBottom", "paddingLeft", "fontFamily", "fontSize", "fontWeight", "fontStyle", "letterSpacing", "wordSpacing", "lineHeight", "textTransform", "textIndent", "wordBreak", "overflowWrap"];
+    for(var i = 0; i < props.length; i++) m.style[props[i]] = cs[props[i]];
+    m.style.cssText += ";position:absolute;left:-9999px;top:0;visibility:hidden;white-space:pre-wrap;border:0;width:" + ta.offsetWidth + "px;";
+    m.textContent = ta.value.slice(0, ta.selectionEnd);
+    mark.textContent = "\u200b";
+    m.appendChild(mark);
+    document.body.appendChild(m);
+    var top = mark.offsetTop, h = mark.offsetHeight, left = mark.offsetLeft;
+    document.body.removeChild(m);
+    var r = ta.getBoundingClientRect(), k = ta.offsetWidth > 0 ? r.width / ta.offsetWidth : 1; // k — масштаб карточки и стола
+    return { x: r.left + left * k, top: r.top + top * k, bottom: r.top + (top + h) * k };
+  }
+  // каретка поля задачи (contenteditable)
+  function editableCaret(el){
+    var sel = window.getSelection && window.getSelection();
+    if(!sel || !sel.rangeCount || !sel.focusNode || !el.contains(sel.focusNode)) return null;
+    var n = sel.focusNode, o = sel.focusOffset, rg = document.createRange();
+    rg.setStart(n, o); rg.collapse(true);
+    var rs = rg.getClientRects(), r = rs.length ? rs[rs.length - 1] : null;
+    if(r && r.height > 0) return { x: r.left, top: r.top, bottom: r.bottom };
+    // пустая строка: у схлопнутого диапазона нет прямоугольника — берём соседний узел
+    var line = parseFloat(window.getComputedStyle(el).lineHeight) || 20;
+    var box = el.getBoundingClientRect(), k = el.offsetWidth > 0 ? box.width / el.offsetWidth : 1;
+    line *= k;
+    var next = n.nodeType === 1 ? n.childNodes[o] : null, prev = n.nodeType === 1 ? n.childNodes[o - 1] : null;
+    if(next && next.getBoundingClientRect){
+      r = next.getBoundingClientRect();
+      if(r.height > 0) return { x: r.left, top: r.top, bottom: r.top + line };
+    }
+    if(prev){
+      var pr = document.createRange();
+      pr.selectNode(prev);
+      r = pr.getBoundingClientRect();
+      if(r.height > 0){
+        var br = prev.nodeName === "BR"; // после переноса каретка строкой ниже
+        return { x: box.left, top: br ? r.bottom : r.bottom - line, bottom: br ? r.bottom + line : r.bottom };
+      }
+    }
+    if(n !== el){
+      var p = n.nodeType === 1 ? n : n.parentNode;
+      r = p.getBoundingClientRect();
+      if(r.height > 0) return { x: r.left, top: r.top, bottom: r.bottom };
+    }
+    return { x: box.left, top: box.bottom - line, bottom: box.bottom };
+  }
+  // видимая часть стола: окно стола минус клавиатура (в приложении и Chrome она лежит поверх страницы)
+  function followArea(){
+    var r = stageEl().getBoundingClientRect();
+    var a = { left: r.left, right: r.right, top: r.top, bottom: Math.min(r.bottom, window.innerHeight || r.bottom) };
+    var vv = window.visualViewport;
+    if(vv){ a.top = Math.max(a.top, vv.offsetTop); a.bottom = Math.min(a.bottom, vv.offsetTop + vv.height); }
+    var vk = navigator.virtualKeyboard, kb = vk && vk.boundingRect;
+    if(kb && kb.height > 0) a.bottom = Math.min(a.bottom, kb.top);
+    return a;
+  }
+  function followStop(){
+    if(followAnim){ if(window.cancelAnimationFrame) window.cancelAnimationFrame(followAnim); followAnim = 0; }
+    followTo = null;
+  }
+  function followStep(){
+    followAnim = 0;
+    if(!followTo || !followEditor() || gesture || fling){ followTo = null; return; } // человек сам взялся за стол
+    var dx = followTo.x - Z.tx, dy = followTo.y - Z.ty;
+    var last = Math.abs(dx) < 1 && Math.abs(dy) < 1;
+    Z.tx = last ? followTo.x : Z.tx + dx * 0.35;
+    Z.ty = last ? followTo.y : Z.ty + dy * 0.35;
+    panFx = null; // карточка выросла — границы стола считаются заново
+    if(!viewWrite() || last){ followTo = null; return; }
+    followAnim = rafOf(followStep);
+  }
+  function followRun(){
+    followRaf = 0;
+    var ed = followEditor();
+    if(!ed || gesture || fling) return;
+    var c = null;
+    try{
+      if(ed.tagName === "TEXTAREA"){ if(ed.selectionStart !== ed.selectionEnd) return; c = textareaCaret(ed); }
+      else { if(editorHasSelection()) return; c = editableCaret(ed); }
+    }catch(e){ return; }
+    if(!c) return;
+    var a = followArea(), hgt = a.bottom - a.top;
+    if(!(hgt > 40)) return;
+    var line = Math.max(1, c.bottom - c.top);
+    var below = Math.min(Math.max(FOLLOW_MIN_PX, line * FOLLOW_LINES), hgt * 0.4);
+    var above = Math.min(line, hgt * 0.2);
+    var dx = 0, dy = 0;
+    if(c.bottom > a.bottom - below) dy = (a.bottom - below) - c.bottom;
+    else if(c.top < a.top + above) dy = (a.top + above) - c.top;
+    if(c.x > a.right - FOLLOW_SIDE_PX) dx = (a.right - FOLLOW_SIDE_PX) - c.x;
+    else if(c.x < a.left + FOLLOW_SIDE_PX) dx = (a.left + FOLLOW_SIDE_PX) - c.x;
+    if(Math.abs(dx) < 1 && Math.abs(dy) < 1){ followStop(); return; }
+    followTo = { x: Z.tx + dx, y: Z.ty + dy };
+    if(!followAnim) followAnim = rafOf(followStep);
+  }
+  // кадром позже: к этому времени карточка уже выросла и перерисовалась
+  function followSoon(){ if(!followRaf && followEditor()) followRaf = rafOf(followRun); }
+  function bindCaretFollow(){
+    if(followBound) return;
+    followBound = true;
+    document.addEventListener("input", followSoon, true);
+    document.addEventListener("selectionchange", followSoon);
+    document.addEventListener("focusin", followSoon);
+    window.addEventListener("resize", followSoon);
+    if(window.visualViewport) window.visualViewport.addEventListener("resize", followSoon);
+    var vk = navigator.virtualKeyboard;
+    if(vk && vk.addEventListener) vk.addEventListener("geometrychange", followSoon);
+  }
+
   function bindStage(){
     var st = stageEl();
     // окно стола двигается только жестами (transform): браузер, показывая поле ввода в карточке, прокрутить его не должен
     st.addEventListener("scroll", function(){ if(st.scrollTop || st.scrollLeft){ st.scrollTop = 0; st.scrollLeft = 0; } });
     bindScrollGuard();
+    bindCaretFollow();
     // слушатель стола; тот же обработчик получает касания слоя видео по ссылке, когда его карточка на столе
     var layerFns = [];
     function onStage(type, fn, opts){
