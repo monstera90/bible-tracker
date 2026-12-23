@@ -1,5 +1,6 @@
 /* ===========================================================================
    desk.js
+   Версия: 19.11 (23.12) — окно книги: (1) открыто/закрыто, место, размер и масштаб текста передаются на другие устройства (запись `bookwin` хранилища стола); (2) полоса прокрутки скрыта (колесо и палец листают как раньше); (3) всё окно вместе с текстом, шапкой и кнопками растёт по ширине листа — в Windows выглядит как на телефоне. Нужны desk.js (+ sw.js). Откат: desk.js 19.10.
    Версия: 19.10 (23.12) — Windows: правая кнопка / два пальца по тачпаду на записи «Что произошло?» показывают крестик удаления. Нужны desk.js, my.js 201.16 (+ sw.js). Откат: desk.js 19.9 и my.js 201.15.
    Версия: 19.9 (23.12) — при наборе текста в задаче или записи стол сам едет за строкой с кареткой (с запасом снизу), чтобы она не уходила под клавиатуру и за край экрана. Нужен desk.js (+ sw.js). Откат: desk.js 19.8.
    Версия: 19.8 (23.12) — в тёмных темах меню столов, «+» и окна стола не белые; мышью пустое место тянет стол всегда (в том числе сразу после масштабирования).
@@ -758,6 +759,15 @@ var MAX_ZOOM = 5;
       }
       dirty = true;
     }
+    if(data.bwt > 0 && data.bwsent !== data.bwt){ // 19.11: окно книги
+      var bt = data.bwt, bres = null;
+      data.bwsent = bt;
+      try{ bres = syncApi.savePage("bookwin", data.bw, bt); pend.push(bres); }catch(e6){ data.bwsent = 0; retryPush(); dlog("не отдал окно книги движку: " + (e6 && e6.message ? e6.message : e6)); }
+      if(bres && typeof bres.then === "function"){
+        bres.then(function(r){ if(r && r.ok === false && data.bwt === bt){ data.bwsent = 0; retryPush(); } }, function(){ if(data.bwt === bt){ data.bwsent = 0; retryPush(); } });
+      }
+      dirty = true;
+    }
     if(dirty){
       persist();
       fastCloud(pend);
@@ -789,6 +799,7 @@ var MAX_ZOOM = 5;
     for(var i = 0; i < data.pages.length; i++) data.pages[i].s = null;
     data.ms = "";
     data.lsent = 0;
+    data.bwsent = 0;
     persist();
     pushNow();
   }
@@ -808,7 +819,7 @@ var MAX_ZOOM = 5;
   function applyRemote(recs){
     if(!recs || !recs.length) return;
     if(!data) data = loadData();
-    if(gesture || dlgState){ // человек сейчас двигает/рисует/вводит текст — не перерисовываем из-под пальца
+    if(gesture || dlgState || (bookWin && bookWin.busy)){ // человек сейчас двигает/рисует/вводит текст — не перерисовываем из-под пальца
       pendingRecs = recs;
       if(!applyTimer) applyTimer = setTimeout(function(){
         applyTimer = null;
@@ -819,12 +830,16 @@ var MAX_ZOOM = 5;
     }
     var curId = data.pages[data.cur] ? data.pages[data.cur].id : null;
     var preKey = (rootEl() && data.pages[data.cur]) ? itemsKey(data.pages[data.cur]) : null; // 15.0: набор предметов до слияния (см. ниже)
-    var changed = false, metaRec = null, i, k, rec;
+    var changed = false, metaRec = null, bookRec = null, i, k, rec;
     for(i = 0; i < recs.length; i++){
       rec = recs[i];
       if(!rec || typeof rec.id !== "string") continue;
       if(rec.id === "meta"){
         if(!rec.dead && rec.c && rec.c.order && rec.c.order.length !== undefined) metaRec = rec;
+        continue;
+      }
+      if(rec.id === "bookwin"){
+        if(!rec.dead && rec.c && rec.t > (data.bwt || 0)) bookRec = rec;
         continue;
       }
       if(rec.id === "texlib"){ // 15.0: библиотека своих текстур с другого устройства сливается как множество (раньше побеждала целиком более свежая запись, и картинка, добавленная на втором устройстве, пропадала)
@@ -895,6 +910,7 @@ var MAX_ZOOM = 5;
     for(i = 0; i < data.pages.length; i++) if(data.pages[i].id === curId) ci = i;
     if(ci < 0) ci = Math.min(data.cur, data.pages.length - 1);
     if(ci !== data.cur){ data.cur = ci; changed = true; }
+    if(bookRec){ bookWinRemote(bookRec.c, bookRec.t); persist(); }
     if(!changed) return;
     dlog("с других устройств принята раскладка, страниц: " + data.pages.length);
     persist();
@@ -2205,7 +2221,8 @@ var MAX_ZOOM = 5;
       "#deskTabRoot .desk-bookwin-head{position:absolute;left:0;right:0;top:0;height:34px;display:flex;align-items:center;box-sizing:border-box;padding:0 4px 0 12px;background:var(--wood,#5b4a8a);color:var(--parchment,#fffef8);-ms-touch-action:none;touch-action:none;-webkit-user-select:none;user-select:none;cursor:move;}" +
       "#deskTabRoot .desk-bookwin-title{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:14px;line-height:34px;}" +
       "#deskTabRoot .desk-bookwin-x{flex:0 0 auto;width:30px;height:30px;margin:0;padding:0;border:0;border-radius:6px;background:transparent;color:inherit;font-size:24px;line-height:30px;text-align:center;cursor:pointer;-webkit-tap-highlight-color:transparent;}" +
-      "#deskTabRoot .desk-bookwin-body{position:absolute;left:0;right:0;top:34px;bottom:0;overflow-x:hidden;overflow-y:auto;-webkit-overflow-scrolling:touch;overscroll-behavior:contain;}" +
+      "#deskTabRoot .desk-bookwin-body{position:absolute;left:0;right:0;top:34px;bottom:0;overflow-x:hidden;overflow-y:auto;-webkit-overflow-scrolling:touch;overscroll-behavior:contain;scrollbar-width:none;-ms-overflow-style:none;}" +
+      "#deskTabRoot .desk-bookwin-body::-webkit-scrollbar{display:none;width:0;height:0;}" +
       "#deskTabRoot .desk-bookwin-grip{position:absolute;left:0;bottom:0;z-index:8;width:24px;height:24px;-ms-touch-action:none;touch-action:none;cursor:nesw-resize;opacity:.55;" +
         "background:linear-gradient(45deg,transparent 0,transparent 46%,var(--wood,#5b4a8a) 46%,var(--wood,#5b4a8a) 54%,transparent 54%,transparent 66%,var(--wood,#5b4a8a) 66%,var(--wood,#5b4a8a) 74%,transparent 74%);}" +
       "#deskTabRoot .desk-bookwin .book-reader{font-size:calc(var(--mdeditor-font-size,15.5px) * var(--desk-book-k,1));}" + // щипок по окну
@@ -5726,7 +5743,7 @@ var MAX_ZOOM = 5;
   // Оно принадлежит странице, на которой его открыли (`pg`): на другом столе его нет, при возвращении оно на том же месте. Положение и размер — в
   // координатах листа (доли его ширины), не экрана. Жесты стола (сдвиг, щипок, листание) окно не получает: стол пропускает всё, что пришло изнутри
   // окна (`inBookWin`). Пока окно открыто (чтение или заморозка), карточка этой книги на странице скрыта; вернётся она только после крестика.
-  var BOOKWIN_KEY = "deskBookWin_v2";   // { pg, x, y, w, h, k }: положение и размер окна на ЭТОМ устройстве, в долях ширины листа стола (в облако не идёт)
+  var BOOKWIN_KEY = "deskBookWin_v2";   // { pg, x, y, w, h, k }: положение и размер окна на ЭТОМ устройстве, в долях ширины листа стола (с 19.11 то же самое уходит в облако записью `bookwin`)
   var BOOKWIN_MIN_W = 250, BOOKWIN_MIN_H = 240; // наименьшие размеры окна в единицах листа
   var BOOKWIN_K_MIN = 0.6, BOOKWIN_K_MAX = 2.6; // масштаб текста книги в окне (щипок)
   var bookWin = null;                   // { ref, t, pg, el, body, g:{x,y,w,h} в единицах листа, k } — окно есть (читают или заморожено)
@@ -5771,6 +5788,67 @@ var MAX_ZOOM = 5;
     try{ localStorage.setItem(BOOKWIN_KEY, JSON.stringify({ pg: bookWin.pg, x: r4(g.x / a.w), y: r4(g.y / a.w), w: r4(g.w / a.w), h: r4(g.h / a.w), k: bookWin.k })); }catch(e){}
   }
   // Единицы окна — пиксели листа (как у предметов стола: доля ширины листа × её ширина); границы — как у предметов (COORD_LIM ширин листа)
+  // 19.11: окно свёрстано «как на телефоне» и целиком растягивается по ширине листа (на телефоне s ≈ 1, в Windows 2–2,5)
+  var BOOKWIN_REF_W = 400;              // ширина телефонного листа, пока настоящая не известна
+  function bookRefW(a){
+    if(!WIN && a && a.w > 0 && a.w < 600) return r4(a.w);
+    return (data && data.bw && data.bw.ref0 > 0) ? data.bw.ref0 : BOOKWIN_REF_W;
+  }
+  function bookWinS(a){
+    var k = a && a.w > 0 ? a.w / bookRefW(a) : 1;
+    return Math.max(0.5, Math.min(5, k));
+  }
+  function bookWinMinW(a){ return Math.min(BOOKWIN_MIN_W * bookWinS(a), a.w * 0.9); }
+  function bookWinMinH(a){ return Math.min(BOOKWIN_MIN_H * bookWinS(a), a.w * 0.9); }
+  // open = true — окно есть (место и размер как сейчас); false — книгу закрыли. Только по действию человека.
+  function bookWinPublish(open){
+    if(!data) return;
+    var a = bookWinArea(), c;
+    if(open){
+      if(!a || !bookWin) return;
+      var g = bookWin.g;
+      c = { open: 1, pg: bookWin.pg, ref: bookWin.ref, t: bookWin.t, x: r4(g.x / a.w), y: r4(g.y / a.w), w: r4(g.w / a.w), h: r4(g.h / a.w), k: bookWin.k, ref0: bookRefW(a) };
+    } else c = { open: 0, ref0: bookRefW(a) };
+    if(data.bw && JSON.stringify(data.bw) === JSON.stringify(c)) return;
+    data.bw = c;
+    data.bwt = nextU();
+    persist();
+    pushSoon();
+  }
+  // Окно с другого устройства: открыть (замороженным, с обложкой), переставить или закрыть
+  function bookWinRemote(c, t){
+    seeU(t);
+    data.bw = c; data.bwt = t; data.bwsent = t;
+    var w = bookWin;
+    if(!c.open){
+      bookWinDetach();
+      try{ localStorage.removeItem(BOOKFROZEN_KEY); }catch(e){}
+      return;
+    }
+    if(typeof c.pg !== "string" || typeof c.ref !== "string" || !c.ref || !(c.w > 0) || !(c.h > 0) || !isFinite(c.x) || !isFinite(c.y)) return;
+    var k = bookWinZoomK(c.k);
+    var geo = JSON.stringify({ pg: c.pg, x: c.x, y: c.y, w: c.w, h: c.h, k: k });
+    if(w && w.ref === c.ref && w.pg === c.pg){ // та же книга — только место и размер, читать не мешаем
+      try{ localStorage.setItem(BOOKWIN_KEY, geo); }catch(e2){}
+      var apply = function(){
+        if(bookWin !== w) return;
+        w.k = k;
+        w.el.style.setProperty("--desk-book-k", k);
+        bookWinFit(false);
+      };
+      if(k !== w.k && !w.frozen && deps && typeof deps.rezoomBook === "function") deps.rezoomBook(apply);
+      else apply();
+      return;
+    }
+    var old = bookLoadRec();
+    bookWinDetach();
+    var shot = (old && old.ref === c.ref) ? (bookLoadRec() || old).shot : null;
+    try{
+      localStorage.setItem(BOOKWIN_KEY, geo);
+      localStorage.setItem(BOOKFROZEN_KEY, JSON.stringify({ ref: c.ref, t: c.t || "", pg: c.pg, shot: shot || null }));
+    }catch(e3){}
+    if(rootEl()) bookWinRestore();
+  }
   function bookWinArea(){
     var sz = stageSize();
     if(!rootEl() || !q("deskWorld") || !(sz.w > 0)) return null;
@@ -5788,14 +5866,14 @@ var MAX_ZOOM = 5;
     if(fr){ vx = fr.x0 * a.w; vy = fr.y0 * a.w; vw = (fr.x1 - fr.x0) * a.w; vh = (fr.y1 - fr.y0) * a.w; }
     else { vx = 0; vy = 0; vw = sz.w; vh = sz.h; }
     var wide = viewSize().w >= 720;
-    var w = Math.round(vw * (wide ? 0.56 : 0.96)), h = Math.round(vh * 0.94);
+    var w = Math.round(WIN ? Math.min(vw, a.w) * 0.96 : vw * (wide ? 0.56 : 0.96)), h = Math.round(vh * 0.94);
     return { x: Math.round(vx + (vw - w) / 2), y: Math.round(vy + (vh - h) / 2), w: w, h: h };
   }
   // Окно открывают нажатием на карточку: размер прежний (если на этой странице уже читали), но окно должно быть на виду
   function bookWinFresh(a, pg){
     var d = bookWinDefault(a), g = bookWinSaved(a, pg);
     if(!g) return bookWinClamp(d, a);
-    g.w = Math.min(g.w, d.w); g.h = Math.min(g.h, d.h);
+    if(!WIN){ g.w = Math.min(g.w, d.w); g.h = Math.min(g.h, d.h); } // 19.11: в Windows размер с телефона сохраняется
     var fr = viewFr();
     if(fr){
       var cx = (g.x + g.w / 2) / a.w, cy = (g.y + g.h / 2) / a.w;
@@ -5807,7 +5885,7 @@ var MAX_ZOOM = 5;
     return bookWinClamp(g, a);
   }
   function bookWinClamp(g, a){
-    var minW = Math.min(BOOKWIN_MIN_W, a.w * 0.9), minH = Math.min(BOOKWIN_MIN_H, a.w * 0.9);
+    var minW = bookWinMinW(a), minH = bookWinMinH(a);
     g.w = Math.max(minW, Math.min(g.w, a.w * 3));
     g.h = Math.max(minH, Math.min(g.h, a.w * 4));
     g.x = Math.max(a.lo, Math.min(g.x, a.hi - g.w));
@@ -5819,8 +5897,11 @@ var MAX_ZOOM = 5;
     var s = bookWin.el.style, g = bookWin.g;
     s.left = Math.round(g.x) + "px";
     s.top = Math.round(g.y) + "px";
-    s.width = Math.round(g.w) + "px";
-    s.height = Math.round(g.h) + "px";
+    var k = bookWinS(bookWinArea());
+    s.width = Math.round(g.w / k) + "px";
+    s.height = Math.round(g.h / k) + "px";
+    s.transformOrigin = "0 0";
+    s.transform = Math.abs(k - 1) < 0.001 ? "" : "scale(" + k + ")";
   }
   // save = true — текущее положение записать; иначе вернуть записанное (лист мог поменять ширину, например при повороте экрана)
   function bookWinFit(save){
@@ -5872,9 +5953,9 @@ var MAX_ZOOM = 5;
         g.x = cur.g.x + dx; g.y = cur.g.y + dy;
       } else { // ручка слева внизу: левый край едет за пальцем, нижний тоже
         var right = cur.g.x + cur.g.w;
-        g.w = Math.max(Math.min(BOOKWIN_MIN_W, a.w * 0.9), Math.min(cur.g.w - dx, a.w * 3));
+        g.w = Math.max(bookWinMinW(a), Math.min(cur.g.w - dx, a.w * 3));
         g.x = right - g.w;
-        g.h = Math.max(Math.min(BOOKWIN_MIN_H, a.w * 0.9), Math.min(cur.g.h + dy, a.w * 4));
+        g.h = Math.max(bookWinMinH(a), Math.min(cur.g.h + dy, a.w * 4));
       }
       bookWin.g = bookWinClamp(g, a);
       bookWinApply();
@@ -5884,8 +5965,11 @@ var MAX_ZOOM = 5;
       document.removeEventListener("mouseup", up, false);
       if(bookWin) bookWin.busy = false;
       if(!cur) return;
+      var g0 = cur.g;
       cur = null;
       bookWinStore();
+      var g = bookWin && bookWin.g;
+      if(g && (g.x !== g0.x || g.y !== g0.y || g.w !== g0.w || g.h !== g0.h)) bookWinPublish(true);
     }
     handle.addEventListener("touchstart", down, { passive: false });
     handle.addEventListener("touchmove", move, { passive: false });
@@ -5910,20 +5994,19 @@ var MAX_ZOOM = 5;
       p = { d0: Math.max(10, dist(a, b)), s: 1, mx: ((a.clientX + b.clientX) / 2 - r.left) / zz, my: ((a.clientY + b.clientY) / 2 - r.top) / zz };
       bookWinTouchAt = Date.now();
       w.busy = true;
-      el.style.transformOrigin = p.mx + "px " + p.my + "px";
     }
     function move(e){
       if(!p || e.touches.length < 2) return;
       if(e.cancelable) e.preventDefault();
       p.s = Math.max(BOOKWIN_K_MIN / w.k, Math.min(BOOKWIN_K_MAX / w.k, dist(e.touches[0], e.touches[1]) / p.d0));
-      el.style.transform = "scale(" + p.s + ")";
+      el.style.transform = "translate(" + (p.mx * (1 - p.s)) + "px," + (p.my * (1 - p.s)) + "px) scale(" + (bookWinS(bookWinArea()) * p.s) + ")";
       bookLastAct = Date.now();
     }
     function end(e){
       if(!p || e.touches.length >= 2) return;
       var q = p; p = null;
       w.busy = false;
-      el.style.transform = ""; el.style.transformOrigin = "";
+      bookWinApply();
       if(e.cancelable) e.preventDefault();
       bookWinTouchAt = Date.now();
       var area = bookWinArea();
@@ -5938,6 +6021,7 @@ var MAX_ZOOM = 5;
       if(!w.frozen && deps && typeof deps.rezoomBook === "function") deps.rezoomBook(apply);
       else apply();
       bookWinStore();
+      bookWinPublish(true);
       if(w.frozen) bookWinResume(w, true); // снимок в новом размере не перестроить — открываем книгу
       else setTimeout(function(){ if(bookWin === w) bookWinCapture(w); }, 600);
     }
@@ -6205,6 +6289,7 @@ var MAX_ZOOM = 5;
     bookWinStopTimers();
     try{ localStorage.removeItem(BOOKFROZEN_KEY); }catch(e){}
     bookWinGone(w);
+    bookWinPublish(false);
   }
   function closeBookWin(){
     var w = bookWin;
@@ -6245,7 +6330,7 @@ var MAX_ZOOM = 5;
     if(bookWin && bookWin.ref === it.ref && bookWin.pg === pg){ if(bookWin.frozen) bookWinResume(bookWin, true); return; } // эта книга уже в окне на этом столе
     if(bookWin) closeBookWin();
     var w = bookWinMake(it.ref, it.t, pg, true);
-    if(w) bookWinResume(w, false);
+    if(w){ bookWinResume(w, false); bookWinPublish(true); }
   }
   // Стол рисуется заново целиком: прежнее окно убираем (запись о нём остаётся), после отрисовки возвращаем замороженным
   function bookWinDetach(){
@@ -6264,6 +6349,7 @@ var MAX_ZOOM = 5;
     if(!w) return;
     w.shot = rec.shot || null;
     bookWinShowFrozen(w);
+    if(!data.bwt) bookWinPublish(true); // окно, открытое до 19.11
     bookWinSync(); // окно не на текущей странице — спрятано до возвращения на неё
     [80, 400, 1200].forEach(function(ms){ setTimeout(function(){ if(bookWin === w) bookWinFit(false); }, ms); }); // стол ещё раскладывается
   }
