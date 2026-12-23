@@ -1,4 +1,5 @@
 package com.app.lifetracker
+// Версия: 10.1 (24.12)
 // Версия: 10.0 (16.12) — класс `HoleRect`: у «окна» может быть своё скругление. Откат: UserTabs.kt 9.8.
 // Версия: 9.8 (16.12) — «Отдельный вход недоступен…» — верхним тостом страницы. Откат: UserTabs.kt 9.7.
 // Версия: 9.7 (15.12)
@@ -124,7 +125,8 @@ internal class SiteWebView(context: Context) : SelectionMenuWebView(context) {
 
     override fun onDraw(canvas: Canvas) {
         val hs = holes
-        if (cropL > 0 || cropR > 0) {
+        // тот же путь отрисовки, что у вкладок Claude (у них обрезка есть всегда): и без обрезки полей «окна» режутся внутри контура видимой области
+        if (cropL > 0 || cropR > 0 || cornerTR > 0f) {
             val savedCrop = canvas.save()
             canvas.clipRect(
                 (scrollX + cropL).toFloat(), scrollY.toFloat(),
