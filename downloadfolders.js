@@ -1,5 +1,6 @@
 /* ===========================================================================
    downloadfolders.js
+   Версия: 1.6 (23.12) — тёмные темы: белые меню, окна и поля берут цвет темы.
    Версия: 1.5 (21.12)
     1.5 (21.12): в Windows-клиенте (window.LifeTrackerWinClaude) вкладка показывает только блоки автокоммита fix.zip / fixit.zip; в APK без изменений. Откат: downloadfolders.js 1.4.
     1.3 (12.12): блок «Автокоммит fixit.zip (swipeglide)» под блоком fix.zip: owner / repo / branch, переключатель и «Последний результат» второго проекта (мост autoCommitFixitGet / autoCommitFixitSave); токен общий с fix.zip. Откат: downloadfolders.js 1.2.
@@ -73,7 +74,7 @@
       ".dlf-over{font-size:12px;color:var(--ink-soft,#6a6080);margin:2px 0 0;}" +
       ".dlf-add{display:flex;gap:6px;margin:8px 0 0;}" +
       ".dlf-add input{flex:1 1 auto;min-width:0;font:inherit;font-size:15px;padding:8px 10px;border-radius:10px;border:1px solid var(--wood,#8f7fb8);" +
-      "background:#fff;color:var(--ink,#3b3350);}" +
+      "background:var(--popup-bg,#fff);color:var(--ink,#3b3350);}" +
       ".dlf-status{font-size:13px;line-height:1.35;min-height:18px;margin:6px 0 0;color:var(--ink-soft,#6a6080);}" +
       ".dlf-status.ok{color:var(--status-ok,#2fa15f);}" +
       ".dlf-status.err{color:var(--status-err,#b0432e);}";

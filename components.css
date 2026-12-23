@@ -1,5 +1,6 @@
 /* ===========================================================================
    components.css
+   Версия: 29.5 (23.12) — тёмные темы: белые меню, окна и поля берут цвет темы.
    Версия: 29.4 (21.12) — курсор в заметках встаёт туда, куда щёлкнули: отступ пунктов списка `.cm-md-list-line` — padding вместо margin. Откат: components.css 29.3.
    Версия: 29.3 (21.12) — задачи в заметке больше не растягиваются на всю область чтения: ширина карточки (и строки «- [ ]») равна одной колонке сетки вкладок задач — 1 / 2 / 3 / 4 по ширине экрана (Windows — 4 уже от 1240 px). Откат: components.css 29.2.
    Версия: 29.2 (20.12) — календарь (calendar.js 20.0): значки вложений и заметки у мероприятий (`.cal-ico-row`, `.cal-ico`, `.cal-ico-note`) в списке, в блоках «Недели» / «Двух недель» (значки обтекаются названием, `float:right`) и на экране «Сегодня» (today.js 28.5); поле «Дополнительная информация» в форме (`.cal-info`). Откат: components.css 29.1.
@@ -254,7 +255,7 @@
     padding:0;
     display:flex;align-items:center;justify-content:center;
     font-size:9px;line-height:1;
-    background:#fffef8;
+    background:var(--popup-bg,#fffef8);
     border:1px solid var(--groove-shadow);
     border-radius:4px;
     color:var(--wood);
@@ -643,7 +644,7 @@
     box-sizing:border-box;
     max-width:100%;
     pointer-events:auto;
-    background:#fffef8;
+    background:var(--popup-bg,#fffef8);
     border:1px solid var(--groove-shadow);
     border-radius:8px;
     padding:5px 10px;
@@ -1486,7 +1487,7 @@
     padding:8px 10px;
     border:1px solid var(--groove-shadow);
     border-radius:6px;
-    background:#fffef8;
+    background:var(--popup-bg,#fffef8);
     color:var(--ink);
     font-family:"Palatino Linotype",Georgia,serif;
     font-size:13px;
@@ -1732,7 +1733,7 @@
     width:26px;
     height:26px;
     border-radius:50%;
-    background:#fffaf0;
+    background:var(--popup-bg,#fffaf0);
     border:2px solid var(--wood);
     display:flex;
     align-items:center;
@@ -1796,7 +1797,7 @@
     height:34px;
     border:1px solid var(--groove-shadow);
     border-radius:4px;
-    background:#fffef8;
+    background:var(--popup-bg,#fffef8);
     font-size:14px;
     font-family:"Segoe UI","Tahoma",sans-serif;
     color:var(--ink-soft);
@@ -2330,7 +2331,7 @@
     display:flex;
     align-items:center;
     justify-content:center;
-    background:#fffef8;
+    background:var(--popup-bg,#fffef8);
     border:1px solid var(--groove-shadow);
     border-radius:8px;
     color:var(--wood);
@@ -2355,7 +2356,7 @@
     .mdeditor-fab-btn:hover{ background:var(--wood); color:var(--parchment); }
   }
   .mdeditor-fab-btn:disabled{ opacity:.35; cursor:default; }
-  .mdeditor-fab-btn:disabled:hover{ background:#fffef8; color:var(--wood); }
+  .mdeditor-fab-btn:disabled:hover{ background:var(--popup-bg,#fffef8); color:var(--wood); }
   /* состояние "нажата" для переключаемых кнопок-квадратов (не путать с
      псевдоклассом :active — это именно застёгнутый toggle-стиль, держится
      до повторного клика). Та же залитая заливка, что и у "ready"
@@ -3304,7 +3305,7 @@
     display:flex;
     align-items:center;
     justify-content:center;
-    background:#fffef8;
+    background:var(--popup-bg,#fffef8);
     border:1px solid var(--groove-shadow);
     color:var(--wood);
     cursor:pointer;
@@ -3322,7 +3323,7 @@
   }
   .book-reader-pin-btn.pinned svg circle{ fill:currentColor; }
   @media (hover:hover) and (pointer:fine){
-    .book-reader-pin-btn.pinned:hover{ background:#fffef8; color:var(--danger, #c0392b); }
+    .book-reader-pin-btn.pinned:hover{ background:var(--popup-bg,#fffef8); color:var(--danger, #c0392b); }
   }
   /* ТЗ 28.09: в ТЁМНЫХ темах (data-theme 8..13, см. THEMES в my.js)
      var(--gold-light) давал странный, полупрозрачный по виду оттенок.
@@ -3382,7 +3383,7 @@
     display:flex;
     align-items:center;
     justify-content:center;
-    background:#fffef8;
+    background:var(--popup-bg,#fffef8);
     border:1px solid var(--groove-shadow);
     color:var(--wood);
     cursor:pointer;
@@ -3400,7 +3401,7 @@
   }
   .book-reader-pin-btn.pinned svg circle{ fill:currentColor; }
   @media (hover:hover) and (pointer:fine){
-    .book-reader-pin-btn.pinned:hover{ background:#fffef8; color:var(--danger, #c0392b); }
+    .book-reader-pin-btn.pinned:hover{ background:var(--popup-bg,#fffef8); color:var(--danger, #c0392b); }
   }
   /* ТЗ 28.09: в ТЁМНЫХ темах (data-theme 8..14, см. THEMES в my.js) белые
      кнопки (#fffef8) режут глаз — здесь они красятся как невыбранные
@@ -3442,7 +3443,7 @@
     margin:0 2px;
     border-radius:6px;
     border:1px solid var(--groove-shadow);
-    background:#fffef8;
+    background:var(--popup-bg,#fffef8);
     color:var(--wood);
     overflow:hidden;
     cursor:default;
@@ -3688,7 +3689,7 @@
     max-height:100%;
     display:flex;
     flex-direction:column;
-    background:#fffef8;
+    background:var(--popup-bg,#fffef8);
     border:1px solid var(--groove-shadow);
     border-radius:10px;
     padding:16px;
@@ -5194,7 +5195,7 @@ body::after{
 .cal-wk-top{ position:-webkit-sticky; position:sticky; top:0; z-index:3; background:var(--parchment); padding-top:4px; }
 .cal-wk-nav{ display:flex; align-items:center; gap:4px; padding:0 0 4px 0; }
 .cal-wk-title{ flex:1 1 auto; text-align:center; font-weight:bold; color:var(--wood); font-size:14px; min-width:0; }
-.cal-wk-btn{ flex:0 0 auto; min-width:30px; height:28px; padding:0 6px; background:#fffef8; color:var(--wood); border:1px solid var(--groove-shadow); border-radius:6px; font:inherit; font-size:15px; line-height:1; cursor:pointer; -webkit-tap-highlight-color:transparent; }
+.cal-wk-btn{ flex:0 0 auto; min-width:30px; height:28px; padding:0 6px; background:var(--popup-bg,#fffef8); color:var(--wood); border:1px solid var(--groove-shadow); border-radius:6px; font:inherit; font-size:15px; line-height:1; cursor:pointer; -webkit-tap-highlight-color:transparent; }
 .cal-wk-head{ display:flex; border-bottom:1px solid var(--groove-shadow); }
 .cal-wk-gutter{ flex:0 0 32px; width:32px; }
 .cal-wk-dayh{ flex:1 1 0; min-width:0; text-align:center; padding:2px 0 3px 0; font-size:11px; color:var(--ink-soft, var(--ink)); line-height:1.2; }
@@ -5368,7 +5369,7 @@ html[data-theme="14"] .pdf-hl{
   width:22px; height:22px; padding:0;
   border-radius:50%;
   border:1px solid var(--groove-shadow);
-  background:#fffef8; color:var(--wood);
+  background:var(--popup-bg,#fffef8); color:var(--wood);
   font-size:15px; line-height:20px; text-align:center;
   box-shadow:0 1px 3px rgba(0,0,0,.3);
   cursor:pointer;

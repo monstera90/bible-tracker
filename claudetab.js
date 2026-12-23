@@ -1,5 +1,6 @@
 /* ===========================================================================
    claudetab.js
+   Версия: 3.31 (23.12) — тёмные темы: белые меню, окна и поля берут цвет темы.
    Версия: 3.30 (21.12) — Windows-клиент (этап 6, шаг 6): на месте чата показывается предупреждение оболочки (поле `warn` в claudeGetState: нет сети, вкладка не открылась). В APK и в браузере ничего не меняется. Откат: claudetab.js 3.29.
    Версия: 3.29 (21.12) — Windows-клиент (windows/, этап 6, шаг 4): отправка задач агентам, очередь, перерывы и отправка по часам берут мост через `bridge()` (раньше только `LifeTrackerNative`). В APK и в браузере ничего не меняется. Откат: claudetab.js 3.27.
    Версия: 3.27 (21.12) — Windows-клиент (windows/, этап 6, шаг 1): `bridge()` берёт `window.LifeTrackerNative`, а если его нет — `window.LifeTrackerWinClaude` (синхронный мост оболочки Windows: claudeShow / claudeHide / claudeHome / claudeReload / claudeGetState). Остальные методы страница уже проверяет через typeof, поэтому на Windows пока одна вкладка и без очередей. В APK и в браузере ничего не меняется. Откат: claudetab.js 3.26.
@@ -134,7 +135,7 @@
       ".claude-tab-bar input{flex:1 1 90px;min-width:70px;font:inherit;font-size:14px;padding:6px 10px;border-radius:8px;" +
       "border:1px solid var(--wood,#5b4a8a);background:var(--parchment,#f4f0f8);color:var(--wood,#5b4a8a);}" +
       ".claude-tab-status{flex:0 1 55%;min-width:0;font-size:12px;line-height:1.3;padding:5px 8px;border-radius:8px;" +
-      "background:#fffef8;border:1px solid var(--groove-shadow,#b9b0a0);color:var(--wood,#5b4a8a);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}" +
+      "background:var(--popup-bg,#fffef8);border:1px solid var(--groove-shadow,#b9b0a0);color:var(--wood,#5b4a8a);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}" +
       ".claude-tab-status:empty{display:none;}" +
       "#claudeTabView{width:100%;box-sizing:border-box;}" +
       ".claude-sub-backdrop{position:absolute;z-index:1;pointer-events:none;background:var(--claude-page-bg,#fff);}" +
@@ -182,7 +183,7 @@
       ".claude-pick-mode:active{background:var(--wood,#5b4a8a);color:var(--parchment,#f4f0f8);}" +
       // выбор архива над кнопкой «ящик со стрелкой» — в стиле списка столов (desk.js: .desk-mi.desk-pgrow): отдельные кнопки, без подложки
       ".claude-attach-menu{position:fixed;z-index:1700;display:flex;flex-direction:column;box-sizing:border-box;}" +
-      ".claude-attach-item{display:block;width:100%;height:34px;margin:0 0 2px;padding:0 14px;box-sizing:border-box;border-radius:8px;border:1px solid var(--groove-shadow,rgba(0,0,0,.35));background:#fffef8;color:var(--wood,#5b4a8a);font-family:inherit;font-size:15px;line-height:1.2;text-align:left;white-space:nowrap;cursor:pointer;-webkit-appearance:none;appearance:none;-webkit-tap-highlight-color:transparent;}" +
+      ".claude-attach-item{display:block;width:100%;height:34px;margin:0 0 2px;padding:0 14px;box-sizing:border-box;border-radius:8px;border:1px solid var(--groove-shadow,rgba(0,0,0,.35));background:var(--popup-bg,#fffef8);color:var(--wood,#5b4a8a);font-family:inherit;font-size:15px;line-height:1.2;text-align:left;white-space:nowrap;cursor:pointer;-webkit-appearance:none;appearance:none;-webkit-tap-highlight-color:transparent;}" +
       ".claude-attach-item:last-child{margin-bottom:0;}" +
       ".claude-attach-item:active{background:#7F00FF;border-color:#7F00FF;color:#fff;}" +
       // второй экран: агенты и «Привет»

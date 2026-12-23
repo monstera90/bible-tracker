@@ -1,5 +1,6 @@
 /* ===========================================================================
    automation.js
+   Версия: 4.4 (23.12) — тёмные темы: белые меню, окна и поля берут цвет темы.
    Версия: 4.3 (10.12)
    4.3 (10.12): у событий Wi-Fi под списком сетей — ручной ввод названия («Вручную» + «Задать», можно Enter). Сохранённые сети Android приложениям не отдаёт (с Android 10), поэтому в списке есть не все запомненные телефоном сети; введённое имя пишется в карточку как есть (регистр и пробелы важны — как в списке Wi-Fi телефона) и появляется в списке выбора. Ввод доступен и без геолокации. Откат: automation.js 4.2.
    Версия: 4.2 (09.12)
@@ -174,7 +175,7 @@
       ".aut-card.off{opacity:.92;}" +
       ".aut-top{display:flex;align-items:center;justify-content:space-between;gap:10px;}" +
       ".aut-name{font-size:15px;font-weight:700;color:var(--ink,#3b3350);}" +
-      ".aut-ctitle{flex:1;min-width:0;font:inherit;font-size:15px;font-weight:700;padding:6px 8px;border-radius:10px;border:1px solid var(--wood,#8f7fb8);background:#fff;color:var(--ink,#3b3350);}" +
+      ".aut-ctitle{flex:1;min-width:0;font:inherit;font-size:15px;font-weight:700;padding:6px 8px;border-radius:10px;border:1px solid var(--wood,#8f7fb8);background:var(--popup-bg,#fff);color:var(--ink,#3b3350);}" +
       ".aut-switch{display:flex;align-items:center;gap:6px;font-size:13px;color:var(--ink,#3b3350);flex-shrink:0;}" +
       ".aut-switch input{width:22px;height:22px;accent-color:var(--wood,#8f7fb8);}" +
       ".aut-rule{border-top:1px dashed var(--wood,#8f7fb8);margin:8px 0 0;padding:8px 0 0;}" +
@@ -182,9 +183,9 @@
       ".aut-rule .aut-line{margin-top:0;}" +
       ".aut-line input[type=checkbox]{width:20px;height:20px;accent-color:var(--wood,#8f7fb8);flex-shrink:0;}" +
       ".aut-line .lbl{min-width:104px;}" +
-      ".aut-line input[type=time],.aut-line select{font:inherit;font-size:16px;padding:5px 8px;border-radius:10px;border:1px solid var(--wood,#8f7fb8);background:#fff;color:var(--ink,#3b3350);}" +
+      ".aut-line input[type=time],.aut-line select{font:inherit;font-size:16px;padding:5px 8px;border-radius:10px;border:1px solid var(--wood,#8f7fb8);background:var(--popup-bg,#fff);color:var(--ink,#3b3350);}" +
       ".aut-line select{flex:1;min-width:0;}" +
-      ".aut-line input[type=text]{flex:1;min-width:0;font:inherit;font-size:16px;padding:5px 8px;border-radius:10px;border:1px solid var(--wood,#8f7fb8);background:#fff;color:var(--ink,#3b3350);}" +
+      ".aut-line input[type=text]{flex:1;min-width:0;font:inherit;font-size:16px;padding:5px 8px;border-radius:10px;border:1px solid var(--wood,#8f7fb8);background:var(--popup-bg,#fff);color:var(--ink,#3b3350);}" +
       ".aut-line input[type=time]:disabled{opacity:.45;}" +
       ".aut-days{display:flex;flex-wrap:wrap;gap:5px;margin:2px 0 6px;}" +
       ".aut-day{font:inherit;font-size:12px;font-weight:700;min-width:38px;padding:7px 4px;border-radius:9px;border:1px solid var(--wood,#8f7fb8);" +

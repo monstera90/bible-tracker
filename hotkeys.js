@@ -1,4 +1,5 @@
 /* hotkeys.js
+   Версия: 2.3 (23.12) — эмулированный щипок помечен ltPinch, чтобы стол не принимал его за касание и не глушил мышь.
    Версия: 2.2 (21.12)
    Версия: 1.7 (15.12) — Ctrl+N на экране «Все задачи проекта»: новая задача проекта. Там своя кнопка «+» (`#taskProjectCreateFab`, my.js `openTaskNextPicker`; общая `#taskAddFab` на этом экране скрыта), и клавиша её не находила — ничего не происходило. Теперь нажимается именно она, как пальцем (новая задача привязана к проекту, прокрутка к ней, фокус); работает и когда курсор в строке задачи. Остальные экраны не менялись. Откат: hotkeys.js 1.6.
    Версия: 1.6 (06.12) — горячие клавиши с буквами (Ctrl+N, Ctrl+F) теперь работают и на русской/украинской раскладке: если `ev.key` не латинская буква/цифра, берётся физическая клавиша из `ev.code` (`keyOfEvent`). Раньше на «Столе» (и на вкладках задач) Ctrl+N при включённой кириллице приходил как «ctrl+т», не находился в реестре и ничего не делал. Откат: hotkeys.js 1.5.
@@ -250,6 +251,7 @@
     var send = function(p, type, touches, changed){
       var ev = new Event(type, { bubbles: true, cancelable: true, composed: true });
       var def = function(k, v){ try{ Object.defineProperty(ev, k, { value: v }); }catch(err){} };
+      def("ltPinch", true); // не настоящее касание: мышь сразу после щипка не игнорируется (desk.js)
       def("touches", touches); def("targetTouches", touches); def("changedTouches", changed);
       def("ctrlKey", false); def("shiftKey", false); def("altKey", false); def("metaKey", false);
       return !p.el.dispatchEvent(ev);

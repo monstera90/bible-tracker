@@ -1,5 +1,6 @@
 /* ===========================================================================
    photoedit.js
+   Версия: 2.2 (23.12) — тёмные темы: белые меню, окна и поля берут цвет темы.
    Версия: 2.1 (21.12)
    всплывают на время настройки (#peTip). Окно во всю ширину, как «Стол» (modals.css); фото проходит под кнопками, подложки нет:
    панель лежит поверх, при 100% кадр вписан над ней (bottomInset). Откат: photoedit.js 1.0 + modals.css.
@@ -172,7 +173,7 @@ window.initPhotoEditModule = function(deps){
       ".pe-ib.mod:after{content:'';position:absolute;top:2px;right:2px;width:6px;height:6px;border-radius:50%;background:#7F00FF;}" +
       ".pe-row{display:flex;align-items:center;gap:8px;min-height:34px;margin-top:3px;}" +
       ".pe-row .pe-ib{pointer-events:auto;}" +
-      ".pe-lab{flex:0 0 auto;display:flex;align-items:center;justify-content:center;width:var(--fab-size,31px);height:var(--fab-size,31px);box-sizing:border-box;border-radius:8px;background:#fffef8;border:1px solid var(--groove-shadow,rgba(0,0,0,.35));box-shadow:0 2px 6px rgba(0,0,0,.28);}" +
+      ".pe-lab{flex:0 0 auto;display:flex;align-items:center;justify-content:center;width:var(--fab-size,31px);height:var(--fab-size,31px);box-sizing:border-box;border-radius:8px;background:var(--popup-bg,#fffef8);border:1px solid var(--groove-shadow,rgba(0,0,0,.35));box-shadow:0 2px 6px rgba(0,0,0,.28);}" +
       ".pe-lab svg{width:16px;height:16px;}" +
       ".pe-range{pointer-events:auto;-webkit-appearance:none;appearance:none;flex:1 1 auto;min-width:0;height:30px;margin:0;background:transparent;}" +
       ".pe-range::-webkit-slider-runnable-track{height:4px;border-radius:2px;background:rgba(127,127,127,.85);box-shadow:0 0 0 1px rgba(255,255,255,.7);}" +

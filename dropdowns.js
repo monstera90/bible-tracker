@@ -1,4 +1,6 @@
-/* dropdowns.js 1.0 (16.12) — все текстовые выпадающие списки «плашками», как список столов (deskPgPop):
+/* dropdowns.js
+   Версия: 1.1 (23.12) — тёмные темы: белые меню, окна и поля берут цвет темы.
+   1.0 (16.12) — все текстовые выпадающие списки «плашками», как список столов (deskPgPop):
    (1) стиль меню приложения; (2) свой список вместо системного у <select>; (3) меню над квадратной
    кнопкой центрируется по её середине. Откат: убрать файл из index.html, sw.js и tools/www-files.txt. */
 (function(){
@@ -13,14 +15,14 @@
   var css =
     pre(MENUS) + "{background:transparent!important;border:none!important;box-shadow:none!important;padding:0!important;border-radius:0!important;gap:0!important;}" +
     pre(ITEMS) + "{box-sizing:border-box!important;width:100%!important;min-height:34px!important;height:auto!important;margin:0 0 2px!important;padding:6px 14px!important;" +
-      "border:1px solid var(--groove-shadow,rgba(0,0,0,.35))!important;border-radius:8px!important;background:#fffef8!important;color:var(--wood,#5b4a8a)!important;" +
+      "border:1px solid var(--groove-shadow,rgba(0,0,0,.35))!important;border-radius:8px!important;background:var(--popup-bg,#fffef8)!important;color:var(--wood,#5b4a8a)!important;" +
       "box-shadow:none!important;font-family:var(--dd-font,inherit)!important;font-size:15px!important;line-height:1.2!important;text-align:left!important;cursor:pointer;-webkit-tap-highlight-color:transparent;}" +
     pre(ITEMS, ":last-child") + "{margin-bottom:0!important;}" +
     pre([".item-filter-menu .selected", ".task-tag-popup button.selected", ".wg-menu button.selected", ".maps-menu-item.sel", ".dd-list .dd-item.sel"]) +
       "{background:#7F00FF!important;border-color:#7F00FF!important;color:#fff!important;}" +
     pre(ITEMS, ":disabled") + "{color:#a9a3b8!important;cursor:default;}" +
     pre([".maps-menu-sep", ".today-flt-sep"]) + "{height:6px!important;margin:0!important;background:transparent!important;}" +
-    "html body .note-color-swatches{background:#fffef8;border:1px solid var(--groove-shadow,rgba(0,0,0,.35));border-radius:8px;padding:8px;}" +
+    "html body .note-color-swatches{background:var(--popup-bg,#fffef8);border:1px solid var(--groove-shadow,rgba(0,0,0,.35));border-radius:8px;padding:8px;}" +
     ".dd-back{position:fixed;left:0;top:0;right:0;bottom:0;z-index:100050;}" +
     ".dd-list{position:fixed;display:block;box-sizing:border-box;overflow-y:auto;overscroll-behavior:contain;-webkit-overflow-scrolling:touch;}" +
     ".dd-list .dd-item{display:block;white-space:normal;}" +

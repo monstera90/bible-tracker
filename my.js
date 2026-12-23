@@ -1,6 +1,7 @@
 /* ===========================================================================
    my.js
    Основная логика приложения «График чтения Библии»
+    Версия: 201.11 (23.12) — тёмные темы: белые меню, окна и поля берут цвет темы.
     Версия: 201.10 (23.12) — галочка «Временно отключить синхронизацию через интернет-соединение» (настройки → Синхронизация): синхронизация только по Wi-Fi, обновления не приходят сами, кнопка «Проверить обновления» работает. Нужны sw.js, новые APK и exe. Откат: my.js 201.9.
     Версия: 201.9 (22.12) — вкладка «Трафик» (set2s_22, traffic.js). Нужны index.html, sw.js, новые APK и exe. Откат: my.js 201.8.
     Версия: 201.8 (22.12) — новые коды синхронизации, группы и приглашения создаются криптографическим генератором, а не Math.random. Старые коды не меняются. Нужен sw.js. Откат: my.js 201.7.
@@ -25463,7 +25464,7 @@
         '<h3 class="common-tab-title">Настройка цели</h3>' +
         '<div style="display:flex;gap:8px;align-items:center;margin-bottom:14px;">' +
           '<input type="text" id="goalTitleInput" placeholder="Заголовок" value="' + escapeHtml(goal.title) + '" ' +
-            'style="flex:1;padding:10px;border:1px solid var(--groove-shadow);border-radius:6px;background:#fffef8;color:var(--ink);font-family:inherit;font-size:14px;">' +
+            'style="flex:1;padding:10px;border:1px solid var(--groove-shadow);border-radius:6px;background:var(--popup-bg,#fffef8);color:var(--ink);font-family:inherit;font-size:14px;">' +
           '<div class="goal-color-square" id="goalColorSquare" style="background:' + (goal.color || GOAL_DEFAULT_COLOR) + ';"></div>' +
         '</div>' +
         '<div id="goalTasksList"></div>' +

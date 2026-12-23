@@ -1,5 +1,6 @@
 /* ===========================================================================
    desk.js
+   Версия: 19.8 (23.12) — в тёмных темах меню столов, «+» и окна стола не белые; мышью пустое место тянет стол всегда (в том числе сразу после масштабирования).
    Версия: 19.7 (21.12) — листание столов свайпом влево/вправо убрано (Android и Windows): столы переключаются только горячими клавишами и через меню. Вертикальный сдвиг листа пальцем остался. Откат: desk.js 19.6.
    Версия: 19.6 (21.12)
    Версия: 19.5 (21.12) — Windows: стол и текст задачи не «дышат» вверх-вниз: сдвиг слоя `#deskZoom` округляется до целых пикселей экрана (`snapPx`; при масштабе Windows 125–150 % дробный сдвиг менял привязку текста к пикселям), окно вкладки под столом не прокручивается (modals.css 24.23). Откат: desk.js 19.4.
@@ -306,22 +307,22 @@ var MAX_ZOOM = 5;
   }
   function texCss(){
     return "#deskTabRoot .desk-texpop{position:absolute;left:0;bottom:calc(var(--fab-size,30px) + var(--fab-gap,8px) * 2 + 4px);z-index:7;display:none;width:206px;box-sizing:border-box;padding:6px;border-radius:10px;" +
-        "border:1px solid var(--groove-shadow,rgba(0,0,0,.35));background:#fffef8;box-shadow:0 2px 8px rgba(0,0,0,.35);}" +
+        "border:1px solid var(--groove-shadow,rgba(0,0,0,.35));background:var(--popup-bg,#fffef8);box-shadow:0 2px 8px rgba(0,0,0,.35);}" +
       "#deskTabRoot .desk-texpop{max-height:68%;overflow-y:auto;-webkit-overflow-scrolling:touch;}" +
       "#deskTabRoot .desk-texpop.on{display:block;}" +
       "#deskTabRoot .desk-texpop.up{bottom:calc(var(--fab-size,30px) * 2 + var(--fab-gap,8px) * 3 + 4px);}" +
       "#deskTabRoot .desk-tx{position:relative;overflow:hidden;display:inline-block;vertical-align:top;width:56px;height:56px;margin:4px;padding:0;border-radius:8px;box-sizing:border-box;border:2px solid rgba(0,0,0,.25);background-color:#cfc8b8;background-repeat:no-repeat;" +
         "color:#777;font:inherit;cursor:pointer;-ms-touch-action:manipulation;touch-action:manipulation;-webkit-tap-highlight-color:transparent;}" +
-      "#deskTabRoot .desk-tx.plain{background-color:#eceae3;}" +
+      "#deskTabRoot .desk-tx.plain{background-color:var(--popup-bg,#eceae3);}" +
       "#deskTabRoot .desk-tx[data-ok]{background-size:176px 176px;background-position:center;}" +
       "#deskTabRoot .desk-tx.user[data-ok]{background-size:cover;}" +
       "#deskTabRoot .desk-tx.cur{border:3px solid #7F00FF;}" +
       "#deskTabRoot .desk-txx{position:absolute;right:0;top:0;width:24px;height:24px;line-height:22px;text-align:center;font-size:16px;font-weight:700;color:#fff;background:rgba(0,0,0,.55);border-radius:0 6px 0 8px;}" +
       "#deskTabRoot .desk-txx.arm{background:#c62828;}" +
-      "#deskTabRoot .desk-txcap{display:block;margin:2px 4px 0;font-size:11px;line-height:14px;text-align:center;color:#666;}" +
+      "#deskTabRoot .desk-txcap{display:block;margin:2px 4px 0;font-size:11px;line-height:14px;text-align:center;color:var(--popup-ink-soft,#666);}" +
       "#deskTabRoot .desk-tx svg{display:block;width:24px;height:24px;margin:5px auto 0;}" +
       "#deskTabRoot .desk-txn{position:absolute;left:0;right:0;bottom:2px;font-size:10px;line-height:12px;text-align:center;color:#fff;text-shadow:0 0 3px rgba(0,0,0,.95),0 0 2px rgba(0,0,0,.95);pointer-events:none;}" +
-      "#deskTabRoot .desk-tx.plain .desk-txn{color:#555;text-shadow:none;}" +
+      "#deskTabRoot .desk-tx.plain .desk-txn{color:var(--popup-ink-soft,#555);text-shadow:none;}" +
       "#deskTabRoot .desk-tex{position:absolute;left:0;top:0;width:0;height:0;display:none;pointer-events:none;background-repeat:repeat;will-change:transform;-webkit-user-select:none;user-select:none;}" +
       "#deskTabRoot .desk-texhome{position:absolute;left:0;top:0;width:0;height:0;display:none;pointer-events:none;background-repeat:no-repeat;background-size:100% 100%;-webkit-user-select:none;user-select:none;}";
   }
@@ -2060,7 +2061,7 @@ var MAX_ZOOM = 5;
       "html.lefty #deskTabRoot .desk-bar{left:var(--fab-gap,8px);right:auto;}" +
       ".fab-dragging #deskTabRoot .desk-bar{-webkit-transition:none !important;transition:none !important;}" +
       "#deskTabRoot .desk-ib{flex:0 0 auto;width:var(--fab-size,30px);height:var(--fab-size,30px);padding:8px;box-sizing:border-box;border-radius:8px;pointer-events:auto;" +
-        "border:1px solid var(--groove-shadow,rgba(0,0,0,.35));background:#fffef8;color:var(--wood,#5b4a8a);box-shadow:0 2px 6px rgba(0,0,0,.28);display:flex;align-items:center;justify-content:center;" +
+        "border:1px solid var(--groove-shadow,rgba(0,0,0,.35));background:var(--popup-bg,#fffef8);color:var(--wood,#5b4a8a);box-shadow:0 2px 6px rgba(0,0,0,.28);display:flex;align-items:center;justify-content:center;" +
         "-webkit-tap-highlight-color:transparent;}" +
       // 19.6: тёмные темы (8..14) — та же поверхность и окантовка, что у нижнего ряда других вкладок; :where не поднимает вес, .on/.armed работают
       ":where(html[data-theme=\"8\"],html[data-theme=\"9\"],html[data-theme=\"10\"],html[data-theme=\"11\"],html[data-theme=\"12\"],html[data-theme=\"13\"],html[data-theme=\"14\"]) #deskTabRoot .desk-ib{background:var(--tab-bg,var(--parchment));border-color:var(--wood);}" +
@@ -2068,7 +2069,7 @@ var MAX_ZOOM = 5;
       "#deskTabRoot .desk-ib[disabled]{opacity:.35;}" +
       "#deskTabRoot .desk-ib.desk-aa{padding:0;font-size:14px;font-weight:700;line-height:1;font-family:inherit;}" +
       "#deskTabRoot .desk-fs{position:absolute;right:var(--fab-gap,8px);bottom:calc(var(--fab-size,30px) + var(--fab-gap,8px) * 2 + 4px);z-index:7;display:none;align-items:center;width:260px;max-width:calc(100% - 12px);padding:4px 10px;box-sizing:border-box;border-radius:10px;" +
-        "border:1px solid var(--groove-shadow,rgba(0,0,0,.35));background:#fffef8;box-shadow:0 2px 8px rgba(0,0,0,.35);pointer-events:auto;}" +
+        "border:1px solid var(--groove-shadow,rgba(0,0,0,.35));background:var(--popup-bg,#fffef8);box-shadow:0 2px 8px rgba(0,0,0,.35);pointer-events:auto;}" +
       "#deskTabRoot .desk-fs.open{display:flex;}" +
       "#deskTabRoot .desk-fs .fontsize-bar-range{flex:1 1 auto;min-width:0;margin:0 6px;}" +
       "#deskTabRoot .desk-fs .fontsize-bar-val{flex:0 0 auto;min-width:4.4em;text-align:right;font-size:12px;}" +
@@ -2079,7 +2080,7 @@ var MAX_ZOOM = 5;
       "#deskTabRoot .desk-dbar.on{display:flex;}" +
       "#deskTabRoot .desk-dbar .desk-ib{margin-left:var(--fab-gap,8px);}" +
       "#deskTabRoot .desk-pal{position:absolute;right:var(--fab-gap,8px);bottom:calc(var(--fab-size,30px) + var(--fab-gap,8px) * 2 + 4px);z-index:7;display:none;width:244px;max-width:calc(100% - 12px);padding:8px;box-sizing:border-box;border-radius:10px;" +
-        "border:1px solid var(--groove-shadow,rgba(0,0,0,.35));background:#fffef8;box-shadow:0 2px 8px rgba(0,0,0,.35);}" +
+        "border:1px solid var(--groove-shadow,rgba(0,0,0,.35));background:var(--popup-bg,#fffef8);box-shadow:0 2px 8px rgba(0,0,0,.35);}" +
       "#deskTabRoot .desk-pal.on{display:block;}" +
       "#deskTabRoot .desk-pal.up{bottom:calc(var(--fab-size,30px) * 2 + var(--fab-gap,8px) * 3 + 4px);}" +
       "#deskTabRoot .desk-sw{display:inline-block;vertical-align:top;width:30px;height:30px;margin:4px;border-radius:50%;box-sizing:border-box;border:2px solid rgba(0,0,0,.3);}" +
@@ -2088,13 +2089,13 @@ var MAX_ZOOM = 5;
       "#deskTabRoot .desk-marks svg{display:block;overflow:visible;}" +
       "#deskTabRoot .desk-dlg{position:absolute;left:0;top:0;right:0;bottom:0;z-index:30;display:none;background:rgba(0,0,0,.35);}" +
       "#deskTabRoot .desk-dlg.on{display:block;}" +
-      "#deskTabRoot .desk-dlg-box{position:absolute;left:12px;right:12px;top:12%;padding:10px;box-sizing:border-box;border-radius:10px;background:#fffef8;box-shadow:0 3px 12px rgba(0,0,0,.45);}" +
+      "#deskTabRoot .desk-dlg-box{position:absolute;left:12px;right:12px;top:12%;padding:10px;box-sizing:border-box;border-radius:10px;background:var(--popup-bg,#fffef8);box-shadow:0 3px 12px rgba(0,0,0,.45);}" +
       "#deskTabRoot .desk-dlg textarea{display:block;width:100%;min-height:84px;box-sizing:border-box;padding:8px;font-size:16px;line-height:1.35;border-radius:8px;resize:none;" +
-        "border:1px solid var(--groove-shadow,rgba(0,0,0,.35));background:#fff;color:#222;-webkit-user-select:text;user-select:text;}" +
+        "border:1px solid var(--groove-shadow,rgba(0,0,0,.35));background:var(--popup-bg,#fff);color:var(--popup-ink,#222);-webkit-user-select:text;user-select:text;}" +
       "#deskTabRoot .desk-dlg-cap{margin:0 0 6px;font-size:14px;line-height:1.3;color:var(--wood,#5b4a8a);word-break:break-word;}" +
-      "#deskTabRoot .desk-dlg input{display:block;width:100%;height:40px;box-sizing:border-box;margin:0 0 8px;padding:0 8px;font-size:16px;border-radius:8px;border:1px solid var(--groove-shadow,rgba(0,0,0,.35));background:#fff;color:#222;-webkit-user-select:text;user-select:text;}" +
+      "#deskTabRoot .desk-dlg input{display:block;width:100%;height:40px;box-sizing:border-box;margin:0 0 8px;padding:0 8px;font-size:16px;border-radius:8px;border:1px solid var(--groove-shadow,rgba(0,0,0,.35));background:var(--popup-bg,#fff);color:var(--popup-ink,#222);-webkit-user-select:text;user-select:text;}" +
       "#deskTabRoot .desk-dlg-btns{display:flex;justify-content:flex-end;margin-top:8px;}" +
-      "#deskTabRoot .desk-dlg-btns button{height:36px;padding:0 16px;margin-left:8px;border-radius:8px;font-size:15px;border:1px solid var(--groove-shadow,rgba(0,0,0,.35));background:#fffef8;color:var(--wood,#5b4a8a);}" +
+      "#deskTabRoot .desk-dlg-btns button{height:36px;padding:0 16px;margin-left:8px;border-radius:8px;font-size:15px;border:1px solid var(--groove-shadow,rgba(0,0,0,.35));background:var(--popup-bg,#fffef8);color:var(--wood,#5b4a8a);}" +
       "#deskTabRoot .desk-dlg-btns button.ok{background:#7F00FF;border-color:#7F00FF;color:#fff;}" +
       "#deskTabRoot .desk-ib.desk-pgname{width:auto;min-width:var(--fab-size,30px);padding:0 11px;font-size:14px;font-weight:600;line-height:1;font-family:inherit;white-space:nowrap;}" +
       "#deskTabRoot .desk-ib.desk-pgname.empty:not(.on){color:#ff4d52;border-color:#ff4d52;}" +
@@ -2107,7 +2108,7 @@ var MAX_ZOOM = 5;
       "#deskTabRoot .desk-ib.desk-pgname.fit{padding:0 14px;overflow:hidden;text-overflow:ellipsis;text-align:left;}" +
       "#deskTabRoot .desk-pgprobe{position:absolute;left:0;top:0;width:auto;visibility:hidden;pointer-events:none;}" +
       "#deskTabRoot .desk-pgpop-hint{position:absolute;left:0;right:0;height:28px;display:none;align-items:center;justify-content:center;color:#7F00FF;pointer-events:none;}" +
-      "#deskTabRoot .desk-pgpop-hint svg{width:20px;height:20px;box-sizing:border-box;padding:2px;border-radius:50%;background:#fffef8;box-shadow:0 1px 4px rgba(0,0,0,.4);}" +
+      "#deskTabRoot .desk-pgpop-hint svg{width:20px;height:20px;box-sizing:border-box;padding:2px;border-radius:50%;background:var(--popup-bg,#fffef8);box-shadow:0 1px 4px rgba(0,0,0,.4);}" +
       "#deskTabRoot .desk-pgpop-hint.hup{top:0;}" +
       "#deskTabRoot .desk-pgpop-hint.hdn{bottom:0;}" +
       "#deskTabRoot .desk-pgpop.can-up .desk-pgpop-hint.hup{display:flex;}" +
@@ -2147,7 +2148,7 @@ var MAX_ZOOM = 5;
       "#deskTabRoot .desk-task .task-editable,#deskTabRoot .desk-task .task-editable *{-ms-touch-action:auto;touch-action:auto;}" +
       "#deskTabRoot .desk-tp{position:absolute;left:0;top:0;right:0;bottom:0;z-index:25;display:none;background:rgba(0,0,0,.35);}" +
       "#deskTabRoot .desk-tp.on{display:block;}" +
-      "#deskTabRoot .desk-tp-box{position:absolute;left:8px;right:8px;bottom:calc(var(--fab-size,30px) + var(--fab-gap,8px) * 2 + 4px);max-height:72%;overflow-y:auto;-webkit-overflow-scrolling:touch;padding:8px;box-sizing:border-box;border-radius:12px;background:#fffef8;box-shadow:0 3px 12px rgba(0,0,0,.45);}" +
+      "#deskTabRoot .desk-tp-box{position:absolute;left:8px;right:8px;bottom:calc(var(--fab-size,30px) + var(--fab-gap,8px) * 2 + 4px);max-height:72%;overflow-y:auto;-webkit-overflow-scrolling:touch;padding:8px;box-sizing:border-box;border-radius:12px;background:var(--popup-bg,#fffef8);box-shadow:0 3px 12px rgba(0,0,0,.45);}" +
       "#deskTabRoot .desk-tp-cap{padding:0 4px 6px;font-size:13px;font-weight:700;opacity:.7;}" +
       "#deskTabRoot .desk-tp-item{position:relative;display:block;box-sizing:border-box;margin:0 0 6px;cursor:pointer;-webkit-tap-highlight-color:transparent;}" +
       "#deskTabRoot .desk-tp-item:last-child{margin-bottom:0;}" +
@@ -2165,9 +2166,9 @@ var MAX_ZOOM = 5;
       "#deskTabRoot .desk-item.desk-card .item-card-remind-btn{display:none;}" +
       "#deskTabRoot .desk-card .desk-missing{background:#9e9e9e;--card-shade:#7b7b7b;}" +
       "#deskTabRoot .desk-card .desk-text{background:#9cdb4e;--card-shade:#78b03a;}" +
-      "#deskTabRoot .desk-plus{position:absolute;left:0;bottom:calc(var(--fab-size,30px) + var(--fab-gap,8px) * 2 + 4px);z-index:7;display:none;gap:var(--fab-gap,8px);box-sizing:border-box;padding:6px;border-radius:10px;border:1px solid var(--groove-shadow,rgba(0,0,0,.35));background:#fffef8;box-shadow:0 2px 8px rgba(0,0,0,.35);}" +
+      "#deskTabRoot .desk-plus{position:absolute;left:0;bottom:calc(var(--fab-size,30px) + var(--fab-gap,8px) * 2 + 4px);z-index:7;display:none;gap:var(--fab-gap,8px);box-sizing:border-box;padding:6px;border-radius:10px;border:1px solid var(--groove-shadow,rgba(0,0,0,.35));background:var(--popup-bg,#fffef8);box-shadow:0 2px 8px rgba(0,0,0,.35);}" +
       "#deskTabRoot .desk-plus.on{display:flex;flex-direction:column;align-items:stretch;gap:6px;}" +
-      "#deskTabRoot .desk-mi{flex:0 0 auto;min-height:var(--fab-size,30px);padding:6px 14px;box-sizing:border-box;border-radius:8px;text-align:left;white-space:nowrap;font-size:15px;font-family:inherit;line-height:1.2;pointer-events:auto;border:1px solid var(--groove-shadow,rgba(0,0,0,.35));background:#fffef8;color:var(--wood,#5b4a8a);-webkit-tap-highlight-color:transparent;}" +
+      "#deskTabRoot .desk-mi{flex:0 0 auto;min-height:var(--fab-size,30px);padding:6px 14px;box-sizing:border-box;border-radius:8px;text-align:left;white-space:nowrap;font-size:15px;font-family:inherit;line-height:1.2;pointer-events:auto;border:1px solid var(--popup-edge,var(--groove-shadow,rgba(0,0,0,.35)));background:var(--popup-bg,#fffef8);color:var(--wood,#5b4a8a);-webkit-tap-highlight-color:transparent;}" +
       "#deskTabRoot .desk-mi.on{background:#7F00FF;border-color:#7F00FF;color:#fff;}" +
       "#deskTabRoot .desk-mi[disabled]{opacity:.35;}" +
       "#deskTabRoot .desk-plus.up{bottom:calc(var(--fab-size,30px) * 2 + var(--fab-gap,8px) * 3 + 4px);}" +
@@ -2179,12 +2180,12 @@ var MAX_ZOOM = 5;
       // окно выбора карточки
       "#deskTabRoot .desk-pick{position:absolute;left:0;top:0;right:0;bottom:0;z-index:31;display:none;background:rgba(0,0,0,.35);}" +
       "#deskTabRoot .desk-pick.on{display:block;}" +
-      "#deskTabRoot .desk-pick-box{position:absolute;left:8px;right:8px;top:8px;bottom:8px;display:flex;flex-direction:column;padding:8px;box-sizing:border-box;border-radius:10px;background:#fffef8;color:#222;box-shadow:0 3px 12px rgba(0,0,0,.45);}" +
+      "#deskTabRoot .desk-pick-box{position:absolute;left:8px;right:8px;top:8px;bottom:8px;display:flex;flex-direction:column;padding:8px;box-sizing:border-box;border-radius:10px;background:var(--popup-bg,#fffef8);color:var(--popup-ink,#222);box-shadow:0 3px 12px rgba(0,0,0,.45);}" +
       "#deskTabRoot .desk-pick-tabs{display:flex;flex:0 0 auto;}" +
-      "#deskTabRoot .desk-pick-tab{flex:1 1 0;min-width:0;height:36px;margin:0 6px 0 0;padding:0 4px;border-radius:8px;font-size:14px;border:1px solid var(--groove-shadow,rgba(0,0,0,.35));background:#fffef8;color:var(--wood,#5b4a8a);}" +
+      "#deskTabRoot .desk-pick-tab{flex:1 1 0;min-width:0;height:36px;margin:0 6px 0 0;padding:0 4px;border-radius:8px;font-size:14px;border:1px solid var(--groove-shadow,rgba(0,0,0,.35));background:var(--popup-bg,#fffef8);color:var(--wood,#5b4a8a);}" +
       "#deskTabRoot .desk-pick-tab:last-child{margin-right:0;}" +
       "#deskTabRoot .desk-pick-tab.on{background:#7F00FF;border-color:#7F00FF;color:#fff;}" +
-      "#deskTabRoot .desk-pick-search{flex:0 0 auto;display:block;width:100%;height:36px;margin:8px 0;padding:0 10px;box-sizing:border-box;font-size:16px;border-radius:8px;border:1px solid var(--groove-shadow,rgba(0,0,0,.35));background:#fff;color:#222;-webkit-user-select:text;user-select:text;}" +
+      "#deskTabRoot .desk-pick-search{flex:0 0 auto;display:block;width:100%;height:36px;margin:8px 0;padding:0 10px;box-sizing:border-box;font-size:16px;border-radius:8px;border:1px solid var(--groove-shadow,rgba(0,0,0,.35));background:var(--popup-bg,#fff);color:var(--popup-ink,#222);-webkit-user-select:text;user-select:text;}" +
       "#deskTabRoot .desk-pick-list{flex:1 1 auto;min-height:0;overflow-y:auto;-webkit-overflow-scrolling:touch;}" +
       "#deskTabRoot .desk-pick-row{display:flex;align-items:center;min-height:46px;padding:6px 4px;box-sizing:border-box;border-bottom:1px solid rgba(0,0,0,.08);-webkit-tap-highlight-color:transparent;}" +
       "#deskTabRoot .desk-pick-row.used{opacity:.45;}" +
@@ -2194,7 +2195,7 @@ var MAX_ZOOM = 5;
       "#deskTabRoot .desk-pick-info{padding:18px 10px;text-align:center;font-size:15px;line-height:1.4;opacity:.75;}" +
       "#deskTabRoot .desk-pick-msg{flex:0 0 auto;min-height:20px;padding:4px 2px 0;font-size:13px;text-align:center;color:#c62828;}" +
       "#deskTabRoot .desk-pick-foot{flex:0 0 auto;display:flex;justify-content:flex-end;margin-top:6px;}" +
-      "#deskTabRoot .desk-pick-foot button{height:36px;padding:0 16px;border-radius:8px;font-size:15px;border:1px solid var(--groove-shadow,rgba(0,0,0,.35));background:#fffef8;color:var(--wood,#5b4a8a);}";
+      "#deskTabRoot .desk-pick-foot button{height:36px;padding:0 16px;border-radius:8px;font-size:15px;border:1px solid var(--groove-shadow,rgba(0,0,0,.35));background:var(--popup-bg,#fffef8);color:var(--wood,#5b4a8a);}";
     st.textContent += texCss();
     // 18.0: окно чтения книги на столе. z-index выше слоя рисунков (100000); окна выбора, диалоги и всплывающие меню — ещё выше
     st.textContent +=
@@ -4850,8 +4851,9 @@ var MAX_ZOOM = 5;
   function panFinger(tx, ty){
     var c = panFx || panFxMake(), r = c.mar;
     if(flingRaf) flingStop();
-    Z.tx = clampN(tx, r.x0, r.x1);
-    Z.ty = clampN(ty, r.y0, r.y1);
+    // 19.8: стол уже стоит за границей (фоновая перерисовка не «поправляет» вид) — сдвиг не должен начинаться скачком
+    Z.tx = clampN(tx, Math.min(r.x0, Z.tx), Math.max(r.x1, Z.tx));
+    Z.ty = clampN(ty, Math.min(r.y0, Z.ty), Math.max(r.y1, Z.ty));
     var t = nowMs();
     if(!panTrack) panTrack = [];
     if(!fps) fpsBegin();
@@ -5365,7 +5367,7 @@ var MAX_ZOOM = 5;
       return out;
     }
     onStage("touchstart", function(e){
-      lastTouchAt = Date.now();
+      if(!e.ltPinch) lastTouchAt = Date.now();
       flingStop(); // 16.4: касание останавливает инерцию
       panFx = null; panTrack = null;
       try{ rectCache = st.getBoundingClientRect(); rectCacheAt = nowMs(); }catch(er){ rectCache = null; }
@@ -5422,7 +5424,7 @@ var MAX_ZOOM = 5;
       }
     }, { passive: false });
     onStage("touchmove", function(e){
-      lastTouchAt = Date.now();
+      if(!e.ltPinch) lastTouchAt = Date.now();
       if(barTouch) return;
       deskHoldMove(e);
       if(outsideBlur){ // касание мимо карточки при открытой правке: сдвинулся один палец — это не щипок, правка закрывается (до того, как жест, например листание страницы, перерисует стол)
@@ -5464,7 +5466,7 @@ var MAX_ZOOM = 5;
       if(fps){ var mt0 = nowMs(); moveGesture(pointsOf(e)); fpsWork(nowMs() - mt0); } else moveGesture(pointsOf(e));
     }, { passive: false });
     function touchDone(e){
-      lastTouchAt = Date.now();
+      if(!e.ltPinch) lastTouchAt = Date.now();
       if(!e.touches || e.touches.length === 0) rectCache = null; // 16.4
       if(barTouch){ if(!e.touches || e.touches.length === 0) barTouch = false; return; }
       if(!e.touches || e.touches.length === 0){
@@ -5510,7 +5512,7 @@ var MAX_ZOOM = 5;
     }
     onStage("touchend", touchDone, { passive: true });
     onStage("touchcancel", function(){
-      lastTouchAt = Date.now();
+      if(!e.ltPinch) lastTouchAt = Date.now();
       rectCache = null; panTrack = null; // 16.4
       if(barTouch){ barTouch = false; return; }
       deskHoldCancel();
@@ -5562,7 +5564,11 @@ var MAX_ZOOM = 5;
       e.preventDefault();
       if(e.target && e.target.id === "deskZoomBadge"){ resetZoom(); return; }
       var elDown = hitItem(e.target), onHandle = isHandle(e.target);
-      beginGesture([localPoint(e)], e.target);
+      flingStop(); panFx = null; panTrack = null; // как при касании: инерция гасится, границы сдвига считаются заново
+      var mp = localPoint(e);
+      beginGesture([mp], e.target);
+      // 19.8: мышью пустое место тянет стол всегда и в любую сторону (пальцевый «swipe» горизонтально стол не двигает)
+      if(gesture && gesture.type === "swipe") gesture = { type: "pan", sx: mp.rx, sy: mp.ry, tx0: Z.tx, ty0: Z.ty, moved: false };
       function mm(ev){ moveGesture([localPoint(ev)]); }
       function mu(ev){
         document.removeEventListener("mousemove", mm, false);

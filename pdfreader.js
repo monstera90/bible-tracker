@@ -1,4 +1,5 @@
 /* pdfreader.js — постраничный просмотр PDF картинками (страницы как в настоящем PDF-просмотрщике).
+   Версия: 2.2 (23.12) — тёмные темы: белые меню, окна и поля берут цвет темы.
    Версия: 2.1 (02.11)
 
    Зачем: книги-PDF во вкладке «Мои книги» раньше разбирались в текст (pdfparse.js) и показывались как fb2/epub.
@@ -777,7 +778,7 @@
     var wrap = document.createElement("div");
     wrap.style.cssText = "position:fixed;left:0;top:0;right:0;bottom:0;z-index:100000;background:rgba(0,0,0,.45);display:flex;align-items:center;justify-content:center;";
     var box = document.createElement("div");
-    box.style.cssText = "background:var(--paper,#fff);color:var(--ink,#222);border-radius:12px;padding:16px;min-width:220px;box-shadow:0 6px 24px rgba(0,0,0,.35);font:16px sans-serif;";
+    box.style.cssText = "background:var(--popup-bg,var(--paper,#fff));color:var(--ink,#222);border-radius:12px;padding:16px;min-width:220px;box-shadow:0 6px 24px rgba(0,0,0,.35);font:16px sans-serif;";
     box.innerHTML = '<div style="margin-bottom:10px;">Страница (1–' + total + ')</div>' +
       '<input type="number" inputmode="numeric" min="1" max="' + total + '" value="' + current + '" style="width:100%;box-sizing:border-box;font-size:18px;padding:8px;margin-bottom:12px;">' +
       '<div style="display:flex;gap:10px;justify-content:flex-end;">' +

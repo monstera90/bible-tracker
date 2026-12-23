@@ -1,5 +1,6 @@
 /* ===========================================================================
    today.js
+   Версия: 28.6 (23.12) — тёмные темы: белые меню, окна и поля берут цвет темы.
    Версия: 28.5 (20.12) — мероприятия календаря: в строке карточки значки вложений (по одному на вид файла: картинка, видео, звук, pdf, документ, таблица, презентация, архив, книга, прочее) и карандаш, если у мероприятия есть дополнительная информация; в раскрытой карточке эта информация стоит под названием (`.tc-info`), высота раскрытой карточки учитывает её. Нужны calendar.js 20.0, components.css 29.2. Откат: today.js 28.4.
    Версия: 28.4 (16.12) — сплошная лента дней: (1) когда включён фильтр карточек (кнопка-фильтр внизу, хоть один вид снят), соседние дни, в которых нечего показать, не выводятся совсем — ни заголовок дня, ни строка «В этот день ничего не отмечено» (день сам появляется, как только в нём есть видимая фильтром карточка; без фильтра пустые дни показываются как раньше); сдвиги ленты (`contOffset`, первый видимый блок) считаются только по показанным дням. (2) Карточки больше не «ездят» во время листания: фоновая сверка соседних дней (`contRefreshSoon`), удержание позиции (`holdCheck`, он двигал прокрутку) и подгрузка дней ждут, пока палец на экране или лента ещё едет по инерции (`contUserBusy`), и выполняются сразу после остановки. Откат: today.js 28.3.
    Версия: 28.3 (16.12) — сплошная лента: карточки соседних дней, свёрнутые вручную после «Развернуть все», больше не раскрываются сами при каждом обновлении дня (синхронизация, правка, отметка). «Развернуть все» раскрывает карточку один раз (`allSeen`); раскрываются только карточки, которых на экране ещё не было (новые подгруженные дни). Нужны today.js и sw.js. Откат: today.js 28.2, sw.js v0.39.673.
@@ -219,7 +220,7 @@
       ".today-flt-item{display:flex;align-items:center;width:100%;box-sizing:border-box;padding:9px 10px;margin:0;background:none;border:none;border-radius:8px;" +
         "font-size:14px;color:var(--ink);text-align:left;cursor:pointer;-webkit-tap-highlight-color:transparent;}" +
       ".today-flt-item:disabled{opacity:.4;cursor:default;}" +
-      ".today-flt-box{flex-shrink:0;width:20px;height:20px;margin-right:10px;box-sizing:border-box;border:1.5px solid var(--groove-shadow);border-radius:5px;background:#fffef8;color:transparent;display:flex;align-items:center;justify-content:center;}" +
+      ".today-flt-box{flex-shrink:0;width:20px;height:20px;margin-right:10px;box-sizing:border-box;border:1.5px solid var(--groove-shadow);border-radius:5px;background:var(--popup-bg,#fffef8);color:transparent;display:flex;align-items:center;justify-content:center;}" +
       ".today-flt-box svg{width:14px;height:14px;}" +
       ".today-flt-item.on .today-flt-box{background:var(--wood);border-color:var(--wood-dark);color:var(--parchment);}" +
       ".today-flt-t{min-width:0;display:block;}" +

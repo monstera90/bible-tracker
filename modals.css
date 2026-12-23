@@ -1,5 +1,6 @@
 /* ===========================================================================
    modals.css
+Версия: 24.25 (23.12) — тёмные темы: белые меню, окна и поля берут цвет темы.
 Версия: 24.24 (21.12)
 Версия: 24.23 (21.12) — на «Столе» `#settingsTabContent` не прокручивается вообще (`overflow:clip`): браузер, показывая курсор при вводе, и колесо мыши двигали весь стол вверх-вниз. Откат: modals.css 24.22.
 Версия: 24.22 (18.12) — заголовок экрана «Все задачи проекта» (`.task-project-title`) — название проекта: длинное название обрезается тремя строками с многоточием, заголовок не растёт без предела. Откат: modals.css 24.21.
@@ -1287,7 +1288,7 @@
     text-align:center;
     padding:12px 14px;
     margin-bottom:10px;
-    background:#fffef8;
+    background:var(--popup-bg,#fffef8);
     border:1px solid var(--groove-shadow);
     border-radius:6px;
     font-family:"Palatino Linotype",Georgia,serif;
@@ -1296,7 +1297,7 @@
     cursor:pointer;
     transition:background .15s ease;
   }
-  .modal-btn:hover{ background:#f4ead0; }
+  .modal-btn:hover{ background:var(--popup-hover,#f4ead0); }
   .modal-btn-grid{
     display:flex;
     flex-wrap:wrap;
@@ -1308,7 +1309,7 @@
     width:52px;
     padding:12px 0;
     text-align:center;
-    background:#fffef8;
+    background:var(--popup-bg,#fffef8);
     border:1px solid var(--groove-shadow);
     border-radius:6px;
     font-family:"Palatino Linotype",Georgia,serif;
@@ -1359,7 +1360,7 @@
     padding:9px 10px;
     border:1px solid var(--groove-shadow);
     border-radius:6px;
-    background:#fffef8;
+    background:var(--popup-bg,#fffef8);
     color:var(--ink);
   }
   .code-row button{
@@ -1367,7 +1368,7 @@
     padding:9px 12px;
     border:1px solid var(--groove-shadow);
     border-radius:6px;
-    background:#fffef8;
+    background:var(--popup-bg,#fffef8);
     cursor:pointer;
     font-size:13px;
   }
@@ -2208,7 +2209,7 @@
     width:var(--fab-size, 30px);height:var(--fab-size, 30px);
     border-radius:8px;
     border:1px solid var(--groove-shadow);
-    background:#fffef8;
+    background:var(--popup-bg,#fffef8);
     color:var(--wood);
     font-size:19px;
     font-weight:bold;
@@ -2291,7 +2292,7 @@
     padding:0 12px;
     align-items:center;
     gap:10px;
-    background:#fffef8;
+    background:var(--popup-bg,#fffef8);
     border:1px solid var(--groove-shadow);
     border-radius:8px;
     box-shadow:0 2px 6px rgba(0,0,0,.28);
@@ -2487,7 +2488,7 @@
     gap:4px;
     min-width:220px;
     padding:6px;
-    background:#fffef8;
+    background:var(--popup-bg,#fffef8);
     border:1px solid var(--groove-shadow);
     border-radius:8px;
     box-shadow:0 2px 6px rgba(0,0,0,.28);
@@ -2510,7 +2511,7 @@
     -webkit-tap-highlight-color:transparent;
   }
   @media (hover:hover) and (pointer:fine){
-    .task-joint-menu-popup button:hover{ background:#f4ead0; }
+    .task-joint-menu-popup button:hover{ background:var(--popup-hover,#f4ead0); }
   }
   /* кнопка сортировки Red по отметке (.task-red-sort-wrap/taskRedSortBtn
      в index.html, RED_SORT_BY_FLAG_KEY/getRedSortByFlag/setRedSortByFlag
@@ -2591,7 +2592,7 @@
     overflow-y:auto;
     -webkit-overflow-scrolling:touch;
     padding:6px;
-    background:#fffef8;
+    background:var(--popup-bg,#fffef8);
     border:1px solid var(--groove-shadow);
     border-radius:8px;
     box-shadow:0 2px 6px rgba(0,0,0,.28);
@@ -2615,10 +2616,10 @@
     text-overflow:ellipsis;
     -webkit-tap-highlight-color:transparent;
   }
-  .task-tag-popup button.selected{ background:#f4ead0; font-weight:700; }
+  .task-tag-popup button.selected{ background:var(--popup-hover,#f4ead0); font-weight:700; }
   .task-tag-popup .task-color-sw{ display:inline-block; width:12px; height:18px; margin-right:9px; vertical-align:-4px; border-radius:4px; }
   @media (hover:hover) and (pointer:fine){
-    .task-tag-popup button:hover{ background:#f4ead0; }
+    .task-tag-popup button:hover{ background:var(--popup-hover,#f4ead0); }
   }
   .task-attach-wrap{
     display:none;
@@ -2738,7 +2739,7 @@
     display:flex;
     align-items:center;
     justify-content:center;
-    background:#fffef8;
+    background:var(--popup-bg,#fffef8);
     border:1px solid var(--groove-shadow);
     border-radius:7px;
     color:var(--wood);
@@ -2912,7 +2913,7 @@
     align-items:center;
     justify-content:center;
     gap:4px;
-    background:#fffef8;
+    background:var(--popup-bg,#fffef8);
     border:1px solid var(--groove-shadow);
     border-radius:8px;
     color:var(--wood);
@@ -2938,7 +2939,7 @@
     display:flex;
     align-items:center;
     justify-content:center;
-    background:#fffef8;
+    background:var(--popup-bg,#fffef8);
     border:1px solid var(--groove-shadow);
     border-radius:8px;
     color:var(--wood);
