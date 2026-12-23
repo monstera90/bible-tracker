@@ -1,3 +1,4 @@
+// Версия: 1.1 (23.12) — `set_cloud_off`: при отключённой синхронизации через интернет фоновая проверка не идёт, кнопка работает.
 // Версия: 1.0 (20.12) — живое обновление веб-части Windows-клиента (порт WebUpdater.kt из Android-оболочки, PLAN_WINDOWS.md, этап 4).
 //
 // Как это работает (так же, как в Android):
@@ -390,6 +391,23 @@ impl Updater {
     }
 
     /// Фоновая проверка: через 15 с после старта и затем раз в час (внутри — защита «не чаще раза в 15 минут»).
+    /// Файл-пометка «синхронизация через интернет отключена»: лежит рядом с папкой web (её cleanup() чистит).
+    fn cloud_off_flag(&self) -> PathBuf {
+        self.web_root.with_file_name("cloud-off")
+    }
+
+    pub fn set_cloud_off(&self, on: bool) {
+        let flag = self.cloud_off_flag();
+        if on {
+            if let Some(dir) = flag.parent() {
+                let _ = fs::create_dir_all(dir);
+            }
+            let _ = fs::write(flag, b"1");
+        } else {
+            let _ = fs::remove_file(flag);
+        }
+    }
+
     pub fn spawn_background(self: &Arc<Self>) {
         let me = Arc::clone(self);
         let _ = std::thread::Builder::new().name("web-updater-loop".to_string()).spawn(move || {
@@ -412,6 +430,9 @@ impl Updater {
     }
 
     fn check_locked(&self, force: bool) -> String {
+        if !force && self.cloud_off_flag().exists() {
+            return "пропущено: синхронизация через интернет отключена".to_string();
+        }
         if !force {
             if let Some(t) = self.inner().last_check_at {
                 if t.elapsed() < MIN_CHECK_GAP {

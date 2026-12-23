@@ -1,4 +1,5 @@
 package com.app.lifetracker
+// Версия: 20.9 (23.12) — автопроверка веб-части выключается вместе с синхронизацией через интернет ([CloudOff]).
 // Версия: 22.7 (17.12) — горячие клавиши (Ctrl/Alt + …) работают сразу, без нажатия на содержимое вкладки: если клавиатурный фокус Android не у главного WebView (после касаний язычков, вкладок-сайтов, окон), фокус возвращается ему до разбора нажатия (`dispatchKeyEvent`). Откат: MainActivity.kt 22.6.
 // Версия: 22.6 (16.12) — короткие сообщения приложения (`toast`) показываются верхним тостом страницы (`window.LTShortToast`), а не системным Toast внизу экрана; системный остаётся запасным (страница не готова, приложение не на экране). Статический `MainActivity.toastTop(ctx, text)` — для кода вне окна (AutoCommit, ClaudeTab). Откат: MainActivity.kt 22.5.
 // Версия: 22.5 (16.12) — главный WebView: mediaPlaybackRequiresUserGesture = false, чтобы встроенный плеер ролика по ссылке (taskfiles.js 5.7) запускался сам на Android 16. Откат: MainActivity.kt 22.4.
@@ -754,6 +755,7 @@ class MainActivity : ComponentActivity() {
         // Live-update: до загрузки страницы выбираем бандл (скачанный или встроенный) и применяем ожидающую версию.
         WebUpdater.appContext = applicationContext // общий движок скачивания (ТЗ скачивания, этап 5)
         webUpdater = WebUpdater(File(filesDir, "web"), { readBuiltinVersion() })
+        webUpdater.autoAllowed = { !CloudOff.get(applicationContext) }
         WebUpdater.installedApk = ApkUpdater.installedCode(applicationContext)
         val bundle = try {
             webUpdater.startLaunch()

@@ -1,6 +1,7 @@
 /* ===========================================================================
    my.js
    Основная логика приложения «График чтения Библии»
+    Версия: 201.10 (23.12) — галочка «Временно отключить синхронизацию через интернет-соединение» (настройки → Синхронизация): синхронизация только по Wi-Fi, обновления не приходят сами, кнопка «Проверить обновления» работает. Нужны sw.js, новые APK и exe. Откат: my.js 201.9.
     Версия: 201.9 (22.12) — вкладка «Трафик» (set2s_22, traffic.js). Нужны index.html, sw.js, новые APK и exe. Откат: my.js 201.8.
     Версия: 201.8 (22.12) — новые коды синхронизации, группы и приглашения создаются криптографическим генератором, а не Math.random. Старые коды не меняются. Нужен sw.js. Откат: my.js 201.7.
     Версия: 201.7 (22.12) — тема оформления больше не передаётся между устройствами (облако и Wi-Fi): у каждого своя. Нужен sw.js. Откат: my.js 201.6.
@@ -349,8 +350,26 @@
   function isNetworkAvailable(){
     return navigator.onLine;
   }
-  function noNetworkTitle(){ return "Нет подключения к интернету"; }
-  function noNetworkHint(what){ return "Для " + what + " нужен интернет. Подключитесь и попробуйте снова."; }
+  // «Временно отключить синхронизацию через интернет-соединение» (201.10): выбор только этого устройства, в аккаунт не пишется.
+  // Все гейты синхронизации спрашивают isCloudAvailable(); isNetworkAvailable() осталась для того, что интернет не отключает
+  // (ручная «Проверить обновления»). Последний рубеж — fetchWithTimeout и fetch транспорта: запрос к базе не уходит вовсе.
+  var CLOUD_OFF_KEY = "bibleCloudOff_v1";
+  function isCloudOff(){ try{ return localStorage.getItem(CLOUD_OFF_KEY) === "1"; }catch(e){ return false; } }
+  function isCloudAvailable(){ return !isCloudOff() && isNetworkAvailable(); }
+  // Оболочке (APK / Windows) — чтобы она не проверяла обновления сама, в том числе при следующем запуске до загрузки страницы.
+  function pushCloudOffToShell(){
+    try{
+      var N = window.LifeTrackerNative;
+      if(N){ if(typeof N.setCloudOff === "function") N.setCloudOff(isCloudOff()); }
+      else if(window.LifeTrackerWin) window.LifeTrackerWin.call("setCloudOff", [isCloudOff()]).catch(function(){});
+    }catch(e){}
+  }
+  pushCloudOffToShell();
+  function noNetworkTitle(){ return isCloudOff() ? "Синхронизация через интернет отключена" : "Нет подключения к интернету"; }
+  function noNetworkHint(what){
+    if(isCloudOff()) return "Для " + what + " снимите галочку «Временно отключить синхронизацию через интернет-соединение» в настройках синхронизации.";
+    return "Для " + what + " нужен интернет. Подключитесь и попробуйте снова.";
+  }
   // остаток снятого «режима оффлайн»: флаг больше ничего не значит
   try{ localStorage.removeItem("bibleOfflineMode_v1"); }catch(e){}
 
@@ -4148,7 +4167,7 @@
     try{ localStorage.removeItem(CELEBRATION_SHOWN_KEY); }catch(e){}
     setTimeout(function(){ setNoTransitions(false); }, 50);
 
-    if(syncId && isNetworkAvailable()){
+    if(syncId && isCloudAvailable()){
       setSyncState("syncing");
       putCloudBlob(syncId, state).then(function(){ setSyncState("synced"); }).catch(function(){ setSyncState("error"); });
     }
@@ -4278,6 +4297,7 @@
   // заканчивался никогда. Маячок (fetchStateMarker) и записи по-прежнему с 8 с.
   var CLOUD_GET_TIMEOUT_MS = 30000;
   function fetchWithTimeout(url, options, timeoutMs){
+    if(isCloudOff() && String(url).indexOf(FIREBASE_DB_URL) === 0) return Promise.reject(new Error("cloud_off"));
     var already = fetchWithTimeoutInFlight[url] || 0;
     if(already > 0 && window.Debug){
       // строка НАМЕРЕННО короткая (см. 29.2): путь без хоста Firebase и только имена трёх
@@ -4999,7 +5019,7 @@
 
   function refreshStatusBase(){
     if(!syncId){ setSyncState("off"); return; }
-    if(!isNetworkAvailable()){ setSyncState("offline"); return; }
+    if(!isCloudAvailable()){ setSyncState("offline"); return; }
     setSyncState("synced");
   }
   refreshStatusBase();
@@ -5070,7 +5090,7 @@
   }
   function doCloudSync(urgent){
     if(!syncId) { setSyncState("off"); return; }
-    if(!isNetworkAvailable()){ setSyncState("offline"); settleInitialTaskSync(); return; }
+    if(!isCloudAvailable()){ setSyncState("offline"); settleInitialTaskSync(); return; }
     if(syncInProgress){
       if(window.Debug) window.Debug.log("doCloudSync: пропущен — предыдущий цикл ещё идёт");
       return;
@@ -5207,7 +5227,7 @@
   // Сеть появилась (событие "online") — одинаковый «толчок» всем независимым циклам синхронизации.
   function handleNetworkRestored(){
     refreshStatusBase();
-    if(!isNetworkAvailable()) return;
+    if(!isCloudAvailable()) return;
     syncRetryCount = 0;
     clearTimeout(syncRetryTimer);
     doCloudSync();
@@ -5639,7 +5659,7 @@
   function handleCreateGroupPairCode(existingGroupId, inviteRole){
     modalBox.innerHTML = modalHeader("Создаём код…", "Секунду, подключаемся к облачному хранилищу.");
     bindClose();
-    if(!isNetworkAvailable()){
+    if(!isCloudAvailable()){
       modalBox.innerHTML = modalHeader(noNetworkTitle(), noNetworkHint("создания кода привязки")) + '<button class="modal-btn primary" id="mBack">Назад</button>';
       bindClose();
       document.getElementById("mBack").addEventListener("click", renderGroupPairingHome);
@@ -5770,7 +5790,7 @@
     if(!pairCode) return;
     modalBox.innerHTML = modalHeader("Подключаемся…", "Проверяем код привязки.");
     bindClose();
-    if(!isNetworkAvailable()){
+    if(!isCloudAvailable()){
       modalBox.innerHTML = modalHeader(noNetworkTitle(), noNetworkHint("подключения")) + '<button class="modal-btn primary" id="mBack">Назад</button>';
       bindClose();
       document.getElementById("mBack").addEventListener("click", renderGroupJoinScreen);
@@ -6082,7 +6102,7 @@
   // refreshJointTasksData (открытие вкладки, событие "online"), как и остальной обмен с группой.
   // Если после обновления показанные имена изменились бы — перерисовывает вкладку.
   function refreshGroupMemberNamesCache(){
-    if(!sharedGroup || !isNetworkAvailable()) return Promise.resolve();
+    if(!sharedGroup || !isCloudAvailable()) return Promise.resolve();
     var groupId = sharedGroup.groupId;
     return fetchGroupMembers(groupId).then(function(members){
       members = members || {};
@@ -6236,10 +6256,11 @@
     var engine = window.SyncEngine.createEngine();
     var transport = window.SyncEngineTransport.createTransport({
       engine: engine, dbUrl: FIREBASE_DB_URL, allowProductionPaths: true, log: syncEngineLog,
+      fetch: function(url, options){ return isCloudOff() ? Promise.reject(new Error("cloud_off")) : fetch(url, options); },
       // нет сети: фоновые push и повторы транспорта не запускаются, правки остаются dirty до
       // снятия галочки (handleNetworkRestored → refreshJointTasksData → syncGroupTasksNow отправит
       // всё накопленное)
-      canSync: isNetworkAvailable
+      canSync: isCloudAvailable
     });
     syncEngineRuntime = {engine: engine, transport: transport};
     return syncEngineRuntime;
@@ -6508,7 +6529,7 @@
   // (самый первый запуск: notifyAboutNewGroupTasks сначала молча запоминает всё, что уже лежит в кэше).
   function getGroupWatchConfig(){
     try{
-      if(!sharedGroup || !sharedGroup.groupId || !isGroupTasksActive()) return null;
+      if(isCloudOff() || !sharedGroup || !sharedGroup.groupId || !isGroupTasksActive()) return null;
       var seen = null;
       try{ seen = JSON.parse(localStorage.getItem(GROUP_TASKS_SEEN_KEY_PREFIX + sharedGroup.groupId) || "null"); }catch(e){ seen = null; }
       if(!seen || !seen.ids) return null;
@@ -6637,7 +6658,7 @@
       syncsPath: FIREBASE_SYNCS_PATH,
       cloudBranch: PERSONAL_SHADOW_CLOUD_BRANCH,
       isCloudEnabled: isPersonalShadowCloudEnabled,
-      canSync: isNetworkAvailable, // нет сети: ни push, ни сверок с облаком
+      canSync: isCloudAvailable, // нет сети: ни push, ни сверок с облаком
       onCloudSynced: personalShadowAfterCloudSync,
       onRemoteChange: personalViewOnRemoteChange, // шаг 8: чужие записи с облака → вид (только при включённом cutover)
       log: syncEngineLog
@@ -6713,7 +6734,7 @@
       syncsPath: FIREBASE_SYNCS_PATH,
       cloudBranch: SETTINGS_SHADOW_CLOUD_BRANCH,
       isCloudEnabled: function(){ return true; },
-      canSync: isNetworkAvailable,
+      canSync: isCloudAvailable,
       log: syncEngineLog
     });
     return settingsBinding;
@@ -6781,7 +6802,7 @@
       syncsPath: FIREBASE_SYNCS_PATH,
       cloudBranch: GOALS_SHADOW_CLOUD_BRANCH,
       isCloudEnabled: function(){ return true; },
-      canSync: isNetworkAvailable,
+      canSync: isCloudAvailable,
       log: syncEngineLog
     });
     return goalsBinding;
@@ -7750,7 +7771,7 @@
     var groupId = sharedGroup.groupId;
     modalBox.innerHTML = modalHeader("Кого отвязать?", "Загрузка списка участников…");
     bindClose();
-    if(!isNetworkAvailable()){
+    if(!isCloudAvailable()){
       modalBox.innerHTML = modalHeader(noNetworkTitle(), noNetworkHint("списка участников")) + '<button class="modal-btn primary" id="mBack">Назад</button>';
       bindClose();
       document.getElementById("mBack").addEventListener("click", closeModal);
@@ -7924,7 +7945,7 @@
     var groupId = sharedGroup.groupId;
     modalBox.innerHTML = modalHeader("Отвязываем…", "Секунду.");
     bindClose();
-    if(!isNetworkAvailable()){
+    if(!isCloudAvailable()){
       modalBox.innerHTML = modalHeader(noNetworkTitle(), noNetworkHint("отвязки участника")) + '<button class="modal-btn primary" id="mBack">Назад</button>';
       bindClose();
       document.getElementById("mBack").addEventListener("click", function(){ renderGroupUnlinkConfirm(devId, label); });
@@ -7949,7 +7970,7 @@
     var groupId = sharedGroup.groupId;
     modalBox.innerHTML = modalHeader("Отписываемся…", "Секунду.");
     bindClose();
-    if(!isNetworkAvailable()){
+    if(!isCloudAvailable()){
       modalBox.innerHTML = modalHeader(noNetworkTitle(), noNetworkHint("отписки")) + '<button class="modal-btn primary" id="mBack">Назад</button>';
       bindClose();
       // renderGroupUnsubscribeConfirm теперь открывает плашку (не экран модалки) — сперва закрываем
@@ -8359,7 +8380,7 @@
       syncsPath: FIREBASE_SYNCS_PATH,
       cloudBranch: branch,
       isCloudEnabled: function(){ return true; },
-      canSync: isNetworkAvailable,
+      canSync: isCloudAvailable,
       onRemoteChange: function(){ videoStateRead(branch, false); },
       onCloudSynced: function(r){ if(r && r.ok) videoStateRead(branch, true); },
       log: syncEngineLog
@@ -8435,7 +8456,7 @@
       syncsPath: FIREBASE_SYNCS_PATH,
       cloudBranch: DESK_CLOUD_BRANCH,
       isCloudEnabled: function(){ return true; },
-      canSync: isNetworkAvailable, // нет сети: ни push, ни сверок с облаком
+      canSync: isCloudAvailable, // нет сети: ни push, ни сверок с облаком
       onRemoteChange: function(){ deskReadStore(); },
       onCloudSynced: function(){ deskReadStore(); },
       log: syncEngineLog
@@ -8483,7 +8504,7 @@
   // 184.0: быстрая отправка раскладки стола. Записи уже лежат в хранилище движка (desk.js ждёт их записи) — отправляем их сразу, не дожидаясь
   // обычной сверки с облаком (она начинается с запроса «маячка», это лишний круг по сети). Сверка идёт следом: подберёт чужое и то, что не ушло.
   function deskPushFast(){
-    if(!syncId || !isNetworkAvailable()) return Promise.resolve();
+    if(!syncId || !isCloudAvailable()) return Promise.resolve();
     try{
       deskCheckScope();
       var p = getDeskBinding().pushNow();
@@ -8642,7 +8663,7 @@
       syncsPath: FIREBASE_SYNCS_PATH,
       cloudBranch: SOCKETS_CLOUD_BRANCH,
       isCloudEnabled: function(){ return true; },
-      canSync: isNetworkAvailable, // нет сети: ни push, ни сверок с облаком
+      canSync: isCloudAvailable, // нет сети: ни push, ни сверок с облаком
       onRemoteChange: function(){ socketsReadStore(); },
       onCloudSynced: function(){ socketsReadStore(); },
       log: syncEngineLog
@@ -8716,7 +8737,7 @@
       syncsPath: FIREBASE_SYNCS_PATH,
       cloudBranch: DIARY_CLOUD_BRANCH,
       isCloudEnabled: function(){ return true; },
-      canSync: isNetworkAvailable, // нет сети: ни push, ни сверок с облаком
+      canSync: isCloudAvailable, // нет сети: ни push, ни сверок с облаком
       onRemoteChange: function(){ diaryReadStore(); },
       onCloudSynced: function(){ diaryReadStore(); },
       log: syncEngineLog
@@ -8998,7 +9019,7 @@
     isTaskStateReady: function(){ return initialTaskSyncSettled && initialGroupTaskSyncSettled; },
     // mdeditor.js использует это вместо navigator.onLine (isOnline в облачном цикле
     // заметок — pushDirtyNotes/syncNotesFromCloud)
-    isNetworkAvailable: isNetworkAvailable,
+    isNetworkAvailable: isCloudAvailable,
     loadQrLib: loadQrLib, // QR-код заметки (кнопка QR в редакторе)
     PAPERCLIP_ICON_SVG: PAPERCLIP_ICON_SVG,
     // то же распознавание ссылок на Библию, что и в "Карте дней года" (см.
@@ -10222,6 +10243,7 @@
         "bibleBooksSyncEnabled_v1": "переключатель синхронизации книг по Wi-Fi",
         "bibleLanVideoEnabled_v1": "переключатель передачи видео из задач и заметок по Wi-Fi",
         "bibleLanFilesEnabled_v1": "переключатель передачи файлов из задач и заметок по Wi-Fi",
+        "bibleCloudOff_v1": "временное отключение синхронизации через интернет на этом устройстве",
         "bibleBooksLanStamps_v1": "метки добавления/удаления книг для обмена по Wi-Fi",
         "bibleFilesLanStamps_images_v1": "метки добавления/удаления картинок заметок для обмена по Wi-Fi",
         "bibleFilesLanStamps_desk_v1": "метки добавления/удаления картинок «Стола» для обмена по Wi-Fi",
@@ -11419,7 +11441,7 @@
   function handleCreateCode(){
     modalBox.innerHTML = modalHeader("Создаём код…", "Секунду, подключаемся к облачному хранилищу.");
     bindClose();
-    if(!isNetworkAvailable()){
+    if(!isCloudAvailable()){
       modalBox.innerHTML = modalHeader(noNetworkTitle(), noNetworkHint("создания кода синхронизации")) + '<button class="modal-btn primary" id="mBack">Назад</button>';
       bindClose();
       document.getElementById("mBack").addEventListener("click", renderModalHome);
@@ -11549,7 +11571,7 @@
     if(!id) return;
     modalBox.innerHTML = modalHeader("Подключаемся…", "Загружаем данные из облака.");
     bindClose();
-    if(!isNetworkAvailable()){
+    if(!isCloudAvailable()){
       modalBox.innerHTML = modalHeader(noNetworkTitle(), noNetworkHint("подключения")) + '<button class="modal-btn primary" id="mBack">Назад</button>';
       bindClose();
       document.getElementById("mBack").addEventListener("click", renderJoinScreen);
@@ -12170,7 +12192,9 @@
       if(!peerNote || !peerBox) return;
       if(!peerBox.checked){ peerNote.style.display = "none"; return; }
       var t;
-      if(!hasLanSyncBridge() || !isLanSyncEnabled()){
+      if(isCloudOff()){
+        t = "Сейчас включена галочка «Временно отключить синхронизацию через интернет-соединение»: сборки сами не приходят, проверяйте кнопкой «Проверить обновления».";
+      } else if(!hasLanSyncBridge() || !isLanSyncEnabled()){
         t = "Обмен идёт по Wi-Fi или точке доступа и работает вместе с галочкой «Использовать вай-фай соединение или точку доступа для синхронизации устройств в рамках этого аккаунта и общих задач группы» (вкладка «Дополнительные возможности»): сейчас она выключена.";
       } else {
         var lst = lanSyncCtl ? lanSyncCtl.getStatus() : null;
@@ -15249,7 +15273,7 @@
   function syncFileRegistry(kind, adapters, opts){
     adapters = adapters || FILE_REGISTRY_ADAPTERS[kind];
     if(!adapters) return Promise.resolve();
-    if(!syncId || !isNetworkAvailable() || !getFileSyncEnabled()) return Promise.resolve();
+    if(!syncId || !isCloudAvailable() || !getFileSyncEnabled()) return Promise.resolve();
     if(kind === "books" && isBooksCloudSyncDisabled()) return Promise.resolve();
     if(isVideoCloudBlocked(kind)) return Promise.resolve();
     if(fileRegistrySyncInProgress[kind]) return Promise.resolve();
@@ -15711,7 +15735,7 @@
   var groupFileRegistrySyncInProgress = {}; // groupId -> bool
   function syncGroupImageRegistry(){
     if(!sharedGroup || !sharedGroup.groupId) return Promise.resolve();
-    if(!isNetworkAvailable() || !getFileSyncEnabled()) return Promise.resolve();
+    if(!isCloudAvailable() || !getFileSyncEnabled()) return Promise.resolve();
     var adapters = FILE_REGISTRY_ADAPTERS.images;
     if(!adapters) return Promise.resolve();
     var groupId = sharedGroup.groupId;
@@ -23100,6 +23124,7 @@
         '<h3 class="common-tab-title">Синхронизация через Wi-Fi или точку доступа</h3>' +
         '<div class="settings-row"><span>Использовать вай-фай соединение или точку доступа для синхронизации устройств в рамках этого аккаунта и общих задач группы</span><input type="checkbox" id="settingsLanSyncCb"' + (isLanSyncEnabled() ? " checked" : "") + '></div>' +
         '<div class="modal-note" id="settingsLanSyncNote" style="display:none;"></div>' +
+        '<div class="settings-row"><span>Временно отключить синхронизацию через интернет-соединение</span><input type="checkbox" id="settingsCloudOffCb"' + (isCloudOff() ? " checked" : "") + '></div>' +
         (hasLanBgBridge() ?
           '<div class="settings-row"><span>' + (window.LifeTrackerNative ? "Продолжать при заблокированном экране (чуть больше расходует батарею)" : "Продолжать при закрытом окне (приложение остаётся в трее)") + '</span><input type="checkbox" id="settingsLanBgCb"' + (isLanBgEnabled() ? " checked" : "") + '></div>' +
           '<div class="modal-note" id="settingsLanBgNote" style="display:none;"></div>'
@@ -23151,8 +23176,13 @@
       document.getElementById("settingsSyncNowBtn").addEventListener("click", function(){
         syncRetryCount = 0;
         clearTimeout(syncRetryTimer);
-        doCloudSync();
         var note = document.getElementById("settingsSyncNote");
+        if(isCloudOff()){
+          lanSyncSoon();
+          if(note) note.textContent = "Синхронизация через интернет отключена — сверяюсь только по Wi-Fi.";
+          return;
+        }
+        doCloudSync();
         if(note) note.textContent = "Синхронизация запущена…";
       });
       var claudeMainCb = document.getElementById("settingsClaudeMainCb");
@@ -23203,6 +23233,25 @@
         setTimeout(lanBgShowNote, 300); // оболочка к этому моменту уже узнала новое желание
       });
       lanSyncShowNote(null);
+    }
+
+    // «Временно отключить синхронизацию через интернет-соединение»: локальный выбор этого устройства
+    var cloudOffCb = document.getElementById("settingsCloudOffCb");
+    if(cloudOffCb){
+      cloudOffCb.addEventListener("change", function(){
+        try{ if(this.checked) localStorage.setItem(CLOUD_OFF_KEY, "1"); else localStorage.removeItem(CLOUD_OFF_KEY); }catch(e){}
+        pushCloudOffToShell();
+        claudeInboxWatchPush(); // оболочка перестаёт (или снова начинает) следить за ящиком запросов в облаке
+        try{ if(typeof Notifications !== "undefined" && Notifications) Notifications.schedule(); }catch(e){} // и за задачами группы
+        if(this.checked){
+          clearTimeout(syncRetryTimer);
+          syncRetryCount = 0;
+          refreshStatusBase();
+          lanSyncSoon();
+        } else {
+          handleNetworkRestored(); // догоняем всё, что накопилось без облака
+        }
+      });
     }
 
     // «Продолжать при заблокированном экране»: локальный выбор этого устройства (батарея — дело каждого устройства), в аккаунт не пишется
@@ -27865,7 +27914,7 @@
       if(!inboxText || inboxText.length > 20000) inboxText = "";
     }
     claudeInboxNotify(id, c.claudeReq, inboxText); // основное устройство заметит запрос и при свёрнутом приложении (запись в ящик уйдёт в облако после самой задачи)
-    showShortToast(isNetworkAvailable() ? "Задача отдана " + (n > 0 ? "агенту " + n : "свободному агенту") + " основного устройства" : "Нет интернета: задача дойдёт до агента основного устройства, как только появится сеть", 3600);
+    showShortToast(isCloudAvailable() ? "Задача отдана " + (n > 0 ? "агенту " + n : "свободному агенту") + " основного устройства" : (isCloudOff() ? "Синхронизация через интернет отключена" : "Нет интернета") + ": задача дойдёт до агента основного устройства, как только появится сеть", 3600);
     claudeInboxSendSoon(); // запрос уходит в облако сразу: не ждём очередной сверки
     claudeInboxFlush(); // 200.1: запись ящика с текстом задачи (для оболочки основного устройства) уходит сразу, не дожидаясь сверки
     return true;
@@ -28043,7 +28092,7 @@
   // запрос записан в задачу (иначе запись обогнала бы саму задачу, и основное устройство, проснувшись, не нашло бы запрос).
   function claudeInboxFlush(){
     try{
-      if(!syncId || !isNetworkAvailable()) return;
+      if(!syncId || !isCloudAvailable()) return;
       var p = claudeInboxPendingLoad(), ids = Object.keys(p);
       if(!ids.length) return;
       ids.forEach(function(id){
@@ -28088,14 +28137,14 @@
   // основное устройство: убрать запись ящика (запрос обработан или снят). Не вышло — её уберёт claudeInboxSweep или оболочка по сроку.
   function claudeInboxClear(id){
     try{
-      if(!syncId || !claudeInboxIdOk(id) || !isNetworkAvailable()) return;
+      if(!syncId || !claudeInboxIdOk(id) || !isCloudAvailable()) return;
       fetchWithTimeout(claudeInboxUrl(id) + "?print=silent", {method: "DELETE"}, 8000).catch(function(){});
     }catch(e){}
   }
   // основное устройство: прибрать записи, по которым в задаче уже нет запроса (обработан, снят, задача выполнена); свежую запись, задачи которой ещё нет, не трогаем
   function claudeInboxSweep(){
     try{
-      if(!syncId || !claudeIsMainDevice() || !isNetworkAvailable()) return;
+      if(!syncId || !claudeIsMainDevice() || !isCloudAvailable()) return;
       fetchWithTimeout(claudeInboxUrl(""), {method: "GET"}, 8000).then(function(res){
         if(!res.ok) throw new Error("fetch_failed_" + res.status);
         return res.json();
@@ -28120,7 +28169,7 @@
       var N = window.LTNotify;
       if(!N || typeof N.setAgentInboxWatch !== "function") return;
       var cfg = null;
-      if(syncId && claudeIsMainDevice()){
+      if(syncId && !isCloudOff() && claudeIsMainDevice()){
         // агенты по порядку и отключённые (серые): оболочка сама выбирает вкладку по номеру и не отдаёт задачу отключённому агенту
         var mod = window.ClaudeTabMod, tabs = [], off = [];
         try{
@@ -28198,7 +28247,7 @@
   }
   function claudeInboxPollTick(){
     try{
-      if(claudeInboxPollBusy || !claudeInboxPollWanted() || !isNetworkAvailable()) return;
+      if(claudeInboxPollBusy || !claudeInboxPollWanted() || !isCloudAvailable()) return;
       claudeInboxPollBusy = true;
       fetchWithTimeout(claudeInboxUrl(""), {method: "GET"}, 6000).then(function(res){
         if(!res.ok) throw new Error("fetch_failed_" + res.status);
@@ -34361,7 +34410,7 @@ try{ if(localStorage.getItem("qrWidgets_v1") || stateHasWidgets()){ ensureItemCa
   function apkLanExport(){
     var n = apkLanNative();
     if(!n || !isLanSyncEnabled()) return Promise.resolve({off: true});
-    var out = {want: apkLanState(n).peer ? 1 : 0};
+    var out = {want: apkLanState(n).peer && !isCloudOff() ? 1 : 0};
     var own = apkLanOwnInfo(n);
     if(own){ out.code = own.code; out.size = own.size; out.sha = own.sha; out.name = own.name; }
     return Promise.resolve(out);
@@ -34374,7 +34423,7 @@ try{ if(localStorage.getItem("qrWidgets_v1") || stateHasWidgets()){ ensureItemCa
     var st = apkLanState(n);
     var rc = remote.code | 0, rs = remote.size | 0, mine = st.installedCode | 0;
     var okSha = typeof remote.sha === "string" && /^[0-9a-f]{64}$/.test(remote.sha);
-    if(st.peer && rc > mine && rc > (st.haveBuild | 0) && rs > 0 && okSha){
+    if(st.peer && !isCloudOff() && rc > mine && rc > (st.haveBuild | 0) && rs > 0 && okSha){
       if(apkLanBusy || (apkLanRetryAt[rc] || 0) > Date.now()) return Promise.resolve(null);
       return apkLanPull(n, remote, ctx);
     }
@@ -34479,13 +34528,13 @@ try{ if(localStorage.getItem("qrWidgets_v1") || stateHasWidgets()){ ensureItemCa
       channels: lanSyncChannels(),
       log: syncEngineLog,
       publishHint: function(h){
-        if(!syncId || !isNetworkAvailable()) return Promise.resolve();
+        if(!syncId || !isCloudAvailable()) return Promise.resolve();
         var patch = {};
         patch["devices/" + getDeviceId() + "/lan"] = {ips: h.ips, port: h.port, t: h.t};
         return patchNotesCloud(patch);
       },
       fetchHints: function(){
-        if(!syncId || !isNetworkAvailable()) return Promise.resolve([]);
+        if(!syncId || !isCloudAvailable()) return Promise.resolve([]);
         return fetchNotesCloudPath("devices").then(lanSyncHintsFromCloud);
       },
       onStatus: lanSyncStatusChanged

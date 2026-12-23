@@ -1,4 +1,5 @@
 package com.app.lifetracker
+// Версия: 34.2 (23.12) — `setCloudOff(on)`. Версию моста не меняет — страница проверяет наличие метода.
 // Версия: 38.1 (18.12) — [setAgentInboxWatch] запускает/останавливает слежение за ящиком запросов агенту ([AgentInboxStream], [AgentKeepAlive.ensure]). Версию моста не меняет. Откат: NativeBridge.kt 38.0.
 // Версия: 38.0 (18.12) — структурная правка: `lanGroup(groupId)` — страница сообщает код группы общих задач, оболочка ищет и принимает устройства участников по ключу группы ([LanSync.setGroup], LanWire 2.0). Версию моста не меняет — страница проверяет наличие метода. Откат: NativeBridge.kt 37.0.
 // Версия: 37.0 (16.12) — `claudeHoleRadius`: у окна вкладки Claude может быть своё скругление. Откат: NativeBridge.kt 36.2.
@@ -198,6 +199,13 @@ class NativeBridge(private val activity: MainActivity) {
         } catch (e: Exception) {
             "{}"
         }
+    }
+
+    /** «Временно отключить синхронизацию через интернет-соединение»: автопроверки обновлений выключаются ([CloudOff]). */
+    @JavascriptInterface
+    fun setCloudOff(on: Boolean) {
+        if (!activity.pageTrusted) return
+        CloudOff.set(activity.applicationContext, on)
     }
 
     /** Запускает проверку обновления веб-части прямо сейчас (в фоне); результат виден в getWebUpdateState(). */

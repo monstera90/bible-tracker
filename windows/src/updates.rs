@@ -1,3 +1,4 @@
+// Версия: 1.1 (23.12) — `setCloudOff`: при отключённой синхронизации через интернет веб-часть сама не проверяется.
 // Версия: 1.0 (20.12) — методы моста LifeTrackerWin, связанные с обновлениями: обновление веб-части (webupdate.rs) и самого exe (selfupdate.rs).
 // Имена методов повторяют Android-мост (NativeBridge.kt): appReady, getWebUpdateState, checkWebUpdateNow, restartForWebUpdate,
 // apkGetState, apkCheckNow, apkInstall — «apk*» здесь означает обновление самого приложения (exe), чтобы вкладка «Проверка обновлений»
@@ -23,7 +24,7 @@ pub enum UpdEffect {
 pub fn is_update_method(method: &str) -> bool {
     matches!(
         method,
-        "appReady" | "getWebUpdateState" | "checkWebUpdateNow" | "restartForWebUpdate" | "apkGetState" | "apkCheckNow" | "apkInstall"
+        "appReady" | "getWebUpdateState" | "checkWebUpdateNow" | "restartForWebUpdate" | "apkGetState" | "apkCheckNow" | "apkInstall" | "setCloudOff"
     )
 }
 
@@ -42,6 +43,10 @@ pub fn handle(
         "getWebUpdateState" => (Ok(web.describe()), UpdEffect::None),
         "checkWebUpdateNow" => {
             web.check_in_background(true);
+            (Ok(Value::Null), UpdEffect::None)
+        }
+        "setCloudOff" => {
+            web.set_cloud_off(call.args.first().and_then(|v| v.as_bool()).unwrap_or(false));
             (Ok(Value::Null), UpdEffect::None)
         }
         "restartForWebUpdate" => (Ok(json!(true)), UpdEffect::Reload),
@@ -64,7 +69,7 @@ mod tests {
 
     #[test]
     fn recognises_update_methods() {
-        for m in ["appReady", "getWebUpdateState", "checkWebUpdateNow", "restartForWebUpdate", "apkGetState", "apkCheckNow", "apkInstall"] {
+        for m in ["appReady", "getWebUpdateState", "checkWebUpdateNow", "restartForWebUpdate", "apkGetState", "apkCheckNow", "apkInstall", "setCloudOff"] {
             assert!(is_update_method(m), "{m}");
         }
         for m in ["ping", "getAppInfo", "openExternal", "apkSetPeer", "claudeSend"] {
