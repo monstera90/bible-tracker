@@ -1,3 +1,4 @@
+// Версия: 1.11 (24.12) — исправлены два теста, отставшие от 1.9 (claudeAttachRepo теперь есть в мосте): из-за них падала сборка. Откат: claude.rs 1.10.
 // Версия: 1.10 (24.12) — claude.ai масштабируется щипком тачпада и Ctrl+колесом. Откат: claude.rs 1.9.
 // Версия: 1.9 (23.12) — те же кнопки, что в APK: архив репозитория в текущий диалог (claudeAttachRepo*), «Привет» всем агентам и по расписанию
 // (claudeHello*, claude_hello.rs), claudeNetOnline. Откат: claude.rs 1.8.
@@ -1436,10 +1437,10 @@ mod tests {
 
     #[test]
     fn sync_method_names() {
-        for m in ["claudeShow", "claudeHoles", "claudeHide", "claudeHome", "claudeReload", "claudeGetState"] {
+        for m in ["claudeShow", "claudeHoles", "claudeHide", "claudeHome", "claudeReload", "claudeGetState", "claudeAttachRepo", "claudeAttachRepoMode"] {
             assert!(ClaudeBridge::is_sync_method(m), "{m}");
         }
-        for m in ["claudeAttachRepo", "musicList", "ntGet", "tfList"] {
+        for m in ["claudeNoSuchMethod", "musicList", "ntGet", "tfList"] {
             assert!(!ClaudeBridge::is_sync_method(m), "{m}");
         }
     }
@@ -1451,9 +1452,9 @@ mod tests {
         for m in ["claudeShow", "claudeHoles", "claudeHide", "claudeHome", "claudeReload", "claudeGetState"] {
             assert!(s.contains(m), "{m}");
         }
-        // методов вкладок и очередей в объекте на этом шаге нет (в комментарии скрипта они названы, но не определены)
-        for m in ["claudeAttachRepo:"] {
-            assert!(!s.contains(m), "{m}");
+        // с версии 1.9 скрипт отдаёт и прикрепление архива к диалогу
+        for m in ["claudeAttachRepo:", "claudeAttachRepoMode:"] {
+            assert!(s.contains(m), "{m}");
         }
     }
 
