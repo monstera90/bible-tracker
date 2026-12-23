@@ -1,3 +1,4 @@
+// Версия: 1.2 (24.12) — режим `video` для плееров на сайтах: весь монитор вместе с панелью задач. Откат: fullscreen.rs 1.1.
 // Версия: 1.1 (23.12) — окно занимает рабочую область целиком: раньше при скрытой панели задач снизу оставался 1 пиксель, и в нём
 // была видна полоска обоев. Теперь вместо этого на окно ставится свойство `NonRudeHWND`: Windows не считает его полноэкранным,
 // и автоскрытая панель задач по-прежнему выезжает. Откат: fullscreen.rs 1.0.
@@ -17,9 +18,25 @@ struct Saved {
 #[derive(Default)]
 pub struct Fullscreen {
     saved: Option<Saved>,
+    video: bool,
 }
 
 impl Fullscreen {
+    /// Настоящий полный экран для видео: весь монитор, панель задач скрыта. После выхода окно такое же, как было
+    /// (в том числе в режиме без рамки, включённом кнопкой приложения).
+    pub fn video(&mut self, window: &Window, on: bool) {
+        if on == self.video {
+            return;
+        }
+        self.video = on;
+        #[cfg(windows)]
+        if self.saved.is_some() {
+            use tao::platform::windows::WindowExtWindows;
+            win::non_rude(window.hwnd() as *mut std::ffi::c_void, !on);
+        }
+        window.set_fullscreen(on.then(|| tao::window::Fullscreen::Borderless(None)));
+    }
+
     pub fn set(&mut self, window: &Window, on: bool) {
         if on == self.saved.is_some() {
             return;
@@ -61,7 +78,7 @@ impl Fullscreen {
     #[cfg(windows)]
     pub fn fit(&self, window: &Window) {
         use tao::platform::windows::WindowExtWindows;
-        if self.saved.is_none() || !window.is_visible() || window.is_minimized() {
+        if self.saved.is_none() || self.video || !window.is_visible() || window.is_minimized() {
             return;
         }
         win::fit(window.hwnd() as *mut std::ffi::c_void);

@@ -1,4 +1,5 @@
 // Пересборка 23.12: код не менялся — нужен свежий установщик с веб-частью v0.39.739 (исправлена ошибка запуска без сети).
+// Версия: 1.20 (24.12) — полный экран для плееров на вкладках-сайтах (usertabs.rs 1.4, fullscreen.rs 1.2). Откат: main.rs 1.19.
 // Версия: 1.19 (23.12) — вкладка «Отложенные загрузки» (deferred.rs), синхронный мост window.LifeTrackerWinDeferred. Откат: main.rs 1.18.
 // Версия: 1.18 (21.12)
 // Версия: 1.16 (21.12) — вкладки-сайты ряда «Интернет» (usertabs.rs, window.LifeTrackerWinUtab); буфер обмена для кругового меню. Откат: main.rs 1.15 (и Cargo.toml 0.10.0).
@@ -591,6 +592,8 @@ fn main() -> wry::Result<()> {
         *control_flow = ControlFlow::WaitUntil(Instant::now() + Duration::from_millis(500));
         match event {
             Event::MainEventsCleared => {
+                fullscreen.video(&window, sites_panel.is_full()); // плеер на сайте
+                sites_panel.fit(&window);
                 fullscreen.fit(&window);
                 notifier.set_foreground(window.is_visible() && !window.is_minimized() && window.is_focused());
             }
@@ -644,6 +647,7 @@ fn main() -> wry::Result<()> {
                 *control_flow = ControlFlow::Exit;
             }
             Event::WindowEvent { event: WindowEvent::CloseRequested, .. } => {
+                sites_panel.leave_full(); // видео во весь экран не остаётся играть в спрятанном окне на весь экран
                 if tray_ok {
                     // Закрытие прячет окно в трей: приложение остаётся для напоминаний. Выход — в меню значка.
                     window.set_visible(false);

@@ -1,3 +1,4 @@
+// Версия: 1.4 (24.12) — кнопка «во весь экран» в плеере сайта: видео на весь монитор, без заголовка окна, вкладок и кнопок приложения. Откат: usertabs.rs 1.3, fullscreen.rs 1.1, main.rs 1.19.
 // Версия: 1.3 (24.12) — сайты масштабируются щипком тачпада и Ctrl+колесом. Откат: usertabs.rs 1.2.
 // Версия: 1.2 (21.12) — на сайтах не видно полос прокрутки (holes::NO_SCROLLBAR_SCRIPT). Откат: usertabs.rs 1.1.
 // Версия: 1.1 (21.12) — сайт растянут под кнопки нижнего ряда, в местах кнопок «окна» (utabHoles, holes.rs). Откат: usertabs.rs 1.0.
@@ -75,6 +76,8 @@ pub enum Cmd {
     Remove(String),
     /// Перечитать адрес открытой страницы (сайты меняют его и без загрузки новой страницы).
     Poll(String),
+    /// Сайт вошёл в полный экран (плеер) или вышел из него.
+    Full(String, bool),
 }
 
 #[derive(Default)]
@@ -209,6 +212,9 @@ impl UtabBridge {
             current: None,
             rect: None,
             holes: Vec::new(),
+            send: Arc::clone(&self.send),
+            full: false,
+            full_size: None,
         }
     }
 }
@@ -232,6 +238,11 @@ pub struct Panel {
     current: Option<String>,
     rect: Option<Rect>,
     holes: Vec<Hole>,
+    send: Arc<dyn Fn(Cmd) + Send + Sync>,
+    /// Текущая вкладка просит полный экран.
+    full: bool,
+    /// Размер окна, под который вкладка растянута сейчас (None — стоит на своём месте в странице).
+    full_size: Option<(u32, u32)>,
 }
 
 impl Panel {
@@ -256,10 +267,17 @@ impl Panel {
             Cmd::Remove(id) => {
                 if self.current.as_deref() == Some(id.as_str()) {
                     self.current = None;
+                    self.full = false;
+                    self.full_size = None;
                 }
                 self.views.remove(&id);
             }
             Cmd::Poll(id) => self.poll(&id),
+            Cmd::Full(id, on) => {
+                if self.current.as_deref() == Some(id.as_str()) {
+                    self.full = on;
+                }
+            }
         }
     }
 
@@ -269,7 +287,49 @@ impl Panel {
         }
     }
 
+    pub fn is_full(&self) -> bool {
+        self.full
+    }
+
+    /// Попросить сайт выйти из полного экрана (окно закрывают, вкладку прячут).
+    pub fn leave_full(&mut self) {
+        if !self.full {
+            return;
+        }
+        self.full = false;
+        if let Some(v) = self.current.as_ref().and_then(|id| self.views.get(id)) {
+            let _ = v.evaluate_script("if (document.fullscreenElement) document.exitFullscreen();");
+        }
+    }
+
+    /// Растянуть вкладку на всё окно или вернуть на место. Зовётся из цикла окна: размер окна меняется не мгновенно.
+    pub fn fit(&mut self, window: &tao::window::Window) {
+        let size = window.inner_size();
+        if self.full && (size.width == 0 || size.height == 0 || self.full_size == Some((size.width, size.height))) {
+            return;
+        }
+        if !self.full && self.full_size.is_none() {
+            return;
+        }
+        let Some(r) = self.rect else { return };
+        let Some(v) = self.current.as_ref().and_then(|id| self.views.get(id)) else { return };
+        if self.full {
+            if self.full_size.is_none() {
+                holes::apply(window, r, &[]); // «окна» под кнопки убираются, пока вкладка ещё на своём месте
+            }
+            let _ = v.set_bounds(to_wry(Rect { x: 0.0, y: 0.0, w: size.width as f64, h: size.height as f64 }));
+            let _ = v.focus(); // чтобы Esc и пробел доходили до плеера
+            self.full_size = Some((size.width, size.height));
+        } else {
+            let _ = v.set_bounds(to_wry(r));
+            self.full_size = None;
+            self.cut(window);
+        }
+    }
+
     pub fn hide(&mut self) {
+        self.leave_full();
+        self.full_size = None;
         let Some(id) = self.current.take() else { return };
         self.poll(&id);
         if let (Some(v), Some(r)) = (self.views.get(&id), self.rect) {
@@ -284,8 +344,11 @@ impl Panel {
         self.current = Some(id.clone());
         self.rect = Some(r);
         if let Some(v) = self.views.get(&id) {
-            let _ = v.set_bounds(to_wry(r));
-            self.cut(window);
+            // во весь экран: новое место только запоминается (self.rect), на него вкладка вернётся после выхода
+            if self.full_size.is_none() {
+                let _ = v.set_bounds(to_wry(r));
+                self.cut(window);
+            }
             return;
         }
         // замок отпускается до создания WebView2: оно крутит цикл сообщений и зовёт обработчики
@@ -306,6 +369,9 @@ impl Panel {
 
     /// Вырезать окна в той вкладке, что сейчас на экране.
     fn cut(&self, window: &tao::window::Window) {
+        if self.full_size.is_some() {
+            return;
+        }
         if let (Some(r), true) = (self.rect, self.current.as_ref().is_some_and(|id| self.views.contains_key(id))) {
             holes::apply(window, r, &self.holes);
         }
@@ -339,9 +405,40 @@ impl Panel {
             .with_url(url)
             .build_as_child(window)
             .map_err(|e| format!("Не удалось открыть сайт: {e}"))
-            .inspect(|v| crate::traffic::watch(v, "Сайты"))
+            .inspect(|v| {
+                crate::traffic::watch(v, "Сайты");
+                watch_fullscreen(v, id, Arc::clone(&self.send));
+            })
     }
 }
+
+/// Плеер сайта просит полный экран: сама дочерняя WebView2 растягивает видео только внутри себя, остальное делает приложение.
+#[cfg(windows)]
+fn watch_fullscreen(view: &WebView, id: &str, send: Arc<dyn Fn(Cmd) + Send + Sync>) {
+    use webview2_com::ContainsFullScreenElementChangedEventHandler;
+    use wry::WebViewExtWindows;
+
+    let id = id.to_string();
+    // SAFETY: вызовы COM в потоке окна, где создана эта WebView2.
+    let _ = unsafe {
+        (|| -> windows_core::Result<()> {
+            let mut token = Default::default();
+            view.controller().CoreWebView2()?.add_ContainsFullScreenElementChanged(
+                &ContainsFullScreenElementChangedEventHandler::create(Box::new(move |core, _| {
+                    let Some(core) = core else { return Ok(()) };
+                    let mut on = Default::default();
+                    core.ContainsFullScreenElement(&mut on)?;
+                    send(Cmd::Full(id.clone(), on.as_bool()));
+                    Ok(())
+                })),
+                &mut token,
+            )
+        })()
+    };
+}
+
+#[cfg(not(windows))]
+fn watch_fullscreen(_: &WebView, _: &str, _: Arc<dyn Fn(Cmd) + Send + Sync>) {}
 
 #[cfg(test)]
 mod tests {
