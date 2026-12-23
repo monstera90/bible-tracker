@@ -1,6 +1,9 @@
 /* ===========================================================================
    my.js
    Основная логика приложения «График чтения Библии»
+    Версия: 202.0 (23.12) — структурная правка: книги. (1) Список для передачи сверяется с папкой books/ (`booksReconcile`): файлы, которых в нём не было, раньше не уходили никуда. (2) Приём по Wi-Fi продолжается после обрыва (`booksLanPull`). (3) Книги до 7 МБ передаются и через интернет (`booksCloudSync`, ветки `…/books2`), галочка на вкладке «Синхронизация». Откат: my.js 201.16.
+
+
     Версия: 201.16 (23.12) — Ctrl+V: снимок экрана (любая картинка из буфера) вставляется прямо в задачу и сохраняется так же, как через скрепку; крестик на записи стола по правой кнопке. Нужны desk.js 19.10, sw.js, новый exe. Откат: my.js 201.15 и desk.js 19.9.
 
     Версия: 201.15 (23.12) — исправлена ошибка запуска без облака (Windows): «Cannot read properties of undefined (reading 'length')» в noteTasksNotify. Нужны sw.js, новые APK и exe. Откат: my.js 201.14.
@@ -5202,6 +5205,7 @@
       syncFileRegistry("desk"); // картинки «Стола» — тот же реестр файлов, вид "desk"
       syncFileRegistry("tvideo"); // видео через интернет не ходят (isVideoCloudBlocked): вызов оставлен, он сразу выходит
       syncFileRegistry("tfile");  // файлы из задач и заметок (taskfiles.js): только небольшие, при включённой облачной галочке
+      booksCloudSync(); // 202.0: книги через интернет
       syncFileRegistry("images"); // то же для картинок заметок — адаптер "images" зарегистрирован в mdeditor.js (registerFileRegistryAdapter в deps) и использует тот же RTDB-транспорт, что и книги
       syncGroupImageRegistry(); // групповой канал картинок общих задач — гейтится внутри на sharedGroup, вызов здесь не завязан на открытую вкладку "Общие задачи" (см. также вызов в refreshJointTasksData)
       // Успешно синхронизировались — если за время этого цикла набежало ещё одно изменение (см.
@@ -10307,6 +10311,7 @@
         "bibleLanVideoEnabled_v1": "переключатель передачи видео из задач и заметок по Wi-Fi",
         "bibleLanFilesEnabled_v1": "переключатель передачи файлов из задач и заметок по Wi-Fi",
         "bibleCloudOff_v1": "временное отключение синхронизации через интернет на этом устройстве",
+        "bibleBooksCloudEnabled_v1": "переключатель передачи книг через интернет",
         "bibleBooksLanStamps_v1": "метки добавления/удаления книг для обмена по Wi-Fi",
         "bibleFilesLanStamps_images_v1": "метки добавления/удаления картинок заметок для обмена по Wi-Fi",
         "bibleFilesLanStamps_desk_v1": "метки добавления/удаления картинок «Стола» для обмена по Wi-Fi",
@@ -15970,6 +15975,7 @@
   function registerBookInRegistry(hash, name, size){
     try{ if(booksLanIsHash(hash)) booksLanStamp(hash, false, 0); }catch(e){}
     lanSyncSoon();
+    booksCloudSoon();
     return Promise.resolve();
   }
   function syncFilesRegistry(){ return syncFileRegistry("books"); }
@@ -16468,7 +16474,7 @@
     }
     return deleteBookFileLocal(item.hash, item.name).then(function(){
       // «надгробие» для обмена по Wi-Fi: соседи по сети тоже удалят книгу (в облако удаление не уходит — книги там больше не живут)
-      try{ if(booksLanIsHash(item.hash)) booksLanStamp(item.hash, true, 0); }catch(e){}
+      try{ if(booksLanIsHash(item.hash)){ booksLanStamp(item.hash, true, 0); booksCloudSoon(); } }catch(e){}
       lanSyncSoon();
       return {ok: true};
     }).catch(function(e){
@@ -23184,6 +23190,8 @@
       '<div class="settings-gear-tab sync-tab">' +
       '<h3 class="common-tab-title">Синхронизация</h3>' +
       '<div class="settings-row"><span>Включить облачную синхронизацию изображений (может медленно работать на слабых устройствах)</span><input type="checkbox" id="settingsFileSyncCb"' + (fileSyncOn ? " checked" : "") + '></div>' +
+      '<div class="settings-row"><span>Передавать книги через интернет (каждая до 7 МБ)</span><input type="checkbox" id="settingsBooksCloudCb"' + (getBooksCloudEnabled() ? " checked" : "") + '></div>' +
+      '<div class="modal-note" id="settingsBooksCloudNote" style="display:none;"></div>' +
       // синхронизация по Wi-Fi / точке доступа: сокеты и поиск устройств умеет только оболочка (NativeBridge: lanStart / lanRequest …).
       // Книги ходят ТОЛЬКО так — через интернет они не передаются совсем (08.12).
       (hasLanSyncBridge() ?
@@ -23196,7 +23204,7 @@
           '<div class="modal-note" id="settingsLanBgNote" style="display:none;"></div>'
           : '') +
         '<div class="settings-row"><span>Синхронизировать книги</span><input type="checkbox" id="settingsBooksSyncCb"' + (booksSyncOn ? " checked" : "") + '></div>' +
-        '<div class="modal-note">Книги передаются только по Wi-Fi или точке доступа (нужна галочка выше) — через интернет они не ходят.</div>' +
+        '<div class="modal-note">По Wi-Fi или точке доступа книги передаются без ограничения размера (нужна галочка выше). Эта галочка выключает и передачу книг через интернет.</div>' +
         '<div class="settings-row"><span>Передавать через вай-фай видео в рамках устройства одного аккаунта</span><input type="checkbox" id="settingsLanVideoCb"' + (getLanVideoEnabled() ? " checked" : "") + '></div>' +
         '<div class="settings-row"><span>Передавать различные файлы, например архивы, через вай-фай в рамках одного аккаунта</span><input type="checkbox" id="settingsLanFilesCb"' + (getLanFilesEnabled() ? " checked" : "") + '></div>' +
         '<div class="modal-note">Видео и файлы из задач и заметок. Видео через интернет не передаются никогда — только по Wi-Fi. Остальные файлы через интернет идут только небольшие (если включена облачная синхронизация), большие — только по Wi-Fi.</div>' +
@@ -23249,6 +23257,7 @@
           return;
         }
         doCloudSync();
+        booksCloudSync(true);
         if(note) note.textContent = "Синхронизация запущена…";
       });
       var claudeMainCb = document.getElementById("settingsClaudeMainCb");
@@ -23283,6 +23292,15 @@
     document.getElementById("settingsFileSyncCb").addEventListener("change", function(){
       setFileSyncEnabled(this.checked);
     });
+
+    var booksCloudCb = document.getElementById("settingsBooksCloudCb");
+    if(booksCloudCb){
+      booksCloudCb.addEventListener("change", function(){
+        setBooksCloudEnabled(this.checked);
+        if(this.checked) booksCloudSync(true);
+      });
+      booksCloudShow(null);
+    }
 
     // «Использовать вай-фай соединение или точку доступа…»: выбор записывается в state и уезжает на остальные устройства аккаунта
     var lanSyncCb = document.getElementById("settingsLanSyncCb");
@@ -34092,10 +34110,191 @@ try{ if(localStorage.getItem("qrWidgets_v1") || stateHasWidgets()){ ensureItemCa
     }, 600);
   }
 
+  // ---------- 202.0: список книг = то, что реально лежит в папке ----------
+  // Книги предлагаются другим устройствам по .manifest.json, а на экране показываются все файлы books/. Если список отстал или
+  // испортился, книга видна здесь, но никому не отдаётся (или «уже есть», хотя файла нет). Перед обменом список чинится по папке.
+  var booksReconcilePromise = null;
+  function booksReconcile(dir){
+    if(booksReconcilePromise) return booksReconcilePromise;
+    var run = async function(){
+      var files = new Map();
+      for await (var en of dir.entries()){
+        if(en[1].kind === "file" && en[0].charAt(0) !== "." && /\.(fb2|epub|pdf)$/i.test(en[0])) files.set(en[0], en[1]);
+      }
+      var m = await loadBooksManifest(dir), changed = false, listed = new Set();
+      Object.keys(m).forEach(function(h){
+        if(files.has(m[h])) listed.add(m[h]);
+        else { delete m[h]; changed = true; }
+      });
+      for(var pair of files){
+        if(listed.has(pair[0])) continue;
+        try{
+          var f = await pair[1].getFile();
+          if(!f.size) continue; // ещё записывается
+          var h = await sha256Hex(await f.arrayBuffer());
+          if(m[h]) continue; // та же книга под другим именем
+          m[h] = pair[0]; changed = true;
+          var st = booksLanReadStamps()[h];
+          if(st && st.d) booksLanStamp(h, false, 0); // файл есть — значит, добавлен заново
+          syncEngineLog("Книги: «" + pair[0] + "» не было в списке для передачи — добавлена");
+        }catch(e){ syncEngineLog("Книги: не удалось прочитать «" + pair[0] + "» — " + (e && e.message ? e.message : e)); }
+      }
+      if(changed) await saveBooksManifest(dir, m);
+      return m;
+    };
+    booksReconcilePromise = run().finally(function(){ booksReconcilePromise = null; });
+    return booksReconcilePromise;
+  }
+
+  // Приём книги по Wi-Fi с продолжением после обрыва (как у видео): принятые куски остаются до перезапуска приложения.
+  var booksLanPartials = {};
+  function booksLanPull(ctx, h, f){
+    var p = booksLanPartials[h] || (booksLanPartials[h] = {parts: [], done: 0, total: 0});
+    var sink = {
+      from: p.done, total: p.total,
+      begin: function(total){
+        if(Number(f.s) > 0 && total !== Number(f.s)) throw new Error("размер файла не сошёлся");
+        p.parts = []; p.done = 0; p.total = total;
+      },
+      write: function(bytes){ p.parts.push(bytes); p.done += bytes.length; booksLanProgress(f.n, p.done, p.total); }
+    };
+    return lanPullFileToSink(ctx, "bookget", {h: h}, sink).then(function(ok){
+      delete booksLanPartials[h];
+      return ok ? new Blob(p.parts).arrayBuffer().then(function(buf){ return new Uint8Array(buf); }) : null;
+    }, function(e){
+      if(!(e && e.lanNet)) delete booksLanPartials[h];
+      throw e;
+    });
+  }
+
+  // ---------- 202.0: книги через интернет ----------
+  // Ветки files/books2, fileBlobs/books2, fileRequests/books2 (старые `…/books` не читаются: там могли остаться давние метки удаления).
+  // Запись: {n, s, t — метка добавления, del — метка удаления, uploadedAt}. Байты зашифрованы и лежат в облаке временно
+  // (FILE_RELAY_TTL_MS), потом убираются; устройство, которому книга нужна позже, оставляет заявку, и держатель заливает снова.
+  var BOOKS_CLOUD_KIND = "books2";
+  var BOOKS_CLOUD_KEY = "bibleBooksCloudEnabled_v1";
+  var BOOKS_CLOUD_GAP_MS = 5 * 60 * 1000;
+  var booksCloudBusy = false, booksCloudAgain = false, booksCloudLastAt = 0, booksCloudTimer = null, booksCloudStatus = "";
+  function getBooksCloudEnabled(){ try{ return localStorage.getItem(BOOKS_CLOUD_KEY) !== "0"; }catch(e){ return true; } }
+  function setBooksCloudEnabled(v){ try{ localStorage.setItem(BOOKS_CLOUD_KEY, v ? "1" : "0"); }catch(e){} }
+  function booksCloudShow(text){
+    if(text !== null) booksCloudStatus = text;
+    var el = document.getElementById("settingsBooksCloudNote");
+    if(el){ el.textContent = booksCloudStatus; el.style.display = booksCloudStatus ? "" : "none"; }
+  }
+  function booksCloudSoon(){
+    clearTimeout(booksCloudTimer);
+    booksCloudTimer = setTimeout(function(){ booksCloudSync(true); }, 4000);
+  }
+  function booksCloudDownload(h){
+    var url = FIREBASE_DB_URL + FIREBASE_SYNCS_PATH + "/" + encodeURIComponent(syncId) + "/" + fileBlobCloudPath(BOOKS_CLOUD_KIND, h) + ".json";
+    return fetchWithTimeout(url, {method: "GET"}, 180000).then(function(res){ // общих 8 секунд на книгу не хватает
+      if(!res.ok) throw new Error("ответ " + res.status);
+      return res.json();
+    }).then(function(b64){
+      if(!b64) throw new Error("копии в облаке уже нет");
+      return base64ToBytesAsync(b64);
+    }).then(decryptFileBytes);
+  }
+  function booksCloudSync(force){
+    if(!syncId || !isCloudAvailable() || !getBooksSyncEnabled() || !getBooksCloudEnabled()) return Promise.resolve();
+    if(booksCloudBusy){ booksCloudAgain = booksCloudAgain || !!force; return Promise.resolve(); }
+    if(!force && Date.now() - booksCloudLastAt < BOOKS_CLOUD_GAP_MS) return Promise.resolve();
+    booksCloudBusy = true;
+    booksCloudLastAt = Date.now();
+    var K = BOOKS_CLOUD_KIND, me = getDeviceId(), got = 0, sent = 0, wait = 0, big = 0, failed = 0;
+    var run = async function(){
+      var reg = (await fetchNotesCloudPath("files/" + K)) || {};
+      var reqs = (await fetchNotesCloudPath("fileRequests/" + K)) || {};
+      var dir = await getBooksDirHandle();
+      var m = await booksReconcile(dir);
+      var all = Object.keys(Object.assign({}, reg, m)).filter(booksLanIsHash);
+      async function upload(h){
+        var key = K + ":" + h;
+        if(uploadBackoffShouldSkip(key)){ wait++; return; }
+        var file = await (await dir.getFileHandle(m[h])).getFile();
+        uploadBackoffMarkAttempt(key);
+        booksCloudShow("Книги через интернет: отправляю «" + m[h] + "»…");
+        await uploadFileToCloud(K, h, new Uint8Array(await file.arrayBuffer()));
+        uploadBackoffClear(key);
+        sent++;
+      }
+      async function one(h){
+        var e = reg[h] || null, have = !!m[h], st = booksLanReadStamps()[h];
+        var deadAt = (st && st.d) ? Number(st.t || 0) : 0, addedAt = (st && !st.d) ? Number(st.t || 0) : 0;
+        var p = {};
+        if(e && e.del){
+          if(have && addedAt > e.del) e = null; // добавлена заново после удаления
+          else {
+            if(have){ await deleteBookFileLocal(h, m[h]); booksLanRefreshUi(); }
+            if(deadAt < e.del) booksLanSetStamp(h, e.del, 1);
+            return;
+          }
+        }
+        if(!have){
+          if(!e || !e.n) return;
+          if(deadAt && deadAt >= Number(e.t || 0)){ // удалили здесь — удаляется везде
+            p["files/" + K + "/" + h + "/del"] = deadAt;
+            await patchNotesCloud(p);
+            await deleteFileFromCloud(K, h).catch(function(){});
+            return;
+          }
+          if(!booksLanSafeName(e.n)) return;
+          if(!e.uploadedAt){ wait++; if(!reqs[h]) await requestFileFromCloud(K, h); return; }
+          var dlKey = "dl:" + K + ":" + h;
+          if(uploadBackoffShouldSkip(dlKey)){ wait++; return; }
+          uploadBackoffMarkAttempt(dlKey);
+          booksCloudShow("Книги через интернет: получаю «" + e.n + "»…");
+          var buf = await booksCloudDownload(h);
+          if((await sha256Hex(buf)) !== h) throw new Error("хэш книги не совпал");
+          await saveBookFile(booksLanSafeName(e.n), new Uint8Array(buf));
+          booksLanSetStamp(h, Number(e.t || 0), 0);
+          uploadBackoffClear(dlKey);
+          await clearFileRequest(K, h);
+          got++;
+          booksLanRefreshUi();
+          return;
+        }
+        var file = await (await dir.getFileHandle(m[h])).getFile();
+        if(file.size > FILE_SYNC_SIZE_LIMIT_BYTES){ big++; return; }
+        if(!e || !e.n){
+          p["files/" + K + "/" + h + "/n"] = m[h];
+          p["files/" + K + "/" + h + "/s"] = file.size;
+          p["files/" + K + "/" + h + "/t"] = addedAt;
+          p["files/" + K + "/" + h + "/del"] = null;
+          await patchNotesCloud(p);
+          await upload(h);
+          return;
+        }
+        var req = (reqs[h] && reqs[h].by !== me) ? reqs[h] : null;
+        if(req && !e.uploadedAt){ await upload(h); return; }
+        if(!req && e.uploadedAt && Date.now() - e.uploadedAt > FILE_RELAY_TTL_MS){
+          await deleteFileFromCloud(K, h);
+          p["files/" + K + "/" + h + "/uploadedAt"] = null;
+          await patchNotesCloud(p);
+        }
+      }
+      for(var i = 0; i < all.length; i++){
+        if(!isCloudAvailable()) break;
+        try{ await one(all[i]); }
+        catch(err){ failed++; syncEngineLog("Книги через интернет: «" + (m[all[i]] || (reg[all[i]] && reg[all[i]].n) || all[i]) + "» — " + (err && err.message ? err.message : err)); }
+      }
+      booksCloudShow("Книги через интернет: отправлено " + sent + ", получено " + got +
+        (wait ? ", ожидают " + wait : "") + (failed ? ", не удалось " + failed : "") + (big ? ", больше 7 МБ (только по Wi-Fi) " + big : "") + ".");
+    };
+    return run().catch(function(e){
+      booksCloudShow("Книги через интернет: не удалось — " + (e && e.message ? e.message : e) + ".");
+      syncEngineLog(booksCloudStatus);
+    }).finally(function(){
+      booksCloudBusy = false;
+      if(booksCloudAgain){ booksCloudAgain = false; booksCloudSoon(); }
+    });
+  }
+
   function booksLanExport(){
     if(!isBooksLanEnabled()) return Promise.resolve({off: true});
     return getBooksDirHandle().then(function(dir){
-      return loadBooksManifest(dir).then(function(manifest){
+      return booksReconcile(dir).then(function(manifest){
         var stamps = booksLanReadStamps(), files = {}, dead = {};
         var hashes = Object.keys(manifest).filter(booksLanIsHash);
         return Promise.all(hashes.map(function(h){
@@ -34146,7 +34345,7 @@ try{ if(localStorage.getItem("qrWidgets_v1") || stateHasWidgets()){ ensureItemCa
   // докачивает только начавшая сторона. Отбор тот же, что в booksLanFollowUp.
   function booksLanLacks(remote){
     if(!isBooksLanEnabled() || !remote || remote.off || !remote.files || typeof remote.files !== "object") return Promise.resolve([]);
-    return getBooksDirHandle().then(loadBooksManifest).then(function(manifest){
+    return getBooksDirHandle().then(booksReconcile).then(function(manifest){
       var stamps = booksLanReadStamps(), myLim = lanMyFileLimit();
       return Object.keys(remote.files).filter(function(h){
         var f = remote.files[h], st = stamps[h];
@@ -34164,7 +34363,7 @@ try{ if(localStorage.getItem("qrWidgets_v1") || stateHasWidgets()){ ensureItemCa
     else if(remote && remote.off) booksLanSetState(BOOKS_LAN_PEER_OFF_TEXT);
     if(!isBooksLanEnabled() || !remote || remote.off || !remote.files || typeof remote.files !== "object") return Promise.resolve(null);
     return getBooksDirHandle().then(function(dir){
-      return loadBooksManifest(dir).then(function(manifest){
+      return booksReconcile(dir).then(function(manifest){
         var stamps = booksLanReadStamps(), rf = remote.files, rd = (remote.dead && typeof remote.dead === "object") ? remote.dead : {};
         var pull = [], needPoke = false;
         var myLim = lanMyFileLimit(), peerLim = lanPeerFileLimit(remote);
@@ -34187,7 +34386,7 @@ try{ if(localStorage.getItem("qrWidgets_v1") || stateHasWidgets()){ ensureItemCa
         booksLanSetState(summary + (pull.length ? ", получаю " + pull.length + "." : "."));
         function pullOne(h){
           var f = rf[h];
-          return lanPullFileChunked(ctx, "bookget", {h: h}, Number(f.s) || 0, function(done, total){ booksLanProgress(f.n, done, total); }).then(function(bytes){
+          return booksLanPull(ctx, h, f).then(function(bytes){
             if(!bytes) return;
             return sha256Hex(bytes.buffer).then(function(hex){
               if(hex !== h) throw new Error("хэш книги не совпал");
