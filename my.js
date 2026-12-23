@@ -1,6 +1,8 @@
 /* ===========================================================================
    my.js
    Основная логика приложения «График чтения Библии»
+    Версия: 201.15 (23.12) — исправлена ошибка запуска без облака (Windows): «Cannot read properties of undefined (reading 'length')» в noteTasksNotify. Нужны sw.js, новые APK и exe. Откат: my.js 201.14.
+
     Версия: 201.14 (23.12) — вкладка «Отложенные загрузки» (set2s_23, deferred.js). Нужны index.html, sw.js, новые APK и exe. Откат: my.js 201.13.
 
     Версия: 201.13 (23.12)
@@ -8124,8 +8126,10 @@
   // Задачи в заметках («- [ ] текст {{task:id}}», mdeditor.js 32.0): строка заметки привязана к настоящей записи задачи; открытая заметка
   // подписывается сюда (deps.noteTasks.onChange) и перерисовывает карточки/сверяет строки, когда задачи меняются где угодно.
   var noteTaskListeners = [];
+  // ⚠️ сюда попадают уже при запуске (doCloudSync без сети → settleInitialTaskSync → deskTasksChanged), когда строка var выше
+  // ещё не выполнилась и список равен undefined: без «|| []» запуск приложения обрывался на этом месте.
   function noteTasksNotify(id){
-    for(var i = 0; i < noteTaskListeners.length; i++){ try{ noteTaskListeners[i](id || null); }catch(e){} }
+    for(var i = 0; i < (noteTaskListeners || []).length; i++){ try{ noteTaskListeners[i](id || null); }catch(e){} }
   }
   function deskTasksChanged(){
     noteTasksNotify(null);
