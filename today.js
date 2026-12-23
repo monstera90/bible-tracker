@@ -1209,7 +1209,7 @@
   // noPush — запись пришла с другого устройства (diaryApplyRemote): обратно её отправлять не нужно
   function diarySave(list, noPush){
     try{
-      if(list.length > 500) list = list.slice(list.length - 500); // обрезанные старые записи НЕ объявляются удалёнными (в diaryMeta.rm их нет)
+      if(list.length > 5000) list = list.slice(list.length - 5000); // обрезанные старые записи НЕ объявляются удалёнными (в diaryMeta.rm их нет)
       kvSet(DIARY_KEY, JSON.stringify(list));
     }catch(e){}
     try{ if(window.WidgetsTab && window.WidgetsTab.scheduleSync) window.WidgetsTab.scheduleSync(2000); }catch(e){} // карточка «Мой дневник» в виджете прячется, пока за сегодня есть запись
@@ -4213,9 +4213,41 @@
     swEnd();
     if(g && g.lock === "h" && slide && !slide.finishing) slideFinish(false);
   }
+  // два пальца по тачпаду (Windows): горизонтальное движение листает дни; один жест (вместе с инерцией) — один день
+  var whSum = 0, whDone = false, whTimer = 0;
+  function wheelDays(e){
+    if(e.ctrlKey || e.shiftKey || e.deltaMode !== 0 || contOn() || !swipeScreenOn()) return;
+    if(Math.abs(e.deltaX) <= Math.abs(e.deltaY) * 1.2) return;
+    if(!swipeStartOkWheel(e.target, e.deltaX) || anyCardEditing()) return;
+    e.preventDefault();
+    clearTimeout(whTimer);
+    whTimer = setTimeout(function(){ whSum = 0; whDone = false; }, 220);
+    if(whDone || slide) return;
+    whSum += e.deltaX;
+    if(Math.abs(whSum) < 60) return;
+    whDone = true;
+    if(slideStart(whSum > 0 ? 1 : -1)){
+      void scrollHost().offsetWidth; // начальное положение применено — дальше анимация
+      slideFinish(true);
+    }
+  }
+  // то же, что swipeStartOk, но горизонтально прокручиваемое место отдаёт жест листанию, когда уже упёрлось в край
+  function swipeStartOkWheel(t, dx){
+    var c = scrollHost();
+    if(!t || !t.closest || !c || !c.contains(t)) return false;
+    if(t.closest("input,textarea,select,[contenteditable=''],[contenteditable='true'],.mdeditor-fab-row,.fontsize-bar,.today-add-menu,.today-flt-menu")) return false;
+    for(var el = t; el && el !== c; el = el.parentNode){
+      if(el.nodeType !== 1 || el.scrollWidth <= el.clientWidth + 2) continue;
+      var ox = window.getComputedStyle(el).overflowX;
+      if((ox === "auto" || ox === "scroll") && (dx > 0 ? el.scrollLeft + el.clientWidth < el.scrollWidth - 2 : el.scrollLeft > 1)) return false;
+    }
+    return true;
+  }
+
   function swBind(){
     if(swBound) return;
     swBound = true;
+    document.addEventListener("wheel", wheelDays, { passive: false, capture: true });
     document.addEventListener("touchstart", function(e){
       if(slide) return; // прошлый день ещё доезжает — новый жест не начинаем
       if(contOn()) return; // сплошная лента: соседние дни уже на экране, листаются прокруткой
@@ -4293,7 +4325,87 @@
   document.addEventListener("visibilitychange", function(){ if(document.hidden) diarySyncFlush(); });
   window.addEventListener("pagehide", diarySyncFlush);
 
+  // ---- записи «Что произошло» как дневник: карта «Мой дневник», комментарий дня, перенос старых заметок-дат ----
+  function dayStart(ts){ var d = new Date(Number(ts) || Date.now()); return new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime(); }
+  function dayId(ts){ var d = new Date(dayStart(ts)); return "dn-" + d.getFullYear() + p2(d.getMonth() + 1) + p2(d.getDate()); }
+  function dayEntries(ts){
+    var s = dayStart(ts);
+    return diaryLoad().filter(function(x){ return dayStart(x.at) === s && String(x.text || "").trim(); }).sort(function(a, b){ return a.at - b.at; });
+  }
+  function diaryDays(){
+    var out = {};
+    diaryLoad().forEach(function(x){ if(String(x.text || "").trim()) out[dayStart(x.at)] = true; });
+    return out;
+  }
+  // комментарий дня — одна запись дня с постоянным id (на всех устройствах одна и та же)
+  function setDayNote(ts, text){
+    var id = dayId(ts), body = String(text || "").trim(), e = diaryGet(id);
+    if(!body){ if(e) diaryRemove(id); }
+    else if(e){ if(e.text !== body) diarySetText(id, body); }
+    else { var list = diaryLoad(); list.push({ id: id, at: dayStart(ts) + 43200000, text: body }); diarySave(list); }
+    if(api && grid()) tasksChanged();
+    return true;
+  }
+  var dayNotes = {
+    getDayNote: function(ts){ var e = diaryGet(dayId(ts)); return e ? String(e.text || "") : ""; },
+    getDayNoteId: function(ts){ return diaryGet(dayId(ts)) ? dayId(ts) : null; },
+    setDayNote: setDayNote,
+    importDayNote: function(ts, text){
+      var body = String(text || "").trim(), old = dayNotes.getDayNote(ts);
+      if(!body || old.indexOf(body) !== -1) return true;
+      return setDayNote(ts, old ? old + "\n\n" + body : body);
+    },
+    getDayNotesByDay: function(){
+      var out = {};
+      diaryLoad().forEach(function(x){
+        var t = String(x.text || "").trim(), s = dayStart(x.at);
+        if(t) out[s] = out[s] ? out[s] + "\n\n" + t : t;
+      });
+      return out;
+    }
+  };
+  var COPIED_KEY = "todayDiaryMigrated_v1"; // заметки с вложениями: уже скопированы, но оставлены в списке
+  function migrateDayNotes(md){
+    if(!md || !md.moveDayNotes) return false;
+    var copied = {};
+    try{ copied = JSON.parse(localStorage.getItem(COPIED_KEY) || "{}") || {}; }catch(e){}
+    return md.moveDayNotes(function(ts, body, noteId, keep){
+      if(keep && copied[noteId]) return true;
+      dayNotes.importDayNote(ts, body);
+      var ok = dayNotes.getDayNote(ts).indexOf(body) !== -1;
+      if(ok && keep){ copied[noteId] = 1; try{ localStorage.setItem(COPIED_KEY, JSON.stringify(copied)); }catch(e2){} }
+      return ok;
+    });
+  }
+  // окно с записью дня (нажатие на квадрат карты «Мой дневник»)
+  function showDiaryNote(ts, openDay){
+    var list = dayEntries(ts);
+    if(!list.length) return;
+    var d = new Date(Number(ts)), ov = document.createElement("div");
+    ov.style.cssText = "position:fixed;inset:0;z-index:10000;background:rgba(0,0,0,.45);display:flex;align-items:center;justify-content:center;padding:20px;";
+    ov.innerHTML = '<div style="background:var(--parchment,#fff);color:var(--ink,#222);border-radius:14px;padding:16px;width:100%;max-width:560px;max-height:80vh;display:flex;flex-direction:column;gap:10px;">' +
+      '<b>Что произошло? · ' + p2(d.getDate()) + "." + p2(d.getMonth() + 1) + "." + d.getFullYear() + '</b>' +
+      '<div style="overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;user-select:text;">' + list.map(function(x){ return esc(x.text); }).join("\n\n") + '</div>' +
+      '<div style="display:flex;justify-content:flex-end;gap:10px;"><button type="button" class="workbooks-run-btn" data-a="day">Открыть день</button><button type="button" class="workbooks-run-btn" data-a="close">Закрыть</button></div></div>';
+    ov.addEventListener("click", function(e){
+      var b = e.target.closest ? e.target.closest("[data-a]") : null;
+      if(!b && e.target !== ov) return;
+      ov.remove();
+      if(b && b.getAttribute("data-a") === "day" && openDay) openDay(Number(ts));
+    });
+    document.body.appendChild(ov);
+  }
+  // «Мой дневник» из виджета и по QR: запись на сегодня (нет — создаётся)
+  function openTodayDiary(n){
+    n = n || 0;
+    if(!api || !grid()){ if(n < 25) setTimeout(function(){ openTodayDiary(n + 1); }, 300); return; }
+    if(viewTs){ backToToday(); setTimeout(function(){ openTodayDiary(n + 1); }, 150); return; }
+    if(!dayEntries(Date.now()).length) newDiaryEntry();
+    scrollToDiary();
+  }
+
   window.TodayTab = {
+    dayNotes: dayNotes, diaryDays: diaryDays, migrateDayNotes: migrateDayNotes, showDiaryNote: showDiaryNote, openTodayDiary: openTodayDiary,
     // 25.0: синхронизация записей между устройствами (my.js: «ЗАПИСИ «ЧТО ПРОИЗОШЛО»: СИНХРОНИЗАЦИЯ»)
     attachSync: function(a){
       diarySync = a;

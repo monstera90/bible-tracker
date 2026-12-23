@@ -9180,6 +9180,14 @@
     });
   }
   var renderSettingsTabMdEditor = MdEditor.renderSettingsTabMdEditor;
+  // старые заметки «Мой дневник» → записи «Что произошло»: при запуске (когда заметки загрузятся) и ещё раз после сверки с облаком
+  (function moveOldDiary(n){
+    setTimeout(function(){
+      var done = false;
+      try{ done = !!(window.TodayTab && window.TodayTab.migrateDayNotes(MdEditor)); }catch(e){}
+      if(n < 2 || (!done && n < 20)) moveOldDiary(n + 1);
+    }, n ? 20000 : 5000);
+  })(0);
   var renderSettingsTabMdBookmarks = MdEditor.renderSettingsTabMdBookmarks;
   var renderSettingsTabForgottenNotes = MdEditor.renderSettingsTabForgottenNotes;
   var flushPendingMdEditorEdit = MdEditor.flushPendingMdEditorEdit;
@@ -14160,7 +14168,8 @@
         loadJsqrLib: loadJsqrLib,
         getMdEditor: function(){ return MdEditor; },
         openNotesTab: function(){ switchSettingsTab("set2s_1"); },
-        openTodayTab: function(){ switchSettingsTab(TODAY_TAB_KEY); }, // «Мой дневник» в виджете → экран «Сегодня»
+        openDayScreen: function(ts){ openDayScreenFromCalendar(ts); },
+    openTodayTab: function(){ switchSettingsTab(TODAY_TAB_KEY); }, // «Мой дневник» в виджете → экран «Сегодня»
         openItemCardsTab: function(){ switchSettingsTab("set2s_9"); }, // возврат из заметки к схеме «Сегодня»
         openWidgetsEditor: openWidgetsFromCards, // кнопка «Конструктор виджетов» в нижнем ряду QR-кодов
         // QR «Создавать задачу»: вкладки для выбора (ключ, название, пиктограмма с настоящей вкладки) и добавление задачи по коду
@@ -24691,7 +24700,7 @@
   // заметку удалили — комментария нет. Ключи `hournote:` остались только как старое хранилище: читаются, пока заметки не
   // загружены или заметки дня ещё нет, и переносятся в заметки (migrateHourNotesToNotes), после чего обнуляются.
   function getDayNoteApi(){
-    return (typeof MdEditor !== "undefined" && MdEditor && MdEditor.getDayNote) ? MdEditor : null;
+    return (window.TodayTab && window.TodayTab.dayNotes) || null; // комментарий дня = запись «Что произошло»
   }
   function getLegacyHourNoteForDay(dayTs){
     var rec = state[hourNoteKeyForDay(dayTs)];
@@ -24755,8 +24764,7 @@
     if(typeof pendingText === "string") setHourNoteForDay(dayTs, pendingText, true);
     var id = api.getDayNoteId(dayTs);
     if(!id) return;
-    openSettingsTabDirect("set2s_1");
-    if(MdEditor.openNoteByQr) MdEditor.openNoteByQr(id);
+    openDayScreenFromCalendar(dayTs);
   }
   // перенос старых комментариев (state «hournote:») в заметки дней; ждёт, пока заметки загрузятся и (при включённой
   // синхронизации) облако будет прочитано — иначе на двух устройствах могли бы получиться две заметки одного дня

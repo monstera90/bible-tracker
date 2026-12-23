@@ -6084,6 +6084,26 @@ window.initMdEditorModule = function(deps){
     });
     return out;
   }
+  // Перенос заметок-дат («Мой дневник») в записи «Что произошло»: take(начало дня, текст, id, keep) сохраняет запись и возвращает true,
+  // если она точно сохранена. keep — в заметке есть вложения или задачи: её не удаляем, чтобы не потерять картинки, файлы и задачи.
+  function moveDayNotes(take){
+    if(!notesReady) return false;
+    var drop = [];
+    notesMap.forEach(function(rec, id){
+      if(!rec || rec.deleted || !rec.name || isCardMetaRec(rec) || (openFile && openFile.id === id)) return;
+      var m = /^(\d{2})\.(\d{2})\.(\d{4})(?: \(\d+\))?$/.exec(rec.name);
+      if(!m) return;
+      var d = new Date(Number(m[3]), Number(m[2]) - 1, Number(m[1]));
+      if(d.getDate() !== Number(m[1])) return;
+      var body = noteBodyOnly(rec.text).trim();
+      if(!body) return;
+      var keep = /!?\[\[|!\[|\]\(|^\s*[-*] \[.\]/m.test(body);
+      if(take(d.getTime(), body, id, keep) && !keep) drop.push(id);
+    });
+    drop.forEach(function(id){ deleteNoteRecord(id, false); });
+    if(drop.length) rebuildTree();
+    return true;
+  }
   // дни с написанной заметкой: {начало дня (мс): id заметки}; пустые заметки не считаются; null — заметки ещё не загружены
   function getDayNoteIdsByDay(){
     if(!notesReady) return null;
@@ -8306,6 +8326,7 @@ window.initMdEditorModule = function(deps){
     // getSearchableNotes — плоский список заметок для самого поиска.
     openNoteByIdExternally: openNoteByIdExternally,
     createDatedNote: createDatedNote,
+    moveDayNotes: moveDayNotes,
     // комментарий дня «Карты дней года» = заметка `дд.мм.гггг` в папке notes (my.js: getHourNoteForDay/setHourNoteForDay)
     getDayNote: getDayNote,
     getDayNoteId: getDayNoteId,

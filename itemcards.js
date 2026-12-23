@@ -1402,12 +1402,13 @@ var PENDING_CLIMB_KEY = "pendingScanClimb_v1"; // очередь «окно яр
   // card — карточка «Мой дневник» (её цвет красит дни; нет карточки — цвет темы). loaded: false — заметки ещё не загружены (дней пока нет).
   // У закрашенного дня атрибут data-note — id заметки дня.
   function datedMapBuild(card){
-    var md = getMdEditor();
-    var byTs = (md && md.getDayNoteIdsByDay) ? md.getDayNoteIdsByDay() : null; // null — заметки ещё не загружены
+    var tt = window.TodayTab;
+    if(tt && tt.migrateDayNotes) tt.migrateDayNotes(getMdEditor());
+    var byTs = (tt && tt.diaryDays) ? tt.diaryDays() : {};
     var byIso = {};
-    if(byTs) Object.keys(byTs).forEach(function(ts){ byIso[isoOfDate(new Date(Number(ts)))] = byTs[ts]; });
-    var built = dayMapMarkup(cardColor(card) || "var(--wood)", function(iso){ return !!byIso[iso]; }, function(iso){ return ' data-note="' + byIso[iso] + '"'; });
-    return { html: built.html, count: built.count, loaded: byTs !== null };
+    Object.keys(byTs).forEach(function(ts){ byIso[isoOfDate(new Date(Number(ts)))] = ts; });
+    var built = dayMapMarkup(cardColor(card) || "var(--wood)", function(iso){ return !!byIso[iso]; }, function(iso){ return ' data-day="' + byIso[iso] + '"'; });
+    return { html: built.html, count: built.count, loaded: true };
   }
   // Карта «Мой дневник» — один из пунктов единого экрана карт (mapsnav.js, ключ `diary`): заголовок — список (привычки, настроение, дневник, год).
   // id — карточка «Мой дневник»; пустой id — карточки нет (её могли удалить): карта всё равно рисуется цветом темы.
@@ -1434,8 +1435,8 @@ var PENDING_CLIMB_KEY = "pendingScanClimb_v1"; // очередь «окно яр
     scrollMapToBottom(sc); // сразу к текущей неделе (внизу)
     sc.addEventListener("click", function(e){
       var cell = e.target.closest ? e.target.closest(".year-grid-v-cell") : null;
-      var noteId = cell && cell.getAttribute("data-note");
-      if(noteId) openDayNoteFromMap(id, noteId);
+      var day = cell && cell.getAttribute("data-day");
+      if(day && window.TodayTab) window.TodayTab.showDiaryNote(Number(day), deps.openDayScreen);
     });
     if(!noPush && !tries && window.AppNav) window.AppNav.push(function(){ renderGrid(); });
     if(waiting) setTimeout(function(){ // заметки на холодном старте грузятся не сразу: перерисовываем карту, пока она на экране
@@ -3699,11 +3700,9 @@ var PENDING_CLIMB_KEY = "pendingScanClimb_v1"; // очередь «окно яр
   // Новая ОБЫЧНАЯ заметка блокнота (вкладка «Мои заметки», не скрытая заметка карточки) с сегодняшней датой в имени, в папке notes
   // в корне; сразу открывается на редактирование. На холодном старте заметки могут быть ещё не загружены — ждём.
   function createDatedNoteWhenReady(n){
-    var md = getMdEditor();
-    if(n === 0 && deps.openNotesTab){ try{ deps.openNotesTab(); }catch(e){} }
-    if(md && md.createDatedNote && md.createDatedNote()) return;
-    if(n < 25){ setTimeout(function(){ createDatedNoteWhenReady(n + 1); }, 300); return; }
-    (window.ltSay || window.alert.bind(window))("Заметки ещё не готовы: нужна настроенная синхронизация.");
+    if(deps.openTodayTab){ try{ deps.openTodayTab(); }catch(e){} }
+    if(window.TodayTab && window.TodayTab.openTodayDiary){ window.TodayTab.openTodayDiary(); return; }
+    if(n < 25) setTimeout(function(){ createDatedNoteWhenReady(n + 1); }, 300);
   }
 
   // ---------- «Напоминалка»: случайное напоминание из вкладки «Комментарии» ----------
