@@ -42,6 +42,7 @@
     Версия: 198.2 (16.12) — окно книги на столе: ряд кнопок ридера и ползунок «Аа» стоят у нижнего края окна и не уезжают с текстом (`dockDeskReaderRow`). Нужны my.js, desk.js 18.5 (+ sw.js). Откат: my.js 198.1 и desk.js 18.4.
    Версия: 198.1 (16.12) — сообщения вместо `alert()` — тост вверху окна: `window.ltSay(текст)` (тот же `showShortToast`, что и у остальных сообщений приложения; без `ltSay` — прежний `alert`). Заменены короткие предупреждения («Отметьте хотя бы один пункт…», «Не удалось собрать архив…»); длинные важные (синхронизация отключена, файлы не вошли в архив) остались окнами. Откат: my.js 198.0.
     Версия: 198.1 (16.12) — окно книги на столе замораживается вместо закрытия (desk.js 18.4): ридер сообщает столу до разбора (`beforeClose`), «домик» помечается как закрытие человеком (`closeDeskBookReader(true)`), из заморозки книга открывается на последнем месте (`resume`), а не на основной закладке. Откат: my.js 198.0 и desk.js 18.3.
+    Версия: 198.1 (24.12) — вкладка «Комментарии» и архив: та же сетка карточек, что на вкладках задач (`.task-grid-list`, `setTaskRowWide`). Откат: my.js 198.0.
     Версия: 198.0 (16.12) — книги читаются на «Столе» (desk.js 18.0): нажатие на карточку-книгу открывает плавающее окно, в котором работает ТОТ ЖЕ ридер, что на вкладке «Мои книги». Ридер больше не привязан жёстко к `#settingsTabContent`: он рисуется в «хозяине» — `bookReaderHost` (тело окна на столе; null — как раньше, вкладка), а все места, где он искал контейнер (`openBookReader`/`renderBookReader`, позиция чтения, закладки, подчёркивания, метки, смена режима и размера шрифта, переносы слов), берут его через `readerBox()`. Поэтому любая правка логики книг действует и на столе. Новое: `openDeskBookReader(ref, host, hooks, cb)` (открывает по id книги из карточки, как по нажатию в списке: основная закладка, иначе последнее место) и `closeDeskBookReader()` (сохраняет место и основную закладку, снимает слушатели, возвращает книгу вкладки «Мои книги», которую окно вытеснило из памяти). Окно закрывают: «домик» ридера, системное «назад» (шаг `AppNav`, помечается `__navSkip`, если окно закрыли иначе), уход со «Стола» на другую вкладку (`switchSettingsTab`), закрытие окна настроек (`closeSettingsModal`), открытие другой книги где-либо (`openBookReader`). Книга, открытая на столе, не становится «последней открытой» вкладки «Мои книги». Нужны my.js, desk.js 18.0 (+ sw.js). Откат: my.js 197.5 и desk.js 17.11.
     Версия: 197.5 (16.12) — «Карта дней года» больше не вкладка (её язычок убран из ряда «Статистика»): она открывается кнопкой в нижнем ряду экрана «Сегодня» (today.js 26.3, `openYearMapFromToday`) на этом же месте, то же содержимое, что было на вкладке; «назад» возвращает на «Сегодня» (тот же день и место ленты). Пункт «Карта дней года» в списке единого экрана карт остался. Откат: my.js 197.4, today.js 26.2.
     Версия: 197.4 (16.12) — все тосты приложения рисуются в верхней части экрана и держатся вдвое короче (`showShortToast`, тост общих задач); «Скопировано» — тот же тост приложения, а не системный; `window.LTShortToast` для оболочки. Откат: my.js 197.3.
@@ -29566,7 +29567,7 @@
     var rowsHtml = comments.map(function(c){ return buildCommentRowHtml(c); }).join("");
     var archivedCount = getArchivedComments().length;
     container.innerHTML =
-      '<div class="task-list" id="commentListWrap">' + rowsHtml + '</div>' +
+      '<div class="task-list task-grid-list" id="commentListWrap">' + rowsHtml + '</div>' +
       (comments.length === 0 ? '<div class="task-empty">Здесь пока нет комментариев.</div>' : '') +
       '<button type="button" class="comment-archive-link" id="commentArchiveOpenBtn">' + COMMENT_ARCHIVE_ICON_SVG +
         '<span>Архив' + (archivedCount ? ' (' + archivedCount + ')' : '') + '</span></button>' +
@@ -29632,6 +29633,7 @@
   function applyCommentArchiveCard(body, id){
     var exp = !!expandedCommentIds[id];
     body.classList.toggle("comment-card-expanded", exp);
+    setTaskRowWide(body, exp);
     var textEl = body.querySelector(".task-text-view");
     if(textEl) textEl.classList.toggle("task-text-clamped", !exp);
     fitTaskActions(body);
@@ -29655,7 +29657,7 @@
       '<div class="comment-archive-head"><button type="button" class="task-icon-btn comment-archive-back" id="commentArchiveBackBtn" title="К комментариям">' +
         ARROW_TOP_ICON_SVG.replace("rotate(-90deg)", "rotate(180deg)") + '</button>' +
         '<span class="year-grid-tab-title">Архив комментариев</span></div>' +
-      '<div class="task-list" id="commentArchiveWrap">' + rowsHtml + TASK_LIST_BOTTOM_SPACER_HTML + '</div>' +
+      '<div class="task-list task-grid-list" id="commentArchiveWrap">' + rowsHtml + TASK_LIST_BOTTOM_SPACER_HTML + '</div>' +
       (archived.length === 0 ? '<div class="task-empty">Архив пуст.</div>' : '');
     var backBtn = document.getElementById("commentArchiveBackBtn");
     if(backBtn) backBtn.addEventListener("click", function(){
@@ -29671,6 +29673,7 @@
         if(expandedCommentIds[id]) delete expandedCommentIds[id]; else expandedCommentIds[id] = true;
         applyCommentArchiveCard(body, id);
       });
+      setTaskRowWide(body, !!expandedCommentIds[body.getAttribute("data-id")]);
       fitTaskActions(body);
     });
   }
@@ -29691,6 +29694,7 @@
     var textHtml = inner ? inner.html : '<span class="task-text-placeholder">Новый комментарий</span>';
     // Свёрнутая карточка всегда обрезана по высоте (как у задач): полный текст — при правке (тап).
     body.classList.remove("comment-card-expanded");
+    setTaskRowWide(body, false);
     body.innerHTML =
       '<span class="comment-card-strip"></span>' +
       '<span class="task-text-view' + (inner && inner.hasImg ? ' task-has-img' : '') + ' task-text-clamped">' + textHtml + '</span>' +
@@ -29737,6 +29741,7 @@
     if(!body || !comment) return;
     var expandAnchor = taskLiftIsOurs() ? taskRowAnchor(body) : null; // верх карточки не должен сдвинуться при разворачивании (как у задач)
     flushPendingCommentEdits();
+    setTaskRowWide(body, isBigTaskText(comment.c.text)); // как у задач: большой текст правится на всю строку сетки
     body.innerHTML =
       '<span class="comment-card-strip"></span>' +
       '<div class="task-editable" id="commentEditable_' + id + '" contenteditable="true" data-comment-id="' + id + '"></div>' +
