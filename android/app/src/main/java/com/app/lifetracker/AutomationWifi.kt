@@ -1,4 +1,5 @@
 package com.app.lifetracker
+// Версия: 1.1 (23.12) — вкладка «Отложенные загрузки» (DeferredDownloads.kt): [now] и [lastName]; после сверки сети продвигаются очереди. Откат: AutomationWifi.kt 1.0.
 // Версия: 1.0 (07.12) — события «Подключение к сети Wi-Fi» / «Отключение от сети Wi-Fi» вкладки «Автоматизация». Следит за Wi-Fi через ConnectivityManager (колбэк на транспорт Wi-Fi),
 // узнаёт имя сети (WifiManager; для имени нужна геолокация — на Android 10+ из фона ещё и «Разрешить всегда», на Android до 13 включённая геолокация телефона) и зовёт
 // [AutomationCustom.onTrigger] с именем: срабатывают карточки, у которых выбрана именно эта сеть. Имя последней сети хранится на телефоне, поэтому отключение знает,
@@ -31,7 +32,7 @@ object AutomationWifi {
 
     @Volatile private var started = false
     private val handler = Handler(Looper.getMainLooper())
-    private val checks: List<Runnable> = CHECK_DELAYS_MS.map { Runnable { appCtx?.let { c -> evaluate(c) } } }
+    private val checks: List<Runnable> = CHECK_DELAYS_MS.map { Runnable { appCtx?.let { c -> evaluate(c); DeferredDownloads.pump(c) } } }
     @Volatile private var appCtx: Context? = null
 
     // ---------- чистая логика (без Android — проверяется JVM-тестами) ----------
@@ -101,6 +102,15 @@ object AutomationWifi {
         val arr = JSONArray(prefs(c).getString(KEY_SEEN, "[]"))
         (0 until arr.length()).map { arr.optString(it, "") }.filter { it.isNotEmpty() }
     } catch (e: Exception) { emptyList() }
+
+    /** Сейчас: есть ли Wi-Fi и имя сети (пусто — нет сети или система имени не отдаёт). */
+    fun now(c: Context): Pair<Boolean, String> {
+        val on = wifiConnected(c)
+        return Pair(on, if (on) currentSsid(c) else "")
+    }
+
+    /** Имя последней сети, которое удалось узнать. */
+    fun lastName(c: Context): String = prefs(c).getString(KEY_LAST, "") ?: ""
 
     // ---------- слежение ----------
 

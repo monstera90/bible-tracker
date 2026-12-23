@@ -1,6 +1,7 @@
 <!DOCTYPE html>
 <html lang="ru">
 <!-- index.html
+   Версия: 46.1 (23.12) — структурная правка: кнопка вкладки «Отложенные загрузки» `settingsTabSet2Btn23` (set2s_23, режим колеса) и подключён `deferred.js`. Откат: index.html 46.0.
    Версия: 46.0 (18.12)
    Версия: 45.1 (08.12)
    Версия: 45.3 (10.12) — структурная правка: кнопка вкладки «Розетки» `settingsTabSet2Btn21` (set2s_21, ряд «Инструменты», самая нижняя; умные розетки Tuya) и подключён `sockets.js`. Откат: index.html 45.2.
@@ -403,6 +404,17 @@ window.addEventListener("error", function(e){
            <path d="M3.5 7.5a1.5 1.5 0 0 1 1.5-1.5h4l2 2.2h8a1.5 1.5 0 0 1 1.5 1.5v8.3a1.5 1.5 0 0 1-1.5 1.5H5a1.5 1.5 0 0 1-1.5-1.5z"></path>
            <path d="M12 10.8v5.2"></path>
            <path d="M9.6 14l2.4 2.4 2.4-2.4"></path>
+         </svg>
+       </button>
+       <!-- «Отложенные загрузки» (settingsTabSet2Btn23, "set2s_23"): язычок режима колеса; ссылки, которые скачиваются по условию.
+            См. deferred.js и DeferredDownloads.kt. -->
+       <button class="settings-tab" id="settingsTabSet2Btn23" title="Отложенные загрузки" style="display:none;">
+         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+           <path d="M12 3.5v9"></path>
+           <path d="M8.5 9.5L12 13l3.5-3.5"></path>
+           <path d="M4.5 14v4a2 2 0 0 0 2 2h11a2 2 0 0 0 2-2v-4"></path>
+           <circle cx="18" cy="6" r="3.2"></circle>
+           <path d="M18 4.6V6l1 .7"></path>
          </svg>
        </button>
        <!-- «Автоматизация» (settingsTabSet2Btn19, "set2s_19"): язычок режима колеса рядом с «Системой»; режим полёта и точка доступа по расписанию.
@@ -1055,6 +1067,7 @@ window.addEventListener("error", function(e){
 <script src="system.js"></script>
 <script src="downloadfolders.js"></script>
 <script src="automation.js"></script>
+<script src="deferred.js"></script>
 <script src="music.js"></script>
 <script src="pomodoro.js"></script>
 <script src="today.js"></script>

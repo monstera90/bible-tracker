@@ -1,4 +1,5 @@
 package com.app.lifetracker
+// Версия: 38.2 (23.12) — вкладка «Отложенные загрузки» (DeferredDownloads.kt): мосты `deferredGet/Save/SetParallel/AddLinks/Command`. Версию моста не меняет — страница проверяет наличие методов. Откат: NativeBridge.kt 38.1.
 // Версия: 34.2 (23.12) — `setCloudOff(on)`. Версию моста не меняет — страница проверяет наличие метода.
 // Версия: 38.1 (18.12) — [setAgentInboxWatch] запускает/останавливает слежение за ящиком запросов агенту ([AgentInboxStream], [AgentKeepAlive.ensure]). Версию моста не меняет. Откат: NativeBridge.kt 38.0.
 // Версия: 38.0 (18.12) — структурная правка: `lanGroup(groupId)` — страница сообщает код группы общих задач, оболочка ищет и принимает устройства участников по ключу группы ([LanSync.setGroup], LanWire 2.0). Версию моста не меняет — страница проверяет наличие метода. Откат: NativeBridge.kt 37.0.
@@ -1529,6 +1530,43 @@ class NativeBridge(private val activity: MainActivity) {
     fun automationWifiRequestPermission(): Boolean {
         if (!activity.pageTrusted) return false
         return try { activity.runOnUiThread { activity.requestLocationForWifi() }; true } catch (e: Exception) { false }
+    }
+
+    // ---------- вкладка «Отложенные загрузки» (DeferredDownloads) ----------
+
+    /** JSON состояния вкладки, см. DeferredDownloads.stateJson. */
+    @JavascriptInterface
+    fun deferredGet(): String {
+        if (!activity.pageTrusted) return "{}"
+        return try { DeferredDownloads.stateJson(activity.applicationContext) } catch (e: Exception) { "{}" }
+    }
+
+    /** Весь список очередей (без ссылок). true — сохранено. */
+    @JavascriptInterface
+    fun deferredSave(json: String?): Boolean {
+        if (!activity.pageTrusted) return false
+        return try { DeferredDownloads.saveQueues(activity.applicationContext, json) } catch (e: Exception) { false }
+    }
+
+    /** Галочка «Загружать несколько файлов одновременно». */
+    @JavascriptInterface
+    fun deferredSetParallel(on: Boolean): Boolean {
+        if (!activity.pageTrusted) return false
+        return try { DeferredDownloads.setParallel(activity.applicationContext, on); true } catch (e: Exception) { false }
+    }
+
+    /** Добавить ссылки в очередь; возвращает, сколько добавлено. */
+    @JavascriptInterface
+    fun deferredAddLinks(id: String?, text: String?): Int {
+        if (!activity.pageTrusted || id.isNullOrEmpty() || text.isNullOrEmpty()) return 0
+        return try { DeferredDownloads.addLinks(activity.applicationContext, id, text) } catch (e: Exception) { 0 }
+    }
+
+    /** Команда очереди: run / stop / clear / retry / del (с id ссылки). */
+    @JavascriptInterface
+    fun deferredCommand(id: String?, cmd: String?, itemId: String?): Boolean {
+        if (!activity.pageTrusted || id.isNullOrEmpty() || cmd.isNullOrEmpty()) return false
+        return try { DeferredDownloads.command(activity.applicationContext, id, cmd, itemId ?: ""); true } catch (e: Exception) { false }
     }
 
     /** «Что видит служба»: открыть шторку и записать в журнал надписи, которые в ней видны (для подбора названий плиток на этой прошивке). */

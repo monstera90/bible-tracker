@@ -11,7 +11,7 @@
 // в приложении больше нет). Сбой скачивания необязательного файла установку не
 // срывает — см. CRITICAL_ASSETS и INSTALL_REPORT_CACHE ниже.
 
-const APP_VERSION = "v0.39.737";
+const APP_VERSION = "v0.39.738";
 const CACHE_NAME = "bible-tracker-" + APP_VERSION;
 
 // Временное хранилище для файла, присланного через системное "Поделиться"
@@ -137,6 +137,7 @@ const ASSETS = [
   "./system.js",
   "./downloadfolders.js",
   "./automation.js",
+  "./deferred.js",
   "./music.js",
   "./pomodoro.js",
   "./today.js",

@@ -1,4 +1,5 @@
 package com.app.lifetracker
+// Версия: 1.6 (23.12) — вкладка «Отложенные загрузки» (DeferredDownloads.kt): конец задачи сообщается очередям; задача вне нужной сети не стартует; [ensure] говорит, запустилась ли служба. Откат: DownloadService.kt 1.5.
 // Версия: 1.5 (22.11) — «Открыть» вместо «Готово» у скачанного файла: кнопка острова открывает файл, держится 10 с. Откат: DownloadService.kt 1.4.
 // Версия: 1.4 (22.11) — этап 3 (системный остров Xiaomi, ТЗ 8): уведомление службы несёт extras острова ([XiaomiIsland.downloadExtras], выбор занятия — [SystemIslandLogic]); кнопки «Пауза/Продолжить/Повторить» и «Стоп» приходят в службу; нажатие на остров открывает вкладку-источник. Откат: DownloadService.kt 1.3.
 // Версия: 1.3 (22.11) — этап 2 (Flibusta, 6.2): [finishHandoff] — готовую книгу отдаём странице ([PageHandoff]), в «Загрузки» не кладём; копия в папку «Книги», если включена. Откат: DownloadService.kt 1.2.
@@ -58,12 +59,14 @@ class DownloadService : Service() {
         var active = false
 
         /** Запустить (или не мешать уже запущенной) службе. Любая ошибка не мешает остальному приложению. */
-        fun ensure(ctx: Context) {
-            try {
+        fun ensure(ctx: Context): Boolean {
+            return try {
                 val i = Intent(ctx.applicationContext, DownloadService::class.java)
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) ctx.applicationContext.startForegroundService(i) else ctx.applicationContext.startService(i)
+                true
             } catch (e: Exception) {
                 // запуск из фона не разрешён: задачи подхватятся при следующем запуске службы
+                false
             }
         }
 
@@ -328,7 +331,7 @@ class DownloadService : Service() {
                 val busy = all.count { it.state == DlState.RUNNING }
                 var free = FileDownloads.MAX_PARALLEL - busy
                 if (free > 0) {
-                    val queued = all.filter { it.state == DlState.QUEUED && it.control == DownloadTask.CTL_RUN }
+                    val queued = all.filter { it.state == DlState.QUEUED && it.control == DownloadTask.CTL_RUN && DeferredDownloads.mayRun(app, it.id) }
                         .sortedWith(compareBy<DownloadTask>({ if (it.source == DlSource.USER) 1 else 0 }, { it.id }))
                     for (t in queued) {
                         if (free <= 0) break
@@ -400,6 +403,7 @@ class DownloadService : Service() {
             // команда «пауза/отмена» пришла между запуском и остановкой движка
             if (t.state == DlState.RUNNING) t.state = DlState.FAILED
             FileDownloads.persist(app)
+            DeferredDownloads.onTaskEnd(app, t)
         }
     }
 

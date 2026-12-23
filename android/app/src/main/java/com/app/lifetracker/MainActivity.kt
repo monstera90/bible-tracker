@@ -970,6 +970,7 @@ class MainActivity : ComponentActivity() {
         // «Автоматизация»: службу доступности отключили (разрешение отозвано) — предложить включить снова.
         AutomationSchedule.promptIfRevoked(this)
         try { AutomationWifi.start(applicationContext) } catch (e: Exception) { /* события Wi-Fi начнутся при следующем входе */ }
+        try { DeferredDownloads.restore(applicationContext) } catch (e: Exception) { /* очереди продолжатся по следующему событию */ }
         // Подстраховка: будильники пропадают после «Остановить» в настройках, ставим заново из сохранённых данных.
         try {
             ReminderScheduler.scheduleNext(applicationContext)

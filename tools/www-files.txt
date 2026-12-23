@@ -73,6 +73,7 @@ magicbutton.js
 system.js
 downloadfolders.js
 automation.js
+deferred.js
 music.js
 pomodoro.js
 today.js

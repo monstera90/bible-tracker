@@ -1,4 +1,5 @@
 package com.app.lifetracker
+// Версия: 4.1 (23.12) — вкладка «Отложенные загрузки» (DeferredDownloads.kt): события передаются и ей. Откат: AutomationCustom.kt 4.0.
 // Версия: 4.0 (07.12) — события «Подключение к сети Wi-Fi» / «Отключение от сети Wi-Fi» ([TRIGGER_WIFI_CONNECT] / [TRIGGER_WIFI_DISCONNECT]): у карточки появилось поле `ssid` — имя выбранной сети; карточка срабатывает, только когда подключились к этой сети / отключились от неё ([AutomationWifi] зовёт [onTrigger] с именем сети). Откат: AutomationCustom.kt 3.0 (вместе с AutomationWifi.kt и вызовами из NativeBridge.kt / MainActivity.kt / BootRestore.kt).
 // Версия: 3.0 (07.12)
 // Версия: 2.0 (03.12) — [hasEnabled]: есть ли хотя бы одна включённая карточка (нужна ли вообще служба доступности; по этому условию [AutomationSchedule] повторно просит включить отозванную службу). Откат: AutomationCustom.kt 1.1.
@@ -343,6 +344,7 @@ object AutomationCustom {
             ensureLoaded(app)
             val wifi = isWifi(trigger)
             if (wifi && ssid.isNullOrEmpty()) return
+            DeferredDownloads.onTrigger(app, trigger, ssid) // те же условия запускают отложенные загрузки
             val ids = synchronized(lock) { cards.filter { it.trigger == trigger && it.feature.enabled && (!wifi || it.ssid == ssid) }.map { it.id } }
             for (id in ids) AutomationRunner.requestCustom(app, id, SOURCE_EVENT)
         } catch (e: Exception) { }
