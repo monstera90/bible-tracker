@@ -1,6 +1,7 @@
 /* ===========================================================================
    my.js
    Основная логика приложения «График чтения Библии»
+    Версия: 202.1 (24.12) — настройки (вкладки колеса) в две колонки на Windows и планшете Android (lt-cols). Откат: my.js 202.0.
     Версия: 202.0 (23.12) — структурная правка: книги. (1) Список для передачи сверяется с папкой books/ (`booksReconcile`): файлы, которых в нём не было, раньше не уходили никуда. (2) Приём по Wi-Fi продолжается после обрыва (`booksLanPull`). (3) Книги до 7 МБ передаются и через интернет (`booksCloudSync`, ветки `…/books2`), галочка на вкладке «Синхронизация». Откат: my.js 201.16.
 
 
@@ -23828,6 +23829,64 @@
     container.innerHTML = '<h3 class="common-tab-title">' + BOTTOM_ALT_TAB_TITLES[tab] + '</h3>' +
       '<div class="mood-diagram-empty">Контент появится позже</div>';
   }
+
+  // ===================== НАСТРОЙКИ В ДВЕ КОЛОНКИ (Windows и планшет Android) =====================
+  // Вкладки колеса раскладываются в две колонки (стили — modals.css, html.lt-cols). Чтобы колонка не разрывала
+  // настройку и её пояснение, соседние элементы собираются в блоки .set-block. На телефоне DOM не меняется.
+  (function(){
+    var root = document.documentElement;
+    var isTablet = /Android/i.test(navigator.userAgent) && Math.min(screen.width, screen.height) >= 600;
+    var content = document.getElementById("settingsTabContent");
+    if(!content || !window.MutationObserver || !(root.classList.contains("lt-win") || isTablet)) return;
+    root.classList.add("lt-cols");
+
+    var TABS = {alt1:1, alt2:1, alt3:1, alt4:1, alt5:1, alt6:1, set2s_15:1, set2s_17:1, set2s_19:1, set2s_23:1};
+    var STARTS = ".settings-row, h3, .modal-section, .sys-card, .aut-card, .dfr-card, .dlf-h, .dlf-row";
+
+    function isHeader(el){
+      return el.matches("h3, .dlf-h") || (el.matches(".settings-row") && !el.querySelector("input, button, select"));
+    }
+    function group(box){
+      var items = Array.prototype.slice.call(box.children);
+      var block = null, onlyHeaders = false;
+      var top = !!items.length && items[0].matches("h3"); // заголовок вкладки и пояснение под ним — на всю ширину
+      items.forEach(function(el, i){
+        if(el.id === "settingsSyncBlock"){ el.classList.add("set-flat"); group(el); block = null; top = false; return; }
+        if(el.classList.contains("set-block")){ block = el; onlyHeaders = false; top = false; return; }
+        if(el.tagName === "STYLE") return;
+        if(top && (i === 0 || el.matches(".modal-note, [class$='-hint']"))){ el.classList.add("set-wide"); return; }
+        top = false;
+        if(!block || (el.matches(STARTS) && !onlyHeaders)){
+          block = document.createElement("div");
+          block.className = "set-block";
+          box.insertBefore(block, el);
+          onlyHeaders = isHeader(el);
+        } else {
+          onlyHeaders = onlyHeaders && isHeader(el);
+        }
+        block.appendChild(el);
+      });
+    }
+
+    var observer = new MutationObserver(apply);
+    function watch(){ observer.observe(content, {childList:true, subtree:true}); }
+    function apply(){
+      if(!TABS[currentSettingsTab]) return;
+      var box = content, only;
+      // спускаемся через обёртки вкладки (.settings-gear-tab, корень модуля с id) до самого списка настроек
+      while(box.children.length === 1){
+        only = box.children[0];
+        if(only.tagName !== "DIV" || !(only.id || only.matches(".settings-gear-tab, .settings-content-bottom"))) break;
+        box = only;
+      }
+      if(box === content) return;
+      observer.disconnect();
+      box.classList.add("set-cols");
+      group(box);
+      watch();
+    }
+    watch();
+  })();
 
   // ===================== СКРЫТИЕ ВКЛАДОК ОКНА НАСТРОЕК =====================
   // Вкладка «Скрытие вкладок» (alt6, режим колеса, вторая снизу в вертикальном стеке): список всех вкладок —

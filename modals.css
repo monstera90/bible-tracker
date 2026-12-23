@@ -1,5 +1,6 @@
 /* ===========================================================================
    modals.css
+Версия: 24.26 (24.12) — настройки в две колонки (html.lt-cols). Откат: modals.css 24.25.
 Версия: 24.25 (23.12) — тёмные темы: белые меню, окна и поля берут цвет темы.
 Версия: 24.24 (21.12)
 Версия: 24.23 (21.12) — на «Столе» `#settingsTabContent` не прокручивается вообще (`overflow:clip`): браузер, показывая курсор при вводе, и колесо мыши двигали весь стол вверх-вниз. Откат: modals.css 24.22.
@@ -3494,4 +3495,14 @@ html.lefty .task-joint-menu-popup > *{ direction:ltr; }
 .task-body.task-card > .task-icon-btn.task-done-corner{
   position:absolute; top:6px; left:6px; z-index:6; margin:0;
   background:var(--parchment); box-shadow:0 1px 4px rgba(0,0,0,.28), 0 0 0 1px var(--groove-shadow);
+}
+
+/* Настройки в две колонки: Windows и планшет Android (класс lt-cols и блоки .set-block ставит my.js).
+   Узкое окно (меньше 800px) — одна колонка, как на телефоне. */
+@media (min-width:800px){
+  html.lt-cols .set-cols{ column-count:2; column-gap:32px; }
+  html.lt-cols .set-flat{ display:contents; }
+  html.lt-cols .set-wide{ column-span:all; }
+  html.lt-cols .set-block{ display:flow-root; break-inside:avoid; }
+  html.lt-cols .set-block > :first-child{ margin-top:0 !important; }
 }
