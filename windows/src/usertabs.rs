@@ -1,3 +1,4 @@
+// Версия: 1.3 (24.12) — сайты масштабируются щипком тачпада и Ctrl+колесом. Откат: usertabs.rs 1.2.
 // Версия: 1.2 (21.12) — на сайтах не видно полос прокрутки (holes::NO_SCROLLBAR_SCRIPT). Откат: usertabs.rs 1.1.
 // Версия: 1.1 (21.12) — сайт растянут под кнопки нижнего ряда, в местах кнопок «окна» (utabHoles, holes.rs). Откат: usertabs.rs 1.0.
 // Версия: 1.0 (21.12) — вкладки-сайты ряда «Интернет» и кнопка «+» на Windows. Аналог UserTabs.kt (базовая часть): показ, скрытие,
@@ -317,6 +318,8 @@ impl Panel {
             .with_bounds(to_wry(r))
             .with_devtools(true)
             .with_clipboard(true)
+            // Щипок тачпада и Ctrl+колесо масштабируют сайт (как на «Столе»): без этого wry выключает масштаб WebView2.
+            .with_hotkeys_zoom(true)
             .with_initialization_script(PAGE_SCRIPT)
             .with_initialization_script(holes::NO_SCROLLBAR_SCRIPT)
             .with_navigation_handler(|url: String| is_allowed_navigation(&url))

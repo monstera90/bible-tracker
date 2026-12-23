@@ -1,3 +1,4 @@
+// Версия: 1.10 (24.12) — claude.ai масштабируется щипком тачпада и Ctrl+колесом. Откат: claude.rs 1.9.
 // Версия: 1.9 (23.12) — те же кнопки, что в APK: архив репозитория в текущий диалог (claudeAttachRepo*), «Привет» всем агентам и по расписанию
 // (claudeHello*, claude_hello.rs), claudeNetOnline. Откат: claude.rs 1.8.
 // Версия: 1.8 (21.12) — на claude.ai не видно полос прокрутки (holes::NO_SCROLLBAR_SCRIPT). Откат: claude.rs 1.7.
@@ -1232,6 +1233,8 @@ impl Panel {
             // F12 в дочерней панели: нужна для разбора вёрстки claude.ai, если автоотправка перестанет работать.
             .with_devtools(true)
             .with_focused(focused)
+            // Щипок тачпада и Ctrl+колесо масштабируют страницу (как на «Столе»): без этого wry выключает масштаб WebView2.
+            .with_hotkeys_zoom(true)
             .with_initialization_script(&auto_init_script())
             .with_initialization_script(holes::NO_SCROLLBAR_SCRIPT)
             .with_navigation_handler(|url: String| is_allowed_navigation(&url))
