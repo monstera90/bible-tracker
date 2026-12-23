@@ -1,4 +1,5 @@
 // Пересборка 23.12: код не менялся — нужен свежий установщик с веб-частью v0.39.739 (исправлена ошибка запуска без сети).
+// Версия: 1.19 (23.12) — вкладка «Отложенные загрузки» (deferred.rs), синхронный мост window.LifeTrackerWinDeferred. Откат: main.rs 1.18.
 // Версия: 1.18 (21.12)
 // Версия: 1.16 (21.12) — вкладки-сайты ряда «Интернет» (usertabs.rs, window.LifeTrackerWinUtab); буфер обмена для кругового меню. Откат: main.rs 1.15 (и Cargo.toml 0.10.0).
 // Версия: 1.16 (21.12) — holes.rs: «окна» под кнопки нижнего ряда на вкладках Claude и «Интернет». Откат: main.rs 1.15.
@@ -41,6 +42,7 @@ mod claude_health;
 mod claude_hub;
 mod claude_queue;
 mod claude_task;
+mod deferred;
 mod fullscreen;
 mod github;
 mod holes;
@@ -212,7 +214,7 @@ fn serve_path_range(name: &str, path: &Path, request: &Request<Vec<u8>>) -> Resp
     }
 }
 
-/// `/__bridge/<метод>`: синхронные вызовы tf* (window.LifeTrackerWinSync), nt* (window.LifeTrackerWinNotify), lan* (window.LifeTrackerWinLan), music* и claude* (window.LifeTrackerWinClaude) от страницы. Только POST и только с ключом запуска.
+/// `/__bridge/<метод>`: синхронные вызовы tf* (window.LifeTrackerWinSync), nt* (window.LifeTrackerWinNotify), lan* (window.LifeTrackerWinLan), music* и claude* (window.LifeTrackerWinClaude) и deferred* (window.LifeTrackerWinDeferred) от страницы. Только POST и только с ключом запуска.
 fn serve_sync_bridge(
     tf: &taskfiles::TaskFileStore,
     nt: &Arc<notify::Notifier>,
@@ -221,6 +223,7 @@ fn serve_sync_bridge(
     on_music_picked: &Arc<dyn Fn(bool) + Send + Sync>,
     claude: &Arc<claude::ClaudeBridge>,
     sites: &Arc<usertabs::UtabBridge>,
+    deferred: &Arc<deferred::DeferredStore>,
     token: &str,
     method: &str,
     request: &Request<Vec<u8>>,
@@ -234,14 +237,17 @@ fn serve_sync_bridge(
     let is_music = music::MusicStore::is_sync_method(method);
     let is_claude = claude::ClaudeBridge::is_sync_method(method);
     let is_sites = usertabs::UtabBridge::is_sync_method(method);
-    if !is_notify && !is_lan && !is_music && !is_claude && !is_sites && !taskfiles::is_sync_method(method) {
+    let is_deferred = deferred::DeferredStore::is_sync_method(method);
+    if !is_deferred && !is_notify && !is_lan && !is_music && !is_claude && !is_sites && !taskfiles::is_sync_method(method) {
         return not_found_private();
     }
     let args: Vec<Value> = match serde_json::from_slice::<Value>(request.body()) {
         Ok(Value::Array(a)) => a,
         _ => Vec::new(),
     };
-    let handled = if is_notify {
+    let handled = if is_deferred {
+        deferred.handle_sync(method, &args)
+    } else if is_notify {
         nt.handle_sync(method, &args)
     } else if is_lan {
         lan.handle_sync(method, &args)
@@ -280,6 +286,7 @@ fn serve(
     on_music_picked: &Arc<dyn Fn(bool) + Send + Sync>,
     claude: &Arc<claude::ClaudeBridge>,
     sites: &Arc<usertabs::UtabBridge>,
+    deferred: &Arc<deferred::DeferredStore>,
     token: &str,
     request: &Request<Vec<u8>>,
 ) -> Response<Cow<'static, [u8]>> {
@@ -301,7 +308,7 @@ fn serve(
         return serve_lan_body(lan, rest, request);
     }
     if let Some(method) = path.strip_prefix("/__bridge/") {
-        return serve_sync_bridge(tf, nt, lan, music, on_music_picked, claude, sites, token, method, request);
+        return serve_sync_bridge(tf, nt, lan, music, on_music_picked, claude, sites, deferred, token, method, request);
     }
     let root = root_lock.read().unwrap_or_else(|e| e.into_inner()).clone();
     let Some(file) = assets::resolve(&root, path) else {
@@ -450,6 +457,10 @@ fn main() -> wry::Result<()> {
     let sites_bridge = usertabs::UtabBridge::new(&base, Arc::new(move |c: usertabs::Cmd| sites_send(UserEvent::Sites(c))));
     let mut sites_panel = sites_bridge.panel(&base);
 
+    // Отложенные загрузки: очереди, расписание и сеть Wi-Fi живут в процессе, в том числе при скрытом окне.
+    let deferred = deferred::DeferredStore::new(base.join(deferred::FILE_NAME), deferred::downloads_dir());
+    deferred.start();
+
     let builder = WindowBuilder::new();
     // значок из ресурса exe (icon.ico, его кладёт build.rs)
     #[cfg(windows)]
@@ -481,6 +492,8 @@ fn main() -> wry::Result<()> {
     let music_script = music::init_script(&bridge_token);
     let claude_script = claude::init_script(&bridge_token);
     let sites_script = usertabs::init_script(&bridge_token);
+    let deferred_script = deferred::init_script(&bridge_token);
+    let protocol_deferred = Arc::clone(&deferred);
     let protocol_sites = Arc::clone(&sites_bridge);
     let protocol_music = Arc::clone(&music);
     let protocol_picked = Arc::clone(&on_music_picked);
@@ -514,9 +527,10 @@ fn main() -> wry::Result<()> {
         .with_initialization_script(&music_script)
         .with_initialization_script(&claude_script)
         .with_initialization_script(&sites_script)
+        .with_initialization_script(&deferred_script)
         // круговое меню «Вставить» читает буфер обмена без запроса разрешения
         .with_clipboard(true)
-        .with_custom_protocol(assets::SCHEME.to_string(), move |_id, request| serve(&protocol_root, &protocol_tf, &protocol_nt, &protocol_lan, &protocol_music, &protocol_picked, &protocol_claude, &protocol_sites, &protocol_token, &request))
+        .with_custom_protocol(assets::SCHEME.to_string(), move |_id, request| serve(&protocol_root, &protocol_tf, &protocol_nt, &protocol_lan, &protocol_music, &protocol_picked, &protocol_claude, &protocol_sites, &protocol_deferred, &protocol_token, &request))
         .with_ipc_handler(move |req: Request<String>| {
             let call = match bridge::parse_call(req.body()) {
                 Ok(c) => c,

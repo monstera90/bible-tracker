@@ -1,5 +1,7 @@
 /* ===========================================================================
    deferred.js
+   Версия: 1.1 (23.12) — работает и в Windows-клиенте (мост window.LifeTrackerWinDeferred, windows/src/deferred.rs); там нет событий
+   тренировки. Откат: deferred.js 1.0.
    Версия: 1.0 (23.12) — вкладка «Отложенные загрузки» (set2s_23, кнопка settingsTabSet2Btn23, режим колеса).
    Списки прямых ссылок, которые скачиваются, когда выполнено условие — те же, что на вкладке «Автоматизация»:
    по расписанию, начало / окончание тренировки, подключение к сети Wi-Fi / отключение от неё. Качает оболочка Android
@@ -32,8 +34,9 @@
   var lastShape = "";     // отпечаток того, что требует полной перерисовки
   var delArm = "", delArmAt = 0;
 
+  function isWin(){ return !window.LifeTrackerNative && !!window.LifeTrackerWin; }
   function bridge(){
-    var b = window.LifeTrackerNative;
+    var b = window.LifeTrackerNative || window.LifeTrackerWinDeferred; // APK или Windows-клиент
     return (b && typeof b.deferredGet === "function") ? b : null;
   }
   function esc(s){
@@ -144,7 +147,7 @@
   }
 
   function wifiHtml(q){
-    var b = window.LifeTrackerNative, info = {};
+    var b = bridge(), info = {};
     try{ info = JSON.parse(b.automationWifiList() || "{}"); }catch(e){}
     var names = Array.isArray(info.ssids) ? info.ssids.slice() : [];
     if(q.ssid && names.indexOf(q.ssid) < 0) names.push(q.ssid);
@@ -155,7 +158,11 @@
       '<div class="dfr-line"><span class="lbl">Вручную</span><input type="text" class="dfr-ssid-man" maxlength="64" placeholder="Название сети" autocapitalize="off" autocomplete="off" spellcheck="false">' +
       '<button type="button" class="dfr-btn" data-act="ssid-set">Задать</button></div>';
     var perm = info.perm || "none";
-    if(perm === "none"){
+    if(isWin()){
+      if(perm === "none") h += '<div class="dfr-hint">Windows не называет сеть: включите доступ к расположению (в том числе для классических приложений).</div>' +
+        '<div class="dfr-btns"><button type="button" class="dfr-btn main" data-act="perm">Открыть параметры Windows</button></div>';
+      h += '<div class="dfr-btns"><button type="button" class="dfr-btn" data-act="refresh">Обновить список сетей</button></div>';
+    } else if(perm === "none"){
       h += '<div class="dfr-hint">Чтобы называть сети Wi-Fi, Android требует доступ к геолокации.</div>' +
         '<div class="dfr-btns"><button type="button" class="dfr-btn main" data-act="perm">Разрешить геолокацию</button></div>';
     } else {
@@ -178,7 +185,7 @@
       return h + '<div class="dfr-headtxt" data-act="toggle"><div class="dfr-name">' + esc(q.title || "Без названия") + '</div><div class="dfr-sum">' + esc(summary(q)) + '</div></div>' + sw + '</div></div>';
     }
     h += '<input type="text" class="dfr-title" maxlength="60" placeholder="Заглавие" value="' + esc(q.title) + '">' + sw + '</div>';
-    h += '<label class="dfr-line"><span class="lbl">Событие</span><select class="dfr-trig">' + TRIGGERS.map(function(t){
+    h += '<label class="dfr-line"><span class="lbl">Событие</span><select class="dfr-trig">' + TRIGGERS.filter(function(t){ return !isWin() || t.key.indexOf("workout") !== 0; }).map(function(t){
       return '<option value="' + t.key + '"' + (q.trigger === t.key ? " selected" : "") + '>' + t.title + '</option>';
     }).join("") + '</select></label>';
     if(isWifi(q.trigger)) h += wifiHtml(q);
@@ -216,7 +223,7 @@
     ensureStyle();
     var head = '<h3 class="common-tab-title">Отложенные загрузки</h3>';
     if(!bridge()){
-      c.innerHTML = head + '<div class="mood-diagram-empty">Требуется обновить приложение. Вкладка работает только в приложении (APK) с обновлённой оболочкой.</div>';
+      c.innerHTML = head + '<div class="mood-diagram-empty">Требуется обновить приложение. Вкладка работает в приложениях для Android и Windows с обновлённой оболочкой.</div>';
       return;
     }
     var st = read();
@@ -228,7 +235,7 @@
     c.innerHTML = '<div id="' + ROOT_ID + '">' + head +
       '<label class="dfr-check"><input type="checkbox" class="dfr-parallel"' + (st.parallel ? " checked" : "") + '><span>Загружать несколько файлов одновременно</span></label>' +
       (st.queues.length ? st.queues.map(cardHtml).join("") : '<div class="dfr-hint">Нажмите «+», выберите условие и добавьте ссылки. Файлы скачаются, когда условие выполнится.</div>') +
-      '<div class="dfr-hint">Файлы сохраняются в «Загрузки» или в папки с вкладки «Сохранение загрузок».</div>' +
+      '<div class="dfr-hint">' + (isWin() ? "Файлы сохраняются в «Загрузки». Программа должна быть запущена (можно в трее), а компьютер не спать." : "Файлы сохраняются в «Загрузки» или в папки с вкладки «Сохранение загрузок».") + '</div>' +
       '<div class="dfr-status ' + statusCls + '" id="dfrStatus">' + esc(statusText) + '</div>' +
       '<div class="dfr-pad"></div>' +
       '<div class="mdeditor-fab-row"><button type="button" class="mdeditor-fab-btn" data-act="q-add" title="Новый список" aria-label="Новый список">' + PLUS_SVG + '</button></div></div>';
