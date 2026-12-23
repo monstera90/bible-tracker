@@ -26,7 +26,7 @@ pub fn to_json(d: &[Day; 7]) -> String {
 }
 
 /// Местное время в мс; несуществующее (перевод часов) сдвигается на час вперёд.
-fn local_ms<Tz: TimeZone>(tz: &Tz, t: NaiveDateTime) -> Option<i64> {
+pub(crate) fn local_ms<Tz: TimeZone>(tz: &Tz, t: NaiveDateTime) -> Option<i64> {
     let found: Option<DateTime<Tz>> = tz.from_local_datetime(&t).earliest().or_else(|| tz.from_local_datetime(&(t + Duration::hours(1))).earliest());
     found.map(|x| x.timestamp_millis())
 }

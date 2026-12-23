@@ -1,5 +1,6 @@
 /* ===========================================================================
    claudetab.js
+   Версия: 3.32 (23.12) — Windows-клиент: «Привет» всем агентам и по расписанию берут мост через `bridge()` (раньше только `LifeTrackerNative`). В APK ничего не меняется. Откат: claudetab.js 3.31.
    Версия: 3.31 (23.12) — тёмные темы: белые меню, окна и поля берут цвет темы.
    Версия: 3.30 (21.12) — Windows-клиент (этап 6, шаг 6): на месте чата показывается предупреждение оболочки (поле `warn` в claudeGetState: нет сети, вкладка не открылась). В APK и в браузере ничего не меняется. Откат: claudetab.js 3.29.
    Версия: 3.29 (21.12) — Windows-клиент (windows/, этап 6, шаг 4): отправка задач агентам, очередь, перерывы и отправка по часам берут мост через `bridge()` (раньше только `LifeTrackerNative`). В APK и в браузере ничего не меняется. Откат: claudetab.js 3.27.
@@ -819,7 +820,7 @@
   var agentsOpen = false, agentsTimer = null, agentsMsg = "";
   function stopAgentsTimer(){ if(agentsTimer){ clearInterval(agentsTimer); agentsTimer = null; } if(commitPoll){ clearTimeout(commitPoll); commitPoll = null; } if(commitFixitPoll){ clearTimeout(commitFixitPoll); commitFixitPoll = null; } }
   function helloBridge(){
-    var b = window.LifeTrackerNative;
+    var b = bridge();
     return (b && typeof b.claudeHelloAll === "function" && typeof b.claudeHelloState === "function") ? b : null;
   }
   // {id вкладки: {at, end, pending, busy, err}}; пусто — оболочка не умеет или не ответила
@@ -1119,7 +1120,7 @@
   var helloMsg = "";
   var HELLO_MAX = 12;
   function helloSchedBridge(){
-    var b = window.LifeTrackerNative;
+    var b = bridge();
     return (b && typeof b.claudeHelloSchedGet === "function" && typeof b.claudeHelloSchedSet === "function") ? b : null;
   }
   function helloSchedRead(){

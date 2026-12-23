@@ -1,3 +1,4 @@
+// Версия: 1.2 (23.12) — repo_archive() и архив в текущий диалог (attach_repo.js, общий с APK). Откат: claude_task.rs 1.1.
 // Версия: 1.1 (21.12) — задачи swipeglide (fixit.zip) и файлы / видео задачи ({ref}). Откат: claude_task.rs 1.0.
 // Версия: 1.0 (21.12) — этап 6, шаг 4: подготовка задачи (архив репозитория, картинки) и ход отправки в чат тем же send_task.js, что в APK.
 // Перенос ClaudeTask.kt и части ClaudeTab.kt. Само окно (WebView2) — в claude.rs.
@@ -9,6 +10,8 @@ use serde_json::{json, Value};
 const REPO_URL: &str = "https://github.com/monstera90/bible-tracker/archive/refs/heads/main.zip";
 const ZIP_NAME: &str = "bible-tracker-main.zip";
 const SEND_SCRIPT: &str = include_str!("../../android/app/src/main/assets/claude/send_task.js");
+const ATTACH_SCRIPT: &str = include_str!("../../android/app/src/main/assets/claude/attach_repo.js");
+pub const ATTACH_PROBE_JS: &str = "(window.__ltAttach?window.__ltAttach.status():null)";
 pub const RESUME_TEXT: &str = "Доделай работу и примени диффы к обновленному репозиторию (прилагается). Отдай для скачивания fix.zip";
 const MAX_ZIP: u64 = 120 * 1024 * 1024;
 const MAX_IMAGES: usize = 15;
@@ -125,18 +128,44 @@ fn download_repo(dir: &Path, req: &str, url: &str) -> Result<Vec<u8>, String> {
     Err(last)
 }
 
+/// Архив репозитория: bible-tracker (fix.zip) или swipeglide (fixit.zip). Блокирует поток.
+pub fn repo_archive(dir: &Path, req: &str, fixit: bool) -> Result<Vec<u8>, String> {
+    let url = if fixit {
+        crate::autocommit::Settings::load(dir).fixit_url().ok_or("не заданы owner и repo для fixit.zip")?
+    } else {
+        REPO_URL.to_string()
+    };
+    download_repo(dir, req, &url).map_err(|e| format!("не удалось скачать репозиторий: {e}"))
+}
+
+/// Скрипты, прикрепляющие архив в открытом диалоге (сообщение не отправляется).
+pub fn attach_scripts(zip: &[u8], fixit: bool) -> Vec<String> {
+    let mut out = vec![ATTACH_SCRIPT.to_string(), format!("window.__ltAttachInit({});", zip.len())];
+    out.extend(zip.chunks(CHUNK).map(|c| format!("window.__ltAttachPut('{}');", base64_encode(c))));
+    let name = if fixit { "swipeglide-main.zip" } else { ZIP_NAME };
+    out.push(format!("window.__ltAttachStart({});", json!({ "name": name })));
+    out
+}
+
+/// Всплывающая подсказка на странице claude.ai (на Android это toast).
+pub fn toast_js(text: &str) -> String {
+    format!(
+        "(function(t){{var d=document.getElementById('__ltToast');if(!d){{d=document.createElement('div');d.id='__ltToast';\
+d.style.cssText='position:fixed;left:50%;bottom:90px;transform:translateX(-50%);z-index:2147483647;max-width:90%;padding:10px 16px;\
+border-radius:12px;background:rgba(30,30,30,.92);color:#fff;font:14px/1.35 system-ui,sans-serif;pointer-events:none';\
+document.documentElement.appendChild(d);}}d.textContent=t;clearTimeout(window.__ltToastT);\
+window.__ltToastT=setTimeout(function(){{d.remove();}},5000);}})({});",
+        Value::String(text.to_string())
+    )
+}
+
 /// Скачать архив и разобрать картинки. Блокирует поток.
 pub fn prepare(dir: &Path, prep: Prep) -> Result<Job, String> {
     let images = parse_images(&prep.images, dir).map_err(|e| format!("не удалось принять картинки задачи: {e}"))?;
     let zip = if prep.plain {
         None
     } else {
-        let url = if prep.fixit {
-            crate::autocommit::Settings::load(dir).fixit_url().ok_or("не заданы owner и repo для fixit.zip")?
-        } else {
-            REPO_URL.to_string()
-        };
-        Some(download_repo(dir, &prep.req, &url).map_err(|e| format!("не удалось скачать репозиторий: {e}"))?)
+        Some(repo_archive(dir, &prep.req, prep.fixit)?)
     };
     Ok(Job { prep, zip, images })
 }

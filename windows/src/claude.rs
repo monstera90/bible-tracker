@@ -1,3 +1,5 @@
+// Версия: 1.9 (23.12) — те же кнопки, что в APK: архив репозитория в текущий диалог (claudeAttachRepo*), «Привет» всем агентам и по расписанию
+// (claudeHello*, claude_hello.rs), claudeNetOnline. Откат: claude.rs 1.8.
 // Версия: 1.8 (21.12) — на claude.ai не видно полос прокрутки (holes::NO_SCROLLBAR_SCRIPT). Откат: claude.rs 1.7.
 // Версия: 1.7 (21.12) — страница claude.ai занимает всю область (физические пиксели, как у вкладок-сайтов) и заходит под кнопки нижнего ряда
 // (claudeHoles, holes.rs). Откат: claude.rs 1.6, usertabs.rs 1.0, main.rs без mod holes.
@@ -240,6 +242,8 @@ pub enum Cmd {
     Arm(String, u32),
     Disarm(String),
     SendNow(String),
+    /// Архив репозитория в текущий диалог выбранной вкладки (true — fixit.zip).
+    Attach(bool),
     Tick,
 }
 
@@ -312,7 +316,7 @@ impl ClaudeBridge {
 
     pub fn is_sync_method(m: &str) -> bool {
         matches!(m, "claudeSelect" | "claudeRemove" | "claudeShow" | "claudeHoles" | "claudeHide" | "claudeHome" | "claudeReload" | "claudeGetState"
-            | "claudeSetAuto" | "claudeArm" | "claudeDisarm" | "claudeSendNow")
+            | "claudeSetAuto" | "claudeArm" | "claudeDisarm" | "claudeSendNow" | "claudeAttachRepo" | "claudeAttachRepoMode")
             || Self::is_task_method(m)
     }
 
@@ -320,7 +324,8 @@ impl ClaudeBridge {
         matches!(m, "claudeSendTask" | "claudeSendTaskImages" | "claudeSendTaskPlain" | "claudeSendTaskNow" | "claudeTaskResults" | "claudeTaskStops" | "claudeQueueTask" | "claudeQueueTaskResume" | "claudeQueueState" | "claudeQueueCancel" | "claudeQueueRelease" | "claudeRestGet" | "claudeRestSet" | "scheduledSendSet" | "scheduledSendCancel" | "scheduledSendArmed" | "scheduledSendTake"
             | "claudeQueueTaskMode" | "claudeTaskFileBegin" | "claudeTaskFileAppend" | "claudeTaskFileFinish" | "claudeTaskFileCancel" | "claudeTaskCommits"
             | "autoCommitGet" | "autoCommitSave" | "autoCommitFixitGet" | "autoCommitFixitSave" | "autoCommitSetToken"
-            | "commitFixZip" | "commitFixZipState" | "commitFixitZip" | "commitFixitZipState" | "claudeRuns")
+            | "commitFixZip" | "commitFixZipState" | "commitFixitZip" | "commitFixitZipState" | "claudeRuns"
+            | "claudeNetOnline" | "claudeHelloAll" | "claudeHelloState" | "claudeHelloSchedGet" | "claudeHelloSchedSet")
     }
 
     /// Отправка задач, очередь, расписания.
@@ -332,6 +337,7 @@ impl ClaudeBridge {
         let task = |plain, resume| Task { tab, req: s(1), text: s(2), images: s(3), plain, resume, fixit: false };
         // коммит из «Загрузок» берёт замок сам, поэтому раньше общего
         match method {
+            "claudeNetOnline" => return Ok(json!(claude_hub::net_online_cached())),
             "commitFixZip" | "commitFixitZip" => return Ok(json!(claude_hub::commit_from_downloads(&self.hub, method == "commitFixitZip"))),
             "commitFixZipState" | "commitFixitZipState" => return Ok(json!(claude_hub::commit_state(&self.hub, method == "commitFixitZipState"))),
             _ => {}
@@ -367,6 +373,14 @@ impl ClaudeBridge {
             }
             "claudeTaskCommits" => json!(h.take_commits()),
             "claudeRuns" => json!(h.runs.to_json()),
+            "claudeHelloAll" => {
+                let (answer, p) = h.hello_all(s(0), claude_hub::net_online_cached(), now);
+                preps = p;
+                json!(answer)
+            }
+            "claudeHelloState" => json!(h.hello_state(now)),
+            "claudeHelloSchedGet" => json!(h.hello.schedule_json(&chrono::Local, now)),
+            "claudeHelloSchedSet" => json!(h.hello.set_schedule(s(0), now)),
             "autoCommitGet" | "autoCommitFixitGet" => {
                 let token = h.has_token;
                 json!(h.ac.state_json(method == "autoCommitFixitGet", token))
@@ -517,6 +531,11 @@ impl ClaudeBridge {
                 (self.send)(Cmd::SendNow(self.current()));
                 Ok(Value::Null)
             }
+            "claudeAttachRepo" | "claudeAttachRepoMode" => {
+                let fixit = args.first().and_then(Value::as_str) == Some("fixit");
+                (self.send)(Cmd::Attach(fixit));
+                Ok(Value::Bool(true))
+            }
             "claudeGetState" => Ok(Value::String(self.state_json())),
             other => Err(format!("метод не поддерживается: {other}")),
         }
@@ -553,6 +572,13 @@ const CLAUDE_SCRIPT: &str = r#"
     claudeArm: function (m) { call("claudeArm", [Number(m) || 300]); },
     claudeDisarm: function () { call("claudeDisarm", []); },
     claudeSendNow: function () { call("claudeSendNow", []); },
+    claudeAttachRepo: function () { return !!call("claudeAttachRepo", []); },
+    claudeAttachRepoMode: function (mode) { return !!call("claudeAttachRepoMode", [String(mode || "fix")]); },
+    claudeNetOnline: function () { return !!call("claudeNetOnline", []); },
+    claudeHelloAll: function (skip) { return String(call("claudeHelloAll", [String(skip || "[]")])); },
+    claudeHelloState: function () { return String(call("claudeHelloState", [])); },
+    claudeHelloSchedGet: function () { return String(call("claudeHelloSchedGet", [])); },
+    claudeHelloSchedSet: function (j) { return !!call("claudeHelloSchedSet", [String(j || "")]); },
     claudeSendTask: function (t, r, x) { return !!call("claudeSendTask", [t, r, x]); },
     claudeSendTaskImages: function (t, r, x, im) { return !!call("claudeSendTaskImages", [t, r, x, im]); },
     claudeSendTaskPlain: function (t, r, x, im) { return !!call("claudeSendTaskPlain", [t, r, x, im]); },
@@ -616,6 +642,18 @@ struct Tab {
     _context: WebContext,
 }
 
+/// Идущее прикрепление архива к открытому диалогу.
+struct Attaching {
+    tab: String,
+    fixit: bool,
+    /// Скачанный архив (кладёт поток загрузки).
+    zip: Arc<Mutex<Option<Result<Vec<u8>, String>>>>,
+    /// Последний ответ страницы на ATTACH_PROBE_JS.
+    probe: Arc<Mutex<Option<Value>>>,
+    /// Архив передан странице; ждать итог до этого времени.
+    deadline: Option<i64>,
+}
+
 /// Дочерние WebView2 с claude.ai. Живут в потоке окна (WebView не Send), команды получают из цикла событий.
 pub struct Panel {
     state: Arc<Mutex<State>>,
@@ -635,6 +673,7 @@ pub struct Panel {
     net_checked: i64,
     /// Выбранная вкладка убрана за край, чтобы было видно предупреждение о сети.
     blocked: bool,
+    attach: Option<Attaching>,
 }
 
 /// Открылась ли настоящая страница (а не пустая и не страница ошибки браузера).
@@ -653,7 +692,7 @@ impl Panel {
     pub fn new(state: Arc<Mutex<State>>, hub: Arc<Mutex<Hub>>, base: PathBuf) -> Panel {
         purge_marked(&base);
         Panel { state, hub, base, tabs: HashMap::new(), cur: MAIN_ID.to_string(), last: None, holes: Vec::new(), hidden: true, restored: false,
-            health: HashMap::new(), dead: HashSet::new(), offline: Arc::default(), net_checked: 0, blocked: false }
+            health: HashMap::new(), dead: HashSet::new(), offline: Arc::default(), net_checked: 0, blocked: false, attach: None }
     }
 
     pub fn apply(&mut self, window: &tao::window::Window, cmd: Cmd) {
@@ -698,8 +737,90 @@ impl Panel {
                 let js = format!("{}window.__ltAuto&&window.__ltAuto.sendNow();", cfg_js(&self.auto(&id)));
                 self.eval(&id, &js);
             }
+            Cmd::Attach(fixit) => self.attach_start(fixit),
             Cmd::Tick => self.tick(window),
         }
+    }
+
+    fn toast(&self, id: &str, text: &str) {
+        self.eval(id, &claude_task::toast_js(text));
+    }
+
+    /// Скачать репозиторий и прикрепить архив в открытый диалог выбранной вкладки; сообщение не отправляется.
+    fn attach_start(&mut self, fixit: bool) {
+        let id = self.cur.clone();
+        let Some(t) = self.tabs.get(&id) else { return };
+        if self.attach.is_some() {
+            self.toast(&id, "Архив уже прикрепляется");
+            return;
+        }
+        if t.job.is_some() || !t.waiting.is_empty() {
+            self.toast(&id, "Сейчас идёт отправка задачи — подождите");
+            return;
+        }
+        let dir = claude_hub::lock(&self.hub).work_dir();
+        if fixit && crate::autocommit::Settings::load(&dir).fixit_url().is_none() {
+            self.toast(&id, "В блоке «Автокоммит fixit.zip (swipeglide)» не заданы owner и repo");
+            return;
+        }
+        self.toast(&id, "Скачиваю репозиторий с GitHub…");
+        let zip: Arc<Mutex<Option<Result<Vec<u8>, String>>>> = Arc::default();
+        let slot = Arc::clone(&zip);
+        let req = format!("attach{}", now_ms());
+        std::thread::spawn(move || {
+            let result = claude_task::repo_archive(&dir, &req, fixit);
+            *slot.lock().unwrap_or_else(|e| e.into_inner()) = Some(result);
+        });
+        self.attach = Some(Attaching { tab: id, fixit, zip, probe: Arc::default(), deadline: None });
+    }
+
+    fn attach_tick(&mut self, now: i64) {
+        let Some(mut a) = self.attach.take() else { return };
+        let Some(t) = self.tabs.get(&a.tab) else { return }; // вкладку закрыли
+        let ready = a.zip.lock().unwrap_or_else(|e| e.into_inner()).take();
+        match ready {
+            Some(Ok(bytes)) => {
+                self.toast(&a.tab, "Прикрепляю архив к диалогу…");
+                for js in claude_task::attach_scripts(&bytes, a.fixit) {
+                    let _ = t.view.evaluate_script(&js);
+                }
+                a.deadline = Some(now + 180_000);
+            }
+            Some(Err(e)) => {
+                self.toast(&a.tab, &format!("Не прикрепил архив: {e}"));
+                return;
+            }
+            None => {}
+        }
+        if let Some(deadline) = a.deadline {
+            let answer = a.probe.lock().unwrap_or_else(|e| e.into_inner()).take();
+            if let Some(v) = answer {
+                match v["state"].as_str() {
+                    Some("done") => {
+                        self.toast(&a.tab, "Репозиторий прикреплён к диалогу");
+                        return;
+                    }
+                    Some("error") => {
+                        self.toast(&a.tab, &format!("Не прикрепил архив: {}", v["msg"].as_str().unwrap_or("ошибка")));
+                        return;
+                    }
+                    _ if v.is_null() => {
+                        self.toast(&a.tab, "Не прикрепил архив: страница сменилась до конца прикрепления");
+                        return;
+                    }
+                    _ => {}
+                }
+            }
+            if now > deadline {
+                self.toast(&a.tab, "Не прикрепил архив: время ожидания вышло");
+                return;
+            }
+            let slot = Arc::clone(&a.probe);
+            let _ = t.view.evaluate_script_with_callback(claude_task::ATTACH_PROBE_JS, move |raw| {
+                *slot.lock().unwrap_or_else(|e| e.into_inner()) = serde_json::from_str(&raw).ok();
+            });
+        }
+        self.attach = Some(a);
     }
 
     fn auto(&self, id: &str) -> Auto {
@@ -869,7 +990,11 @@ impl Panel {
         let now = now_ms();
         self.watch(window, now);
         self.watch_network(window, now);
-        keep_awake(claude_hub::lock(&self.hub).runs.working());
+        {
+            let h = claude_hub::lock(&self.hub);
+            keep_awake(h.runs.working() || h.hello.sending(now));
+        }
+        self.attach_tick(now);
         let (preps, ready) = {
             let mut h = claude_hub::lock(&self.hub);
             let preps = h.tick(now);
@@ -894,8 +1019,10 @@ impl Panel {
     /// Один шаг вкладки: идущая отправка, иначе — статус автоотправки и состояние агента.
     fn drive(&mut self, id: &str, now: i64) {
         let cfg = cfg_js(&self.auto(id));
+        // пока в диалог кладётся архив, страницу не уводим на новую задачу
+        let attaching = self.attach.as_ref().is_some_and(|a| a.tab == id);
         let Some(t) = self.tabs.get_mut(id) else { return };
-        if t.job.is_none() {
+        if t.job.is_none() && !attaching {
             if let Some(job) = t.waiting.pop_front() {
                 load_for(&t.view, &job);
                 *t.probe.lock().unwrap_or_else(|e| e.into_inner()) = None;
@@ -1255,8 +1382,9 @@ mod tests {
         b.handle_sync("claudeHide", &[]).unwrap();
         b.handle_sync("claudeHome", &[]).unwrap();
         b.handle_sync("claudeReload", &[]).unwrap();
+        b.handle_sync("claudeAttachRepoMode", &[json!("fixit")]).unwrap();
         let got = log.lock().unwrap().clone();
-        assert_eq!(got, vec![Cmd::Show(Rect { x: 1.0, y: 2.0, w: 300.0, h: 400.0 }), Cmd::Hide, Cmd::Home, Cmd::Reload]);
+        assert_eq!(got, vec![Cmd::Show(Rect { x: 1.0, y: 2.0, w: 300.0, h: 400.0 }), Cmd::Hide, Cmd::Home, Cmd::Reload, Cmd::Attach(true)]);
     }
 
     #[test]
@@ -1264,7 +1392,7 @@ mod tests {
         let (b, log) = bridge_with_log();
         assert!(b.handle_sync("claudeShow", &[json!("x")]).is_err());
         assert!(b.handle_sync("claudeShow", &[json!(0), json!(0), json!(0), json!(0)]).is_err());
-        assert!(b.handle_sync("claudeAttachRepo", &[]).is_err());
+        assert!(b.handle_sync("claudeNoSuchMethod", &[]).is_err());
         assert!(log.lock().unwrap().is_empty());
     }
 

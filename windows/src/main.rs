@@ -39,6 +39,7 @@ mod bridge;
 mod claude;
 mod claude_files;
 mod claude_health;
+mod claude_hello;
 mod claude_hub;
 mod claude_queue;
 mod claude_task;
