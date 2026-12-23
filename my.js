@@ -1,6 +1,7 @@
 /* ===========================================================================
    my.js
    Основная логика приложения «График чтения Библии»
+    Версия: 201.13 (23.12)
     Версия: 201.12 (23.12) — Wi-Fi в приоритете: когда своё устройство видно рядом, картинки и файлы из облака сначала ждут передачи по Wi-Fi (до 90 с) и только потом качаются через интернет. Нужны lansync.js 3.3, sw.js, новые APK и exe. Откат: my.js 201.11.
     Версия: 201.11 (23.12) — тёмные темы: белые меню, окна и поля берут цвет темы.
     Версия: 201.10 (23.12) — галочка «Временно отключить синхронизацию через интернет-соединение» (настройки → Синхронизация): синхронизация только по Wi-Fi, обновления не приходят сами, кнопка «Проверить обновления» работает. Нужны sw.js, новые APK и exe. Откат: my.js 201.9.
@@ -1774,6 +1775,18 @@
   function setHideStatusBarEnabled(value){
     try{ localStorage.setItem(HIDE_STATUS_BAR_KEY, value ? "1" : "0"); }catch(e){}
     applyStatusBarFullscreen(value);
+  }
+  // Компьютер (Windows-клиент или браузер с мышью). Здесь полноэкранный режим убирает только верхнюю панель окна,
+  // а язычки приложения (нижние и боковые) остаются на местах — см. isImmersiveFullscreen.
+  function isDesktopDevice(){
+    if(window.LifeTrackerNative) return false;
+    if(window.LifeTrackerWin) return true;
+    if(/Android|iPhone|iPad|iPod/i.test(navigator.userAgent)) return false;
+    return !!(window.matchMedia && window.matchMedia("(hover: hover) and (pointer: fine)").matches);
+  }
+  // Полноэкранный режим, в котором прячутся язычки и действует «полноэкранный» размер шрифта (телефон и планшет).
+  function isImmersiveFullscreen(){
+    return getHideStatusBarEnabled() && !isDesktopDevice();
   }
   // Сам вызов Fullscreen API. При enable=true пытается войти в полноэкранный режим — вызов должен
   // идти либо из обработчика пользовательского жеста (нажатие кнопки полноэкранного режима), либо из
@@ -9076,7 +9089,7 @@
     // applyFontSize/changeFontSizeStep в mdeditor.js — там же, где getReadingModeActive выше —
     // чтобы шрифт полноэкранного режима брался из того же fontSizeStepReading, что и у режима
     // чтения.
-    getFullscreenModeActive: getHideStatusBarEnabled,
+    getFullscreenModeActive: isImmersiveFullscreen,
     bindTapOrHold: bindTapOrHold,
     handleFullscreenBtnTap: handleFullscreenBtnTap,
     INFO_ICON_SVG: INFO_ICON_SVG,
@@ -9200,7 +9213,7 @@
     // ⚠️ те же deps, что и у initMdEditorModule выше, на случай если search.js подключит
     // тап/удержание к своей кнопке режима чтения тем же приёмом (см. пояснение там же). search.js у
     // меня сейчас нет, поэтому саму кнопку здесь не трогаю — если понадобится, нужен этот файл.
-    getFullscreenModeActive: getHideStatusBarEnabled,
+    getFullscreenModeActive: isImmersiveFullscreen,
     bindTapOrHold: bindTapOrHold,
     handleFullscreenBtnTap: handleFullscreenBtnTap
   });
@@ -26436,9 +26449,9 @@
     // же HIDE_STATUS_BAR_KEY (см. комментарий у enterFullscreenDisplayMode) — просто активным
     // условием класса теперь "чтение ИЛИ полноэкранный", а не только чтение.
     var overlay = document.getElementById("settingsModalOverlay");
-    if(overlay) overlay.classList.toggle("reading-mode-active", active || fullscreenActive);
+    if(overlay) overlay.classList.toggle("reading-mode-active", active || isImmersiveFullscreen());
     // Отдельный класс ТОЛЬКО для полноэкранного режима (modals.css 11.2: рамка 16px слева/сверху на больших экранах).
-    if(overlay) overlay.classList.toggle("fullscreen-mode-active", fullscreenActive);
+    if(overlay) overlay.classList.toggle("fullscreen-mode-active", isImmersiveFullscreen());
     syncFabsHiddenForReading();
     // кнопка полноэкранного режима — миниатюра смартфона (залитый экран, пока режим включён)
     var fsIconHtml = fullscreenActive ? FULLSCREEN_MODE_ON_ICON_SVG : FULLSCREEN_MODE_ICON_SVG;
