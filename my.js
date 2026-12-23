@@ -1,6 +1,8 @@
 /* ===========================================================================
    my.js
    Основная логика приложения «График чтения Библии»
+    Версия: 201.16 (23.12) — Ctrl+V: снимок экрана (любая картинка из буфера) вставляется прямо в задачу и сохраняется так же, как через скрепку; крестик на записи стола по правой кнопке. Нужны desk.js 19.10, sw.js, новый exe. Откат: my.js 201.15 и desk.js 19.9.
+
     Версия: 201.15 (23.12) — исправлена ошибка запуска без облака (Windows): «Cannot read properties of undefined (reading 'length')» в noteTasksNotify. Нужны sw.js, новые APK и exe. Откат: my.js 201.14.
 
     Версия: 201.14 (23.12) — вкладка «Отложенные загрузки» (set2s_23, deferred.js). Нужны index.html, sw.js, новые APK и exe. Откат: my.js 201.13.
@@ -8233,6 +8235,8 @@
       try{ if(navigator.vibrate) navigator.vibrate(12); }catch(e){}
       return taskShowDeleteBtn(body, g.onDelete);
     },
+    // 201.16: тот же крестик для записи стола «Что произошло?» (desk.js показывает его по правой кнопке мыши)
+    showCross: function(body, onDelete){ return taskShowDeleteBtn(body, onDelete); },
     // 199.0: в задаче есть видео (файл или ссылка на ролик) — рядом с такими карточками стол кладёт новое видео
     hasVideo: function(id){
       var t = getTaskById(id), text = String(t && t.c && t.c.text || "");
@@ -9921,81 +9925,112 @@
           taskAttachDialogOpen = false;
           return;
         }
-        // не картинка (видео, архив, документ…) — вложение-файл: taskfiles.js, маркер «⟦id|имя⟧»
-        if(window.TaskFiles && !TaskFiles.isImageFile(file)){
-          attachTaskFile(file, target);
-          return;
-        }
-        // Метка «![[загрузка…]]» вставляется в поле СРАЗУ (пережатие + запись в хранилище идут сотни мс, а на
-        // больших фото и секунды — раньше текст картинки появлялся только после них). Когда имя файла известно,
-        // метка заменяется на настоящее «![[имя]]». Всё это время taskAttachDialogOpen остаётся взведённым,
-        // так что поле не теряет правку из-за blur.
-        taskAttachSeq++;
-        var placeholder = "![[загрузка " + taskAttachSeq + "…]]";
-        var placeholderNode = insertTextIntoTaskEditable(target.editable, target.range, placeholder, true);
-        function dropPlaceholder(){
-          if(placeholderNode && document.body.contains(placeholderNode)){
-            var ed = target.editable;
-            if(placeholderNode.parentNode) placeholderNode.parentNode.removeChild(placeholderNode);
-            if(ed && document.body.contains(ed)) ed.dispatchEvent(new Event("input", { bubbles: true }));
-          } else if(target.taskId){
-            // строка успела сохраниться вместе с меткой — убираем метку из самого текста задачи
-            var tk0 = getTaskById(target.taskId);
-            if(tk0 && String(tk0.c.text || "").indexOf(placeholder) !== -1){
-              setTaskText(target.taskId, String(tk0.c.text).split(placeholder).join("").trim());
-            }
-          }
-        }
-        // перед сохранением картинка пережимается (MdEditor.prepareImageFile: без видимой потери качества,
-        // оригинал сохраняется, если выигрыша нет); сбой пережатия не мешает — берётся оригинал
-        MdEditor.prepareImageFile(file).then(function(prep){
-          return MdEditor.saveImageBytes(prep.name, prep.bytes, prep.type);
-        }).then(function(finalName){
-          var token = "![[" + finalName + "]]";
-          if(placeholderNode && document.body.contains(placeholderNode) && document.body.contains(target.editable)){
-            // обычный путь: поле всё ещё на экране — заменяем метку на имя файла и сразу сохраняем текст задачи
-            placeholderNode.textContent = token;
-            var ed2 = target.editable;
-            try {
-              var sel2 = window.getSelection();
-              if(sel2 && document.activeElement === ed2){
-                var r2 = document.createRange();
-                r2.setStartAfter(placeholderNode);
-                r2.collapse(true);
-                sel2.removeAllRanges();
-                sel2.addRange(r2);
-              }
-            } catch(eSel){}
-            ed2.dispatchEvent(new Event("input", { bubbles: true }));
-            saveTaskEditableNow(ed2);
-            return;
-          }
-          if(target.taskId){
-            // строка успела перерисоваться/закрыться, пока шла загрузка: подставляем имя в сам текст задачи (или дописываем), а не теряем картинку
-            var tk = getTaskById(target.taskId);
-            if(tk){
-              var prevText = String(tk.c.text || "");
-              var nextText = prevText.indexOf(placeholder) !== -1
-                ? prevText.split(placeholder).join(token)
-                : (prevText ? prevText + "\n" : "") + token;
-              setTaskText(target.taskId, nextText);
-              if(window.Debug) window.Debug.log("скрепка: строка задачи " + target.taskId + " исчезла из DOM во время загрузки — картинка подставлена в текст задачи");
-            }
-            return;
-          }
-          if(!placeholderNode && document.body.contains(target.editable)){
-            insertTextIntoTaskEditable(target.editable, target.range, token);
-          }
-        }).catch(function(){
-          // не удалось сохранить картинку — убираем метку и возвращаем фокус в editable, чтобы
-          // редактирование не осталось "подвешенным"
-          dropPlaceholder();
-          if(target.editable && document.body.contains(target.editable)) target.editable.focus();
-        }).then(function(){
-          taskAttachDialogOpen = false;
-        });
+        insertTaskAttachment(file, target);
       });
     }
+    // Вставка выбранной или принесённой из буфера картинки/файла в поле задачи
+    function insertTaskAttachment(file, target){
+      // не картинка (видео, архив, документ…) — вложение-файл: taskfiles.js, маркер «⟦id|имя⟧»
+      if(window.TaskFiles && !TaskFiles.isImageFile(file)){
+        attachTaskFile(file, target);
+        return;
+      }
+      // Метка «![[загрузка…]]» вставляется в поле СРАЗУ (пережатие + запись в хранилище идут сотни мс, а на
+      // больших фото и секунды — раньше текст картинки появлялся только после них). Когда имя файла известно,
+      // метка заменяется на настоящее «![[имя]]». Всё это время taskAttachDialogOpen остаётся взведённым,
+      // так что поле не теряет правку из-за blur.
+      taskAttachSeq++;
+      var placeholder = "![[загрузка " + taskAttachSeq + "…]]";
+      var placeholderNode = insertTextIntoTaskEditable(target.editable, target.range, placeholder, true);
+      function dropPlaceholder(){
+        if(placeholderNode && document.body.contains(placeholderNode)){
+          var ed = target.editable;
+          if(placeholderNode.parentNode) placeholderNode.parentNode.removeChild(placeholderNode);
+          if(ed && document.body.contains(ed)) ed.dispatchEvent(new Event("input", { bubbles: true }));
+        } else if(target.taskId){
+          // строка успела сохраниться вместе с меткой — убираем метку из самого текста задачи
+          var tk0 = getTaskById(target.taskId);
+          if(tk0 && String(tk0.c.text || "").indexOf(placeholder) !== -1){
+            setTaskText(target.taskId, String(tk0.c.text).split(placeholder).join("").trim());
+          }
+        }
+      }
+      // перед сохранением картинка пережимается (MdEditor.prepareImageFile: без видимой потери качества,
+      // оригинал сохраняется, если выигрыша нет); сбой пережатия не мешает — берётся оригинал
+      MdEditor.prepareImageFile(file).then(function(prep){
+        return MdEditor.saveImageBytes(prep.name, prep.bytes, prep.type);
+      }).then(function(finalName){
+        var token = "![[" + finalName + "]]";
+        if(placeholderNode && document.body.contains(placeholderNode) && document.body.contains(target.editable)){
+          // обычный путь: поле всё ещё на экране — заменяем метку на имя файла и сразу сохраняем текст задачи
+          placeholderNode.textContent = token;
+          var ed2 = target.editable;
+          try {
+            var sel2 = window.getSelection();
+            if(sel2 && document.activeElement === ed2){
+              var r2 = document.createRange();
+              r2.setStartAfter(placeholderNode);
+              r2.collapse(true);
+              sel2.removeAllRanges();
+              sel2.addRange(r2);
+            }
+          } catch(eSel){}
+          ed2.dispatchEvent(new Event("input", { bubbles: true }));
+          saveTaskEditableNow(ed2);
+          return;
+        }
+        if(target.taskId){
+          // строка успела перерисоваться/закрыться, пока шла загрузка: подставляем имя в сам текст задачи (или дописываем), а не теряем картинку
+          var tk = getTaskById(target.taskId);
+          if(tk){
+            var prevText = String(tk.c.text || "");
+            var nextText = prevText.indexOf(placeholder) !== -1
+              ? prevText.split(placeholder).join(token)
+              : (prevText ? prevText + "\n" : "") + token;
+            setTaskText(target.taskId, nextText);
+            if(window.Debug) window.Debug.log("скрепка: строка задачи " + target.taskId + " исчезла из DOM во время загрузки — картинка подставлена в текст задачи");
+          }
+          return;
+        }
+        if(!placeholderNode && document.body.contains(target.editable)){
+          insertTextIntoTaskEditable(target.editable, target.range, token);
+        }
+      }).catch(function(){
+        // не удалось сохранить картинку — убираем метку и возвращаем фокус в editable, чтобы
+        // редактирование не осталось "подвешенным"
+        dropPlaceholder();
+        if(target.editable && document.body.contains(target.editable)) target.editable.focus();
+      }).then(function(){
+        taskAttachDialogOpen = false;
+      });
+    }
+    // 201.16: Ctrl+V — картинка из буфера (снимок экрана) идёт тем же путём, что и через скрепку. Есть простой текст — обычная вставка текста
+    document.addEventListener("paste", function(e){
+      var editable = e.target && e.target.closest ? e.target.closest(".task-editable") : null;
+      var data = e.clipboardData;
+      if(!editable || !data || data.getData("text/plain")) return;
+      var image = null, items = data.items || [];
+      for(var i = 0; i < items.length && !image; i++){
+        if(items[i].kind === "file" && /^image\//.test(items[i].type)) image = items[i].getAsFile();
+      }
+      if(!image) return;
+      e.preventDefault();
+      e.stopPropagation();
+      var range = null, sel = window.getSelection();
+      if(sel && sel.rangeCount > 0){
+        var r = sel.getRangeAt(0);
+        if(editable.contains(r.commonAncestorContainer)) range = r.cloneRange();
+      }
+      // из буфера картинка всегда приходит как «image.png»: даём имя с датой и временем, чтобы снимки с разных устройств не совпали
+      if(!image.name || /^image\.\w+$/i.test(image.name)){
+        var d = new Date(), two = function(n){ return (n < 10 ? "0" : "") + n; };
+        var ext = (image.type.split("/")[1] || "png").replace("jpeg", "jpg").replace(/\+.*$/, "");
+        var name = "Снимок экрана " + d.getFullYear() + "-" + two(d.getMonth() + 1) + "-" + two(d.getDate()) + " " +
+          two(d.getHours()) + "." + two(d.getMinutes()) + "." + two(d.getSeconds()) + "." + ext;
+        image = new File([image], name, { type: image.type });
+      }
+      insertTaskAttachment(image, { editable: editable, range: range, taskId: editable.getAttribute("data-task-id") || "" });
+    }, true);
   }
 
   // Меню скрепки в карточке задачи/комментария: «Файл» (как раньше) или «Голосовая запись». Появляется над кнопкой (внизу экрана — под ней);

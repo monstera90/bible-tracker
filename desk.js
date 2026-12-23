@@ -1,5 +1,6 @@
 /* ===========================================================================
    desk.js
+   Версия: 19.10 (23.12) — Windows: правая кнопка / два пальца по тачпаду на записи «Что произошло?» показывают крестик удаления. Нужны desk.js, my.js 201.16 (+ sw.js). Откат: desk.js 19.9 и my.js 201.15.
    Версия: 19.9 (23.12) — при наборе текста в задаче или записи стол сам едет за строкой с кареткой (с запасом снизу), чтобы она не уходила под клавиатуру и за край экрана. Нужен desk.js (+ sw.js). Откат: desk.js 19.8.
    Версия: 19.8 (23.12) — в тёмных темах меню столов, «+» и окна стола не белые; мышью пустое место тянет стол всегда (в том числе сразу после масштабирования).
    Версия: 19.7 (21.12) — листание столов свайпом влево/вправо убрано (Android и Windows): столы переключаются только горячими клавишами и через меню. Вертикальный сдвиг листа пальцем остался. Откат: desk.js 19.6.
@@ -5677,9 +5678,19 @@ var MAX_ZOOM = 5;
       zoomTo(nz, rp.rx - nz * cx, rp.ry - nz * cy);
     }, { passive: false });
 
+    // 19.10: правая кнопка мыши / два пальца по тачпаду на записи «Что произошло?» — крестик «удалить» в углу карточки
+    st.addEventListener("contextmenu", function(e){
+      if(!window.LTPress || !window.LTPress.fromMouse(e) || !tasksApi || !tasksApi.showCross) return;
+      var el = hitItem(e.target), id = el ? el.getAttribute("data-id") : null;
+      if(!id || !isTextCard(findItem(id)) || el.querySelector(".desk-note-edit")) return; // в правке — обычный круг «копировать / вставить»
+      var body = el.querySelector(".task-body");
+      if(body && tasksApi.showCross(body, function(){ deleteItem(id); })) e.preventDefault();
+    });
+
     // мышь (браузер на компьютере); после касания эмулированные события мыши игнорируем
     st.addEventListener("mousedown", function(e){
       if(inBookWin(e.target)) return; // 19.1
+      if(e.target && e.target.closest && e.target.closest(".task-delete-corner")) return; // крестик: только нажатие, карточку не берём
       if(Date.now() - lastTouchAt < 700 || e.button !== 0) return;
       if(placeMode && !(e.target && e.target.id === "deskZoomBadge")){ e.preventDefault(); blurTaskEditorOutside(); placeMouseDown(e); return; } // выбор места для задач проекта
       if(isTaskContent(e.target)){ mouseTaskDown(e, hitItem(e.target)); return; }
