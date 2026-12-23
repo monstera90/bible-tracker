@@ -1,0 +1,794 @@
+// Версия: 1.0 (24.12) — плавающий остров Windows: видео вкладки-сайта. Повторяет Android (InAppIsland.kt + UserTabs.kt + FloatingVideo.kt):
+// капсула вверху экрана поверх всех окон, карточка (режим, пауза, стоп, переход на вкладку), долгое нажатие на капсулу — стоп,
+// фон и «фон с плавающим окном». Откат: убрать mod island и всё с ним связанное (вернуть main.rs 1.20, usertabs.rs 1.4).
+//
+// Остров и плавающее окно — отдельные окна tao. Окно острова всегда одного размера, а его видимая форма (капсула / карточка)
+// задаётся областью окна (SetWindowRgn): мимо неё нажатия проходят в программы под ним. В плавающее окно переезжает
+// контейнер WebView2 самой вкладки (SetParent): страница не перезагружается, звук и место в ролике те же.
+
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use serde_json::{json, Value};
+use tao::dpi::{LogicalSize, PhysicalPosition, PhysicalSize};
+use tao::event::WindowEvent;
+use tao::event_loop::EventLoopWindowTarget;
+use tao::window::{Window, WindowBuilder, WindowId};
+use wry::http::Request;
+use wry::{WebContext, WebView, WebViewBuilder};
+
+use crate::claude_health::write_atomic;
+use crate::usertabs::Panel;
+use crate::video_js as js;
+
+const CONFIG_FILE: &str = "island.json";
+const WIN_W: f64 = 440.0;
+const WIN_H: f64 = 150.0;
+/// Видимая часть окна острова: x, y, ширина, высота, скругление (логические пиксели).
+const PILL: [f64; 5] = [175.0, 3.0, 90.0, 39.0, 19.5];
+const CARD: [f64; 5] = [15.5, 48.0, 409.0, 94.0, 36.0];
+const EXPAND_MS: f64 = 420.0;
+const COLLAPSE_MS: f64 = 280.0;
+const POLL: Duration = Duration::from_millis(1000);
+/// Пауза в течение этого времени после ухода с вкладки или сворачивания считается делом самой страницы: ролик запускается заново.
+const RESUME_WINDOW: Duration = Duration::from_millis(4000);
+const RESUME_MAX_TRIES: u8 = 3;
+const PAUSED_MAX: Duration = Duration::from_secs(600);
+const MIN_FLOAT_W: f64 = 160.0;
+const DEFAULT_FLOAT_W: f64 = 360.0;
+const FLOAT_UI_JS: &str = include_str!("float_ui.js");
+const ISLAND_HTML: &str = include_str!("island.html");
+
+/// Скрипт во ВСЕ кадры страниц сайтов (AddScriptToExecuteOnDocumentCreated): в iframe — мост к самой странице и FRAME_JS,
+/// в самой странице — приём сообщений кадров. Так видео из чужого iframe тоже видно.
+pub fn frames_script() -> String {
+    let top = "if(window===window.top){if(!window.__ltFrmTop){window.__ltFrmTop=1;window.addEventListener('message',function(e){var d=e.data;if(!d||typeof d.__ltf!=='string'||d.__ltf.charAt(0)!=='m')return;var f=window.__ltFrame,n=Date.now(),p=d.__ltf.charAt(2)!=='1';if(f&&f.w!==e.source&&n-f.t<6000&&f.s.charAt(2)!=='1'&&!p)return;window.__ltFrame={s:d.__ltf,t:n,w:e.source};});}return;}";
+    let shim = "var b={postMessage:function(s){try{window.top.postMessage({__ltf:String(s)},'*');}catch(e){}},onmessage:null};window.addEventListener('message',function(e){if(e.source===window.top&&e.data&&typeof e.data.__ltc==='string'&&b.onmessage)b.onmessage({data:e.data.__ltc});});window.ltFrameBridge=b;";
+    format!("(function(){{{top}{shim}}})();\n{};", js::FRAME_JS)
+}
+
+/// Выражение: что сообщил кадр не позже 8 с назад (пустая строка — ничего).
+const FRAME_FRESH: &str = "(window.__ltFrame&&Date.now()-window.__ltFrame.t<8000?window.__ltFrame.s:'')";
+
+fn with_frame(expr: &str) -> String {
+    format!("(function(){{return {{m:{expr},f:{FRAME_FRESH}}};}})()")
+}
+
+fn frame_send(cmd: &str) -> String {
+    format!("(function(){{var f=window.__ltFrame;if(f&&f.w)f.w.postMessage({{__ltc:'{cmd}'}},'*');}})()")
+}
+
+/// Состояние ролика по ответу страницы.
+#[derive(Debug, PartialEq)]
+pub struct Seen {
+    pub paused: bool,
+    pub ended: bool,
+    pub title: String,
+    pub frame: bool,
+}
+
+/// Разбор ответа `{m: MEDIA_STATE_JS, f: сообщение кадра}`; None — ролика нет.
+pub fn parse_state(raw: &str) -> Option<Seen> {
+    let v: Value = serde_json::from_str(raw).ok()?;
+    let m = &v["m"];
+    if m[0].as_i64() == Some(1) {
+        return Some(Seen {
+            paused: m[1].as_i64() == Some(1),
+            ended: m[2].as_i64() == Some(1),
+            title: m[3].as_str().unwrap_or("").to_string(),
+            frame: false,
+        });
+    }
+    let mut p = v["f"].as_str()?.split('|');
+    if p.next() != Some("m") {
+        return None;
+    }
+    let paused = p.next() == Some("1");
+    let ended = p.next() == Some("1");
+    Some(Seen { paused, ended, title: String::new(), frame: true })
+}
+
+/// Ответ пробы `{m: MEDIA_JS, f: ...}`: Some(true) — ролик играет только в кадре, Some(false) — в самой странице.
+pub fn parse_probe(raw: &str) -> Option<bool> {
+    let v: Value = serde_json::from_str(raw).ok()?;
+    if v["m"][0].as_i64() == Some(1) {
+        return Some(false);
+    }
+    let f = v["f"].as_str()?;
+    (f.starts_with("m|0|0|")).then_some(true)
+}
+
+pub enum Msg {
+    Probe(String, String),
+    State(String, String),
+    /// Ответ PIN_JS; true — пробовали закрепить кадр.
+    Pinned(String, String, bool),
+    /// Сообщение страницы острова.
+    Ui(String),
+}
+
+/// Что должно сделать главное окно.
+pub enum Action {
+    None,
+    OpenTab(String),
+}
+
+struct Media {
+    id: String,
+    title: String,
+    site: String,
+    playing: bool,
+    frame: bool,
+    paused_since: Option<Instant>,
+    user_paused: bool,
+    resume_tries: u8,
+}
+
+#[derive(Clone, Copy)]
+struct Config {
+    float_mode: bool,
+    x: Option<i32>,
+    y: Option<i32>,
+    w: f64,
+}
+
+impl Config {
+    fn load(file: &Path) -> Config {
+        let v: Value = std::fs::read_to_string(file).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or(Value::Null);
+        Config {
+            float_mode: v["float"].as_bool().unwrap_or(false),
+            x: v["x"].as_i64().map(|n| n as i32),
+            y: v["y"].as_i64().map(|n| n as i32),
+            w: v["w"].as_f64().unwrap_or(DEFAULT_FLOAT_W),
+        }
+    }
+
+    fn save(&self, file: &Path) {
+        let v = json!({ "float": self.float_mode, "x": self.x, "y": self.y, "w": self.w });
+        let _ = write_atomic(file, &v.to_string());
+    }
+}
+
+struct Floating {
+    id: String,
+    /// Высота / ширина ролика.
+    aspect: f64,
+}
+
+pub struct Island {
+    send: Arc<dyn Fn(Msg) + Send + Sync>,
+    file: PathBuf,
+    cfg: Config,
+    // порядок важен: WebView2 закрывается раньше своего окна и контекста
+    view: Option<WebView>,
+    window: Window,
+    float_win: Window,
+    _context: WebContext,
+
+    media: Option<Media>,
+    floating: Option<Floating>,
+    pinning: bool,
+    float_failed: bool,
+    /// Вкладка, которую показывали последней: на ней ищется играющий ролик.
+    watch: Option<String>,
+    /// Остров этой вкладки убрали, пока она на экране: не возвращать, пока ролик не остановится.
+    dismissed: Option<String>,
+    off_since: Option<Instant>,
+    last_poll: Instant,
+
+    shown: bool,
+    expanded: bool,
+    expanded_at: Instant,
+    was_foreground: bool,
+    progress: f64,
+    anim_from: f64,
+    anim_start: Option<Instant>,
+    pushed: String,
+    resize_from: f64,
+}
+
+impl Island {
+    pub fn new<T: 'static>(target: &EventLoopWindowTarget<T>, base: &Path, send: Arc<dyn Fn(Msg) + Send + Sync>) -> Result<Island, String> {
+        let window = overlay_window(target, "Остров LifeTracker", LogicalSize::new(WIN_W, WIN_H))?;
+        let float_win = overlay_window(target, "Видео LifeTracker", LogicalSize::new(DEFAULT_FLOAT_W, DEFAULT_FLOAT_W * 9.0 / 16.0))?;
+        let mut context = WebContext::new(Some(base.join("island")));
+        let ipc = Arc::clone(&send);
+        let view = WebViewBuilder::with_web_context(&mut context)
+            .with_ipc_handler(move |req: Request<String>| ipc(Msg::Ui(req.body().clone())))
+            .with_html(ISLAND_HTML)
+            .build(&window)
+            .map_err(|e| format!("остров не открылся: {e}"))?;
+        let file = base.join(CONFIG_FILE);
+        let now = Instant::now();
+        Ok(Island {
+            send,
+            cfg: Config::load(&file),
+            file,
+            view: Some(view),
+            window,
+            float_win,
+            _context: context,
+            media: None,
+            floating: None,
+            pinning: false,
+            float_failed: false,
+            watch: None,
+            dismissed: None,
+            off_since: None,
+            last_poll: now,
+            shown: false,
+            expanded: false,
+            expanded_at: now,
+            was_foreground: false,
+            progress: 0.0,
+            anim_from: 0.0,
+            anim_start: None,
+            pushed: String::new(),
+            resize_from: DEFAULT_FLOAT_W,
+        })
+    }
+
+    pub fn animating(&self) -> bool {
+        self.anim_start.is_some()
+    }
+
+    fn script(&self, js: &str) {
+        if let Some(v) = &self.view {
+            let _ = v.evaluate_script(js);
+        }
+    }
+
+    fn eval(&self, panel: &Panel, id: &str, code: &str, msg: impl Fn(String, String) -> Msg + Send + 'static) {
+        let send = Arc::clone(&self.send);
+        let key = id.to_string();
+        panel.eval_result(id, code, move |raw| send(msg(key.clone(), raw)));
+    }
+
+    /// Вкладку вот-вот покажут: ролик возвращается из плавающего окна на своё место.
+    pub fn before_show(&mut self, main: &Window, panel: &mut Panel, id: &str) {
+        if self.floating.as_ref().is_some_and(|f| f.id == id) {
+            self.unfloat(main, panel, false);
+        }
+    }
+
+    /// Вкладку удаляют.
+    pub fn before_remove(&mut self, main: &Window, panel: &mut Panel, id: &str) {
+        if self.media.as_ref().is_some_and(|m| m.id == id) {
+            self.end(main, panel, true);
+        }
+        if self.watch.as_deref() == Some(id) {
+            self.watch = None;
+        }
+    }
+
+    /// Зовётся из цикла окна: сверяет, что должно быть на экране, и раз в секунду опрашивает ролик.
+    pub fn tick(&mut self, main: &Window, panel: &mut Panel) {
+        if let Some(id) = panel.current() {
+            self.watch = Some(id.to_string());
+        }
+        let hidden = !main.is_visible() || main.is_minimized();
+        let on_screen = !hidden && self.media.as_ref().is_some_and(|m| panel.current() == Some(m.id.as_str()));
+        match (self.media.is_some(), on_screen) {
+            (true, false) => {
+                self.off_since.get_or_insert_with(Instant::now);
+            }
+            _ => {
+                self.off_since = None;
+                self.float_failed = false;
+                if let Some(m) = self.media.as_mut() {
+                    m.resume_tries = 0;
+                }
+            }
+        }
+
+        let want_float = self.cfg.float_mode && self.media.is_some() && !on_screen;
+        if want_float && self.floating.is_none() && !self.pinning && !self.float_failed {
+            if let Some(id) = self.media.as_ref().map(|m| m.id.clone()) {
+                panel.leave_full();
+                self.pinning = true;
+                let code = format!("{}{}()", js::PIN_VIDEO_PICK, js::PIN_APPLY);
+                self.eval(panel, &id, &code, |id, raw| Msg::Pinned(id, raw, false));
+            }
+        } else if !want_float && self.floating.is_some() {
+            self.unfloat(main, panel, false);
+        }
+        if self.floating.is_some() {
+            self.fit_float(panel);
+        }
+
+        if self.last_poll.elapsed() >= POLL {
+            self.last_poll = Instant::now();
+            self.poll(panel);
+        }
+        self.draw(panel.is_full());
+    }
+
+    fn poll(&mut self, panel: &Panel) {
+        let bg = self.media.as_ref().map(|m| m.id.clone());
+        if let Some(id) = &bg {
+            self.eval(panel, id, &with_frame(js::MEDIA_STATE_JS), Msg::State);
+        }
+        // новый ролик: на последней показанной вкладке, если это не та, что уже играет
+        if let Some(id) = self.watch.clone() {
+            if bg.as_deref() != Some(id.as_str()) {
+                self.eval(panel, &id, &with_frame(js::MEDIA_JS), Msg::Probe);
+            }
+        }
+    }
+
+    pub fn on_msg(&mut self, main: &Window, panel: &mut Panel, msg: Msg) -> Action {
+        match msg {
+            Msg::Probe(id, raw) => self.on_probe(main, panel, id, &raw),
+            Msg::State(id, raw) => self.on_state(main, panel, &id, &raw),
+            Msg::Pinned(id, raw, frame) => self.on_pinned(main, panel, &id, &raw, frame),
+            Msg::Ui(cmd) => return self.on_ui(main, panel, &cmd),
+        }
+        Action::None
+    }
+
+    fn on_probe(&mut self, main: &Window, panel: &mut Panel, id: String, raw: &str) {
+        let Some(frame) = parse_probe(raw) else {
+            if self.dismissed.as_deref() == Some(id.as_str()) {
+                self.dismissed = None;
+            }
+            return;
+        };
+        if self.dismissed.as_deref() == Some(id.as_str()) || self.media.as_ref().is_some_and(|m| m.id == id) {
+            return;
+        }
+        // играет одна вкладка: прежняя замолкает
+        self.end(main, panel, true);
+        self.media = Some(Media {
+            site: panel.host(&id),
+            title: "Видео".to_string(),
+            id,
+            playing: true,
+            frame,
+            paused_since: None,
+            user_paused: false,
+            resume_tries: 0,
+        });
+        self.last_poll = Instant::now() - POLL;
+    }
+
+    fn on_state(&mut self, main: &Window, panel: &mut Panel, id: &str, raw: &str) {
+        let off = self.off_since;
+        let Some(m) = self.media.as_mut().filter(|m| m.id == id) else { return };
+        let seen = match parse_state(raw) {
+            Some(s) if !s.ended => s,
+            // ролик кончился или пропал (сайт мог подставить следующий): следующая проба найдёт играющий
+            _ => return self.end(main, panel, false),
+        };
+        m.frame = seen.frame;
+        m.title = if seen.title.is_empty() { panel.title(id) } else { seen.title };
+        m.site = panel.host(id);
+        let was_playing = m.playing;
+        m.playing = !seen.paused;
+        if m.playing {
+            m.paused_since = None;
+            m.user_paused = false;
+            if !was_playing {
+                self.float_failed = false;
+            }
+        } else {
+            let since = *m.paused_since.get_or_insert_with(Instant::now);
+            let by_page = off.is_some_and(|o| since >= o && since - o < RESUME_WINDOW);
+            if by_page && !m.user_paused && m.resume_tries < RESUME_MAX_TRIES {
+                m.resume_tries += 1;
+                let code = if m.frame { frame_send("play") } else { js::MEDIA_PLAY_JS.to_string() };
+                panel.eval(id, &code);
+            } else if since.elapsed() > PAUSED_MAX {
+                return self.end(main, panel, false);
+            }
+        }
+        if let Some(f) = &self.floating {
+            panel.eval(&f.id, &format!("window.__ltFloatPaused&&window.__ltFloatPaused({})", seen.paused));
+        }
+    }
+
+    fn toggle(&mut self, panel: &Panel) {
+        let Some(m) = self.media.as_mut() else { return };
+        let play = !m.playing;
+        m.playing = play;
+        m.user_paused = !play;
+        m.paused_since = (!play).then(Instant::now);
+        let code = if m.frame { frame_send(if play { "play" } else { "pause" }) } else { js::MEDIA_TOGGLE_JS.to_string() };
+        panel.eval(&m.id, &code);
+        if self.floating.is_some() {
+            panel.eval(&m.id, &format!("window.__ltFloatPaused&&window.__ltFloatPaused({})", !play));
+        }
+    }
+
+    /// Снять остров и плавающее окно; `pause` — ролик ещё и останавливается.
+    fn end(&mut self, main: &Window, panel: &mut Panel, pause: bool) {
+        if self.floating.is_some() {
+            self.unfloat(main, panel, false);
+        }
+        let Some(m) = self.media.take() else { return };
+        self.pinning = false;
+        self.float_failed = false;
+        self.off_since = None;
+        if m.frame && pause {
+            panel.eval(&m.id, &frame_send("pause"));
+        }
+        panel.eval(&m.id, if pause { js::MEDIA_PAUSE_JS } else { js::MEDIA_RESTORE_JS });
+    }
+
+    fn close(&mut self, main: &Window, panel: &mut Panel) {
+        let hidden = !main.is_visible() || main.is_minimized();
+        if let Some(m) = &self.media {
+            if !hidden && panel.current() == Some(m.id.as_str()) {
+                self.dismissed = Some(m.id.clone());
+            }
+        }
+        self.end(main, panel, true);
+    }
+
+    fn on_pinned(&mut self, main: &Window, panel: &mut Panel, id: &str, raw: &str, frame: bool) {
+        let ours = self.media.as_ref().is_some_and(|m| m.id == id);
+        let hidden = !main.is_visible() || main.is_minimized();
+        let v: Value = serde_json::from_str(raw).unwrap_or(Value::Null);
+        let ok = v[0].as_i64() == Some(1);
+        if !ours || !self.cfg.float_mode || (!hidden && panel.current() == Some(id)) {
+            self.pinning = false;
+            if ok {
+                panel.eval(id, js::UNPIN_JS);
+            }
+            return;
+        }
+        let (bw, bh) = (v[3].as_f64().unwrap_or(0.0), v[4].as_f64().unwrap_or(0.0));
+        if !ok || bw <= 0.0 || bh <= 0.0 {
+            if !frame {
+                // <video> в самой странице нет: закрепляется кадр с плеером
+                let cross = self.media.as_ref().is_some_and(|m| m.frame);
+                let code = format!("{}{}({cross})", js::PIN_FRAME_PICK, js::PIN_APPLY);
+                self.eval(panel, id, &code, |id, raw| Msg::Pinned(id, raw, true));
+            } else {
+                self.pinning = false;
+                self.float_failed = true; // звук без картинки: остаётся только фон
+            }
+            return;
+        }
+        self.pinning = false;
+        let aspect = (bh / bw).clamp(0.3, 2.5);
+        self.place_float(aspect);
+        if !panel.attach_to(main, id, native(&self.float_win)) {
+            self.float_failed = true;
+            panel.eval(id, js::UNPIN_JS);
+            return;
+        }
+        self.floating = Some(Floating { id: id.to_string(), aspect });
+        panel.eval(id, FLOAT_UI_JS);
+        if self.media.as_ref().is_some_and(|m| !m.playing) {
+            panel.eval(id, "window.__ltFloatPaused&&window.__ltFloatPaused(true)");
+        }
+        show_no_activate(&self.float_win, true);
+        self.fit_float(panel);
+    }
+
+    fn unfloat(&mut self, main: &Window, panel: &mut Panel, pause: bool) {
+        let Some(f) = self.floating.take() else { return };
+        show_no_activate(&self.float_win, false);
+        panel.eval(&f.id, js::UNPIN_JS);
+        panel.detach(main, &f.id);
+        if pause {
+            panel.eval(&f.id, js::MEDIA_PAUSE_JS);
+        }
+    }
+
+    /// Размер и место плавающего окна: сохранённые, по умолчанию — справа сверху.
+    fn place_float(&mut self, aspect: f64) {
+        let k = self.float_win.scale_factor();
+        let mut w = self.cfg.w.max(MIN_FLOAT_W);
+        if let Some(m) = self.float_win.primary_monitor() {
+            let (sw, sh) = (m.size().width as f64 / k, m.size().height as f64 / k);
+            w = w.min(sw * 0.96).min(sh * 0.6 / aspect).max(MIN_FLOAT_W);
+        }
+        self.float_win.set_inner_size(PhysicalSize::new((w * k).round() as u32, (w * aspect * k).round() as u32));
+        let saved = self.cfg.x.zip(self.cfg.y).filter(|&(x, y)| {
+            self.float_win.available_monitors().any(|m| {
+                let (p, s) = (m.position(), m.size());
+                x >= p.x - 50 && y >= p.y - 50 && x < p.x + s.width as i32 - 50 && y < p.y + s.height as i32 - 50
+            })
+        });
+        let pos = saved.or_else(|| {
+            let m = self.float_win.primary_monitor()?;
+            Some((m.position().x + m.size().width as i32 - ((w + 12.0) * k) as i32, m.position().y + (96.0 * k) as i32))
+        });
+        if let Some((x, y)) = pos {
+            self.float_win.set_outer_position(PhysicalPosition::new(x, y));
+        }
+    }
+
+    fn fit_float(&self, panel: &Panel) {
+        let Some(f) = &self.floating else { return };
+        let size = self.float_win.inner_size();
+        if size.width == 0 || size.height == 0 {
+            return;
+        }
+        if panel.fill(&f.id, size.width, size.height) {
+            let r = (12.0 * self.float_win.scale_factor()).round() as i32;
+            set_region(native(&self.float_win), 0, 0, size.width as i32, size.height as i32, r);
+        }
+    }
+
+    /// Кнопки плавающего окна (сообщения из страницы вкладки: только этот набор слов).
+    pub fn on_overlay(&mut self, main: &Window, panel: &mut Panel, id: &str, cmd: &str) -> Action {
+        let Some(aspect) = self.floating.as_ref().filter(|f| f.id == id).map(|f| f.aspect) else {
+            return Action::None;
+        };
+        match cmd {
+            "close" => self.close(main, panel),
+            "expand" => return Action::OpenTab(id.to_string()),
+            "toggle" => self.toggle(panel),
+            "drag" => {
+                let _ = self.float_win.drag_window();
+            }
+            "rzstart" => self.resize_from = self.float_win.inner_size().width as f64 / self.float_win.scale_factor(),
+            "rzend" => {
+                self.cfg.w = self.float_win.inner_size().width as f64 / self.float_win.scale_factor();
+                self.cfg.save(&self.file);
+            }
+            _ => {
+                if let Some(k) = cmd.strip_prefix("size:").and_then(|s| s.parse::<f64>().ok()).filter(|k| k.is_finite()) {
+                    let scale = self.float_win.scale_factor();
+                    let w = (self.resize_from * k).clamp(MIN_FLOAT_W, 1600.0);
+                    self.float_win.set_inner_size(PhysicalSize::new((w * scale).round() as u32, (w * aspect * scale).round() as u32));
+                    self.fit_float(panel);
+                }
+            }
+        }
+        Action::None
+    }
+
+    fn on_ui(&mut self, main: &Window, panel: &mut Panel, cmd: &str) -> Action {
+        match cmd {
+            "ready" => self.pushed.clear(),
+            "pill" => self.set_expanded(true),
+            "hold" | "close" => self.close(main, panel),
+            "toggle" => self.toggle(panel),
+            "mode" => {
+                self.cfg.float_mode = !self.cfg.float_mode;
+                self.cfg.save(&self.file);
+                self.float_failed = false;
+            }
+            "open" => {
+                if let Some(id) = self.media.as_ref().map(|m| m.id.clone()) {
+                    self.set_expanded(false);
+                    return Action::OpenTab(id);
+                }
+            }
+            _ => {}
+        }
+        Action::None
+    }
+
+    fn set_expanded(&mut self, on: bool) {
+        if self.expanded == on {
+            return;
+        }
+        self.expanded = on;
+        self.expanded_at = Instant::now();
+        self.was_foreground = false;
+        self.anim_from = self.progress;
+        self.anim_start = Some(Instant::now());
+        self.script(&format!("LT.open({on})"));
+    }
+
+    fn draw(&mut self, video_full: bool) {
+        let Some(m) = &self.media else {
+            if self.shown {
+                self.shown = false;
+                show_no_activate(&self.window, false);
+                self.set_expanded(false);
+                self.anim_start = None;
+                self.progress = 0.0;
+            }
+            return;
+        };
+        let state = json!({ "title": m.title, "site": m.site, "playing": m.playing, "float": self.cfg.float_mode }).to_string();
+        if state != self.pushed {
+            self.script(&format!("window.LT&&LT.set({state})"));
+            self.pushed = state;
+        }
+        // нажали мимо карточки (окно острова перестало быть активным) — свернуть; не стало активным вовсе — по таймеру
+        if self.expanded {
+            if is_foreground(&self.window) {
+                self.was_foreground = true;
+            } else if self.was_foreground || self.expanded_at.elapsed() > Duration::from_secs(6) {
+                self.set_expanded(false);
+            }
+        }
+        if video_full {
+            if self.shown {
+                self.shown = false;
+                show_no_activate(&self.window, false);
+            }
+            return;
+        }
+        let moved = self.anim_start.is_some();
+        if let Some(start) = self.anim_start {
+            let total = if self.expanded { EXPAND_MS } else { COLLAPSE_MS };
+            let t = (start.elapsed().as_secs_f64() * 1000.0 / total).min(1.0);
+            let target = if self.expanded { 1.0 } else { 0.0 };
+            let eased = if self.expanded { overshoot(t) } else { 0.5 - (t * std::f64::consts::PI).cos() / 2.0 };
+            self.progress = self.anim_from + (target - self.anim_from) * eased;
+            if t >= 1.0 {
+                self.progress = target;
+                self.anim_start = None;
+            }
+        }
+        if moved || !self.shown {
+            let k = self.window.scale_factor();
+            if !self.shown {
+                if let Some(mon) = self.window.primary_monitor() {
+                    let x = mon.position().x + (mon.size().width as i32 - (WIN_W * k).round() as i32) / 2;
+                    self.window.set_outer_position(PhysicalPosition::new(x, mon.position().y));
+                }
+                self.window.set_inner_size(LogicalSize::new(WIN_W, WIN_H));
+            }
+            let r = shape(self.progress).map(|v| (v * k).round() as i32);
+            set_region(native(&self.window), r[0], r[1], r[2], r[3], r[4]);
+            if !self.shown {
+                self.shown = true;
+                show_no_activate(&self.window, true);
+            }
+        }
+    }
+
+    pub fn owns(&self, id: WindowId) -> bool {
+        id == self.window.id() || id == self.float_win.id()
+    }
+
+    pub fn on_window_event(&mut self, main: &Window, panel: &mut Panel, id: WindowId, event: &WindowEvent) {
+        if id != self.float_win.id() {
+            return; // Alt+F4 на острове ничего не закрывает
+        }
+        match event {
+            WindowEvent::CloseRequested => self.close(main, panel),
+            WindowEvent::Moved(p) if self.floating.is_some() => {
+                if (self.cfg.x, self.cfg.y) != (Some(p.x), Some(p.y)) {
+                    self.cfg.x = Some(p.x);
+                    self.cfg.y = Some(p.y);
+                    self.cfg.save(&self.file);
+                }
+            }
+            WindowEvent::Resized(_) => self.fit_float(panel),
+            _ => {}
+        }
+    }
+
+    /// Выход из приложения: вкладка возвращается в главное окно до закрытия окон.
+    pub fn shutdown(&mut self, main: &Window, panel: &mut Panel) {
+        self.unfloat(main, panel, false);
+    }
+}
+
+/// Отскок при раскрытии (OvershootInterpolator(1.1) из Android).
+fn overshoot(t: f64) -> f64 {
+    let t = t - 1.0;
+    t * t * (2.1 * t + 1.1) + 1.0
+}
+
+/// Видимая форма окна острова: 0 — капсула, 1 — карточка (чуть больше 1 при отскоке).
+fn shape(p: f64) -> [f64; 5] {
+    let mut r = [0.0; 5];
+    for i in 0..5 {
+        r[i] = PILL[i] + (CARD[i] - PILL[i]) * p.clamp(0.0, 1.06);
+    }
+    r
+}
+
+fn overlay_window<T: 'static>(target: &EventLoopWindowTarget<T>, title: &str, size: LogicalSize<f64>) -> Result<Window, String> {
+    let builder = WindowBuilder::new()
+        .with_title(title)
+        .with_inner_size(size)
+        .with_decorations(false)
+        .with_resizable(false)
+        .with_always_on_top(true)
+        .with_visible(false);
+    #[cfg(windows)]
+    let builder = {
+        use tao::platform::windows::WindowBuilderExtWindows;
+        builder.with_skip_taskbar(true)
+    };
+    let window = builder.build(target).map_err(|e| format!("окно острова не создано: {e}"))?;
+    #[cfg(windows)]
+    {
+        use tao::platform::windows::WindowExtWindows;
+        window.set_undecorated_shadow(false);
+    }
+    Ok(window)
+}
+
+#[cfg(windows)]
+fn native(window: &Window) -> *mut std::ffi::c_void {
+    use tao::platform::windows::WindowExtWindows;
+    window.hwnd() as *mut std::ffi::c_void
+}
+
+#[cfg(not(windows))]
+fn native(_: &Window) -> *mut std::ffi::c_void {
+    std::ptr::null_mut()
+}
+
+#[cfg(windows)]
+mod win {
+    use std::ffi::c_void;
+
+    #[link(name = "user32")]
+    extern "system" {
+        pub fn ShowWindow(hwnd: *mut c_void, cmd: i32) -> i32;
+        pub fn GetForegroundWindow() -> *mut c_void;
+        pub fn SetWindowRgn(hwnd: *mut c_void, rgn: *mut c_void, redraw: i32) -> i32;
+    }
+
+    #[link(name = "gdi32")]
+    extern "system" {
+        pub fn CreateRoundRectRgn(l: i32, t: i32, r: i32, b: i32, w: i32, h: i32) -> *mut c_void;
+        pub fn DeleteObject(obj: *mut c_void) -> i32;
+    }
+}
+
+/// Показать (не отбирая фокус у программы, в которой человек работает) или спрятать.
+fn show_no_activate(window: &Window, on: bool) {
+    #[cfg(windows)]
+    // SAFETY: окно принадлежит этому потоку. 4 — SW_SHOWNOACTIVATE, 0 — SW_HIDE.
+    unsafe {
+        win::ShowWindow(native(window), if on { 4 } else { 0 });
+    }
+    #[cfg(not(windows))]
+    window.set_visible(on);
+}
+
+fn is_foreground(window: &Window) -> bool {
+    #[cfg(windows)]
+    // SAFETY: вызов без аргументов.
+    unsafe {
+        win::GetForegroundWindow() == native(window)
+    }
+    #[cfg(not(windows))]
+    window.is_focused()
+}
+
+fn set_region(hwnd: *mut std::ffi::c_void, x: i32, y: i32, w: i32, h: i32, r: i32) {
+    #[cfg(windows)]
+    // SAFETY: hwnd — живое окно этого потока; область переходит окну, а при отказе удаляется.
+    unsafe {
+        let rgn = win::CreateRoundRectRgn(x, y, x + w + 1, y + h + 1, r * 2, r * 2);
+        if win::SetWindowRgn(hwnd, rgn, 1) == 0 {
+            win::DeleteObject(rgn);
+        }
+    }
+    #[cfg(not(windows))]
+    let _ = (hwnd, x, y, w, h, r);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn state_from_page_and_frame() {
+        let s = parse_state(r#"{"m":[1,1,0,"Ролик",5,4,""],"f":""}"#).unwrap();
+        assert_eq!(s, Seen { paused: true, ended: false, title: "Ролик".into(), frame: false });
+        let f = parse_state(r#"{"m":[0],"f":"m|0|1|7|4"}"#).unwrap();
+        assert!(!f.paused && f.ended && f.frame);
+        assert!(parse_state(r#"{"m":[0],"f":""}"#).is_none());
+        assert!(parse_state("null").is_none());
+    }
+
+    #[test]
+    fn probe() {
+        assert_eq!(parse_probe(r#"{"m":[1],"f":""}"#), Some(false));
+        assert_eq!(parse_probe(r#"{"m":[0],"f":"m|0|0|1|4"}"#), Some(true));
+        assert_eq!(parse_probe(r#"{"m":[0],"f":"m|1|0|1|4"}"#), None);
+    }
+
+    #[test]
+    fn island_shape() {
+        assert_eq!(shape(0.0), PILL);
+        assert_eq!(shape(1.0), CARD);
+    }
+}

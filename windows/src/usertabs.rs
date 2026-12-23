@@ -1,3 +1,5 @@
+// Версия: 1.5 (24.12) — для острова видео (island.rs): скрипт кадров, выполнение скриптов во вкладке, переезд вкладки в плавающее окно
+// и обратно, кнопки этого окна (Cmd::Overlay). Откат: usertabs.rs 1.4.
 // Версия: 1.4 (24.12) — кнопка «во весь экран» в плеере сайта: видео на весь монитор, без заголовка окна, вкладок и кнопок приложения. Откат: usertabs.rs 1.3, fullscreen.rs 1.1, main.rs 1.19.
 // Версия: 1.3 (24.12) — сайты масштабируются щипком тачпада и Ctrl+колесом. Откат: usertabs.rs 1.2.
 // Версия: 1.2 (21.12) — на сайтах не видно полос прокрутки (holes::NO_SCROLLBAR_SCRIPT). Откат: usertabs.rs 1.1.
@@ -78,6 +80,8 @@ pub enum Cmd {
     Poll(String),
     /// Сайт вошёл в полный экран (плеер) или вышел из него.
     Full(String, bool),
+    /// Кнопка плавающего окна видео, нарисованная в самой странице (island.rs).
+    Overlay(String, String),
 }
 
 #[derive(Default)]
@@ -215,6 +219,8 @@ impl UtabBridge {
             send: Arc::clone(&self.send),
             full: false,
             full_size: None,
+            containers: HashMap::new(),
+            floating: None,
         }
     }
 }
@@ -243,9 +249,90 @@ pub struct Panel {
     full: bool,
     /// Размер окна, под который вкладка растянута сейчас (None — стоит на своём месте в странице).
     full_size: Option<(u32, u32)>,
+    /// id вкладки -> окно-контейнер её WebView2 (переезжает в плавающее окно и обратно).
+    containers: HashMap<String, usize>,
+    /// Вкладка, чей контейнер сейчас в плавающем окне, и размер, под который он растянут.
+    floating: Option<(String, std::cell::Cell<(u32, u32)>)>,
 }
 
 impl Panel {
+    pub fn current(&self) -> Option<&str> {
+        self.current.as_deref()
+    }
+
+    fn is_floating(&self, id: &str) -> bool {
+        self.floating.as_ref().is_some_and(|f| f.0 == id)
+    }
+
+    pub fn eval(&self, id: &str, code: &str) {
+        if let Some(v) = self.views.get(id) {
+            let _ = v.evaluate_script(code);
+        }
+    }
+
+    pub fn eval_result(&self, id: &str, code: &str, done: impl Fn(String) + Send + 'static) {
+        if let Some(v) = self.views.get(id) {
+            let _ = v.evaluate_script_with_callback(code, done);
+        }
+    }
+
+    /// Имя сайта открытой страницы без «www.».
+    pub fn host(&self, id: &str) -> String {
+        let url = self.views.get(id).and_then(|v| v.url().ok()).unwrap_or_default();
+        let host = url.split("//").nth(1).and_then(|s| s.split('/').next()).unwrap_or("");
+        host.strip_prefix("www.").unwrap_or(host).to_string()
+    }
+
+    pub fn title(&self, id: &str) -> String {
+        let t = self.shared.lock().pages.get(id).map(|p| p.title.clone()).unwrap_or_default();
+        if t.is_empty() {
+            "Видео".to_string()
+        } else {
+            t
+        }
+    }
+
+    /// Переселить вкладку в окно `parent` (плавающее видео).
+    pub fn attach_to(&mut self, _window: &tao::window::Window, id: &str, parent: *mut std::ffi::c_void) -> bool {
+        let Some(&child) = self.containers.get(id) else { return false };
+        if !self.views.contains_key(id) || !set_parent(child, parent as usize) {
+            return false;
+        }
+        self.floating = Some((id.to_string(), std::cell::Cell::new((0, 0))));
+        true
+    }
+
+    /// Растянуть переселённую вкладку на всё плавающее окно; true — размер изменился.
+    pub fn fill(&self, id: &str, w: u32, h: u32) -> bool {
+        let Some((fid, size)) = &self.floating else { return false };
+        if fid != id || size.get() == (w, h) {
+            return false;
+        }
+        let Some(v) = self.views.get(id) else { return false };
+        size.set((w, h));
+        let _ = v.set_bounds(to_wry(Rect { x: 0.0, y: 0.0, w: w as f64, h: h as f64 }));
+        true
+    }
+
+    /// Вернуть вкладку из плавающего окна: на своё место, если она открыта, иначе за край.
+    pub fn detach(&mut self, window: &tao::window::Window, id: &str) {
+        if !self.is_floating(id) {
+            return;
+        }
+        self.floating = None;
+        if let Some(&child) = self.containers.get(id) {
+            set_parent(child, main_handle(window));
+        }
+        if let (Some(v), Some(r)) = (self.views.get(id), self.rect) {
+            if self.current.as_deref() == Some(id) {
+                let _ = v.set_bounds(to_wry(r));
+                self.cut(window);
+            } else {
+                let _ = v.set_bounds(to_wry(offscreen(r)));
+            }
+        }
+    }
+
     pub fn apply(&mut self, window: &tao::window::Window, cmd: Cmd) {
         match cmd {
             Cmd::Show(id, home, r) => self.show(window, id, &home, r),
@@ -271,8 +358,10 @@ impl Panel {
                     self.full_size = None;
                 }
                 self.views.remove(&id);
+                self.containers.remove(&id);
             }
             Cmd::Poll(id) => self.poll(&id),
+            Cmd::Overlay(..) => {} // разбирает island.rs (main.rs)
             Cmd::Full(id, on) => {
                 if self.current.as_deref() == Some(id.as_str()) {
                     self.full = on;
@@ -311,6 +400,10 @@ impl Panel {
         if !self.full && self.full_size.is_none() {
             return;
         }
+        if self.current.as_deref().is_some_and(|id| self.is_floating(id)) {
+            self.full_size = None;
+            return;
+        }
         let Some(r) = self.rect else { return };
         let Some(v) = self.current.as_ref().and_then(|id| self.views.get(id)) else { return };
         if self.full {
@@ -332,6 +425,9 @@ impl Panel {
         self.full_size = None;
         let Some(id) = self.current.take() else { return };
         self.poll(&id);
+        if self.is_floating(&id) {
+            return;
+        }
         if let (Some(v), Some(r)) = (self.views.get(&id), self.rect) {
             let _ = v.set_bounds(to_wry(offscreen(r)));
         }
@@ -356,6 +452,10 @@ impl Panel {
         self.shared.lock().pages.insert(id.clone(), Page::default());
         match self.create(window, &id, &url, r) {
             Ok(v) => {
+                if let Some(h) = container_of(&v) {
+                    self.containers.insert(id.clone(), h);
+                }
+                add_frames_script(&v);
                 self.views.insert(id, v);
                 self.cut(window);
             }
@@ -369,7 +469,7 @@ impl Panel {
 
     /// Вырезать окна в той вкладке, что сейчас на экране.
     fn cut(&self, window: &tao::window::Window) {
-        if self.full_size.is_some() {
+        if self.full_size.is_some() || self.current.as_deref().is_some_and(|id| self.is_floating(id)) {
             return;
         }
         if let (Some(r), true) = (self.rect, self.current.as_ref().is_some_and(|id| self.views.contains_key(id))) {
@@ -380,7 +480,15 @@ impl Panel {
     fn create(&mut self, window: &tao::window::Window, id: &str, url: &str, r: Rect) -> Result<WebView, String> {
         let (loaded, titled) = (Arc::clone(&self.shared), Arc::clone(&self.shared));
         let (id_loaded, id_titled) = (id.to_string(), id.to_string());
+        let overlay = Arc::clone(&self.send);
+        let id_overlay = id.to_string();
         WebViewBuilder::with_web_context(&mut self.context)
+            // только кнопки плавающего окна видео: любое другое сообщение страницы отбрасывается здесь и в island.rs
+            .with_ipc_handler(move |req: wry::http::Request<String>| {
+                if let Some(cmd) = req.body().strip_prefix("ltv:").filter(|c| c.len() <= 16) {
+                    overlay(Cmd::Overlay(id_overlay.clone(), cmd.to_string()));
+                }
+            })
             .with_bounds(to_wry(r))
             .with_devtools(true)
             .with_clipboard(true)
@@ -411,6 +519,75 @@ impl Panel {
             })
     }
 }
+
+/// Окно-контейнер, в котором wry держит дочернюю WebView2.
+#[cfg(windows)]
+fn container_of(view: &WebView) -> Option<usize> {
+    use wry::WebViewExtWindows;
+    // SAFETY: вызов COM в потоке окна, где создана эта WebView2.
+    unsafe {
+        let mut h = Default::default();
+        view.controller().ParentWindow(&mut h).ok()?;
+        Some(h.0 as usize)
+    }
+}
+
+#[cfg(not(windows))]
+fn container_of(_: &WebView) -> Option<usize> {
+    None
+}
+
+#[cfg(windows)]
+fn set_parent(child: usize, parent: usize) -> bool {
+    #[link(name = "user32")]
+    extern "system" {
+        fn SetParent(child: *mut std::ffi::c_void, parent: *mut std::ffi::c_void) -> *mut std::ffi::c_void;
+        fn SetWindowRgn(hwnd: *mut std::ffi::c_void, rgn: *mut std::ffi::c_void, redraw: i32) -> i32;
+    }
+    // SAFETY: оба окна принадлежат потоку окна и живы, пока жива Panel.
+    unsafe {
+        let child = child as *mut std::ffi::c_void;
+        SetWindowRgn(child, std::ptr::null_mut(), 1); // вырезы под кнопки приложения в другом окне не нужны
+        !SetParent(child, parent as *mut std::ffi::c_void).is_null()
+    }
+}
+
+#[cfg(not(windows))]
+fn set_parent(_: usize, _: usize) -> bool {
+    false
+}
+
+#[cfg(windows)]
+fn main_handle(window: &tao::window::Window) -> usize {
+    use tao::platform::windows::WindowExtWindows;
+    window.hwnd() as usize
+}
+
+#[cfg(not(windows))]
+fn main_handle(_: &tao::window::Window) -> usize {
+    0
+}
+
+/// Скрипт во все кадры, в том числе чужих сайтов: обычный initialization script wry работает только в самой странице.
+#[cfg(windows)]
+fn add_frames_script(view: &WebView) {
+    use webview2_com::AddScriptToExecuteOnDocumentCreatedCompletedHandler;
+    use wry::WebViewExtWindows;
+
+    let script = windows_core::HSTRING::from(crate::island::frames_script());
+    // SAFETY: вызовы COM в потоке окна, где создана эта WebView2.
+    let _ = unsafe {
+        (|| -> windows_core::Result<()> {
+            view.controller().CoreWebView2()?.AddScriptToExecuteOnDocumentCreated(
+                &script,
+                &AddScriptToExecuteOnDocumentCreatedCompletedHandler::create(Box::new(|_, _| Ok(()))),
+            )
+        })()
+    };
+}
+
+#[cfg(not(windows))]
+fn add_frames_script(_: &WebView) {}
 
 /// Плеер сайта просит полный экран: сама дочерняя WebView2 растягивает видео только внутри себя, остальное делает приложение.
 #[cfg(windows)]

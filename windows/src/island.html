@@ -1,0 +1,62 @@
+<!doctype html>
+<meta charset="utf-8">
+<style>
+html,body{margin:0;width:440px;height:150px;overflow:hidden;background:#000;color:#fff;font:400 16px "Segoe UI",sans-serif;user-select:none;cursor:default}
+svg{display:block;cursor:pointer}
+#pill,#card{position:absolute;transition:opacity .2s}
+#pill{left:175px;top:3px;width:90px;height:39px;cursor:pointer;z-index:2}
+#pill svg{position:absolute;left:11px;top:8px;width:23px;height:23px}
+#card{left:15.5px;top:48px;width:409px;height:94px;opacity:0;pointer-events:none;cursor:pointer}
+.open #card{opacity:1;pointer-events:auto}
+.open #pill{opacity:0;pointer-events:none}
+#card>svg{position:absolute;top:18px;width:58px;height:58px}
+#mode{left:18px}#play{right:89px}#stop{right:18px}
+#txt{position:absolute;left:88px;top:21px;width:165px;white-space:nowrap}
+#txt div{overflow:hidden;text-overflow:ellipsis}
+#title{font-size:19.8px;line-height:28px}
+#sub{font-size:15.6px;line-height:22px;color:#8a8a8a}
+#bar{position:absolute;left:171px;bottom:4px;width:67px;height:3.5px;border-radius:2px;background:#3a3a3a}
+</style>
+<div id="pill"><svg viewBox="0 0 96 96"><circle cx="48" cy="48" r="48" fill="#7f00ff"/><rect x="24" y="31" width="48" height="34" rx="8" fill="#fff"/><path d="M41 39V57L57 48Z" fill="#7f00ff"/></svg></div>
+<div id="card">
+<svg id="mode" viewBox="0 0 96 96"></svg>
+<div id="txt"><div id="title"></div><div id="sub"></div></div>
+<svg id="play" viewBox="0 0 96 96"></svg>
+<svg id="stop" viewBox="0 0 96 96"><circle cx="48" cy="48" r="48" fill="#2a2a2a"/><path d="M32 32L64 64M64 32L32 64" stroke="#fff" stroke-width="8" stroke-linecap="round"/></svg>
+<div id="bar"></div>
+</div>
+<script>
+var $=function(id){return document.getElementById(id);};
+function send(s){window.ipc.postMessage(s);}
+var SCREEN='<circle cx="48" cy="48" r="48" fill="#7f00ff"/>';
+window.LT={
+  set:function(s){
+    $("title").textContent=s.title;
+    $("sub").textContent=(s.site?s.site+" · ":"")+(s.playing?"играет":"пауза");
+    $("play").innerHTML='<circle cx="48" cy="48" r="48" fill="#2a2a2a"/>'+(s.playing
+      ?'<rect x="33" y="29" width="11" height="38" rx="3" fill="#fff"/><rect x="52" y="29" width="11" height="38" rx="3" fill="#fff"/>'
+      :'<path d="M38 28V68L70 48Z" fill="#fff"/>');
+    $("mode").innerHTML=SCREEN+(s.float
+      ?'<rect x="24" y="30" width="48" height="36" rx="7" fill="none" stroke="#fff" stroke-width="4"/><rect x="45" y="46" width="23" height="16" rx="4" fill="#fff"/>'
+      :'<rect x="24" y="31" width="48" height="34" rx="8" fill="#fff"/><path d="M41 39V57L57 48Z" fill="#7f00ff"/>');
+  },
+  open:function(on){document.body.classList.toggle("open",on);}
+};
+var hold=null,held=false;
+$("pill").onpointerdown=function(e){
+  if(e.button)return;
+  held=false;
+  hold=setTimeout(function(){held=true;send("hold");},700);
+};
+$("pill").onpointerup=function(e){
+  if(hold===null)return;
+  clearTimeout(hold);hold=null;
+  if(!held)send("pill");
+};
+$("pill").onpointerleave=function(){clearTimeout(hold);hold=null;};
+function btn(id,cmd){$(id).addEventListener("click",function(e){e.stopPropagation();send(cmd);});}
+btn("mode","mode");btn("play","toggle");btn("stop","close");
+$("card").onclick=function(){send("open");};
+document.oncontextmenu=function(){return false;};
+send("ready");
+</script>
