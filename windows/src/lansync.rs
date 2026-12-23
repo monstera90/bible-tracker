@@ -30,6 +30,7 @@ use serde_json::{json, Value};
 use crate::lanwire::{self, Realm};
 use crate::taskfiles::TaskFileStore;
 
+// 1.2 (23.12) — Wi-Fi в приоритете: адрес из своей локальной подсети не вытесняется адресом похуже (VPN и т.п.); CGNAT-адреса не публикуются.
 // 1.1 (22.12) — прямая передача файлов задач (как LanFetch.kt): `/lan/rawfile` {id, o, n}, ответ — 8 байт «размер» + байты куска.
 const RAW_PATH: &str = "/lan/rawfile";
 const RAW_CHUNK: u64 = 4 * 1024 * 1024;
@@ -96,6 +97,22 @@ pub mod logic {
     /// Первый адрес подсети (x.x.x.1): вместо шлюза из DHCP, которого у Windows без WinAPI не узнать.
     pub fn first_host(ip: [u8; 4], prefix: u32) -> [u8; 4] {
         ((u32::from_be_bytes(ip) & mask_of(prefix)) | 1).to_be_bytes()
+    }
+
+    /// Адрес CGNAT (100.64.0.0/10): мобильные операторы и VPN-сети вроде Tailscale.
+    pub fn is_cgnat(ip: [u8; 4]) -> bool {
+        ip[0] == 100 && (64..=127).contains(&ip[1])
+    }
+
+    /// Насколько хорош адрес устройства (как LanLogic.rankOf в Android): 3 — 192.168.x.x в нашей подсети, 2 — другой адрес нашей подсети, 0 — остальное.
+    pub fn rank_of(ip: [u8; 4], locals: &[([u8; 4], u32)]) -> u8 {
+        if is_cgnat(ip) || !locals.iter().any(|(a, p)| same_subnet(*a, ip, *p)) {
+            0
+        } else if ip[0] == 192 && ip[1] == 168 {
+            3
+        } else {
+            2
+        }
     }
 
     /// Подходит ли адрес для связи по локальной сети: не пустой IPv4 и не «сам на себя».
@@ -224,7 +241,7 @@ fn local_addrs() -> Vec<LocalAddr> {
         if let if_addrs::IfAddr::V4(v4) = &iface.addr {
             let ip = v4.ip.octets();
             let prefix = u32::from(v4.netmask).count_ones();
-            if logic::usable_local_v4(ip) && (8..=30).contains(&prefix) && !out.iter().any(|a| a.ip == ip) {
+            if logic::usable_local_v4(ip) && !logic::is_cgnat(ip) && (8..=30).contains(&prefix) && !out.iter().any(|a| a.ip == ip) {
                 out.push(LocalAddr { ip, prefix });
             }
         }
@@ -705,6 +722,17 @@ impl LanSync {
         }
         let key = logic::peer_key(realm, id);
         let now = Instant::now();
+        // тот же сосед слышен и по Wi-Fi, и по другому пути: пока Wi-Fi-адрес жив, худший его не вытесняет
+        let current = lock(&self.peers).get(&key).map(|p| (p.ip.clone(), p.seen));
+        if let Some((old_ip, seen)) = current {
+            if old_ip != ip && now.duration_since(seen) <= Duration::from_millis(PEER_FRESH_MS) {
+                let locals: Vec<([u8; 4], u32)> = local_addrs().iter().map(|a| (a.ip, a.prefix)).collect();
+                let rank = |s: &str| s.parse::<Ipv4Addr>().map(|a| logic::rank_of(a.octets(), &locals)).unwrap_or(0);
+                if rank(ip) < rank(&old_ip) {
+                    return;
+                }
+            }
+        }
         self.remember_known(&key, ip, port);
         let mut notify = false;
         let mut is_new = false;
@@ -1172,6 +1200,15 @@ mod tests {
         assert_eq!(logic::first_host([192, 168, 43, 77], 24), [192, 168, 43, 1]);
         assert_eq!(logic::mask_of(0), 0);
         assert_eq!(logic::mask_of(32), u32::MAX);
+    }
+
+    #[test]
+    fn wifi_address_ranks_higher() {
+        let locals = [([192, 168, 1, 5], 24), ([10, 8, 0, 2], 24)];
+        assert_eq!(logic::rank_of([192, 168, 1, 7], &locals), 3);
+        assert_eq!(logic::rank_of([10, 8, 0, 3], &locals), 2);
+        assert_eq!(logic::rank_of([10, 99, 0, 3], &locals), 0);
+        assert_eq!(logic::rank_of([100, 70, 1, 1], &locals), 0);
     }
 
     #[test]

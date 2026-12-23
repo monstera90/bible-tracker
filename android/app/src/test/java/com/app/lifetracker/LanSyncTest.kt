@@ -164,4 +164,15 @@ class LanSyncTest {
     }
 
     @Test fun keepWindowEnd() = assertEquals(1_000_000L + LanKeepLogic.AFTER_MS, LanKeepLogic.windowEnd(1_000_000L))
+
+    @Test
+    fun wifiAddressRanksHigher() {
+        val locals = listOf(Pair(ip(192, 168, 1, 5), 24))
+        assertEquals(3, LanLogic.rankOf(ip(192, 168, 1, 7), locals))
+        assertEquals(0, LanLogic.rankOf(ip(10, 20, 30, 40), locals))
+        assertTrue(LanLogic.isLanInterface("wlan0"))
+        assertTrue(LanLogic.isLanInterface("ap0"))
+        assertFalse(LanLogic.isLanInterface("rmnet_data0"))
+        assertFalse(LanLogic.isLanInterface("tun0"))
+    }
 }

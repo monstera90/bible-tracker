@@ -1,4 +1,6 @@
 package com.app.lifetracker
+// Версия: 2.2 (23.12) — Wi-Fi в приоритете: мобильные и VPN-интерфейсы не участвуют в поиске и не попадают в подсказки; адрес из своей Wi-Fi-подсети
+// не вытесняется адресом похуже; сокет не привязывается к мобильной сети или VPN. Откат: LanSync.kt 2.1.
 // Версия: 2.1 (22.12) — прямая передача файлов задач ([LanFetch]): `/lan/rawfile` обслуживается без страницы; ожидание соединения 6 с. Откат: LanSync.kt 2.0.
 // Версия: 2.0 (18.12) — структурная правка: две области связи. Кроме устройств своего аккаунта (ключ от кода синхронизации) оболочка находит и принимает участников
 // ОБЩИХ ЗАДАЧ: у них разные коды аккаунта, поэтому их ключ связи строится на коде группы ([LanWire.groupKey]); код группы сообщает страница ([setGroup], мост `lanGroup`).
@@ -31,6 +33,7 @@ package com.app.lifetracker
 import android.content.Context
 import android.net.ConnectivityManager
 import android.net.Network
+import android.net.NetworkCapabilities
 import android.net.wifi.WifiManager
 import org.json.JSONArray
 import org.json.JSONObject
@@ -98,6 +101,27 @@ object LanLogic {
     /** Какие пути можно в какой области: участнику группы — только групповые каналы, устройству аккаунта — любые, кроме групповых. */
     fun pathAllowed(realm: String, path: String): Boolean =
         if (realm == LanWire.REALM_GROUP) isGroupPath(path) else !path.startsWith("/lan/grp")
+
+    private val NOT_LAN_PREFIXES = listOf("rmnet", "r_rmnet", "rev_rmnet", "ccmni", "ccinet", "pdp", "ppp", "tun", "tap", "wg", "ipsec", "clat", "v4-", "dummy", "seth")
+
+    /** Интерфейс локальной сети (Wi-Fi, точка доступа, Ethernet, USB-модем): не мобильные данные и не VPN. */
+    fun isLanInterface(name: String): Boolean {
+        val n = name.lowercase()
+        return NOT_LAN_PREFIXES.none { n.startsWith(it) }
+    }
+
+    /**
+     * Насколько хорош адрес устройства: 3 — 192.168.x.x в нашей локальной подсети, 2 — другой адрес нашей локальной подсети,
+     * 0 — всё остальное (через маршрутизацию, VPN, мобильную сеть). [locals] — пары «наш адрес, префикс».
+     */
+    fun rankOf(ip: ByteArray, locals: List<Pair<ByteArray, Int>>): Int {
+        if (ip.size != 4) return 0
+        val b0 = ip[0].toInt() and 0xFF
+        val b1 = ip[1].toInt() and 0xFF
+        if (b0 == 100 && b1 in 64..127) return 0 // CGNAT и VPN-сети вроде Tailscale
+        if (locals.none { sameSubnet(it.first, ip, it.second) }) return 0
+        return if (b0 == 192 && b1 == 168) 3 else 2
+    }
 
     /** Подходит ли адрес для связи по локальной сети: не пустой IPv4 и не «сам на себя». */
     fun usableLocalV4(ip: ByteArray): Boolean {
@@ -416,6 +440,8 @@ object LanSync {
         return try {
             val cm = ctx.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
             for (n in cm.allNetworks) {
+                val caps = cm.getNetworkCapabilities(n)
+                if (caps != null && (caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN) || caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR))) continue
                 val lp = cm.getLinkProperties(n) ?: continue
                 for (la in lp.linkAddresses) {
                     val a = la.address
@@ -444,8 +470,10 @@ object LanSync {
         if (id == deviceId) return
         val key = LanLogic.peerKey(realm, id)
         val now = System.currentTimeMillis()
-        rememberKnown(key, ip, port)
         val old = peers[key]
+        // тот же сосед слышен и по Wi-Fi, и по другому пути: пока Wi-Fi-адрес жив, худший его не вытесняет
+        if (old != null && old.ip != ip && now - old.seen <= PEER_FRESH_MS && rankIp(ip) < rankIp(old.ip)) return
+        rememberKnown(key, ip, port)
         if (old == null) {
             peers[key] = Peer(key, id, realm, ip, port, now)
             log("найдено устройство $key по адресу $ip:$port")
@@ -458,6 +486,12 @@ object LanSync {
             old.seen = now
             if (changed || wasStale) notifyPeers()
         }
+    }
+
+    private fun rankIp(ip: String): Int = try {
+        LanLogic.rankOf(InetAddress.getByName(ip).address, localAddrs().map { Pair(it.ip.address, it.prefix) })
+    } catch (e: Exception) {
+        0
     }
 
     private fun notifyPeers() {
@@ -630,7 +664,7 @@ object LanSync {
             val en = NetworkInterface.getNetworkInterfaces() ?: return out
             while (en.hasMoreElements()) {
                 val ni = en.nextElement()
-                if (!ni.isUp || ni.isLoopback || ni.isVirtual) continue
+                if (!ni.isUp || ni.isLoopback || ni.isVirtual || !LanLogic.isLanInterface(ni.name)) continue
                 for (ia in ni.interfaceAddresses) {
                     val a = ia.address
                     if (a is Inet4Address && LanLogic.usableLocalV4(a.address)) {

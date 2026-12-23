@@ -1,6 +1,7 @@
 /* ===========================================================================
    my.js
    Основная логика приложения «График чтения Библии»
+    Версия: 201.12 (23.12) — Wi-Fi в приоритете: когда своё устройство видно рядом, картинки и файлы из облака сначала ждут передачи по Wi-Fi (до 90 с) и только потом качаются через интернет. Нужны lansync.js 3.3, sw.js, новые APK и exe. Откат: my.js 201.11.
     Версия: 201.11 (23.12) — тёмные темы: белые меню, окна и поля берут цвет темы.
     Версия: 201.10 (23.12) — галочка «Временно отключить синхронизацию через интернет-соединение» (настройки → Синхронизация): синхронизация только по Wi-Fi, обновления не приходят сами, кнопка «Проверить обновления» работает. Нужны sw.js, новые APK и exe. Откат: my.js 201.9.
     Версия: 201.9 (22.12) — вкладка «Трафик» (set2s_22, traffic.js). Нужны index.html, sw.js, новые APK и exe. Откат: my.js 201.8.
@@ -15369,6 +15370,7 @@
           // приложения на нестабильной сети. Используем тот же бэкофф-хэлпер и то же хранилище, что
           // и заливка — просто с другим префиксом ключа ("dl:"), чтобы не путать счётчики попыток
           // скачивания и заливки одного и того же хэша.
+          if(lanFirstDefer(kind, hash)) return null; // 201.12: сначала Wi-Fi
           var downloadBackoffKey = "dl:" + kind + ":" + hash;
           if(uploadBackoffShouldSkip(downloadBackoffKey)){
             if(window.Debug) window.Debug.log("syncFileRegistry(\"" + kind + "\"): докачка hash=" + hash + " (name=" + (entry.name || "?") + ") отложена бэкоффом — недавняя попытка не завершилась (сеть/blob_not_found), пропускаю до следующего окна");
@@ -34257,6 +34259,32 @@ try{ if(localStorage.getItem("qrWidgets_v1") || stateHasWidgets()){ ensureItemCa
       }
       setTimeout(tick, 200);
     });
+  }
+  // ---------- Wi-Fi раньше интернета ----------
+  // Своё устройство рядом и сверка с ним проходит — файл из облака ждёт: сначала просим его по Wi-Fi. Не пришёл за LAN_FIRST_WAIT_MS — качаем из облака.
+  var LAN_FIRST_WAIT_MS = 90000;
+  var LAN_FIRST_PEER_FRESH_MS = 3 * 60000;
+  var lanFirstSince = {};          // вид:хэш → когда впервые отложили
+  var lanFirstTimers = {};         // вид → таймер повторной сверки реестра
+  function lanFirstDefer(kind, hash){
+    try{
+      if(!LAN_FILE_KINDS[kind] || !lanSyncCtl || !hasLanSyncBridge() || !isLanSyncEnabled()) return false;
+      if((kind === "tvideo" && !getLanVideoEnabled()) || (kind === "tfile" && !getLanFilesEnabled())) return false;
+      var st = lanSyncCtl.getStatus(), now = Date.now();
+      if(!st || !st.running || (st.peers - st.groupPeers) <= 0 || now - st.lastOkAt > LAN_FIRST_PEER_FRESH_MS) return false;
+      var key = kind + ":" + hash;
+      if(!lanFirstSince[key]) lanFirstSince[key] = now;
+      var left = LAN_FIRST_WAIT_MS - (now - lanFirstSince[key]);
+      if(left <= 0) return false;
+      lanSyncCtl.want();
+      if(!lanFirstTimers[kind]){
+        lanFirstTimers[kind] = setTimeout(function(){
+          delete lanFirstTimers[kind];
+          syncFileRegistry(kind, null, {force: true});
+        }, left + 1000);
+      }
+      return true;
+    }catch(e){ return false; }
   }
   function lanFileChannelsFor(LC, kind, isHash, safeName, verify, enabledFn, onChanged){
     return LC.fileChannels({
