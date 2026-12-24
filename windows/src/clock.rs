@@ -1,4 +1,5 @@
-// Версия: 1.0 (24.12) — плавающие часы Windows. Повторяет Android (FloatingClock.kt, FloatingClockService.kt, IslandMerge.kt):
+// Версия: 1.1 (24.12)
+// Плавающие часы Windows. Повторяет Android (FloatingClock.kt, FloatingClockService.kt, IslandMerge.kt):
 // маленькое окно поверх всех (и панели задач), 11 стилей (clock.js), перетаскивание, размер щипком/колесом, фиксация,
 // стиль «Остров» слипается с капсулой острова видео. Настройки — только этого компьютера (clock.json), не синхронизируются.
 // Отличия от Android: системные часы Windows внизу справа, поэтому место по умолчанию и место фиксации — там.
@@ -196,6 +197,8 @@ pub struct Clock {
     view: Option<View>,
     /// Размер плашки в CSS-пикселях, присланный страницей.
     size: Option<(f64, f64)>,
+    /// Стиль стоящей сейчас плашки.
+    style: i64,
     pos: (i32, i32),
     drag_from: Option<(i32, i32)>,
     pinch_from: i64,
@@ -205,7 +208,7 @@ pub struct Clock {
 
 impl Clock {
     pub fn new(bridge: Arc<ClockBridge>, base: &Path) -> Clock {
-        Clock { bridge, dir: base.join("clock"), view: None, size: None, pos: (0, 0), drag_from: None, pinch_from: SIZE_MIN, merged: 0, raised: Instant::now() }
+        Clock { bridge, dir: base.join("clock"), view: None, size: None, style: 0, pos: (0, 0), drag_from: None, pinch_from: SIZE_MIN, merged: 0, raised: Instant::now() }
     }
 
     pub fn owns(&self, id: WindowId) -> bool {
@@ -354,16 +357,17 @@ impl Clock {
         let island = c.style == STYLE_ISLAND;
         let saved = if island { c.island_x.map(|x| (x, 0)) } else { c.pos };
         let saved = saved.filter(|_| !c.locked);
-        let probe = saved.unwrap_or((0, 0));
+        // щипок и колесо: размер меняется вокруг центра плашки (resizeInPlace на Android); смена стиля ставит на сохранённое место
+        let grow = self.size.filter(|&s| s != (w, h) && self.style == c.style && !c.locked).map(|(ow, oh)| (ow - w, oh - h));
+        let probe = if grow.is_some() { self.pos } else { saved.unwrap_or((0, 0)) };
         let Some((mx, my, mw, mh, k)) = Self::monitor(&v.window, probe.0 + 1, probe.1 + 1) else { return };
         let (pw, ph) = ((w * k).ceil() as i32, (h * k).ceil() as i32);
-        // смена размера идёт вокруг центра плашки
-        let grow = self.size.filter(|&s| s != (w, h) && saved.is_some()).map(|(ow, oh)| (((ow - w) * k / 2.0) as i32, ((oh - h) * k / 2.0) as i32));
         let gap = (10.0 * k) as i32;
-        let (mut x, mut y) = match saved {
-            Some((x, y)) => (x, y),
-            None if island => (mx + gap, 0),
-            None => {
+        let (x, y) = match (grow, saved) {
+            (Some((dw, dh)), _) => (self.pos.0 + (dw * k / 2.0) as i32, self.pos.1 + (dh * k / 2.0) as i32),
+            (None, Some(p)) => p,
+            (None, None) if island => (mx + gap, 0),
+            (None, None) => {
                 // над системными часами: по середине высоты панели задач справа
                 let bottom = work_bottom().filter(|&b| b > my && b < my + mh);
                 let y = match bottom {
@@ -373,15 +377,10 @@ impl Clock {
                 (mx + mw - pw - gap, y)
             }
         };
-        if let Some((dx, dy)) = grow {
-            x += dx;
-            y += dy;
-        }
-        if island {
-            y = my + (3.0 * k).round() as i32;
-        }
+        let y = if island { my + (3.0 * k).round() as i32 } else { y };
         self.pos = (x.clamp(mx, (mx + mw - pw).max(mx)), y.clamp(my, (my + mh - ph).max(my)));
         self.size = Some((w, h));
+        self.style = c.style;
         v.window.set_inner_size(PhysicalSize::new(pw as u32, ph as u32));
         v.window.set_outer_position(PhysicalPosition::new(self.pos.0, self.pos.1));
         if grow.is_some() {
