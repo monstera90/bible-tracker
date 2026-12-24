@@ -17,6 +17,7 @@
 
     Версия: 201.14 (23.12) — вкладка «Отложенные загрузки» (set2s_23, deferred.js). Нужны index.html, sw.js, новые APK и exe. Откат: my.js 201.13.
 
+    Версия: 201.14 (24.12) — Windows: цвет темы передаётся оболочке (setThemeColor), без белой вспышки в тёмной теме: фон WebView сайта берёт цвет темы. Откат: my.js 201.13.
     Версия: 201.13 (23.12)
     Версия: 201.12 (23.12) — Wi-Fi в приоритете: когда своё устройство видно рядом, картинки и файлы из облака сначала ждут передачи по Wi-Fi (до 90 с) и только потом качаются через интернет. Нужны lansync.js 3.3, sw.js, новые APK и exe. Откат: my.js 201.11.
     Версия: 201.11 (23.12) — тёмные темы: белые меню, окна и поля берут цвет темы.
@@ -2971,6 +2972,10 @@
       if(window.LifeTrackerNative && typeof window.LifeTrackerNative.setStatusBarColor !== "undefined"){
         window.LifeTrackerNative.setStatusBarColor(wood);
       }
+    }catch(e){}
+    // Windows-клиент: по цвету темы оболочка красит фон вкладок «Claude» и «Интернет» (старый exe метод отклонит).
+    try{
+      if(window.LifeTrackerWin) window.LifeTrackerWin.call("setThemeColor", [wood]).catch(function(){});
     }catch(e){}
     try{ pushQuickTaskTheme(); }catch(e){}
   }

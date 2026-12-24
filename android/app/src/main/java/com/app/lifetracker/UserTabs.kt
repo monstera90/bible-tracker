@@ -1,4 +1,5 @@
 package com.app.lifetracker
+// Версия: 10.2 (24.12) — без белой вспышки в тёмной теме: фон WebView сайта берёт цвет темы (SiteBackdrop). Откат: UserTabs.kt 10.1.
 // Версия: 10.1 (24.12)
 // Версия: 10.0 (16.12) — класс `HoleRect`: у «окна» может быть своё скругление. Откат: UserTabs.kt 9.8.
 // Версия: 9.8 (16.12) — «Отдельный вход недоступен…» — верхним тостом страницы. Откат: UserTabs.kt 9.7.
@@ -68,6 +69,22 @@ import kotlin.math.floor
 import kotlin.math.roundToInt
 
 /** «Окно» со своим скруглением (px) — под плашки, у которых оно не такое, как у кнопок. */
+/**
+ * Фон WebView сайтов («Интернет» и «Claude») до первой отрисовки: в тёмной теме — цвет темы, в светлой — белый.
+ * Цвет темы — запомненный MainActivity (boot_ui / backdrop_color). Порог 0.035: шапки тёмных тем темнее, светлых — светлее.
+ */
+internal object SiteBackdrop {
+    fun color(ctx: Context): Int {
+        val c = try { ctx.getSharedPreferences("boot_ui", Context.MODE_PRIVATE).getInt("backdrop_color", -1) } catch (e: Exception) { -1 }
+        return if (androidx.core.graphics.ColorUtils.calculateLuminance(c) < 0.035) c else -1 // -1 = белый
+    }
+
+    /** Загруженной странице без своего фона возвращает белый: иначе чёрный текст оказался бы на тёмной подложке. */
+    const val FILL_JS = "(function(){var d=document.documentElement,b=document.body;if(!d||!b)return;" +
+        "function n(e){var s=getComputedStyle(e);return s.backgroundColor==='rgba(0, 0, 0, 0)'&&s.backgroundImage==='none'}" +
+        "if(String(getComputedStyle(d).colorScheme).indexOf('dark')<0&&n(d)&&n(b))d.style.backgroundColor='#fff'})()"
+}
+
 internal class HoleRect(box: RectF, val corner: Float) : RectF(box)
 
 /**
@@ -616,6 +633,7 @@ return (location.host||'?')+' | медиа='+o.length+(o.length?' ['+o.join('; '
         if (t.floating) closeFloat(t, false) // вернулись на вкладку: видео из плавающего окна встаёт обратно в страницу и играет дальше
         for (o in tabs.values) if (o !== t && o.shown) hideTab(o)
         val v = ensureView(t)
+        v.setBackgroundColor(SiteBackdrop.color(activity)) // тему могли сменить после создания вкладки
         val d = activity.resources.displayMetrics.density
         // края области округляются наружу (левый и верхний вниз, правый и нижний вверх), иначе над рядом вкладок остаётся щель в 1–2 px
         val left = floor(x * d).toInt()
@@ -1834,7 +1852,7 @@ return (location.host||'?')+' | медиа='+o.length+(o.length?' ['+o.join('; '
         v.eraseSink = { h, p, s -> addErased(t.id, h, p, s) }
         v.hotkeyForwarder = { combo -> activity.forwardHotkey(combo) }
         v.setHoles(holes, 8f * activity.resources.displayMetrics.density)
-        v.setBackgroundColor(0xFFFFFFFF.toInt())
+        v.setBackgroundColor(SiteBackdrop.color(activity))
         v.isVerticalScrollBarEnabled = false
         v.isHorizontalScrollBarEnabled = false
         roundTopRight(v)
@@ -1930,6 +1948,7 @@ return (location.host||'?')+' | медиа='+o.length+(o.length?' ['+o.join('; '
             }
 
             override fun onPageFinished(view: WebView?, url: String?) {
+                view?.evaluateJavascript(SiteBackdrop.FILL_JS, null)
                 pageFinished(t, view)
             }
 

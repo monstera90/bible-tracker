@@ -1,3 +1,4 @@
+// Версия: 2.1 (24.12) — без белой вспышки в тёмной теме: фон WebView сайта берёт цвет темы. Откат: claude.rs 2.0.
 // Версия: 2.0 (24.12) — круговое меню при выделении текста на вкладках Claude (sitemenu.rs). Откат: claude.rs 1.11, usertabs.rs 1.6, main.rs 2.1.
 // Версия: 1.11 (24.12) — исправлены два теста, отставшие от 1.9 (claudeAttachRepo теперь есть в мосте): из-за них падала сборка. Откат: claude.rs 1.10.
 // Версия: 1.10 (24.12) — claude.ai масштабируется щипком тачпада и Ctrl+колесом. Откат: claude.rs 1.9.
@@ -1170,6 +1171,7 @@ impl Panel {
         self.last = Some(r);
         self.hidden = false;
         if let Some(t) = self.tabs.get(&self.cur) {
+            let _ = t.view.set_background_color(crate::bridge::page_background()); // тему могли сменить
             let _ = t.view.set_bounds(to_wry(if self.blocked { r.offscreen() } else { r }));
         } else {
             let id = self.cur.clone();
@@ -1277,6 +1279,8 @@ impl Panel {
             .with_hotkeys_zoom(true)
             .with_initialization_script(&auto_init_script())
             .with_initialization_script(holes::NO_SCROLLBAR_SCRIPT)
+            .with_initialization_script(holes::FILL_BACKGROUND_SCRIPT)
+            .with_background_color(crate::bridge::page_background())
             .with_navigation_handler(|url: String| is_allowed_navigation(&url))
             .with_download_started_handler(move |url: String, path: &mut PathBuf| {
                 let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();

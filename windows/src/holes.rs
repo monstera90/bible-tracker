@@ -1,3 +1,4 @@
+// Версия: 1.3 (24.12) — FILL_BACKGROUND_SCRIPT: белый фон загруженной странице без своего фона. Откат: holes.rs 1.2.
 // Версия: 1.2 (24.12) — apply_cropped: срезает боковые края вкладки (бегунок «Обрезка полей»). Откат: holes.rs 1.1 (и usertabs.rs 2.0).
 // Версия: 1.1 (21.12) — «окно» на 1 CSS-px шире кнопки: рамка и сглаженные углы кнопки не обрезаются; NO_SCROLLBAR_SCRIPT прячет полосы прокрутки на сайтах. Откат: holes.rs 1.0 (и usertabs.rs 1.1, claude.rs 1.7).
 // Версия: 1.0 (21.12) — «окна» под кнопки нижнего ряда в дочерних WebView2 (вкладки Claude и «Интернет»), как setHoles в UserTabs.kt:
@@ -20,6 +21,19 @@ const RADIUS: f64 = 8.0;
 
 /// Запас вокруг кнопки в CSS-пикселях: край окна (SetWindowRgn) не сглаживается и без запаса режет рамку кнопки.
 const GROW: f64 = 1.0;
+
+/// Подложка WebView2 в тёмной теме тёмная (bridge::page_background): загруженной странице без своего фона возвращает белый.
+pub const FILL_BACKGROUND_SCRIPT: &str = r##"
+(function () {
+  if (window !== window.top) return;
+  window.addEventListener("load", function () {
+    var d = document.documentElement, b = document.body;
+    if (!d || !b) return;
+    function none(e) { var s = getComputedStyle(e); return s.backgroundColor === "rgba(0, 0, 0, 0)" && s.backgroundImage === "none"; }
+    if (String(getComputedStyle(d).colorScheme).indexOf("dark") < 0 && none(d) && none(b)) d.style.backgroundColor = "#fff";
+  });
+})();
+"##;
 
 /// Прячет полосы прокрутки на чужом сайте (колесо, тачпад и клавиши прокручивают как раньше).
 /// adoptedStyleSheets не блокируется CSP сайта; сайт может заменить список — поэтому проверяем повторно.

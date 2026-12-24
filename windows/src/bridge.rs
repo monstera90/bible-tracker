@@ -1,3 +1,4 @@
+// Версия: 1.3 (24.12) — метод setThemeColor: без белой вспышки в тёмной теме: фон WebView сайта берёт цвет темы. Откат: bridge.rs 1.2.
 // Версия: 1.2 (21.12)
 // Версия: 1.0 (20.12) — мост «страница -> оболочка» для Windows-клиента.
 // Android даёт странице синхронный объект window.LifeTrackerNative (JavascriptInterface). В WebView2 синхронных вызовов нет,
@@ -8,6 +9,34 @@
 
 use serde::Deserialize;
 use serde_json::{json, Value};
+use std::sync::atomic::{AtomicU32, Ordering};
+
+/// Фон дочерних WebView2 (вкладки «Claude» и «Интернет») до первой отрисовки, 0xRRGGBB.
+static PAGE_BG: AtomicU32 = AtomicU32::new(0xFF_FFFF);
+
+pub fn page_background() -> (u8, u8, u8, u8) {
+    let [_, r, g, b] = PAGE_BG.load(Ordering::Relaxed).to_be_bytes();
+    (r, g, b, 255)
+}
+
+/// Фон по цвету темы «#rrggbb»: тёмный берётся как есть, любой светлый (или непонятный) — белый.
+/// Порог яркости 0.035 тот же, что в APK (SiteBackdrop): шапки тёмных тем темнее, светлых — светлее.
+fn site_background(css: &str) -> u32 {
+    let hex = css.trim().strip_prefix('#').filter(|h| h.len() == 6);
+    let Some(c) = hex.and_then(|h| u32::from_str_radix(h, 16).ok()) else { return 0xFF_FFFF };
+    let lin = |shift: u32| {
+        let v = f64::from((c >> shift) & 0xFF) / 255.0;
+        if v <= 0.04045 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) }
+    };
+    if 0.2126 * lin(16) + 0.7152 * lin(8) + 0.0722 * lin(0) < 0.035 { c } else { 0xFF_FFFF }
+}
+
+fn set_theme_color(css: &str) {
+    let c = site_background(css);
+    PAGE_BG.store(c, Ordering::Relaxed);
+    // WebView2 читает переменную при создании контроллера — раньше, чем до него дойдёт свойство фона.
+    std::env::set_var("WEBVIEW2_DEFAULT_BACKGROUND_COLOR", format!("FF{c:06X}"));
+}
 
 /// Скрипт, который оболочка вставляет в каждую страницу до её собственных скриптов.
 pub const INIT_SCRIPT: &str = r#"
@@ -108,6 +137,10 @@ pub fn dispatch(call: &Call, shell_info: &Value) -> Outcome {
             },
             _ => Outcome { result: Err("openExternal: нужен адрес http(s)".into()), effect: Effect::None },
         },
+        "setThemeColor" => {
+            set_theme_color(call.args.first().and_then(|v| v.as_str()).unwrap_or(""));
+            Outcome { result: Ok(json!(true)), effect: Effect::None }
+        }
         "getTraffic" => Outcome { result: Ok(json!(crate::traffic::snapshot())), effect: Effect::None },
         other => Outcome { result: Err(format!("метод не поддерживается на Windows: {other}")), effect: Effect::None },
     }
@@ -127,6 +160,15 @@ mod tests {
 
     fn call(method: &str, args: Vec<Value>) -> Call {
         Call { id: 7, method: method.into(), args }
+    }
+
+    #[test]
+    fn only_dark_theme_colors_tint_sites() {
+        assert_eq!(site_background("#1f2b36"), 0x1F_2B36);
+        assert_eq!(site_background("#000000"), 0);
+        for light in ["#5c3d24", "#7F00FF", "#7d8a99", "red", ""] {
+            assert_eq!(site_background(light), 0xFF_FFFF, "{light}");
+        }
     }
 
     #[test]

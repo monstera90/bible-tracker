@@ -1,3 +1,4 @@
+// Версия: 2.2 (24.12) — без белой вспышки в тёмной теме: фон WebView сайта берёт цвет темы. Откат: usertabs.rs 2.1.
 // Версия: 2.1 (24.12) — как в APK: «Вход только на этой вкладке» (своя папка профиля WebView2 в sites-own), «Скрывать пустые рекламные блоки»
 // (тот же скрипт, что в AdHider.kt) и бегунок «Обрезка полей» (настройки в sites-opts.json, только на этом компьютере). Откат: usertabs.rs 2.0, holes.rs 1.1, main.rs 3.0.
 // Версия: 1.7 (24.12) — сайт открывается после установки скрипта кадров (плавающий остров для плееров в iframe). Откат: usertabs.rs 1.6.
@@ -649,6 +650,7 @@ impl Panel {
         self.current = Some(id.clone());
         self.rect = Some(r);
         if let Some(v) = self.views.get(&id) {
+            let _ = v.set_background_color(crate::bridge::page_background()); // тему могли сменить
             // во весь экран: новое место только запоминается (self.rect), на него вкладка вернётся после выхода
             if self.full_size.is_none() {
                 let _ = v.set_bounds(to_wry(self.place(window, &id, r)));
@@ -730,6 +732,8 @@ impl Panel {
             .with_hotkeys_zoom(true)
             .with_initialization_script(PAGE_SCRIPT)
             .with_initialization_script(holes::NO_SCROLLBAR_SCRIPT)
+            .with_initialization_script(holes::FILL_BACKGROUND_SCRIPT)
+            .with_background_color(crate::bridge::page_background())
             .with_initialization_script(&menu_script)
             .with_navigation_handler(|url: String| is_allowed_navigation(&url))
             .with_download_started_handler(move |url: String, path: &mut std::path::PathBuf| crate::downloads::on_started(&source, url, path))

@@ -1,4 +1,5 @@
 package com.app.lifetracker
+// Версия: 5.7 (24.12) — без белой вспышки в тёмной теме: фон WebView сайта берёт цвет темы (SiteBackdrop из UserTabs.kt). Откат: ClaudeTab.kt 5.6.
 // Версия: 5.6 (16.12) — `setHoles` принимает пятым числом скругление окна (плашка выбора архива). Откат: ClaudeTab.kt 5.5.
 // Версия: 5.5 (16.12) — сообщения вкладки Claude — верхним тостом приложения (`MainActivity.toastTop`). Откат: ClaudeTab.kt 5.4.
 // Версия: 5.4 (15.12) — область страницы Claude округляется наружу и по вертикали (верх вниз, низ вверх): раньше высота округлялась отдельно и над рядом нижних вкладок на планшете оставалась щель в 1–2 px — тонкая сиреневая линия. Откат: ClaudeTab.kt 5.3.
@@ -1049,7 +1050,7 @@ class ClaudeTab(private val appCtx: Context, val tabId: String = MAIN_ID) {
     }
 
     private fun ensureView(): WebView {
-        view?.let { return it }
+        view?.let { it.setBackgroundColor(SiteBackdrop.color(appCtx)); return it }
         val v = SiteWebView(ClaudeRuntime.viewContext()) // контекст приложения в теме приложения: WebView не привязан к Activity
         // Профиль задаётся до любых других действий с WebView. Не вышло — вкладка не грузит claude.ai (общий вход подставлять нельзя).
         var profileOk = true
@@ -1066,7 +1067,7 @@ class ClaudeTab(private val appCtx: Context, val tabId: String = MAIN_ID) {
         roundTopRight(v)
         v.selectionListener = window?.siteSelectionMenu // нет окна — нет и меню; подпишется при открытии окна (onWindowAdopted)
         v.hotkeyForwarder = { combo -> window?.forwardHotkey(combo) }
-        v.setBackgroundColor(0xFFFFFFFF.toInt())
+        v.setBackgroundColor(SiteBackdrop.color(appCtx))
         v.isVerticalScrollBarEnabled = false
         v.isHorizontalScrollBarEnabled = false
         val s = v.settings
@@ -1139,6 +1140,7 @@ class ClaudeTab(private val appCtx: Context, val tabId: String = MAIN_ID) {
 
             override fun onPageFinished(view: WebView?, url: String?) {
                 if (url != null && url.startsWith("https://")) loadRetries = 0
+                view?.evaluateJavascript(SiteBackdrop.FILL_JS, null)
                 injectDownloadHook(view)
                 injectAuto(view)
                 injectAutoFix(view)
