@@ -1,5 +1,6 @@
 /* ===========================================================================
    mdeditor.js
+   Версия: 32.4 (24.12) — «Аа» в Windows-клиенте: общий размер шрифта (книги, заметки) до 80 px; задачи и остальные платформы — как раньше, до 47.5 px. Нужны my.js 203.1, components.css 29.6. Откат: mdeditor.js 32.3.
    Версия: 32.3 (23.12) — ползунок «Аа»: максимальный размер шрифта поднят с 27.5 до 47.5 px (`FONT_SIZE_MAX_STEP` 12 → 32). Откат: mdeditor.js 32.2.
    Версия: 32.2 (21.12)
    Версия: 32.0 (14.12) — структурная правка: задача в заметке — настоящая задача. Строка «- [ ] текст {{task:id}}» привязана к записи задачи: невыполненная появляется во «Входящих» (оттуда её переносят на любую вкладку), выполненная остаётся в заметке карточкой «как в Архиве» и лежит в Архиве (одна и та же запись; вытеснение из показа Архива на заметку не влияет; отметить невыполненной — снова во «Входящих»). В режиме «без кода» строка целиком заменяется настоящей карточкой задачи с полным набором кнопок (`NoteTaskCardWidget`, рисует my.js 195.0 `deps.noteTasks.mount`). Новые функции: `reconcileNoteTasks` (сверка строки с записью: кто менялся с прошлой сверки, тот и побеждает, запись главнее; неотмеченная строка без метки получает запись во «Входящих»; удалённая невыполненная задача убирает свою строку; выполненная строка остаётся, даже если запись удалена), `mountNoteTaskCard`, `scheduleNoteTaskRefresh`. «+ → Задача» создаёт запись сразу и открывает правку в карточке. Старые кнопки «✓ в архив»/«→ перенести» (`TaskActionsWidget`) не рисуются, если my.js передал `deps.noteTasks`. Нужны my.js 195.0 и components.css 28.11. Откат: mdeditor.js 31.2.
@@ -2608,7 +2609,13 @@ window.initMdEditorModule = function(deps){
   var FONT_SIZE_BASE_PX = 15.5;
   var FONT_SIZE_STEP_PX = 1;
   var FONT_SIZE_MIN_STEP = -6;
-  var FONT_SIZE_MAX_STEP = 32; // 15.5 + 32 = 47.5px: на экранах ноутбуков (Windows-клиент) прежних 27.5px не хватало
+  var TASK_FONT_SIZE_MAX_STEP = 32; // задачи: 15.5 + 32 = 47.5px
+  // Общий размер («Аа»: книги, заметки и всё, что читает --mdeditor-font-size): в Windows-клиенте до 80px, на остальных до 47.5px.
+  // Шаг целый, поэтому на Windows верхний шаг 65 даёт 80.5px и обрезается до FONT_SIZE_MAX_PX (см. fontSizePx).
+  var FONT_SIZE_WIN = /Windows NT/i.test(navigator.userAgent);
+  var FONT_SIZE_MAX_PX = FONT_SIZE_WIN ? 80 : 47.5;
+  var FONT_SIZE_MAX_STEP = FONT_SIZE_WIN ? 65 : TASK_FONT_SIZE_MAX_STEP;
+  function fontSizePx(step){ return Math.min(FONT_SIZE_MAX_PX, FONT_SIZE_BASE_PX + step * FONT_SIZE_STEP_PX); }
   var fontSizeStep = 0;
   // ТЗ пользователя от 20.09: у режима чтения (полноэкранный режим, флаг и
   // переключатель — в my.js, getReadingModeActive/toggleReadingMode) СВОЙ
@@ -2663,7 +2670,7 @@ window.initMdEditorModule = function(deps){
   function setTaskFontSizeStep(step){
     step = Math.round(Number(step));
     if(!isFinite(step)) return taskFontSizeStep;
-    step = clampFontSizeStep(step);
+    step = Math.min(TASK_FONT_SIZE_MAX_STEP, clampFontSizeStep(step));
     if(step === taskFontSizeStep) return step;
     taskFontSizeStep = step;
     idbSet("taskFontSizeStep", taskFontSizeStep).catch(function(){});
@@ -2671,7 +2678,7 @@ window.initMdEditorModule = function(deps){
     return taskFontSizeStep;
   }
   function applyFontSize(){
-    var px = (FONT_SIZE_BASE_PX + getActiveFontSizeStep() * FONT_SIZE_STEP_PX) + "px";
+    var px = fontSizePx(getActiveFontSizeStep()) + "px";
     document.documentElement.style.setProperty("--mdeditor-font-size", px);
     refitAllVisibleTaskBodies();
   }
@@ -2699,7 +2706,7 @@ window.initMdEditorModule = function(deps){
     return getActiveFontSizeStep();
   }
   function fontSizeStepLabel(step){
-    var px = Math.round((FONT_SIZE_BASE_PX + step * FONT_SIZE_STEP_PX) * 10) / 10;
+    var px = Math.round(fontSizePx(step) * 10) / 10;
     return String(px).replace(".", ",") + " px";
   }
   // Привязка ползунка размера шрифта `.fontsize-bar` к попапу «Аа» (попап — `.mdeditor-fontsize-popup`, в нём кнопка
@@ -2716,7 +2723,7 @@ window.initMdEditorModule = function(deps){
       var st = getStep();
       if(range){
         range.min = String(FONT_SIZE_MIN_STEP);
-        range.max = String(FONT_SIZE_MAX_STEP);
+        range.max = String(getStep === getTaskFontSizeStep ? TASK_FONT_SIZE_MAX_STEP : FONT_SIZE_MAX_STEP);
         range.value = String(st);
       }
       if(val) val.textContent = fontSizeStepLabel(st);
@@ -2747,8 +2754,8 @@ window.initMdEditorModule = function(deps){
   Promise.all([idbGet("fontSizeStep"), idbGet("fontSizeStepReading"), idbGetRaw("taskFontSizeStep")]).then(function(saved){
     if(typeof saved[0] === "number" && isFinite(saved[0])) fontSizeStep = clampFontSizeStep(saved[0]);
     if(typeof saved[1] === "number" && isFinite(saved[1])) fontSizeStepReading = clampFontSizeStep(saved[1]);
-    if(typeof saved[2] === "number" && isFinite(saved[2])) taskFontSizeStep = clampFontSizeStep(saved[2]);
-    else { taskFontSizeStep = fontSizeStep; idbSet("taskFontSizeStep", taskFontSizeStep).catch(function(){}); } // первый запуск: как было
+    if(typeof saved[2] === "number" && isFinite(saved[2])) taskFontSizeStep = Math.min(TASK_FONT_SIZE_MAX_STEP, clampFontSizeStep(saved[2]));
+    else { taskFontSizeStep = Math.min(TASK_FONT_SIZE_MAX_STEP, fontSizeStep); idbSet("taskFontSizeStep", taskFontSizeStep).catch(function(){}); } // первый запуск: как было
     applyFontSize();
     applyTaskFontSize();
   }).catch(function(){ applyFontSize(); applyTaskFontSize(); });

@@ -1,5 +1,6 @@
 /* ===========================================================================
    components.css
+   Версия: 29.6 (24.12) — крупный шрифт (до 80 px): перенос длинных слов в ридере, выше окно сноски, не наезжают строки выбранного файла. Откат: components.css 29.5.
    Версия: 29.5 (23.12) — тёмные темы: белые меню, окна и поля берут цвет темы.
    Версия: 29.4 (21.12) — курсор в заметках встаёт туда, куда щёлкнули: отступ пунктов списка `.cm-md-list-line` — padding вместо margin. Откат: components.css 29.3.
    Версия: 29.3 (21.12) — задачи в заметке больше не растягиваются на всю область чтения: ширина карточки (и строки «- [ ]») равна одной колонке сетки вкладок задач — 1 / 2 / 3 / 4 по ширине экрана (Windows — 4 уже от 1240 px). Откат: components.css 29.2.
@@ -286,6 +287,7 @@
     font-family:"Palatino Linotype",Georgia,serif;
     font-size:var(--mdeditor-font-size, 15.5px);
     line-height:32px;
+    line-height:max(32px, 1.3em);
     white-space:nowrap;
     overflow:hidden;
     text-overflow:ellipsis;
@@ -3048,6 +3050,7 @@
     font-family:"Palatino Linotype",Georgia,serif;
     font-size:var(--mdeditor-font-size, 15.5px);
     line-height:1.4;
+    overflow-wrap:break-word; /* крупный шрифт: длинное слово переносится, а не уезжает за край */
     color:var(--ink);
     padding:2px 0 40px 0;
   }
@@ -3256,6 +3259,7 @@
     display:none;
     max-height:260px;
     max-height:min(42vh, 300px);
+    max-height:max(min(42vh, 300px), min(70vh, calc(var(--mdeditor-font-size, 15.5px) * 12)));
     overflow-y:auto; -webkit-overflow-scrolling:touch; overscroll-behavior:contain;
     padding:0 12px 6px 10px;
     border-top:1px solid var(--groove-shadow);
