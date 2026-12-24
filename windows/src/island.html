@@ -49,7 +49,19 @@ window.LT={
   open:function(on){document.body.classList.toggle("open",on);}
 };
 var hold=null,held=false,downX=0;
-document.addEventListener("wheel",function(e){var d=e.deltaY||e.deltaX;if(d)send(d>0?"next":"prev");},{passive:true});
+// свайп двумя пальцами по тачпаду — поток событий wheel (с инерцией): один жест даёт один шаг, следующий — после паузы или разворота
+var acc=0,done=false,idle=null;
+function reset(){acc=0;done=false;}
+document.addEventListener("wheel",function(e){
+  e.preventDefault();
+  var d=Math.abs(e.deltaX)>Math.abs(e.deltaY)?e.deltaX:e.deltaY;
+  if(!d||e.ctrlKey)return;
+  clearTimeout(idle);idle=setTimeout(reset,200);
+  if(d*acc<0)reset();
+  if(done){acc=d;return;}
+  acc+=d;
+  if(Math.abs(acc)>=40){done=true;send(acc>0?"next":"prev");}
+},{passive:false});
 $("pill").onpointerdown=function(e){
   if(e.button)return;
   held=false;downX=e.clientX;
