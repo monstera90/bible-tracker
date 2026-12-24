@@ -1,4 +1,5 @@
 // Версия: 1.7 (24.12) — сайт открывается после установки скрипта кадров (плавающий остров для плееров в iframe). Откат: usertabs.rs 1.6.
+// Версия: 2.0 (24.12) — menu_setup: то же круговое меню для вкладок Claude. Откат: usertabs.rs 1.6.
 // Версия: 1.6 (24.12) — круговое меню на сайтах (sitemenu.rs, sitemenu.js) и список убранных элементов (мост utabErased*). Откат: usertabs.rs 1.5, main.rs.
 // Версия: 1.5 (24.12) — для острова видео (island.rs): скрипт кадров, выполнение скриптов во вкладке, переезд вкладки в плавающее окно
 // и обратно, кнопки этого окна (Cmd::Overlay). Откат: usertabs.rs 1.4.
@@ -239,6 +240,11 @@ impl UtabBridge {
     }
 
     /// Сообщение кругового меню вкладки `id`.
+    /// Начало сообщения и скрипт меню — для вкладок Claude.
+    pub fn menu_setup(&self) -> (String, String) {
+        (self.shared.menu.prefix(), self.shared.menu.init_script())
+    }
+
     pub fn menu(&self, id: &str, body: &str) -> Vec<Act> {
         self.shared.menu.handle(id, body)
     }

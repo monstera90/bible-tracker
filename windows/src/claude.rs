@@ -1,3 +1,4 @@
+// Версия: 2.0 (24.12) — круговое меню при выделении текста на вкладках Claude (sitemenu.rs). Откат: claude.rs 1.11, usertabs.rs 1.6, main.rs 2.1.
 // Версия: 1.11 (24.12) — исправлены два теста, отставшие от 1.9 (claudeAttachRepo теперь есть в мосте): из-за них падала сборка. Откат: claude.rs 1.10.
 // Версия: 1.10 (24.12) — claude.ai масштабируется щипком тачпада и Ctrl+колесом. Откат: claude.rs 1.9.
 // Версия: 1.9 (23.12) — те же кнопки, что в APK: архив репозитория в текущий диалог (claudeAttachRepo*), «Привет» всем агентам и по расписанию
@@ -676,7 +677,11 @@ pub struct Panel {
     /// Выбранная вкладка убрана за край, чтобы было видно предупреждение о сети.
     blocked: bool,
     attach: Option<Attaching>,
+    menu: Option<SiteMenu>,
 }
+
+/// Круговое меню: начало сообщения, скрипт страницы и передача сообщения (вкладка, тело) в цикл окна.
+pub type SiteMenu = (String, String, Arc<dyn Fn(String, String) + Send + Sync>);
 
 /// Открылась ли настоящая страница (а не пустая и не страница ошибки браузера).
 fn page_loaded(host: &str) -> bool {
@@ -694,7 +699,11 @@ impl Panel {
     pub fn new(state: Arc<Mutex<State>>, hub: Arc<Mutex<Hub>>, base: PathBuf) -> Panel {
         purge_marked(&base);
         Panel { state, hub, base, tabs: HashMap::new(), cur: MAIN_ID.to_string(), last: None, holes: Vec::new(), hidden: true, restored: false,
-            health: HashMap::new(), dead: HashSet::new(), offline: Arc::default(), net_checked: 0, blocked: false, attach: None }
+            health: HashMap::new(), dead: HashSet::new(), offline: Arc::default(), net_checked: 0, blocked: false, attach: None, menu: None }
+    }
+
+    pub fn set_menu(&mut self, menu: SiteMenu) {
+        self.menu = Some(menu);
     }
 
     /// «Далее» в чат агента: кнопка-круг на капсуле острова.
@@ -840,7 +849,7 @@ impl Panel {
         self.state.lock().unwrap_or_else(|e| e.into_inner()).auto.get(id).cloned().unwrap_or_default()
     }
 
-    fn eval(&self, id: &str, js: &str) {
+    pub(crate) fn eval(&self, id: &str, js: &str) {
         if let Some(t) = self.tabs.get(id) {
             let _ = t.view.evaluate_script(js);
         }
@@ -1240,7 +1249,19 @@ impl Panel {
         let (started, completed) = (Arc::clone(&pending), pending);
         let (hub1, hub2) = (Arc::clone(&self.hub), Arc::clone(&self.hub));
         let (tab1, tab2) = (id.to_string(), id.to_string());
-        let view = WebViewBuilder::with_web_context(&mut context)
+        let mut builder = WebViewBuilder::with_web_context(&mut context);
+        if let Some((prefix, script, send)) = self.menu.clone() {
+            let tab = id.to_string();
+            builder = builder
+                .with_clipboard(true)
+                .with_initialization_script(&script)
+                .with_ipc_handler(move |req: wry::http::Request<String>| {
+                    if let Some(msg) = req.body().strip_prefix(prefix.as_str()).filter(|m| m.len() <= crate::sitemenu::MAX_MESSAGE) {
+                        send(tab.clone(), msg.to_string());
+                    }
+                });
+        }
+        let view = builder
             .with_bounds(to_wry(r))
             // F12 в дочерней панели: нужна для разбора вёрстки claude.ai, если автоотправка перестанет работать.
             .with_devtools(true)

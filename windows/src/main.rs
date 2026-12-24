@@ -1,3 +1,4 @@
+// Версия: 3.0 (24.12) — круговое меню на вкладках Claude, ALAC в музыке (music.rs 2.0). Откат: main.rs 2.1.
 // Версия: 2.1 (24.12) — во время анимации острова цикл окна занят только её кадрами (island.rs 3.1). Откат: main.rs 2.0.
 // Версия: 2.0 (24.12) — плавающие часы (clock.rs): окно, мост window.LifeTrackerWinClock, пункт в меню трея. Откат: main.rs 1.23 (без mod clock).
 // Пересборка 23.12: код не менялся — нужен свежий установщик с веб-частью v0.39.739 (исправлена ошибка запуска без сети).
@@ -322,7 +323,10 @@ fn serve(
             return not_found_private();
         };
         return match music.track_file(&rel) {
-            Some((name, file)) => serve_path_range(&name, &file, request),
+            Some((name, file)) => {
+                let (name, file) = music::playable(name, file);
+                serve_path_range(&name, &file, request)
+            }
             None => not_found_private(),
         };
     }
@@ -503,6 +507,11 @@ fn main() -> wry::Result<()> {
     // Вкладки-сайты ряда «Интернет»: мост принимает команды, Panel в потоке окна держит дочерние WebView2.
     let sites_send = Arc::clone(&send);
     let sites_bridge = usertabs::UtabBridge::new(&base, Arc::new(move |c: usertabs::Cmd| sites_send(UserEvent::Sites(c))));
+    {
+        let (prefix, script) = sites_bridge.menu_setup();
+        let send = Arc::clone(&send);
+        claude_panel.set_menu((prefix, script, Arc::new(move |tab: String, msg: String| send(UserEvent::Sites(usertabs::Cmd::Menu(format!("claude:{tab}"), msg))))));
+    }
     let mut sites_panel = sites_bridge.panel(&base);
 
     // Отложенные загрузки: очереди, расписание и сеть Wi-Fi живут в процессе, в том числе при скрытом окне.
@@ -733,10 +742,16 @@ fn main() -> wry::Result<()> {
             Event::UserEvent(UserEvent::Claude(cmd)) => {
                 claude_panel.apply(&window, cmd);
             }
+            Event::UserEvent(UserEvent::Sites(usertabs::Cmd::Eval(id, js))) if id.starts_with("claude:") => {
+                claude_panel.eval(&id["claude:".len()..], &js);
+            }
             Event::UserEvent(UserEvent::Sites(usertabs::Cmd::Menu(id, body))) => {
                     for act in sites_bridge.menu(&id, &body) {
                         match act {
-                            sitemenu::Act::Site(js) => sites_panel.eval(&id, &js),
+                            sitemenu::Act::Site(js) => match id.strip_prefix("claude:") {
+                                Some(tab) => claude_panel.eval(tab, &js),
+                                None => sites_panel.eval(&id, &js),
+                            },
                             sitemenu::Act::Page { js, kind } => {
                                 let (bridge, send, id) = (Arc::clone(&sites_bridge), Arc::clone(&send), id.clone());
                                 let _ = webview.evaluate_script_with_callback(&js, move |result: String| {

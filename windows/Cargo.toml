@@ -1,6 +1,6 @@
 [package]
 name = "lifetracker-win"
-version = "0.17.0"
+version = "0.18.0"
 edition = "2021"
 description = "LifeTracker: нативный клиент для Windows (Rust + WebView2), оболочка над той же веб-частью, что и в Android-приложении"
 publish = false
@@ -23,6 +23,8 @@ sha2 = "0.10"
 zip = { version = "2.6", default-features = false, features = ["deflate"] }
 # Уведомления и фон (notify.rs, этап 3): расшифровка общих задач (AES-256-GCM, как в syncengine_groupcrypto.js) и местные дата/время для повторов.
 aes-gcm = "0.10"
+# Декодер ALAC (music.rs).
+symphonia = { version = "0.5", default-features = false, features = ["isomp4", "alac"] }
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 # Обмен по Wi-Fi (lanwire.rs, lansync.rs, этап 5): HMAC, gzip тела, случайные nonce и перечень сетевых адресов (адрес + маска) для маячков.
 hmac = "0.12"

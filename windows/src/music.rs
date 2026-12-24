@@ -1,3 +1,4 @@
+// Версия: 2.0 (24.12) — ALAC (.m4a): WebView2 его не играет, поэтому отдаётся копия WAV (16 бит) из временной папки. Откат: music.rs 1.0.
 // Версия: 1.0 (20.12) — вкладка «Музыка» на Windows (PLAN_WINDOWS.md, этап 5).
 // Звук играет сама страница обычным <audio> (WebView2 умеет mp3, m4a/aac, ogg/opus, flac, wav), медиаклавиши Windows работают через
 // navigator.mediaSession; оболочка даёт только то, чего страница не может сама: выбор папки с музыкой (системный диалог), список папки,
@@ -36,6 +37,71 @@ pub fn safe_parts(id: &str) -> Option<Vec<String>> {
         }
         out.push(seg.to_string());
     }
+    Some(out)
+}
+
+/// ALAC → WAV во временной папке (хранится один последний трек каждого файла); остальное отдаётся как есть.
+pub fn playable(name: String, file: PathBuf) -> (String, PathBuf) {
+    if !name.to_ascii_lowercase().ends_with(".m4a") {
+        return (name, file);
+    }
+    match alac_wav(&file) {
+        Some(wav) => (format!("{name}.wav"), wav),
+        None => (name, file),
+    }
+}
+
+fn alac_wav(file: &Path) -> Option<PathBuf> {
+    use std::hash::{Hash, Hasher};
+    use symphonia::core::{audio::SampleBuffer, codecs::CODEC_TYPE_ALAC, io::MediaSourceStream};
+
+    let meta = fs::metadata(file).ok()?;
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    (file, meta.len(), meta.modified().ok()).hash(&mut h);
+    let dir = std::env::temp_dir().join("lifetracker-alac");
+    let out = dir.join(format!("{:x}.wav", h.finish()));
+    if out.is_file() {
+        return Some(out);
+    }
+    let mss = MediaSourceStream::new(Box::new(fs::File::open(file).ok()?), Default::default());
+    let mut format = symphonia::default::get_probe()
+        .format(&Default::default(), mss, &Default::default(), &Default::default())
+        .ok()?
+        .format;
+    let track = format.tracks().iter().find(|t| t.codec_params.codec == CODEC_TYPE_ALAC)?;
+    let (id, params) = (track.id, track.codec_params.clone());
+    let mut decoder = symphonia::default::get_codecs().make(&params, &Default::default()).ok()?;
+    let (mut pcm, mut rate, mut channels) = (Vec::<u8>::new(), 0u32, 0u16);
+    while let Ok(packet) = format.next_packet() {
+        if packet.track_id() != id {
+            continue;
+        }
+        let audio = decoder.decode(&packet).ok()?;
+        let spec = *audio.spec();
+        (rate, channels) = (spec.rate, spec.channels.count() as u16);
+        let mut samples = SampleBuffer::<i16>::new(audio.capacity() as u64, spec);
+        samples.copy_interleaved_ref(audio);
+        pcm.extend(samples.samples().iter().flat_map(|s| s.to_le_bytes()));
+    }
+    let size = u32::try_from(pcm.len()).ok().filter(|n| *n > 0 && *n < u32::MAX - 36)?;
+    let mut wav = Vec::with_capacity(pcm.len() + 44);
+    wav.extend_from_slice(b"RIFF");
+    wav.extend((size + 36).to_le_bytes());
+    wav.extend_from_slice(b"WAVEfmt ");
+    wav.extend(16u32.to_le_bytes());
+    wav.extend(1u16.to_le_bytes());
+    wav.extend(channels.to_le_bytes());
+    wav.extend(rate.to_le_bytes());
+    wav.extend((rate * u32::from(channels) * 2).to_le_bytes());
+    wav.extend((channels * 2).to_le_bytes());
+    wav.extend(16u16.to_le_bytes());
+    wav.extend_from_slice(b"data");
+    wav.extend(size.to_le_bytes());
+    wav.extend(pcm);
+    fs::create_dir_all(&dir).ok()?;
+    let part = out.with_extension("part");
+    fs::write(&part, wav).ok()?;
+    fs::rename(&part, &out).ok()?;
     Some(out)
 }
 

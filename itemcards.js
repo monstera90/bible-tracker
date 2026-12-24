@@ -1,5 +1,6 @@
 /* ===========================================================================
    itemcards.js
+   Версия: 59.0 (24.12) — Windows и браузер: нажатие на идущий таймер — пауза, на паузе — продолжить, правая кнопка мыши — отменить. Откат: itemcards.js 58.4.
    Версия: 58.4 (21.12) — Windows-клиент и браузер: запущенный таймер виден на самой карточке (отсчёт «М:СС» раз в секунду). Острова там нет, и до конца минуты лицо не менялось — казалось, что таймер не запускается. В Android — по-прежнему минуты. Откат: itemcards.js 58.3.
    Версия: 58.4 (24.12) — Windows: скрытый таймер помечается в хранилище, остров его не показывает.
    Версия: 58.3 (21.12) — Windows-клиент: будильники работают через мост `LifeTrackerWinNotify` (notify.rs 2.0); в Android ничего не меняется. Откат: itemcards.js 58.2.
@@ -2499,6 +2500,16 @@ var PENDING_CLIMB_KEY = "pendingScanClimb_v1"; // очередь «окно яр
         var W = window.LifeTrackerWinNotify;
         if(W && typeof W.cancelTimer === "function") W.cancelTimer("tm:card:" + id);
       },
+      pause: function(id){
+        var o = read(), t = o[id]; if(!t || !t.running) return;
+        t.remainingMs = Math.max(t.endAt - Date.now(), 0); t.running = false; write(o);
+        var W = window.LifeTrackerWinNotify; if(W && W.cancelTimer) W.cancelTimer("tm:card:" + id);
+      },
+      resume: function(id){
+        var o = read(), t = o[id]; if(!t || t.running) return;
+        t.endAt = Date.now() + t.remainingMs; t.running = true; write(o);
+        var W = window.LifeTrackerWinNotify; if(W && W.setTimer) W.setTimer("tm:card:" + id, t.endAt, t.title || "Время вышло");
+      },
       list: function(){ sweep(); var o = read(); return Object.keys(o).map(function(k){ return o[k]; }); }
     };
   }
@@ -2540,6 +2551,14 @@ var PENDING_CLIMB_KEY = "pendingScanClimb_v1"; // очередь «окно яр
   }
   // обновляет лица всех видимых карточек-таймеров (цифры и дугу кольца) — только когда изменился ключ: раз в минуту, а также при запуске, паузе и остановке;
   // true — есть идущий или приостановленный таймер
+  // Windows и браузер: правая кнопка по идущему или стоящему на паузе таймеру — отмена
+  document.addEventListener("contextmenu", function(e){
+    var svg = e.target && e.target.closest ? e.target.closest("svg") : null;
+    var node = svg && svg.querySelector(".tf-num[data-id]");
+    var c = node && findCard(node.getAttribute("data-id"));
+    if(!c || c.type !== "timer" || !getTimerApi().web || !timerInfo(runId(c))) return;
+    e.preventDefault(); e.stopPropagation(); stopTimerForCard(c);
+  }, true);
   function updateTimerTexts(){
     var any = false;
     var nodes = document.querySelectorAll(".tf-num[data-id]");
@@ -2602,7 +2621,9 @@ var PENDING_CLIMB_KEY = "pendingScanClimb_v1"; // очередь «окно яр
   function toggleTimerForCard(c){
     if(!c || c.type !== "timer") return;
     refreshTimers();
-    if(timerInfo(runId(c))) stopTimerForCard(c);
+    var info = timerInfo(runId(c)), api = getTimerApi();
+    if(info && api.web && api.pause){ api[info.running ? "pause" : "resume"](runId(c)); syncTimersView(); }
+    else if(info) stopTimerForCard(c);
     else startTimerForCard(c);
   }
   // «Стоп»: таймер отменяется целиком (пауза не нужна), цифры возвращаются к заданному времени; закончившийся таймер — гасит вибрацию
