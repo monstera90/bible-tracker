@@ -697,6 +697,17 @@ impl Panel {
             health: HashMap::new(), dead: HashSet::new(), offline: Arc::default(), net_checked: 0, blocked: false, attach: None }
     }
 
+    /// «Далее» в чат агента: кнопка-круг на капсуле острова.
+    pub fn agent_next(&self, tab: &str) {
+        let Some(t) = self.tabs.get(tab) else { return };
+        let (hub, tab) = (Arc::clone(&self.hub), tab.to_string());
+        let _ = t.view.evaluate_script_with_callback("(window.__ltAgent?window.__ltAgent.next():false)", move |raw| {
+            if raw.trim() == "true" {
+                claude_hub::lock(&hub).runs.resume_tab(&tab, now_ms());
+            }
+        });
+    }
+
     pub fn apply(&mut self, window: &tao::window::Window, cmd: Cmd) {
         match cmd {
             Cmd::Show(r) => self.show(window, r),

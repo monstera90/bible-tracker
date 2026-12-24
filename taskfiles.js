@@ -1,6 +1,7 @@
 /* ===========================================================================
    taskfiles.js
    Файлы, прикреплённые к задачам и заметкам: видео и любые другие (архивы, документы, звук и т.д.).
+   Версия: (24.12) — видео из заметок и задач на плавающем острове Windows (islandBridge). Откат: прежний taskfiles.js.
    Версия: 7.1 (21.12) — Windows: ролик по ссылке открывался заметно дольше, чем на Android. Плеер сервиса видео прогревается заранее (`warmLinkPlayer`):
    соединения и файлы плеера загружаются скрытой рамкой без запуска, когда на экране появился квадрат ролика и когда на него навели мышь. Откат: taskfiles.js 7.0.
    Версия: 7.0 (21.12) — нажатие на файл, которого ещё нет на этом устройстве, сразу просит его по Wi-Fi и пишет, что мешает (`notHere`, зависимость
@@ -967,6 +968,12 @@
   var ISLAND_EVERY_MS = 1000; // место в ролике на остров — не чаще раза в секунду (смена «играет/пауза» уходит сразу)
   function islandBridge() {
     var b = global.LifeTrackerNative;
+    // Windows: состояние складывается на странице, остров забирает его сам (island.rs, FEED_JS)
+    if (!b && global.LifeTrackerWinMusic) b = global.__ltWinAppVideo || (global.__ltWinAppVideo = {
+      s: null,
+      appVideoSet: function (title, source, playing, pos, dur, tab) { this.s = { appvideo: true, title: title, source: source, playing: playing, pos: pos, dur: dur, tab: tab }; },
+      appVideoEnd: function () { this.s = null; }
+    });
     return (b && typeof b.appVideoSet === "function" && typeof b.appVideoEnd === "function") ? b : null;
   }
   // st: { name, source, tabKey, playing, pos (с), dur (с) }; force — без ограничения частоты

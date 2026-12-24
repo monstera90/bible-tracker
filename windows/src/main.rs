@@ -56,6 +56,7 @@ mod github;
 mod holes;
 mod instance;
 mod island;
+mod island_queue;
 mod lansync;
 mod lanwire;
 mod music;
@@ -375,6 +376,8 @@ fn island_action(window: &tao::window::Window, webview: &wry::WebView, action: i
         island::Action::OpenTab(id) => (true, format!("window.__ltOpenTab&&window.__ltOpenTab('utab_{id}')")),
         island::Action::Show(code) => (true, code),
         island::Action::Eval(code) => (false, code),
+        // остальное выполняет сам цикл окна
+        _ => return,
     };
     if !show {
         let _ = webview.evaluate_script(&code);
@@ -637,6 +640,9 @@ fn main() -> wry::Result<()> {
     let island_start = island::Island::new(&event_loop, &base, Arc::new(move |m| island_send(UserEvent::Island(m))));
     let mut island = island_start.map_err(|e| island::log(&base.join(island::LOG_FILE), &e)).ok();
 
+    let island_hub = claude_bridge.hub();
+    let island_downloads = Arc::clone(&deferred);
+
     // часы включены с прошлого запуска — окно появится и при запуске в трей
     if clock_bridge.enabled() {
         let _ = proxy.send_event(UserEvent::Clock(clock::Msg::Sync));
@@ -654,6 +660,8 @@ fn main() -> wry::Result<()> {
                 if let Some(i) = island.as_mut() {
                     i.tick(&window, &mut sites_panel);
                     if i.take_feed_due() {
+                        let agents = claude_hub::lock(&island_hub).island_runs(claude_hub::now_ms());
+                        i.set_native(agents, island_downloads.island());
                         let back = Arc::clone(&feed_send);
                         let _ = webview.evaluate_script_with_callback(island::FEED_JS, move |raw| back(UserEvent::Island(island::Msg::Feed(raw))));
                     }
@@ -670,8 +678,13 @@ fn main() -> wry::Result<()> {
             }
             Event::UserEvent(UserEvent::Island(msg)) => {
                 if let Some(i) = island.as_mut() {
-                    let action = i.on_msg(&window, &mut sites_panel, msg);
-                    island_action(&window, &webview, action);
+                    match i.on_msg(&window, &mut sites_panel, msg) {
+                        island::Action::Agent { next: true, tab, .. } => claude_panel.agent_next(&tab),
+                        island::Action::Agent { req, .. } => claude_hub::lock(&island_hub).toggle_renew(&req),
+                        island::Action::Download { cmd, id } => island_downloads.island_command(&id, cmd),
+                        island::Action::OpenFile(name) => island_downloads.open_file(&name),
+                        action => island_action(&window, &webview, action),
+                    }
                 }
             }
             Event::UserEvent(UserEvent::Clock(clock::Msg::Sync)) => {

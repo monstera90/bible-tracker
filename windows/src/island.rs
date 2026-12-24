@@ -1,3 +1,5 @@
+// Версия: 3.0 (24.12) — все занятия Android-острова, что есть на Windows: музыка, видео из заметок и задач, агенты Claude, отложенные
+// загрузки, звенящий таймер; порядок — очередь island_queue.rs. Откат: island.rs 2.4, island.html, main.rs, убрать island_queue.rs.
 // Версия: 2.4 (24.12) — свайп двумя пальцами по тачпаду переключает ровно на одно занятие (island.html).
 // Версия: 2.3 (24.12) — таймеры карточек и очередь занятий (помодоро → таймеры → видео → на паузе), переключение колесом или смахиванием капсулы.
 // Версия: 2.2 (24.12) — помодоро на острове, когда нет видео: время на капсуле, пауза, +5 / пропустить, стоп, переход к сессии.
@@ -14,6 +16,7 @@
 // задаётся областью окна (SetWindowRgn): мимо неё нажатия проходят в программы под ним. В плавающее окно переезжает
 // контейнер WebView2 самой вкладки (SetParent): страница не перезагружается, звук и место в ролике те же.
 
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -27,6 +30,7 @@ use wry::http::Request;
 use wry::{WebContext, WebView, WebViewBuilder};
 
 use crate::claude_health::write_atomic;
+use crate::island_queue::{self as queue, Entry, Queue};
 use crate::usertabs::Panel;
 use crate::video_js as js;
 
@@ -132,7 +136,7 @@ pub enum Msg {
     Pinned(String, String, bool),
     /// Сообщение страницы острова.
     Ui(String),
-    /// Помодоро и таймеры из главной страницы (FEED_JS).
+    /// Помодоро, таймеры, музыка и видео заметок из главной страницы (FEED_JS).
     Feed(String),
 }
 
@@ -143,9 +147,19 @@ pub enum Action {
     /// Показать окно приложения и выполнить код на главной странице.
     Show(String),
     Eval(String),
+    /// Кнопка карточки агента: вкладка Claude и запуск.
+    Agent { next: bool, tab: String, req: String },
+    /// Кнопка карточки отложенной загрузки (`pause` / `resume` / `retry` / `cancel`).
+    Download { cmd: &'static str, id: String },
+    /// Открыть скачанный файл из «Загрузок».
+    OpenFile(String),
 }
 
-pub const FEED_JS: &str = "(function(){var r=[],b=window.__ltPomoWin;if(b){var s=JSON.parse(b.pomodoroState());if(s.active)r.push(s);}try{var o=JSON.parse(localStorage.getItem('itemCardTimers_v1'))||{};for(var k in o){var t=o[k];if(!t.hidden&&(!t.running||t.endAt>Date.now())){t.timer=true;r.push(t);}}}catch(e){}return r;})()";
+pub const FEED_JS: &str = "(function(){var r=[],b=window.__ltPomoWin;if(b){var s=JSON.parse(b.pomodoroState());if(s.active)r.push(s);}try{var o=JSON.parse(localStorage.getItem('itemCardTimers_v1'))||{};for(var k in o){var t=o[k];if(!t.hidden&&(!t.running||t.endAt>Date.now())){t.timer=true;r.push(t);}}}catch(e){}try{var m=window.LifeTrackerWinMusic;if(m){var x=JSON.parse(m.musicState());if(x.active){x.music=true;r.push(x);}}}catch(e){}try{var v=window.__ltWinAppVideo;if(v&&v.s)r.push(v.s);}catch(e){}return r;})()";
+
+fn open_tab_js(key: &str) -> String {
+    format!("window.__ltOpenTab&&window.__ltOpenTab({})", Value::from(key))
+}
 
 /// Пауза / продолжение / стоп таймера карточки: тот же localStorage и тот же тост, что у itemcards.js.
 fn timer_js(id: &str, stop: bool) -> String {
@@ -161,8 +175,29 @@ fn clock_text(sec: i64) -> String {
     }
 }
 
-/// Вид таймера: (ранг, ключ, данные страницы острова).
-fn timer_view(t: &Value, now: i64) -> Option<(u8, String, Value)> {
+/// Занятие: место в очереди и то, что рисует страница острова (`icon`, `time`, `title`, `sub`, кнопки `mode` / `play` / `stop`).
+struct Act {
+    entry: Entry,
+    view: Value,
+}
+
+fn act(key: String, rank: u8, view: Value) -> Act {
+    Act { entry: Entry { key, rank, ..Entry::default() }, view }
+}
+
+fn pause_glyph(playing: bool) -> &'static str {
+    if playing {
+        "pause"
+    } else {
+        "play"
+    }
+}
+
+fn timer_name(t: &Value) -> &str {
+    t["title"].as_str().filter(|s| !s.is_empty()).unwrap_or("Таймер")
+}
+
+fn timer_view(t: &Value, now: i64) -> Option<Act> {
     let id = t["id"].as_str()?;
     let running = t["running"].as_bool()?;
     let ms = if running { t["endAt"].as_i64()? - now } else { t["remainingMs"].as_i64()? };
@@ -170,13 +205,18 @@ fn timer_view(t: &Value, now: i64) -> Option<(u8, String, Value)> {
         return None;
     }
     let time = clock_text((ms.max(0) + 999) / 1000);
-    let name = t["title"].as_str().filter(|s| !s.is_empty()).unwrap_or("Таймер");
-    let view = json!({ "kind": "timer", "time": time, "title": time, "site": name, "playing": running });
-    Some((if running { 1 } else { 3 }, format!("t:{id}"), view))
+    let view = json!({ "icon": "video", "time": time, "title": time, "sub": format!("{} · {}", timer_name(t), if running { "идёт" } else { "пауза" }),
+        "play": pause_glyph(running), "stop": "cross" });
+    Some(act(format!("t:{id}"), if running { queue::RANK_TIMER } else { queue::RANK_PAUSED }, view))
 }
 
-/// Вид помодоро для страницы острова; None — сессии нет.
-fn pomo_view(p: &Value, now: i64) -> Option<Value> {
+/// Сработавший таймер: красная капсула, пока не нажмут.
+fn ringing_view(id: &str, name: &str) -> Act {
+    let view = json!({ "icon": "ringing", "time": "0:00", "title": "Время вышло", "sub": name, "stop": "cross" });
+    act(format!("t:{id}"), queue::RANK_RINGING, view)
+}
+
+fn pomo_view(p: &Value, now: i64) -> Option<Act> {
     if p["active"].as_bool() != Some(true) {
         return None;
     }
@@ -199,8 +239,207 @@ fn pomo_view(p: &Value, now: i64) -> Option<Value> {
         _ => "Перерыв",
     };
     let task = p["task"].as_str().filter(|t| !t.is_empty()).unwrap_or("Помодоро");
-    Some(json!({ "kind": "pomo", "time": time, "title": format!("{time} · {name}"), "site": task,
-        "playing": running || wait, "work": phase == "work" }))
+    let playing = running || wait;
+    let view = json!({ "icon": "video", "time": time, "title": format!("{time} · {name}"),
+        "sub": format!("{task} · {}", if playing { "идёт" } else { "пауза" }),
+        "mode": if phase == "work" { "plus5" } else { "skip" }, "play": pause_glyph(playing), "stop": "cross", "work": phase == "work" });
+    let mut a = act("pomo".to_string(), queue::RANK_POMO, view);
+    a.entry.event = format!("phase:{phase}");
+    a.entry.event_ms = 3000;
+    Some(a)
+}
+
+fn music_view(m: &Value) -> Act {
+    let playing = m["playing"].as_bool().unwrap_or(false);
+    let count = m["count"].as_i64().unwrap_or(0);
+    let at = m["index"].as_i64().unwrap_or(0) + 1;
+    let title = m["title"].as_str().filter(|s| !s.is_empty()).unwrap_or("Музыка");
+    let mut parts = Vec::new();
+    if let Some(f) = m["folder"].as_str().filter(|s| !s.is_empty()) {
+        parts.push(f.to_string());
+    }
+    parts.push(format!("трек {at} из {count}"));
+    parts.push(if playing { "играет" } else { "пауза" }.to_string());
+    // как на Android: слева «следующий», на месте крестика — пауза/играть, закрытие долгим нажатием на капсулу
+    let view = json!({ "icon": "music", "off": !playing, "time": format!("{at}/{count}"), "title": title, "sub": parts.join(" · "),
+        "play": "next", "stop": pause_glyph(playing) });
+    let mut a = act("music".to_string(), if playing { queue::RANK_MEDIA } else { queue::RANK_MEDIA_PAUSED }, view);
+    a.entry.newer_first = true;
+    a
+}
+
+fn app_video_view(v: &Value) -> Act {
+    let playing = v["playing"].as_bool().unwrap_or(false);
+    let pos = v["pos"].as_i64().unwrap_or(0) / 1000;
+    let dur = v["dur"].as_i64().unwrap_or(0) / 1000;
+    let place = if dur > 0 { format!("{} / {}", clock_text(pos), clock_text(dur)) } else { clock_text(pos) };
+    let mut parts = Vec::new();
+    if let Some(s) = v["source"].as_str().filter(|s| !s.is_empty()) {
+        parts.push(s.to_string());
+    }
+    parts.push(if playing { "играет" } else { "пауза" }.to_string());
+    parts.push(place);
+    let title = v["title"].as_str().filter(|s| !s.is_empty()).unwrap_or("Видео");
+    let view = json!({ "icon": "video", "time": clock_text(pos), "title": title, "sub": parts.join(" · "),
+        "play": pause_glyph(playing), "stop": "cross", "tab": v["tab"] });
+    let mut a = act("appvideo".to_string(), if playing { queue::RANK_MEDIA } else { queue::RANK_MEDIA_PAUSED }, view);
+    a.entry.newer_first = true;
+    a
+}
+
+/// Запуск агента Claude (данные — `Runs::island`).
+fn agent_view(r: &Value, now: i64) -> Option<Act> {
+    let req = r["req"].as_str()?;
+    let tab = r["tab"].as_str()?;
+    let num = r["num"].as_u64().unwrap_or(1);
+    let state = r["state"].as_str()?;
+    let plain = r["plain"].as_bool().unwrap_or(false);
+    let auto = r["auto"].as_bool().unwrap_or(true);
+    // на Windows коммит — шаг 3, на острове Android он четвёртый
+    let step = match r["step"].as_u64().unwrap_or(1) {
+        3 => 4,
+        s => s,
+    };
+    let step_name = match step {
+        1 => "Репозиторий",
+        2 => "Claude думает",
+        _ => "Коммит",
+    };
+    let title = match state {
+        "Done" if plain => "Готово".to_string(),
+        "Done" => "Закоммичено".to_string(),
+        "Error" if plain => "Ошибка".to_string(),
+        "Error" => format!("Ошибка · {step_name}"),
+        "NoTokens" => "Задача не выполнена".to_string(),
+        "Next" => "Нужно нажать «Далее»".to_string(),
+        "Ask" => "Claude задал вопрос".to_string(),
+        _ => step_name.to_string(),
+    };
+    let head = format!("Агент {num}");
+    let tail = match state {
+        "Run" if plain => " · обычная задача".to_string(),
+        "Run" => format!(" · шаг {step} из 4"),
+        "Error" => " · сбой".to_string(),
+        "NoTokens" => {
+            let at = r["resume_at"].as_i64().unwrap_or(0);
+            let when = chrono::TimeZone::timestamp_millis_opt(&chrono::Local, at).single().filter(|_| at > now);
+            match when {
+                _ if !auto => " · токены закончились · автопродление выключено".to_string(),
+                Some(d) => format!(" · токены закончились · продолжу в {}", d.format("%H:%M")),
+                None => " · токены закончились".to_string(),
+            }
+        }
+        "Ask" => " · нажмите на круг, чтобы ответить".to_string(),
+        "Next" if plain || !auto => " · инструменты закончились, нажмите на круг".to_string(),
+        "Next" => " · инструменты закончились, нажму «Далее» сам".to_string(),
+        _ if plain => " · задача выполнена".to_string(),
+        _ => String::new(),
+    };
+    let renew = state == "NoTokens" || (state == "Next" && !plain);
+    let mut view = json!({ "icon": "agent", "num": num, "ring": state, "step": step, "plain": plain,
+        "title": title, "sub": format!("{head}{tail}"), "stop": "cross", "tab": tab, "req": req });
+    if renew {
+        view["play"] = json!(if auto { "renew" } else { "renewOff" });
+    }
+    let waits = matches!(state, "Ask" | "Next" | "NoTokens" | "Error");
+    let mut a = act(format!("ag:{req}"), if waits { queue::RANK_ATTN } else { queue::RANK_AGENT }, view);
+    if waits {
+        a.entry.attn = format!("{req}:{state}");
+    } else {
+        a.entry.event = if state == "Done" { "done" } else { "start" }.to_string();
+        a.entry.event_ms = if state == "Done" { 3000 } else { 4000 };
+    }
+    Some(a)
+}
+
+/// Отложенная загрузка (данные — `DeferredStore::island`); `open` — на кнопку «Открыть» ещё есть время.
+fn download_view(d: &Value) -> Option<Act> {
+    let id = d["id"].as_str()?;
+    let state = d["state"].as_str()?;
+    let name = d["name"].as_str().unwrap_or("Файл");
+    let done = d["done"].as_u64().unwrap_or(0);
+    let total = d["total"].as_u64().unwrap_or(0);
+    let pct = (total > 0).then(|| done.min(total) * 100 / total);
+    let (time, sub, play) = match state {
+        "done" => ("Открыть".to_string(), "→ Загрузки".to_string(), None),
+        "failed" => ("Ошибка".to_string(), d["error"].as_str().filter(|s| !s.is_empty()).unwrap_or("Ошибка скачивания").to_string(), Some("retry")),
+        _ => {
+            let time = pct.map_or_else(|| size_text(done), |p| format!("{p} %"));
+            let paused = state == "paused";
+            let mut sub = if total > 0 { format!("{} из {}", size_text(done), size_text(total)) } else { size_text(done) };
+            match d["speed"].as_u64() {
+                _ if paused => sub.push_str(" · пауза"),
+                Some(s) if s > 0 => sub.push_str(&format!(" · {}/с", size_text(s))),
+                _ => {}
+            }
+            (time, sub, Some(if paused { "play" } else { "pause" }))
+        }
+    };
+    let title = if state == "done" || state == "failed" { time.clone() } else { format!("{time} · {name}") };
+    let sub = if state == "done" || state == "failed" { format!("{sub} · {name}") } else { sub };
+    let mut view = json!({ "icon": "download", "frac": pct.unwrap_or(0), "red": state == "failed", "done": state == "done",
+        "time": time, "title": title, "sub": sub, "stop": "cross", "name": name });
+    if let Some(p) = play {
+        view["play"] = json!(p);
+    }
+    let mut a = act(format!("dl:{id}"), if state == "done" { queue::RANK_OPEN } else { queue::RANK_DOWNLOAD }, view);
+    if state == "failed" {
+        a.entry.event = "fail".to_string();
+        a.entry.event_ms = 4000;
+    }
+    Some(a)
+}
+
+fn size_text(n: u64) -> String {
+    if n >= 1 << 30 {
+        format!("{:.2} ГБ", n as f64 / (1u64 << 30) as f64)
+    } else if n >= 1 << 20 {
+        format!("{:.1} МБ", n as f64 / (1u64 << 20) as f64)
+    } else {
+        format!("{} КБ", n / 1024)
+    }
+}
+
+/// Сколько «Открыть» ждёт нажатия.
+const OPEN_HOLD: Duration = Duration::from_secs(10);
+
+/// Что остров помнит о загрузках между опросами: «готово» и «ошибка» показываются только у тех, что качались при нём.
+#[derive(Default)]
+struct Downloads {
+    watched: HashSet<String>,
+    done_at: HashMap<String, Instant>,
+    list: Vec<Value>,
+}
+
+impl Downloads {
+    fn set(&mut self, items: Vec<Value>) {
+        let mut list = Vec::new();
+        for d in &items {
+            let Some(id) = d["id"].as_str() else { continue };
+            match d["state"].as_str().unwrap_or("") {
+                "running" | "paused" => {
+                    self.watched.insert(id.to_string());
+                    self.done_at.remove(id);
+                }
+                "failed" if self.watched.contains(id) => {}
+                "done" if self.watched.contains(id) => {
+                    if self.done_at.entry(id.to_string()).or_insert_with(Instant::now).elapsed() >= OPEN_HOLD {
+                        self.watched.remove(id);
+                        continue;
+                    }
+                }
+                _ => continue,
+            }
+            list.push(d.clone());
+        }
+        self.list = list;
+    }
+
+    fn dismiss(&mut self, id: &str) {
+        self.watched.remove(id);
+        self.done_at.remove(id);
+        self.list.retain(|d| d["id"] != id);
+    }
 }
 
 struct Media {
@@ -260,8 +499,17 @@ pub struct Island {
 
     media: Option<Media>,
     feed: Vec<Value>,
-    /// Занятие, выбранное переключением.
-    sel: Option<String>,
+    queue: Queue,
+    /// Ключи занятий в порядке показа (на последнем кадре).
+    order: Vec<String>,
+    /// Занятие раскрытой карточки.
+    card: Option<String>,
+    /// Идущие таймеры: id -> (конец, название); исчез после конца — звенит.
+    running: HashMap<String, (i64, String)>,
+    ringing: HashMap<String, String>,
+    agents: Vec<Value>,
+    hidden_runs: HashSet<String>,
+    downloads: Downloads,
     feed_due: bool,
     floating: Option<Floating>,
     pinning: bool,
@@ -313,7 +561,14 @@ impl Island {
             _context: context,
             media: None,
             feed: Vec::new(),
-            sel: None,
+            queue: Queue::default(),
+            order: Vec::new(),
+            card: None,
+            running: HashMap::new(),
+            ringing: HashMap::new(),
+            agents: Vec::new(),
+            hidden_runs: HashSet::new(),
+            downloads: Downloads::default(),
             feed_due: false,
             floating: None,
             pinning: false,
@@ -470,7 +725,7 @@ impl Island {
             Msg::Probe(id, raw) => self.on_probe(main, panel, id, &raw),
             Msg::State(id, raw) => self.on_state(main, panel, &id, &raw),
             Msg::Pinned(id, raw, frame) => self.on_pinned(main, panel, &id, &raw, frame),
-            Msg::Feed(raw) => self.feed = serde_json::from_str(&raw).unwrap_or_default(),
+            Msg::Feed(raw) => self.set_feed(serde_json::from_str(&raw).unwrap_or_default()),
             Msg::Ui(cmd) => return self.on_ui(main, panel, &cmd),
         }
         Action::None
@@ -697,78 +952,203 @@ impl Island {
         Action::None
     }
 
-    fn on_ui(&mut self, main: &Window, panel: &mut Panel, cmd: &str) -> Action {
-        let list = self.activities();
-        let at = self.chosen(&list);
-        if (cmd == "next" || cmd == "prev") && !list.is_empty() {
-            let step = if cmd == "next" { 1 } else { list.len() - 1 };
-            self.sel = Some(list[(at + step) % list.len()].1.clone());
-            return Action::None;
-        }
-        if let Some((_, key, view)) = list.get(at).filter(|a| a.1 != "video") {
-            let pomo = key == "pomo";
-            let call = |m: &str| Action::Eval(format!("window.__ltPomoWin&&window.__ltPomoWin.{m}()"));
-            let id = key.strip_prefix("t:").unwrap_or("");
-            match cmd {
-                "toggle" if pomo => return call("pomodoroPause"),
-                "toggle" => return Action::Eval(timer_js(id, false)),
-                "mode" if pomo && view["work"] == true => return call("pomodoroPlus5"),
-                "mode" if pomo => return call("pomodoroSkip"),
-                "mode" => return Action::None,
-                "close" if pomo => return call("pomodoroStop"),
-                "close" => return Action::Eval(timer_js(id, true)),
-                // долгое нажатие не обрывает отсчёт случайно: раскрывает карточку
-                "hold" => {
-                    self.set_expanded(true);
-                    return Action::None;
-                }
-                "open" => {
-                    let code = if pomo { "window.PomodoroTab&&window.PomodoroTab.openSession()" } else { "window.__ltOpenTab&&window.__ltOpenTab('set2s_9')" };
-                    self.set_expanded(false);
-                    return Action::Show(code.to_string());
-                }
-                _ => {}
+    fn set_feed(&mut self, feed: Vec<Value>) {
+        let now = chrono::Local::now().timestamp_millis();
+        let mut running = HashMap::new();
+        for t in feed.iter().filter(|v| v["timer"] == true) {
+            let Some(id) = t["id"].as_str() else { continue };
+            self.ringing.remove(id);
+            if t["running"] == true {
+                running.insert(id.to_string(), (t["endAt"].as_i64().unwrap_or(0), timer_name(t).to_string()));
             }
         }
-        match cmd {
-            "ready" => self.pushed.clear(),
-            "pill" => self.set_expanded(true),
-            "hold" | "close" => self.close(main, panel),
-            "toggle" => self.toggle(panel),
-            "mode" => {
-                self.cfg.float_mode = !self.cfg.float_mode;
-                self.cfg.save(&self.file);
-                self.float_failed = false;
+        for (id, (end, name)) in std::mem::replace(&mut self.running, running) {
+            // пропал после срока — сработал; пропал раньше — отменили
+            if !feed.iter().any(|v| v["id"] == id.as_str()) && end <= now + 500 {
+                self.ringing.insert(id, name);
             }
-            "open" => {
-                if let Some(id) = self.media.as_ref().map(|m| m.id.clone()) {
-                    self.set_expanded(false);
-                    return Action::OpenTab(id);
-                }
-            }
-            _ => {}
         }
-        Action::None
+        self.feed = feed;
     }
 
-    /// Все занятия по порядку показа.
-    fn activities(&self) -> Vec<(u8, String, Value)> {
+    /// Агенты и отложенные загрузки: их отдаёт сама оболочка (раз в секунду).
+    pub fn set_native(&mut self, agents: Vec<Value>, downloads: Vec<Value>) {
+        self.agents = agents;
+        self.downloads.set(downloads);
+    }
+
+    /// Все занятия (без учёта порядка).
+    fn activities(&self) -> Vec<Act> {
         let now = chrono::Local::now().timestamp_millis();
-        let mut list: Vec<_> = self
-            .feed
-            .iter()
-            .filter_map(|v| if v["timer"] == true { timer_view(v, now) } else { pomo_view(v, now).map(|p| (0, "pomo".to_string(), p)) })
-            .collect();
-        if let Some(m) = &self.media {
-            let view = json!({ "kind": "video", "title": m.title, "site": m.site, "playing": m.playing, "float": self.cfg.float_mode });
-            list.push((if m.playing { 2 } else { 4 }, "video".to_string(), view));
+        let mut list: Vec<Act> = self.ringing.iter().map(|(id, name)| ringing_view(id, name)).collect();
+        for v in &self.feed {
+            let a = if v["timer"] == true {
+                timer_view(v, now)
+            } else if v["music"] == true {
+                Some(music_view(v))
+            } else if v["appvideo"] == true {
+                Some(app_video_view(v))
+            } else {
+                pomo_view(v, now)
+            };
+            list.extend(a);
         }
-        list.sort_by_key(|a| a.0);
+        if let Some(m) = &self.media {
+            let view = json!({ "icon": "video", "title": m.title,
+                "sub": format!("{}{}{}", m.site, if m.site.is_empty() { "" } else { " · " }, if m.playing { "играет" } else { "пауза" }),
+                "mode": if self.cfg.float_mode { "float" } else { "back" }, "play": pause_glyph(m.playing), "stop": "cross" });
+            let mut a = act("video".to_string(), if m.playing { queue::RANK_MEDIA } else { queue::RANK_MEDIA_PAUSED }, view);
+            a.entry.newer_first = true;
+            list.push(a);
+        }
+        list.extend(self.agents.iter().filter(|r| !r["req"].as_str().is_some_and(|q| self.hidden_runs.contains(q))).filter_map(|r| agent_view(r, now)));
+        list.extend(self.downloads.list.iter().filter_map(download_view));
         list
     }
 
-    fn chosen(&self, list: &[(u8, String, Value)]) -> usize {
-        self.sel.as_ref().and_then(|s| list.iter().position(|a| &a.1 == s)).unwrap_or(0)
+    /// Занятие, которое сейчас в капсуле или на карточке.
+    fn front_key(&self) -> Option<String> {
+        self.card.as_ref().filter(|k| self.expanded && self.order.contains(k)).or_else(|| self.order.first()).cloned()
+    }
+
+    fn on_ui(&mut self, main: &Window, panel: &mut Panel, cmd: &str) -> Action {
+        if cmd == "ready" {
+            self.pushed.clear();
+            return Action::None;
+        }
+        let Some(key) = self.front_key() else { return Action::None };
+        if cmd == "next" || cmd == "prev" {
+            if let Some(k) = self.queue.neighbour(&key, cmd == "next") {
+                self.queue.pick(&k);
+                if self.expanded {
+                    self.card = Some(k.clone());
+                }
+                // порядок виден сразу, не дожидаясь следующего кадра
+                self.order.retain(|x| x != &k);
+                self.order.insert(0, k);
+            }
+            return Action::None;
+        }
+        let Some(view) = self.activities().into_iter().find(|a| a.entry.key == key).map(|a| a.view) else { return Action::None };
+        let text = |name: &str| view[name].as_str().unwrap_or("").to_string();
+        // одно нажатие на капсулу: звенящий таймер гаснет, скачанный файл открывается
+        if cmd == "pill" {
+            if let Some(id) = key.strip_prefix("t:") {
+                if self.ringing.remove(id).is_some() {
+                    return Action::None;
+                }
+            }
+            if let Some(id) = key.strip_prefix("dl:").filter(|_| view["done"] == true) {
+                self.downloads.dismiss(id);
+                return Action::OpenFile(text("name"));
+            }
+            self.queue.pick(&key);
+            self.card = Some(key);
+            self.set_expanded(true);
+            return Action::None;
+        }
+        if cmd == "open" {
+            let code = match key.as_str() {
+                "video" => {
+                    let Some(id) = self.media.as_ref().map(|m| m.id.clone()) else { return Action::None };
+                    self.set_expanded(false);
+                    return Action::OpenTab(id);
+                }
+                "pomo" => "window.PomodoroTab&&window.PomodoroTab.openSession()".to_string(),
+                "music" => open_tab_js("set2s_11"),
+                "appvideo" if !text("tab").is_empty() => open_tab_js(&text("tab")),
+                k if k.starts_with("t:") => open_tab_js("set2s_9"),
+                k if k.starts_with("dl:") => open_tab_js("set2s_23"),
+                k if k.starts_with("ag:") => {
+                    let tab = text("tab");
+                    open_tab_js(&if tab == crate::claude::MAIN_ID { "set2s_10".to_string() } else { format!("set2s_10_{tab}") })
+                }
+                _ => return Action::None,
+            };
+            self.set_expanded(false);
+            return Action::Show(code);
+        }
+        if key == "video" {
+            match cmd {
+                "hold" | "close" => self.close(main, panel),
+                "toggle" => self.toggle(panel),
+                "mode" => {
+                    self.cfg.float_mode = !self.cfg.float_mode;
+                    self.cfg.save(&self.file);
+                    self.float_failed = false;
+                }
+                _ => {}
+            }
+        } else if key == "pomo" {
+            let call = |m: &str| Action::Eval(format!("window.__ltPomoWin&&window.__ltPomoWin.{m}()"));
+            match cmd {
+                "toggle" => return call("pomodoroPause"),
+                "mode" if view["work"] == true => return call("pomodoroPlus5"),
+                "mode" => return call("pomodoroSkip"),
+                "close" => return call("pomodoroStop"),
+                // долгое нажатие не обрывает отсчёт случайно: раскрывает карточку
+                "hold" => return self.on_ui(main, panel, "pill"),
+                _ => {}
+            }
+        } else if let Some(id) = key.strip_prefix("t:") {
+            if self.ringing.contains_key(id) {
+                if cmd == "close" || cmd == "hold" {
+                    self.ringing.remove(id);
+                }
+                return Action::None;
+            }
+            match cmd {
+                "toggle" => return Action::Eval(timer_js(id, false)),
+                "close" => return Action::Eval(timer_js(id, true)),
+                "hold" => return self.on_ui(main, panel, "pill"),
+                _ => {}
+            }
+        } else if key == "music" {
+            let call = |m: &str| Action::Eval(format!("window.LifeTrackerWinMusic&&window.LifeTrackerWinMusic.{m}()"));
+            match cmd {
+                "toggle" => return call("musicNext"),
+                "close" => return call("musicToggle"), // правая кнопка — пауза/играть
+                "hold" => return call("musicClose"),
+                _ => {}
+            }
+        } else if key == "appvideo" {
+            let call = |c: &str| Action::Eval(format!("window.__ltAppVideoCmd&&window.__ltAppVideoCmd('{c}')"));
+            match cmd {
+                "toggle" => return call("toggle"),
+                "close" | "hold" => return call("close"),
+                _ => {}
+            }
+        } else if key.starts_with("ag:") {
+            let (tab, req) = (text("tab"), text("req"));
+            match cmd {
+                "close" | "hold" => {
+                    self.hidden_runs.insert(req);
+                }
+                "toggle" => return Action::Agent { next: false, tab, req },
+                "ring" if view["ring"] == "Next" => return Action::Agent { next: true, tab, req },
+                "ring" if view["ring"] == "Ask" => return self.on_ui(main, panel, "open"),
+                "ring" => return self.on_ui(main, panel, "pill"),
+                _ => {}
+            }
+        } else if let Some(id) = key.strip_prefix("dl:") {
+            let id = id.to_string();
+            match cmd {
+                "close" => {
+                    let active = view["done"] != true && view["red"] != true;
+                    self.downloads.dismiss(&id);
+                    if active {
+                        return Action::Download { cmd: "cancel", id };
+                    }
+                }
+                "toggle" => {
+                    let cmd = if view["red"] == true { "retry" } else if view["play"] == "play" { "resume" } else { "pause" };
+                    return Action::Download { cmd, id };
+                }
+                "hold" => return self.on_ui(main, panel, "pill"),
+                _ => {}
+            }
+        }
+        Action::None
     }
 
     fn set_expanded(&mut self, on: bool) {
@@ -777,6 +1157,9 @@ impl Island {
         }
         self.expanded = on;
         self.expanded_at = Instant::now();
+        if !on {
+            self.card = None;
+        }
         self.was_foreground = false;
         self.anim_from = self.progress;
         self.anim_start = Some(Instant::now());
@@ -784,17 +1167,13 @@ impl Island {
     }
 
     fn draw(&mut self, main: &Window, video_full: bool) {
-        let mut list = self.activities();
-        let at = self.chosen(&list);
-        let count = list.len();
-        let view = (at < count).then(|| {
-            let mut v = list.swap_remove(at).2;
-            if count > 1 {
-                v["pos"] = json!(format!("{}/{count}", at + 1));
-            }
-            v
-        });
-        let Some(view) = view else {
+        let list = self.activities();
+        let entries: Vec<Entry> = list.iter().map(|a| a.entry.clone()).collect();
+        let now = chrono::Local::now().timestamp_millis();
+        self.order = self.queue.arrange(&entries, now, self.expanded || self.anim_start.is_some());
+        let front = self.front_key();
+        let found = front.and_then(|k| list.into_iter().find(|a| a.entry.key == k));
+        let Some(Act { entry, mut view }) = found else {
             if self.shown {
                 self.shown = false;
                 show_no_activate(&self.window, false);
@@ -804,6 +1183,12 @@ impl Island {
             }
             return;
         };
+        if self.order.len() > 1 {
+            let at = self.order.iter().position(|k| *k == entry.key).unwrap_or(0) + 1;
+            view["sub"] = json!(format!("{} · {at}/{}", view["sub"].as_str().unwrap_or(""), self.order.len()));
+        }
+        // ждущий человека агент не прячется и поверх полноэкранного видео (как на Android)
+        let video_full = video_full && entry.attn.is_empty();
         let state = view.to_string();
         if state != self.pushed {
             self.script(&format!("window.LT&&LT.set({state})"));
@@ -1038,6 +1423,28 @@ mod tests {
         assert_eq!(parse_probe(r#"{"m":[1],"f":""}"#), Some(false));
         assert_eq!(parse_probe(r#"{"m":[0],"f":"m|0|0|1|4"}"#), Some(true));
         assert_eq!(parse_probe(r#"{"m":[0],"f":"m|1|0|1|4"}"#), None);
+    }
+
+    #[test]
+    fn downloads_show_done_only_if_watched() {
+        let mut d = Downloads::default();
+        let item = |s: &str| json!({ "id": "a", "state": s, "name": "f.zip" });
+        d.set(vec![item("done")]);
+        assert!(d.list.is_empty());
+        d.set(vec![item("running")]);
+        d.set(vec![item("done")]);
+        assert_eq!(download_view(&d.list[0]).unwrap().entry.rank, queue::RANK_OPEN);
+        d.dismiss("a");
+        d.set(vec![item("done")]);
+        assert!(d.list.is_empty());
+    }
+
+    #[test]
+    fn agent_and_music_views() {
+        let a = agent_view(&json!({ "req": "r", "tab": "main", "num": 1, "state": "Next", "step": 2 }), 0).unwrap();
+        assert_eq!((a.entry.rank, a.view["play"].as_str()), (queue::RANK_ATTN, Some("renew")));
+        let m = music_view(&json!({ "playing": true, "index": 2, "count": 12, "title": "Трек" }));
+        assert_eq!(m.view["time"], "3/12");
     }
 
     #[test]

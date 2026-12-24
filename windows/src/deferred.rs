@@ -100,6 +100,8 @@ struct Inner {
     /// По id ссылки. Запись живёт, пока жив поток скачивания: второй поток на тот же файл не запускается.
     jobs: HashMap<String, Job>,
     seq: u64,
+    /// Ссылки на паузе с острова (до «продолжить» или перезапуска): очередь их пропускает.
+    held: std::collections::HashSet<String>,
 }
 
 pub struct DeferredStore {
@@ -236,7 +238,7 @@ impl DeferredStore {
         Arc::new_cyclic(|me| DeferredStore {
             file,
             downloads,
-            inner: Mutex::new(Inner { data, jobs: HashMap::new(), seq: 0 }),
+            inner: Mutex::new(Inner { data, jobs: HashMap::new(), seq: 0, held: Default::default() }),
             wifi: Mutex::new(wifi::Info::default()),
             me: me.clone(),
         })
@@ -318,7 +320,7 @@ impl DeferredStore {
     fn pump(&self) {
         let ssid = self.current_ssid();
         let mut guard = self.lock();
-        let Inner { data, jobs, .. } = &mut *guard;
+        let Inner { data, jobs, held, .. } = &mut *guard;
         let mut changed = false;
         let mut busy = 0;
         for q in data.queues.iter_mut() {
@@ -351,7 +353,7 @@ impl DeferredStore {
                         break;
                     }
                     // поток прежней попытки ещё не вышел — подождём его
-                    if it.state != PENDING || jobs.contains_key(&it.id) {
+                    if it.state != PENDING || jobs.contains_key(&it.id) || held.contains(&it.id) {
                         continue;
                     }
                     if let Some(job) = self.spawn(it) {
@@ -583,8 +585,13 @@ impl DeferredStore {
     pub fn command(&self, queue_id: &str, cmd: &str, item_id: &str) {
         {
             let mut guard = self.lock();
-            let Inner { data, jobs, .. } = &mut *guard;
+            let Inner { data, jobs, held, .. } = &mut *guard;
             let Some(q) = data.queues.iter_mut().find(|q| q.id == queue_id) else { return };
+            if matches!(cmd, "run" | "retry" | "stop") {
+                for it in &q.items {
+                    held.remove(&it.id);
+                }
+            }
             match cmd {
                 "run" => {
                     reset_failed(q, true);
@@ -607,6 +614,89 @@ impl DeferredStore {
             self.save(&guard);
         }
         self.pump();
+    }
+
+    /// Ссылки для острова: идущие, на паузе с острова, скачанные и с ошибкой.
+    pub fn island(&self) -> Vec<Value> {
+        let g = self.lock();
+        let mut out = Vec::new();
+        for it in g.data.queues.iter().flat_map(|q| q.items.iter()) {
+            let held = it.state == PENDING && g.held.contains(&it.id);
+            let state = if it.state == RUNNING {
+                "running"
+            } else if held {
+                "paused"
+            } else if it.state == DONE {
+                "done"
+            } else if it.state == FAILED {
+                "failed"
+            } else {
+                continue;
+            };
+            let name = if it.name.is_empty() { file_name(None, &it.url) } else { it.name.clone() };
+            let (mut done, mut total, mut speed) = (0, 0, 0);
+            if let Some(j) = g.jobs.get(&it.id) {
+                done = j.done.load(Ordering::Relaxed);
+                total = j.total.load(Ordering::Relaxed);
+                let secs = j.started.elapsed().as_secs_f64();
+                if secs >= 1.0 && done > j.base {
+                    speed = ((done - j.base) as f64 / secs) as u64;
+                }
+            } else if held {
+                done = fs::metadata(part_path(&self.downloads, &it.id)).map(|m| m.len()).unwrap_or(0);
+            }
+            out.push(json!({ "id": it.id, "state": state, "name": name, "error": it.error, "done": done, "total": total, "speed": speed }));
+        }
+        out
+    }
+
+    /// Кнопки карточки острова.
+    pub fn island_command(&self, id: &str, cmd: &str) {
+        {
+            let mut guard = self.lock();
+            let Inner { data, jobs, held, .. } = &mut *guard;
+            let Some(q) = data.queues.iter_mut().find(|q| q.items.iter().any(|i| i.id == id)) else { return };
+            let Some(it) = q.items.iter_mut().find(|i| i.id == id) else { return };
+            match cmd {
+                "pause" if it.state == RUNNING => {
+                    held.insert(it.id.clone());
+                    if let Some(j) = jobs.get(id) {
+                        j.flag.store(PAUSE, Ordering::SeqCst);
+                    }
+                    it.state = PENDING.into();
+                }
+                "resume" | "retry" => {
+                    held.remove(id);
+                    it.state = PENDING.into();
+                    it.error.clear();
+                    q.active = true;
+                    q.forced = true;
+                }
+                "cancel" => {
+                    held.remove(id);
+                    drop_item(jobs, &self.downloads, it);
+                    it.state = CANCELED.into();
+                }
+                _ => return,
+            }
+            self.save(&guard);
+        }
+        self.pump();
+    }
+
+    /// Открыть скачанный файл. Программы и сценарии не запускаются — показывается их место в «Загрузках».
+    pub fn open_file(&self, name: &str) {
+        let path = self.downloads.join(name);
+        if name.contains(['/', '\\']) || !path.is_file() {
+            return;
+        }
+        let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
+        let risky = ["exe", "msi", "bat", "cmd", "com", "scr", "ps1", "vbs", "js", "jse", "wsf", "hta", "lnk", "reg", "jar", "msix", "appx", "pif", "cpl"];
+        let mut cmd = std::process::Command::new("explorer");
+        if risky.contains(&ext.as_str()) {
+            cmd.arg("/select,");
+        }
+        let _ = cmd.arg(&path).spawn();
     }
 
     /// Ответ как у `automationWifiList` в Android.

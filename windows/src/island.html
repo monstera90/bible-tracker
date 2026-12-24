@@ -6,6 +6,9 @@ svg{display:block;cursor:pointer}
 #pill,#card{position:absolute;transition:opacity .2s}
 #pill{left:175px;top:3px;width:90px;height:39px;cursor:pointer;z-index:2}
 #pill svg{position:absolute;left:11px;top:8px;width:23px;height:23px}
+#pill #ring{left:56px}
+.spin{animation:spin 4s linear infinite;transform-origin:48px 48px}
+@keyframes spin{to{transform:rotate(360deg)}}
 #card{left:15.5px;top:48px;width:409px;height:94px;opacity:0;pointer-events:none;cursor:pointer}
 .open #card{opacity:1;pointer-events:auto}
 .open #pill{opacity:0;pointer-events:none}
@@ -18,33 +21,72 @@ svg{display:block;cursor:pointer}
 #sub{font-size:15.6px;line-height:22px;color:#8a8a8a}
 #bar{position:absolute;left:171px;bottom:4px;width:67px;height:3.5px;border-radius:2px;background:#3a3a3a}
 </style>
-<div id="pill"><svg viewBox="0 0 96 96"><circle cx="48" cy="48" r="48" fill="#7f00ff"/><rect x="24" y="31" width="48" height="34" rx="8" fill="#fff"/><path d="M41 39V57L57 48Z" fill="#7f00ff"/></svg><span id="time"></span></div>
+<div id="pill"><svg id="icon" viewBox="0 0 96 96"></svg><span id="time"></span><svg id="ring" viewBox="0 0 96 96"></svg></div>
 <div id="card">
 <svg id="mode" viewBox="0 0 96 96"></svg>
 <div id="txt"><div id="title"></div><div id="sub"></div></div>
 <svg id="play" viewBox="0 0 96 96"></svg>
-<svg id="stop" viewBox="0 0 96 96"><circle cx="48" cy="48" r="48" fill="#2a2a2a"/><path d="M32 32L64 64M64 32L32 64" stroke="#fff" stroke-width="8" stroke-linecap="round"/></svg>
+<svg id="stop" viewBox="0 0 96 96"></svg>
 <div id="bar"></div>
 </div>
 <script>
 var $=function(id){return document.getElementById(id);};
 function send(s){window.ipc.postMessage(s);}
-var SCREEN='<circle cx="48" cy="48" r="48" fill="#7f00ff"/>';
+function disc(c){return '<circle cx="48" cy="48" r="48" fill="'+c+'"/>';}
+function label(t,size){return '<text x="48" y="'+(48+size*.35)+'" text-anchor="middle" font-size="'+size+'" font-weight="600" fill="#fff">'+t+'</text>';}
+function line(d,c,w){return '<path d="'+d+'" fill="none" stroke="'+(c||"#fff")+'" stroke-width="'+(w||8)+'" stroke-linecap="round" stroke-linejoin="round"/>';}
+function arc(frac,c){return '<circle cx="48" cy="48" r="41" fill="none" stroke="#333" stroke-width="10"/><circle cx="48" cy="48" r="41" fill="none" stroke="'+c+'" stroke-width="10" stroke-linecap="round" stroke-dasharray="'+(257.6*frac)+' 258" transform="rotate(-90 48 48)"/>';}
+var PLAY='<path d="M38 28V68L70 48Z" fill="#fff"/>';
+var PAUSE='<rect x="33" y="29" width="11" height="38" rx="3" fill="#fff"/><rect x="52" y="29" width="11" height="38" rx="3" fill="#fff"/>';
+var VIDEO=disc("#7f00ff")+'<rect x="24" y="31" width="48" height="34" rx="8" fill="#fff"/><path d="M41 39V57L57 48Z" fill="#7f00ff"/>';
+var LOOP=line("M28 48a20 20 0 0 1 34-14M68 48a20 20 0 0 1-34 14M62 22V35H49M34 74V61H47","#fff",6);
+var BTN={
+  play:disc("#2a2a2a")+PLAY, pause:disc("#2a2a2a")+PAUSE,
+  cross:disc("#2a2a2a")+line("M32 32L64 64M64 32L32 64"),
+  next:disc("#2a2a2a")+'<path d="M30 30V66L56 48Z" fill="#fff"/><rect x="58" y="30" width="9" height="36" rx="3" fill="#fff"/>',
+  retry:disc("#e53935")+PLAY, renew:disc("#1e88e5")+LOOP, renewOff:disc("#2a2a2a")+LOOP,
+  plus5:disc("#7f00ff")+label("+5",32), skip:disc("#7f00ff")+label("⏭",32),
+  back:VIDEO,
+  float:disc("#7f00ff")+'<rect x="24" y="30" width="48" height="36" rx="7" fill="none" stroke="#fff" stroke-width="4"/><rect x="45" y="46" width="23" height="16" rx="4" fill="#fff"/>'
+};
+function icon(s){
+  if(s.icon==="music")return disc(s.off?"#555":"#e91e63")+'<path d="M40 66V30l28-6v36" fill="none" stroke="#fff" stroke-width="6"/><circle cx="33" cy="66" r="9" fill="#fff"/><circle cx="61" cy="60" r="9" fill="#fff"/>';
+  if(s.icon==="ringing")return disc("#e53935")+line("M48 26V50M48 66v1");
+  if(s.icon==="agent")return disc("#2a2a2a")+label(s.num,52);
+  if(s.icon==="download")return s.done?disc("#43a047")+line("M28 50L42 64L70 34"):arc(s.frac/100,s.red?"#e53935":"#1e88e5")+line("M48 28V64M34 51L48 65L62 51",s.red?"#e53935":"#fff",7);
+  return VIDEO;
+}
+function ring(s){
+  var st=s.ring;
+  if(st==="Done")return disc("#43a047")+line("M28 50L42 64L70 34");
+  if(st==="NoTokens")return disc("#e53935")+line("M32 32L64 64M64 32L32 64");
+  if(st==="Error")return disc("#e53935")+line("M48 26V50M48 66v1");
+  if(st==="Ask")return disc("#29b6f6")+label("?",60);
+  if(st==="Next")return disc("#2a2a2a")+PLAY;
+  var spin=s.step<3||s.plain;
+  return '<g'+(spin?' class="spin"':'')+'>'+arc(spin?.25:s.step/4,"#1e88e5")+'</g>'+(s.plain?'':label(s.step,44));
+}
+var cur={},shown={};
+// картинки меняются только по делу: иначе вращение кольца начиналось бы заново каждую секунду
+function draw(id,html){var e=$(id);e.style.visibility=html?"visible":"hidden";if(shown[id]!==html){e.innerHTML=html;shown[id]=html;}}
 window.LT={
   set:function(s){
-    $("time").style.display=s.kind!=="video"?"block":"none";
-    $("time").textContent=s.time||"";
+    cur=s;
+    var t=s.time||"";
+    $("time").style.display=t?"block":"none";
+    $("time").textContent=t;
+    $("time").style.fontSize=t.length>6?"12px":"15px";
     $("title").textContent=s.title;
-    $("sub").textContent=(s.site?s.site+" · ":"")+(s.playing?(s.kind==="video"?"играет":"идёт"):"пауза")+(s.pos?" · "+s.pos:"");
-    $("play").innerHTML='<circle cx="48" cy="48" r="48" fill="#2a2a2a"/>'+(s.playing
-      ?'<rect x="33" y="29" width="11" height="38" rx="3" fill="#fff"/><rect x="52" y="29" width="11" height="38" rx="3" fill="#fff"/>'
-      :'<path d="M38 28V68L70 48Z" fill="#fff"/>');
-    $("mode").style.visibility=s.kind==="timer"?"hidden":"visible";
-    $("mode").innerHTML=SCREEN+(s.kind==="pomo"
-      ?'<text x="48" y="59" text-anchor="middle" font-size="32" fill="#fff">'+(s.work?"+5":"⏭")+'</text>'
-      :s.float
-      ?'<rect x="24" y="30" width="48" height="36" rx="7" fill="none" stroke="#fff" stroke-width="4"/><rect x="45" y="46" width="23" height="16" rx="4" fill="#fff"/>'
-      :'<rect x="24" y="31" width="48" height="34" rx="8" fill="#fff"/><path d="M41 39V57L57 48Z" fill="#7f00ff"/>');
+    $("sub").textContent=s.sub;
+    // у новых занятий без левой кнопки текст занимает и её место; карточки таймера и видео — как были
+    var wide=!s.mode&&s.icon!=="video";
+    $("txt").style.left=wide?"24px":"";
+    $("txt").style.width=wide?(s.play?"230px":"300px"):"";
+    draw("icon",icon(s));
+    draw("ring",s.ring?ring(s):"");
+    draw("mode",BTN[s.mode]||"");
+    draw("play",BTN[s.play]||"");
+    draw("stop",BTN[s.stop]||"");
   },
   open:function(on){document.body.classList.toggle("open",on);}
 };
@@ -72,7 +114,7 @@ $("pill").onpointerup=function(e){
   if(hold===null)return;
   clearTimeout(hold);hold=null;
   var dx=e.clientX-downX;
-  if(!held)send(Math.abs(dx)>20?(dx<0?"next":"prev"):"pill");
+  if(!held)send(Math.abs(dx)>20?(dx<0?"next":"prev"):(cur.ring&&e.clientX>=228?"ring":"pill"));
 };
 $("pill").onpointerleave=function(){clearTimeout(hold);hold=null;};
 function btn(id,cmd){$(id).addEventListener("click",function(e){e.stopPropagation();send(cmd);});}

@@ -198,6 +198,23 @@ impl Hub {
         self.tabs.iter().position(|t| t == tab).map_or(1, |i| i + 2)
     }
 
+    /// Занятия «агент» для острова: запуски с номером агента.
+    pub fn island_runs(&mut self, now: i64) -> Vec<Value> {
+        let mut list = self.runs.island(now);
+        for r in &mut list {
+            let num = r["tab"].as_str().map_or(1, |t| self.number_of(t));
+            r["num"] = json!(num);
+        }
+        list
+    }
+
+    pub fn toggle_renew(&mut self, req: &str) {
+        if let Some(r) = self.runs.list.iter_mut().rev().find(|r| r.req == req) {
+            r.no_renew = !r.no_renew;
+        }
+        self.save();
+    }
+
     pub fn remember_chat(&mut self, req: &str, tab: &str, path: &str) {
         if !path.starts_with("/chat/") {
             return;

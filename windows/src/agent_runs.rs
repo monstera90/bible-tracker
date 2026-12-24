@@ -1,3 +1,4 @@
+// Версия: 1.3 (24.12) — запуски для острова (island), выключатель автопродления (no_renew). Откат: agent_runs.rs 1.2.
 // Версия: 1.2 (21.12) — после перезапуска не остаются запуски, чья задача не успела уйти: они держали очередь из-за самих себя. Откат: agent_runs.rs 1.1.
 // Версия: 1.1 (21.12) — запуски знают о коммите fix.zip (begin_fix / end_fix), автопродление после лимита (renew_due). Откат: agent_runs.rs 1.0.
 // Версия: 1.0 (21.12) — этап 6: запуски агента из этапа 5 (часть AgentRuns.kt): кто занят, держится ли очередь fix.zip, закончил ли агент.
@@ -70,6 +71,8 @@ pub struct Run {
     renew_tries: u32,
     renew_at: i64,
     renew_sent: bool,
+    /// Автопродление выключено кнопкой на карточке острова.
+    pub no_renew: bool,
 }
 
 impl Run {
@@ -219,7 +222,7 @@ impl Runs {
 
     /// Лимит должен был сняться: сначала перезагрузить чат, если плашка ещё на странице, иначе отправить «Дальше».
     pub fn renew_due(&mut self, tab: &str, kind: &str, in_chat: bool, now: i64) -> Renew {
-        let Some(r) = self.list.iter_mut().find(|r| r.tab == tab && r.state == St::NoTokens && !r.released && r.resume_at > 0) else { return Renew::No };
+        let Some(r) = self.list.iter_mut().find(|r| r.tab == tab && r.state == St::NoTokens && !r.released && !r.no_renew && r.resume_at > 0) else { return Renew::No };
         if now < r.resume_at || r.renew_tries >= RENEW_MAX {
             return Renew::No;
         }
@@ -324,6 +327,25 @@ impl Runs {
             }
         }
         n
+    }
+
+    /// Запуски, которые сейчас показывает остров (сроки — как в AgentRuns.visible на Android).
+    pub fn island(&mut self, now: i64) -> Vec<serde_json::Value> {
+        self.fail_stale(now);
+        self.list
+            .iter()
+            .filter(|r| {
+                !r.released
+                    && match r.state {
+                        St::Run => true,
+                        St::Error => r.uncommitted(now) || now - r.finished_at < 10 * 60_000,
+                        St::NoTokens => now - r.finished_at < TOKEN_STOP_CLOSE_MS,
+                        St::Next | St::Ask => now - r.finished_at < STOP_HOLD_MS,
+                        St::Done => now - r.finished_at < 8_000,
+                    }
+            })
+            .map(|r| serde_json::json!({ "req": r.req, "tab": r.tab, "state": r.state, "step": r.step, "plain": r.plain, "auto": !r.no_renew, "resume_at": r.resume_at }))
+            .collect()
     }
 
     /// Что должно пережить перезапуск: запуски fix.zip, не снятые человеком.
