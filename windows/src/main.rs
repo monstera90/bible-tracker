@@ -1,4 +1,5 @@
 // Пересборка 23.12: код не менялся — нужен свежий установщик с веб-частью v0.39.739 (исправлена ошибка запуска без сети).
+// Версия: 1.22 (24.12) — круговое меню на вкладках-сайтах (sitemenu.rs). Откат: main.rs 1.21, то есть без mod sitemenu и ветки Cmd::Menu (и usertabs.rs 1.5).
 // Версия: 1.21 (24.12) — плавающий остров для видео на вкладках-сайтах (island.rs, video_js.rs): капсула поверх всех окон, фон и плавающее окно. Откат: main.rs 1.20 (вместе с usertabs.rs 1.4).
 // Версия: 1.20 (24.12) — полный экран для плееров на вкладках-сайтах (usertabs.rs 1.4, fullscreen.rs 1.2). Откат: main.rs 1.19.
 // Версия: 1.19 (23.12) — вкладка «Отложенные загрузки» (deferred.rs), синхронный мост window.LifeTrackerWinDeferred. Откат: main.rs 1.18.
@@ -58,6 +59,7 @@ mod net;
 mod notify;
 mod scheduled_send;
 mod selfupdate;
+mod sitemenu;
 mod system;
 mod taskfiles;
 mod tray;
@@ -654,6 +656,22 @@ fn main() -> wry::Result<()> {
             }
             Event::UserEvent(UserEvent::Claude(cmd)) => {
                 claude_panel.apply(&window, cmd);
+            }
+            Event::UserEvent(UserEvent::Sites(usertabs::Cmd::Menu(id, body))) => {
+                    for act in sites_bridge.menu(&id, &body) {
+                        match act {
+                            sitemenu::Act::Site(js) => sites_panel.eval(&id, &js),
+                            sitemenu::Act::Page { js, kind } => {
+                                let (bridge, send, id) = (Arc::clone(&sites_bridge), Arc::clone(&send), id.clone());
+                                let _ = webview.evaluate_script_with_callback(&js, move |result: String| {
+                                    if !kind.is_empty() {
+                                        let script = bridge.menu_reply(kind, &result);
+                                        send(UserEvent::Sites(usertabs::Cmd::Eval(id.clone(), script)));
+                                    }
+                                });
+                            }
+                        }
+                    }
             }
             Event::UserEvent(UserEvent::Sites(cmd)) => {
                 if let Some(i) = island.as_mut() {

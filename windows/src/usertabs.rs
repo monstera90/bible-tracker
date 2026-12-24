@@ -1,3 +1,4 @@
+// Версия: 1.6 (24.12) — круговое меню на сайтах (sitemenu.rs, sitemenu.js) и список убранных элементов (мост utabErased*). Откат: usertabs.rs 1.5, main.rs.
 // Версия: 1.5 (24.12) — для острова видео (island.rs): скрипт кадров, выполнение скриптов во вкладке, переезд вкладки в плавающее окно
 // и обратно, кнопки этого окна (Cmd::Overlay). Откат: usertabs.rs 1.4.
 // Версия: 1.4 (24.12) — кнопка «во весь экран» в плеере сайта: видео на весь монитор, без заголовка окна, вкладок и кнопок приложения. Откат: usertabs.rs 1.3, fullscreen.rs 1.1, main.rs 1.19.
@@ -22,6 +23,7 @@ use wry::{PageLoadEvent, WebContext, WebView, WebViewBuilder};
 use crate::claude::{is_allowed_navigation, parse_rect, safe_id, Rect};
 use crate::claude_health::write_atomic;
 use crate::holes::{self, Hole};
+use crate::sitemenu::{self, Act};
 
 const PROFILE_DIR: &str = "sites";
 const SAVED_FILE: &str = "sites.json";
@@ -59,7 +61,11 @@ const BRIDGE_SCRIPT: &str = r#"
     utabReload: function (id) { call("utabReload", [id]); },
     utabRemove: function (id) { call("utabRemove", [id]); },
     utabGetState: function (id) { return String(call("utabGetState", [id])); },
-    utabGetIcon: function () { return ""; }
+    utabGetIcon: function () { return ""; },
+    utabErasedCount: function (id) { return Number(call("utabErasedCount", [id])) || 0; },
+    utabErasedClear: function (id) { call("utabErasedClear", [id]); },
+    utabErasedGet: function (id) { return String(call("utabErasedGet", [id])); },
+    utabErasedSet: function (id, at, rules) { call("utabErasedSet", [id, at, rules]); }
   };
 })();
 "#;
@@ -82,6 +88,10 @@ pub enum Cmd {
     Full(String, bool),
     /// Кнопка плавающего окна видео, нарисованная в самой странице (island.rs).
     Overlay(String, String),
+    /// Сообщение кругового меню сайта (разбирает main.rs: часть действий выполняется на странице приложения).
+    Menu(String, String),
+    /// Выполнить скрипт на сайте вкладки.
+    Eval(String, String),
 }
 
 #[derive(Default)]
@@ -102,6 +112,7 @@ struct State {
 struct Shared {
     file: PathBuf,
     state: Mutex<State>,
+    menu: sitemenu::Store,
 }
 
 impl Shared {
@@ -141,11 +152,13 @@ impl UtabBridge {
         let file = base.join(SAVED_FILE);
         let saved = std::fs::read_to_string(&file).ok().and_then(|raw| serde_json::from_str(&raw).ok()).unwrap_or_default();
         let state = Mutex::new(State { saved, ..State::default() });
-        Arc::new(UtabBridge { shared: Arc::new(Shared { file, state }), send })
+        let menu = sitemenu::Store::new(base, crate::taskfiles::new_token());
+        Arc::new(UtabBridge { shared: Arc::new(Shared { file, state, menu }), send })
     }
 
     pub fn is_sync_method(m: &str) -> bool {
-        matches!(m, "utabShow" | "utabHide" | "utabHoles" | "utabGo" | "utabReload" | "utabRemove" | "utabGetState")
+        matches!(m, "utabShow" | "utabHide" | "utabHoles" | "utabGo" | "utabReload" | "utabRemove" | "utabGetState"
+            | "utabErasedCount" | "utabErasedClear" | "utabErasedGet" | "utabErasedSet")
     }
 
     pub fn handle_sync(&self, method: &str, args: &[Value]) -> Result<Value, String> {
@@ -184,7 +197,22 @@ impl UtabBridge {
                     }
                     self.shared.save(&s);
                 }
+                self.shared.menu.remove(&id);
                 (self.send)(Cmd::Remove(id));
+            }
+            "utabErasedCount" => return Ok(json!(self.shared.menu.count(&id))),
+            "utabErasedGet" => return Ok(Value::String(self.shared.menu.json(&id))),
+            "utabErasedClear" => {
+                self.shared.menu.clear(&id);
+                let js = self.shared.menu.rules_script(&id);
+                (self.send)(Cmd::Eval(id, js));
+            }
+            "utabErasedSet" => {
+                let at = args.get(1).and_then(Value::as_f64).unwrap_or(0.0).max(0.0) as u64;
+                if self.shared.menu.set(&id, at, args.get(2).and_then(Value::as_str).unwrap_or("")) {
+                    let js = self.shared.menu.rules_script(&id);
+                    (self.send)(Cmd::Eval(id, js));
+                }
             }
             "utabGetState" => {
                 let json = {
@@ -196,7 +224,8 @@ impl UtabBridge {
                         "ready": page.map(|p| p.ready).unwrap_or(false),
                         "error": page.map(|p| p.error.clone()).unwrap_or_default(),
                         "shown": s.shown.as_deref() == Some(id.as_str()),
-                        "rev": 0
+                        "rev": 0,
+                        "ea": self.shared.menu.at(&id)
                     });
                     out
                 };
@@ -206,6 +235,16 @@ impl UtabBridge {
             _ => return Err(format!("метод не поддерживается: {method}")),
         }
         Ok(Value::Null)
+    }
+
+    /// Сообщение кругового меню вкладки `id`.
+    pub fn menu(&self, id: &str, body: &str) -> Vec<Act> {
+        self.shared.menu.handle(id, body)
+    }
+
+    /// Скрипт с ответом меню; `value` — результат скрипта страницы приложения (JSON).
+    pub fn menu_reply(&self, kind: &str, value: &str) -> String {
+        self.shared.menu.reply(kind, value)
     }
 
     pub fn panel(&self, base: &Path) -> Panel {
@@ -362,6 +401,8 @@ impl Panel {
             }
             Cmd::Poll(id) => self.poll(&id),
             Cmd::Overlay(..) => {} // разбирает island.rs (main.rs)
+            Cmd::Menu(..) => {}    // разбирает main.rs
+            Cmd::Eval(id, js) => self.eval(&id, &js),
             Cmd::Full(id, on) => {
                 if self.current.as_deref() == Some(id.as_str()) {
                     self.full = on;
@@ -482,11 +523,15 @@ impl Panel {
         let (id_loaded, id_titled) = (id.to_string(), id.to_string());
         let overlay = Arc::clone(&self.send);
         let id_overlay = id.to_string();
+        let menu_prefix = self.shared.menu.prefix();
+        let menu_script = self.shared.menu.init_script();
         WebViewBuilder::with_web_context(&mut self.context)
-            // только кнопки плавающего окна видео: любое другое сообщение страницы отбрасывается здесь и в island.rs
+            // только кнопки плавающего окна видео и круговое меню (с ключом запуска): остальные сообщения страницы отбрасываются
             .with_ipc_handler(move |req: wry::http::Request<String>| {
                 if let Some(cmd) = req.body().strip_prefix("ltv:").filter(|c| c.len() <= 16) {
                     overlay(Cmd::Overlay(id_overlay.clone(), cmd.to_string()));
+                } else if let Some(msg) = req.body().strip_prefix(menu_prefix.as_str()).filter(|m| m.len() <= sitemenu::MAX_MESSAGE) {
+                    overlay(Cmd::Menu(id_overlay.clone(), msg.to_string()));
                 }
             })
             .with_bounds(to_wry(r))
@@ -496,6 +541,7 @@ impl Panel {
             .with_hotkeys_zoom(true)
             .with_initialization_script(PAGE_SCRIPT)
             .with_initialization_script(holes::NO_SCROLLBAR_SCRIPT)
+            .with_initialization_script(&menu_script)
             .with_navigation_handler(|url: String| is_allowed_navigation(&url))
             .with_on_page_load_handler(move |event: PageLoadEvent, url: String| {
                 if matches!(event, PageLoadEvent::Finished) {
