@@ -1,5 +1,6 @@
 /* ===========================================================================
    downloadfolders.js
+   Версия: 1.7 (24.12) — в Windows-клиенте работают папки по типам файлов и свои форматы (мост window.LifeTrackerWinDeferred, windows/src/folders.rs). Откат: downloadfolders.js 1.6.
    Версия: 1.6 (23.12) — тёмные темы: белые меню, окна и поля берут цвет темы.
    Версия: 1.5 (21.12)
     1.5 (21.12): в Windows-клиенте (window.LifeTrackerWinClaude) вкладка показывает только блоки автокоммита fix.zip / fixit.zip; в APK без изменений. Откат: downloadfolders.js 1.4.
@@ -27,7 +28,7 @@
   var replaceAsk = "";      // формат, для которого ждём подтверждения «Заменить правило?»
 
   function bridge(){
-    var b = window.LifeTrackerNative;
+    var b = window.LifeTrackerNative || window.LifeTrackerWinDeferred; // APK или Windows-клиент
     return (b && typeof b.downloadFoldersGet === "function" && typeof b.downloadFolderPick === "function") ? b : null;
   }
   function acBridge(){
@@ -256,7 +257,7 @@
     if(!c) return;
     ensureStyle();
     var b = bridge();
-    if(!b && window.LifeTrackerWinClaude && acBridge()){ // Windows: папок загрузок нет, только автокоммит
+    if(!b && window.LifeTrackerWinClaude && acBridge()){ // Windows-клиент без папок загрузок (старый exe): только автокоммит
       var keepAc = document.getElementById("acOwner") ? acRead() : {};
       var keepFx = document.getElementById("fxOwner") ? fxRead() : {};
       c.innerHTML = '<div id="' + ROOT_ID + '">' + acSection(keepAc) + fxSection(keepFx) +
@@ -296,8 +297,8 @@
         '<h3 class="common-tab-title">Сохранение загрузок</h3>' +
         '<div class="dlf-intro">По умолчанию все файлы сохраняются в «Загрузки». Включите нужные типы и выберите папку.</div>' +
         '<div class="dlf-hint">Тип с включённой папкой работает так: файлы этого типа идут только в неё, в «Загрузки» не дублируются. ' +
-          'Android 11 и новее не даёт выбрать саму папку «Загрузки» и корень памяти, но подпапки (например, «Загрузки/Книги») выбрать можно. ' +
-          'Правила действуют на всё, что приложение сохраняет само: скачанные файлы, файлы со вкладок-инструментов (например, zip заметок), обновления.</div>' +
+          (window.LifeTrackerNative ? 'Android 11 и новее не даёт выбрать саму папку «Загрузки» и корень памяти, но подпапки (например, «Загрузки/Книги») выбрать можно. ' : '') +
+          'Правила действуют на всё, что приложение сохраняет само: скачанные файлы, файлы со вкладок-инструментов (например, zip заметок)' + (window.LifeTrackerNative ? ', обновления' : '') + '.</div>' +
         rows +
         '<div class="dlf-h">Свои форматы</div>' +
         '<div class="dlf-hint">Формат → папка. Свои форматы главнее категорий; если подходит несколько правил, побеждает самое длинное окончание: ' +

@@ -433,6 +433,12 @@ pub struct Panel {
 }
 
 impl Panel {
+    /// Cookie вкладки для адреса (своё скачивание в downloads.rs). Только из потока окна.
+    pub fn cookies(&self, id: &str, url: &str) -> String {
+        let Some(view) = self.views.get(id) else { return String::new() };
+        view.cookies_for_url(url).map(|l| l.iter().map(|c| format!("{}={}", c.name(), c.value())).collect::<Vec<_>>().join("; ")).unwrap_or_default()
+    }
+
     pub fn current(&self) -> Option<&str> {
         self.current.as_deref()
     }
@@ -707,6 +713,7 @@ impl Panel {
             self.own.entry(own).or_insert_with(|| WebContext::new(Some(dir)))
         };
         let ads = Arc::clone(&self.send);
+        let source = format!("site:{id}");
         WebViewBuilder::with_web_context(context)
             // только кнопки плавающего окна видео и круговое меню (с ключом запуска): остальные сообщения страницы отбрасываются
             .with_ipc_handler(move |req: wry::http::Request<String>| {
@@ -725,6 +732,8 @@ impl Panel {
             .with_initialization_script(holes::NO_SCROLLBAR_SCRIPT)
             .with_initialization_script(&menu_script)
             .with_navigation_handler(|url: String| is_allowed_navigation(&url))
+            .with_download_started_handler(move |url: String, path: &mut std::path::PathBuf| crate::downloads::on_started(&source, url, path))
+            .with_download_completed_handler(|url: String, _path: Option<std::path::PathBuf>, success: bool| crate::downloads::on_completed(&url, success))
             .with_on_page_load_handler(move |event: PageLoadEvent, url: String| {
                 // скрипт сам не запускается второй раз на той же странице
                 if !loaded.opts(&id_loaded).ads_shown {

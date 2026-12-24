@@ -8,6 +8,7 @@
 // Версия: 1.22 (24.12) — круговое меню на вкладках-сайтах (sitemenu.rs). Откат: main.rs 1.21, то есть без mod sitemenu и ветки Cmd::Menu (и usertabs.rs 1.5).
 // Версия: 1.21 (24.12) — плавающий остров для видео на вкладках-сайтах (island.rs, video_js.rs): капсула поверх всех окон, фон и плавающее окно. Откат: main.rs 1.20 (вместе с usertabs.rs 1.4).
 // Версия: 1.20 (24.12) — полный экран для плееров на вкладках-сайтах (usertabs.rs 1.4, fullscreen.rs 1.2). Откат: main.rs 1.19.
+// Версия: 1.23 (24.12) — обычные скачивания (downloads.rs) и папки по правилам (folders.rs). Откат: main.rs 1.22.
 // Версия: 1.19 (23.12) — вкладка «Отложенные загрузки» (deferred.rs), синхронный мост window.LifeTrackerWinDeferred. Откат: main.rs 1.18.
 // Версия: 1.18 (21.12)
 // Версия: 1.16 (21.12) — вкладки-сайты ряда «Интернет» (usertabs.rs, window.LifeTrackerWinUtab); буфер обмена для кругового меню. Откат: main.rs 1.15 (и Cargo.toml 0.10.0).
@@ -54,6 +55,8 @@ mod claude_queue;
 mod claude_task;
 mod clock;
 mod deferred;
+mod downloads;
+mod folders;
 mod fullscreen;
 mod github;
 mod holes;
@@ -117,6 +120,8 @@ enum UserEvent {
     Island(island::Msg),
     /// Плавающие часы: смена настройки и сообщения окна часов.
     Clock(clock::Msg),
+    /// Обычные скачивания: старт, окно выбора способа и ответ из него.
+    Download(downloads::Msg),
 }
 
 /// Страница узнаёт, что оболочка положила действия (кнопки тоста, клик) в очередь: window.__ltOnNativeAction (native-shell.js).
@@ -519,6 +524,14 @@ fn main() -> wry::Result<()> {
     let deferred = deferred::DeferredStore::new(base.join(deferred::FILE_NAME), deferred::downloads_dir());
     deferred.start();
 
+    let script_send = Arc::clone(&send);
+    folders::init(base.join("folders.json"), deferred::downloads_dir(), Arc::new(move |js| script_send(UserEvent::Script(js))));
+    let download_send = Arc::clone(&send);
+    downloads::init(deferred::downloads_dir(), Arc::new(move |m| download_send(UserEvent::Download(m))));
+    let download_base = base.clone();
+    let mut download_dialog: Option<downloads::Dialog> = None;
+    let mut download_asks: Vec<String> = Vec::new();
+
     let builder = WindowBuilder::new();
     // значок из ресурса exe (icon.ico, его кладёт build.rs)
     #[cfg(windows)]
@@ -676,7 +689,9 @@ fn main() -> wry::Result<()> {
                     i.tick(&window, &mut sites_panel);
                     if i.take_feed_due() {
                         let agents = claude_hub::lock(&island_hub).island_runs(claude_hub::now_ms());
-                        i.set_native(agents, island_downloads.island());
+                        let mut list = island_downloads.island();
+                        list.extend(downloads::island());
+                        i.set_native(agents, list);
                         let back = Arc::clone(&feed_send);
                         let _ = webview.evaluate_script_with_callback(island::FEED_JS, move |raw| back(UserEvent::Island(island::Msg::Feed(raw))));
                     }
@@ -696,9 +711,44 @@ fn main() -> wry::Result<()> {
                     match i.on_msg(&window, &mut sites_panel, msg) {
                         island::Action::Agent { next: true, tab, .. } => claude_panel.agent_next(&tab),
                         island::Action::Agent { req, .. } => claude_hub::lock(&island_hub).toggle_renew(&req),
+                        island::Action::Download { cmd, id } if id.starts_with("n-") => downloads::island_command(&id, cmd),
                         island::Action::Download { cmd, id } => island_downloads.island_command(&id, cmd),
                         island::Action::OpenFile(name) => island_downloads.open_file(&name),
                         action => island_action(&window, &webview, action),
+                    }
+                }
+            }
+            Event::UserEvent(UserEvent::Download(msg)) => {
+                match msg {
+                    downloads::Msg::Start { source, url, name } => {
+                        let cookies = match source.split_once(':') {
+                            Some(("claude", id)) => claude_panel.cookies(id, &url),
+                            Some(("site", id)) => sites_panel.cookies(id, &url),
+                            _ => String::new(),
+                        };
+                        downloads::begin(url, name, cookies);
+                    }
+                    downloads::Msg::Ask(id) => download_asks.push(id),
+                    downloads::Msg::Choice(id, cmd) => {
+                        downloads::choose(&id, &cmd);
+                        if download_dialog.as_ref().is_some_and(|d| d.id() == id) {
+                            download_dialog = None;
+                        }
+                    }
+                }
+                // окна выбора — по одному
+                while download_dialog.is_none() && !download_asks.is_empty() {
+                    let id = download_asks.remove(0);
+                    download_dialog = downloads::Dialog::open(target, &download_base, id.clone());
+                    if download_dialog.is_none() {
+                        downloads::choose(&id, "single");
+                    }
+                }
+            }
+            Event::WindowEvent { window_id, event, .. } if download_dialog.as_ref().is_some_and(|d| d.owns(window_id)) => {
+                if matches!(event, WindowEvent::CloseRequested) {
+                    if let Some(d) = &download_dialog {
+                        let _ = proxy.send_event(UserEvent::Download(downloads::Msg::Choice(d.id().to_string(), "cancel".to_string())));
                     }
                 }
             }

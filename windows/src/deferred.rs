@@ -1,3 +1,4 @@
+// Версия: 1.1 (24.12) — скачанное раскладывается по правилам папок (folders.rs); мост download*; части загрузчика открыты для downloads.rs. Откат: deferred.rs 1.0.
 // Версия: 1.0 (23.12) — вкладка «Отложенные загрузки» на Windows: перенос DeferredDownloads.kt. События: по расписанию, подключение к сети Wi-Fi /
 // отключение от неё (событий тренировки нет: на компьютере тренировки не записываются). Файлы качаются в «Загрузки», пока программа запущена
 // (окно открыто или в трее). Настройки — deferred.json в папке приложения. Откат: удалить файл и всё с ним связанное из main.rs (вернуть main.rs 1.18).
@@ -38,9 +39,9 @@ const FAILED: &str = "failed";
 const CANCELED: &str = "canceled";
 
 // флаг задачи: что с ней сделать
-const GO: u8 = 0;
-const PAUSE: u8 = 1; // остановить, скачанную часть сохранить
-const DISCARD: u8 = 2; // остановить и выбросить
+pub(crate) const GO: u8 = 0;
+pub(crate) const PAUSE: u8 = 1; // остановить, скачанную часть сохранить
+pub(crate) const DISCARD: u8 = 2; // остановить и выбросить
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
@@ -59,6 +60,9 @@ struct Item {
     state: String,
     name: String,
     error: String,
+    /// Полный путь скачанного файла (папка зависит от правил).
+    path: String,
+    folder: String,
     /// ETag / Last-Modified скачанной части: без него докачка начинается с начала.
     validator: String,
 }
@@ -385,6 +389,7 @@ impl DeferredStore {
         let base = fs::metadata(&part).map(|m| m.len()).unwrap_or(0);
         let task = Task {
             url: it.url.clone(),
+            headers: Vec::new(),
             part,
             validator: it.validator.clone(),
             flag: Arc::clone(&flag),
@@ -421,7 +426,7 @@ impl DeferredStore {
             g.jobs.remove(id);
             let flag = task.flag.load(Ordering::SeqCst);
             let saved = match (&result, flag) {
-                (Ok(name), GO | PAUSE) => publish(&task.part, &self.downloads, name),
+                (Ok(name), GO | PAUSE) => crate::folders::publish(&task.part, &self.downloads, name),
                 (Err(e), _) => Err(e.clone()),
                 _ => Err(String::new()),
             };
@@ -431,9 +436,11 @@ impl DeferredStore {
             if let Some(it) = g.data.queues.iter_mut().flat_map(|q| q.items.iter_mut()).find(|i| i.id == id) {
                 // остановленную (пауза, «Остановить») не трогаем, но успевший докачаться файл засчитываем
                 match saved {
-                    Ok(name) => {
+                    Ok((path, folder)) => {
                         it.state = DONE.into();
-                        it.name = name;
+                        it.name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+                        it.path = path.to_string_lossy().into_owned();
+                        it.folder = folder;
                         it.error.clear();
                         it.validator.clear();
                     }
@@ -645,7 +652,7 @@ impl DeferredStore {
             } else if held {
                 done = fs::metadata(part_path(&self.downloads, &it.id)).map(|m| m.len()).unwrap_or(0);
             }
-            out.push(json!({ "id": it.id, "state": state, "name": name, "error": it.error, "done": done, "total": total, "speed": speed }));
+            out.push(json!({ "id": it.id, "state": state, "name": name, "error": it.error, "done": done, "total": total, "speed": speed, "path": it.path, "folder": it.folder }));
         }
         out
     }
@@ -686,8 +693,10 @@ impl DeferredStore {
 
     /// Открыть скачанный файл. Программы и сценарии не запускаются — показывается их место в «Загрузках».
     pub fn open_file(&self, name: &str) {
-        let path = self.downloads.join(name);
-        if name.contains(['/', '\\']) || !path.is_file() {
+        // полный путь приходит из наших же записей; одно имя — старые записи в «Загрузках»
+        let given = Path::new(name);
+        let path = if given.is_absolute() { given.to_path_buf() } else { self.downloads.join(name) };
+        if !path.is_file() {
             return;
         }
         let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
@@ -706,7 +715,7 @@ impl DeferredStore {
     }
 
     pub fn is_sync_method(m: &str) -> bool {
-        matches!(
+        crate::folders::is_sync_method(m) || matches!(
             m,
             "deferredGet" | "deferredSave" | "deferredSetParallel" | "deferredAddLinks" | "deferredCommand" | "deferredWifiList" | "deferredOpenLocation"
         )
@@ -731,6 +740,7 @@ impl DeferredStore {
                 let _ = std::process::Command::new("explorer").arg("ms-settings:privacy-location").spawn();
                 Value::Bool(true)
             }
+            m if crate::folders::is_sync_method(m) => return crate::folders::handle_sync(m, args),
             _ => return Err(format!("неизвестный метод: {method}")),
         })
     }
@@ -738,13 +748,14 @@ impl DeferredStore {
 
 // ---------- скачивание ----------
 
-struct Task {
-    url: String,
-    part: PathBuf,
-    validator: String,
-    flag: Arc<AtomicU8>,
-    done: Arc<AtomicU64>,
-    total: Arc<AtomicU64>,
+pub(crate) struct Task {
+    pub(crate) url: String,
+    pub(crate) headers: Vec<(String, String)>,
+    pub(crate) part: PathBuf,
+    pub(crate) validator: String,
+    pub(crate) flag: Arc<AtomicU8>,
+    pub(crate) done: Arc<AtomicU64>,
+    pub(crate) total: Arc<AtomicU64>,
 }
 
 enum Fail {
@@ -759,7 +770,7 @@ impl Task {
     }
 
     /// Качает в `part`; возвращает имя, под которым сохранить файл.
-    fn run(&self, on_validator: &dyn Fn(&str)) -> Result<String, String> {
+    pub(crate) fn run(&self, on_validator: &dyn Fn(&str)) -> Result<String, String> {
         if let Some(dir) = self.part.parent() {
             fs::create_dir_all(dir).map_err(|e| format!("не удалось создать папку: {e}"))?;
         }
@@ -802,6 +813,9 @@ impl Task {
             .build();
         // identity: иначе сжатый ответ приходит без длины и не докачивается
         let mut req = agent.get(&self.url).set("Accept", "*/*").set("Accept-Encoding", "identity");
+        for (k, v) in &self.headers {
+            req = req.set(k, v);
+        }
         if have > 0 {
             req = req.set("Range", &format!("bytes={have}-")).set("If-Range", validator);
         }
@@ -889,7 +903,7 @@ fn percent_decode(s: &str) -> String {
 }
 
 /// Имя, допустимое в Windows.
-fn safe_name(raw: &str) -> String {
+pub(crate) fn safe_name(raw: &str) -> String {
     let mut s: String = raw.chars().map(|c| if c.is_control() || "<>:\"/\\|?*".contains(c) { '_' } else { c }).collect();
     s = s.trim().trim_end_matches(['.', ' ']).to_string();
     if s.chars().count() > 150 {
@@ -912,7 +926,7 @@ fn safe_name(raw: &str) -> String {
 }
 
 /// Имя файла: из Content-Disposition, иначе из адреса.
-fn file_name(disposition: Option<&str>, url: &str) -> String {
+pub(crate) fn file_name(disposition: Option<&str>, url: &str) -> String {
     if let Some(d) = disposition {
         let param = |key: &str| {
             d.split(';').map(str::trim).find_map(|p| {
@@ -934,22 +948,6 @@ fn file_name(disposition: Option<&str>, url: &str) -> String {
     let path = path.split_once("://").map(|(_, r)| r).unwrap_or(path);
     let last = path.split_once('/').map(|(_, p)| p.rsplit('/').next().unwrap_or("")).unwrap_or("");
     safe_name(&percent_decode(last))
-}
-
-/// Переименовывает скачанную часть в файл; занятое имя получает « (1)». Возвращает итоговое имя.
-fn publish(part: &Path, dir: &Path, name: &str) -> Result<String, String> {
-    let (stem, ext) = match name.rfind('.') {
-        Some(i) if i > 0 => (&name[..i], &name[i..]),
-        _ => (name, ""),
-    };
-    let mut candidate = name.to_string();
-    let mut n = 0;
-    while dir.join(&candidate).exists() {
-        n += 1;
-        candidate = format!("{stem} ({n}){ext}");
-    }
-    fs::rename(part, dir.join(&candidate)).map_err(|e| format!("не удалось сохранить файл: {e}"))?;
-    Ok(candidate)
 }
 
 // ---------- папка «Загрузки», Wi-Fi, запрет сна ----------
@@ -1086,7 +1084,7 @@ mod wifi {
     }
 }
 
-mod awake {
+pub(crate) mod awake {
     pub struct Guard;
 
     #[cfg(windows)]
@@ -1136,6 +1134,12 @@ const SCRIPT: &str = r#"
   }
   window.LifeTrackerWinDeferred = {
     platform: "windows",
+    downloadFoldersGet: function () { return String(call("downloadFoldersGet", [])); },
+    downloadFolderPick: function (key) { call("downloadFolderPick", [String(key)]); },
+    downloadFolderSetEnabled: function (key, on) { call("downloadFolderSetEnabled", [String(key), !!on]); },
+    downloadFolderReset: function (key) { call("downloadFolderReset", [String(key)]); },
+    downloadRuleAdd: function (raw, replace) { return String(call("downloadRuleAdd", [String(raw), !!replace])); },
+    downloadRuleRemove: function (ext) { call("downloadRuleRemove", [String(ext)]); },
     deferredGet: function () { return String(call("deferredGet", [])); },
     deferredSave: function (json) { return call("deferredSave", [String(json)]) === true; },
     deferredSetParallel: function (on) { call("deferredSetParallel", [!!on]); },

@@ -1,3 +1,4 @@
+// Версия: 3.2 (24.12) — на острове и обычные скачивания (downloads.rs); подпись папки по правилам. Откат: island.rs 3.1.
 // Версия: 3.1 (24.12) — плавная анимация капсулы: кадры по вертикальной развёртке (DwmFlush), а не по таймеру ~15–30 мс, и на кадре
 // меняется только форма окна. Откат: island.rs 3.0, main.rs 2.0.
 // Версия: 3.0 (24.12) — все занятия Android-острова, что есть на Windows: музыка, видео из заметок и задач, агенты Claude, отложенные
@@ -366,7 +367,7 @@ fn download_view(d: &Value) -> Option<Act> {
     let total = d["total"].as_u64().unwrap_or(0);
     let pct = (total > 0).then(|| done.min(total) * 100 / total);
     let (time, sub, play) = match state {
-        "done" => ("Открыть".to_string(), "→ Загрузки".to_string(), None),
+        "done" => ("Открыть".to_string(), format!("→ {}", d["folder"].as_str().filter(|s| !s.is_empty()).unwrap_or("Загрузки")), None),
         "failed" => ("Ошибка".to_string(), d["error"].as_str().filter(|s| !s.is_empty()).unwrap_or("Ошибка скачивания").to_string(), Some("retry")),
         _ => {
             let time = pct.map_or_else(|| size_text(done), |p| format!("{p} %"));
@@ -383,7 +384,7 @@ fn download_view(d: &Value) -> Option<Act> {
     let title = if state == "done" || state == "failed" { time.clone() } else { format!("{time} · {name}") };
     let sub = if state == "done" || state == "failed" { format!("{sub} · {name}") } else { sub };
     let mut view = json!({ "icon": "download", "frac": pct.unwrap_or(0), "red": state == "failed", "done": state == "done",
-        "time": time, "title": title, "sub": sub, "stop": "cross", "name": name });
+        "time": time, "title": title, "sub": sub, "stop": "cross", "name": name, "path": d["path"] });
     if let Some(p) = play {
         view["play"] = json!(p);
     }
@@ -1052,7 +1053,8 @@ impl Island {
             }
             if let Some(id) = key.strip_prefix("dl:").filter(|_| view["done"] == true) {
                 self.downloads.dismiss(id);
-                return Action::OpenFile(text("name"));
+                let path = text("path");
+                return Action::OpenFile(if path.is_empty() { text("name") } else { path });
             }
             self.queue.pick(&key);
             self.card = Some(key);

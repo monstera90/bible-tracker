@@ -696,6 +696,12 @@ fn chat_url(path: Option<&str>) -> String {
 }
 
 impl Panel {
+    /// Cookie вкладки для адреса (своё скачивание в downloads.rs). Только из потока окна.
+    pub fn cookies(&self, id: &str, url: &str) -> String {
+        let Some(t) = self.tabs.get(id) else { return String::new() };
+        t.view.cookies_for_url(url).map(|l| l.iter().map(|c| format!("{}={}", c.name(), c.value())).collect::<Vec<_>>().join("; ")).unwrap_or_default()
+    }
+
     pub fn new(state: Arc<Mutex<State>>, hub: Arc<Mutex<Hub>>, base: PathBuf) -> Panel {
         purge_marked(&base);
         Panel { state, hub, base, tabs: HashMap::new(), cur: MAIN_ID.to_string(), last: None, holes: Vec::new(), hidden: true, restored: false,
@@ -1244,11 +1250,12 @@ impl Panel {
         let profile = profile_dir(&self.base, id).ok_or("Негодный id вкладки.")?;
         let _ = std::fs::create_dir_all(&profile);
         let mut context = WebContext::new(Some(profile));
-        // Скачивания fix.zip / fixit.zip уходят в claude/dl и коммитятся; остальные файлы скачиваются как обычно.
+        // Скачивания fix.zip / fixit.zip уходят в claude/dl и коммитятся; остальные файлы — в downloads.rs.
         let pending: Arc<Mutex<HashMap<String, (PathBuf, bool)>>> = Arc::default();
         let (started, completed) = (Arc::clone(&pending), pending);
         let (hub1, hub2) = (Arc::clone(&self.hub), Arc::clone(&self.hub));
         let (tab1, tab2) = (id.to_string(), id.to_string());
+        let source = format!("claude:{id}");
         let mut builder = WebViewBuilder::with_web_context(&mut context);
         if let Some((prefix, script, send)) = self.menu.clone() {
             let tab = id.to_string();
@@ -1280,14 +1287,17 @@ impl Panel {
                         let _ = std::fs::create_dir_all(&dir);
                         *path = dir.join(format!("{}-{name}", now_ms()));
                         started.lock().unwrap_or_else(|e| e.into_inner()).insert(url, (path.clone(), fixit));
+                        return true;
                     }
                 }
-                true
+                crate::downloads::on_started(&source, url, path)
             })
             .with_download_completed_handler(move |url: String, _path: Option<PathBuf>, success: bool| {
                 let found = completed.lock().unwrap_or_else(|e| e.into_inner()).remove(&url);
                 if let Some((file, fixit)) = found {
                     claude_hub::commit_download(&hub2, &tab2, file, fixit, success);
+                } else {
+                    crate::downloads::on_completed(&url, success);
                 }
             })
             .with_url(url)
