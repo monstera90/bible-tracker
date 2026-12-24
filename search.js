@@ -1,5 +1,6 @@
 /* ===========================================================================
    search.js
+   Версия: 5.3 (25.12) — на большом экране (сетка в 3–4 колонки: Windows, планшет) в каждом блоке в свёрнутом виде видно два ряда результатов, а не один. На телефоне — как прежде. Откат: search.js 5.2.
    Версия: 5.2 (06.12) — в единую выдачу добавлен блок «Книги» (между «Заметками» и «PDF», на том же экране): ищет по названию и по тексту книг fb2/epub из «Мои книги» (PDF-книги — только по названию). Правила совпадения, ранжирование и вид карточек — как у заметок и PDF. Текст книг индексируется в фоне при первом поиске (my.js, deps.booksIndex; прогресс — строка в блоке). Нажатие на результат открывает книгу на найденном месте (deps.openBook). Откат: search.js 5.1 + my.js 171.5.
    Версия: 5.1 (02.12) — при входе на вкладку «Поиск» поле ввода получает фокус сам: клавиатура открывается, курсор стоит в поле. При возврате на вкладку с готовой выдачей (назад из заметки или PDF) фокуса по-прежнему нет. Откат: search.js 5.0.
    Версия: 5.0 (30.11) — ЕДИНЫЙ ПОИСК. Один запрос ищет сразу по задачам, заметкам и PDF; выдача — три
@@ -266,7 +267,8 @@ window.initSearchModule = function(deps){
   // ---------------------------------------------------------------------
   // Состояние единой выдачи
   // ---------------------------------------------------------------------
-  var BASE_LIMIT = 3;      // сколько результатов видно в каждом блоке в свёрнутом виде
+  var BASE_LIMIT = 3;      // сколько результатов видно в каждом блоке в свёрнутом виде (узкий экран)
+  var WIDE_ROWS = 2;       // сколько рядов видно в каждом блоке в свёрнутом виде на широком экране (сетка)
   var EXPANDED_CAP = 40;   // потолок в развёрнутом блоке
   var KINDS = ["tasks", "notes", "books", "pdf"];
   var KIND_TITLE = { tasks: "Задачи", notes: "Заметки", books: "Книги", pdf: "PDF" };
@@ -291,29 +293,32 @@ window.initSearchModule = function(deps){
     return kind === "tasks" ? SEARCH_TASKS_ICON_SVG : (kind === "notes" ? SEARCH_NOTES_ICON_SVG : (kind === "books" ? SEARCH_BOOKS_ICON_SVG : SEARCH_PDF_ICON_SVG));
   }
 
-  // Сколько строк показать в каждом блоке: у каждого BASE_LIMIT, а места пустых/коротких блоков отдаются тем,
-  // где результатов больше, — экран заполняется самым релевантным, а не пустотой.
+  // Свёрнутый размер блока: на телефоне BASE_LIMIT результатов, на широком экране — WIDE_ROWS полных рядов сетки
+  function baseLimit(){
+    var cols = gridColumns();
+    return cols > 1 ? cols * WIDE_ROWS : BASE_LIMIT;
+  }
+
+  // Сколько результатов показать в каждом блоке. На широком экране — по два ряда в каждой категории. На телефоне
+  // у каждого BASE_LIMIT, а места пустых/коротких блоков отдаются тем, где результатов больше, — экран заполняется
+  // самым релевантным, а не пустотой.
   function blockLimits(){
-    var lim = {}, spare = 0, want = [];
+    var lim = {}, spare = 0, want = [], base = baseLimit();
+    var share = gridColumns() === 1; // в сетке у каждой категории свои два ряда, места соседям не отдаются
     KINDS.forEach(function(k){
       var st = state[k], cnt = st.items.length;
       if(expanded[k]){ lim[k] = Math.min(cnt, EXPANDED_CAP); return; }
       if(st.busy && !cnt){ lim[k] = 0; return; } // ещё ищется — места не отдаём, чтобы экран не прыгал
-      if(cnt <= BASE_LIMIT){ lim[k] = cnt; spare += BASE_LIMIT - cnt; }
-      else { lim[k] = BASE_LIMIT; want.push(k); }
+      if(cnt <= base){ lim[k] = cnt; spare += base - cnt; }
+      else { lim[k] = base; want.push(k); }
     });
-    var moved = true;
+    var moved = share;
     while(spare > 0 && want.length && moved){
       moved = false;
       want.forEach(function(k){
         if(spare > 0 && lim[k] < Math.min(state[k].items.length, EXPANDED_CAP)){ lim[k]++; spare--; moved = true; }
       });
     }
-    // в сетке (широкий экран) добираем до полного ряда: при 4 колонках — не 3 результата, а 4
-    var cols = gridColumns();
-    KINDS.forEach(function(k){
-      if(!expanded[k] && lim[k]) lim[k] = Math.min(state[k].items.length, Math.ceil(lim[k] / cols) * cols);
-    });
     return lim;
   }
 
@@ -370,7 +375,7 @@ window.initSearchModule = function(deps){
       if(!expanded[kind] && st.items.length > lim){
         html += '<button type="button" class="search-block-more" data-act="more" data-kind="' + kind + '">Показать ещё ' +
           (Math.min(st.items.length, EXPANDED_CAP) - lim) + '</button>';
-      } else if(expanded[kind] && st.items.length > BASE_LIMIT){
+      } else if(expanded[kind] && st.items.length > baseLimit()){
         html += '<button type="button" class="search-block-more" data-act="less" data-kind="' + kind + '">Свернуть</button>';
       }
       if(expanded[kind] && st.total > EXPANDED_CAP){
