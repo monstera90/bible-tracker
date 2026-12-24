@@ -1,5 +1,6 @@
 /* ===========================================================================
    desk.js
+   Версия: 19.12 (24.12) — стол не двигался пальцем вправо-влево на 100 %, пока не изменишь масштаб: пустое место теперь тянет стол в любую сторону всегда (как мышью). Нужны desk.js (+ sw.js). Откат: desk.js 19.11.
    Версия: 19.11 (23.12) — окно книги: (1) открыто/закрыто, место, размер и масштаб текста передаются на другие устройства (запись `bookwin` хранилища стола); (2) полоса прокрутки скрыта (колесо и палец листают как раньше); (3) всё окно вместе с текстом, шапкой и кнопками растёт по ширине листа — в Windows выглядит как на телефоне. Нужны desk.js (+ sw.js). Откат: desk.js 19.10.
    Версия: 19.10 (23.12) — Windows: правая кнопка / два пальца по тачпаду на записи «Что произошло?» показывают крестик удаления. Нужны desk.js, my.js 201.16 (+ sw.js). Откат: desk.js 19.9 и my.js 201.15.
    Версия: 19.9 (23.12) — при наборе текста в задаче или записи стол сам едет за строкой с кареткой (с запасом снизу), чтобы она не уходила под клавиатуру и за край экрана. Нужен desk.js (+ sw.js). Откат: desk.js 19.8.
@@ -4829,8 +4830,9 @@ var MAX_ZOOM = 5;
       gesture = { type: handle ? "resize" : "move", id: iid, sx: p.x, sy: p.y, r0: r2, moved: false, t0: Date.now() };
       return;
     }
-    if(zoomed() || plateShifted()){ gesture = { type: "pan", sx: p.rx, sy: p.ry, tx0: Z.tx, ty0: Z.ty, moved: false }; return; } // стол увеличен/уменьшен/сдвинут — палец двигает стол
-    gesture = { type: "swipe", sx: p.x, sy: p.y, srx: p.rx, sry: p.ry, ty0: Z.ty, moved: false, dx: 0, dy: 0 };
+    // 19.12: палец (как и мышь) тянет пустое место в любую сторону и при любом масштабе. Раньше на 100 % без оттяжки был «swipe»,
+    // двигавший лист только по вертикали: после отмены листания столов (19.7) вбок стол не ехал, пока не изменишь масштаб.
+    gesture = { type: "pan", sx: p.rx, sy: p.ry, tx0: Z.tx, ty0: Z.ty, moved: false };
   }
   function rawDist(a, b){ var dx = a.rx - b.rx, dy = a.ry - b.ry; return Math.sqrt(dx * dx + dy * dy); }
   function zoomTo(z, tx, ty){ Z.z = z; Z.tx = tx; Z.ty = ty; applyZoom(); }
@@ -5038,14 +5040,6 @@ var MAX_ZOOM = 5;
     }
     var p = pts[0];
     var dx = p.x - g.sx, dy = p.y - g.sy;
-    if(g.type === "swipe"){
-      g.dx = dx; g.dy = dy;
-      if(Math.abs(dx) > 8 || Math.abs(dy) > 8) g.moved = true;
-      // лист выше окна, а палец пошёл больше вниз/вверх, чем вбок — это сдвиг листа
-      if(g.moved && !g.panY && canPanY() && Math.abs(dy) > Math.abs(dx)) g.panY = true;
-      if(g.panY) panFinger(Z.tx, g.ty0 + (p.ry - g.sry));
-      return;
-    }
     var it3 = findItem(g.id);
     if(!it3) return;
     if(Math.abs(dx) > 3 || Math.abs(dy) > 3) g.moved = true;
@@ -5105,11 +5099,6 @@ var MAX_ZOOM = 5;
     }
     if(g.type === "zoom") return;
     if(g.type === "pan"){ if(!g.moved) clearSel(); else flingBegin(); return; }
-    if(g.type === "swipe"){
-      if(!g.moved){ clearSel(); return; } // тап по пустому месту — снять выбор
-      if(g.panY) flingBegin(); // лист двигали по вертикали — дальше он едет по инерции
-      return;
-    }
     if(g.type === "move" && g.last){ var fel = itemEl(g.id); if(fel) applyRect(fel, g.last); } // 14.3: записываем итоговое положение обычным left/top
     if(g.moved){ saveNow(); if(g.id) refitCard(g.id); } // у карточки после смены размера название подгоняется заново
     else if(g.type === "move" && g.id) bookTap(g.id, g.t0); // 18.0: нажатие на карточку-книгу — читать прямо на столе
@@ -5556,7 +5545,7 @@ var MAX_ZOOM = 5;
       if(e.target && e.target.id === "deskZoomBadge"){ gesture = null; resetZoom(); return; }
       var pts = pointsOf(e);
       if(e.touches.length === 2){
-        if(gesture && (gesture.type === "swipe" || gesture.type === "pan")) gesture = null;
+        if(gesture && gesture.type === "pan") gesture = null;
         else if(gesture && gesture.type === "draw") abortDraw();
         else if(gesture && gesture.type === "text") gesture = null;
         beginGesture(pts, e.target, [e.touches[0].target, e.touches[1].target]);
@@ -5666,7 +5655,7 @@ var MAX_ZOOM = 5;
       if(!gc) return;
       if(gc.type === "move" && gc.last){ var cel = itemEl(gc.id); if(cel) applyRect(cel, gc.last); } // 14.3: несли transform-ом — записываем положение обычным left/top
       if(gc.type === "draw" || gc.type === "text" || gc.type === "mmove" || gc.type === "mhandle" || gc.type === "mpinch") endMarkGesture(gc);
-      else if(gc.type !== "swipe" && gc.type !== "zoom" && gc.type !== "pan") saveNow();
+      else if(gc.type !== "zoom" && gc.type !== "pan") saveNow();
     }, { passive: true });
 
     // после перетаскивания карточки задачи нажатие в ней не засчитывается (правка, двойное касание, кнопки)
@@ -5718,8 +5707,6 @@ var MAX_ZOOM = 5;
       flingStop(); panFx = null; panTrack = null; // как при касании: инерция гасится, границы сдвига считаются заново
       var mp = localPoint(e);
       beginGesture([mp], e.target);
-      // 19.8: мышью пустое место тянет стол всегда и в любую сторону (пальцевый «swipe» горизонтально стол не двигает)
-      if(gesture && gesture.type === "swipe") gesture = { type: "pan", sx: mp.rx, sy: mp.ry, tx0: Z.tx, ty0: Z.ty, moved: false };
       function mm(ev){ moveGesture([localPoint(ev)]); }
       function mu(ev){
         document.removeEventListener("mousemove", mm, false);
