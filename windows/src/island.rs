@@ -1,3 +1,4 @@
+// Версия: 2.3 (24.12) — таймеры карточек и очередь занятий (помодоро → таймеры → видео → на паузе), переключение колесом или смахиванием капсулы.
 // Версия: 2.2 (24.12) — помодоро на острове, когда нет видео: время на капсуле, пауза, +5 / пропустить, стоп, переход к сессии.
 // Версия: 2.1 (24.12) — плеер в iframe: в плавающем окне растягивается именно кадр с играющим роликом, в том числе вложенный.
 // Откат: island.rs 2.0, video_js.rs 1.0.
@@ -130,7 +131,7 @@ pub enum Msg {
     Pinned(String, String, bool),
     /// Сообщение страницы острова.
     Ui(String),
-    /// Состояние помодоро из главной страницы (FEED_JS).
+    /// Помодоро и таймеры из главной страницы (FEED_JS).
     Feed(String),
 }
 
@@ -143,7 +144,35 @@ pub enum Action {
     Eval(String),
 }
 
-pub const FEED_JS: &str = "(function(){var b=window.__ltPomoWin;if(!b)return null;var s=JSON.parse(b.pomodoroState());return s.active?s:null;})()";
+pub const FEED_JS: &str = "(function(){var r=[],b=window.__ltPomoWin;if(b){var s=JSON.parse(b.pomodoroState());if(s.active)r.push(s);}try{var o=JSON.parse(localStorage.getItem('itemCardTimers_v1'))||{};for(var k in o){var t=o[k];if(!t.hidden&&(!t.running||t.endAt>Date.now())){t.timer=true;r.push(t);}}}catch(e){}return r;})()";
+
+/// Пауза / продолжение / стоп таймера карточки: тот же localStorage и тот же тост, что у itemcards.js.
+fn timer_js(id: &str, stop: bool) -> String {
+    let id = Value::from(id).to_string();
+    format!("(function(id,stop){{var K='itemCardTimers_v1',o=JSON.parse(localStorage.getItem(K))||{{}},t=o[id],W=window.LifeTrackerWinNotify;if(!t)return;if(stop)delete o[id];else if(t.running){{t.remainingMs=Math.max(t.endAt-Date.now(),0);t.running=false;}}else{{t.endAt=Date.now()+t.remainingMs;t.running=true;}}localStorage.setItem(K,JSON.stringify(o));if(W){{if(!stop&&t.running)W.setTimer('tm:card:'+id,t.endAt,t.title||'Время вышло');else W.cancelTimer('tm:card:'+id);}}}})({id},{stop})")
+}
+
+fn clock_text(sec: i64) -> String {
+    if sec >= 3600 {
+        format!("{}:{:02}:{:02}", sec / 3600, sec / 60 % 60, sec % 60)
+    } else {
+        format!("{}:{:02}", sec / 60, sec % 60)
+    }
+}
+
+/// Вид таймера: (ранг, ключ, данные страницы острова).
+fn timer_view(t: &Value, now: i64) -> Option<(u8, String, Value)> {
+    let id = t["id"].as_str()?;
+    let running = t["running"].as_bool()?;
+    let ms = if running { t["endAt"].as_i64()? - now } else { t["remainingMs"].as_i64()? };
+    if running && ms <= 0 {
+        return None;
+    }
+    let time = clock_text((ms.max(0) + 999) / 1000);
+    let name = t["title"].as_str().filter(|s| !s.is_empty()).unwrap_or("Таймер");
+    let view = json!({ "kind": "timer", "time": time, "title": time, "site": name, "playing": running });
+    Some((if running { 1 } else { 3 }, format!("t:{id}"), view))
+}
 
 /// Вид помодоро для страницы острова; None — сессии нет.
 fn pomo_view(p: &Value, now: i64) -> Option<Value> {
@@ -169,7 +198,7 @@ fn pomo_view(p: &Value, now: i64) -> Option<Value> {
         _ => "Перерыв",
     };
     let task = p["task"].as_str().filter(|t| !t.is_empty()).unwrap_or("Помодоро");
-    Some(json!({ "pomo": true, "time": time, "title": format!("{time} · {name}"), "site": task,
+    Some(json!({ "kind": "pomo", "time": time, "title": format!("{time} · {name}"), "site": task,
         "playing": running || wait, "work": phase == "work" }))
 }
 
@@ -229,7 +258,9 @@ pub struct Island {
     _context: WebContext,
 
     media: Option<Media>,
-    pomo: Value,
+    feed: Vec<Value>,
+    /// Занятие, выбранное переключением.
+    sel: Option<String>,
     feed_due: bool,
     floating: Option<Floating>,
     pinning: bool,
@@ -280,7 +311,8 @@ impl Island {
             float_win,
             _context: context,
             media: None,
-            pomo: Value::Null,
+            feed: Vec::new(),
+            sel: None,
             feed_due: false,
             floating: None,
             pinning: false,
@@ -437,7 +469,7 @@ impl Island {
             Msg::Probe(id, raw) => self.on_probe(main, panel, id, &raw),
             Msg::State(id, raw) => self.on_state(main, panel, &id, &raw),
             Msg::Pinned(id, raw, frame) => self.on_pinned(main, panel, &id, &raw, frame),
-            Msg::Feed(raw) => self.pomo = serde_json::from_str(&raw).unwrap_or(Value::Null),
+            Msg::Feed(raw) => self.feed = serde_json::from_str(&raw).unwrap_or_default(),
             Msg::Ui(cmd) => return self.on_ui(main, panel, &cmd),
         }
         Action::None
@@ -665,18 +697,34 @@ impl Island {
     }
 
     fn on_ui(&mut self, main: &Window, panel: &mut Panel, cmd: &str) -> Action {
-        if self.media.is_none() && !self.pomo.is_null() {
+        let list = self.activities();
+        let at = self.chosen(&list);
+        if (cmd == "next" || cmd == "prev") && !list.is_empty() {
+            let step = if cmd == "next" { 1 } else { list.len() - 1 };
+            self.sel = Some(list[(at + step) % list.len()].1.clone());
+            return Action::None;
+        }
+        if let Some((_, key, view)) = list.get(at).filter(|a| a.1 != "video") {
+            let pomo = key == "pomo";
             let call = |m: &str| Action::Eval(format!("window.__ltPomoWin&&window.__ltPomoWin.{m}()"));
+            let id = key.strip_prefix("t:").unwrap_or("");
             match cmd {
-                "toggle" => return call("pomodoroPause"),
-                "mode" if self.pomo["phase"] == "work" => return call("pomodoroPlus5"),
-                "mode" => return call("pomodoroSkip"),
-                "close" => return call("pomodoroStop"),
-                // долгое нажатие не обрывает сессию случайно: раскрывает карточку
-                "hold" => self.set_expanded(true),
+                "toggle" if pomo => return call("pomodoroPause"),
+                "toggle" => return Action::Eval(timer_js(id, false)),
+                "mode" if pomo && view["work"] == true => return call("pomodoroPlus5"),
+                "mode" if pomo => return call("pomodoroSkip"),
+                "mode" => return Action::None,
+                "close" if pomo => return call("pomodoroStop"),
+                "close" => return Action::Eval(timer_js(id, true)),
+                // долгое нажатие не обрывает отсчёт случайно: раскрывает карточку
+                "hold" => {
+                    self.set_expanded(true);
+                    return Action::None;
+                }
                 "open" => {
+                    let code = if pomo { "window.PomodoroTab&&window.PomodoroTab.openSession()" } else { "window.__ltOpenTab&&window.__ltOpenTab('set2s_9')" };
                     self.set_expanded(false);
-                    return Action::Show("window.PomodoroTab&&window.PomodoroTab.openSession()".to_string());
+                    return Action::Show(code.to_string());
                 }
                 _ => {}
             }
@@ -702,6 +750,26 @@ impl Island {
         Action::None
     }
 
+    /// Все занятия по порядку показа.
+    fn activities(&self) -> Vec<(u8, String, Value)> {
+        let now = chrono::Local::now().timestamp_millis();
+        let mut list: Vec<_> = self
+            .feed
+            .iter()
+            .filter_map(|v| if v["timer"] == true { timer_view(v, now) } else { pomo_view(v, now).map(|p| (0, "pomo".to_string(), p)) })
+            .collect();
+        if let Some(m) = &self.media {
+            let view = json!({ "kind": "video", "title": m.title, "site": m.site, "playing": m.playing, "float": self.cfg.float_mode });
+            list.push((if m.playing { 2 } else { 4 }, "video".to_string(), view));
+        }
+        list.sort_by_key(|a| a.0);
+        list
+    }
+
+    fn chosen(&self, list: &[(u8, String, Value)]) -> usize {
+        self.sel.as_ref().and_then(|s| list.iter().position(|a| &a.1 == s)).unwrap_or(0)
+    }
+
     fn set_expanded(&mut self, on: bool) {
         if self.expanded == on {
             return;
@@ -715,10 +783,16 @@ impl Island {
     }
 
     fn draw(&mut self, main: &Window, video_full: bool) {
-        let view = match &self.media {
-            Some(m) => Some(json!({ "title": m.title, "site": m.site, "playing": m.playing, "float": self.cfg.float_mode })),
-            None => pomo_view(&self.pomo, chrono::Local::now().timestamp_millis()),
-        };
+        let mut list = self.activities();
+        let at = self.chosen(&list);
+        let count = list.len();
+        let view = (at < count).then(|| {
+            let mut v = list.swap_remove(at).2;
+            if count > 1 {
+                v["pos"] = json!(format!("{}/{count}", at + 1));
+            }
+            v
+        });
         let Some(view) = view else {
             if self.shown {
                 self.shown = false;

@@ -1,6 +1,7 @@
 /* ===========================================================================
    itemcards.js
    Версия: 58.4 (21.12) — Windows-клиент и браузер: запущенный таймер виден на самой карточке (отсчёт «М:СС» раз в секунду). Острова там нет, и до конца минуты лицо не менялось — казалось, что таймер не запускается. В Android — по-прежнему минуты. Откат: itemcards.js 58.3.
+   Версия: 58.4 (24.12) — Windows: скрытый таймер помечается в хранилище, остров его не показывает.
    Версия: 58.3 (21.12) — Windows-клиент: будильники работают через мост `LifeTrackerWinNotify` (notify.rs 2.0); в Android ничего не меняется. Откат: itemcards.js 58.2.
    Версия: 58.2 (21.12) — Windows-клиент: веб-таймер заводит и снимает тост оболочки (LifeTrackerWinNotify.setTimer/cancelTimer). Откат: itemcards.js 58.1.
    Версия: 58.1 (18.12) — палитра цвета карточек (`CARD_PALETTE_FAMILIES`): добавлены оттенки с палитр «30 shades of Ocean», «Purple» и «Blue» (Бирюзовые, Синие, Фиолетовые), которых не хватало; существующие цвета и сохранённые карточки не тронуты. Откат: itemcards.js 58.0.
@@ -2485,9 +2486,9 @@ var PENDING_CLIMB_KEY = "pendingScanClimb_v1"; // очередь «окно яр
     }
     return {
       web: true, // острова нет — отсчёт по секундам показывает сама карточка (timerFaceState)
-      start: function(id, title, sec){
+      start: function(id, title, sec, hidden){
         var o = read();
-        o[id] = { id: id, title: title, durationMs: sec * 1000, running: true, endAt: Date.now() + sec * 1000, remainingMs: 0 };
+        o[id] = { id: id, title: title, durationMs: sec * 1000, running: true, endAt: Date.now() + sec * 1000, remainingMs: 0, hidden: !!hidden };
         write(o);
         var W = window.LifeTrackerWinNotify; // Windows: тост в конце покажет оболочка и при скрытом окне
         if(W && typeof W.setTimer === "function") W.setTimer("tm:card:" + id, o[id].endAt, title || "Время вышло");
