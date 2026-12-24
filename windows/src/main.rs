@@ -1,4 +1,5 @@
 // Пересборка 23.12: код не менялся — нужен свежий установщик с веб-частью v0.39.739 (исправлена ошибка запуска без сети).
+// Версия: 1.23 (24.12) — ошибка запуска острова пишется в island.log (island.rs 1.1). Откат: main.rs 1.22.
 // Версия: 1.22 (24.12) — круговое меню на вкладках-сайтах (sitemenu.rs). Откат: main.rs 1.21, то есть без mod sitemenu и ветки Cmd::Menu (и usertabs.rs 1.5).
 // Версия: 1.21 (24.12) — плавающий остров для видео на вкладках-сайтах (island.rs, video_js.rs): капсула поверх всех окон, фон и плавающее окно. Откат: main.rs 1.20 (вместе с usertabs.rs 1.4).
 // Версия: 1.20 (24.12) — полный экран для плееров на вкладках-сайтах (usertabs.rs 1.4, fullscreen.rs 1.2). Откат: main.rs 1.19.
@@ -606,7 +607,7 @@ fn main() -> wry::Result<()> {
     // Остров видео: не создался — приложение работает без него.
     let island_send = Arc::clone(&send);
     let island_start = island::Island::new(&event_loop, &base, Arc::new(move |m| island_send(UserEvent::Island(m))));
-    let mut island = island_start.map_err(|e| eprintln!("{e}")).ok();
+    let mut island = island_start.map_err(|e| island::log(&base.join(island::LOG_FILE), &e)).ok();
 
     event_loop.run(move |event, _target, control_flow| {
         // Раз в полсекунды сверяем, на переднем ли плане окно (tao не присылает надёжных событий фокуса, когда фокус у WebView2).

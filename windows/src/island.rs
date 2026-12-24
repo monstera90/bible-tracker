@@ -1,3 +1,5 @@
+// Версия: 1.1 (24.12) — остров показывается поверх всех окон заново каждую секунду и на том мониторе, где окно приложения (вырез камеры не нужен);
+// журнал %LOCALAPPDATA%\LifeTracker\island.log: запустился ли остров, что ответила вкладка на поиск видео, где он показан. Откат: island.rs 1.0, main.rs 1.22.
 // Версия: 1.0 (24.12) — плавающий остров Windows: видео вкладки-сайта. Повторяет Android (InAppIsland.kt + UserTabs.kt + FloatingVideo.kt):
 // капсула вверху экрана поверх всех окон, карточка (режим, пауза, стоп, переход на вкладку), долгое нажатие на капсулу — стоп,
 // фон и «фон с плавающим окном». Откат: убрать mod island и всё с ним связанное (вернуть main.rs 1.20, usertabs.rs 1.4).
@@ -23,6 +25,8 @@ use crate::usertabs::Panel;
 use crate::video_js as js;
 
 const CONFIG_FILE: &str = "island.json";
+pub const LOG_FILE: &str = "island.log";
+const LOG_MAX: u64 = 64 * 1024;
 const WIN_W: f64 = 440.0;
 const WIN_H: f64 = 150.0;
 /// Видимая часть окна острова: x, y, ширина, высота, скругление (логические пиксели).
@@ -99,6 +103,22 @@ pub fn parse_probe(raw: &str) -> Option<bool> {
     (f.starts_with("m|0|0|")).then_some(true)
 }
 
+/// Строка в журнал острова: у программы нет консоли, иначе причину «остров не появился» узнать нечем.
+pub fn log(file: &Path, text: &str) {
+    use std::io::Write;
+    let big = std::fs::metadata(file).map(|m| m.len() > LOG_MAX).unwrap_or(false);
+    let mut opts = std::fs::OpenOptions::new();
+    opts.create(true);
+    if big {
+        opts.write(true).truncate(true);
+    } else {
+        opts.append(true);
+    }
+    if let Ok(mut f) = opts.open(file) {
+        let _ = writeln!(f, "{} {text}", chrono::Local::now().format("%d.%m %H:%M:%S"));
+    }
+}
+
 pub enum Msg {
     Probe(String, String),
     State(String, String),
@@ -159,6 +179,9 @@ struct Floating {
 pub struct Island {
     send: Arc<dyn Fn(Msg) + Send + Sync>,
     file: PathBuf,
+    log_file: PathBuf,
+    /// Последний «видео нет» от вкладки: в журнал пишется только смена ответа.
+    last_miss: String,
     cfg: Config,
     // порядок важен: WebView2 закрывается раньше своего окна и контекста
     view: Option<WebView>,
@@ -201,7 +224,11 @@ impl Island {
             .map_err(|e| format!("остров не открылся: {e}"))?;
         let file = base.join(CONFIG_FILE);
         let now = Instant::now();
+        let log_file = base.join(LOG_FILE);
+        log(&log_file, "остров запущен");
         Ok(Island {
+            log_file,
+            last_miss: String::new(),
             send,
             cfg: Config::load(&file),
             file,
@@ -300,8 +327,12 @@ impl Island {
         if self.last_poll.elapsed() >= POLL {
             self.last_poll = Instant::now();
             self.poll(panel);
+            // другое окно «поверх всех» могло накрыть остров: поднимается заново
+            if self.shown {
+                show_no_activate(&self.window, true);
+            }
         }
-        self.draw(panel.is_full());
+        self.draw(main, panel.is_full());
     }
 
     fn poll(&mut self, panel: &Panel) {
@@ -329,6 +360,10 @@ impl Island {
 
     fn on_probe(&mut self, main: &Window, panel: &mut Panel, id: String, raw: &str) {
         let Some(frame) = parse_probe(raw) else {
+            if self.media.is_none() && self.last_miss != raw {
+                self.last_miss = raw.to_string();
+                log(&self.log_file, &format!("на вкладке {} играющего видео не найдено: {}", panel.host(&id), raw.chars().take(120).collect::<String>()));
+            }
             if self.dismissed.as_deref() == Some(id.as_str()) {
                 self.dismissed = None;
             }
@@ -339,6 +374,8 @@ impl Island {
         }
         // играет одна вкладка: прежняя замолкает
         self.end(main, panel, true);
+        self.last_miss.clear();
+        log(&self.log_file, &format!("найдено видео: {} (в кадре: {frame})", panel.host(&id)));
         self.media = Some(Media {
             site: panel.host(&id),
             title: "Видео".to_string(),
@@ -576,7 +613,7 @@ impl Island {
         self.script(&format!("LT.open({on})"));
     }
 
-    fn draw(&mut self, video_full: bool) {
+    fn draw(&mut self, main: &Window, video_full: bool) {
         let Some(m) = &self.media else {
             if self.shown {
                 self.shown = false;
@@ -620,13 +657,22 @@ impl Island {
             }
         }
         if moved || !self.shown {
-            let k = self.window.scale_factor();
+            let mut k = self.window.scale_factor();
             if !self.shown {
-                if let Some(mon) = self.window.primary_monitor() {
+                // монитор, на котором окно приложения; окно спрятано или свёрнуто — основной
+                let here = (main.is_visible() && !main.is_minimized()).then(|| main.current_monitor()).flatten();
+                if let Some(mon) = here.or_else(|| self.window.primary_monitor()) {
+                    k = mon.scale_factor();
                     let x = mon.position().x + (mon.size().width as i32 - (WIN_W * k).round() as i32) / 2;
                     self.window.set_outer_position(PhysicalPosition::new(x, mon.position().y));
+                    log(&self.log_file, &format!("остров показан: x={x}, y={}, масштаб {k}", mon.position().y));
+                } else {
+                    log(&self.log_file, "монитор не определён, остров показан на прежнем месте");
                 }
-                self.window.set_inner_size(LogicalSize::new(WIN_W, WIN_H));
+                self.window.set_inner_size(PhysicalSize::new((WIN_W * k).round() as u32, (WIN_H * k).round() as u32));
+                if let Some(v) = &self.view {
+                    let _ = v.set_visible(true);
+                }
             }
             let r = shape(self.progress).map(|v| (v * k).round() as i32);
             set_region(native(&self.window), r[0], r[1], r[2], r[3], r[4]);
@@ -722,6 +768,7 @@ mod win {
         pub fn ShowWindow(hwnd: *mut c_void, cmd: i32) -> i32;
         pub fn GetForegroundWindow() -> *mut c_void;
         pub fn SetWindowRgn(hwnd: *mut c_void, rgn: *mut c_void, redraw: i32) -> i32;
+        pub fn SetWindowPos(hwnd: *mut c_void, after: *mut c_void, x: i32, y: i32, cx: i32, cy: i32, flags: u32) -> i32;
     }
 
     #[link(name = "gdi32")]
@@ -734,9 +781,13 @@ mod win {
 /// Показать (не отбирая фокус у программы, в которой человек работает) или спрятать.
 fn show_no_activate(window: &Window, on: bool) {
     #[cfg(windows)]
-    // SAFETY: окно принадлежит этому потоку. 4 — SW_SHOWNOACTIVATE, 0 — SW_HIDE.
+    // SAFETY: окно принадлежит этому потоку. -1 — HWND_TOPMOST; 0x53 — SWP_NOSIZE | SWP_NOMOVE | SWP_NOACTIVATE | SWP_SHOWWINDOW; 0 — SW_HIDE.
     unsafe {
-        win::ShowWindow(native(window), if on { 4 } else { 0 });
+        if on {
+            win::SetWindowPos(native(window), -1isize as *mut std::ffi::c_void, 0, 0, 0, 0, 0x0053);
+        } else {
+            win::ShowWindow(native(window), 0);
+        }
     }
     #[cfg(not(windows))]
     window.set_visible(on);
