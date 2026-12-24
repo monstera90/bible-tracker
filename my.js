@@ -1,6 +1,7 @@
 /* ===========================================================================
    my.js
    Основная логика приложения «График чтения Библии»
+    Версия: 203.3 (24.12) — по Wi-Fi: правка «Стола» (новая страница, карточка, перенос) сразу уходит соседу, а не ждёт плановой сверки раз в минуту; обновление APK идёт своей очередью и не держит задачи (lansync.js 3.4). Откат: my.js 203.2.
     Версия: 203.2 (24.12) — ридер книг: «Ж»/«К» над ползунком «Аа» (mdeditor.js 32.5) не сбивают место чтения. Откат: my.js 203.1.
     Версия: 203.1 (24.12) — ридер: потолок оценки высоты на знак (`--book-px-per-char`) поднят с 3 до 20 px под шрифт 80 px. Откат: my.js 203.0.
     Версия: 203.0 (24.12) — плавающие часы и в Windows-клиенте: настройки берут мост `clockBridge()` (APK — LifeTrackerNative, Windows — LifeTrackerWinClock). Откат: my.js 202.1.
@@ -8552,10 +8553,15 @@
       return Promise.resolve();
     }
   }
+  // 203.3: записи стола идут мимо scheduleCloudPush, поэтому соседей по Wi-Fi будим здесь — когда запись уже в хранилище
+  function deskLanAfter(p){
+    if(p && typeof p.then === "function") p.then(function(){ lanSyncSoon(true); }, function(){});
+    return p;
+  }
   var deskSyncApi = {
-    savePage: function(id, c, t){ return getDeskBinding().save(id, c, t); },
-    removePage: function(id, t){ return getDeskBinding().remove(id, t); },
-    saveMeta: function(c, t){ return getDeskBinding().save("meta", c, t); },
+    savePage: function(id, c, t){ return deskLanAfter(getDeskBinding().save(id, c, t)); },
+    removePage: function(id, t){ return deskLanAfter(getDeskBinding().remove(id, t)); },
+    saveMeta: function(c, t){ return deskLanAfter(getDeskBinding().save("meta", c, t)); },
     cloudSoon: function(){ deskCloudSyncSoon(300); }, // 167.1: раскладка уходит сразу после правки (раньше через 2,5 с)
     pull: function(){ return deskCloudSyncNow(); },
     pullTasks: function(){ personalShadowCloudSyncSoon(0); }, // 169.0: попросить облако прислать задачи (карточка пришла раньше задачи)
@@ -33946,7 +33952,7 @@ try{ if(localStorage.getItem("qrWidgets_v1") || stateHasWidgets()){ ensureItemCa
       {name: "books", export: booksLanExport, ingest: booksLanIngest, followUp: booksLanFollowUp, lacks: booksLanLacks, files: true, lane: "books"}, // своя очередь: не ждёт видео и файлы задач (201.6)
       {name: "bookget", passive: true, serve: booksLanServeGet},
       {name: "bookpoke", passive: true, serve: booksLanServePoke},
-      {name: "apk", export: apkLanExport, ingest: apkLanIngest, followUp: apkLanFollowUp},
+      {name: "apk", export: apkLanExport, ingest: apkLanIngest, followUp: apkLanFollowUp, lane: "apk"},
       {name: "apkget", passive: true, serve: apkLanServeGet},
       {name: "apkpoke", passive: true, serve: apkLanServePoke}
     ];

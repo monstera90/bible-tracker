@@ -1,4 +1,6 @@
 // lansync.js
+// Версия: 3.4 (24.12) — долгая передача видео, книг или APK больше не держит устройство «занятым»: занятость считается по очередям, и новые задачи,
+// карточки и страницы «Стола» уходят соседу, пока файлы ещё качаются. Откат: lansync.js 3.3.
 // Версия: 3.3 (23.12) — Wi-Fi в приоритете: своё изменение уходит соседу через 300 мс (было 1,5 с), раньше отправки в облако. Откат: lansync.js 3.2.
 // Версия: 3.2 (22.12) — одиночный сбой запроса («устройство недоступно», 503) повторяется, а не обрывает сверку; в ctx есть `touch`. Откат: lansync.js 3.1.
 // Версия: 3.1 (21.12) — у канала может быть `lane`: каналы с разными `lane` идут параллельными очередями. Книги (`lane: 'books'`) больше не ждут,
@@ -95,7 +97,8 @@
     var hintsTimer = null;
     var syncTimer = null;
     var applying = 0;               // >0, пока идёт приём чужих данных: собственные «изменилось» от него не запускают обмен заново
-    var busy = {};                  // id устройства → идёт обмен
+    var busy = {};                  // id устройства → {очередь: true}: какие очереди обмена сейчас идут ('' — основная)
+    var laneRetry = {};             // id → долгая очередь (файлы, книги, APK) не прошла: повторить
     var firstSeen = {};             // id → когда увидели в этом запуске
     var lastOk = {};                // id → когда обмен удался (в любую сторону)
     var lastFail = {};              // id → когда не удался
@@ -132,6 +135,9 @@
       try { n.lanGroup(id); appliedGroupId = id; } catch (e) { /* ignore */ }
     }
 
+    function isBusy(id) { return !!busy[id] && Object.keys(busy[id]).length > 0; }
+    function mainBusy(id) { return !!(busy[id] && busy[id]['']); }
+
     function emitStatus() {
       var t = now();
       var pending = 0;
@@ -142,7 +148,7 @@
         groupPeers: lastPeers.filter(function (p) { return peerRealm(p) === 'group'; }).length,
         lastOkAt: Math.max.apply(null, [0].concat(Object.keys(lastOk).map(function (k) { return lastOk[k]; }))),
         lastError: lastError,
-        busy: Object.keys(busy).filter(function (k) { return busy[k]; }).length,
+        busy: Object.keys(busy).filter(isBusy).length,
         pending: pending
       };
       if (typeof deps.onStatus === 'function') { try { deps.onStatus(status); } catch (e) { /* ignore */ } }
@@ -195,6 +201,7 @@
       running = false;
       appliedGroupId = null;
       busy = {};
+      laneRetry = {};
       lastPeers = [];
       emitStatus();
     }
@@ -254,10 +261,10 @@
       emitStatus();
       var me = deps.getDeviceId();
       peers.forEach(function (p) {
-        if (busy[p.id]) return;
+        if (mainBusy(p.id)) return; // долгие очереди (файлы) основную не держат
         var t = now();
         if (lastFail[p.id] && t - lastFail[p.id] < RETRY_AFTER_FAIL_MS) return;
-        var due = !lastOk[p.id] || t - lastOk[p.id] > RESYNC_MS;
+        var due = !lastOk[p.id] || t - lastOk[p.id] > RESYNC_MS || !!laneRetry[p.id];
         // просили сверить (после добавления файла, poke соседа), а сверка с этим устройством с тех пор не начиналась; или ждём файл, а сверки после просьбы не было
         if (!due && dirtyAt && lastOk[p.id] < dirtyAt && t - dirtyAt < DIRTY_WINDOW_MS) due = true;
         if (!due && wantAt && lastOk[p.id] < wantAt && t - wantAt < WANT_WINDOW_MS) due = true;
@@ -273,7 +280,7 @@
     function scheduleSync(delayMs, force, files) {
       if (!running) return;
       if (applying > 0 && !force) return;
-      if (force) dirtyAt = now();
+      dirtyAt = now(); // своё изменение во время идущего обмена не теряется: обмен повторится сразу после него
       if (files === true) filesAt = now();
       if (syncTimer) clearT(syncTimer);
       syncTimer = setT(function () {
@@ -312,48 +319,66 @@
 
     function syncAll() {
       if (!running) return Promise.resolve();
-      return Promise.all(lastPeers.map(function (p) { return busy[p.id] ? null : syncWith(p); }));
+      return Promise.all(lastPeers.map(function (p) { return syncWith(p); }));
     }
 
     function syncWith(peer) {
-      if (!running || busy[peer.id]) return Promise.resolve();
-      busy[peer.id] = true;
+      if (!running) return Promise.resolve();
+      var id = peer.id;
+      var slots = busy[id] || (busy[id] = {});
       var t0 = now();
-      var failed = null;
-      var lanes = {};                 // имя очереди → её цепочка; очереди идут параллельно
       var order = channels;
-      // обмен просили ради файла, а с этим устройством после просьбы ещё не сверялись: файлы — первыми (иначе они ждут весь обмен state, книги и APK)
-      if (filesAt && (lastOk[peer.id] || 0) < filesAt && t0 - filesAt < DIRTY_WINDOW_MS) {
+      // обмен просили ради файла, а с этим устройством после просьбы ещё не сверялись: файлы — первыми (иначе они ждут весь обмен state и задач)
+      if (filesAt && (lastOk[id] || 0) < filesAt && t0 - filesAt < DIRTY_WINDOW_MS) {
         order = channels.filter(function (c) { return c.files === true; }).concat(channels.filter(function (c) { return c.files !== true; }));
       }
       var realm = peerRealm(peer);
+      var lanes = {};                 // имя очереди → каналы; очереди идут параллельно и занимаются по отдельности
       order.forEach(function (ch) {
         if (ch.passive) return; // пассивные каналы (serve) только отвечают на чужие запросы
         if (channelRealm(ch) !== realm) return; // личные каналы — только своим устройствам, групповые — только участникам группы
         var lane = ch.lane || '';
-        lanes[lane] = (lanes[lane] || Promise.resolve()).then(function () { return guarded(peer, ch); }).catch(function (e) {
+        if (slots[lane]) return; // эта очередь ещё идёт (например, качается видео) — остальные не ждут её
+        (lanes[lane] = lanes[lane] || []).push(ch);
+      });
+      var names = Object.keys(lanes);
+      if (!names.length) return Promise.resolve();
+      delete laneRetry[id];
+      return Promise.all(names.map(function (lane) { return runLane(peer, lane, lanes[lane], t0); }));
+    }
+
+    function runLane(peer, lane, list, t0) {
+      var id = peer.id;
+      var slots = busy[id];
+      var failed = null;
+      slots[lane] = true;
+      var chain = Promise.resolve();
+      list.forEach(function (ch) {
+        chain = chain.then(function () { return guarded(peer, ch); }).catch(function (e) {
           // 404: сосед прежней версии не знает этого канала — это не сбой связи (иначе сверка повторялась бы каждые 15 с)
-          if (e && e.status === 404) { log('LAN: у ' + peer.id + ' нет канала «' + ch.name + '» (прежняя версия)'); return; }
+          if (e && e.status === 404) { log('LAN: у ' + id + ' нет канала «' + ch.name + '» (прежняя версия)'); return; }
           failed = failed || e;
-          log('LAN: канал «' + ch.name + '» с ' + peer.id + ' — ' + errText(e));
+          log('LAN: канал «' + ch.name + '» с ' + id + ' — ' + errText(e));
         });
       });
-      return Promise.all(Object.keys(lanes).map(function (k) { return lanes[k]; })).then(function () {
-        busy[peer.id] = false;
+      return chain.then(function () {
+        delete slots[lane];
+        if (busy[id] !== slots) return; // обмен останавливали
         if (failed) {
-          lastFail[peer.id] = now();
+          lastFail[id] = now();
           lastError = errText(failed);
+          if (lane) laneRetry[id] = true;
           tailNativeLog();
-        } else {
-          delete lastFail[peer.id];
-          lastOk[peer.id] = t0; // момент НАЧАЛА сверки: просьба, пришедшая во время неё, осталась «неотданной» (см. dirtyAt)
+        } else if (!lane) {
+          delete lastFail[id];
+          lastOk[id] = t0; // момент НАЧАЛА сверки: просьба, пришедшая во время неё, осталась «неотданной» (см. dirtyAt)
           lastError = '';
-          log('LAN: сверка с ' + peer.id + ' (' + peer.ip + ') прошла за ' + (now() - t0) + ' мс');
+          log('LAN: сверка с ' + id + ' (' + peer.ip + ') прошла за ' + (now() - t0) + ' мс');
         }
         emitStatus();
-        // за время сверки просили ещё раз (новый файл, poke) — повторяем сразу, а не через минуту
-        if (!failed && running && dirtyAt > t0) {
-          setT(function () { if (running && !busy[peer.id]) syncWith(peer); }, 200);
+        // за время сверки просили ещё раз (новая правка, новый файл, poke) — повторяем сразу, а не через минуту
+        if (!failed && running && (lane ? filesAt : dirtyAt) > t0) {
+          setT(function () { if (running) syncWith(peer); }, 200);
         }
       });
     }
@@ -504,7 +529,7 @@
       }).then(function (mine) {
         // раз к нам пришли и мы сошлись — повторную сверку «от себя» в ближайшую минуту можно не затевать
         // (дозапрос файла сверкой не считается)
-        if (typeof ch.serve !== 'function') lastOk[peerId] = now();
+        if (typeof ch.serve !== 'function' && !ch.lane) lastOk[peerId] = now();
         respond(id, 200, JSON.stringify({ v: 1, data: mine }));
         emitStatus();
       });

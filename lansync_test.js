@@ -300,6 +300,19 @@ function mk(net, id, store, enabled, extra) {
     assert.ok(orderA.indexOf('books') > orderA.indexOf('tvid'), 'остальные следом');
   });
 
+  await t('долгая передача видео (своя очередь) не задерживает новые задачи и «Стол»', async function () {
+    var net = makeNet(), sa = {}, sb = {}, release, hold = new Promise(function (r) { release = r; });
+    function video(wait_) { return { name: 'tvid', lane: 'files', export: function () { return Promise.resolve({}); }, ingest: function () { return Promise.resolve(null); }, followUp: wait_ }; }
+    var A = mk(net, 'devA', sa, true, [video(function () { return hold; })]), B = mk(net, 'devB', sb, true, [video(null)]);
+    A.ctl.refresh(); B.ctl.refresh(); await wait(1500);      // видео «качается» и не кончается
+    sa.card = { v: 'новая карточка', t: 100 };
+    A.ctl.scheduleSync(0);
+    await wait(300);
+    var got = !!sb.card;
+    release();
+    assert.ok(got, 'карточка дошла, пока видео ещё передавалось');
+  });
+
   await t('want(): пауза между просьбами не растёт больше минуты', async function () {
     var net = makeNet(), A = mk(net, 'devA', {}), B = mk(net, 'devB', {});
     var clock = 0;
