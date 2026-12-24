@@ -1,3 +1,4 @@
+// Версия: 2.2 (24.12) — помодоро на острове, когда нет видео: время на капсуле, пауза, +5 / пропустить, стоп, переход к сессии.
 // Версия: 2.1 (24.12) — плеер в iframe: в плавающем окне растягивается именно кадр с играющим роликом, в том числе вложенный.
 // Откат: island.rs 2.0, video_js.rs 1.0.
 // Версия: 2.0 (24.12) — капсула слипается с плавающими часами стиля «Остров» (pill / set_merge, clock.rs). Откат: island.rs 1.1.
@@ -129,12 +130,47 @@ pub enum Msg {
     Pinned(String, String, bool),
     /// Сообщение страницы острова.
     Ui(String),
+    /// Состояние помодоро из главной страницы (FEED_JS).
+    Feed(String),
 }
 
 /// Что должно сделать главное окно.
 pub enum Action {
     None,
     OpenTab(String),
+    /// Показать окно приложения и выполнить код на главной странице.
+    Show(String),
+    Eval(String),
+}
+
+pub const FEED_JS: &str = "(function(){var b=window.__ltPomoWin;if(!b)return null;var s=JSON.parse(b.pomodoroState());return s.active?s:null;})()";
+
+/// Вид помодоро для страницы острова; None — сессии нет.
+fn pomo_view(p: &Value, now: i64) -> Option<Value> {
+    if p["active"].as_bool() != Some(true) {
+        return None;
+    }
+    let phase = p["phase"].as_str()?;
+    let wait = phase == "wait";
+    let running = p["running"].as_bool().unwrap_or(false);
+    let ms = if wait {
+        now - p["phaseStart"].as_i64().unwrap_or(now)
+    } else if running {
+        p["endAt"].as_i64()? - now
+    } else {
+        p["leftMs"].as_i64()?
+    };
+    let sec = if wait { ms.max(0) / 1000 } else { (ms.max(0) + 999) / 1000 };
+    let time = format!("{}{}:{:02}", if wait { "+" } else { "" }, sec / 60, sec % 60);
+    let name = match phase {
+        "work" => "Работа",
+        "wait" => "Перерыв закончился",
+        "long" => "Длинный перерыв",
+        _ => "Перерыв",
+    };
+    let task = p["task"].as_str().filter(|t| !t.is_empty()).unwrap_or("Помодоро");
+    Some(json!({ "pomo": true, "time": time, "title": format!("{time} · {name}"), "site": task,
+        "playing": running || wait, "work": phase == "work" }))
 }
 
 struct Media {
@@ -193,6 +229,8 @@ pub struct Island {
     _context: WebContext,
 
     media: Option<Media>,
+    pomo: Value,
+    feed_due: bool,
     floating: Option<Floating>,
     pinning: bool,
     float_failed: bool,
@@ -242,6 +280,8 @@ impl Island {
             float_win,
             _context: context,
             media: None,
+            pomo: Value::Null,
+            feed_due: false,
             floating: None,
             pinning: false,
             float_failed: false,
@@ -365,12 +405,18 @@ impl Island {
         if self.last_poll.elapsed() >= POLL {
             self.last_poll = Instant::now();
             self.poll(panel);
+            self.feed_due = true;
             // другое окно «поверх всех» могло накрыть остров: поднимается заново
             if self.shown {
                 show_no_activate(&self.window, true);
             }
         }
         self.draw(main, panel.is_full());
+    }
+
+    /// Пора ли спросить главную страницу о помодоро (раз в секунду).
+    pub fn take_feed_due(&mut self) -> bool {
+        std::mem::take(&mut self.feed_due)
     }
 
     fn poll(&mut self, panel: &Panel) {
@@ -391,6 +437,7 @@ impl Island {
             Msg::Probe(id, raw) => self.on_probe(main, panel, id, &raw),
             Msg::State(id, raw) => self.on_state(main, panel, &id, &raw),
             Msg::Pinned(id, raw, frame) => self.on_pinned(main, panel, &id, &raw, frame),
+            Msg::Feed(raw) => self.pomo = serde_json::from_str(&raw).unwrap_or(Value::Null),
             Msg::Ui(cmd) => return self.on_ui(main, panel, &cmd),
         }
         Action::None
@@ -618,6 +665,22 @@ impl Island {
     }
 
     fn on_ui(&mut self, main: &Window, panel: &mut Panel, cmd: &str) -> Action {
+        if self.media.is_none() && !self.pomo.is_null() {
+            let call = |m: &str| Action::Eval(format!("window.__ltPomoWin&&window.__ltPomoWin.{m}()"));
+            match cmd {
+                "toggle" => return call("pomodoroPause"),
+                "mode" if self.pomo["phase"] == "work" => return call("pomodoroPlus5"),
+                "mode" => return call("pomodoroSkip"),
+                "close" => return call("pomodoroStop"),
+                // долгое нажатие не обрывает сессию случайно: раскрывает карточку
+                "hold" => self.set_expanded(true),
+                "open" => {
+                    self.set_expanded(false);
+                    return Action::Show("window.PomodoroTab&&window.PomodoroTab.openSession()".to_string());
+                }
+                _ => {}
+            }
+        }
         match cmd {
             "ready" => self.pushed.clear(),
             "pill" => self.set_expanded(true),
@@ -652,7 +715,11 @@ impl Island {
     }
 
     fn draw(&mut self, main: &Window, video_full: bool) {
-        let Some(m) = &self.media else {
+        let view = match &self.media {
+            Some(m) => Some(json!({ "title": m.title, "site": m.site, "playing": m.playing, "float": self.cfg.float_mode })),
+            None => pomo_view(&self.pomo, chrono::Local::now().timestamp_millis()),
+        };
+        let Some(view) = view else {
             if self.shown {
                 self.shown = false;
                 show_no_activate(&self.window, false);
@@ -662,7 +729,7 @@ impl Island {
             }
             return;
         };
-        let state = json!({ "title": m.title, "site": m.site, "playing": m.playing, "float": self.cfg.float_mode }).to_string();
+        let state = view.to_string();
         if state != self.pushed {
             self.script(&format!("window.LT&&LT.set({state})"));
             self.pushed = state;

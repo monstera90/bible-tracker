@@ -1,5 +1,6 @@
 /* ===========================================================================
    pomodoro.js
+   Версия: 3.2 (24.12) — мост Windows виден острову (window.__ltPomoWin).
    Версия: 3.1 (21.12) — Windows-клиент (windows/, этап 5): там нет LifeTrackerNative, поэтому тот же мост помодоро собран здесь же на странице
    (`makeWinBridge`, переходы как в PomodoroTimer.kt), состояние в localStorage, тосты конца фазы показывает оболочка (LifeTrackerWinNotify.setTimer).
    В APK и браузере ничего не меняется. Откат: pomodoro.js 3.0.
@@ -155,6 +156,7 @@
       }
     };
     setInterval(function(){ advance(); drain(); }, 5000);
+    window.__ltPomoWin = api; // для острова Windows (windows/src/island.rs)
     return api;
   }
   function shell(){

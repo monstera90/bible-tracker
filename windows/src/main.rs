@@ -1,5 +1,6 @@
 // Версия: 2.0 (24.12) — плавающие часы (clock.rs): окно, мост window.LifeTrackerWinClock, пункт в меню трея. Откат: main.rs 1.23 (без mod clock).
 // Пересборка 23.12: код не менялся — нужен свежий установщик с веб-частью v0.39.739 (исправлена ошибка запуска без сети).
+// Версия: 1.24 (24.12) — помодоро на острове (island.rs 2.2).
 // Версия: 1.23 (24.12) — ошибка запуска острова пишется в island.log (island.rs 1.1). Откат: main.rs 1.22.
 // Версия: 1.22 (24.12) — круговое меню на вкладках-сайтах (sitemenu.rs). Откат: main.rs 1.21, то есть без mod sitemenu и ветки Cmd::Menu (и usertabs.rs 1.5).
 // Версия: 1.21 (24.12) — плавающий остров для видео на вкладках-сайтах (island.rs, video_js.rs): капсула поверх всех окон, фон и плавающее окно. Откат: main.rs 1.20 (вместе с usertabs.rs 1.4).
@@ -369,11 +370,20 @@ fn arm_watchdog(web: Arc<webupdate::Updater>, proxy: EventLoopProxy<UserEvent>) 
 /// Нажатие на карточку острова или «развернуть» в плавающем окне: окно приложения вперёд и на вкладку с видео.
 /// id вкладки уже проверен usertabs::UtabBridge (safe_id).
 fn island_action(window: &tao::window::Window, webview: &wry::WebView, action: island::Action) {
-    let island::Action::OpenTab(id) = action else { return };
+    let (show, code) = match action {
+        island::Action::None => return,
+        island::Action::OpenTab(id) => (true, format!("window.__ltOpenTab&&window.__ltOpenTab('utab_{id}')")),
+        island::Action::Show(code) => (true, code),
+        island::Action::Eval(code) => (false, code),
+    };
+    if !show {
+        let _ = webview.evaluate_script(&code);
+        return;
+    }
     window.set_visible(true);
     window.set_minimized(false);
     window.set_focus();
-    let _ = webview.evaluate_script(&format!("window.__ltOpenTab&&window.__ltOpenTab('utab_{id}')"));
+    let _ = webview.evaluate_script(&code);
 }
 
 /// Системное окно с сообщением: когда WebView2 нет, показать что-то другое нечем.
@@ -623,6 +633,7 @@ fn main() -> wry::Result<()> {
     let mut fullscreen = fullscreen::Fullscreen::default();
     // Остров видео: не создался — приложение работает без него.
     let island_send = Arc::clone(&send);
+    let feed_send = Arc::clone(&send);
     let island_start = island::Island::new(&event_loop, &base, Arc::new(move |m| island_send(UserEvent::Island(m))));
     let mut island = island_start.map_err(|e| island::log(&base.join(island::LOG_FILE), &e)).ok();
 
@@ -642,6 +653,10 @@ fn main() -> wry::Result<()> {
                 notifier.set_foreground(window.is_visible() && !window.is_minimized() && window.is_focused());
                 if let Some(i) = island.as_mut() {
                     i.tick(&window, &mut sites_panel);
+                    if i.take_feed_due() {
+                        let back = Arc::clone(&feed_send);
+                        let _ = webview.evaluate_script_with_callback(island::FEED_JS, move |raw| back(UserEvent::Island(island::Msg::Feed(raw))));
+                    }
                     if i.animating() {
                         *control_flow = ControlFlow::WaitUntil(Instant::now() + Duration::from_millis(12));
                     }
