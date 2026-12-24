@@ -1,3 +1,4 @@
+// Версия: 1.7 (24.12) — сайт открывается после установки скрипта кадров (плавающий остров для плееров в iframe). Откат: usertabs.rs 1.6.
 // Версия: 1.6 (24.12) — круговое меню на сайтах (sitemenu.rs, sitemenu.js) и список убранных элементов (мост utabErased*). Откат: usertabs.rs 1.5, main.rs.
 // Версия: 1.5 (24.12) — для острова видео (island.rs): скрипт кадров, выполнение скриптов во вкладке, переезд вкладки в плавающее окно
 // и обратно, кнопки этого окна (Cmd::Overlay). Откат: usertabs.rs 1.4.
@@ -496,7 +497,6 @@ impl Panel {
                 if let Some(h) = container_of(&v) {
                     self.containers.insert(id.clone(), h);
                 }
-                add_frames_script(&v);
                 self.views.insert(id, v);
                 self.cut(window);
             }
@@ -556,13 +556,16 @@ impl Panel {
                     p.title = title;
                 }
             })
-            .with_url(url)
+            // без with_url: сначала ставится скрипт кадров, потом открывается сайт — иначе первая страница могла загрузиться без него
             .build_as_child(window)
-            .map_err(|e| format!("Не удалось открыть сайт: {e}"))
-            .inspect(|v| {
-                crate::traffic::watch(v, "Сайты");
-                watch_fullscreen(v, id, Arc::clone(&self.send));
+            .and_then(|v| {
+                crate::traffic::watch(&v, "Сайты");
+                watch_fullscreen(&v, id, Arc::clone(&self.send));
+                add_frames_script(&v);
+                v.load_url(url)?;
+                Ok(v)
             })
+            .map_err(|e| format!("Не удалось открыть сайт: {e}"))
     }
 }
 

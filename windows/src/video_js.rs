@@ -1,3 +1,4 @@
+// Версия: 1.1 (24.12) — PIN_CHAIN_JS и PIN_PLAYER_JS: закрепление кадра с плеером по цепочке вложенных кадров.
 // Версия: 1.0 (24.12) — скрипты поиска, паузы и закрепления видео на сайтах. Перенесены из UserTabs.kt (Android);
 // отличие одно: закреплённое видео занимает всё окно (100vw×100vh). Правите там — правьте и здесь.
 
@@ -122,4 +123,47 @@ report();}
 if(W.ltFrameBridge){init();}else{var n=0,tm=setInterval(function(){if(W.ltFrameBridge||++n>30){clearInterval(tm);if(W.ltFrameBridge)init();}},100);}
 }catch(e){}})()"##;
 
-pub const UNPIN_JS: &str = r##"(function(){if(window.__ltUnpin){window.__ltUnpin();}return 1;})()"##;
+pub const UNPIN_JS: &str = r##"(function(){if(window.__ltUnpin){window.__ltUnpin();}if(window.__ltUnpinPlayer){window.__ltUnpinPlayer();}return 1;})()"##;
+
+/// Закрепить именно тот кадр страницы, в котором играет ролик (см. [PIN_CHAIN_JS]); [0] — не вышло.
+pub const PIN_PLAYER_JS: &str = r##"(function(){return window.__ltPinPlayer?window.__ltPinPlayer():[0];})()"##;
+
+/// Только Windows, во все кадры: плеер часто вложен кадр в кадр. Кадр с роликом сообщает о себе вверх по цепочке, и каждый
+/// уровень растягивает ровно тот iframe, из которого пришло сообщение. Сам ролик не трогается — кнопки плеера остаются.
+pub const PIN_CHAIN_JS: &str = r##"(function(){try{var W=window,D=document;
+if(W.__ltChain)return;W.__ltChain=1;
+var TOP=W===W.top,un=null,want=null;
+function frameOf(w){var a=D.getElementsByTagName('iframe'),i;for(i=0;i<a.length;i++){if(a[i].contentWindow===w)return a[i];}return null;}
+function undo(){if(un){var f=un;un=null;f();}}
+function pin(el){undo();
+var sy=W.pageYOffset||0,anc=[],n=el.parentNode,i;
+while(n&&n!==D){if(n.nodeType===1){anc.push(n);n=n.parentNode;}else{n=n.host;}}
+for(i=0;i<anc.length;i++)anc[i].setAttribute('data-ltpin-a','1');
+el.setAttribute('data-ltpin-v','1');
+var st=D.createElement('style');
+st.textContent='html,body{background:#000!important;}'
++'html[data-ltpin-a],body[data-ltpin-a]{overflow:hidden!important;}'
++'body *{visibility:hidden!important;}'
++'[data-ltpin-a]{transform:none!important;filter:none!important;perspective:none!important;contain:none!important;will-change:auto!important;clip-path:none!important;}'
++'[data-ltpin-v]{visibility:visible!important;display:block!important;position:fixed!important;left:0!important;top:0!important;right:auto!important;bottom:auto!important;'
++'width:100vw!important;height:100vh!important;max-width:none!important;max-height:none!important;min-width:0!important;min-height:0!important;'
++'margin:0!important;padding:0!important;border:0!important;transform:none!important;opacity:1!important;z-index:2147483646!important;}';
+(D.head||D.documentElement).appendChild(st);
+un=function(){for(var k=0;k<anc.length;k++)anc[k].removeAttribute('data-ltpin-a');el.removeAttribute('data-ltpin-v');
+if(st.parentNode)st.parentNode.removeChild(st);try{W.scrollTo(0,sy);}catch(e){}};}
+W.addEventListener('message',function(e){var d=e.data;if(!d)return;
+if(!TOP&&e.source===W.top&&(d.__ltc==='pin'||d.__ltc==='unpin')){W.parent.postMessage({__ltpin:d.__ltc==='pin'?1:0},'*');return;}
+if(d.__ltpin!==1&&d.__ltpin!==0)return;
+var el=frameOf(e.source);if(!el||(TOP&&e.source!==want))return;
+if(d.__ltpin)pin(el);else undo();
+if(!TOP)W.parent.postMessage({__ltpin:d.__ltpin},'*');});
+if(!TOP)return;
+var player=null;
+W.__ltPinPlayer=function(){try{var f=W.__ltFrame;if(!f||!f.w)return [0];
+var s=f.w,i;for(i=0;i<8&&s.parent!==W&&s.parent!==s;i++)s=s.parent;
+var el=frameOf(s);if(!el)return [0];
+var r=el.getBoundingClientRect(),asp=(r.width>=160&&r.height>=90)?r.height/r.width:0.5625;
+want=s;player=f.w;player.postMessage({__ltc:'pin'},'*');
+return [1,W.innerWidth,W.innerHeight,1000,Math.round(1000*asp)];}catch(e){return [0];}};
+W.__ltUnpinPlayer=function(){if(player){try{player.postMessage({__ltc:'unpin'},'*');}catch(e){}player=null;}undo();};
+}catch(e){}})()"##;

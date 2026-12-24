@@ -1,3 +1,5 @@
+// Версия: 2.1 (24.12) — плеер в iframe: в плавающем окне растягивается именно кадр с играющим роликом, в том числе вложенный.
+// Откат: island.rs 2.0, video_js.rs 1.0.
 // Версия: 2.0 (24.12) — капсула слипается с плавающими часами стиля «Остров» (pill / set_merge, clock.rs). Откат: island.rs 1.1.
 // Версия: 1.1 (24.12) — остров показывается поверх всех окон заново каждую секунду и на том мониторе, где окно приложения (вырез камеры не нужен);
 // журнал %LOCALAPPDATA%\LifeTracker\island.log: запустился ли остров, что ответила вкладка на поиск видео, где он показан. Откат: island.rs 1.0, main.rs 1.22.
@@ -50,7 +52,7 @@ const ISLAND_HTML: &str = include_str!("island.html");
 pub fn frames_script() -> String {
     let top = "if(window===window.top){if(!window.__ltFrmTop){window.__ltFrmTop=1;window.addEventListener('message',function(e){var d=e.data;if(!d||typeof d.__ltf!=='string'||d.__ltf.charAt(0)!=='m')return;var f=window.__ltFrame,n=Date.now(),p=d.__ltf.charAt(2)!=='1';if(f&&f.w!==e.source&&n-f.t<6000&&f.s.charAt(2)!=='1'&&!p)return;window.__ltFrame={s:d.__ltf,t:n,w:e.source};});}return;}";
     let shim = "var b={postMessage:function(s){try{window.top.postMessage({__ltf:String(s)},'*');}catch(e){}},onmessage:null};window.addEventListener('message',function(e){if(e.source===window.top&&e.data&&typeof e.data.__ltc==='string'&&b.onmessage)b.onmessage({data:e.data.__ltc});});window.ltFrameBridge=b;";
-    format!("(function(){{{top}{shim}}})();\n{};", js::FRAME_JS)
+    format!("{};\n(function(){{{top}{shim}}})();\n{};", js::PIN_CHAIN_JS, js::FRAME_JS)
 }
 
 /// Выражение: что сообщил кадр не позже 8 с назад (пустая строка — ничего).
@@ -345,7 +347,12 @@ impl Island {
             if let Some(id) = self.media.as_ref().map(|m| m.id.clone()) {
                 panel.leave_full();
                 self.pinning = true;
-                let code = format!("{}{}()", js::PIN_VIDEO_PICK, js::PIN_APPLY);
+                // ролик в кадре: <video> самой страницы тогда не он (заставка, реклама) — сразу растягивается кадр с плеером
+                let code = if self.media.as_ref().is_some_and(|m| m.frame) {
+                    js::PIN_PLAYER_JS.to_string()
+                } else {
+                    format!("{}{}()", js::PIN_VIDEO_PICK, js::PIN_APPLY)
+                };
                 self.eval(panel, &id, &code, |id, raw| Msg::Pinned(id, raw, false));
             }
         } else if !want_float && self.floating.is_some() {
