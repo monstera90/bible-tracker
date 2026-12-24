@@ -1,3 +1,4 @@
+// Версия: 2.1 (24.12) — во время анимации острова цикл окна занят только её кадрами (island.rs 3.1). Откат: main.rs 2.0.
 // Версия: 2.0 (24.12) — плавающие часы (clock.rs): окно, мост window.LifeTrackerWinClock, пункт в меню трея. Откат: main.rs 1.23 (без mod clock).
 // Пересборка 23.12: код не менялся — нужен свежий установщик с веб-частью v0.39.739 (исправлена ошибка запуска без сети).
 // Версия: 1.24 (24.12) — помодоро на острове (island.rs 2.2).
@@ -652,6 +653,10 @@ fn main() -> wry::Result<()> {
         // Раз в полсекунды сверяем, на переднем ли плане окно (tao не присылает надёжных событий фокуса, когда фокус у WebView2).
         *control_flow = ControlFlow::WaitUntil(Instant::now() + Duration::from_millis(500));
         match event {
+            // идёт анимация острова — проход только двигает его форму, остальная сверка подождёт доли секунды
+            Event::MainEventsCleared if island.as_mut().is_some_and(|i| i.frame()) => {
+                *control_flow = ControlFlow::WaitUntil(Instant::now() + Duration::from_millis(16));
+            }
             Event::MainEventsCleared => {
                 fullscreen.video(&window, sites_panel.is_full()); // плеер на сайте
                 sites_panel.fit(&window);
@@ -666,7 +671,7 @@ fn main() -> wry::Result<()> {
                         let _ = webview.evaluate_script_with_callback(island::FEED_JS, move |raw| back(UserEvent::Island(island::Msg::Feed(raw))));
                     }
                     if i.animating() {
-                        *control_flow = ControlFlow::WaitUntil(Instant::now() + Duration::from_millis(12));
+                        *control_flow = ControlFlow::WaitUntil(Instant::now() + Duration::from_millis(16));
                     }
                 }
                 floating_clock.tick();

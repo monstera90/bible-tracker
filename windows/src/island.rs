@@ -1,3 +1,5 @@
+// Версия: 3.1 (24.12) — плавная анимация капсулы: кадры по вертикальной развёртке (DwmFlush), а не по таймеру ~15–30 мс, и на кадре
+// меняется только форма окна. Откат: island.rs 3.0, main.rs 2.0.
 // Версия: 3.0 (24.12) — все занятия Android-острова, что есть на Windows: музыка, видео из заметок и задач, агенты Claude, отложенные
 // загрузки, звенящий таймер; порядок — очередь island_queue.rs. Откат: island.rs 2.4, island.html, main.rs, убрать island_queue.rs.
 // Версия: 2.4 (24.12) — свайп двумя пальцами по тачпаду переключает ровно на одно занятие (island.html).
@@ -18,6 +20,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -130,6 +133,8 @@ pub fn log(file: &Path, text: &str) {
 }
 
 pub enum Msg {
+    /// Очередной кадр анимации: только будит цикл окна.
+    Frame,
     Probe(String, String),
     State(String, String),
     /// Ответ PIN_JS; true — пробовали закрепить кадр.
@@ -528,6 +533,10 @@ pub struct Island {
     progress: f64,
     anim_from: f64,
     anim_start: Option<Instant>,
+    /// Первый проход после нажатия — полный (tick), дальше только кадры.
+    anim_fresh: bool,
+    /// Номер анимации: поток кадров прежней анимации по нему завершается.
+    anim_gen: Arc<AtomicU64>,
     pushed: String,
     resize_from: f64,
     /// Прямой край капсулы у плавающих часов: -1 левый, 1 правый, 0 нет.
@@ -584,6 +593,8 @@ impl Island {
             progress: 0.0,
             anim_from: 0.0,
             anim_start: None,
+            anim_fresh: false,
+            anim_gen: Arc::default(),
             pushed: String::new(),
             resize_from: DEFAULT_FLOAT_W,
             merge: 0,
@@ -722,6 +733,7 @@ impl Island {
 
     pub fn on_msg(&mut self, main: &Window, panel: &mut Panel, msg: Msg) -> Action {
         match msg {
+            Msg::Frame => {}
             Msg::Probe(id, raw) => self.on_probe(main, panel, id, &raw),
             Msg::State(id, raw) => self.on_state(main, panel, &id, &raw),
             Msg::Pinned(id, raw, frame) => self.on_pinned(main, panel, &id, &raw, frame),
@@ -1163,7 +1175,48 @@ impl Island {
         self.was_foreground = false;
         self.anim_from = self.progress;
         self.anim_start = Some(Instant::now());
+        self.anim_fresh = true;
         self.script(&format!("LT.open({on})"));
+        self.pace(if on { EXPAND_MS } else { COLLAPSE_MS });
+    }
+
+    /// Поток кадров: ждёт очередную отрисовку рабочего стола и будит цикл окна, пока идёт анимация.
+    fn pace(&self, total_ms: f64) {
+        let send = Arc::clone(&self.send);
+        let counter = Arc::clone(&self.anim_gen);
+        let mine = counter.fetch_add(1, Ordering::SeqCst) + 1;
+        let total = Duration::from_millis(total_ms as u64 + 30);
+        std::thread::spawn(move || {
+            let start = Instant::now();
+            while start.elapsed() < total && counter.load(Ordering::SeqCst) == mine {
+                wait_frame();
+                send(Msg::Frame);
+            }
+        });
+    }
+
+    /// Проход цикла во время анимации: сдвинуть только форму окна. false — нужен обычный tick.
+    pub fn frame(&mut self) -> bool {
+        if !self.shown || self.anim_start.is_none() || std::mem::take(&mut self.anim_fresh) {
+            return false;
+        }
+        self.step();
+        self.apply_shape(self.window.scale_factor());
+        true
+    }
+
+    /// Положение анимации на сейчас.
+    fn step(&mut self) {
+        let Some(start) = self.anim_start else { return };
+        let total = if self.expanded { EXPAND_MS } else { COLLAPSE_MS };
+        let t = (start.elapsed().as_secs_f64() * 1000.0 / total).min(1.0);
+        let target = if self.expanded { 1.0 } else { 0.0 };
+        let eased = if self.expanded { overshoot(t) } else { 0.5 - (t * std::f64::consts::PI).cos() / 2.0 };
+        self.progress = self.anim_from + (target - self.anim_from) * eased;
+        if t >= 1.0 {
+            self.progress = target;
+            self.anim_start = None;
+        }
     }
 
     fn draw(&mut self, main: &Window, video_full: bool) {
@@ -1210,17 +1263,7 @@ impl Island {
             return;
         }
         let moved = self.anim_start.is_some();
-        if let Some(start) = self.anim_start {
-            let total = if self.expanded { EXPAND_MS } else { COLLAPSE_MS };
-            let t = (start.elapsed().as_secs_f64() * 1000.0 / total).min(1.0);
-            let target = if self.expanded { 1.0 } else { 0.0 };
-            let eased = if self.expanded { overshoot(t) } else { 0.5 - (t * std::f64::consts::PI).cos() / 2.0 };
-            self.progress = self.anim_from + (target - self.anim_from) * eased;
-            if t >= 1.0 {
-                self.progress = target;
-                self.anim_start = None;
-            }
-        }
+        self.step();
         if moved || !self.shown {
             let mut k = self.window.scale_factor();
             if !self.shown {
@@ -1272,6 +1315,20 @@ impl Island {
     /// Выход из приложения: вкладка возвращается в главное окно до закрытия окон.
     pub fn shutdown(&mut self, main: &Window, panel: &mut Panel) {
         self.unfloat(main, panel, false);
+    }
+}
+
+/// Дождаться следующей отрисовки рабочего стола (частота монитора).
+fn wait_frame() {
+    let from = Instant::now();
+    #[cfg(windows)]
+    // SAFETY: вызов без аргументов, блокирует только свой поток.
+    unsafe {
+        win::DwmFlush();
+    }
+    // монитор спит или DWM не ответил — не крутиться вхолостую
+    if from.elapsed() < Duration::from_millis(2) {
+        std::thread::sleep(Duration::from_millis(8));
     }
 }
 
@@ -1333,6 +1390,11 @@ mod win {
         pub fn GetForegroundWindow() -> *mut c_void;
         pub fn SetWindowRgn(hwnd: *mut c_void, rgn: *mut c_void, redraw: i32) -> i32;
         pub fn SetWindowPos(hwnd: *mut c_void, after: *mut c_void, x: i32, y: i32, cx: i32, cy: i32, flags: u32) -> i32;
+    }
+
+    #[link(name = "dwmapi")]
+    extern "system" {
+        pub fn DwmFlush() -> i32;
     }
 
     #[link(name = "gdi32")]
