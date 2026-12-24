@@ -1,4 +1,5 @@
 package com.app.lifetracker
+// Версия: 2.8 (24.12) — двойной коммит: один и тот же архив, скачанный из чата второй раз, пропускается ([claimZip] / [releaseZip], по SHA-256 содержимого, 12 часов). Запуск агента заводится только после этой проверки. Ручной коммит из «Загрузок» не проверяется. Откат: AutoCommit.kt 2.7.
 // Версия: 2.7 (20.12) — ручной коммит («Закоммитить fix.zip» / «Закоммитить fixit.zip»): после успешного коммита (и «нечего коммитить») закоммиченный архив удаляется из «Загрузок» ([deleteCommitted]); при ошибке остаётся. [process] возвращает true, если архив уже в репозитории. Откат: AutoCommit.kt 2.6.
 // Версия: 2.6 (16.12) — «Закоммичено…», «Нечего коммитить» и ошибки — верхним тостом приложения, если оно открыто (`MainActivity.toastTop`), иначе системным. Откат: AutoCommit.kt 2.5.
 // Версия: 2.5 (14.12) — удаление файлов архивом: `_DELETE.txt` в корне fix.zip / fixit.zip (см. GitHubCommit 1.3); архив, где есть только список удаления, больше не считается пустым; в итоге коммита пишется, сколько файлов удалено. Откат: AutoCommit.kt 2.4.
@@ -251,6 +252,46 @@ object AutoCommit {
         toast(activity, "Ошибка: $reason")
     }
 
+    // ---------- защита от повтора ----------
+
+    private const val K_DONE_ZIPS = "done_zips"
+    private const val DONE_ZIP_TTL = 12 * 3600 * 1000L
+    private val zipsInWork = HashSet<String>()
+
+    /** Ключ архива: репозиторий, ветка и SHA-256 содержимого. */
+    private fun zipKey(ctx: Context, bytes: ByteArray, fixit: Boolean): String {
+        val p = plain(ctx)
+        val target = listOf(if (fixit) K_F_OWNER else K_OWNER, if (fixit) K_F_REPO else K_REPO, if (fixit) K_F_BRANCH else K_BRANCH)
+            .joinToString("/") { p.getString(it, "")?.trim().orEmpty() }
+        val hash = java.security.MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
+        return "$target:$hash"
+    }
+
+    private fun doneZips(ctx: Context): JSONObject =
+        try { JSONObject(plain(ctx).getString(K_DONE_ZIPS, "{}") ?: "{}") } catch (e: Exception) { JSONObject() }
+
+    /** false — этот архив уже коммитится или недавно закоммичен; true — занят за вызывающим до [releaseZip]. */
+    private fun claimZip(ctx: Context, key: String): Boolean {
+        synchronized(zipsInWork) {
+            if (System.currentTimeMillis() - doneZips(ctx).optLong(key, 0L) < DONE_ZIP_TTL) return false
+            return zipsInWork.add(key)
+        }
+    }
+
+    /** [committed] — архив в репозитории: запоминаем его. После ошибки тот же архив можно скачать снова. */
+    private fun releaseZip(ctx: Context, key: String, committed: Boolean) {
+        synchronized(zipsInWork) {
+            zipsInWork.remove(key)
+            if (!committed) return
+            val now = System.currentTimeMillis()
+            val old = doneZips(ctx)
+            val out = JSONObject()
+            for (k in old.keys()) if (now - old.optLong(k, 0L) < DONE_ZIP_TTL) out.put(k, old.optLong(k))
+            out.put(key, now)
+            plain(ctx).edit().putString(K_DONE_ZIPS, out.toString()).commit()
+        }
+    }
+
     // ---------- перехват скачивания ----------
 
     /**
@@ -278,11 +319,31 @@ object AutoCommit {
         val u = url.trim()
         // Сообщаем скрипту автоскачивания (auto_fix.js), что файл забрало приложение: вторую кнопку «Скачать» он нажимать не будет.
         try { view.evaluateJavascript("window.__ltFixDl=Date.now();", null) } catch (e: Exception) { }
-        // плашка агента в острове: fix.zip пришёл — шаг 3 (скачивание); дальше шаг 4 (коммит) в [process]
-        val run = AgentRuns.beginFix(tabId, reqHint = reqHint, fixit = fixit) // reqHint — задача, чей чат открыт на странице: fix.zip идёт ровно в её запуск
-        InAppIsland.ensureBackground(activity)
+        // Запуск агента (плашка в острове) заводим, только когда ясно, что это не повтор: иначе второй такой же архив
+        // открывал новый запуск (или забирал ждущий чужой) и коммитился ещё раз. reqHint — задача, чей чат открыт на странице.
+        val begin = {
+            val r = AgentRuns.beginFix(tabId, reqHint = reqHint, fixit = fixit)
+            InAppIsland.ensureBackground(activity)
+            r
+        }
         val got = { bytes: ByteArray?, err: String? ->
-            if (bytes == null) fail(activity, err ?: "не удалось получить файл", run, fixit) else worker.execute { process(activity, bytes, run, fixit) }
+            if (bytes == null) {
+                main.post { fail(activity, err ?: "не удалось получить файл", begin(), fixit) }
+            } else {
+                val key = zipKey(activity, bytes, fixit)
+                if (!claimZip(activity, key)) {
+                    toast(activity, "Повторный $label пропущен")
+                } else {
+                    main.post {
+                        val run = begin()
+                        worker.execute {
+                            var committed = false
+                            try { committed = process(activity, bytes, run, fixit) } finally { releaseZip(activity, key, committed) }
+                        }
+                    }
+                }
+            }
+            Unit
         }
         when {
             u.startsWith("blob:", ignoreCase = true) -> {
@@ -295,7 +356,7 @@ object AutoCommit {
             }
             u.startsWith("http://", ignoreCase = true) || u.startsWith("https://", ignoreCase = true) -> worker.execute {
                 try {
-                    got(downloadHttp(u, userAgent, cookies) { f -> AgentRuns.progress(run, f) }, null)
+                    got(downloadHttp(u, userAgent, cookies), null)
                 } catch (e: java.net.UnknownHostException) {
                     got(null, "нет сети")
                 } catch (e: java.net.SocketTimeoutException) {
@@ -305,7 +366,7 @@ object AutoCommit {
                 }
             }
             else -> {
-                AgentRuns.fail(run, "неподдерживаемая ссылка на " + label)
+                AgentRuns.fail(begin(), "неподдерживаемая ссылка на " + label)
                 return false
             }
         }
@@ -316,7 +377,7 @@ object AutoCommit {
     private fun hostOf(url: String?): String = try { URL(url).host } catch (e: Exception) { "" }
 
     /** Обычная ссылка: байты напрямую, с cookie WebView и тем же user-agent (адрес закрыт входом на claude.ai). */
-    private fun downloadHttp(url: String, userAgent: String?, cookies: CookieManager, onProgress: (Float) -> Unit): ByteArray {
+    private fun downloadHttp(url: String, userAgent: String?, cookies: CookieManager): ByteArray {
         val conn = URL(url).openConnection() as HttpURLConnection
         try {
             conn.connectTimeout = 20_000
@@ -327,7 +388,6 @@ object AutoCommit {
             if (!userAgent.isNullOrBlank()) conn.setRequestProperty("User-Agent", userAgent)
             val code = conn.responseCode
             if (code !in 200..299) throw java.io.IOException("HTTP $code")
-            val len = conn.contentLength // -1 — размер неизвестен: кольцо шага 3 тогда просто крутится
             val out = ByteArrayOutputStream()
             conn.inputStream.use { ins ->
                 val buf = ByteArray(16384)
@@ -335,7 +395,6 @@ object AutoCommit {
                     val n = ins.read(buf)
                     if (n < 0) break
                     out.write(buf, 0, n)
-                    if (len > 0) onProgress(out.size().toFloat() / len)
                     if (out.size() > MAX_DOWNLOAD_BYTES) throw java.io.IOException("файл слишком большой")
                 }
             }
