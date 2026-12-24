@@ -1,5 +1,6 @@
 <!doctype html>
-<!-- Версия: 1.0 (24.12) — окно плавающих часов Windows (clock.rs): отрисовка clock.js, перетаскивание, щипок и колесо. -->
+<!-- Версия: 1.1 (24.12) -->
+<!-- окно плавающих часов Windows (clock.rs): отрисовка clock.js, перетаскивание, щипок и колесо. -->
 <meta charset="utf-8">
 <style>html,body{margin:0;overflow:hidden;background:transparent;user-select:none;touch-action:none;cursor:default}canvas{display:block}</style>
 <canvas id="c"></canvas>
@@ -34,7 +35,16 @@ matchMedia("(prefers-color-scheme: dark)").addEventListener("change", paint);
 window.addEventListener("resize", paint);
 // перетаскивание одним указателем, щипок двумя
 var pts = new Map(), start = null, pinch = 0;
-function spread() { var a = Array.from(pts.values()); return Math.max(16, Math.hypot(a[0].clientX - a[1].clientX, a[0].clientY - a[1].clientY)); }
+// щипок отправляется не чаще раза за кадр: окно успевает перерисоваться, шаги не копятся в очереди
+var frame = 0, pinchK = 0, factor = 1;
+function flush() {
+  frame = 0;
+  if (pinchK) send("pinch:" + pinchK);
+  if (factor !== 1) send("scale:" + factor);
+  pinchK = 0; factor = 1;
+}
+function queue() { if (!frame) frame = requestAnimationFrame(flush); }
+function spread() { var a = Array.from(pts.values()); return Math.max(16, Math.hypot(a[0].screenX - a[1].screenX, a[0].screenY - a[1].screenY)); }
 cv.onpointerdown = function (e) {
   if (e.button) return;
   cv.setPointerCapture(e.pointerId); pts.set(e.pointerId, e);
@@ -44,7 +54,7 @@ cv.onpointerdown = function (e) {
 cv.onpointermove = function (e) {
   if (!pts.has(e.pointerId)) return;
   pts.set(e.pointerId, e);
-  if (pts.size === 2) send("pinch:" + spread() / pinch);
+  if (pts.size === 2) { pinchK = spread() / pinch; queue(); }
   else if (start && (Math.abs(e.screenX - start.x) > 3 || Math.abs(e.screenY - start.y) > 3)) send("move:" + (e.screenX - start.x) + ":" + (e.screenY - start.y));
 };
 cv.onpointerup = cv.onpointercancel = function (e) {
@@ -55,7 +65,9 @@ cv.onpointerup = cv.onpointercancel = function (e) {
 var wheel = 0;
 window.addEventListener("wheel", function (e) {
   e.preventDefault();
-  wheel += e.ctrlKey ? e.deltaY * 20 : e.deltaY;
+  // щипок тачпада — непрерывный множитель, колесо мыши — шаги по 10 %
+  if (e.ctrlKey) { factor *= Math.exp(-Math.max(-10, Math.min(10, e.deltaY)) / 100); queue(); return; }
+  wheel += e.deltaY;
   if (Math.abs(wheel) >= 100) { send("zoom:" + (wheel < 0 ? 1 : -1)); wheel = 0; }
 }, { passive: false });
 cv.ondblclick = function () { send("open"); };

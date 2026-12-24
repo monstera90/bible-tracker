@@ -1,4 +1,4 @@
-// Версия: 1.1 (24.12)
+// Версия: 1.2 (24.12)
 // Плавающие часы Windows. Повторяет Android (FloatingClock.kt, FloatingClockService.kt, IslandMerge.kt):
 // маленькое окно поверх всех (и панели задач), 11 стилей (clock.js), перетаскивание, размер щипком/колесом, фиксация,
 // стиль «Остров» слипается с капсулой острова видео. Настройки — только этого компьютера (clock.json), не синхронизируются.
@@ -200,6 +200,10 @@ pub struct Clock {
     /// Стиль стоящей сейчас плашки.
     style: i64,
     pos: (i32, i32),
+    /// Центр плашки: при смене размера не уползает из-за округлений.
+    mid: (f64, f64),
+    /// Дробный размер во время щипка тачпада, %.
+    zoom: f64,
     drag_from: Option<(i32, i32)>,
     pinch_from: i64,
     merged: i32,
@@ -208,7 +212,7 @@ pub struct Clock {
 
 impl Clock {
     pub fn new(bridge: Arc<ClockBridge>, base: &Path) -> Clock {
-        Clock { bridge, dir: base.join("clock"), view: None, size: None, style: 0, pos: (0, 0), drag_from: None, pinch_from: SIZE_MIN, merged: 0, raised: Instant::now() }
+        Clock { bridge, dir: base.join("clock"), view: None, size: None, style: 0, pos: (0, 0), mid: (0.0, 0.0), zoom: 0.0, drag_from: None, pinch_from: SIZE_MIN, merged: 0, raised: Instant::now() }
     }
 
     pub fn owns(&self, id: WindowId) -> bool {
@@ -312,6 +316,14 @@ impl Clock {
                 self.pinch_from = c.size.min(c.max);
             }
             ("pinch", &[k]) => self.resize((self.pinch_from as f64 * k).round() as i64),
+            ("scale", &[f]) => {
+                let cur = c.size.min(c.max);
+                if self.zoom.round() as i64 != cur {
+                    self.zoom = cur as f64;
+                }
+                self.zoom = (self.zoom * f.clamp(0.5, 2.0)).clamp(SIZE_MIN as f64, c.max.max(SIZE_MIN) as f64);
+                self.resize(self.zoom.round() as i64);
+            }
             ("zoom", &[step]) => self.resize(c.size.min(c.max) + 10 * step.signum() as i64),
             _ => {}
         }
@@ -358,16 +370,16 @@ impl Clock {
         let saved = if island { c.island_x.map(|x| (x, 0)) } else { c.pos };
         let saved = saved.filter(|_| !c.locked);
         // щипок и колесо: размер меняется вокруг центра плашки (resizeInPlace на Android); смена стиля ставит на сохранённое место
-        let grow = self.size.filter(|&s| s != (w, h) && self.style == c.style && !c.locked).map(|(ow, oh)| (ow - w, oh - h));
-        let probe = if grow.is_some() { self.pos } else { saved.unwrap_or((0, 0)) };
+        let resized = self.size.is_some_and(|s| s != (w, h)) && self.style == c.style && !c.locked;
+        let probe = if resized { self.pos } else { saved.unwrap_or((0, 0)) };
         let Some((mx, my, mw, mh, k)) = Self::monitor(&v.window, probe.0 + 1, probe.1 + 1) else { return };
         let (pw, ph) = ((w * k).ceil() as i32, (h * k).ceil() as i32);
         let gap = (10.0 * k) as i32;
-        let (x, y) = match (grow, saved) {
-            (Some((dw, dh)), _) => (self.pos.0 + (dw * k / 2.0) as i32, self.pos.1 + (dh * k / 2.0) as i32),
-            (None, Some(p)) => p,
-            (None, None) if island => (mx + gap, 0),
-            (None, None) => {
+        let (x, y) = match (resized, saved) {
+            (true, _) => ((self.mid.0 - f64::from(pw) / 2.0).round() as i32, (self.mid.1 - f64::from(ph) / 2.0).round() as i32),
+            (false, Some(p)) => p,
+            (false, None) if island => (mx + gap, 0),
+            (false, None) => {
                 // над системными часами: по середине высоты панели задач справа
                 let bottom = work_bottom().filter(|&b| b > my && b < my + mh);
                 let y = match bottom {
@@ -381,9 +393,13 @@ impl Clock {
         self.pos = (x.clamp(mx, (mx + mw - pw).max(mx)), y.clamp(my, (my + mh - ph).max(my)));
         self.size = Some((w, h));
         self.style = c.style;
+        // новое место или упор в край экрана — центр берётся заново
+        if !resized || self.pos != (x, y) {
+            self.mid = (f64::from(self.pos.0) + f64::from(pw) / 2.0, f64::from(self.pos.1) + f64::from(ph) / 2.0);
+        }
         v.window.set_inner_size(PhysicalSize::new(pw as u32, ph as u32));
         v.window.set_outer_position(PhysicalPosition::new(self.pos.0, self.pos.1));
-        if grow.is_some() {
+        if resized {
             self.save_pos();
         }
         self.raise();
@@ -398,6 +414,7 @@ impl Clock {
         // «Остров» по вертикали не двигается: его высота совпадает с капсулой острова
         let y = if self.bridge.get().style == STYLE_ISLAND { my + (3.0 * mk).round() as i32 } else { y.clamp(my, (my + mh - (h * mk) as i32).max(my)) };
         self.pos = (x, y);
+        self.mid = (f64::from(x) + (w * mk).ceil() / 2.0, f64::from(y) + (h * mk).ceil() / 2.0);
         v.window.set_outer_position(PhysicalPosition::new(x, y));
     }
 

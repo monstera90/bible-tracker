@@ -1,4 +1,5 @@
-// Версия: 1.0 (24.12) — 11 стилей плавающих часов для Windows: перенос FloatingClockView.kt на canvas.
+// Версия: 1.1 (24.12)
+// 11 стилей плавающих часов для Windows: перенос FloatingClockView.kt на canvas.
 // Один и тот же код рисует окно часов (clock.html) и превью в настройках (clock.rs, init_script).
 var LTClock = (function () {
   var NAMES = ["Классика","Неон","Жидкие кристаллы","Терминал","Стикер","Флип-табло","Кольцо секунд","Пиксели 8-bit","Тонкая линия","Циферблат","Остров"];
@@ -227,7 +228,7 @@ var LTClock = (function () {
   function layout(c, style, percent, screenW) {
     var maxW = screenW - 8, b = BASE * percent / 100 / hf(style), h, w, i = 0;
     for (;;) {
-      h = Math.max(1, Math.round(b * hf(style))); w = Math.round(width(c, style, h));
+      h = Math.max(1, b * hf(style)); w = width(c, style, h); // без округления: размер меняется плавно
       if (w <= maxW || b <= 2 || i++ > 40) break;
       b = Math.min(b - 1, b * maxW / w);
     }
