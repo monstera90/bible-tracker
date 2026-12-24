@@ -1,0 +1,64 @@
+<!doctype html>
+<!-- Версия: 1.0 (24.12) — окно плавающих часов Windows (clock.rs): отрисовка clock.js, перетаскивание, щипок и колесо. -->
+<meta charset="utf-8">
+<style>html,body{margin:0;overflow:hidden;background:transparent;user-select:none;touch-action:none;cursor:default}canvas{display:block}</style>
+<canvas id="c"></canvas>
+<script>/*__LT_CLOCK_JS__*/</script>
+<script>
+var cv = document.getElementById("c"), cfg = null, size = null, timer = 0, sent = "";
+var side = 0, merge = 0, mergeFrom = 0, mergeTo = 0, mergeAt = 0;
+function send(s) { window.ipc.postMessage(s); }
+function paint() {
+  if (cfg) LTClock.draw(cv, cfg.style, size, new Date(), { dpr: window.devicePixelRatio || 1, night: LTClock.night(), is24: cfg.is24, side: side, merge: merge });
+}
+function tick() { clearTimeout(timer); paint(); timer = setTimeout(tick, 1003 - Date.now() % 1000); }
+function refit() {
+  if (!cfg) return;
+  size = LTClock.layout(cv.getContext("2d"), cfg.style, cfg.size, screen.width);
+  var msg = "size:" + size.w + ":" + size.h + ":" + size.max;
+  if (msg !== sent) { sent = msg; send(msg); }
+  tick();
+}
+function anim() {
+  var k = Math.min(1, (performance.now() - mergeAt) / 160);
+  merge = mergeFrom + (mergeTo - mergeFrom) * k;
+  if (k >= 1 && !mergeTo) side = 0;
+  paint();
+  if (k < 1) requestAnimationFrame(anim);
+}
+window.CLOCK = {
+  set: function (c) { cfg = c; sent = ""; refit(); },
+  merge: function (s) { if (s) side = s; mergeFrom = merge; mergeTo = s ? 1 : 0; mergeAt = performance.now(); anim(); }
+};
+matchMedia("(prefers-color-scheme: dark)").addEventListener("change", paint);
+window.addEventListener("resize", paint);
+// перетаскивание одним указателем, щипок двумя
+var pts = new Map(), start = null, pinch = 0;
+function spread() { var a = Array.from(pts.values()); return Math.max(16, Math.hypot(a[0].clientX - a[1].clientX, a[0].clientY - a[1].clientY)); }
+cv.onpointerdown = function (e) {
+  if (e.button) return;
+  cv.setPointerCapture(e.pointerId); pts.set(e.pointerId, e);
+  if (pts.size === 1) { start = { x: e.screenX, y: e.screenY }; send("down"); }
+  else if (pts.size === 2) { start = null; pinch = spread(); send("pinchstart"); }
+};
+cv.onpointermove = function (e) {
+  if (!pts.has(e.pointerId)) return;
+  pts.set(e.pointerId, e);
+  if (pts.size === 2) send("pinch:" + spread() / pinch);
+  else if (start && (Math.abs(e.screenX - start.x) > 3 || Math.abs(e.screenY - start.y) > 3)) send("move:" + (e.screenX - start.x) + ":" + (e.screenY - start.y));
+};
+cv.onpointerup = cv.onpointercancel = function (e) {
+  if (!pts.delete(e.pointerId)) return;
+  if (!pts.size) { start = null; send("up"); }
+};
+// колесо и щипок тачпада (wheel с ctrlKey)
+var wheel = 0;
+window.addEventListener("wheel", function (e) {
+  e.preventDefault();
+  wheel += e.ctrlKey ? e.deltaY * 20 : e.deltaY;
+  if (Math.abs(wheel) >= 100) { send("zoom:" + (wheel < 0 ? 1 : -1)); wheel = 0; }
+}, { passive: false });
+cv.ondblclick = function () { send("open"); };
+document.oncontextmenu = function () { return false; };
+send("ready");
+</script>

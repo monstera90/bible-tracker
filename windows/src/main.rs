@@ -1,3 +1,4 @@
+// Версия: 2.0 (24.12) — плавающие часы (clock.rs): окно, мост window.LifeTrackerWinClock, пункт в меню трея. Откат: main.rs 1.23 (без mod clock).
 // Пересборка 23.12: код не менялся — нужен свежий установщик с веб-частью v0.39.739 (исправлена ошибка запуска без сети).
 // Версия: 1.23 (24.12) — ошибка запуска острова пишется в island.log (island.rs 1.1). Откат: main.rs 1.22.
 // Версия: 1.22 (24.12) — круговое меню на вкладках-сайтах (sitemenu.rs). Откат: main.rs 1.21, то есть без mod sitemenu и ветки Cmd::Menu (и usertabs.rs 1.5).
@@ -47,6 +48,7 @@ mod claude_hello;
 mod claude_hub;
 mod claude_queue;
 mod claude_task;
+mod clock;
 mod deferred;
 mod fullscreen;
 mod github;
@@ -108,6 +110,8 @@ enum UserEvent {
     Sites(usertabs::Cmd),
     /// Остров видео: ответы страницы вкладки и нажатия на остров.
     Island(island::Msg),
+    /// Плавающие часы: смена настройки и сообщения окна часов.
+    Clock(clock::Msg),
 }
 
 /// Страница узнаёт, что оболочка положила действия (кнопки тоста, клик) в очередь: window.__ltOnNativeAction (native-shell.js).
@@ -234,6 +238,7 @@ fn serve_sync_bridge(
     claude: &Arc<claude::ClaudeBridge>,
     sites: &Arc<usertabs::UtabBridge>,
     deferred: &Arc<deferred::DeferredStore>,
+    clock: &clock::ClockBridge,
     token: &str,
     method: &str,
     request: &Request<Vec<u8>>,
@@ -248,14 +253,17 @@ fn serve_sync_bridge(
     let is_claude = claude::ClaudeBridge::is_sync_method(method);
     let is_sites = usertabs::UtabBridge::is_sync_method(method);
     let is_deferred = deferred::DeferredStore::is_sync_method(method);
-    if !is_deferred && !is_notify && !is_lan && !is_music && !is_claude && !is_sites && !taskfiles::is_sync_method(method) {
+    let is_clock = clock::ClockBridge::is_sync_method(method);
+    if !is_clock && !is_deferred && !is_notify && !is_lan && !is_music && !is_claude && !is_sites && !taskfiles::is_sync_method(method) {
         return not_found_private();
     }
     let args: Vec<Value> = match serde_json::from_slice::<Value>(request.body()) {
         Ok(Value::Array(a)) => a,
         _ => Vec::new(),
     };
-    let handled = if is_deferred {
+    let handled = if is_clock {
+        clock.handle_sync(method, &args)
+    } else if is_deferred {
         deferred.handle_sync(method, &args)
     } else if is_notify {
         nt.handle_sync(method, &args)
@@ -297,6 +305,7 @@ fn serve(
     claude: &Arc<claude::ClaudeBridge>,
     sites: &Arc<usertabs::UtabBridge>,
     deferred: &Arc<deferred::DeferredStore>,
+    clock: &clock::ClockBridge,
     token: &str,
     request: &Request<Vec<u8>>,
 ) -> Response<Cow<'static, [u8]>> {
@@ -318,7 +327,7 @@ fn serve(
         return serve_lan_body(lan, rest, request);
     }
     if let Some(method) = path.strip_prefix("/__bridge/") {
-        return serve_sync_bridge(tf, nt, lan, music, on_music_picked, claude, sites, deferred, token, method, request);
+        return serve_sync_bridge(tf, nt, lan, music, on_music_picked, claude, sites, deferred, clock, token, method, request);
     }
     let root = root_lock.read().unwrap_or_else(|e| e.into_inner()).clone();
     let Some(file) = assets::resolve(&root, path) else {
@@ -427,9 +436,14 @@ fn main() -> wry::Result<()> {
         instance::serve(listener, move || s(UserEvent::Show));
     }
 
+    // Плавающие часы: настройки и мост страницы; само окно создаётся в цикле.
+    let clock_send = Arc::clone(&send);
+    let clock_bridge = clock::ClockBridge::new(&base, Arc::new(move |m| clock_send(UserEvent::Clock(m))));
+    let mut floating_clock = clock::Clock::new(Arc::clone(&clock_bridge), &base);
+
     // Значок в трее. Не получился — окно закрывается по-настоящему и при запуске `--tray` всё равно показывается, иначе приложение стало бы недоступным.
     let tray_send = Arc::clone(&send);
-    let tray = tray::Tray::build(system::autostart_enabled(), Arc::new(move |a| tray_send(UserEvent::Tray(a))));
+    let tray = tray::Tray::build(system::autostart_enabled(), clock_bridge.enabled(), Arc::new(move |a| tray_send(UserEvent::Tray(a))));
     let tray_ok = tray.is_some();
     let show_window = !start_hidden || !tray_ok;
 
@@ -514,6 +528,8 @@ fn main() -> wry::Result<()> {
     let sites_script = usertabs::init_script(&bridge_token);
     let deferred_script = deferred::init_script(&bridge_token);
     let protocol_deferred = Arc::clone(&deferred);
+    let clock_script = clock::init_script(&bridge_token);
+    let protocol_clock = Arc::clone(&clock_bridge);
     let protocol_sites = Arc::clone(&sites_bridge);
     let protocol_music = Arc::clone(&music);
     let protocol_picked = Arc::clone(&on_music_picked);
@@ -548,9 +564,10 @@ fn main() -> wry::Result<()> {
         .with_initialization_script(&claude_script)
         .with_initialization_script(&sites_script)
         .with_initialization_script(&deferred_script)
+        .with_initialization_script(&clock_script)
         // круговое меню «Вставить» читает буфер обмена без запроса разрешения
         .with_clipboard(true)
-        .with_custom_protocol(assets::SCHEME.to_string(), move |_id, request| serve(&protocol_root, &protocol_tf, &protocol_nt, &protocol_lan, &protocol_music, &protocol_picked, &protocol_claude, &protocol_sites, &protocol_deferred, &protocol_token, &request))
+        .with_custom_protocol(assets::SCHEME.to_string(), move |_id, request| serve(&protocol_root, &protocol_tf, &protocol_nt, &protocol_lan, &protocol_music, &protocol_picked, &protocol_claude, &protocol_sites, &protocol_deferred, &protocol_clock, &protocol_token, &request))
         .with_ipc_handler(move |req: Request<String>| {
             let call = match bridge::parse_call(req.body()) {
                 Ok(c) => c,
@@ -609,7 +626,12 @@ fn main() -> wry::Result<()> {
     let island_start = island::Island::new(&event_loop, &base, Arc::new(move |m| island_send(UserEvent::Island(m))));
     let mut island = island_start.map_err(|e| island::log(&base.join(island::LOG_FILE), &e)).ok();
 
-    event_loop.run(move |event, _target, control_flow| {
+    // часы включены с прошлого запуска — окно появится и при запуске в трей
+    if clock_bridge.enabled() {
+        let _ = proxy.send_event(UserEvent::Clock(clock::Msg::Sync));
+    }
+
+    event_loop.run(move |event, target, control_flow| {
         // Раз в полсекунды сверяем, на переднем ли плане окно (tao не присылает надёжных событий фокуса, когда фокус у WebView2).
         *control_flow = ControlFlow::WaitUntil(Instant::now() + Duration::from_millis(500));
         match event {
@@ -624,6 +646,12 @@ fn main() -> wry::Result<()> {
                         *control_flow = ControlFlow::WaitUntil(Instant::now() + Duration::from_millis(12));
                     }
                 }
+                floating_clock.tick();
+                let pill = island.as_ref().and_then(|i| i.pill());
+                let side = floating_clock.merge(pill);
+                if let Some(i) = island.as_mut() {
+                    i.set_merge(side);
+                }
             }
             Event::UserEvent(UserEvent::Island(msg)) => {
                 if let Some(i) = island.as_mut() {
@@ -631,6 +659,20 @@ fn main() -> wry::Result<()> {
                     island_action(&window, &webview, action);
                 }
             }
+            Event::UserEvent(UserEvent::Clock(clock::Msg::Sync)) => {
+                floating_clock.sync(target);
+                if let Some(t) = &tray {
+                    t.set_clock_checked(clock_bridge.enabled());
+                }
+            }
+            Event::UserEvent(UserEvent::Clock(clock::Msg::Ui(text))) => {
+                if let clock::Action::OpenApp = floating_clock.on_msg(&text) {
+                    window.set_visible(true);
+                    window.set_minimized(false);
+                    window.set_focus();
+                }
+            }
+            Event::UserEvent(UserEvent::Tray(tray::TrayAction::ToggleClock)) => clock_bridge.toggle(),
             Event::UserEvent(UserEvent::Fullscreen(on)) => fullscreen.set(&window, on),
             Event::UserEvent(UserEvent::Script(js)) => {
                 let _ = webview.evaluate_script(&js);
@@ -718,6 +760,7 @@ fn main() -> wry::Result<()> {
                     i.on_window_event(&window, &mut sites_panel, window_id, &event);
                 }
             }
+            Event::WindowEvent { window_id, .. } if floating_clock.owns(window_id) => {}
             Event::WindowEvent { window_id, event: WindowEvent::CloseRequested, .. } if window_id == window.id() => {
                 sites_panel.leave_full(); // видео во весь экран не остаётся играть в спрятанном окне на весь экран
                 if tray_ok {

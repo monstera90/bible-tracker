@@ -1,3 +1,4 @@
+// Версия: 2.0 (24.12) — капсула слипается с плавающими часами стиля «Остров» (pill / set_merge, clock.rs). Откат: island.rs 1.1.
 // Версия: 1.1 (24.12) — остров показывается поверх всех окон заново каждую секунду и на том мониторе, где окно приложения (вырез камеры не нужен);
 // журнал %LOCALAPPDATA%\LifeTracker\island.log: запустился ли остров, что ответила вкладка на поиск видео, где он показан. Откат: island.rs 1.0, main.rs 1.22.
 // Версия: 1.0 (24.12) — плавающий остров Windows: видео вкладки-сайта. Повторяет Android (InAppIsland.kt + UserTabs.kt + FloatingVideo.kt):
@@ -209,6 +210,8 @@ pub struct Island {
     anim_start: Option<Instant>,
     pushed: String,
     resize_from: f64,
+    /// Прямой край капсулы у плавающих часов: -1 левый, 1 правый, 0 нет.
+    merge: i32,
 }
 
 impl Island {
@@ -253,7 +256,35 @@ impl Island {
             anim_start: None,
             pushed: String::new(),
             resize_from: DEFAULT_FLOAT_W,
+            merge: 0,
         })
+    }
+
+    /// Свёрнутая капсула на экране (физические пиксели): для слияния с часами.
+    pub fn pill(&self) -> Option<crate::clock::Rect> {
+        if !self.shown || self.expanded || self.anim_start.is_some() {
+            return None;
+        }
+        let p = self.window.outer_position().ok()?;
+        let k = self.window.scale_factor();
+        let [x, y, w, h, _] = PILL.map(|v| (v * k).round() as i32);
+        Some((p.x + x, p.y + y, p.x + x + w, p.y + y + h))
+    }
+
+    pub fn set_merge(&mut self, side: i32) {
+        // пока капсулы нет (карточка, анимация), сторона не трогается: draw сам применит форму
+        if self.merge != side {
+            self.merge = side;
+            if self.shown {
+                self.apply_shape(self.window.scale_factor());
+            }
+        }
+    }
+
+    fn apply_shape(&self, k: f64) {
+        let r = shape(self.progress).map(|v| (v * k).round() as i32);
+        let side = if self.progress == 0.0 { self.merge } else { 0 };
+        set_region_merged(native(&self.window), r, side);
     }
 
     pub fn animating(&self) -> bool {
@@ -674,8 +705,7 @@ impl Island {
                     let _ = v.set_visible(true);
                 }
             }
-            let r = shape(self.progress).map(|v| (v * k).round() as i32);
-            set_region(native(&self.window), r[0], r[1], r[2], r[3], r[4]);
+            self.apply_shape(k);
             if !self.shown {
                 self.shown = true;
                 show_no_activate(&self.window, true);
@@ -775,6 +805,8 @@ mod win {
     extern "system" {
         pub fn CreateRoundRectRgn(l: i32, t: i32, r: i32, b: i32, w: i32, h: i32) -> *mut c_void;
         pub fn DeleteObject(obj: *mut c_void) -> i32;
+        pub fn CreateRectRgn(l: i32, t: i32, r: i32, b: i32) -> *mut c_void;
+        pub fn CombineRgn(dst: *mut c_void, a: *mut c_void, b: *mut c_void, mode: i32) -> i32;
     }
 }
 
@@ -814,6 +846,28 @@ fn set_region(hwnd: *mut std::ffi::c_void, x: i32, y: i32, w: i32, h: i32, r: i3
     }
     #[cfg(not(windows))]
     let _ = (hwnd, x, y, w, h, r);
+}
+
+/// Область капсулы; `side` — у какого края вместо скругления прямые углы.
+fn set_region_merged(hwnd: *mut std::ffi::c_void, r: [i32; 5], side: i32) {
+    let [x, y, w, h, rad] = r;
+    if side == 0 {
+        return set_region(hwnd, x, y, w, h, rad);
+    }
+    #[cfg(windows)]
+    // SAFETY: области создаются здесь; после SetWindowRgn первая принадлежит окну, вторая удаляется. 2 — RGN_OR.
+    unsafe {
+        let rgn = win::CreateRoundRectRgn(x, y, x + w + 1, y + h + 1, rad * 2, rad * 2);
+        let left = if side > 0 { x + w / 2 } else { x };
+        let half = win::CreateRectRgn(left, y, left + w - w / 2, y + h);
+        win::CombineRgn(rgn, rgn, half, 2);
+        win::DeleteObject(half);
+        if win::SetWindowRgn(hwnd, rgn, 1) == 0 {
+            win::DeleteObject(rgn);
+        }
+    }
+    #[cfg(not(windows))]
+    let _ = hwnd;
 }
 
 #[cfg(test)]

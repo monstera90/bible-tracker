@@ -1,6 +1,7 @@
 /* ===========================================================================
    my.js
    Основная логика приложения «График чтения Библии»
+    Версия: 203.0 (24.12) — плавающие часы и в Windows-клиенте: настройки берут мост `clockBridge()` (APK — LifeTrackerNative, Windows — LifeTrackerWinClock). Откат: my.js 202.1.
     Версия: 202.1 (24.12) — настройки (вкладки колеса) в две колонки на Windows и планшете Android (lt-cols). Откат: my.js 202.0.
     Версия: 202.0 (23.12) — структурная правка: книги. (1) Список для передачи сверяется с папкой books/ (`booksReconcile`): файлы, которых в нём не было, раньше не уходили никуда. (2) Приём по Wi-Fi продолжается после обрыва (`booksLanPull`). (3) Книги до 7 МБ передаются и через интернет (`booksCloudSync`, ветки `…/books2`), галочка на вкладке «Синхронизация». Откат: my.js 201.16.
 
@@ -14232,32 +14233,38 @@
   function hasScanShortcutBridge(){
     return !!(window.LifeTrackerNative && typeof window.LifeTrackerNative.createScanShortcut === "function");
   }
+  // мост плавающих часов: в APK — LifeTrackerNative, в Windows-клиенте — LifeTrackerWinClock (windows/src/clock.rs)
+  function clockBridge(){
+    var apk = window.LifeTrackerNative;
+    if(apk && typeof apk.floatingClockGet === "function") return apk;
+    return window.LifeTrackerWinClock || null;
+  }
   // плавающие часы (пилюля «ЧЧ:ММ:СС» поверх всех приложений) — тоже только оболочка; метод есть не в каждой сборке APK
   function hasFloatingClockBridge(){
-    return !!(window.LifeTrackerNative && typeof window.LifeTrackerNative.floatingClockGet === "function" && typeof window.LifeTrackerNative.floatingClockSet === "function");
+    return !!(clockBridge() && typeof clockBridge().floatingClockGet === "function" && typeof clockBridge().floatingClockSet === "function");
   }
   function floatingClockState(){
-    try{ return JSON.parse(String(window.LifeTrackerNative.floatingClockGet() || "{}")) || {}; }catch(e){ return {}; }
+    try{ return JSON.parse(String(clockBridge().floatingClockGet() || "{}")) || {}; }catch(e){ return {}; }
   }
   // выбор из 10 стилей плашки: методы есть не в каждой сборке APK (старая сборка просто не покажет список)
   function hasFloatingClockStylesBridge(){
-    return !!(window.LifeTrackerNative && typeof window.LifeTrackerNative.floatingClockSetStyle === "function");
+    return !!(clockBridge() && typeof clockBridge().floatingClockSetStyle === "function");
   }
   function floatingClockPreviews(){
     try{
-      if(typeof window.LifeTrackerNative.floatingClockPreviews !== "function") return [];
-      var a = JSON.parse(String(window.LifeTrackerNative.floatingClockPreviews() || "[]"));
+      if(typeof clockBridge().floatingClockPreviews !== "function") return [];
+      var a = JSON.parse(String(clockBridge().floatingClockPreviews() || "[]"));
       return Array.isArray(a) ? a : [];
     }catch(e){ return []; }
   }
   // Список стилей под галочкой: строка = кружок выбора + название + превью плашки (та же отрисовка, что в окне поверх приложений).
   // размер плавающих часов (бегунок): метод есть не в каждой сборке APK (старая сборка просто не покажет бегунок)
   function hasFloatingClockSizeBridge(){
-    return !!(window.LifeTrackerNative && typeof window.LifeTrackerNative.floatingClockSetSize === "function");
+    return !!(clockBridge() && typeof clockBridge().floatingClockSetSize === "function");
   }
   // фиксация плавающего таймера: метод есть не в каждой сборке APK (старая сборка просто не покажет кнопку)
   function hasFloatingClockLockBridge(){
-    return !!(window.LifeTrackerNative && typeof window.LifeTrackerNative.floatingClockSetLocked === "function");
+    return !!(clockBridge() && typeof clockBridge().floatingClockSetLocked === "function");
   }
   // Плавающие часы (галочка, стиль, размер, фиксация) — настройки ЭТОГО устройства: по синхронизации между устройствами одного аккаунта не ездят (07.12).
   function fillFloatingClockStyles(box){
@@ -14303,7 +14310,7 @@
       }
       row.addEventListener("click", function(){
         var res = {};
-        try{ res = JSON.parse(String(window.LifeTrackerNative.floatingClockSetStyle(i) || "{}")) || {}; }catch(e){ res = {}; }
+        try{ res = JSON.parse(String(clockBridge().floatingClockSetStyle(i) || "{}")) || {}; }catch(e){ res = {}; }
         cur = typeof res.style === "number" ? res.style : i;
         mark();
       });
@@ -14315,7 +14322,7 @@
     if(hasFloatingClockSizeBridge()){
       var sizeNote = document.createElement("div");
       sizeNote.className = "fclock-lock-note";
-      sizeNote.textContent = "Размер часов меняется прямо на них: сведите или разведите два пальца на часах. Работает, пока часы не зафиксированы; наименьший размер — по высоте плавающего острова.";
+      sizeNote.textContent = window.LifeTrackerWinClock ? "Размер часов меняется прямо на них: колесом мыши или щипком на тачпаде и сенсорном экране. Двойное нажатие на часы открывает приложение. Пока часы зафиксированы, размер не меняется." : "Размер часов меняется прямо на них: сведите или разведите два пальца на часах. Работает, пока часы не зафиксированы; наименьший размер — по высоте плавающего острова.";
       box.appendChild(sizeNote);
     }
     // «Зафиксировать положение часов» — галочка: часы перестают принимать нажатия и постоянно стоят в левом верхнем углу над системными часами
@@ -14331,14 +14338,14 @@
       lockCb.addEventListener("change", function(){
         var want = lockCb.checked;
         var res = {};
-        try{ res = JSON.parse(String(window.LifeTrackerNative.floatingClockSetLocked(want)) || "{}") || {}; }catch(e){ res = {}; }
+        try{ res = JSON.parse(String(clockBridge().floatingClockSetLocked(want)) || "{}") || {}; }catch(e){ res = {}; }
         if(typeof res.locked === "boolean" && res.locked !== lockCb.checked) lockCb.checked = res.locked;
       });
       lockRow.appendChild(lockLabel);
       lockRow.appendChild(lockCb);
       var lockNote = document.createElement("div");
       lockNote.className = "fclock-lock-note";
-      lockNote.textContent = "Зафиксированные часы не двигаются и не реагируют на нажатия, стоят в левом верхнем углу над системными часами.";
+      lockNote.textContent = window.LifeTrackerWinClock ? "Зафиксированные часы не двигаются и не меняют размер, стоят справа внизу над системными часами (стиль «Остров» — слева вверху)." : "Зафиксированные часы не двигаются и не реагируют на нажатия, стоят в левом верхнем углу над системными часами.";
       box.appendChild(lockRow);
       box.appendChild(lockNote);
     }
@@ -22995,7 +23002,7 @@
         var on = this.checked;
         syncFloatingClockStyles(on);
         var st = {};
-        try{ st = JSON.parse(String(window.LifeTrackerNative.floatingClockSet(on) || "{}")); }catch(e){ st = {}; }
+        try{ st = JSON.parse(String(clockBridge().floatingClockSet(on) || "{}")); }catch(e){ st = {}; }
         if(on && st.overlay === false){
           if(floatingClockNote){
             floatingClockNote.className = "modal-note";
