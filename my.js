@@ -6,6 +6,7 @@
     Версия: 203.2 (24.12) — ридер книг: «Ж»/«К» над ползунком «Аа» (mdeditor.js 32.5) не сбивают место чтения. Откат: my.js 203.1.
     Версия: 203.1 (24.12) — ридер: потолок оценки высоты на знак (`--book-px-per-char`) поднят с 3 до 20 px под шрифт 80 px. Откат: my.js 203.0.
     Версия: 203.0 (24.12) — плавающие часы и в Windows-клиенте: настройки берут мост `clockBridge()` (APK — LifeTrackerNative, Windows — LifeTrackerWinClock). Откат: my.js 202.1.
+    Версия: 202.2 (24.12) — настройки карточками в одну колонку на всех устройствах. Откат: my.js 202.1.
     Версия: 202.1 (24.12) — настройки (вкладки колеса) в две колонки на Windows и планшете Android (lt-cols). Откат: my.js 202.0.
     Версия: 202.0 (23.12) — структурная правка: книги. (1) Список для передачи сверяется с папкой books/ (`booksReconcile`): файлы, которых в нём не было, раньше не уходили никуда. (2) Приём по Wi-Fi продолжается после обрыва (`booksLanPull`). (3) Книги до 7 МБ передаются и через интернет (`booksCloudSync`, ветки `…/books2`), галочка на вкладке «Синхронизация». Откат: my.js 201.16.
 
@@ -23860,48 +23861,63 @@
       '<div class="mood-diagram-empty">Контент появится позже</div>';
   }
 
-  // ===================== НАСТРОЙКИ В ДВЕ КОЛОНКИ (Windows и планшет Android) =====================
-  // Вкладки колеса раскладываются в две колонки (стили — modals.css, html.lt-cols). Чтобы колонка не разрывала
-  // настройку и её пояснение, соседние элементы собираются в блоки .set-block. На телефоне DOM не меняется.
+  // ===================== НАСТРОЙКИ КАРТОЧКАМИ (все устройства) =====================
+  // Одна колонка по центру; соседние настройки вкладок колеса собираются в карточки .set-card, заголовки разделов
+  // стоят над карточками. Стили — modals.css, «Настройки карточками».
   (function(){
-    var root = document.documentElement;
-    var isTablet = /Android/i.test(navigator.userAgent) && Math.min(screen.width, screen.height) >= 600;
     var content = document.getElementById("settingsTabContent");
-    if(!content || !window.MutationObserver || !(root.classList.contains("lt-win") || isTablet)) return;
-    root.classList.add("lt-cols");
+    if(!content || !window.MutationObserver) return;
 
-    var TABS = {alt1:1, alt2:1, alt3:1, alt4:1, alt5:1, alt6:1, set2s_15:1, set2s_17:1, set2s_19:1, set2s_23:1};
-    var STARTS = ".settings-row, h3, .modal-section, .sys-card, .aut-card, .dfr-card, .dlf-h, .dlf-row";
+    var CARDS = {alt1:1, alt2:1, alt3:1, alt4:1, alt5:1, alt6:1};
+    var OWN = {set2s_15:1, set2s_17:1, set2s_19:1, set2s_23:1}; // у этих вкладок свои карточки: только общая колонка
+    // подзаголовок ставится перед настройкой с этим id
+    var TITLES = [
+      ["#settingsBookCols1", "Размеры"], ["#settingsColorMarkCb", "Чтение и интерфейс"],
+      ["#settingsFileSyncCb", "Через интернет"], ["#settingsBooksSyncCb", "Что передавать по Wi-Fi"],
+      ["#settingsShowAllTasksCb", "Приложение"], ["#settingsScanShortcutBtn", "Сканер QR-кодов"],
+      ["#settingsSecretCodeInput", "Доступ"]
+    ];
 
-    function isHeader(el){
-      return el.matches("h3, .dlf-h") || (el.matches(".settings-row") && !el.querySelector("input, button, select"));
+    function titleFor(el){
+      for(var i = 0; i < TITLES.length; i++){
+        if(el.matches(TITLES[i][0]) || el.querySelector(TITLES[i][0])) return TITLES[i][1];
+      }
+      return "";
     }
     function group(box){
-      var items = Array.prototype.slice.call(box.children);
-      var block = null, onlyHeaders = false;
-      var top = !!items.length && items[0].matches("h3"); // заголовок вкладки и пояснение под ним — на всю ширину
-      items.forEach(function(el, i){
-        if(el.id === "settingsSyncBlock"){ el.classList.add("set-flat"); group(el); block = null; top = false; return; }
-        if(el.classList.contains("set-block")){ block = el; onlyHeaders = false; top = false; return; }
+      var card = null;
+      Array.prototype.slice.call(box.children).forEach(function(el){
         if(el.tagName === "STYLE") return;
-        if(top && (i === 0 || el.matches(".modal-note, [class$='-hint']"))){ el.classList.add("set-wide"); return; }
-        top = false;
-        if(!block || (el.matches(STARTS) && !onlyHeaders)){
-          block = document.createElement("div");
-          block.className = "set-block";
-          box.insertBefore(block, el);
-          onlyHeaders = isHeader(el);
-        } else {
-          onlyHeaders = onlyHeaders && isHeader(el);
+        if(el.classList.contains("set-card")){ card = el; return; }
+        if(el.classList.contains("set-title")){ card = null; return; }
+        if(el.id === "settingsSyncBlock"){ el.classList.add("set-flat"); group(el); card = null; return; }
+        if(el.matches("h3") || (el.matches(".settings-row") && !el.querySelector("input, button, select"))){
+          el.classList.add("set-title"); card = null; return;
         }
-        block.appendChild(el);
+        if(el.matches(".modal-section")){ el.classList.add("set-card"); card = null; return; }
+        var title = titleFor(el);
+        if(title){
+          var h = document.createElement("div");
+          h.className = "set-title";
+          h.textContent = title;
+          box.insertBefore(h, el);
+          card = null;
+        }
+        if(!card){
+          if(el.matches(".modal-note, p, [class$='-hint']")) return; // пояснение вкладки — без карточки
+          card = document.createElement("div");
+          card.className = "set-card";
+          box.insertBefore(card, el);
+        }
+        card.appendChild(el);
       });
     }
 
     var observer = new MutationObserver(apply);
     function watch(){ observer.observe(content, {childList:true, subtree:true}); }
     function apply(){
-      if(!TABS[currentSettingsTab]) return;
+      var cards = CARDS[currentSettingsTab];
+      if(!cards && !OWN[currentSettingsTab]) return;
       var box = content, only;
       // спускаемся через обёртки вкладки (.settings-gear-tab, корень модуля с id) до самого списка настроек
       while(box.children.length === 1){
@@ -23911,8 +23927,8 @@
       }
       if(box === content) return;
       observer.disconnect();
-      box.classList.add("set-cols");
-      group(box);
+      box.classList.add("set-page");
+      if(cards) group(box);
       watch();
     }
     watch();

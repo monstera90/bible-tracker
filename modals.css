@@ -1,6 +1,7 @@
 /* ===========================================================================
    modals.css
-Версия: 24.26 (24.12) — настройки в две колонки (html.lt-cols). Откат: modals.css 24.25.
+Версия: 24.27 (24.12) — настройки карточками в одну колонку вместо двух. Откат: modals.css 24.26.
+   Версия: 24.26 (24.12) — настройки в две колонки (html.lt-cols). Откат: modals.css 24.25.
 Версия: 24.25 (23.12) — тёмные темы: белые меню, окна и поля берут цвет темы.
 Версия: 24.24 (21.12)
 Версия: 24.23 (21.12) — на «Столе» `#settingsTabContent` не прокручивается вообще (`overflow:clip`): браузер, показывая курсор при вводе, и колесо мыши двигали весь стол вверх-вниз. Откат: modals.css 24.22.
@@ -3497,12 +3498,31 @@ html.lefty .task-joint-menu-popup > *{ direction:ltr; }
   background:var(--parchment); box-shadow:0 1px 4px rgba(0,0,0,.28), 0 0 0 1px var(--groove-shadow);
 }
 
-/* Настройки в две колонки: Windows и планшет Android (класс lt-cols и блоки .set-block ставит my.js).
-   Узкое окно (меньше 800px) — одна колонка, как на телефоне. */
-@media (min-width:800px){
-  html.lt-cols .set-cols{ column-count:2; column-gap:32px; }
-  html.lt-cols .set-flat{ display:contents; }
-  html.lt-cols .set-wide{ column-span:all; }
-  html.lt-cols .set-block{ display:flow-root; break-inside:avoid; }
-  html.lt-cols .set-block > :first-child{ margin-top:0 !important; }
-}
+/* Настройки карточками (все устройства): колонка по центру, разделы, переключатели. Классы ставит my.js. */
+  .set-page{ max-width:640px; margin-left:auto; margin-right:auto; }
+  .set-page .set-flat{ display:contents; }
+  .set-page .set-title{ display:block; border:none; margin:22px 0 8px !important; padding:0 6px; text-align:left;
+    font:700 13px "Segoe UI",Tahoma,sans-serif; color:var(--wood); }
+  .set-page h3.set-title:first-child{ margin-top:4px !important; font:700 21px "Palatino Linotype",Georgia,serif; color:var(--ink); }
+  .set-page .set-card{ background:var(--parchment-dark); border-radius:16px; padding:2px 14px; margin:0 0 10px; }
+  .set-page .set-card .settings-row{ border:none; margin:0 !important; min-height:54px; padding:12px 0; gap:14px;
+    box-sizing:border-box; line-height:1.35; }
+  .set-page .set-card .settings-row ~ .settings-row{ border-top:1px solid var(--groove-shadow); }
+  .set-page .set-card label.settings-row{ cursor:pointer; }
+  .set-page .set-card .modal-note{ text-align:left; margin:0 0 12px; font-size:12.5px; line-height:1.4; opacity:.8; }
+  .set-page .set-card .modal-btn{ margin:10px 0 !important; }
+  .set-page .set-card .theme-picker{ padding:12px 0; }
+  .set-page .settings-row > input[type=checkbox]{ -webkit-appearance:none; appearance:none; flex:0 0 46px;
+    width:46px; height:28px; margin:0 0 0 auto; border:none; border-radius:14px; cursor:pointer;
+    background:radial-gradient(circle 11px at 14px 14px,#fff 98%,transparent) var(--groove-shadow); }
+  .set-page .settings-row > input[type=checkbox]:checked{
+    background:radial-gradient(circle 11px at 32px 14px,#fff 98%,transparent) var(--wood); }
+  .set-page .settings-row > input[type=checkbox]:focus-visible{ outline:2px solid var(--ink); outline-offset:2px; }
+  .set-page .settings-book-cols-options{ display:flex; flex-wrap:wrap; gap:4px; row-gap:4px !important;
+    background:var(--parchment); border-radius:12px; padding:4px; }
+  .set-page .settings-book-cols-opt{ position:relative; flex:1 0 48px; gap:0; }
+  .set-page .settings-book-cols-opt input[type=checkbox]{ position:absolute; opacity:0; margin:0; }
+  .set-page .settings-book-cols-opt span{ flex:1; text-align:center; padding:9px 4px; border-radius:9px; }
+  .set-page .settings-book-cols-opt input:checked + span{ background:var(--wood); color:#fff; }
+  .set-page .settings-book-cols-opt input:focus-visible + span{ outline:2px solid var(--ink); }
+
