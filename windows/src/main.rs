@@ -1,3 +1,4 @@
+// Версия: 3.1 (24.12) — пересоздание вкладки-сайта при смене отдельного входа закрывает остров и фон этой вкладки (usertabs.rs 2.1). Откат: main.rs 3.0.
 // Версия: 3.0 (24.12) — круговое меню на вкладках Claude, ALAC в музыке (music.rs 2.0). Откат: main.rs 2.1.
 // Версия: 2.1 (24.12) — во время анимации острова цикл окна занят только её кадрами (island.rs 3.1). Откат: main.rs 2.0.
 // Версия: 2.0 (24.12) — плавающие часы (clock.rs): окно, мост window.LifeTrackerWinClock, пункт в меню трея. Откат: main.rs 1.23 (без mod clock).
@@ -768,7 +769,7 @@ fn main() -> wry::Result<()> {
                 if let Some(i) = island.as_mut() {
                     match &cmd {
                         usertabs::Cmd::Show(id, ..) => i.before_show(&window, &mut sites_panel, id),
-                        usertabs::Cmd::Remove(id) => i.before_remove(&window, &mut sites_panel, id),
+                        usertabs::Cmd::Remove(id) | usertabs::Cmd::Recreate(id) => i.before_remove(&window, &mut sites_panel, id),
                         usertabs::Cmd::Overlay(id, c) => {
                             let action = i.on_overlay(&window, &mut sites_panel, id, c);
                             island_action(&window, &webview, action);

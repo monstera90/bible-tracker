@@ -1,3 +1,4 @@
+// Версия: 1.2 (24.12) — apply_cropped: срезает боковые края вкладки (бегунок «Обрезка полей»). Откат: holes.rs 1.1 (и usertabs.rs 2.0).
 // Версия: 1.1 (21.12) — «окно» на 1 CSS-px шире кнопки: рамка и сглаженные углы кнопки не обрезаются; NO_SCROLLBAR_SCRIPT прячет полосы прокрутки на сайтах. Откат: holes.rs 1.0 (и usertabs.rs 1.1, claude.rs 1.7).
 // Версия: 1.0 (21.12) — «окна» под кнопки нижнего ряда в дочерних WebView2 (вкладки Claude и «Интернет»), как setHoles в UserTabs.kt:
 // сайт растянут под ряд кнопок, а в местах кнопок его окно вырезано (SetWindowRgn) — видно и нажимается то, что под ним, то есть страница приложения.
@@ -56,12 +57,21 @@ pub fn parse(spec: &str, k: f64) -> Vec<Hole> {
 /// Вырезать окна в дочерней WebView2, стоящей на месте `view`; пустой список возвращает ей целый прямоугольник.
 #[cfg(windows)]
 pub fn apply(window: &tao::window::Window, view: Rect, holes: &[Hole]) {
-    use tao::platform::windows::WindowExtWindows;
-    win::apply(window.hwnd() as *mut std::ffi::c_void, view, holes);
+    apply_cropped(window, view, 0.0, holes);
 }
 
 #[cfg(not(windows))]
 pub fn apply(_window: &tao::window::Window, _view: Rect, _holes: &[Hole]) {}
+
+/// То же, но с обеих боковых сторон WebView2 ещё срезается по `crop` физических пикселей.
+#[cfg(windows)]
+pub fn apply_cropped(window: &tao::window::Window, view: Rect, crop: f64, holes: &[Hole]) {
+    use tao::platform::windows::WindowExtWindows;
+    win::apply(window.hwnd() as *mut std::ffi::c_void, view, crop, holes);
+}
+
+#[cfg(not(windows))]
+pub fn apply_cropped(_window: &tao::window::Window, _view: Rect, _crop: f64, _holes: &[Hole]) {}
 
 #[cfg(windows)]
 mod win {
@@ -134,15 +144,16 @@ mod win {
         }
     }
 
-    pub fn apply(parent: *mut c_void, view: Rect, holes: &[Hole]) {
+    pub fn apply(parent: *mut c_void, view: Rect, crop: f64, holes: &[Hole]) {
         // SAFETY: parent — живое окно этого потока; области GDI либо удаляются здесь, либо переходят окну (SetWindowRgn).
         unsafe {
             let Some(child) = child_at(parent, view) else { return };
-            if holes.is_empty() {
+            if holes.is_empty() && crop <= 0.0 {
                 SetWindowRgn(child, null_mut(), 1);
                 return;
             }
-            let all = CreateRectRgn(0, 0, px(view.w) + 1, px(view.h) + 1);
+            let right = if crop > 0.0 { px(view.w - crop) } else { px(view.w) + 1 };
+            let all = CreateRectRgn(px(crop), 0, right, px(view.h) + 1);
             for hole in holes {
                 let (l, t) = (hole.rect.x - view.x, hole.rect.y - view.y);
                 let d = px(hole.r * 2.0);
