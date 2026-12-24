@@ -1,5 +1,8 @@
 /* ===========================================================================
    desk.js
+   Версия: 19.14 (24.12) — рябь большого (2K/4K) фона при перемещении по столу: фон уменьшается заранее, с хорошим
+   сглаживанием, ровно под число экранных пикселей, которое он занимает, а слои фона ставятся по целым пикселям.
+   Нужен desk.js.
    Версия: 19.13 (24.12) — в окошке фонов над плитками бегунок «Масштаб фона» (20–100 %): фон можно отдалить, чтобы большие
    (4K) изображения не размывались при приближении стола. Масштаб запоминается для каждого фона отдельно и только на этом
    устройстве (localStorage `deskBgScale_v1`). Ниже 100 % вокруг листа видны зеркальные копии изображения — для них плитка
@@ -4106,10 +4109,78 @@ var MAX_ZOOM = 5;
     if(hm){ hm.style.display = "none"; hm.style.backgroundImage = "none"; }
     texShown = ""; texLay = ""; texPos = "";
   }
+  // 19.14: рябь. Браузер, сильно уменьшая большое изображение прямо при отрисовке, берёт лишь часть пикселей — мелкие детали
+  // «кипят» при сдвиге. Поэтому копия заранее уменьшается до размера на экране (длинная сторона, px экрана) и рисуется 1 : 1.
+  var texFit = null, texFitTimer = 0, texFitSeq = 0; // texFit — последняя готовая копия: { key, url, tile }
+  function fitNeed(){
+    var id = texImgId(texShown), c = id ? texCustom[id] : null, sz = stageSize();
+    if(!c || !c.raw || !(sz.w > 0) || !(sz.h > 0)) return null;
+    var long = Math.max(c.w, c.h), k = Math.max(sz.w / c.w, sz.h / c.h) * bgScalePct(texShown) / 100;
+    var side = Math.min(4096, Math.round(long * k * rk * (window.devicePixelRatio || 1)));
+    if(!(side > 0) || side >= long * 0.9) side = 0; // уменьшать почти не нужно — остаётся оригинал
+    return { id: id, c: c, side: side, key: id + "|" + side };
+  }
+  function fitLater(){
+    if(texFitTimer) clearTimeout(texFitTimer);
+    texFitTimer = setTimeout(function(){
+      texFitTimer = 0;
+      if(gesture || fling){ fitLater(); return; }
+      fitRun();
+    }, 200);
+  }
+  function fitPut(need, url, tile){
+    var el = q("deskTex"), hm = q("deskTexHome");
+    if(!el || !hm) return;
+    el.style.backgroundImage = 'url("' + tile + '")';
+    hm.style.backgroundImage = 'url("' + url + '")';
+    el.__fit = need.key;
+  }
+  function fitRun(){
+    var el = q("deskTex"), need = el && texShown ? fitNeed() : null;
+    if(!need || el.__fit === need.key) return;
+    var seq = ++texFitSeq;
+    if(!need.side){ fitPut(need, need.c.raw, need.c.url); return; }
+    if(texFit && texFit.key === need.key){ fitPut(need, texFit.url, texFit.tile); return; }
+    var im = new Image();
+    im.onload = function(){
+      if(seq !== texFitSeq) return;
+      try{
+        var k = need.side / Math.max(need.c.w, need.c.h);
+        var w = Math.max(1, Math.round(need.c.w * k)), h = Math.max(1, Math.round(need.c.h * k));
+        var src = im, sw = im.naturalWidth, sh = im.naturalHeight;
+        var canvas = function(cw, ch){
+          var cv = document.createElement("canvas"); cv.width = cw; cv.height = ch;
+          var cx = cv.getContext("2d"); cx.imageSmoothingEnabled = true; cx.imageSmoothingQuality = "high";
+          return cv;
+        };
+        while(sw >= w * 2 && sh >= h * 2){ // уменьшаем половинами: за один шаг холст тоже пропускает пиксели
+          sw = Math.round(sw / 2); sh = Math.round(sh / 2);
+          var half = canvas(sw, sh); half.getContext("2d").drawImage(src, 0, 0, sw, sh); src = half;
+        }
+        var one = canvas(w, h), ox = one.getContext("2d");
+        ox.fillStyle = "#ffffff"; ox.fillRect(0, 0, w, h); ox.drawImage(src, 0, 0, w, h);
+        var tk = Math.min(1, 2048 / Math.max(w, h)), tw = Math.round(w * tk), th = Math.round(h * tk);
+        var four = canvas(tw * 2, th * 2), fx = four.getContext("2d");
+        for(var i = 0; i < 4; i++){ // зеркальная плитка 2 × 2, как и прежняя
+          var mx = i % 2, my = i > 1 ? 1 : 0;
+          fx.save(); fx.translate(mx * tw * 2, my * th * 2); fx.scale(mx ? -1 : 1, my ? -1 : 1); fx.drawImage(one, 0, 0, tw, th); fx.restore();
+        }
+        var url = one.toDataURL("image/jpeg", 0.92), tile = four.toDataURL("image/jpeg", 0.92);
+        if(url.indexOf("data:image/") !== 0 || tile.indexOf("data:image/") !== 0) return;
+        texFit = { key: need.key, url: url, tile: tile };
+        var ready = new Image(), shown = false; // сначала декодируем, потом подменяем — без вспышки
+        var put = function(){ if(!shown && seq === texFitSeq){ shown = true; fitPut(need, url, tile); } };
+        ready.onload = function(){ if(ready.decode) ready.decode().then(put, put); else put(); };
+        ready.src = url;
+      }catch(e){ dlog("фон не уменьшился: " + (e && e.message ? e.message : e)); }
+    };
+    im.src = need.c.raw;
+  }
   function texShow(cur, url){
     var el = q("deskTex");
     if(!el) return;
     el.style.backgroundImage = 'url("' + url + '")';
+    el.__fit = "";
     el.style.display = "block";
     var hm = q("deskTexHome"), imgId = texImgId(cur), cc = imgId ? texCustom[imgId] : null;
     if(hm){
@@ -4154,12 +4225,12 @@ var MAX_ZOOM = 5;
       st.left = "0px"; st.top = "0px";
       st.width = (nx * tw * rk).toFixed(1) + "px"; st.height = (ny * th * rk).toFixed(1) + "px";
       st.backgroundSize = (tw * rk).toFixed(2) + "px " + (th * rk).toFixed(2) + "px";
-      st.backgroundPosition = (ox * rk).toFixed(2) + "px " + (oy * rk).toFixed(2) + "px";
+      st.backgroundPosition = snapPx(ox * rk) + "px " + snapPx(oy * rk) + "px";
       var hm = q("deskTexHome");
       if(hm && imgId && texCustom[imgId] && hm.style.display === "block"){ // «домашний» лист — полноразмерное изображение поверх плитки, ровно на месте её первой четверти
         var hs = hm.style, c0 = texCustom[imgId], sc0 = Math.max(W / c0.w, H / c0.h) * bk;
-        hs.left = (ox * rk).toFixed(2) + "px"; hs.top = (oy * rk).toFixed(2) + "px";
-        hs.width = (c0.w * sc0 * rk).toFixed(2) + "px"; hs.height = (c0.h * sc0 * rk).toFixed(2) + "px";
+        hs.left = snapPx(ox * rk) + "px"; hs.top = snapPx(oy * rk) + "px";
+        hs.width = snapPx(c0.w * sc0 * rk) + "px"; hs.height = snapPx(c0.h * sc0 * rk) + "px";
       }
     }
     // слой стоит на целой плитке, в которую попадает левый верхний угол окна; окно целиком лежит в nx × ny плиток от неё
@@ -4168,9 +4239,10 @@ var MAX_ZOOM = 5;
     var pos = ix + "," + iy;
     if(force === true || laid || pos !== texPos){
       texPos = pos;
-      var tf = "translate3d(" + (ix * tw * rk).toFixed(2) + "px," + (iy * th * rk).toFixed(2) + "px,0)";
+      var tf = "translate3d(" + snapPx(ix * tw * rk) + "px," + snapPx(iy * th * rk) + "px,0)";
       st.webkitTransform = tf; st.transform = tf;
     }
+    if(laid || force === true) fitLater(); // 19.14
   }
   var texTw = 0, texTh = 0;
   // 16.4: при сдвиге слою текстуры нужна только перестановка на целую плитку; размеры плитки известны с последней раскладки
@@ -4182,7 +4254,7 @@ var MAX_ZOOM = 5;
     var pos = ix + "," + iy;
     if(pos !== texPos){
       texPos = pos;
-      var tf = "translate3d(" + (ix * texTw * rk).toFixed(2) + "px," + (iy * texTh * rk).toFixed(2) + "px,0)";
+      var tf = "translate3d(" + snapPx(ix * texTw * rk) + "px," + snapPx(iy * texTh * rk) + "px,0)";
       el.style.webkitTransform = tf; el.style.transform = tf;
     }
   }
@@ -4659,6 +4731,7 @@ var MAX_ZOOM = 5;
       var el = q("deskTex");
       if(!res || !el || req !== texReq || texShown !== cur) return;
       el.style.backgroundImage = 'url("' + res.url + '")';
+      el.__fit = ""; texFit = null;
       texLay = ""; texLayout(true);
     }, true);
   }
