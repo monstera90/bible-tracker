@@ -1,5 +1,9 @@
 /* ===========================================================================
    desk.js
+   Версия: 19.13 (24.12) — в окошке фонов над плитками бегунок «Масштаб фона» (20–100 %): фон можно отдалить, чтобы большие
+   (4K) изображения не размывались при приближении стола. Масштаб запоминается для каждого фона отдельно и только на этом
+   устройстве (localStorage `deskBgScale_v1`). Ниже 100 % вокруг листа видны зеркальные копии изображения — для них плитка
+   собирается крупнее (до 2048 px вместо 1024). Нужны desk.js (+ sw.js).
    Версия: 19.12 (24.12) — стол не двигался пальцем вправо-влево на 100 %, пока не изменишь масштаб: пустое место теперь тянет стол в любую сторону всегда (как мышью). Нужны desk.js (+ sw.js). Откат: desk.js 19.11.
    Версия: 19.11 (23.12) — окно книги: (1) открыто/закрыто, место, размер и масштаб текста передаются на другие устройства (запись `bookwin` хранилища стола); (2) полоса прокрутки скрыта (колесо и палец листают как раньше); (3) всё окно вместе с текстом, шапкой и кнопками растёт по ширине листа — в Windows выглядит как на телефоне. Нужны desk.js (+ sw.js). Откат: desk.js 19.10.
    Версия: 19.10 (23.12) — Windows: правая кнопка / два пальца по тачпаду на записи «Что произошло?» показывают крестик удаления. Нужны desk.js, my.js 201.16 (+ sw.js). Откат: desk.js 19.9 и my.js 201.15.
@@ -323,6 +327,9 @@ var MAX_ZOOM = 5;
       "#deskTabRoot .desk-tx.cur{border:3px solid #7F00FF;}" +
       "#deskTabRoot .desk-txx{position:absolute;right:0;top:0;width:24px;height:24px;line-height:22px;text-align:center;font-size:16px;font-weight:700;color:#fff;background:rgba(0,0,0,.55);border-radius:0 6px 0 8px;}" +
       "#deskTabRoot .desk-txx.arm{background:#c62828;}" +
+      "#deskTabRoot .desk-bgs{display:block;margin:0 4px 4px;font-size:12px;line-height:16px;text-align:center;color:var(--popup-ink-soft,#666);}" +
+      "#deskTabRoot .desk-bgs-range{display:block;width:100%;height:32px;margin:0;padding:0;cursor:pointer;-ms-touch-action:none;touch-action:none;}" +
+      "#deskTabRoot .desk-bgs-range:disabled{opacity:.4;cursor:default;}" +
       "#deskTabRoot .desk-txcap{display:block;margin:2px 4px 0;font-size:11px;line-height:14px;text-align:center;color:var(--popup-ink-soft,#666);}" +
       "#deskTabRoot .desk-tx svg{display:block;width:24px;height:24px;margin:5px auto 0;}" +
       "#deskTabRoot .desk-txn{position:absolute;left:0;right:0;bottom:2px;font-size:10px;line-height:12px;text-align:center;color:#fff;text-shadow:0 0 3px rgba(0,0,0,.95),0 0 2px rgba(0,0,0,.95);pointer-events:none;}" +
@@ -380,6 +387,9 @@ var MAX_ZOOM = 5;
   var pickData = null;        // { items:[{id,title,label,color}], books:[{id,name}], notes:[{noteId,name,color}]|null } — null до ответа
   var pickRows = [];          // строки, которые сейчас на экране окна выбора (после поиска)
   var texOpen = false;        // окошко выбора текстуры открыто
+  var BG_SCALE_KEY = "deskBgScale_v1"; // 19.13: масштаб фона по `tex`, в процентах; свой на каждом устройстве (экраны разные)
+  var BG_SCALE_MIN = 20;
+  var bgScales = null;
   var texTiles = {};          // id готовой поверхности → data:URL плитки (рисуется один раз за запуск)
   var texWait = {};           // id → кто ждёт, пока плитка нарисуется
   var texRaw = {};            // id своего изображения → data:URL исходника
@@ -2289,8 +2299,27 @@ var MAX_ZOOM = 5;
     }
     return h;
   }
+  function bgScaleMap(){
+    if(!bgScales){
+      try{ bgScales = JSON.parse(localStorage.getItem(BG_SCALE_KEY) || "{}"); }catch(e){ bgScales = null; }
+      if(!bgScales || typeof bgScales !== "object") bgScales = {};
+    }
+    return bgScales;
+  }
+  function bgScalePct(tex){
+    var v = Math.round(Number(bgScaleMap()[tex]));
+    return (v >= BG_SCALE_MIN && v < 100) ? v : 100;
+  }
+  function bgScaleSet(tex, v){
+    var m = bgScaleMap();
+    v = Math.max(BG_SCALE_MIN, Math.min(100, Math.round(Number(v) || 100)));
+    if(v === 100) delete m[tex]; else m[tex] = v;
+    try{ localStorage.setItem(BG_SCALE_KEY, JSON.stringify(m)); }catch(e){}
+  }
   function texPopHtml(){
-    var h = '<button type="button" class="desk-tx plain" data-tex="" title="Без текстуры">' + ICON.noTex + '<span class="desk-txn">Нет</span></button>';
+    var h = '<div class="desk-bgs"><span class="desk-bgs-cap">Масштаб фона: <b class="desk-bgs-val">100%</b></span>' +
+      '<input type="range" class="desk-bgs-range" min="' + BG_SCALE_MIN + '" max="100" step="1" value="100" aria-label="Масштаб фона"></div>';
+    h += '<button type="button" class="desk-tx plain" data-tex="" title="Без текстуры">' + ICON.noTex + '<span class="desk-txn">Нет</span></button>';
     for(var i = 0; i < TEX.length; i++) h += '<button type="button" class="desk-tx" data-tex="' + TEX[i].id + '" title="' + TEX[i].name + '"><span class="desk-txn">' + TEX[i].name + '</span></button>';
     var lib = (data && data.pages) ? texLibIds() : [];
     for(var j = 0; j < lib.length; j++){
@@ -4014,14 +4043,21 @@ var MAX_ZOOM = 5;
   }
   // Своё изображение → плитка 2 × 2 из него и его зеркальных копий: края сходятся, поэтому за пределами листа оно продолжается без швов.
   // cb(null) — картинки на этом устройстве ещё нет (придёт с другого) или она не читается.
-  function loadCustomTex(imgId, cb){
-    if(texCustom[imgId]){ cb(texCustom[imgId]); return; }
-    if(texCustomWait[imgId]){ texCustomWait[imgId].push(cb); return; }
-    texCustomWait[imgId] = [cb];
+  // hi (19.13) — фон отдалён, копии вокруг листа видны: плитке нужна сторона крупнее
+  function loadCustomTex(imgId, cb, hi){
+    hi = !!hi;
+    if(texCustom[imgId] && (!hi || texCustom[imgId].hi)){ cb(texCustom[imgId]); return; }
+    var wk = imgId + (hi ? "+" : "");
+    if(texCustomWait[wk]){ texCustomWait[wk].push(cb); return; }
+    texCustomWait[wk] = [cb];
     function done(res){
-      var w = texCustomWait[imgId] || [];
-      delete texCustomWait[imgId];
-      if(res) texCustom[imgId] = res;
+      var w = texCustomWait[wk] || [];
+      delete texCustomWait[wk];
+      if(res){
+        res.hi = hi;
+        if(!hi && texCustom[imgId] && texCustom[imgId].hi) res = texCustom[imgId]; // крупная плитка уже готова — мелкая её не заменяет
+        else texCustom[imgId] = res;
+      }
       for(var i = 0; i < w.length; i++){ try{ w[i](res); }catch(e){} }
     }
     function fromUrl(url){
@@ -4031,7 +4067,7 @@ var MAX_ZOOM = 5;
           var iw = im.naturalWidth || im.width, ih = im.naturalHeight || im.height;
           if(!(iw > 0 && ih > 0)){ done(null); return; }
           // плитка 2 × 2 нужна только вокруг «домашнего» листа; если холст такого размера не вышел (мало памяти) — пробуем поменьше
-          var sides = [TEX_CUSTOM_SIDE, 768, 512], out = "";
+          var sides = hi ? [TEX_CUSTOM_SIDE * 2, 1536, TEX_CUSTOM_SIDE, 768, 512] : [TEX_CUSTOM_SIDE, 768, 512], out = "";
           for(var k = 0; k < sides.length && !out; k++){
             var sc = Math.min(1, sides[k] / Math.max(iw, ih));
             var w = Math.max(1, Math.round(iw * sc)), h = Math.max(1, Math.round(ih * sc));
@@ -4096,16 +4132,17 @@ var MAX_ZOOM = 5;
     var sz = stageSize(), vs = viewSize();
     if(!(sz.w > 0) || !(vs.w > 0) || !(vs.h > 0)) return;
     var W = sz.w, H = sz.h, tw, th, ox = 0, oy = 0, imgId = texImgId(texShown);
+    var bk = bgScalePct(texShown) / 100; // 19.13
     if(imgId){
       var c = texCustom[imgId];
       if(!c) return;
-      var sc = Math.max(W / c.w, H / c.h); // изображение закрывает весь «домашний» лист и стоит по его центру
+      var sc = Math.max(W / c.w, H / c.h) * bk; // при 100 % изображение закрывает весь «домашний» лист; стоит по его центру
       tw = 2 * c.w * sc; th = 2 * c.h * sc;
       ox = (W - c.w * sc) / 2; oy = (H - c.h * sc) / 2;
     } else {
       var def = TEX_BY_ID[texShown];
       if(!def) return;
-      tw = th = def.s * W / TEX_REF_W;
+      tw = th = def.s * W / TEX_REF_W * bk;
     }
     if(!(tw > 0) || !(th > 0)) return;
     texTw = tw; texTh = th; // 16.4: texHop (сдвиг стола) обходится без пересчёта раскладки
@@ -4120,7 +4157,7 @@ var MAX_ZOOM = 5;
       st.backgroundPosition = (ox * rk).toFixed(2) + "px " + (oy * rk).toFixed(2) + "px";
       var hm = q("deskTexHome");
       if(hm && imgId && texCustom[imgId] && hm.style.display === "block"){ // «домашний» лист — полноразмерное изображение поверх плитки, ровно на месте её первой четверти
-        var hs = hm.style, c0 = texCustom[imgId], sc0 = Math.max(W / c0.w, H / c0.h);
+        var hs = hm.style, c0 = texCustom[imgId], sc0 = Math.max(W / c0.w, H / c0.h) * bk;
         hs.left = (ox * rk).toFixed(2) + "px"; hs.top = (oy * rk).toFixed(2) + "px";
         hs.width = (c0.w * sc0 * rk).toFixed(2) + "px"; hs.height = (c0.h * sc0 * rk).toFixed(2) + "px";
       }
@@ -4162,7 +4199,7 @@ var MAX_ZOOM = 5;
         if(req !== texReq) return;
         if(!res) return; // картинки ещё нет на этом устройстве: слой появится, когда она придёт (imageAdapter.saveIncoming)
         texShow(cur, res.url);
-      });
+      }, bgScalePct(cur) < 100);
     } else {
       texTileUrl(cur, function(url){
         if(req !== texReq || !url) return;
@@ -4239,6 +4276,12 @@ var MAX_ZOOM = 5;
     var cur = (data && data.pages && data.pages[data.cur]) ? cleanTex(page().tex) : "";
     pop.className = "desk-texpop" + (texOpen ? " on" : "") + (drawOpen ? " up" : "");
     btn.className = "desk-ib" + (texOpen ? " on" : "");
+    var rg = pop.querySelector(".desk-bgs-range"), rv = pop.querySelector(".desk-bgs-val");
+    if(rg){
+      var pct = cur ? bgScalePct(cur) : 100;
+      rg.disabled = !cur; rg.value = String(pct);
+      if(rv) rv.textContent = pct + "%";
+    }
     var sw = pop.querySelectorAll(".desk-tx");
     for(var i = 0; i < sw.length; i++){
       var dt = sw[i].getAttribute("data-tex") || "";
@@ -4606,10 +4649,42 @@ var MAX_ZOOM = 5;
       });
     }, function(t){ toast("Фон: " + t + "…", 40000); }, BG_FIT);
   }
+  // 19.13: бегунок отпущен, фон отдалён — копии вокруг листа заменяются на крупную плитку (без гашения слоя)
+  function bgScaleSharpen(){
+    var cur = texShown, imgId = texImgId(cur);
+    if(!imgId || bgScalePct(cur) >= 100) return;
+    if(texCustom[imgId] && texCustom[imgId].hi) return;
+    var req = texReq;
+    loadCustomTex(imgId, function(res){
+      var el = q("deskTex");
+      if(!res || !el || req !== texReq || texShown !== cur) return;
+      el.style.backgroundImage = 'url("' + res.url + '")';
+      texLay = ""; texLayout(true);
+    }, true);
+  }
+  function bindBgScale(pop){
+    function isRange(t){ return !!(t && t.className === "desk-bgs-range"); }
+    function apply(e){
+      var t = e.target;
+      if(!isRange(t) || !data || !data.pages[data.cur]) return;
+      var cur = cleanTex(page().tex);
+      if(!cur) return;
+      bgScaleSet(cur, t.value);
+      var rv = pop.querySelector(".desk-bgs-val");
+      if(rv) rv.textContent = bgScalePct(cur) + "%";
+      texLayout(true);
+    }
+    pop.addEventListener("input", apply);
+    pop.addEventListener("change", function(e){ if(isRange(e.target)){ apply(e); bgScaleSharpen(); } });
+    ["touchstart", "touchmove", "touchend", "mousedown"].forEach(function(n){ // ведение бегунка не должно уходить в жесты приложения
+      pop.addEventListener(n, function(e){ if(isRange(e.target)) e.stopPropagation(); }, false);
+    });
+  }
   function bindTexUi(){
     var btn = q("deskTexBtn"), pop = q("deskTexPop"), st = stageEl(), root = rootEl();
     if(!btn || !pop) return;
     btn.addEventListener("click", function(){ setTexOpen(!texOpen); });
+    bindBgScale(pop);
     pop.addEventListener("click", function(e){
       var n = e.target;
       while(n && n !== pop){
