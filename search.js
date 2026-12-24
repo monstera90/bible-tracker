@@ -309,14 +309,16 @@ window.initSearchModule = function(deps){
         if(spare > 0 && lim[k] < Math.min(state[k].items.length, EXPANDED_CAP)){ lim[k]++; spare--; moved = true; }
       });
     }
-    // в сетке задач (широкий экран) добираем до полного ряда: при 4 колонках — не 3 задачи, а 4
-    var cols = taskColumns();
-    if(!expanded.tasks && lim.tasks) lim.tasks = Math.min(state.tasks.items.length, Math.ceil(lim.tasks / cols) * cols);
+    // в сетке (широкий экран) добираем до полного ряда: при 4 колонках — не 3 результата, а 4
+    var cols = gridColumns();
+    KINDS.forEach(function(k){
+      if(!expanded[k] && lim[k]) lim[k] = Math.min(state[k].items.length, Math.ceil(lim[k] / cols) * cols);
+    });
     return lim;
   }
 
-  // Число колонок задач — те же пороги, что у .search-tasks-grid в components.css
-  function taskColumns(){
+  // Число колонок выдачи — те же пороги, что у .search-tasks-grid / .search-cards-grid в components.css
+  function gridColumns(){
     var w = window.innerWidth;
     if(w >= 1100 || (w >= 1000 && document.documentElement.classList.contains("lt-win"))) return 4;
     return w >= 700 ? 3 : 1;
@@ -354,12 +356,12 @@ window.initSearchModule = function(deps){
         return '<div class="task-row" data-id="' + escapeHtml(String(m.id)) + '"><div class="task-body" data-id="' + escapeHtml(String(m.id)) + '"></div></div>';
       }).join("") + '</div>';
     } else {
-      html += shown.map(function(r){
+      html += '<div class="search-cards-grid">' + shown.map(function(r){
         return '<div class="search-result-card" data-kind="' + kind + '" data-id="' + escapeHtml(String(r.id)) + '">' +
           '<div class="search-result-title">' + highlightTitleMatches(r.name || "", curWords) + '</div>' +
           (r.frag ? '<div class="search-result-fragment">' + r.frag + '</div>' : '') +
           '</div>';
-      }).join("");
+      }).join("") + '</div>';
     }
     if(!empty && kind === "books" && st.note){
       html += '<div class="search-block-msg">' + escapeHtml(st.note) + '</div>';
