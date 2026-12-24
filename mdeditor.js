@@ -1,5 +1,6 @@
 /* ===========================================================================
    mdeditor.js
+   Версия: 32.5 (24.12) — «Аа» (книги, заметки): над ползунком кнопки «Ж» и «К» — весь текст зависимых экранов жирным и/или курсивом (localStorage `textStyle_v1`, классы `lt-bold`/`lt-italic` на <html>). Нужны my.js 203.2, components.css 29.7. Откат: mdeditor.js 32.4.
    Версия: 32.4 (24.12) — «Аа» в Windows-клиенте: общий размер шрифта (книги, заметки) до 80 px; задачи и остальные платформы — как раньше, до 47.5 px. Нужны my.js 203.1, components.css 29.6. Откат: mdeditor.js 32.3.
    Версия: 32.3 (23.12) — ползунок «Аа»: максимальный размер шрифта поднят с 27.5 до 47.5 px (`FONT_SIZE_MAX_STEP` 12 → 32). Откат: mdeditor.js 32.2.
    Версия: 32.2 (21.12)
@@ -2677,7 +2678,53 @@ window.initMdEditorModule = function(deps){
     applyTaskFontSize();
     return taskFontSizeStep;
   }
+  // начертание общего текста («Ж»/«К» над ползунком «Аа»): своё на каждом устройстве, стили — в components.css
+  var TEXT_STYLE_KEY = "textStyle_v1";
+  var textStyle = {bold:false, italic:false};
+  try{
+    var savedStyle = JSON.parse(localStorage.getItem(TEXT_STYLE_KEY) || "{}");
+    textStyle.bold = !!savedStyle.bold;
+    textStyle.italic = !!savedStyle.italic;
+  }catch(e){}
+  function applyTextStyle(){
+    var cl = document.documentElement.classList;
+    cl.toggle("lt-bold", textStyle.bold);
+    cl.toggle("lt-italic", textStyle.italic);
+  }
+  // around(change) — обёртка вызывающего (ридер книг держит место чтения)
+  function addTextStyleButtons(bar, around){
+    if(bar.querySelector(".textstyle-row")) return;
+    var row = document.createElement("div");
+    row.className = "textstyle-row";
+    [["bold","Ж","Жирный"],["italic","К","Курсив"]].forEach(function(d){
+      var btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "textstyle-btn textstyle-btn-" + d[0];
+      btn.textContent = d[1];
+      btn.title = d[2];
+      function mark(){
+        btn.classList.toggle("active", textStyle[d[0]]);
+        btn.setAttribute("aria-pressed", String(textStyle[d[0]]));
+      }
+      mark();
+      btn.addEventListener("mousedown", function(e){ e.preventDefault(); });
+      btn.addEventListener("click", function(e){
+        e.stopPropagation();
+        function change(){
+          textStyle[d[0]] = !textStyle[d[0]];
+          try{ localStorage.setItem(TEXT_STYLE_KEY, JSON.stringify(textStyle)); }catch(err){}
+          applyTextStyle();
+          refitAllVisibleTaskBodies();
+          mark();
+        }
+        if(around) around(change); else change();
+      });
+      row.appendChild(btn);
+    });
+    bar.appendChild(row);
+  }
   function applyFontSize(){
+    applyTextStyle();
     var px = fontSizePx(getActiveFontSizeStep()) + "px";
     document.documentElement.style.setProperty("--mdeditor-font-size", px);
     refitAllVisibleTaskBodies();
@@ -2714,9 +2761,10 @@ window.initMdEditorModule = function(deps){
   // пока открыт попап: вызывающий код зовёт возвращённую функцию после каждого открытия/закрытия попапа.
   // applyStep(step) — как применить новый шаг (по умолчанию setFontSizeStep; ридер книг передаёт свой — с якорем места
   // чтения). Возвращает sync() — выставить видимость и значение по состоянию попапа.
-  function bindFontSizeBar(popup, bar, applyStep, getStep){
+  function bindFontSizeBar(popup, bar, applyStep, getStep, aroundStyle){
     if(!bar) return function(){};
     getStep = getStep || getActiveFontSizeStep; // задачи передают свой шаг (getTaskFontSizeStep)
+    if(getStep === getActiveFontSizeStep) addTextStyleButtons(bar, aroundStyle); // у задач своих «Ж»/«К» нет
     var range = bar.querySelector(".fontsize-bar-range");
     var val = bar.querySelector(".fontsize-bar-val");
     function show(){

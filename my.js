@@ -1,6 +1,7 @@
 /* ===========================================================================
    my.js
    Основная логика приложения «График чтения Библии»
+    Версия: 203.2 (24.12) — ридер книг: «Ж»/«К» над ползунком «Аа» (mdeditor.js 32.5) не сбивают место чтения. Откат: my.js 203.1.
     Версия: 203.1 (24.12) — ридер: потолок оценки высоты на знак (`--book-px-per-char`) поднят с 3 до 20 px под шрифт 80 px. Откат: my.js 203.0.
     Версия: 203.0 (24.12) — плавающие часы и в Windows-клиенте: настройки берут мост `clockBridge()` (APK — LifeTrackerNative, Windows — LifeTrackerWinClock). Откат: my.js 202.1.
     Версия: 202.1 (24.12) — настройки (вкладки колеса) в две колонки на Windows и планшете Android (lt-cols). Откат: my.js 202.0.
@@ -19370,16 +19371,19 @@
     // после калибровки возвращаем его на прежнее расстояние от верха (keepScrollAnchorPasses).
     // 14.10: вместо «+»/«−» — ползунок #bookReaderFontSizeBar (MdEditor.bindFontSizeBar), виден, пока открыт попап «Аа»;
     // тот же fontSizeStep, что у «Моего блокнота»/задач (единица размера общая на всё приложение).
-    function setBookReaderFontSize(step){
+    function keepReaderPlace(change){
       var anchor = captureHyphensAnchor();
-      var applied = MdEditor.setFontSizeStep(step);
+      var result = change();
       keepScrollAnchorPasses(anchor, function(){
         var c = readerBox();
         if(c && bookReaderState && bookReaderState.mode === "text") calibrateBookReaderSegments(c);
       });
-      return applied;
+      return result;
     }
-    var syncBookFontBar = MdEditor.bindFontSizeBar(fontPopup, document.getElementById("bookReaderFontSizeBar"), setBookReaderFontSize);
+    function setBookReaderFontSize(step){
+      return keepReaderPlace(function(){ return MdEditor.setFontSizeStep(step); });
+    }
+    var syncBookFontBar = MdEditor.bindFontSizeBar(fontPopup, document.getElementById("bookReaderFontSizeBar"), setBookReaderFontSize, null, keepReaderPlace);
     if(fontBtn){
       fontBtn.addEventListener("click", function(){
         bookReaderFontSizePanelOpen = !bookReaderFontSizePanelOpen;
