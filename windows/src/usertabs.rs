@@ -1,3 +1,4 @@
+// Версия: 2.3 (24.12) — тёмная «шторка» на время загрузки сайта (holes::curtain_script). Откат: usertabs.rs 2.2.
 // Версия: 2.2 (24.12) — без белой вспышки в тёмной теме: фон WebView сайта берёт цвет темы. Откат: usertabs.rs 2.1.
 // Версия: 2.1 (24.12) — как в APK: «Вход только на этой вкладке» (своя папка профиля WebView2 в sites-own), «Скрывать пустые рекламные блоки»
 // (тот же скрипт, что в AdHider.kt) и бегунок «Обрезка полей» (настройки в sites-opts.json, только на этом компьютере). Откат: usertabs.rs 2.0, holes.rs 1.1, main.rs 3.0.
@@ -716,6 +717,7 @@ impl Panel {
         };
         let ads = Arc::clone(&self.send);
         let source = format!("site:{id}");
+        let curtain = holes::curtain_script(crate::bridge::page_background()).unwrap_or_default();
         WebViewBuilder::with_web_context(context)
             // только кнопки плавающего окна видео и круговое меню (с ключом запуска): остальные сообщения страницы отбрасываются
             .with_ipc_handler(move |req: wry::http::Request<String>| {
@@ -734,6 +736,7 @@ impl Panel {
             .with_initialization_script(holes::NO_SCROLLBAR_SCRIPT)
             .with_initialization_script(holes::FILL_BACKGROUND_SCRIPT)
             .with_background_color(crate::bridge::page_background())
+            .with_initialization_script(&curtain)
             .with_initialization_script(&menu_script)
             .with_navigation_handler(|url: String| is_allowed_navigation(&url))
             .with_download_started_handler(move |url: String, path: &mut std::path::PathBuf| crate::downloads::on_started(&source, url, path))

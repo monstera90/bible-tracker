@@ -1,3 +1,4 @@
+// Версия: 1.4 (24.12) — curtain_script: в тёмной теме сайт прикрыт тёмной «шторкой», пока не нарисует свои стили. Откат: holes.rs 1.3 (и usertabs.rs 2.2).
 // Версия: 1.3 (24.12) — FILL_BACKGROUND_SCRIPT: белый фон загруженной странице без своего фона. Откат: holes.rs 1.2.
 // Версия: 1.2 (24.12) — apply_cropped: срезает боковые края вкладки (бегунок «Обрезка полей»). Откат: holes.rs 1.1 (и usertabs.rs 2.0).
 // Версия: 1.1 (21.12) — «окно» на 1 CSS-px шире кнопки: рамка и сглаженные углы кнопки не обрезаются; NO_SCROLLBAR_SCRIPT прячет полосы прокрутки на сайтах. Откат: holes.rs 1.0 (и usertabs.rs 1.1, claude.rs 1.7).
@@ -32,6 +33,41 @@ pub const FILL_BACKGROUND_SCRIPT: &str = r##"
     function none(e) { var s = getComputedStyle(e); return s.backgroundColor === "rgba(0, 0, 0, 0)" && s.backgroundImage === "none"; }
     if (String(getComputedStyle(d).colorScheme).indexOf("dark") < 0 && none(d) && none(b)) d.style.backgroundColor = "#fff";
   });
+})();
+"##;
+
+/// Тёмная тема: сам сайт может сначала нарисоваться белым и лишь потом стать тёмным. До этого момента он прикрыт
+/// «шторкой» цвета темы (нажатия проходят сквозь неё). Шторка снимается, когда у страницы появился тёмный фон,
+/// после полной загрузки, а в крайнем случае через 3 с после разбора страницы (8 с от начала). Светлая тема — None.
+pub fn curtain_script((r, g, b, _): (u8, u8, u8, u8)) -> Option<String> {
+    ((r, g, b) != (255, 255, 255)).then(|| CURTAIN_JS.replace("__BG__", &format!("#{r:02x}{g:02x}{b:02x}")))
+}
+
+const CURTAIN_JS: &str = r##"
+(function () {
+  if (window !== window.top || !/^https?:$/.test(location.protocol)) return;
+  try {
+    var s = new CSSStyleSheet();
+    s.replaceSync("html::after{content:'' !important;display:block !important;position:fixed !important;inset:0 !important;" +
+      "background:__BG__ !important;opacity:1 !important;z-index:2147483647 !important;pointer-events:none !important}" +
+      "html{background-color:__BG__}");
+    document.adoptedStyleSheets = Array.from(document.adoptedStyleSheets).concat(s);
+    var timer = 0;
+    var open = function () {
+      clearInterval(timer);
+      document.adoptedStyleSheets = Array.from(document.adoptedStyleSheets).filter(function (x) { return x !== s; });
+    };
+    var dark = function (e) {
+      var c = e && getComputedStyle(e).backgroundColor.match(/[\d.]+/g);
+      return !!c && (c.length < 4 || +c[3] > 0.9) && 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2] < 70;
+    };
+    document.addEventListener("DOMContentLoaded", function () {
+      var n = 0;
+      timer = setInterval(function () { if (dark(document.body) || ++n >= 60) open(); }, 50);
+    });
+    window.addEventListener("load", function () { setTimeout(open, 300); });
+    setTimeout(open, 8000);
+  } catch (e) {}
 })();
 "##;
 
