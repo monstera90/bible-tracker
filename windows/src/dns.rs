@@ -1,3 +1,4 @@
+// Версия: 2.1 (25.12) — test.nextdns.io отдаёт страницу со скриптом: ответ берётся по адресу из неё. Откат: dns.rs 2.0.
 // Версия: 2.0 (25.12) — проверка NextDNS внутри программы (test). Откат: dns.rs 1.1.
 // Версия: 1.1 (25.12) — DoH включается на самом адаптере (DohFlags в реестре): без этого запросы шли открытым UDP. Откат: dns.rs 1.0.
 // Версия: 1.0 (25.12) — настройка DNS по HTTPS из вкладки «DNS» (dns.js). Нужны права администратора: Windows спросит подтверждение (UAC).
@@ -75,6 +76,15 @@ fn encode(s: &str) -> String {
     out
 }
 
+/// Адрес настоящего ответа из страницы-заготовки: xhr.open('GET', '<метка>.test.nextdns.io', ...).
+fn test_url(page: &str) -> Option<String> {
+    let rest = page.split_once("open('GET', '")?.1;
+    let addr = rest.split_once('\'')?.0;
+    let host = addr.trim_start_matches("https:").trim_start_matches("//").trim_end_matches('/');
+    let ok = host.ends_with(".test.nextdns.io") && host.chars().all(|c| c.is_ascii_alphanumeric() || ".-".contains(c));
+    ok.then(|| format!("https://{host}"))
+}
+
 /// Спрашивает test.nextdns.io через системный DNS Windows и кладёт ответ в состояние вкладки.
 pub fn test() {
     if state() == BUSY {
@@ -82,11 +92,13 @@ pub fn test() {
     }
     set_state(BUSY);
     std::thread::spawn(|| {
-        let answer = ureq::get("https://test.nextdns.io")
-            .timeout(std::time::Duration::from_secs(15))
-            .call()
-            .ok()
-            .and_then(|r| r.into_string().ok());
+        let get = |url: &str| {
+            ureq::get(url).timeout(std::time::Duration::from_secs(15)).call().ok().and_then(|r| r.into_string().ok())
+        };
+        let answer = get("https://test.nextdns.io").and_then(|body| match test_url(&body) {
+            Some(url) => get(&url),
+            None => Some(body),
+        });
         set_state(answer.as_deref().unwrap_or("Нет ответа от test.nextdns.io."));
     });
 }
@@ -133,6 +145,14 @@ mod tests {
         assert!(apply_script(&json!({"v4a":"1.1.1.1","doh":"https://x'; calc"})).is_err());
         assert!(apply_script(&json!({"v4a":"calc","doh":"https://dns.example/a"})).is_err());
         assert!(apply_script(&json!({"doh":"https://dns.example/a"})).is_err());
+    }
+
+    #[test]
+    fn finds_test_address() {
+        let want = Some("https://abc.test.nextdns.io".to_string());
+        assert_eq!(test_url("xhr.open('GET', 'abc.test.nextdns.io', false);"), want);
+        assert_eq!(test_url("xhr.open('GET', '//abc.test.nextdns.io/', false);"), want);
+        assert_eq!(test_url("xhr.open('GET', 'evil.example', false);"), None);
     }
 
     #[test]
