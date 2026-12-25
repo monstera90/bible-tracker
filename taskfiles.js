@@ -2,6 +2,7 @@
    taskfiles.js
    Файлы, прикреплённые к задачам и заметкам: видео и любые другие (архивы, документы, звук и т.д.).
    Версия: (24.12) — видео из заметок и задач на плавающем острове Windows (islandBridge). Откат: прежний taskfiles.js.
+   Версия: 7.2 (25.12) — развёрнутый ролик по ссылке, рамка которого пропала из карточки без «стоп», возвращается стоп-кадром при следующем проходе `hydrate`. Откат: taskfiles.js 7.1.
    Версия: 7.1 (21.12) — Windows: ролик по ссылке открывался заметно дольше, чем на Android. Плеер сервиса видео прогревается заранее (`warmLinkPlayer`):
    соединения и файлы плеера загружаются скрытой рамкой без запуска, когда на экране появился квадрат ролика и когда на него навели мышь. Откат: taskfiles.js 7.0.
    Версия: 7.0 (21.12) — нажатие на файл, которого ещё нет на этом устройстве, сразу просит его по Wi-Fi и пишет, что мешает (`notHere`, зависимость
@@ -937,6 +938,9 @@
     for (var i = 0; i < wraps.length; i++) hydrateOne(wraps[i]);
     var lws = root.querySelectorAll('.task-link-wrap[data-vid]:not([data-file-ready])');
     for (var j = 0; j < lws.length; j++) { lws[j].setAttribute("data-file-ready", "1"); try { var li = lws[j].querySelector("img"); if (li) bindLinkThumb(li, lws[j].getAttribute("data-vid")); tryRemountLinkPlayer(lws[j]); showFrozen(lws[j]); } catch (eL) {} }
+    // уже подключённый квадрат, у развёрнутой карточки которого пропала рамка (а запись о ней есть), — возвращаем стоп-кадр
+    var ready = root.querySelectorAll('.task-link-wrap[data-vid][data-file-ready]');
+    for (var k = 0; k < ready.length; k++) { try { showFrozen(ready[k]); } catch (eF) {} }
     if (lws.length && global.LifeTrackerWinSync) { var wv = lws[0].getAttribute("data-vid"); setTimeout(function () { warmLinkPlayer(wv); }, 3000); }
   }
   // Файл появился/пропал (пришёл по Wi-Fi или из облака, удалён): перерисовать его квадратики
