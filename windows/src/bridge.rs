@@ -1,3 +1,4 @@
+// Версия: 3.1 (25.12) — методы adblockGet, adblockSave (adblock.rs). Откат: bridge.rs 3.0.
 // Версия: 3.0 (25.12) — метод dnsTest. Откат: bridge.rs 2.0.
 // Версия: 2.0 (25.12) — методы dnsApply, dnsReset, dnsState (dns.rs). Откат: bridge.rs 1.3.
 // Версия: 1.3 (24.12) — метод setThemeColor: без белой вспышки в тёмной теме: фон WebView сайта берёт цвет темы. Откат: bridge.rs 1.2.
@@ -161,6 +162,14 @@ pub fn dispatch(call: &Call, shell_info: &Value) -> Outcome {
             Outcome { result: Ok(json!(true)), effect: Effect::None }
         }
         "dnsState" => Outcome { result: Ok(json!(crate::dns::state())), effect: Effect::None },
+        "adblockGet" => Outcome { result: Ok(json!(crate::adblock::load(&crate::base_dir()))), effect: Effect::None },
+        "adblockSave" => {
+            let r = match call.args.first().and_then(Value::as_str) {
+                Some(text) => crate::adblock::save(&crate::base_dir(), text).map(|()| json!(true)),
+                None => Err("adblockSave: нужен текст списка".into()),
+            };
+            Outcome { result: r, effect: Effect::None }
+        }
         other => Outcome { result: Err(format!("метод не поддерживается на Windows: {other}")), effect: Effect::None },
     }
 }

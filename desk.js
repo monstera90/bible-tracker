@@ -1,5 +1,7 @@
 /* ===========================================================================
    desk.js
+   Версия: 19.15 (25.12) — Windows: при листании двумя пальцами по тачпаду иногда менялся масштаб. Колесо и тачпад теперь только двигают
+   стол; масштаб — щипок или Ctrl+колесо. Нужны desk.js (+ sw.js). Откат: desk.js 19.14.
    Версия: 19.14 (24.12) — рябь большого (2K/4K) фона при перемещении по столу: фон уменьшается заранее, с хорошим
    сглаживанием, ровно под число экранных пикселей, которое он занимает, а слои фона ставятся по целым пикселям.
    Нужен desk.js.
@@ -5819,17 +5821,16 @@ var MAX_ZOOM = 5;
       if(Date.now() < carrySwallowUntil){ e.stopPropagation(); e.preventDefault(); }
     }, true);
 
-    // колесо мыши (браузер на компьютере) — масштаб стола вокруг указателя
+    // колесо мыши и два пальца по тачпаду двигают стол; масштаб — только щипок или Ctrl+колесо (hotkeys.js).
+    // Отличить тачпад от мыши по шагу прокрутки нельзя: Windows присылает шаги по 100 и от тачпада.
     st.addEventListener("wheel", function(e){
       if(e.ctrlKey) return; // щипок тачпада и Ctrl+колесо — hotkeys.js превращает их в обычный щипок
-      if(inBookWin(e.target)) return; // колесо над окном книги листает книгу, а не масштабирует стол
+      if(inBookWin(e.target)) return; // колесо над окном книги листает книгу, а не стол
       if(e.cancelable) e.preventDefault();
-      // прокрутка двумя пальцами по тачпаду (мелкие, не кратные 100 шаги) двигает стол; масштаб — щипок (hotkeys.js) или колесо мыши (шаг 100)
-      var pinchShell = !window.LifeTrackerWin || window.LifeTrackerWin.pinchZoom; // старая оболочка Windows щипок не отдаёт — там масштаб остаётся на прокрутке
-      if(pinchShell && e.deltaMode === 0 && (Math.abs(e.deltaY) % 100 !== 0 || e.deltaX !== 0)){ zoomTo(Z.z, Z.tx - e.deltaX, Z.ty - e.deltaY); return; }
-      var rp = localPoint(e), nz = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, Z.z * (e.deltaY < 0 ? 1.15 : 1 / 1.15)));
-      var cx = rp.x, cy = rp.y;
-      zoomTo(nz, rp.rx - nz * cx, rp.ry - nz * cy);
+      var k = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? st.clientHeight : 1; // строки и страницы → пиксели
+      var dx = e.deltaX * k, dy = e.deltaY * k;
+      if(e.shiftKey && !dx){ dx = dy; dy = 0; } // Shift+колесо — вбок
+      zoomTo(Z.z, Z.tx - dx, Z.ty - dy);
     }, { passive: false });
 
     // 19.10: правая кнопка мыши / два пальца по тачпаду на записи «Что произошло?» — крестик «удалить» в углу карточки

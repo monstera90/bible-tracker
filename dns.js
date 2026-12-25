@@ -1,4 +1,5 @@
-// dns.js — вкладка «DNS» (set2s_24), только Windows: свои адреса NextDNS и DNS по HTTPS. Версия: 1.1 (25.12)
+// dns.js — вкладка «DNS» (set2s_24), только Windows: свои адреса NextDNS и DNS по HTTPS. Версия: 1.2 (25.12)
+// 1.2: раздел «Заблокированные адреса» — список adblock.txt. Нужна новая сборка Windows-программы. Откат: dns.js 1.1.
 (function(){
   if(!window.LifeTrackerWin){
     var s = document.createElement("style");
@@ -21,6 +22,18 @@
   function run(method, args){
     window.LifeTrackerWin.call(method, args).then(poll, function(e){ say(e.message); });
   }
+  // Список заблокированных доменов для вкладок-сайтов (windows/src/adblock.rs).
+  function renderBlockList(){
+    var box = el("adblockText"), btn = el("adblockSave"), msg = el("adblockMsg");
+    window.LifeTrackerWin.call("adblockGet").then(function(t){
+      box.value = t; box.disabled = false; btn.disabled = false;
+    }, function(){ msg.textContent = "Чтобы редактировать список, обновите программу для Windows."; });
+    btn.onclick = function(){
+      window.LifeTrackerWin.call("adblockSave", [box.value]).then(function(){
+        msg.textContent = "Сохранено. Чтобы список начал действовать, выйдите из программы через значок в трее и запустите её снова.";
+      }, function(e){ msg.textContent = e.message; });
+    };
+  }
   function render(){
     var c = el("settingsTabContent");
     if(!c) return;
@@ -29,7 +42,12 @@
           '<input type="text" id="dns_' + f[0] + '" spellcheck="false" autocomplete="off" style="display:block;width:100%;box-sizing:border-box;padding:8px;margin-top:4px"></label>';
       }).join("") +
       '<p><button type="button" id="dnsApply">Применить</button> <button type="button" id="dnsReset">Вернуть автоматически</button> <button type="button" id="dnsTest">Проверить</button></p>' +
-      '<p id="dnsMsg" style="white-space:pre-wrap;word-break:break-all;user-select:text"></p></div>';
+      '<p id="dnsMsg" style="white-space:pre-wrap;word-break:break-all;user-select:text"></p>' +
+      '<h3 style="margin-top:28px">Заблокированные адреса</h3>' +
+      '<p>По одному адресу в строке, поддомены блокируются вместе с ним. Действует на вкладках-сайтах.</p>' +
+      '<textarea id="adblockText" rows="10" spellcheck="false" autocomplete="off" disabled style="display:block;width:100%;box-sizing:border-box;padding:8px;resize:vertical"></textarea>' +
+      '<p><button type="button" id="adblockSave" disabled>Сохранить список</button></p>' +
+      '<p id="adblockMsg" style="white-space:pre-wrap"></p></div>';
     var v = load();
     FIELDS.forEach(function(f){ el("dns_" + f[0]).value = v[f[0]] || ""; });
     el("dnsApply").onclick = function(){
@@ -40,6 +58,7 @@
     };
     el("dnsReset").onclick = function(){ run("dnsReset", []); };
     el("dnsTest").onclick = function(){ run("dnsTest", []); };
+    renderBlockList();
   }
   window.DnsTab = { render: render };
 })();
