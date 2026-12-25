@@ -1,4 +1,4 @@
-// dns.js — вкладка «DNS» (set2s_24), только Windows: свои адреса NextDNS и DNS по HTTPS. Версия: 1.0 (25.12)
+// dns.js — вкладка «DNS» (set2s_24), только Windows: свои адреса NextDNS и DNS по HTTPS. Версия: 1.1 (25.12)
 (function(){
   if(!window.LifeTrackerWin){
     var s = document.createElement("style");
@@ -15,7 +15,7 @@
   function poll(){
     window.LifeTrackerWin.call("dnsState").then(function(t){
       say(t);
-      if(t === "Применяю…" && el("dnsMsg")) setTimeout(poll, 700);
+      if(t === "Подождите…" && el("dnsMsg")) setTimeout(poll, 700);
     }, function(e){ say(e.message); });
   }
   function run(method, args){
@@ -29,7 +29,7 @@
           '<input type="text" id="dns_' + f[0] + '" spellcheck="false" autocomplete="off" style="display:block;width:100%;box-sizing:border-box;padding:8px;margin-top:4px"></label>';
       }).join("") +
       '<p><button type="button" id="dnsApply">Применить</button> <button type="button" id="dnsReset">Вернуть автоматически</button> <button type="button" id="dnsTest">Проверить</button></p>' +
-      '<p id="dnsMsg"></p></div>';
+      '<p id="dnsMsg" style="white-space:pre-wrap;word-break:break-all;user-select:text"></p></div>';
     var v = load();
     FIELDS.forEach(function(f){ el("dns_" + f[0]).value = v[f[0]] || ""; });
     el("dnsApply").onclick = function(){
@@ -39,7 +39,7 @@
       run("dnsApply", [d]);
     };
     el("dnsReset").onclick = function(){ run("dnsReset", []); };
-    el("dnsTest").onclick = function(){ window.LifeTrackerWin.call("openExternal", ["https://test.nextdns.io"]).catch(function(){}); };
+    el("dnsTest").onclick = function(){ run("dnsTest", []); };
   }
   window.DnsTab = { render: render };
 })();
