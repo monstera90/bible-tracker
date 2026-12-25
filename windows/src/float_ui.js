@@ -1,4 +1,5 @@
 // Кнопки плавающего окна видео (аналог FloatingVideo.kt): рисуются в самой странице поверх закреплённого ролика.
+// Щипок увеличивает страницу вместе с роликом, а слой кнопок держится в видимой части окна и не растёт.
 (function(){
 try{
   var D=document,W=window;
@@ -49,9 +50,21 @@ try{
   root.addEventListener('dblclick',stop);
   root.addEventListener('contextmenu',stop);
   D.documentElement.appendChild(root);
+  // position:fixed при щипке привязан к неувеличенной странице: переносим слой в видимую область и гасим её масштаб
+  var vv=W.visualViewport;
+  function fit(){
+    if(!vv)return;
+    var k=vv.scale||1,s=root.style;
+    s.right=s.bottom='auto';
+    s.left=vv.offsetLeft+'px';s.top=vv.offsetTop+'px';
+    s.width=vv.width*k+'px';s.height=vv.height*k+'px';
+    s.transformOrigin='0 0';s.transform='scale('+1/k+')';
+  }
+  if(vv){vv.addEventListener('resize',fit);vv.addEventListener('scroll',fit);}
+  fit();
   show(true);
   var unpin=W.__ltUnpin;
-  W.__ltUnpin=function(){clearTimeout(timer);try{root.parentNode.removeChild(root);}catch(e){}W.__ltFloatPaused=null;if(unpin)unpin();};
+  W.__ltUnpin=function(){clearTimeout(timer);if(vv){vv.removeEventListener('resize',fit);vv.removeEventListener('scroll',fit);}try{root.parentNode.removeChild(root);}catch(e){}W.__ltFloatPaused=null;if(unpin)unpin();};
   return 1;
 }catch(e){return 0;}
 })()
