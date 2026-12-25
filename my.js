@@ -2,6 +2,7 @@
    my.js
    Основная логика приложения «График чтения Библии»
    Версия: (24.12) — Windows-остров открывает «QR-коды» и «Отложенные загрузки» (ISLAND_OPEN_TABS). Откат: прежний my.js.
+    Версия: 203.4 (25.12)
     Версия: 203.3 (24.12) — по Wi-Fi: правка «Стола» (новая страница, карточка, перенос) сразу уходит соседу, а не ждёт плановой сверки раз в минуту; обновление APK идёт своей очередью и не держит задачи (lansync.js 3.4). Откат: my.js 203.2.
     Версия: 203.2 (24.12) — ридер книг: «Ж»/«К» над ползунком «Аа» (mdeditor.js 32.5) не сбивают место чтения. Откат: my.js 203.1.
     Версия: 203.1 (24.12) — ридер: потолок оценки высоты на знак (`--book-px-per-char`) поднят с 3 до 20 px под шрифт 80 px. Откат: my.js 203.0.
@@ -32801,11 +32802,12 @@
     }, { passive: true });
     body.addEventListener("touchmove", function(e){
       if(!tap) return;
-      [].forEach.call(e.touches, function(t){
-        tap.p.forEach(function(p){
-          if(p.id === t.identifier && Math.abs(t.clientX - p.x) + Math.abs(t.clientY - p.y) > 24) tap = null;
+      var moved = [].some.call(e.touches, function(t){
+        return tap.p.some(function(p){
+          return p.id === t.identifier && Math.abs(t.clientX - p.x) + Math.abs(t.clientY - p.y) > 24;
         });
       });
+      if(moved) tap = null;
     }, { passive: true });
     body.addEventListener("touchend", function(e){
       if(!tap || e.touches.length) return;
