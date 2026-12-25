@@ -1,3 +1,4 @@
+// Версия: 2.0 (25.12) — методы dnsApply, dnsReset, dnsState (dns.rs). Откат: bridge.rs 1.3.
 // Версия: 1.3 (24.12) — метод setThemeColor: без белой вспышки в тёмной теме: фон WebView сайта берёт цвет темы. Откат: bridge.rs 1.2.
 // Версия: 1.2 (21.12)
 // Версия: 1.0 (20.12) — мост «страница -> оболочка» для Windows-клиента.
@@ -143,6 +144,18 @@ pub fn dispatch(call: &Call, shell_info: &Value) -> Outcome {
         }
         "getBattery" => Outcome { result: Ok(crate::battery::snapshot()), effect: Effect::None },
         "getTraffic" => Outcome { result: Ok(json!(crate::traffic::snapshot())), effect: Effect::None },
+        "dnsApply" => {
+            let r = crate::dns::apply_script(call.args.first().unwrap_or(&Value::Null)).map(|s| {
+                crate::dns::run(s);
+                json!(true)
+            });
+            Outcome { result: r, effect: Effect::None }
+        }
+        "dnsReset" => {
+            crate::dns::run(crate::dns::reset_script());
+            Outcome { result: Ok(json!(true)), effect: Effect::None }
+        }
+        "dnsState" => Outcome { result: Ok(json!(crate::dns::state())), effect: Effect::None },
         other => Outcome { result: Err(format!("метод не поддерживается на Windows: {other}")), effect: Effect::None },
     }
 }

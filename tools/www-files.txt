@@ -1,4 +1,5 @@
 # Белый список файлов веб-части, которые попадают в APK (assets/www/) и в веб-бандл.
+# Версия: 8.2 (25.12) — добавлен dns.js (вкладка «DNS», Windows)
 # Версия: 8.1 (08.12) — добавлен taskfiles.js (видео и файлы задач)
 # Версия: 8.0 (08.12)
 # Версия: 7.3 (07.12) — добавлен lansync.js (синхронизация по Wi-Fi / точке доступа)
@@ -60,6 +61,7 @@ dropdowns.js
 photoedit.js
 sockets.js
 traffic.js
+dns.js
 cardscan.js
 cardpdf.js
 itemcards.js

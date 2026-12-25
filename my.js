@@ -17,6 +17,7 @@
 
     Версия: 201.14 (23.12) — вкладка «Отложенные загрузки» (set2s_23, deferred.js). Нужны index.html, sw.js, новые APK и exe. Откат: my.js 201.13.
 
+    Версия: 202.0 (25.12) — вкладка «DNS» (set2s_24, dns.js), только Windows. Откат: my.js 201.14.
     Версия: 201.14 (24.12) — Windows: цвет темы передаётся оболочке (setThemeColor), без белой вспышки в тёмной теме: фон WebView сайта берёт цвет темы. Откат: my.js 201.13.
     Версия: 201.13 (23.12)
     Версия: 201.12 (23.12) — Wi-Fi в приоритете: когда своё устройство видно рядом, картинки и файлы из облака сначала ждут передачи по Wi-Fi (до 90 с) и только потом качаются через интернет. Нужны lansync.js 3.3, sw.js, новые APK и exe. Откат: my.js 201.11.
@@ -2298,11 +2299,11 @@
   // работает как шестерёнка. Вкладки ряда сверху вниз: Поиск, Стол, Изменение размера изображения, Редактор фото, Разделение epub, Извлечение субтитров,
   // Извлечение информации из графиков, Заполнение бланков, Объединение заметок. Ключи и кнопки у них прежние (set2s_*/set2b_*), живут в наборе 1.
   var TOOLS_STACK_BTN_ID = "settingsTabToolsStackBtn";
-  var TOOLS_STACK_TABS = ["set2s_3", "set2s_14", "set2s_6", "set2s_18", "set2s_5", "set2b_4", "set2b_1", "set2b_2", "set2b_3", "set2s_21", "set2s_22"];
+  var TOOLS_STACK_TABS = ["set2s_3", "set2s_14", "set2s_6", "set2s_18", "set2s_5", "set2b_4", "set2b_1", "set2b_2", "set2b_3", "set2s_21", "set2s_22", "set2s_24"];
   var TOOLS_STACK_BTN_IDS = {
     set2s_3: "settingsTabSet2Btn3", set2s_14: "settingsTabSet2Btn14", set2s_6: "settingsTabSet2Btn6", set2s_18: "settingsTabSet2Btn18", set2s_5: "settingsTabSet2Btn5",
     set2b_4: "settingsTabSet2GearBtn4", set2b_1: "settingsTabSet2GearBtn1", set2b_2: "settingsTabSet2GearBtn2", set2b_3: "settingsTabSet2GearBtn3",
-    set2s_21: "settingsTabSet2Btn21", set2s_22: "settingsTabSet2Btn22"
+    set2s_21: "settingsTabSet2Btn21", set2s_22: "settingsTabSet2Btn22", set2s_24: "settingsTabSet2Btn24"
   };
   function isToolsStackTab(tab){ return TOOLS_STACK_TABS.indexOf(tab) !== -1; }
   // ⚠️ ДВА РАЗНЫХ НАБОРА ВКЛАДОК В ОДНОМ БОКОВОМ РЯДУ. Нижний язычок «Задачи и активности» (settingsTabTasksStackBtn, пиктограмма — галочка, режим tasksStackMode)
@@ -2679,7 +2680,7 @@
     set2s_19: "settingsTabSet2Btn19",
     set2s_23: "settingsTabSet2Btn23",
     set2s_20: "settingsTabSet2Btn20",
-    set2s_21: "settingsTabSet2Btn21", set2s_22: "settingsTabSet2Btn22"
+    set2s_21: "settingsTabSet2Btn21", set2s_22: "settingsTabSet2Btn22", set2s_24: "settingsTabSet2Btn24"
   };
   var SET2_EXTRA_TAB_IDS = {
     set2b_1: "settingsTabSet2GearBtn1", set2b_2: "settingsTabSet2GearBtn2", set2b_3: "settingsTabSet2GearBtn3",
@@ -14072,6 +14073,7 @@
     // вкладка «Розетки» (set2s_21, самая нижняя в ряду «Инструменты»): умные розетки Tuya, см. sockets.js
     else if(tab === "set2s_21") renderSettingsTabSockets();
     else if(tab === "set2s_22"){ if(window.TrafficTab) window.TrafficTab.render(); }
+    else if(tab === "set2s_24"){ if(window.DnsTab) window.DnsTab.render(); }
     // седьмая боковая вкладка второго набора (set2s_7) — ЭТО БОЛЬШЕ НЕ ЗАГЛУШКА: список книг
     // (fb2/epub) из books/ (OPFS), тем же способом вынесена ДО общей проверки на
     // renderSettingsTabSet2Stub, что и остальные уже не-заглушки этого набора выше — см.
