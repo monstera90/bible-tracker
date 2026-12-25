@@ -1,8 +1,9 @@
 /* ===========================================================================
    my.js
    Основная логика приложения «График чтения Библии»
+   Версия: 203.4 (25.12) — настройки: убраны лишние пояснения, подписи сокращены. Откат: my.js 203.3.
+
    Версия: (24.12) — Windows-остров открывает «QR-коды» и «Отложенные загрузки» (ISLAND_OPEN_TABS). Откат: прежний my.js.
-    Версия: 203.4 (25.12)
     Версия: 203.3 (24.12) — по Wi-Fi: правка «Стола» (новая страница, карточка, перенос) сразу уходит соседу, а не ждёт плановой сверки раз в минуту; обновление APK идёт своей очередью и не держит задачи (lansync.js 3.4). Откат: my.js 203.2.
     Версия: 203.2 (24.12) — ридер книг: «Ж»/«К» над ползунком «Аа» (mdeditor.js 32.5) не сбивают место чтения. Откат: my.js 203.1.
     Версия: 203.1 (24.12) — ридер: потолок оценки высоты на знак (`--book-px-per-char`) поднят с 3 до 20 px под шрифт 80 px. Откат: my.js 203.0.
@@ -10938,9 +10939,8 @@
 
   function exportSectionHtml(){
     return '<div class="modal-section">' +
-      '<p class="modal-note">Скачает ZIP-архив со всеми вашими данными: прогресс чтения, настроение, достижение целей, задачи, тренировки (дата, километры, время, баллы), заметки (с картинками), книги, «Стол», календарь, «Сегодня» (дневник, фото, голосовые), свои вкладки и настройки устройства.</p>' +
-      '<p class="modal-note">⚠️ Файл содержит код синхронизации — это ключ шифрования облачных данных. Храните файл как пароль и никому не отправляйте.</p>' +
-      '<label class="settings-row" style="display:flex;align-items:center;gap:8px;"><input type="checkbox" id="mExportVideoCb" checked><span>Включить в архив видео из задач и заметок (архив с видео может получиться очень большим)</span></label>' +
+      '<p class="modal-note">⚠️ В файле ключ шифрования: никому не отправляйте.</p>' +
+      '<label class="settings-row" style="display:flex;align-items:center;gap:8px;"><input type="checkbox" id="mExportVideoCb" checked><span>Включить видео</span></label>' +
       '<button class="modal-btn" id="mExportData">Экспортировать личные данные</button>' +
       '</div>';
   }
@@ -11218,7 +11218,7 @@
 
   function importSectionHtml(){
     return '<div class="modal-section">' +
-      '<p class="modal-note">Восстановит данные из файла, полученного кнопкой «Экспортировать личные данные» (ZIP-архив или, для старых копий, файл data.json). После выбора файла можно будет отметить, что именно восстановить — каждая отмеченная категория полностью заменит то, что уже есть на этом устройстве.</p>' +
+      '<p class="modal-note">Отмеченные категории заменят данные на устройстве.</p>' +
       '<button class="modal-btn" id="mImportData">Импортировать личные данные</button>' +
       '<input type="file" id="mImportFileInput" accept=".zip,.json,application/json,application/zip" style="display:none">' +
       '</div>';
@@ -11465,7 +11465,6 @@
         '<button class="modal-btn" id="mSyncNow">Синхронизировать сейчас</button>' +
         '<div class="modal-section">' +
           '<button class="modal-btn danger" id="mDisconnect">Отключить синхронизацию на этом устройстве</button>' +
-          '<p class="modal-note">Это не удалит облачную копию — просто это устройство перестанет с ней сверяться.</p>' +
         '</div>';
       bindClose();
       loadQrLib().then(function(){
@@ -12290,12 +12289,12 @@
       if(!peerBox.checked){ peerNote.style.display = "none"; return; }
       var t;
       if(isCloudOff()){
-        t = "Сейчас включена галочка «Временно отключить синхронизацию через интернет-соединение»: сборки сами не приходят, проверяйте кнопкой «Проверить обновления».";
+        t = "Интернет-синхронизация выключена.";
       } else if(!hasLanSyncBridge() || !isLanSyncEnabled()){
-        t = "Обмен идёт по Wi-Fi или точке доступа и работает вместе с галочкой «Использовать вай-фай соединение или точку доступа для синхронизации устройств в рамках этого аккаунта и общих задач группы» (вкладка «Дополнительные возможности»): сейчас она выключена.";
+        t = "Синхронизация по Wi-Fi выключена.";
       } else {
         var lst = lanSyncCtl ? lanSyncCtl.getStatus() : null;
-        t = apkLanProgressText || ((lst && lst.running) ? "Устройств рядом: " + lst.peers + ". Если у кого-то из них сборка новее, она придёт сюда сама." : "Ищу устройства этого аккаунта в сети.");
+        t = apkLanProgressText || ((lst && lst.running) ? "Устройств рядом: " + lst.peers : "Ищу устройства этого аккаунта в сети.");
       }
       peerNote.textContent = t;
       peerNote.style.display = "";
@@ -23016,7 +23015,7 @@
         var st0 = floatingClockState();
         if(floatingClockNote && st0.on && st0.overlay === false){
           floatingClockNote.className = "modal-note";
-          floatingClockNote.textContent = "Часы включены, но приложению не выдано «Поверх других приложений». Включите галочку заново — открою настройку; когда выдадите разрешение и вернётесь в приложение, часы появятся сами.";
+          floatingClockNote.textContent = "Нет разрешения «Поверх других приложений». Включите галочку заново.";
           floatingClockNote.style.display = "";
         }
       })();
@@ -23028,7 +23027,7 @@
         if(on && st.overlay === false){
           if(floatingClockNote){
             floatingClockNote.className = "modal-note";
-            floatingClockNote.textContent = "Чтобы часы показывались поверх других приложений, разрешите приложению «Поверх других приложений» — открываю настройку. Когда выдадите разрешение и вернётесь в приложение, часы появятся сами.";
+            floatingClockNote.textContent = "Разрешите «Поверх других приложений».";
             floatingClockNote.style.display = "";
           }
           try{ window.LifeTrackerNative.islandOpenOverlaySettings(); }catch(e){}
@@ -23047,11 +23046,11 @@
         try{ res = String(window.LifeTrackerNative.createScanShortcut() || ""); }catch(e){ res = "error"; }
         var text;
         if(res === "requested"){
-          text = "Запрос на создание ярлыка отправлен. Подтвердите его в окне телефона. Если ярлык не появился на рабочем столе, на некоторых телефонах (Xiaomi и др.) нужно разрешить приложению «Ярлыки на рабочем столе» — кнопка ниже откроет разрешения. Если такой ярлык уже есть, ничего не изменится.";
+          text = "Подтвердите создание ярлыка. Не появился — проверьте разрешения приложения.";
         } else if(res === "unsupported"){
-          text = "Этот рабочий стол не поддерживает создание ярлыков из приложения. Ярлык сканера всё равно есть в меню долгого нажатия на иконку приложения.";
+          text = "Рабочий стол не поддерживает ярлыки. Сканер есть в меню значка приложения.";
         } else {
-          text = "Не удалось создать ярлык. Проверьте разрешение приложения на создание ярлыков (кнопка ниже).";
+          text = "Не удалось создать ярлык. Проверьте разрешения приложения.";
         }
         scanShortcutNote.className = "modal-note" + (res === "requested" ? "" : " error");
         scanShortcutNote.textContent = text;
@@ -23229,34 +23228,31 @@
     container.innerHTML =
       '<div class="settings-gear-tab sync-tab">' +
       '<h3 class="common-tab-title">Синхронизация</h3>' +
-      '<div class="settings-row"><span>Включить облачную синхронизацию изображений (может медленно работать на слабых устройствах)</span><input type="checkbox" id="settingsFileSyncCb"' + (fileSyncOn ? " checked" : "") + '></div>' +
+      '<div class="settings-row"><span>Включить облачную синхронизацию изображений</span><input type="checkbox" id="settingsFileSyncCb"' + (fileSyncOn ? " checked" : "") + '></div>' +
       '<div class="settings-row"><span>Передавать книги через интернет (каждая до 7 МБ)</span><input type="checkbox" id="settingsBooksCloudCb"' + (getBooksCloudEnabled() ? " checked" : "") + '></div>' +
       '<div class="modal-note" id="settingsBooksCloudNote" style="display:none;"></div>' +
       // синхронизация по Wi-Fi / точке доступа: сокеты и поиск устройств умеет только оболочка (NativeBridge: lanStart / lanRequest …).
       // Книги ходят ТОЛЬКО так — через интернет они не передаются совсем (08.12).
       (hasLanSyncBridge() ?
         '<h3 class="common-tab-title">Синхронизация через Wi-Fi или точку доступа</h3>' +
-        '<div class="settings-row"><span>Использовать вай-фай соединение или точку доступа для синхронизации устройств в рамках этого аккаунта и общих задач группы</span><input type="checkbox" id="settingsLanSyncCb"' + (isLanSyncEnabled() ? " checked" : "") + '></div>' +
+        '<div class="settings-row"><span>Использовать вай-фай соединение или точку доступа</span><input type="checkbox" id="settingsLanSyncCb"' + (isLanSyncEnabled() ? " checked" : "") + '></div>' +
         '<div class="modal-note" id="settingsLanSyncNote" style="display:none;"></div>' +
         '<div class="settings-row"><span>Временно отключить синхронизацию через интернет-соединение</span><input type="checkbox" id="settingsCloudOffCb"' + (isCloudOff() ? " checked" : "") + '></div>' +
         (hasLanBgBridge() ?
-          '<div class="settings-row"><span>' + (window.LifeTrackerNative ? "Продолжать при заблокированном экране (чуть больше расходует батарею)" : "Продолжать при закрытом окне (приложение остаётся в трее)") + '</span><input type="checkbox" id="settingsLanBgCb"' + (isLanBgEnabled() ? " checked" : "") + '></div>' +
+          '<div class="settings-row"><span>' + (window.LifeTrackerNative ? "Продолжать при заблокированном экране" : "Продолжать при закрытом окне") + '</span><input type="checkbox" id="settingsLanBgCb"' + (isLanBgEnabled() ? " checked" : "") + '></div>' +
           '<div class="modal-note" id="settingsLanBgNote" style="display:none;"></div>'
           : '') +
         '<div class="settings-row"><span>Синхронизировать книги</span><input type="checkbox" id="settingsBooksSyncCb"' + (booksSyncOn ? " checked" : "") + '></div>' +
-        '<div class="modal-note">По Wi-Fi или точке доступа книги передаются без ограничения размера (нужна галочка выше). Эта галочка выключает и передачу книг через интернет.</div>' +
-        '<div class="settings-row"><span>Передавать через вай-фай видео в рамках устройства одного аккаунта</span><input type="checkbox" id="settingsLanVideoCb"' + (getLanVideoEnabled() ? " checked" : "") + '></div>' +
-        '<div class="settings-row"><span>Передавать различные файлы, например архивы, через вай-фай в рамках одного аккаунта</span><input type="checkbox" id="settingsLanFilesCb"' + (getLanFilesEnabled() ? " checked" : "") + '></div>' +
-        '<div class="modal-note">Видео и файлы из задач и заметок. Видео через интернет не передаются никогда — только по Wi-Fi. Остальные файлы через интернет идут только небольшие (если включена облачная синхронизация), большие — только по Wi-Fi.</div>' +
+        '<div class="settings-row"><span>Передавать видео по Wi-Fi</span><input type="checkbox" id="settingsLanVideoCb"' + (getLanVideoEnabled() ? " checked" : "") + '></div>' +
+        '<div class="settings-row"><span>Передавать файлы по Wi-Fi</span><input type="checkbox" id="settingsLanFilesCb"' + (getLanFilesEnabled() ? " checked" : "") + '></div>' +
         // только Андроид 10 и ниже: файлы больше 10 МБ (книги, видео, картинки и любые другие) по Wi-Fi идут, только если галочка включена
         (isOldAndroidForLan() ?
-          '<div class="settings-row"><span>Это устройство на Андроид 10 или ниже. Передавать через вай-фай файлы более 10 мб? Это могут быть книги, видео, изображения и прочее.</span><input type="checkbox" id="settingsLanBigFilesCb"' + (getLanBigFilesEnabled() ? " checked" : "") + '></div>'
+          '<div class="settings-row"><span>Передавать по Wi-Fi файлы больше 10 МБ</span><input type="checkbox" id="settingsLanBigFilesCb"' + (getLanBigFilesEnabled() ? " checked" : "") + '></div>'
           : '')
         : '') +
       (syncId ?
         '<div id="settingsSyncBlock">' +
           '<h3 class="common-tab-title">Устройство подключено</h3>' +
-          '<p>Прогресс синхронизируется с другими вашими устройствами.</p>' +
           '<div id="settingsOwnQrHolder"></div>' +
           '<div class="modal-note" id="settingsSyncNote" style="margin-bottom:12px;"></div>' +
           '<button class="modal-btn" id="settingsSyncNowBtn">Синхронизировать сейчас</button>' +
@@ -23266,13 +23262,11 @@
           '</div>' +
           '<div class="modal-section">' +
             '<button class="modal-btn danger" id="settingsDisconnectBtn">Отключить синхронизацию на этом устройстве</button>' +
-            '<p class="modal-note">Это не удалит облачную копию — просто это устройство перестанет с ней сверяться.</p>' +
           '</div>' +
         '</div>'
       :
         '<div id="settingsSyncBlock">' +
           '<h3 class="common-tab-title">Синхронизация между устройствами</h3>' +
-          '<p>Читаете с нескольких устройств? Подключите их между собой, и прогресс будет совпадать на всех.</p>' +
           '<button class="modal-btn primary" id="settingsSyncCreateBtn">Это первое устройство — создать код</button>' +
           '<button class="modal-btn" id="settingsSyncJoinBtn" style="margin-bottom:12px;">У меня уже есть код с другого устройства</button>' +
         '</div>') +
@@ -23304,8 +23298,7 @@
       var claudeMainNote = document.getElementById("settingsClaudeMainNote");
       var claudeMainNoteRefresh = function(){
         if(!claudeMainNote) return;
-        claudeMainNote.textContent = "Задачи на вкладке «В работе» будут отдаваться агентам на этом устройстве." +
-          (claudeRemoteActive() ? " Сейчас основным отмечено другое устройство — если отметить это, оно перестанет быть основным." : "");
+        claudeMainNote.textContent = claudeRemoteActive() ? "Основным сейчас отмечено другое устройство." : "";
       };
       claudeMainNoteRefresh();
       if(claudeMainCb) claudeMainCb.addEventListener("change", function(){
@@ -23459,7 +23452,7 @@
     container.innerHTML =
       '<div class="settings-content-bottom">' +
       '<p>Выберите файл в формате .txt</p>' +
-      '<p style="opacity:.7;font-size:.9em;margin-top:-8px;">Обратите внимание: задачи должны быть разделены пустой строкой.</p>' +
+      '<p style="opacity:.7;font-size:.9em;margin-top:-8px;">Разделяйте задачи пустой строкой.</p>' +
       '<div class="task-import-file-row">' +
         '<button type="button" class="task-import-attach-btn" id="taskImportAttachBtn" title="Прикрепить файл">' + PAPERCLIP_ICON_SVG + '</button>' +
         '<span id="taskImportFileName" class="task-import-file-name">Файл не выбран</span>' +
@@ -24102,8 +24095,6 @@
     container.innerHTML =
       '<div class="settings-gear-tab">' +
       '<h3 class="common-tab-title">Скрытие вкладок</h3>' +
-      '<div class="modal-note" style="margin-bottom:6px;">Галочка — вкладка показана. Снимите галочку, чтобы скрыть вкладку. Вкладки настроек скрыть нельзя.</div>' +
-      (getShowAllTasksEnabled() ? '' : '<div class="modal-note" style="margin-bottom:6px;">Вкладки задач показываются только при включённой галочке «Показать все мои задачи» (вкладка «Дополнительные возможности»).</div>') +
       rowsHtml +
       '</div>';
     Array.prototype.forEach.call(container.querySelectorAll("input[data-tab-btn]"), function(cb){
@@ -32802,12 +32793,11 @@
     }, { passive: true });
     body.addEventListener("touchmove", function(e){
       if(!tap) return;
-      var moved = [].some.call(e.touches, function(t){
-        return tap.p.some(function(p){
-          return p.id === t.identifier && Math.abs(t.clientX - p.x) + Math.abs(t.clientY - p.y) > 24;
+      [].forEach.call(e.touches, function(t){
+        tap.p.forEach(function(p){
+          if(p.id === t.identifier && Math.abs(t.clientX - p.x) + Math.abs(t.clientY - p.y) > 24) tap = null;
         });
       });
-      if(moved) tap = null;
     }, { passive: true });
     body.addEventListener("touchend", function(e){
       if(!tap || e.touches.length) return;
@@ -34998,18 +34988,11 @@ try{ if(localStorage.getItem("qrWidgets_v1") || stateHasWidgets()){ ensureItemCa
     if(!note) return;
     var info = null;
     try{ var ln = lanNative(); info = (ln && ln.lanBackgroundInfo) ? JSON.parse(String(ln.lanBackgroundInfo() || "{}")) : lanBgInfo; }catch(e){ info = lanBgInfo; }
-    var txt;
-    if(!isLanSyncEnabled()){
-      txt = "Заработает, когда будет включена галочка выше.";
-    }else if(!isLanBgEnabled()){
-      txt = "Выключено: при погашенном экране это устройство для остальных не видно — данные сходятся, только когда приложение открыто.";
-    }else if(window.LifeTrackerWinLan && !window.LifeTrackerNative){
-      txt = "Включено: окно можно закрыть — приложение остаётся в области уведомлений (трее), приём по Wi-Fi идёт постоянно, и другие устройства достучатся. Выход — в меню значка в трее. При первом запуске Windows спросит про доступ к сети для LifeTracker: разрешите для частных сетей.";
-    }else{
-      txt = "Включено: на зарядке приём работает постоянно, от батареи — коротким окном раз в " + ((info && info.periodMin) || 10) + " мин. (в окно устройство просыпается на несколько секунд), а когда другое устройство достучится, сразу просыпается и сверяется." +
-        (info && info.saver ? " Включена экономия заряда — окна реже." : "");
-      if(info && info.exempt === false) txt += " Чтобы это работало и при долгом простое, разрешите приложению работать в фоне без ограничений (настройки телефона → приложения → батарея).";
+    if(!isLanSyncEnabled() || !isLanBgEnabled() || !info || info.exempt !== false){
+      note.style.display = "none";
+      return;
     }
+    var txt = "Разрешите работу в фоне без ограничений: настройки телефона → приложения → батарея.";
     note.className = "modal-note";
     note.textContent = txt;
     note.style.display = "";

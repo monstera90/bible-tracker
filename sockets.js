@@ -1,5 +1,7 @@
 /* ===========================================================================
    sockets.js
+   Версия: 1.2 (25.12) — настройки: убраны лишние пояснения, подписи сокращены. Откат: sockets.js 1.1.
+
    Версия: 1.1 (10.12) — данные розеток ездят между устройствами одного аккаунта: настройки Tuya (шестерёнка: регион, Access ID,
    Access Secret, UID) и карточки розеток (название, ID устройства, код выключателя). Это личные записи движка синхронизации
    (тот же приём, что у раскладки «Стола»): /syncs/<код>/sockets/settings и /syncs/<код>/sockets/dev-<id карточки> = {c,t},
@@ -677,7 +679,6 @@
           (edit ? '<button type="button" class="sock-btn danger" data-act="form-del" id="sockDelBtn">Удалить розетку</button>' : '') +
         '</div>' +
         (canFind || !edit ? '' : '') +
-        '<div class="sock-note">ID устройства: iot.tuya.com → Cloud → Development → ваш проект → Devices (или кнопка поиска выше, если в настройках указан UID).</div>' +
         statusEl() +
       '</div>' +
       '<div class="sock-pad"></div>' +
@@ -705,7 +706,6 @@
           '<button type="button" class="sock-btn main" data-act="set-save">Сохранить</button>' +
           '<button type="button" class="sock-btn" data-act="set-test">Проверить подключение</button>' +
         '</div>' +
-        '<div class="sock-note">Ключи: iot.tuya.com → Cloud → Development → ваш проект → Overview. Они хранятся только на этом телефоне — в код приложения, в облако синхронизации и в экспорт не попадают.</div>' +
         statusEl() +
       '</div>' +
       '<div class="sock-pad"></div>' +
@@ -735,7 +735,7 @@
         '<input class="sock-in" id="sockTmMin" type="number" inputmode="numeric" min="1" max="' + MAX_MINUTES + '" step="1" placeholder="например, 30">' +
         '<div class="sock-chips">' + chips + '</div>' +
         '<div class="sock-btns"><button type="button" class="sock-btn main" data-act="tm-start">' + (d.timer ? "Заменить таймер" : "Запустить таймер") + '</button></div>' +
-        '<div class="sock-note">Таймер работает, пока приложение запущено. Если срок прошёл, а приложение было закрыто дольше 10 минут, «включить» пропускается (позднее включение может быть небезопасным), «выключить» выполняется сразу.</div>' +
+        '<div class="sock-note">Таймер работает, пока приложение запущено.</div>' +
         statusEl() +
       '</div>' +
       '<div class="sock-pad"></div>' +

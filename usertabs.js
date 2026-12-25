@@ -1,5 +1,7 @@
 /* ===========================================================================
    usertabs.js
+   Версия: 5.16 (25.12) — настройки: убраны лишние пояснения, подписи сокращены. Откат: usertabs.js 5.15.
+
    Версия: 5.15 (21.12) — Windows: вкладки-сайты работают через window.LifeTrackerWinUtab (windows/src/usertabs.rs). Откат: usertabs.js 5.14.
    Версия: 5.14 (15.12)
    Версия: 5.13 (05.12) — значки вкладок ездят между устройствами аккаунта и у НЕзафиксированных вкладок: в записи вкладки (`utab`) поле `icon` теперь всегда несёт значок (у зафиксированной — зафиксированный, у обычной — тот, что отдал сайт), так что на втором устройстве значок появляется и у вкладки, которую там ни разу не открывали. Облачный значок — запасной (`cloudIcons`): пока оболочка своего значка не отдала, на кнопке он; свой значок оболочки всегда главнее и облачный не затирает. В облако свой значок уходит, только если там ещё нет никакого (без `updatedAt`, чтобы не затирать адрес и фиксацию), поэтому устройства не перебивают друг друга. Галочка «Зафиксировать» и так ездила (5.5); зафиксированная вкладка без значка подхватывает облачный. Kotlin не менялся. Откат: usertabs.js 5.12.
@@ -555,15 +557,13 @@
     c.innerHTML =
       '<div class="ut-form">' +
         '<h3 class="common-tab-title">Адрес страницы</h3>' +
-        '<div class="modal-note">Эта страница открывается по умолчанию. Дальше вкладка запоминает, где вы остановились, и открывает её на том же месте.</div>' +
         '<input id="utUrl" type="text" inputmode="url" autocapitalize="off" autocomplete="off" autocorrect="off" spellcheck="false" placeholder="example.com" value="' + esc(t.home) + '">' +
         '<div class="ut-err" id="utErr"></div>' +
         '<label class="ut-lock"><input type="checkbox" id="utLockIcon"' + (locked(t.id) ? ' checked' : '') + '>Зафиксировать иконку для этой вкладки</label>' +
         (adHideOn(t.id) === null ? '' : '<label class="ut-lock"><input type="checkbox" id="utAdHide"' + (adHideOn(t.id) ? ' checked' : '') + '>Скрывать пустые рекламные блоки</label>') +
-        (ownLoginOn(t.id) === null ? '' : '<label class="ut-lock"><input type="checkbox" id="utOwnLogin"' + (ownLoginOn(t.id) ? ' checked' : '') + '>Вход только на этой вкладке</label>' +
-          '<div class="modal-note">Вход на сайт не передаётся другим вкладкам. При смене галочки на сайте нужно войти заново.</div>') +
+        (ownLoginOn(t.id) === null ? '' : '<label class="ut-lock"><input type="checkbox" id="utOwnLogin"' + (ownLoginOn(t.id) ? ' checked' : '') + '>Вход только на этой вкладке</label>') +
         trimHtml(t.id) +
-        (erasedN(t.id) ? '<div class="modal-note" id="utErasedRow">Убрано элементов: ' + erasedN(t.id) + ' (скрыты на всех страницах сайта этой вкладки). Чтобы убрать ещё, удерживайте элемент на странице и нажмите ластик.<div class="ut-btns ut-erased-btns"><button type="button" id="utErasedClear">Вернуть убранное</button></div></div>' : '') +
+        (erasedN(t.id) ? '<div class="modal-note" id="utErasedRow">Убрано элементов: ' + erasedN(t.id) + '<div class="ut-btns ut-erased-btns"><button type="button" id="utErasedClear">Вернуть убранное</button></div></div>' : '') +
         '<div class="ut-btns">' +
           '<button type="button" class="primary" id="utOpen">Открыть</button>' +
           (hasHome ? '<button type="button" id="utBack">К странице</button><button type="button" id="utReload">Обновить</button>' : '') +

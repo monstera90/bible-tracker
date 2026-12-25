@@ -1,5 +1,7 @@
 /* ===========================================================================
    downloadfolders.js
+   Версия: 1.8 (25.12) — настройки: убраны лишние пояснения, подписи сокращены. Откат: downloadfolders.js 1.7.
+
    Версия: 1.7 (24.12) — в Windows-клиенте работают папки по типам файлов и свои форматы (мост window.LifeTrackerWinDeferred, windows/src/folders.rs). Откат: downloadfolders.js 1.6.
    Версия: 1.6 (23.12) — тёмные темы: белые меню, окна и поля берут цвет темы.
    Версия: 1.5 (21.12)
@@ -157,8 +159,7 @@
     var tokenHint = a.tokenSet ? "Токен задан. Чтобы заменить, введите новый." : "Токен не задан.";
     if(a.secureOk === false) tokenHint = "Защищённое хранилище токена недоступно на этом устройстве — токен сохранить нельзя.";
     return '<div class="dlf-h">Автокоммит fix.zip</div>' +
-      '<div class="dlf-hint">Когда агент во вкладке Claude отвечает файлом fix.zip, приложение само нажимает на карточку файла, распаковывает архив и коммитит содержимое в указанную ветку (без подтверждений). Старые карточки в истории диалога не трогаются. ' +
-        'Токен — fine-grained, только этот репозиторий, право Contents: write.</div>' +
+      '<div class="dlf-hint">Токен: fine-grained, Contents: write.</div>' +
       '<div class="dlf-row" id="acBox">' +
         '<div class="dlf-top"><div class="dlf-name">Автокоммит fix.zip</div>' +
         '<label class="dlf-switch"><span>Включено</span><input type="checkbox" id="acEnabled"' + (a.enabled === false ? "" : " checked") + '></label></div>' +
@@ -196,9 +197,9 @@
     var owner = keep.owner != null ? keep.owner : (a.owner || fixOwner);
     var repo = keep.repo != null ? keep.repo : (a.repo || (guess ? "swipeglide" : ""));
     var branch = keep.branch != null ? keep.branch : (a.branch || "main");
-    var tokenHint = a.tokenSet ? "Токен общий с блоком fix.zip (задан). У него должен быть доступ и к репозиторию swipeglide (Contents: write)." : "Токен не задан: введите его в блоке «Автокоммит fix.zip» выше — он общий.";
+    var tokenHint = a.tokenSet ? "Токен общий с fix.zip." : "Введите токен в блоке fix.zip.";
     return '<div class="dlf-h">Автокоммит fixit.zip (swipeglide)</div>' +
-      '<div class="dlf-hint">Задачи проекта swipeglide (мобильная клавиатура) уходят агенту с архивом этого репозитория, а в ответ агент отдаёт fixit.zip: приложение само скачивает его и коммитит в указанную ветку. fix.zip (bible-tracker) от этого не меняется. Пока owner и repo не заданы или переключатель выключен, задачи fixit.zip не отправляются.</div>' +
+      
       (guess ? '<div class="dlf-hint"><b>Настройки ещё не сохранены.</b> Проверьте owner и repo, включите переключатель и нажмите «Сохранить».</div>' : '') +
       '<div class="dlf-row" id="fxBox">' +
         '<div class="dlf-top"><div class="dlf-name">Автокоммит fixit.zip</div>' +
@@ -295,15 +296,10 @@
     c.innerHTML =
       '<div id="' + ROOT_ID + '">' +
         '<h3 class="common-tab-title">Сохранение загрузок</h3>' +
-        '<div class="dlf-intro">По умолчанию все файлы сохраняются в «Загрузки». Включите нужные типы и выберите папку.</div>' +
-        '<div class="dlf-hint">Тип с включённой папкой работает так: файлы этого типа идут только в неё, в «Загрузки» не дублируются. ' +
-          (window.LifeTrackerNative ? 'Android 11 и новее не даёт выбрать саму папку «Загрузки» и корень памяти, но подпапки (например, «Загрузки/Книги») выбрать можно. ' : '') +
-          'Правила действуют на всё, что приложение сохраняет само: скачанные файлы, файлы со вкладок-инструментов (например, zip заметок)' + (window.LifeTrackerNative ? ', обновления' : '') + '.</div>' +
+        
         rows +
         '<div class="dlf-h">Свои форматы</div>' +
-        '<div class="dlf-hint">Формат → папка. Свои форматы главнее категорий; если подходит несколько правил, побеждает самое длинное окончание: ' +
-          '«fb2.zip» главнее «zip». Значит, «zip» как свой формат заберёт и «книга.fb2.zip», пока нет правила «fb2.zip». ' +
-          'Файл без расширения идёт в «Всё остальное» или в «Загрузки». Правил — не больше ' + esc(st.maxRules || 50) + '.</div>' +
+        
         rules +
         '<div class="dlf-add"><input type="text" id="dlFoldersAddInput" maxlength="' + esc(st.maxFormatLen || 16) + '" placeholder="Формат, например zip или fb2.zip" autocomplete="off" autocapitalize="off" spellcheck="false">' +
           '<button type="button" class="dlf-btn main" data-act="add">Добавить формат</button></div>' +
