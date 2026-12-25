@@ -1,3 +1,4 @@
+// Версия: 3.0 (25.12) — метод dnsTest. Откат: bridge.rs 2.0.
 // Версия: 2.0 (25.12) — методы dnsApply, dnsReset, dnsState (dns.rs). Откат: bridge.rs 1.3.
 // Версия: 1.3 (24.12) — метод setThemeColor: без белой вспышки в тёмной теме: фон WebView сайта берёт цвет темы. Откат: bridge.rs 1.2.
 // Версия: 1.2 (21.12)
@@ -153,6 +154,10 @@ pub fn dispatch(call: &Call, shell_info: &Value) -> Outcome {
         }
         "dnsReset" => {
             crate::dns::run(crate::dns::reset_script());
+            Outcome { result: Ok(json!(true)), effect: Effect::None }
+        }
+        "dnsTest" => {
+            crate::dns::test();
             Outcome { result: Ok(json!(true)), effect: Effect::None }
         }
         "dnsState" => Outcome { result: Ok(json!(crate::dns::state())), effect: Effect::None },

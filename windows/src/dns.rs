@@ -1,3 +1,5 @@
+// Версия: 2.0 (25.12) — проверка NextDNS внутри программы (test). Откат: dns.rs 1.1.
+// Версия: 1.1 (25.12) — DoH включается на самом адаптере (DohFlags в реестре): без этого запросы шли открытым UDP. Откат: dns.rs 1.0.
 // Версия: 1.0 (25.12) — настройка DNS по HTTPS из вкладки «DNS» (dns.js). Нужны права администратора: Windows спросит подтверждение (UAC).
 use serde_json::Value;
 use std::net::IpAddr;
@@ -5,7 +7,7 @@ use std::process::Command;
 use std::sync::Mutex;
 
 static STATE: Mutex<String> = Mutex::new(String::new());
-const BUSY: &str = "Применяю…";
+const BUSY: &str = "Подождите…";
 
 pub fn state() -> String {
     STATE.lock().unwrap_or_else(|e| e.into_inner()).clone()
@@ -45,6 +47,11 @@ pub fn apply_script(v: &Value) -> Result<String, String> {
         let opts = format!("-ServerAddress '{ip}' -DohTemplate '{doh}' -AllowFallbackToUdp $False -AutoUpgrade $True");
         s += &format!("if (Get-DnsClientDohServerAddress | Where-Object ServerAddress -eq '{ip}') {{ Set-DnsClientDohServerAddress {opts} }} else {{ Add-DnsClientDohServerAddress {opts} }}\n");
     }
+    // Одних командлетов мало: Windows 11 шифрует запросы адаптера, только если для каждого адреса есть DohFlags.
+    for ip in &ips {
+        let branch = if ip.contains(':') { "Doh6" } else { "Doh" };
+        s += &format!("foreach ($a in $ad) {{ $k = \"HKLM:\\SYSTEM\\CurrentControlSet\\Services\\Dnscache\\InterfaceSpecificParameters\\$($a.InterfaceGuid)\\DohInterfaceSettings\\{branch}\\{ip}\"; New-Item -Path $k -Force | Out-Null; New-ItemProperty -Path $k -Name DohFlags -Value 1 -PropertyType QWord -Force | Out-Null }}\n");
+    }
     let list = ips.iter().map(|i| format!("'{i}'")).collect::<Vec<_>>().join(",");
     s += &format!("foreach ($a in $ad) {{ Set-DnsClientServerAddress -InterfaceIndex $a.ifIndex -ServerAddresses @({list}) }}\n");
     Ok(s + TAIL)
@@ -66,6 +73,22 @@ fn encode(s: &str) -> String {
         }
     }
     out
+}
+
+/// Спрашивает test.nextdns.io через системный DNS Windows и кладёт ответ в состояние вкладки.
+pub fn test() {
+    if state() == BUSY {
+        return;
+    }
+    set_state(BUSY);
+    std::thread::spawn(|| {
+        let answer = ureq::get("https://test.nextdns.io")
+            .timeout(std::time::Duration::from_secs(15))
+            .call()
+            .ok()
+            .and_then(|r| r.into_string().ok());
+        set_state(answer.as_deref().unwrap_or("Нет ответа от test.nextdns.io."));
+    });
 }
 
 /// Запускает сценарий от администратора в отдельном потоке, чтобы окно не зависало.
@@ -103,6 +126,9 @@ mod tests {
     #[test]
     fn script_checks_input() {
         let ok = apply_script(&json!({"v4a":"192.0.2.1","v6a":"2001:db8::1","doh":"https://dns.example/abc"})).unwrap();
+        assert!(ok.contains(r"DohInterfaceSettings\Doh\192.0.2.1"));
+        assert!(ok.contains(r"DohInterfaceSettings\Doh6\2001:db8::1"));
+        assert!(ok.find("DohFlags") < ok.find("-ServerAddresses"));
         assert!(ok.contains("-ServerAddresses @('192.0.2.1','2001:db8::1')"));
         assert!(apply_script(&json!({"v4a":"1.1.1.1","doh":"https://x'; calc"})).is_err());
         assert!(apply_script(&json!({"v4a":"calc","doh":"https://dns.example/a"})).is_err());
