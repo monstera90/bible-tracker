@@ -1,3 +1,5 @@
+// Версия: 2.5 (25.12) — уход с вкладки и возврат не сбивают место на странице: спрятанная вкладка не меняет ширину (при «Обрезке полей»),
+// прокрутка запоминается при уходе и возвращается при показе. Откат: usertabs.rs 2.4.
 // Версия: 2.4 (25.12) — блокировка рекламных доменов плеера на уровне WebView2 (adblock.rs). Откат: usertabs.rs 2.3.
 // Версия: 2.3 (24.12) — тёмная «шторка» на время загрузки сайта (holes::curtain_script). Откат: usertabs.rs 2.2.
 // Версия: 2.2 (24.12) — без белой вспышки в тёмной теме: фон WebView сайта берёт цвет темы. Откат: usertabs.rs 2.1.
@@ -68,6 +70,43 @@ document.addEventListener("click", function (e) {
   var a = e.target && e.target.closest ? e.target.closest("a[target=_blank]") : null;
   if (a && !e.defaultPrevented && /^https:\/\//i.test(a.href)) { e.preventDefault(); location.href = a.href; }
 }, false);
+"#;
+
+/// Уход с вкладки: запомнить прокрутку страницы и прокручиваемых блоков (страница не выгружается, ссылки на блоки живы).
+const SAVE_PLACE: &str = r#"
+(function () {
+  try {
+    var d = document.scrollingElement || document.documentElement, all = document.querySelectorAll("*"), list = [];
+    for (var i = 0; i < all.length && list.length < 50; i++) {
+      var e = all[i];
+      if (e !== d && (e.scrollTop || e.scrollLeft)) list.push([e, e.scrollLeft, e.scrollTop]);
+    }
+    window.__ltPlace = { url: location.href, w: innerWidth, x: scrollX, y: scrollY, list: list };
+  } catch (e) {}
+})();
+"#;
+
+/// Возврат на вкладку: вернуть прокрутку. Несколько попыток — новый размер доходит до страницы не сразу. Прекращается, как только
+/// человек сам что-то сделал; если сменились адрес или ширина (окно приложения изменили), прокрутка не трогается.
+const RESTORE_PLACE: &str = r#"
+(function () {
+  try {
+    var p = window.__ltPlace;
+    if (!p) return;
+    window.__ltPlace = null;
+    var stop = false, events = ["wheel", "pointerdown", "keydown", "touchstart"];
+    var off = function () { stop = true; };
+    events.forEach(function (n) { addEventListener(n, off, true); });
+    var put = function (t, x, y) { t.scrollTo({ left: x, top: y, behavior: "instant" }); };
+    var go = function () {
+      if (stop || location.href !== p.url || Math.abs(innerWidth - p.w) > 1) return;
+      put(window, p.x, p.y);
+      p.list.forEach(function (i) { if (i[0].isConnected) put(i[0], i[1], i[2]); });
+    };
+    [0, 100, 300, 600].forEach(function (ms) { setTimeout(go, ms); });
+    setTimeout(function () { events.forEach(function (n) { removeEventListener(n, off, true); }); }, 700);
+  } catch (e) {}
+})();
 "#;
 
 /// Мост для страницы приложения. Методы, которых здесь нет, usertabs.js проверяет через typeof и соответствующие настройки не показывает.
@@ -395,6 +434,7 @@ impl UtabBridge {
             shared: Arc::clone(&self.shared),
             current: None,
             rect: None,
+            scale: 1.0,
             holes: Vec::new(),
             send: Arc::clone(&self.send),
             full: false,
@@ -425,6 +465,8 @@ pub struct Panel {
     shared: Arc<Shared>,
     current: Option<String>,
     rect: Option<Rect>,
+    /// Масштаб экрана при последнем показе: нужен, чтобы спрятать вкладку, не меняя её ширину.
+    scale: f64,
     holes: Vec<Hole>,
     send: Arc<dyn Fn(Cmd) + Send + Sync>,
     /// Текущая вкладка просит полный экран.
@@ -639,18 +681,23 @@ impl Panel {
         self.full_size = None;
         let Some(id) = self.current.take() else { return };
         self.poll(&id);
+        self.eval(&id, SAVE_PLACE);
         if self.is_floating(&id) {
             return;
         }
         if let (Some(v), Some(r)) = (self.views.get(&id), self.rect) {
-            let _ = v.set_bounds(to_wry(offscreen(r)));
+            // та же ширина, что на экране (с «Обрезкой полей»): иначе страница перестраивается и место на ней сбивается
+            let c = (self.shared.opts(&id).trim * self.scale).round();
+            let _ = v.set_bounds(to_wry(offscreen(Rect { x: r.x - c, w: r.w + c * 2.0, ..r })));
         }
     }
 
     fn show(&mut self, window: &tao::window::Window, id: String, home: &str, r: Rect) {
-        if self.current.as_deref() != Some(id.as_str()) {
+        let returning = self.current.as_deref() != Some(id.as_str());
+        if returning {
             self.hide();
         }
+        self.scale = window.scale_factor();
         self.current = Some(id.clone());
         self.rect = Some(r);
         if let Some(v) = self.views.get(&id) {
@@ -659,6 +706,9 @@ impl Panel {
             if self.full_size.is_none() {
                 let _ = v.set_bounds(to_wry(self.place(window, &id, r)));
                 self.cut(window);
+            }
+            if returning {
+                let _ = v.evaluate_script(RESTORE_PLACE);
             }
             return;
         }
