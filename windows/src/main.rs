@@ -45,6 +45,7 @@ mod icon;
 mod agent_schedule;
 mod assets;
 mod autocommit;
+mod battery;
 mod bridge;
 mod claude;
 mod claude_files;

@@ -2554,6 +2554,28 @@ class NativeBridge(private val activity: MainActivity) {
         return DownloadFolders.removeRule(activity.applicationContext, ext)
     }
 
+    // ---------- карточки заряда на вкладке «Карточки предметов» ----------
+
+    /** JSON заряда телефона и Bluetooth-устройств ([QrBattery.snapshot]). Версию моста не меняет — страница проверяет наличие метода. */
+    @JavascriptInterface
+    fun batteryState(): String {
+        if (!activity.pageTrusted) return "{}"
+        return try {
+            val app = activity.applicationContext
+            QrBattery.register(app) // заряд устройства приходит вещанием — приёмник нужен и без виджета
+            QrBattery.snapshot(app).toString()
+        } catch (e: Exception) {
+            "{}"
+        }
+    }
+
+    /** Запросить доступ «Устройства поблизости» (Android 12+) — по нажатию на карточку заряда. */
+    @JavascriptInterface
+    fun batteryAskPermission() {
+        if (!activity.pageTrusted) return
+        activity.runOnUiThread { activity.requestBluetoothForWidget() }
+    }
+
     // ---------- виджеты «Стопка QR-карточек» (мост ≥31) ----------
 
     /** Страница присылает все виджеты конструктора и картинки лиц карточек (widgets.js). true — принято. */

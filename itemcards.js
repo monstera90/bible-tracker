@@ -1,5 +1,6 @@
 /* ===========================================================================
    itemcards.js
+   Версия: 60.0 (25.12) — структурная правка: карточки заряда на вкладке: «Заряд аккумулятора» (`battery`: устройство и наушники) и «Заряд устройств» (`battery2`: устройство и до трёх Bluetooth-устройств). Лицо — то же, что в виджете (QrBattery.kt), рисуется здесь; данные: Android — `LifeTrackerNative.batteryState`, Windows — `LifeTrackerWin.call("getBattery")` (battery.rs), браузер — `navigator.getBattery`. QR-кода нет. Откат: itemcards.js 59.0.
    Версия: 59.0 (24.12) — Windows и браузер: нажатие на идущий таймер — пауза, на паузе — продолжить, правая кнопка мыши — отменить. Откат: itemcards.js 58.4.
    Версия: 58.4 (21.12) — Windows-клиент и браузер: запущенный таймер виден на самой карточке (отсчёт «М:СС» раз в секунду). Острова там нет, и до конца минуты лицо не менялось — казалось, что таймер не запускается. В Android — по-прежнему минуты. Откат: itemcards.js 58.3.
    Версия: 58.4 (24.12) — Windows: скрытый таймер помечается в хранилище, остров его не показывает.
@@ -475,6 +476,124 @@ var PENDING_CLIMB_KEY = "pendingScanClimb_v1"; // очередь «окно яр
       ".habit-scan-note{position:absolute;left:0;right:0;bottom:9%;text-align:center;color:#fff;font-size:18px;font-weight:700;text-shadow:0 1px 4px rgba(0,0,0,.7);pointer-events:none;padding:0 16px;}";
     document.head.appendChild(st);
   }
+  // ---------- карточки заряда: лицо как в виджете (QrBattery.kt), числа — проценты ширины карточки ----------
+  var BATTERY_TITLES = { battery: "Заряд аккумулятора", battery2: "Заряд устройств" };
+  function isBatteryType(t){ return t === "battery" || t === "battery2"; }
+  var batteryData = null, batteryTimer = null, batteryBusy = false;
+  var BAT_FILL = ' fill="#fff" stroke="none"';
+  function batRect(x, y, w, h, r, extra){ return '<rect x="' + x + '" y="' + y + '" width="' + w + '" height="' + h + '" rx="' + r + '"' + (extra || "") + '/>'; }
+  function batDot(x, y, r){ return '<circle cx="' + x + '" cy="' + y + '" r="' + r + '"' + BAT_FILL + '/>'; }
+  function batPath(d){ return '<path d="' + d + '"/>'; }
+  function batteryIcon(kind){
+    var s, i;
+    if(kind === "headphones") return batPath("M-4.87 .63A4.87 4.87 0 0 1 4.87 .63M-4.87 .63V2.8M4.87 .63V2.8") + batRect(-4.87, 1.31, 2.98, 4.17, 1.49) + batRect(1.89, 1.31, 2.98, 4.17, 1.49);
+    if(kind === "watch") return batRect(-3.2, -3.4, 6.4, 6.8, 1.4) + batRect(-1.7, -5.8, 3.4, 2.4, .8) + batRect(-1.7, 3.4, 3.4, 2.4, .8);
+    if(kind === "speaker") return batRect(-3.5, -5.5, 7, 11, 1.6) + batDot(0, -3, .9) + '<circle cx="0" cy="1.8" r="2.2"/>';
+    if(kind === "earbuds") return '<circle cx="-2.8" cy="-1.4" r="1.8"/><circle cx="2.8" cy="-1.4" r="1.8"/>' + batPath("M-4.4 -1.4V4M4.4 -1.4V4");
+    if(kind === "keyboard"){ s = batRect(-5.2, -3, 10.4, 6, .8) + batPath("M-2.6 1.5H2.6"); for(i = -2; i <= 2; i++) s += batDot(i * 1.6, -1.5, .45) + batDot(i * 1.6, -.3, .45); return s; }
+    if(kind === "laptop") return batRect(-3.6, -4, 7.2, 5.6, .6) + batPath("M-5 3.4H5");
+    if(kind === "desktop") return batRect(-5, -4.2, 10, 6.8, .8) + batPath("M0 2.6V4.4M-2.4 4.4H2.4");
+    if(kind === "tablet") return batRect(-5.8, -4.2, 11.6, 8.4, 1) + batDot(4.6, 0, .5);
+    if(kind === "shutter") return '<circle cx="0" cy="0" r="4"/>' + batDot(0, 0, 2.2);
+    if(kind === "generic") return batPath("M-2.8 -2.6L2.8 2.6L0 5.4V-5.4L2.8 -2.6L-2.8 2.6");
+    if(kind === "phone") return batRect(-3.67, -4.9, 7.34, 10.94, 1.27) + batRect(-1.2, -5.3, 2.4, 1.63, .63, BAT_FILL) + batDot(0, 3.73, .64);
+    return "";
+  }
+  // кольцо заряда (pct < 0 — только дорожка) и значок внутри
+  function batteryRing(cx, cy, pct, kind){
+    var at = 'cx="' + cx + '" cy="' + cy + '" r="18.95" fill="none" stroke="#fff" stroke-width="2.12"';
+    var s = '<circle ' + at + ' stroke-opacity="0.35"/>';
+    if(pct >= 100) s += '<circle ' + at + '/>';
+    else if(pct > 0) s += '<circle ' + at + ' stroke-linecap="round" pathLength="100" stroke-dasharray="' + pct + ' 100" transform="rotate(-90 ' + cx + ' ' + cy + ')"/>';
+    return s + '<g transform="translate(' + cx + ' ' + cy + ') scale(1.5)" fill="none" stroke="#fff" stroke-width="0.84" stroke-linecap="round" stroke-linejoin="round">' + batteryIcon(kind) + '</g>';
+  }
+  function batteryColumn(cx, pct, kind, name){
+    var t = ' x="' + cx + '" text-anchor="middle" fill="#fff"';
+    return batteryRing(cx, 31, pct, kind) +
+      '<text' + t + ' y="58.2" font-size="5.11" font-family="sans-serif">Заряд</text>' +
+      '<text' + t + ' y="66.7" font-size="6.5" font-weight="700" font-family="serif">' + name + '</text>' +
+      '<text' + t + ' y="85.7" font-size="16" font-weight="900" font-family="sans-serif"' + (pct >= 100 ? ' textLength="41" lengthAdjust="spacingAndGlyphs"' : '') + '>' + (pct < 0 ? "--%" : pct + "%") + '</text>';
+  }
+  function batterySvgInner(type){
+    var d = batteryData || {};
+    var self = d.kind === "laptop" || d.kind === "desktop" ? d.kind : "phone";
+    var name = self === "laptop" ? "Ноутбук" : (self === "desktop" ? "Компьютер" : "Телефон");
+    var level = typeof d.phone === "number" ? d.phone : -1;
+    if(type === "battery"){
+      var hp = typeof d.hp === "number" ? d.hp : -1;
+      if(hp === -1) return batteryColumn(50, level, self, name);
+      return batteryColumn(26.8, level, self, name) + batteryColumn(73.2, hp, "headphones", "Наушники");
+    }
+    var list = [{ icon: self, level: level }].concat(d.devices || []), s = "";
+    for(var i = 0; i < 4; i++){
+      var dev = list[i];
+      s += batteryRing(i % 2 === 0 ? 26.8 : 73.2, i < 2 ? 31 : 74, dev ? dev.level : -1, dev ? dev.icon : "");
+    }
+    return s;
+  }
+  function batteryFaceHtml(c){
+    return '<svg class="item-card-timer-svg item-card-battery-svg" viewBox="0 0 100 102" data-id="' + escapeHtml(c.id) + '" data-type="' + c.type + '" aria-hidden="true">' + batterySvgInner(c.type) + '</svg>';
+  }
+  // низкий заряд (пороги QrPriority.kt: 30 % и 20 %) — оранжевый / красный вместо цвета карточки
+  function batteryAlertColor(){
+    var d = batteryData;
+    if(!d) return "";
+    var low = -1;
+    [d.phone, d.hp].concat((d.devices || []).map(function(x){ return x.level; })).forEach(function(v){
+      if(typeof v === "number" && v >= 0 && (low < 0 || v < low)) low = v;
+    });
+    return low < 0 || low > 30 ? "" : (low <= 20 ? "#ff0000" : "#ef6c00");
+  }
+  function paintBattery(){
+    var nodes = document.querySelectorAll(".item-card-battery-svg");
+    var alert = batteryAlertColor();
+    for(var i = 0; i < nodes.length; i++){
+      var svg = nodes[i], type = svg.getAttribute("data-type"), inner = batterySvgInner(type);
+      if(svg.batteryInner !== inner){ svg.batteryInner = inner; svg.innerHTML = inner; }
+      var card = svg.closest ? svg.closest(".item-card") : null;
+      var c = findCard(svg.getAttribute("data-id"));
+      if(card && c){
+        var hex = alert || effColor(c);
+        card.style.background = hex;
+        card.style.setProperty("--card-shade", cardShade(hex));
+      }
+    }
+    return nodes.length;
+  }
+  function readBattery(done){
+    try{
+      var nat = window.LifeTrackerNative;
+      if(nat && typeof nat.batteryState === "function"){ done(JSON.parse(nat.batteryState() || "{}")); return; }
+      if(window.LifeTrackerWin){ window.LifeTrackerWin.call("getBattery").then(done, function(){ done(null); }); return; }
+      if(navigator.getBattery){
+        navigator.getBattery().then(function(b){ done({ ready: true, kind: "phone", phone: Math.round(b.level * 100), hp: -1, devices: [] }); }, function(){ done(null); });
+        return;
+      }
+    }catch(e){}
+    done(null);
+  }
+  // обновляет все карточки заряда на странице; пока они есть — раз в 10 с (пока Windows собирает первые данные — через 1,5 с)
+  function syncBatteryView(){
+    if(batteryTimer){ clearTimeout(batteryTimer); batteryTimer = null; }
+    if(!paintBattery() || batteryBusy) return;
+    if(document.hidden){ batteryTimer = setTimeout(syncBatteryView, 10000); return; }
+    batteryBusy = true;
+    readBattery(function(d){
+      batteryBusy = false;
+      if(d && d.ready) batteryData = d;
+      if(batteryTimer) clearTimeout(batteryTimer);
+      batteryTimer = paintBattery() ? setTimeout(syncBatteryView, d && d.ready === false ? 1500 : 10000) : null;
+    });
+  }
+  // нажатие на карточку: обновить сейчас; на Android 12+ без доступа к Bluetooth — запросить его
+  function batteryTap(){
+    try{
+      var nat = window.LifeTrackerNative;
+      if(batteryData && batteryData.perm && nat && typeof nat.batteryAskPermission === "function") nat.batteryAskPermission();
+    }catch(e){}
+    syncBatteryView();
+  }
+
   function isSingletonCard(c){ return !!c && (c.type === "datenote" || c.type === "reminder"); }
   // «+ к высоте»: метры карточки (целое 1…CLIMB_MAX), 0 — не задано
   function climbMeters(c){ var n = Math.floor(Number(c && c.meters) || 0); return n >= 1 && n <= CLIMB_MAX ? n : 0; }
@@ -482,6 +601,7 @@ var PENDING_CLIMB_KEY = "pendingScanClimb_v1"; // очередь «окно яр
     if(c.type === "climb") return c.title || ("+ " + climbMeters(c) + " м");
     if(c.type === "datenote") return DATENOTE_TITLE;
     if(c.type === "reminder") return REMINDER_TITLE;
+    if(isBatteryType(c.type)) return BATTERY_TITLES[c.type];
     return c.title || "";
   }
   // вкладки задач, куда можно положить задачу: [{key,title,svg}] — список и пиктограммы отдаёт my.js (в scan.html их нет)
@@ -549,7 +669,7 @@ var PENDING_CLIMB_KEY = "pendingScanClimb_v1"; // очередь «окно яр
   // запись карточки в том виде, как она ходит между устройствами (и проверка пришедшей из облака)
   function cloudShape(r){
     if(!r || typeof r.id !== "string" || !/^[A-Za-z0-9]{4,32}$/.test(r.id)) return null;
-    if(r.type !== "timer" && r.type !== "alarm" && r.type !== "item" && r.type !== "task" && r.type !== "datenote" && r.type !== "reminder" && r.type !== "habit" && r.type !== "remind" && r.type !== "weather" && r.type !== "combo" && r.type !== "climb" && r.type !== "pomodoro") return null;
+    if(r.type !== "timer" && r.type !== "alarm" && r.type !== "item" && r.type !== "task" && r.type !== "datenote" && r.type !== "reminder" && r.type !== "habit" && r.type !== "remind" && r.type !== "weather" && r.type !== "combo" && r.type !== "climb" && r.type !== "pomodoro" && !isBatteryType(r.type)) return null;
     var o = {
       id: r.id,
       type: r.type,
@@ -817,6 +937,7 @@ var PENDING_CLIMB_KEY = "pendingScanClimb_v1"; // очередь «окно яр
     { key: "habit", label: "Привычки" },
     { key: "remind", label: "Напоминания" },
     { key: "combo", label: "Комбинированные" },
+    { key: "battery", label: "Заряд" },
     { key: "fav", label: "Избранное" }
   ];
   var cardFilter = null;
@@ -836,6 +957,7 @@ var PENDING_CLIMB_KEY = "pendingScanClimb_v1"; // очередь «окно яр
     f = f || getFilter();
     if(f === "all") return true;
     if(f === "fav") return !!c.fav;
+    if(f === "battery") return isBatteryType(c.type);
     return c.type === f;
   }
   // «Показать/скрыть скрытые»: глаз — показаны все карточки, перечёркнутый глаз — карточки с признаком `hidden` не показываются
@@ -1134,6 +1256,9 @@ var PENDING_CLIMB_KEY = "pendingScanClimb_v1"; // очередь «окно яр
     if(c.type === "alarm"){ // лицо как у карточки «Будильники» в виджете; тап заводит и выключает (onCardTap); название в svg, скрытый .item-card-title нужен коду, что подставляет название
       return '<div class="item-card-title" style="display:none;"></div>' + alarmFaceHtml(c);
     }
+    if(isBatteryType(c.type)){ // кольца заряда, как на карточках «Заряд» в виджете
+      return '<div class="item-card-title" style="display:none;"></div>' + batteryFaceHtml(c);
+    }
     if(c.type === "weather"){ // значок погоды и название города
       return '<div class="item-card-icon">' + iconSvg(c.icon || "weather") + '</div>' +
         '<div class="item-card-title"></div>'; // погода показывается нажатием на саму карточку
@@ -1181,6 +1306,10 @@ var PENDING_CLIMB_KEY = "pendingScanClimb_v1"; // очередь «окно яр
     var hasDateNote = cards.some(function(c){ return c.type === "datenote"; });
     // «Напоминалка» — тоже одна на приложение, по тому же правилу
     var hasReminder = cards.some(function(c){ return c.type === "reminder"; });
+    // карточки заряда — тоже по одной каждого вида
+    var batteryButtons = ["battery", "battery2"].filter(function(t){ return !cards.some(function(c){ return c.type === t; }); }).map(function(t){
+      return '<button type="button" class="workbooks-run-btn" data-type="' + t + '">' + BATTERY_TITLES[t] + '</button>';
+    }).join('');
     html += '<div class="item-type-menu" id="itemTypeMenu" style="display:none;">' +
       '<button type="button" class="workbooks-run-btn" data-type="timer">Таймер</button>' +
       '<button type="button" class="workbooks-run-btn" data-type="htimer">Скрытый таймер</button>' +
@@ -1196,6 +1325,7 @@ var PENDING_CLIMB_KEY = "pendingScanClimb_v1"; // очередь «окно яр
       '<button type="button" class="workbooks-run-btn" data-type="remind">Напоминание</button>' +
       (hasDateNote ? '' : '<button type="button" class="workbooks-run-btn" data-type="datenote">' + DATENOTE_TITLE + '</button>') +
       (hasReminder ? '' : '<button type="button" class="workbooks-run-btn" data-type="reminder">' + REMINDER_TITLE + '</button>') +
+      batteryButtons +
     '</div>';
     var showPdf = !isAndroid5();
     if(showPdf){
@@ -1258,7 +1388,7 @@ var PENDING_CLIMB_KEY = "pendingScanClimb_v1"; // очередь «окно яр
           // тап по карточке = «Пуск» (скан кода), поэтому правка формы — только этой кнопкой (появляется по долгому нажатию, тот же стиль, что у глаза)
           '<button type="button" class="mdeditor-share-btn item-card-edit-btn' + (revealed ? " visible" : "") + '" title="Редактировать">' + PENCIL_ICON_SVG + '</button>' +
           // QR-код на обороте: раньше открывался двойным тапом, теперь — этой кнопкой (у «Напоминания» кода нет)
-          (c.type !== "remind" ? '<button type="button" class="mdeditor-share-btn item-card-qr-btn' + (revealed ? " visible" : "") + '" title="Показать QR-код">' + QR_ICON_SVG + '</button>' : '') +
+          (c.type !== "remind" && !isBatteryType(c.type) ? '<button type="button" class="mdeditor-share-btn item-card-qr-btn' + (revealed ? " visible" : "") + '" title="Показать QR-код">' + QR_ICON_SVG + '</button>' : '') +
           // привычка: график отметок (карта дней) открывается отсюда — тап по карточке теперь отмечает день, других путей к графику нет
           // «Мой дневник»: схема дней, когда написана заметка дня (openDatedNotesMap)
           ((c.type === "habit" || c.type === "datenote") ? '<button type="button" class="mdeditor-share-btn item-card-chart-btn' + (revealed ? " visible" : "") + '" title="' + (c.type === "habit" ? "График отметок" : "Схема заметок") + '">' + CHART_ICON_SVG + '</button>' : '') +
@@ -1271,6 +1401,7 @@ var PENDING_CLIMB_KEY = "pendingScanClimb_v1"; // очередь «окно яр
     bindGrid(grid);
     syncTimersView();
     syncAlarmsView();
+    syncBatteryView();
     bindFab(tab);
     if(flippedId && findCard(flippedId)) flipCard(flippedId, true, true); else flippedId = null;
   }
@@ -1659,7 +1790,7 @@ var PENDING_CLIMB_KEY = "pendingScanClimb_v1"; // очередь «окно яр
       if(e.target.closest(".item-card-qr-btn")){ hideRevealed(); if(flippedId && flippedId !== id) unflipAny(); flipCard(id, true); return; } // QR на обороте (бывший двойной тап); тап по обороту — назад
       if(e.target.closest(".item-card-chart-btn")){ hideRevealed(); if(c.type === "datenote") openDatedNotesMap(c.id); else openHabitMap(c.id); return; } // график отметок привычки / схема заметок «Мой дневник»
       if(e.target.closest(".mdeditor-delete-btn")){
-        openAppConfirmBar("Удалить карточку «" + (c.title || "без названия") + "»?" + (c.type === "remind" ? " Напоминание будет отменено." : " QR-код перестанет работать."), function(){
+        openAppConfirmBar("Удалить карточку «" + (c.title || "без названия") + "»?" + (c.type === "remind" ? " Напоминание будет отменено." : (isBatteryType(c.type) ? "" : " QR-код перестанет работать.")), function(){
           deleteCard(c.id);
         }, { anchorEl: e.target.closest(".mdeditor-delete-btn") });
         return;
@@ -1743,6 +1874,7 @@ var PENDING_CLIMB_KEY = "pendingScanClimb_v1"; // очередь «окно яр
     syncTimersView();
   }
   function onCardTap(c){
+    if(isBatteryType(c.type)){ batteryTap(); return; }
     if(c.type === "pomodoro"){ notifyWidgetFired(c); pomodoroTap(c); return; }
     if(c.type === "habit"){ habitTap(c); return; } // привычка — как в виджете: одно нажатие открывает карту дней (отметка — нажатием на день), два подряд отмечают сегодня; скан кода по-прежнему отмечает сегодня
     if(c.type === "alarm" && alarmSupported()){ // будильник — как в виджете: не заведён — заводим (одним или двумя нажатиями); заведён — одно нажатие заглушает звонок (повторы остаются), два подряд выключают совсем; лицо меняет надпись «Не заведён» ↔ «Заведён»
@@ -1783,7 +1915,7 @@ var PENDING_CLIMB_KEY = "pendingScanClimb_v1"; // очередь «окно яр
   function exportPdf(perPage){
     if(pdfBusy) return;
     var allCards = loadCards();
-    var cards = allCards.filter(function(c){ return !c.hidden && c.type !== "remind"; }); // скрытые и «Напоминания» (кода нет) в PDF не попадают
+    var cards = allCards.filter(function(c){ return !c.hidden && c.type !== "remind" && !isBatteryType(c.type); }); // скрытые, «Напоминания» и карточки заряда (кода нет) в PDF не попадают
     if(!cards.length){ (window.ltSay || window.alert.bind(window))(allCards.length ? "Все карточки скрыты — PDF собирать не из чего." : "Карточек пока нет — PDF собирать не из чего."); return; }
     if(!window.CardPdf){ (window.ltSay || window.alert.bind(window))("Модуль PDF не загружен."); return; }
     var menu = document.getElementById("itemPdfMenu");
@@ -2003,7 +2135,7 @@ var PENDING_CLIMB_KEY = "pendingScanClimb_v1"; // очередь «окно яр
   }
 
   // ---------- форма создания / правки ----------
-  var TYPE_LABEL = { timer: "Таймер", pomodoro: "Помодоро", alarm: "Будильник", weather: "Погода", climb: "+ к высоте", htimer: "Скрытый таймер", stimer: "Общий таймер", item: "Предмет", task: "Создавать задачу", habit: "Привычка", datenote: DATENOTE_TITLE, reminder: REMINDER_TITLE, remind: "Напоминание", combo: "Комбинированный" };
+  var TYPE_LABEL = { battery: "Заряд аккумулятора", battery2: "Заряд устройств", timer: "Таймер", pomodoro: "Помодоро", alarm: "Будильник", weather: "Погода", climb: "+ к высоте", htimer: "Скрытый таймер", stimer: "Общий таймер", item: "Предмет", task: "Создавать задачу", habit: "Привычка", datenote: DATENOTE_TITLE, reminder: REMINDER_TITLE, remind: "Напоминание", combo: "Комбинированный" };
   // выбор цвета карточки (необязательный, у любого типа): разметка и привязка; сиреневый квадрат — цвет по умолчанию (пустое значение)
   function colorPaletteHtml(type, domId){
     var h = '<div class="item-form-hint">' + (type === "habit"
@@ -2069,7 +2201,7 @@ var PENDING_CLIMB_KEY = "pendingScanClimb_v1"; // очередь «окно яр
     var isShared = (type === "stimer") || !!(card && card.shared && card.type === "timer");    // «Общий таймер»: форма как у таймера
     if(type === "htimer" || type === "stimer") type = "timer";
     var colorKey = isShared ? "stimer" : (hideIsland ? "htimer" : type); // цвет по умолчанию запоминается отдельно для скрытых и общих таймеров
-    var isSingle = (type === "datenote" || type === "reminder"); // «Мой дневник» и «Напоминалка»: в форме только цвет
+    var isSingle = (type === "datenote" || type === "reminder" || isBatteryType(type)); // «Мой дневник», «Напоминалка» и заряд: в форме только цвет
     var data = card ? JSON.parse(JSON.stringify(card)) : {
       type: type, title: isSingle ? TYPE_LABEL[type] : "", icon: DEFAULT_ICON[type] || "", date: isSingle ? "" : todayIso(), seconds: 0
     };
@@ -4103,11 +4235,11 @@ var PENDING_CLIMB_KEY = "pendingScanClimb_v1"; // очередь «окно яр
   }
   // Будильники и привычки в стопку виджета по одному не выбираются: их показывают одна карточка по галочке «Показывать будильники» (widgetAlarmList) и карточки по галочке «Отображать карточки привычек» (widgetHabitList)
   function widgetFilterList(){
-    return FILTERS.filter(function(f){ return f.key !== "remind" && f.key !== "alarm" && f.key !== "habit"; }).map(function(f){ return { key: f.key, label: f.label }; });
+    return FILTERS.filter(function(f){ return f.key !== "remind" && f.key !== "alarm" && f.key !== "habit" && f.key !== "battery"; }).map(function(f){ return { key: f.key, label: f.label }; });
   }
   function widgetCardList(filterKey){
     reloadCards();
-    return loadCards().filter(function(c){ return c.type !== "remind" && c.type !== "alarm" && c.type !== "habit" && cardMatchesFilter(c, filterKey || "all"); }).map(widgetFace);
+    return loadCards().filter(function(c){ return c.type !== "remind" && c.type !== "alarm" && c.type !== "habit" && !isBatteryType(c.type) && cardMatchesFilter(c, filterKey || "all"); }).map(widgetFace);
   }
   // Все будильники пользователя (лица для карточки «Будильники» в виджете): по времени суток, затем по названию
   function widgetAlarmList(){
@@ -4148,7 +4280,7 @@ var PENDING_CLIMB_KEY = "pendingScanClimb_v1"; // очередь «окно яр
   }
 
   // ---------- карточки на «Столе» (desk.js): лицо как в сетке вкладки, без кнопок и оборота ----------
-  var DESK_TYPE_LABEL = { timer: "Таймер", pomodoro: "Помодоро", alarm: "Будильник", weather: "Погода", climb: "+ к высоте", combo: "Комбинированный", item: "Предмет", task: "Задача", habit: "Привычка", remind: "Напоминание" };
+  var DESK_TYPE_LABEL = { battery: "Заряд", battery2: "Заряд", timer: "Таймер", pomodoro: "Помодоро", alarm: "Будильник", weather: "Погода", climb: "+ к высоте", combo: "Комбинированный", item: "Предмет", task: "Задача", habit: "Привычка", remind: "Напоминание" };
   function deskTypeLabel(c){
     if(c.type === "datenote") return DATENOTE_TITLE;
     if(c.type === "reminder") return REMINDER_TITLE;
@@ -5033,7 +5165,7 @@ var PENDING_CLIMB_KEY = "pendingScanClimb_v1"; // очередь «окно яр
     todayMapBuild: todayMapBuild,
     applySizeTo: applySizeTo,
     openDiaryMap: openDiaryMap,
-    deskSyncLive: function(){ syncTimersView(); syncAlarmsView(); },
+    deskSyncLive: function(){ syncTimersView(); syncAlarmsView(); syncBatteryView(); },
     fitCardText: fitCardText,
     qrTextForId: function(id){ return QR_PREFIX + id; }
   };

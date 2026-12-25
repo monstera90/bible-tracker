@@ -1,4 +1,5 @@
 package com.app.lifetracker
+// Версия: 5.1 (25.12) — [snapshot]: данные для карточек заряда на вкладке «Карточки предметов».
 // Версия: 5.0 (19.11)
 
 import android.Manifest
@@ -553,6 +554,19 @@ object QrBattery {
         } catch (e: Throwable) {
             true
         }
+    }
+
+    /** Данные карточек заряда на вкладке: то же, что рисуют [render] и [renderMulti]. */
+    fun snapshot(ctx: Context): JSONObject {
+        val others = JSONArray()
+        for (d in devices(ctx).drop(1)) others.put(JSONObject().put("icon", d.icon).put("level", d.level))
+        return JSONObject()
+            .put("ready", true)
+            .put("kind", "phone")
+            .put("phone", phoneLevel(ctx))
+            .put("hp", headphonesLevel(ctx))
+            .put("perm", permissionMissing(ctx))
+            .put("devices", others)
     }
 
     /** Строка по кругам карточки «несколько устройств» — по ней виджет понимает, что картинку пора перерисовать. */

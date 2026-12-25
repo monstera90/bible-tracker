@@ -141,6 +141,7 @@ pub fn dispatch(call: &Call, shell_info: &Value) -> Outcome {
             set_theme_color(call.args.first().and_then(|v| v.as_str()).unwrap_or(""));
             Outcome { result: Ok(json!(true)), effect: Effect::None }
         }
+        "getBattery" => Outcome { result: Ok(crate::battery::snapshot()), effect: Effect::None },
         "getTraffic" => Outcome { result: Ok(json!(crate::traffic::snapshot())), effect: Effect::None },
         other => Outcome { result: Err(format!("метод не поддерживается на Windows: {other}")), effect: Effect::None },
     }
