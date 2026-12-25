@@ -1,3 +1,5 @@
+// Версия: 3.5 (25.12) — размер плавающего окна видео сохраняется между перезапусками: при восстановлении ширина больше не урезается до 60 %
+// высоты основного монитора. Откат: island.rs 3.4.
 // Версия: 3.4 (25.12) — вид острова как на Android: свои значки занятий, кольцо на кнопке паузы, значок слева в карточке, название на
 // капсуле, ряд значков вместо «1/2», помодоро с «+5». Откат: island.rs 3.3 и прежний island.html.
 // Версия: 3.3 (25.12) — идущий таймер и помодоро снова видны на острове: WebView2 отдаёт большие числа из страницы дробными
@@ -973,26 +975,32 @@ impl Island {
 
     /// Размер и место плавающего окна: сохранённые, по умолчанию — справа сверху.
     fn place_float(&mut self, aspect: f64) {
-        let k = self.float_win.scale_factor();
-        let mut w = self.cfg.w.max(MIN_FLOAT_W);
-        if let Some(m) = self.float_win.primary_monitor() {
-            let (sw, sh) = (m.size().width as f64 / k, m.size().height as f64 / k);
-            w = w.min(sw * 0.96).min(sh * 0.6 / aspect).max(MIN_FLOAT_W);
-        }
-        self.float_win.set_inner_size(PhysicalSize::new((w * k).round() as u32, (w * aspect * k).round() as u32));
-        let saved = self.cfg.x.zip(self.cfg.y).filter(|&(x, y)| {
-            self.float_win.available_monitors().any(|m| {
+        // монитор, на котором окно оставили; его нет (отключили) — основной
+        let found = self.cfg.x.zip(self.cfg.y).and_then(|(x, y)| {
+            let m = self.float_win.available_monitors().find(|m| {
                 let (p, s) = (m.position(), m.size());
                 x >= p.x - 50 && y >= p.y - 50 && x < p.x + s.width as i32 - 50 && y < p.y + s.height as i32 - 50
-            })
+            })?;
+            Some((m, PhysicalPosition::new(x, y)))
         });
-        let pos = saved.or_else(|| {
-            let m = self.float_win.primary_monitor()?;
-            Some((m.position().x + m.size().width as i32 - ((w + 12.0) * k) as i32, m.position().y + (96.0 * k) as i32))
-        });
-        if let Some((x, y)) = pos {
-            self.float_win.set_outer_position(PhysicalPosition::new(x, y));
+        let (monitor, saved) = match found {
+            Some((m, p)) => (Some(m), Some(p)),
+            None => (self.float_win.primary_monitor(), None),
+        };
+        let k = monitor.as_ref().map_or_else(|| self.float_win.scale_factor(), |m| m.scale_factor());
+        let mut w = self.cfg.w.max(MIN_FLOAT_W);
+        if let Some(m) = &monitor {
+            w = w.min(max_float_w(m.size().width as f64 / k, m.size().height as f64 / k, aspect));
         }
+        let pos = saved.or_else(|| {
+            let m = monitor.as_ref()?;
+            Some(PhysicalPosition::new(m.position().x + m.size().width as i32 - ((w + 12.0) * k) as i32, m.position().y + (96.0 * k) as i32))
+        });
+        // сначала место, потом размер: при переезде на монитор с другим масштабом Windows пересчитала бы размер
+        if let Some(p) = pos {
+            self.float_win.set_outer_position(p);
+        }
+        self.float_win.set_inner_size(PhysicalSize::new((w * k).round() as u32, (w * aspect * k).round() as u32));
     }
 
     fn fit_float(&self, panel: &Panel) {
@@ -1020,14 +1028,17 @@ impl Island {
                 let _ = self.float_win.drag_window();
             }
             "rzstart" => self.resize_from = self.float_win.inner_size().width as f64 / self.float_win.scale_factor(),
-            "rzend" => {
-                self.cfg.w = self.float_win.inner_size().width as f64 / self.float_win.scale_factor();
-                self.cfg.save(&self.file);
-            }
+            "rzend" => self.cfg.save(&self.file),
             _ => {
                 if let Some(k) = cmd.strip_prefix("size:").and_then(|s| s.parse::<f64>().ok()).filter(|k| k.is_finite()) {
                     let scale = self.float_win.scale_factor();
-                    let w = (self.resize_from * k).clamp(MIN_FLOAT_W, 1600.0);
+                    let max = self.float_win.current_monitor().map_or(1600.0, |m| {
+                        let s = m.size();
+                        max_float_w(s.width as f64 / scale, s.height as f64 / scale, aspect)
+                    });
+                    let w = (self.resize_from * k).clamp(MIN_FLOAT_W, max);
+                    // запоминается выбранная ширина, а не измеренная у окна; на диск — по отпусканию уголка
+                    self.cfg.w = w;
                     self.float_win.set_inner_size(PhysicalSize::new((w * scale).round() as u32, (w * aspect * scale).round() as u32));
                     self.fit_float(panel);
                 }
@@ -1416,6 +1427,11 @@ impl Island {
     pub fn shutdown(&mut self, main: &Window, panel: &mut Panel) {
         self.unfloat(main, panel, false);
     }
+}
+
+/// Самая большая ширина плавающего окна на экране `sw`×`sh` (логические пиксели): окно целиком помещается на экран.
+fn max_float_w(sw: f64, sh: f64, aspect: f64) -> f64 {
+    (sw * 0.96).min(sh * 0.92 / aspect).max(MIN_FLOAT_W)
 }
 
 /// Дождаться следующей отрисовки рабочего стола (частота монитора).

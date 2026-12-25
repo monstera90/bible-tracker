@@ -1,5 +1,6 @@
 /* ===========================================================================
    itemcards.js
+   Версия: 61.0 (25.12) — на большом экране (Windows и Android) в нижнем углу на уровне вкладок — круги со значками устройств, чей заряд известен. Откат: itemcards.js 60.0.
    Версия: 60.0 (25.12) — структурная правка: карточки заряда на вкладке: «Заряд аккумулятора» (`battery`: устройство и наушники) и «Заряд устройств» (`battery2`: устройство и до трёх Bluetooth-устройств). Лицо — то же, что в виджете (QrBattery.kt), рисуется здесь; данные: Android — `LifeTrackerNative.batteryState`, Windows — `LifeTrackerWin.call("getBattery")` (battery.rs), браузер — `navigator.getBattery`. QR-кода нет. Откат: itemcards.js 59.0.
    Версия: 59.0 (24.12) — Windows и браузер: нажатие на идущий таймер — пауза, на паузе — продолжить, правая кнопка мыши — отменить. Откат: itemcards.js 58.4.
    Версия: 58.4 (21.12) — Windows-клиент и браузер: запущенный таймер виден на самой карточке (отсчёт «М:СС» раз в секунду). Острова там нет, и до конца минуты лицо не менялось — казалось, что таймер не запускается. В Android — по-прежнему минуты. Откат: itemcards.js 58.3.
@@ -118,6 +119,128 @@
    Хранилище записей — только функции loadCards/saveCards (localStorage), чтобы потом
    подменить их на sync-engine, не трогая остальной код.
    =========================================================================== */
+
+// значки и кольцо заряда и чтение данных — общие для карточек «Заряд» и значков в углу экрана
+var BAT_FILL = ' fill="#fff" stroke="none"';
+function batRect(x, y, w, h, r, extra){ return '<rect x="' + x + '" y="' + y + '" width="' + w + '" height="' + h + '" rx="' + r + '"' + (extra || "") + '/>'; }
+function batDot(x, y, r){ return '<circle cx="' + x + '" cy="' + y + '" r="' + r + '"' + BAT_FILL + '/>'; }
+function batPath(d){ return '<path d="' + d + '"/>'; }
+function batteryIcon(kind){
+  var s, i;
+  if(kind === "headphones") return batPath("M-4.87 .63A4.87 4.87 0 0 1 4.87 .63M-4.87 .63V2.8M4.87 .63V2.8") + batRect(-4.87, 1.31, 2.98, 4.17, 1.49) + batRect(1.89, 1.31, 2.98, 4.17, 1.49);
+  if(kind === "watch") return batRect(-3.2, -3.4, 6.4, 6.8, 1.4) + batRect(-1.7, -5.8, 3.4, 2.4, .8) + batRect(-1.7, 3.4, 3.4, 2.4, .8);
+  if(kind === "speaker") return batRect(-3.5, -5.5, 7, 11, 1.6) + batDot(0, -3, .9) + '<circle cx="0" cy="1.8" r="2.2"/>';
+  if(kind === "earbuds") return '<circle cx="-2.8" cy="-1.4" r="1.8"/><circle cx="2.8" cy="-1.4" r="1.8"/>' + batPath("M-4.4 -1.4V4M4.4 -1.4V4");
+  if(kind === "keyboard"){ s = batRect(-5.2, -3, 10.4, 6, .8) + batPath("M-2.6 1.5H2.6"); for(i = -2; i <= 2; i++) s += batDot(i * 1.6, -1.5, .45) + batDot(i * 1.6, -.3, .45); return s; }
+  if(kind === "laptop") return batRect(-3.6, -4, 7.2, 5.6, .6) + batPath("M-5 3.4H5");
+  if(kind === "desktop") return batRect(-5, -4.2, 10, 6.8, .8) + batPath("M0 2.6V4.4M-2.4 4.4H2.4");
+  if(kind === "tablet") return batRect(-5.8, -4.2, 11.6, 8.4, 1) + batDot(4.6, 0, .5);
+  if(kind === "shutter") return '<circle cx="0" cy="0" r="4"/>' + batDot(0, 0, 2.2);
+  if(kind === "generic") return batPath("M-2.8 -2.6L2.8 2.6L0 5.4V-5.4L2.8 -2.6L-2.8 2.6");
+  if(kind === "phone") return batRect(-3.67, -4.9, 7.34, 10.94, 1.27) + batRect(-1.2, -5.3, 2.4, 1.63, .63, BAT_FILL) + batDot(0, 3.73, .64);
+  return "";
+}
+// кольцо заряда (pct < 0 — только дорожка) и значок внутри
+function batteryRing(cx, cy, pct, kind, scale){
+  var at = 'cx="' + cx + '" cy="' + cy + '" r="18.95" fill="none" stroke="#fff" stroke-width="2.12"';
+  var s = '<circle ' + at + ' stroke-opacity="0.35"/>';
+  if(pct >= 100) s += '<circle ' + at + '/>';
+  else if(pct > 0) s += '<circle ' + at + ' stroke-linecap="round" pathLength="100" stroke-dasharray="' + pct + ' 100" transform="rotate(-90 ' + cx + ' ' + cy + ')"/>';
+  return s + '<g transform="translate(' + cx + ' ' + cy + ') scale(' + (scale || 1.5) + ')" fill="none" stroke="#fff" stroke-width="0.84" stroke-linecap="round" stroke-linejoin="round">' + batteryIcon(kind) + '</g>';
+}
+function readBattery(done){
+  try{
+    var nat = window.LifeTrackerNative;
+    if(nat && typeof nat.batteryState === "function"){ done(JSON.parse(nat.batteryState() || "{}")); return; }
+    if(window.LifeTrackerWin){ window.LifeTrackerWin.call("getBattery").then(done, function(){ done(null); }); return; }
+    if(navigator.getBattery){
+      navigator.getBattery().then(function(b){ done({ ready: true, kind: "phone", phone: Math.round(b.level * 100), hp: -1, devices: [] }); }, function(){ done(null); });
+      return;
+    }
+  }catch(e){}
+  done(null);
+}
+
+// ---------- значки заряда в нижнем углу, на уровне нижних вкладок (большой экран, Windows и Android) ----------
+(function(){
+  var LARGE = "(min-width:601px) and (min-height:521px)"; // телефон в горизонтальном положении сюда не попадает
+  var box = null, data = null, timer = null, busy = false, html = "";
+  function hasShell(){ var n = window.LifeTrackerNative; return !!((n && typeof n.batteryState === "function") || window.LifeTrackerWin); }
+  function large(){ return !!(window.matchMedia && window.matchMedia(LARGE).matches); }
+  // только устройства, чей заряд известен
+  function list(){
+    if(!data) return [];
+    var self = data.kind === "laptop" ? "laptop" : (window.LifeTrackerWin ? "desktop" : "tablet");
+    return [{ icon: self, level: data.phone }].concat(data.all || data.devices || []).filter(function(d){ return typeof d.level === "number" && d.level >= 0; });
+  }
+  function shown(el){ var r = el && el.getBoundingClientRect(); return r && r.width > 0 && r.height > 0 ? r : null; }
+  function hide(){ if(box) box.style.display = "none"; }
+  function layout(){
+    var overlay = document.getElementById("settingsModalOverlay");
+    if(!overlay || !hasShell() || !large() || !overlay.classList.contains("open") || overlay.classList.contains("reading-mode-active")) return hide();
+    var row = document.getElementById("settingsTabsGear"), rr = shown(row);
+    if(!rr){ row = document.getElementById("settingsTabsGearSet2"); rr = shown(row); }
+    var devs = list();
+    if(!rr || !devs.length) return hide();
+    var busyRects = [], tabH = 0;
+    Array.prototype.forEach.call(row.children, function(el){
+      var r = shown(el);
+      if(!r || el.classList.contains("settings-tab-gap") || r.right <= rr.left || r.left >= rr.right) return;
+      busyRects.push(r); tabH = tabH || r.height;
+    });
+    var fab = shown(document.getElementById("settingsGearBtn"));
+    if(fab) busyRects.push(fab);
+    if(!tabH) return hide();
+    var size = Math.min(Math.round(tabH) - 2, 34), gap = 4;
+    var total = devs.length * size + (devs.length - 1) * gap;
+    // самое правое (у левши — самое левое) свободное место на уровне вкладок; координаты левши отражаются
+    var W = document.documentElement.clientWidth, lefty = document.documentElement.classList.contains("lefty");
+    var spans = busyRects.map(function(r){ return lefty ? [W - r.right, W - r.left] : [r.left, r.right]; });
+    spans.sort(function(a, b){ return b[1] - a[1]; });
+    var right = W - gap;
+    for(var i = 0; i < spans.length && right - total < spans[i][1] + gap; i++) right = Math.min(right, spans[i][0] - gap);
+    if(right - total < 0) return hide();
+    if(!box){
+      box = document.createElement("div");
+      box.id = "ltBatteryDock";
+      box.style.cssText = "position:fixed;z-index:1000;gap:4px;";
+      box.addEventListener("click", function(){
+        var n = window.LifeTrackerNative;
+        if(data && data.perm && n && typeof n.batteryAskPermission === "function") n.batteryAskPermission();
+        poll();
+      });
+      overlay.parentNode.insertBefore(box, overlay.nextSibling);
+      html = "";
+    }
+    var next = (lefty ? devs.slice().reverse() : devs).map(function(d){
+      var fill = d.level <= 20 ? "#ff0000" : (d.level <= 30 ? "#ef6c00" : "rgba(0,0,0,.45)");
+      return '<svg width="' + size + '" height="' + size + '" viewBox="-20.5 -20.5 41 41"><circle r="20.2" fill="' + fill + '"/>' + batteryRing(0, 0, d.level, d.icon, 2.2) + '</svg>';
+    }).join("");
+    if(next !== html){ html = next; box.innerHTML = next; }
+    box.style.display = "flex";
+    box.style.left = Math.round(lefty ? W - right : right - total) + "px";
+    box.style.top = Math.round(rr.bottom - (row.classList.contains("lt-gear-scroll") ? 8 : 0) - tabH + (tabH - size) / 2) + "px";
+  }
+  function poll(){
+    if(timer){ clearTimeout(timer); timer = null; }
+    if(busy) return;
+    if(document.hidden || !hasShell() || !large()){ timer = setTimeout(poll, 10000); return; }
+    busy = true;
+    readBattery(function(d){
+      busy = false;
+      if(d && d.ready) data = d;
+      layout();
+      timer = setTimeout(poll, d && d.ready === false ? 1500 : 15000);
+    });
+  }
+  function start(){
+    if(!document.getElementById("settingsModalOverlay")) return; // scan.html
+    poll();
+    setInterval(function(){ if(!document.hidden) layout(); }, 500); // ряд вкладок меняется: открытие окна, набор, перестановка
+    window.addEventListener("resize", layout);
+  }
+  if(document.readyState === "complete") start(); else window.addEventListener("load", start);
+})();
 
 window.initItemCardsModule = function(deps){
   "use strict";
@@ -480,33 +603,6 @@ var PENDING_CLIMB_KEY = "pendingScanClimb_v1"; // очередь «окно яр
   var BATTERY_TITLES = { battery: "Заряд аккумулятора", battery2: "Заряд устройств" };
   function isBatteryType(t){ return t === "battery" || t === "battery2"; }
   var batteryData = null, batteryTimer = null, batteryBusy = false;
-  var BAT_FILL = ' fill="#fff" stroke="none"';
-  function batRect(x, y, w, h, r, extra){ return '<rect x="' + x + '" y="' + y + '" width="' + w + '" height="' + h + '" rx="' + r + '"' + (extra || "") + '/>'; }
-  function batDot(x, y, r){ return '<circle cx="' + x + '" cy="' + y + '" r="' + r + '"' + BAT_FILL + '/>'; }
-  function batPath(d){ return '<path d="' + d + '"/>'; }
-  function batteryIcon(kind){
-    var s, i;
-    if(kind === "headphones") return batPath("M-4.87 .63A4.87 4.87 0 0 1 4.87 .63M-4.87 .63V2.8M4.87 .63V2.8") + batRect(-4.87, 1.31, 2.98, 4.17, 1.49) + batRect(1.89, 1.31, 2.98, 4.17, 1.49);
-    if(kind === "watch") return batRect(-3.2, -3.4, 6.4, 6.8, 1.4) + batRect(-1.7, -5.8, 3.4, 2.4, .8) + batRect(-1.7, 3.4, 3.4, 2.4, .8);
-    if(kind === "speaker") return batRect(-3.5, -5.5, 7, 11, 1.6) + batDot(0, -3, .9) + '<circle cx="0" cy="1.8" r="2.2"/>';
-    if(kind === "earbuds") return '<circle cx="-2.8" cy="-1.4" r="1.8"/><circle cx="2.8" cy="-1.4" r="1.8"/>' + batPath("M-4.4 -1.4V4M4.4 -1.4V4");
-    if(kind === "keyboard"){ s = batRect(-5.2, -3, 10.4, 6, .8) + batPath("M-2.6 1.5H2.6"); for(i = -2; i <= 2; i++) s += batDot(i * 1.6, -1.5, .45) + batDot(i * 1.6, -.3, .45); return s; }
-    if(kind === "laptop") return batRect(-3.6, -4, 7.2, 5.6, .6) + batPath("M-5 3.4H5");
-    if(kind === "desktop") return batRect(-5, -4.2, 10, 6.8, .8) + batPath("M0 2.6V4.4M-2.4 4.4H2.4");
-    if(kind === "tablet") return batRect(-5.8, -4.2, 11.6, 8.4, 1) + batDot(4.6, 0, .5);
-    if(kind === "shutter") return '<circle cx="0" cy="0" r="4"/>' + batDot(0, 0, 2.2);
-    if(kind === "generic") return batPath("M-2.8 -2.6L2.8 2.6L0 5.4V-5.4L2.8 -2.6L-2.8 2.6");
-    if(kind === "phone") return batRect(-3.67, -4.9, 7.34, 10.94, 1.27) + batRect(-1.2, -5.3, 2.4, 1.63, .63, BAT_FILL) + batDot(0, 3.73, .64);
-    return "";
-  }
-  // кольцо заряда (pct < 0 — только дорожка) и значок внутри
-  function batteryRing(cx, cy, pct, kind){
-    var at = 'cx="' + cx + '" cy="' + cy + '" r="18.95" fill="none" stroke="#fff" stroke-width="2.12"';
-    var s = '<circle ' + at + ' stroke-opacity="0.35"/>';
-    if(pct >= 100) s += '<circle ' + at + '/>';
-    else if(pct > 0) s += '<circle ' + at + ' stroke-linecap="round" pathLength="100" stroke-dasharray="' + pct + ' 100" transform="rotate(-90 ' + cx + ' ' + cy + ')"/>';
-    return s + '<g transform="translate(' + cx + ' ' + cy + ') scale(1.5)" fill="none" stroke="#fff" stroke-width="0.84" stroke-linecap="round" stroke-linejoin="round">' + batteryIcon(kind) + '</g>';
-  }
   function batteryColumn(cx, pct, kind, name){
     var t = ' x="' + cx + '" text-anchor="middle" fill="#fff"';
     return batteryRing(cx, 31, pct, kind) +
@@ -559,18 +655,6 @@ var PENDING_CLIMB_KEY = "pendingScanClimb_v1"; // очередь «окно яр
       }
     }
     return nodes.length;
-  }
-  function readBattery(done){
-    try{
-      var nat = window.LifeTrackerNative;
-      if(nat && typeof nat.batteryState === "function"){ done(JSON.parse(nat.batteryState() || "{}")); return; }
-      if(window.LifeTrackerWin){ window.LifeTrackerWin.call("getBattery").then(done, function(){ done(null); }); return; }
-      if(navigator.getBattery){
-        navigator.getBattery().then(function(b){ done({ ready: true, kind: "phone", phone: Math.round(b.level * 100), hp: -1, devices: [] }); }, function(){ done(null); });
-        return;
-      }
-    }catch(e){}
-    done(null);
   }
   // обновляет все карточки заряда на странице; пока они есть — раз в 10 с (пока Windows собирает первые данные — через 1,5 с)
   function syncBatteryView(){

@@ -1,3 +1,4 @@
+// Версия: 1.1 (25.12) — поле `all`: все подключённые устройства (значки в углу окна). Откат: battery.rs 1.0.
 // Версия: 1.0 (25.12) — заряд ноутбука и Bluetooth-устройств для карточек «Заряд» вкладки «Карточки предметов».
 // Ноутбук — GetSystemPowerStatus. Устройства — диспетчер конфигурации (cfgmgr32): узлы Bluetooth с их свойствами.
 // Узлы одного устройства объединяются по ContainerId: имя и класс лежат на узле DEV_…, заряд — часто на узле службы (Hands-Free).
@@ -118,6 +119,7 @@ fn read() -> Value {
         "phone": level,
         "hp": headphones_level(&list),
         "devices": list.iter().take(3).map(|d| json!({ "icon": d.0, "level": d.1 })).collect::<Vec<_>>(),
+        "all": list.iter().map(|d| json!({ "icon": d.0, "level": d.1 })).collect::<Vec<_>>(),
     })
 }
 

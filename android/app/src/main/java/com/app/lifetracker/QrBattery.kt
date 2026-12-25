@@ -1,4 +1,5 @@
 package com.app.lifetracker
+// Версия: 5.2 (25.12) — [snapshot]: поле `all` — все подключённые устройства (значки в углу экрана). Откат: 5.1.
 // Версия: 5.1 (25.12) — [snapshot]: данные для карточек заряда на вкладке «Карточки предметов».
 // Версия: 5.0 (19.11)
 
@@ -500,7 +501,7 @@ object QrBattery {
 
     /** Круги карточки «несколько устройств»: телефон, затем до трёх подключённых Bluetooth-устройств (сначала звуковые). Уровень -1 — заряд не известен. */
     @SuppressLint("MissingPermission")
-    private fun devices(ctx: Context): List<Dev> {
+    private fun devices(ctx: Context, max: Int = 3): List<Dev> {
         val out = ArrayList<Dev>()
         out.add(Dev("phone", phoneLevel(ctx)))
         try {
@@ -520,7 +521,7 @@ object QrBattery {
             }
             live.sortWith(compareBy({ it.first }, { it.second }))
             for (t in live) {
-                if (out.size >= 4) break
+                if (out.size > max) break
                 out.add(t.third)
             }
         } catch (e: Throwable) {
@@ -560,7 +561,10 @@ object QrBattery {
     fun snapshot(ctx: Context): JSONObject {
         val others = JSONArray()
         for (d in devices(ctx).drop(1)) others.put(JSONObject().put("icon", d.icon).put("level", d.level))
+        val all = JSONArray()
+        for (d in devices(ctx, Int.MAX_VALUE).drop(1)) all.put(JSONObject().put("icon", d.icon).put("level", d.level))
         return JSONObject()
+            .put("all", all)
             .put("ready", true)
             .put("kind", "phone")
             .put("phone", phoneLevel(ctx))

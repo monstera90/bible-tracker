@@ -39,7 +39,11 @@ try{
   var down=null,rz=null;
   grip.addEventListener('pointerdown',function(e){stop(e);rz={x:e.screenX,w:W.innerWidth};clearTimeout(timer);grip.setPointerCapture(e.pointerId);send('rzstart');});
   grip.addEventListener('pointermove',function(e){if(rz)send('size:'+((rz.w+e.screenX-rz.x)/rz.w).toFixed(3));});
-  grip.addEventListener('pointerup',function(e){stop(e);if(rz){rz=null;send('rzend');show(true);}});
+  function rzDone(){if(rz){rz=null;send('rzend');show(true);}}
+  grip.addEventListener('pointerup',function(e){stop(e);rzDone();});
+  // захват указателя могут отобрать без pointerup: размер всё равно должен сохраниться
+  grip.addEventListener('pointercancel',rzDone);
+  grip.addEventListener('lostpointercapture',rzDone);
   grip.addEventListener('click',stop);
   root.addEventListener('pointerdown',function(e){if(e.button===0)down={x:e.screenX,y:e.screenY};});
   root.addEventListener('pointermove',function(e){
