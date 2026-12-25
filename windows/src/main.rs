@@ -1,3 +1,4 @@
+// Версия: 4.1 (25.12) — модуль adblock (рекламные домены на вкладках-сайтах). Откат: main.rs 4.0.
 // Версия: 4.0 (25.12) — модуль dns (вкладка «DNS»). Откат: main.rs 3.1.
 // Версия: 3.1 (24.12) — пересоздание вкладки-сайта при смене отдельного входа закрывает остров и фон этой вкладки (usertabs.rs 2.1). Откат: main.rs 3.0.
 // Версия: 3.0 (24.12) — круговое меню на вкладках Claude, ALAC в музыке (music.rs 2.0). Откат: main.rs 2.1.
@@ -41,6 +42,7 @@
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod adblock;
 mod agent_runs;
 mod icon;
 mod agent_schedule;

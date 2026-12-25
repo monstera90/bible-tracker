@@ -1,3 +1,4 @@
+// Версия: 2.4 (25.12) — блокировка рекламных доменов плеера на уровне WebView2 (adblock.rs). Откат: usertabs.rs 2.3.
 // Версия: 2.3 (24.12) — тёмная «шторка» на время загрузки сайта (holes::curtain_script). Откат: usertabs.rs 2.2.
 // Версия: 2.2 (24.12) — без белой вспышки в тёмной теме: фон WebView сайта берёт цвет темы. Откат: usertabs.rs 2.1.
 // Версия: 2.1 (24.12) — как в APK: «Вход только на этой вкладке» (своя папка профиля WebView2 в sites-own), «Скрывать пустые рекламные блоки»
@@ -157,6 +158,8 @@ struct Shared {
     state: Mutex<State>,
     menu: sitemenu::Store,
     base: PathBuf,
+    /// Аргументы WebView2 сайтов (adblock.rs). Одни на всё время работы: у WebView2 с общим профилем они должны совпадать.
+    browser_args: String,
     opts: Mutex<HashMap<String, Opts>>,
 }
 
@@ -257,7 +260,7 @@ impl UtabBridge {
                 o.own.clear(); // имя идёт в путь на диске
             }
         }
-        let shared = Arc::new(Shared { file, state, menu, base: base.to_path_buf(), opts: Mutex::new(opts) });
+        let shared = Arc::new(Shared { file, state, menu, base: base.to_path_buf(), browser_args: crate::adblock::browser_args(base), opts: Mutex::new(opts) });
         shared.drop_orphans();
         Arc::new(UtabBridge { shared, send })
     }
@@ -718,7 +721,7 @@ impl Panel {
         let ads = Arc::clone(&self.send);
         let source = format!("site:{id}");
         let curtain = holes::curtain_script(crate::bridge::page_background()).unwrap_or_default();
-        WebViewBuilder::with_web_context(context)
+        block_ads(WebViewBuilder::with_web_context(context), &self.shared.browser_args)
             // только кнопки плавающего окна видео и круговое меню (с ключом запуска): остальные сообщения страницы отбрасываются
             .with_ipc_handler(move |req: wry::http::Request<String>| {
                 if let Some(cmd) = req.body().strip_prefix("ltv:").filter(|c| c.len() <= 16) {
@@ -769,6 +772,17 @@ impl Panel {
             })
             .map_err(|e| format!("Не удалось открыть сайт: {e}"))
     }
+}
+
+#[cfg(windows)]
+fn block_ads<'a>(builder: WebViewBuilder<'a>, args: &str) -> WebViewBuilder<'a> {
+    use wry::WebViewBuilderExtWindows;
+    builder.with_additional_browser_args(args)
+}
+
+#[cfg(not(windows))]
+fn block_ads<'a>(builder: WebViewBuilder<'a>, _: &str) -> WebViewBuilder<'a> {
+    builder
 }
 
 /// Окно-контейнер, в котором wry держит дочернюю WebView2.
