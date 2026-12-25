@@ -1,5 +1,7 @@
 /* ===========================================================================
    usertabs.js
+   Версия: 5.17 (25.12) — тёмные темы: заставка «Открываю …» на вкладках-сайтах берёт цвет темы, а не белый. Откат: usertabs.js 5.16.
+
    Версия: 5.16 (25.12) — настройки: убраны лишние пояснения, подписи сокращены. Откат: usertabs.js 5.15.
 
    Версия: 5.15 (21.12) — Windows: вкладки-сайты работают через window.LifeTrackerWinUtab (windows/src/usertabs.rs). Откат: usertabs.js 5.14.
@@ -304,11 +306,14 @@
       ".ut-btns button.primary{background:var(--wood,#5b4a8a);color:var(--parchment,#f4f0f8);}" +
       ".ut-erased-btns{margin-top:10px;}" +
       "#userTabView{width:100%;position:relative;}" +
-      "#userTabView.ut-wait{background:#fff;border-radius:0 14px 0 0;}" +
+      "#userTabView.ut-wait{background:var(--theme-color,#fff);border-radius:0 14px 0 0;}" +
       ".ut-loading{position:absolute;left:0;right:0;top:0;bottom:0;display:-webkit-flex;display:flex;-webkit-flex-direction:column;flex-direction:column;" +
       "-webkit-align-items:center;align-items:center;-webkit-justify-content:center;justify-content:center;color:#6b5a9a;font-size:14px;text-align:center;padding:0 24px;}" +
       ".ut-spin{width:30px;height:30px;box-sizing:border-box;border-radius:50%;border:3px solid rgba(127,0,255,.18);border-top-color:#7F00FF;" +
       "margin-bottom:12px;-webkit-animation:utSpin .8s linear infinite;animation:utSpin .8s linear infinite;}" +
+      // тёмные темы (8–13): подпись и крутилка заставки — в цветах темы
+      "html:is([data-theme=\"8\"],[data-theme=\"9\"],[data-theme=\"10\"],[data-theme=\"11\"],[data-theme=\"12\"],[data-theme=\"13\"]) .ut-loading{color:var(--ink-soft);}" +
+      "html:is([data-theme=\"8\"],[data-theme=\"9\"],[data-theme=\"10\"],[data-theme=\"11\"],[data-theme=\"12\"],[data-theme=\"13\"]) .ut-spin{border-color:var(--edge);border-top-color:var(--wood);}" +
       "@-webkit-keyframes utSpin{to{-webkit-transform:rotate(360deg);}}@keyframes utSpin{to{transform:rotate(360deg);}}";
     document.head.appendChild(st);
   }

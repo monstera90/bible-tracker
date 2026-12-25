@@ -1,5 +1,7 @@
 /* ===========================================================================
    claudetab.js
+   Версия: 3.34 (25.12) — тёмные темы: пока цвет страницы Claude не известен, подложка берёт цвет темы, а не белый. Откат: claudetab.js 3.33.
+
    Версия: 3.33 (25.12) — настройки: убраны лишние пояснения, подписи сокращены. Откат: claudetab.js 3.32.
 
    Версия: 3.32 (23.12) — Windows-клиент: «Привет» всем агентам и по расписанию берут мост через `bridge()` (раньше только `LifeTrackerNative`). В APK ничего не меняется. Откат: claudetab.js 3.31.
@@ -141,7 +143,7 @@
       "background:var(--popup-bg,#fffef8);border:1px solid var(--groove-shadow,#b9b0a0);color:var(--wood,#5b4a8a);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}" +
       ".claude-tab-status:empty{display:none;}" +
       "#claudeTabView{width:100%;box-sizing:border-box;}" +
-      ".claude-sub-backdrop{position:absolute;z-index:1;pointer-events:none;background:var(--claude-page-bg,#fff);}" +
+      ".claude-sub-backdrop{position:absolute;z-index:1;pointer-events:none;background:var(--claude-page-bg,var(--theme-color,#fff));}" +
       ".claude-sub-tabs{position:absolute;inset-inline-end:0;bottom:0;z-index:3;display:flex;flex-direction:column-reverse;gap:1px;pointer-events:none;}" +
       ".claude-sub-tab,.claude-sub-gap{width:35px;height:var(--tab-len,60px);flex:0 0 var(--tab-len,60px);box-sizing:border-box;}" +
       ".claude-sub-gap{visibility:hidden;}" +
@@ -572,10 +574,12 @@
     return [+m[1], +m[2], +m[3]];
   }
   function applyPageBg(){
-    var rgb = parseRgb(pageBg) || [255, 255, 255];
+    var known = parseRgb(pageBg), rgb = known || cssVarRgb("--theme-color") || [255, 255, 255];
     var lum = (0.299 * rgb[0] + 0.587 * rgb[1] + 0.114 * rgb[2]) / 255;
     var root = document.documentElement;
-    root.style.setProperty("--claude-page-bg", "rgb(" + rgb.join(",") + ")");
+    // цвет страницы ещё не известен — переменная не ставится: в CSS запасной цвет темы (тёмный в тёмных темах)
+    if(known) root.style.setProperty("--claude-page-bg", "rgb(" + rgb.join(",") + ")");
+    else root.style.removeProperty("--claude-page-bg");
     root.style.setProperty("--claude-tab-edge", lum < 0.5 ? "rgba(255,255,255,.4)" : "rgba(0,0,0,.28)");
   }
   function refreshPageBg(){
@@ -623,7 +627,7 @@
   function mixRgb(a, b, t){ return "rgb(" + [0, 1, 2].map(function(i){ return Math.round(a[i] * (1 - t) + b[i] * t); }).join(",") + ")"; }
   function lumOf(rgb){ return (0.299 * rgb[0] + 0.587 * rgb[1] + 0.114 * rgb[2]) / 255; }
   function screenVars(){
-    var page = parseRgb(pageBg) || [255, 255, 255];
+    var page = parseRgb(pageBg) || cssVarRgb("--theme-color") || [255, 255, 255];
     var pageDark = lumOf(page) < 0.5;
     var par = cssVarRgb("--parchment");
     var appDark = par ? lumOf(par) < 0.5 : false;
@@ -692,7 +696,7 @@
     }
     screenSaved.props.forEach(function(p){ c.style.removeProperty(p); });
     screenSaved.props = [];
-    c.style.setProperty("background", "var(--claude-page-bg,#fff)");
+    c.style.setProperty("background", "var(--claude-page-bg,var(--theme-color,#fff))");
     var v = screenVars();
     Object.keys(v).forEach(function(k){ c.style.setProperty(k, v[k]); screenSaved.props.push(k); });
     screenActive = true;
