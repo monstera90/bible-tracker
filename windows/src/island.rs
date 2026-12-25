@@ -1,3 +1,5 @@
+// Версия: 3.4 (25.12) — вид острова как на Android: свои значки занятий, кольцо на кнопке паузы, значок слева в карточке, название на
+// капсуле, ряд значков вместо «1/2», помодоро с «+5». Откат: island.rs 3.3 и прежний island.html.
 // Версия: 3.3 (25.12) — идущий таймер и помодоро снова видны на острове: WebView2 отдаёт большие числа из страницы дробными
 // («1798200180089.0»), и as_i64 не читал время окончания — занятие пропадало до самого звонка. Откат: island.rs 3.2.
 // Версия: 3.2 (24.12) — на острове и обычные скачивания (downloads.rs); подпись папки по правилам. Откат: island.rs 3.1.
@@ -47,6 +49,8 @@ const WIN_W: f64 = 440.0;
 const WIN_H: f64 = 150.0;
 /// Видимая часть окна острова: x, y, ширина, высота, скругление (логические пиксели).
 const PILL: [f64; 5] = [175.0, 3.0, 90.0, 39.0, 19.5];
+/// Самая широкая капсула (0,4117 ширины, как на Android).
+const PILL_MAX_W: f64 = 181.0;
 const CARD: [f64; 5] = [15.5, 48.0, 409.0, 94.0, 36.0];
 const EXPAND_MS: f64 = 420.0;
 const COLLAPSE_MS: f64 = 280.0;
@@ -198,6 +202,42 @@ fn act(key: String, rank: u8, view: Value) -> Act {
     Act { entry: Entry { key, rank, ..Entry::default() }, view }
 }
 
+/// Доля кольца: сколько осталось (с шагом 1/200, чтобы картинка не менялась зря).
+fn ring_part(left: i64, total: i64) -> f64 {
+    ((left.max(0) as f64 / total.max(1) as f64).min(1.0) * 200.0).round() / 200.0
+}
+
+/// Образец ширины времени: цифры заменяются самой широкой.
+fn digits(text: &str) -> String {
+    text.chars().map(|c| if c.is_ascii_digit() { '8' } else { c }).collect()
+}
+
+/// Цвет фазы помодоро, как PomodoroTimer.colorFor: пауза — приглушённый, «Готово» и последняя минута — мерцание к белому.
+fn pomo_color(phase: &str, running: bool, flash: bool, left: i64, now: i64) -> String {
+    let base: u32 = match phase {
+        "work" => 0xE24A33,
+        "short" => 0x5FBF98,
+        "long" => 0x7C9FD8,
+        _ => 0xD6A24A,
+    };
+    let wait = phase == "wait";
+    let wave = |period: f64| 0.5 + 0.5 * (now as f64 / period * std::f64::consts::PI).sin();
+    let (to, k) = if !running && !wait {
+        (0x8A8A8A, 0.6)
+    } else if flash {
+        (0xFFFFFF, 0.35 * wave(220.0))
+    } else if !wait && (1..=60_000).contains(&left) {
+        (0xFFFFFF, 0.28 * wave(1000.0))
+    } else {
+        (base, 0.0)
+    };
+    let mix = |shift: u32| {
+        let (a, b) = (((base >> shift) & 255) as f64, ((to >> shift) & 255_u32) as f64);
+        (a + (b - a) * k) as u32
+    };
+    format!("#{:02x}{:02x}{:02x}", mix(16), mix(8), mix(0))
+}
+
 fn pause_glyph(playing: bool) -> &'static str {
     if playing {
         "pause"
@@ -218,14 +258,20 @@ fn timer_view(t: &Value, now: i64) -> Option<Act> {
         return None;
     }
     let time = clock_text((ms.max(0) + 999) / 1000);
-    let view = json!({ "icon": "video", "time": time, "title": time, "sub": format!("{} · {}", timer_name(t), if running { "идёт" } else { "пауза" }),
-        "play": pause_glyph(running), "stop": "cross" });
+    let total = int(&t["durationMs"]).unwrap_or(0).max(ms).max(1);
+    // красный — в последние две минуты (XiaomiIsland.stageFor)
+    let red = ms <= 121_000;
+    let sample = if total >= 3_600_000 { "8:88:88" } else if total >= 600_000 { "88:88" } else { "8:88" };
+    let sub = if running { timer_name(t).to_string() } else { format!("{} · пауза", timer_name(t)) };
+    let view = json!({ "icon": "timer", "red": red, "name": timer_name(t), "samples": [sample], "time": time, "title": time, "sub": sub,
+        "play": pause_glyph(running), "stop": "cross", "pf": ring_part(ms, total), "pc": if red { "#e53935" } else { "#7f00ff" } });
     Some(act(format!("t:{id}"), if running { queue::RANK_TIMER } else { queue::RANK_PAUSED }, view))
 }
 
 /// Сработавший таймер: красная капсула, пока не нажмут.
 fn ringing_view(id: &str, name: &str) -> Act {
-    let view = json!({ "icon": "ringing", "time": "0:00", "title": "Время вышло", "sub": name, "stop": "cross" });
+    let view = json!({ "icon": "timer", "red": true, "name": name, "samples": ["8:88"], "time": "0:00", "title": "Время вышло", "sub": name,
+        "stop": "cross", "solo": true });
     act(format!("t:{id}"), queue::RANK_RINGING, view)
 }
 
@@ -244,18 +290,29 @@ fn pomo_view(p: &Value, now: i64) -> Option<Act> {
         int(&p["leftMs"])?
     };
     let sec = if wait { ms.max(0) / 1000 } else { (ms.max(0) + 999) / 1000 };
-    let time = format!("{}{}:{:02}", if wait { "+" } else { "" }, sec / 60, sec % 60);
+    let flash = int(&p["flashUntil"]).unwrap_or(0) > now;
+    let time = if flash { "Готово".to_string() } else { format!("{}{}", if wait { "+" } else { "" }, clock_text(sec)) };
+    let total = int(&p["totalMs"]).unwrap_or(0).max(1);
+    let frac = if wait { 1.0 } else { ring_part(ms, total) };
     let name = match phase {
         "work" => "Работа",
         "wait" => "Перерыв закончился",
         "long" => "Длинный перерыв",
         _ => "Перерыв",
     };
-    let task = p["task"].as_str().filter(|t| !t.is_empty()).unwrap_or("Помодоро");
-    let playing = running || wait;
-    let view = json!({ "icon": "video", "time": time, "title": format!("{time} · {name}"),
-        "sub": format!("{task} · {}", if playing { "идёт" } else { "пауза" }),
-        "mode": if phase == "work" { "plus5" } else { "skip" }, "play": pause_glyph(playing), "stop": "cross", "work": phase == "work" });
+    let label = if flash { "Готово" } else if !running && !wait { "Пауза" } else { name };
+    let cycle = format!("цикл {} из {}", int(&p["cycle"]).unwrap_or(1), int(&p["cycles"]).unwrap_or(1));
+    let sub = if phase == "work" && running && !flash { cycle } else { format!("{label} · {cycle}") };
+    let color = pomo_color(phase, running, flash, ms, now);
+    let glyph = if flash { 1 } else if !running && !wait { 2 } else { 0 };
+    let paused = !running || wait;
+    let sample = if total >= 3_600_000 { "8:88:88" } else if total >= 600_000 { "88:88" } else { "8:88" };
+    let mut view = json!({ "icon": "pomo", "color": color, "frac": (frac * 60.0).floor() / 60.0, "glyph": glyph,
+        "name": p["task"].as_str().unwrap_or(""), "samples": [digits(&time), sample], "time": time, "title": time, "sub": sub,
+        "play": pause_glyph(!paused), "stop": "cross", "pf": frac, "pc": color, "wait": wait });
+    if !wait {
+        view["extra"] = json!("plus5");
+    }
     let mut a = act("pomo".to_string(), queue::RANK_POMO, view);
     a.entry.event = format!("phase:{phase}");
     a.entry.event_ms = 3000;
@@ -274,7 +331,8 @@ fn music_view(m: &Value) -> Act {
     parts.push(format!("трек {at} из {count}"));
     parts.push(if playing { "играет" } else { "пауза" }.to_string());
     // как на Android: слева «следующий», на месте крестика — пауза/играть, закрытие долгим нажатием на капсулу
-    let view = json!({ "icon": "music", "off": !playing, "time": format!("{at}/{count}"), "title": title, "sub": parts.join(" · "),
+    let counter = format!("{at}/{count}");
+    let view = json!({ "icon": "music", "off": !playing, "samples": [digits(&counter)], "time": counter, "title": title, "sub": parts.join(" · "),
         "play": "next", "stop": pause_glyph(playing) });
     let mut a = act("music".to_string(), if playing { queue::RANK_MEDIA } else { queue::RANK_MEDIA_PAUSED }, view);
     a.entry.newer_first = true;
@@ -293,7 +351,8 @@ fn app_video_view(v: &Value) -> Act {
     parts.push(if playing { "играет" } else { "пауза" }.to_string());
     parts.push(place);
     let title = v["title"].as_str().filter(|s| !s.is_empty()).unwrap_or("Видео");
-    let view = json!({ "icon": "video", "time": clock_text(pos), "title": title, "sub": parts.join(" · "),
+    let long = if dur >= 3600 { "8:88:88" } else { "88:88" };
+    let view = json!({ "icon": "video", "samples": [digits(&clock_text(pos)), long], "time": clock_text(pos), "title": title, "sub": parts.join(" · "),
         "play": pause_glyph(playing), "stop": "cross", "tab": v["tab"] });
     let mut a = act("appvideo".to_string(), if playing { queue::RANK_MEDIA } else { queue::RANK_MEDIA_PAUSED }, view);
     a.entry.newer_first = true;
@@ -388,10 +447,12 @@ fn download_view(d: &Value) -> Option<Act> {
             (time, sub, Some(if paused { "play" } else { "pause" }))
         }
     };
-    let title = if state == "done" || state == "failed" { time.clone() } else { format!("{time} · {name}") };
-    let sub = if state == "done" || state == "failed" { format!("{sub} · {name}") } else { sub };
-    let mut view = json!({ "icon": "download", "frac": pct.unwrap_or(0), "red": state == "failed", "done": state == "done",
-        "time": time, "title": title, "sub": sub, "stop": "cross", "name": name, "path": d["path"] });
+    let samples: &[&str] = if total > 0 { &["88 %", "100 %", "Открыть"] } else { &["888 МБ", "Открыть"] };
+    let frac = pct.unwrap_or(0) as f64 / 100.0;
+    let failed = state == "failed";
+    let mut view = json!({ "icon": "download", "frac": frac, "red": failed, "done": state == "done", "solo": state == "done",
+        "samples": samples, "time": time, "title": time, "sub": sub, "stop": "cross", "name": name, "path": d["path"],
+        "pf": if failed { 1.0 } else { frac }, "pc": if failed { "#e53935" } else { "#00b8d4" } });
     if let Some(p) = play {
         view["play"] = json!(p);
     }
@@ -546,6 +607,8 @@ pub struct Island {
     /// Номер анимации: поток кадров прежней анимации по нему завершается.
     anim_gen: Arc<AtomicU64>,
     pushed: String,
+    /// Ширина капсулы: её считает страница острова по названиям и времени.
+    pill_w: f64,
     resize_from: f64,
     /// Прямой край капсулы у плавающих часов: -1 левый, 1 правый, 0 нет.
     merge: i32,
@@ -604,6 +667,7 @@ impl Island {
             anim_fresh: false,
             anim_gen: Arc::default(),
             pushed: String::new(),
+            pill_w: PILL[2],
             resize_from: DEFAULT_FLOAT_W,
             merge: 0,
         })
@@ -616,7 +680,7 @@ impl Island {
         }
         let p = self.window.outer_position().ok()?;
         let k = self.window.scale_factor();
-        let [x, y, w, h, _] = PILL.map(|v| (v * k).round() as i32);
+        let [x, y, w, h, _] = pill_rect(self.pill_w).map(|v| (v * k).round() as i32);
         Some((p.x + x, p.y + y, p.x + x + w, p.y + y + h))
     }
 
@@ -631,7 +695,7 @@ impl Island {
     }
 
     fn apply_shape(&self, k: f64) {
-        let r = shape(self.progress).map(|v| (v * k).round() as i32);
+        let r = shape(self.progress, self.pill_w).map(|v| (v * k).round() as i32);
         let side = if self.progress == 0.0 { self.merge } else { 0 };
         set_region_merged(native(&self.window), r, side);
     }
@@ -1036,13 +1100,36 @@ impl Island {
             self.pushed.clear();
             return Action::None;
         }
+        if let Some(w) = cmd.strip_prefix("w:").and_then(|s| s.parse::<f64>().ok()).filter(|w| w.is_finite()) {
+            self.pill_w = w.clamp(PILL[2], PILL_MAX_W);
+            if self.shown {
+                self.apply_shape(self.window.scale_factor());
+            }
+            return Action::None;
+        }
+        // значок в ряду внизу карточки: показывается это занятие, порядок не меняется
+        if let Some(k) = cmd.strip_prefix("pick:") {
+            if self.expanded && self.order.iter().any(|x| x == k) {
+                self.card = Some(k.to_string());
+                self.expanded_at = Instant::now();
+            }
+            return Action::None;
+        }
         let Some(key) = self.front_key() else { return Action::None };
         if cmd == "next" || cmd == "prev" {
+            if self.expanded {
+                // раскрытая карточка листается по тем же занятиям, что и значки внизу (InAppIsland.stepCard)
+                let solo: HashSet<String> = self.activities().into_iter().filter(|a| a.view["solo"] == true).map(|a| a.entry.key).collect();
+                let list: Vec<&String> = self.order.iter().filter(|k| !solo.contains(*k)).collect();
+                let n = list.len();
+                if n > 1 {
+                    let i = list.iter().position(|k| **k == key).unwrap_or(0);
+                    self.card = Some(list[(i + if cmd == "next" { 1 } else { n - 1 }) % n].clone());
+                }
+                return Action::None;
+            }
             if let Some(k) = self.queue.neighbour(&key, cmd == "next") {
                 self.queue.pick(&k);
-                if self.expanded {
-                    self.card = Some(k.clone());
-                }
                 // порядок виден сразу, не дожидаясь следующего кадра
                 self.order.retain(|x| x != &k);
                 self.order.insert(0, k);
@@ -1103,9 +1190,9 @@ impl Island {
         } else if key == "pomo" {
             let call = |m: &str| Action::Eval(format!("window.__ltPomoWin&&window.__ltPomoWin.{m}()"));
             match cmd {
+                "toggle" if view["wait"] == true => return call("pomodoroSkip"),
                 "toggle" => return call("pomodoroPause"),
-                "mode" if view["work"] == true => return call("pomodoroPlus5"),
-                "mode" => return call("pomodoroSkip"),
+                "extra" => return call("pomodoroPlus5"),
                 "close" => return call("pomodoroStop"),
                 // долгое нажатие не обрывает отсчёт случайно: раскрывает карточку
                 "hold" => return self.on_ui(main, panel, "pill"),
@@ -1179,7 +1266,11 @@ impl Island {
         self.expanded = on;
         self.expanded_at = Instant::now();
         if !on {
-            self.card = None;
+            if let Some(k) = self.card.take().filter(|k| self.order.contains(k)) {
+                self.queue.pick(&k);
+                self.order.retain(|x| x != &k);
+                self.order.insert(0, k);
+            }
         }
         self.was_foreground = false;
         self.anim_from = self.progress;
@@ -1234,6 +1325,8 @@ impl Island {
         let now = chrono::Local::now().timestamp_millis();
         self.order = self.queue.arrange(&entries, now, self.expanded || self.anim_start.is_some());
         let front = self.front_key();
+        // все занятия по порядку показа: для ряда значков и ширины капсулы
+        let items: Vec<Value> = self.order.iter().filter_map(|k| list.iter().find(|a| &a.entry.key == k)).map(strip_item).collect();
         let found = front.and_then(|k| list.into_iter().find(|a| a.entry.key == k));
         let Some(Act { entry, mut view }) = found else {
             if self.shown {
@@ -1245,10 +1338,8 @@ impl Island {
             }
             return;
         };
-        if self.order.len() > 1 {
-            let at = self.order.iter().position(|k| *k == entry.key).unwrap_or(0) + 1;
-            view["sub"] = json!(format!("{} · {at}/{}", view["sub"].as_str().unwrap_or(""), self.order.len()));
-        }
+        view["key"] = json!(entry.key);
+        view["items"] = json!(items);
         // ждущий человека агент не прячется и поверх полноэкранного видео (как на Android)
         let video_full = video_full && entry.attn.is_empty();
         let state = view.to_string();
@@ -1347,11 +1438,28 @@ fn overshoot(t: f64) -> f64 {
     t * t * (2.1 * t + 1.1) + 1.0
 }
 
+/// Всё, что нужно значку занятия в ряду внизу карточки и расчёту ширины капсулы.
+fn strip_item(a: &Act) -> Value {
+    let mut out = json!({ "key": a.entry.key });
+    for f in ["icon", "red", "off", "num", "color", "frac", "glyph", "done", "name", "samples", "ring", "solo"] {
+        if !a.view[f].is_null() {
+            out[f] = a.view[f].clone();
+        }
+    }
+    out
+}
+
+/// Капсула нужной ширины по центру окна.
+fn pill_rect(w: f64) -> [f64; 5] {
+    [(WIN_W - w) / 2.0, PILL[1], w, PILL[3], PILL[4]]
+}
+
 /// Видимая форма окна острова: 0 — капсула, 1 — карточка (чуть больше 1 при отскоке).
-fn shape(p: f64) -> [f64; 5] {
+fn shape(p: f64, pill_w: f64) -> [f64; 5] {
+    let pill = pill_rect(pill_w);
     let mut r = [0.0; 5];
     for i in 0..5 {
-        r[i] = PILL[i] + (CARD[i] - PILL[i]) * p.clamp(0.0, 1.06);
+        r[i] = pill[i] + (CARD[i] - pill[i]) * p.clamp(0.0, 1.06);
     }
     r
 }
@@ -1495,7 +1603,7 @@ mod tests {
         let t: Value = serde_json::from_str(r#"{"id":"a","title":"Чай","running":true,"endAt":1798200300000.0,"remainingMs":0,"timer":true}"#).unwrap();
         assert_eq!(timer_view(&t, now).unwrap().view["time"], "5:00");
         let p: Value = serde_json::from_str(r#"{"active":true,"phase":"work","running":true,"endAt":1798200060000.0}"#).unwrap();
-        assert!(pomo_view(&p, now).is_some());
+        assert_eq!(pomo_view(&p, now).unwrap().view["extra"], "plus5");
     }
 
     #[test]
@@ -1529,7 +1637,7 @@ mod tests {
 
     #[test]
     fn island_shape() {
-        assert_eq!(shape(0.0), PILL);
-        assert_eq!(shape(1.0), CARD);
+        assert_eq!(shape(0.0, PILL[2]), PILL);
+        assert_eq!(shape(1.0, PILL_MAX_W), CARD);
     }
 }
