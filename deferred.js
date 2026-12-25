@@ -1,5 +1,6 @@
 /* ===========================================================================
    deferred.js
+   Версия: 1.2 (25.12) — убраны пояснения в настройках. Откат: deferred.js 1.1.
    Версия: 1.1 (23.12) — работает и в Windows-клиенте (мост window.LifeTrackerWinDeferred, windows/src/deferred.rs); там нет событий
    тренировки. Откат: deferred.js 1.0.
    Версия: 1.0 (23.12) — вкладка «Отложенные загрузки» (set2s_23, кнопка settingsTabSet2Btn23, режим колеса).
@@ -159,20 +160,18 @@
       '<button type="button" class="dfr-btn" data-act="ssid-set">Задать</button></div>';
     var perm = info.perm || "none";
     if(isWin()){
-      if(perm === "none") h += '<div class="dfr-hint">Windows не называет сеть: включите доступ к расположению (в том числе для классических приложений).</div>' +
+      if(perm === "none") h += '<div class="dfr-hint">Включите доступ к расположению.</div>' +
         '<div class="dfr-btns"><button type="button" class="dfr-btn main" data-act="perm">Открыть параметры Windows</button></div>';
       h += '<div class="dfr-btns"><button type="button" class="dfr-btn" data-act="refresh">Обновить список сетей</button></div>';
     } else if(perm === "none"){
-      h += '<div class="dfr-hint">Чтобы называть сети Wi-Fi, Android требует доступ к геолокации.</div>' +
+      h += '<div class="dfr-hint">Нужен доступ к геолокации.</div>' +
         '<div class="dfr-btns"><button type="button" class="dfr-btn main" data-act="perm">Разрешить геолокацию</button></div>';
     } else {
-      if(info.locOn === false) h += '<div class="dfr-hint">Геолокация телефона выключена — без неё Android не называет сети.</div>';
-      if(perm === "fg") h += '<div class="dfr-hint">Чтобы сеть узнавалась, когда приложение закрыто, выберите «Разрешения» → «Геопозиция» → «Разрешить всегда».</div>' +
+      if(info.locOn === false) h += '<div class="dfr-hint">Включите геолокацию.</div>';
+      if(perm === "fg") h += '<div class="dfr-hint">Для работы в фоне: «Разрешения» → «Геопозиция» → «Разрешить всегда».</div>' +
         '<div class="dfr-btns"><button type="button" class="dfr-btn" data-act="app-info">Данные о приложении</button></div>';
       h += '<div class="dfr-btns"><button type="button" class="dfr-btn" data-act="refresh">Обновить список сетей</button></div>';
     }
-    if(q.trigger === "wifi_connect") h += '<div class="dfr-hint" style="margin:6px 0 0;">Вышли из этой сети — загрузки встают на паузу и продолжаются при возвращении.</div>';
-    else h += '<div class="dfr-hint" style="margin:6px 0 0;">После отключения файлы качаются через то подключение, что есть, в том числе мобильный интернет.</div>';
     return h;
   }
 
@@ -234,8 +233,7 @@
     lastShape = shape(st);
     c.innerHTML = '<div id="' + ROOT_ID + '">' + head +
       '<label class="dfr-check"><input type="checkbox" class="dfr-parallel"' + (st.parallel ? " checked" : "") + '><span>Загружать несколько файлов одновременно</span></label>' +
-      (st.queues.length ? st.queues.map(cardHtml).join("") : '<div class="dfr-hint">Нажмите «+», выберите условие и добавьте ссылки. Файлы скачаются, когда условие выполнится.</div>') +
-      '<div class="dfr-hint">' + (isWin() ? "Файлы сохраняются в «Загрузки». Программа должна быть запущена (можно в трее), а компьютер не спать." : "Файлы сохраняются в «Загрузки» или в папки с вкладки «Сохранение загрузок».") + '</div>' +
+      (st.queues.length ? st.queues.map(cardHtml).join("") : '<div class="dfr-hint">Очередей пока нет.</div>') +
       '<div class="dfr-status ' + statusCls + '" id="dfrStatus">' + esc(statusText) + '</div>' +
       '<div class="dfr-pad"></div>' +
       '<div class="mdeditor-fab-row"><button type="button" class="mdeditor-fab-btn" data-act="q-add" title="Новый список" aria-label="Новый список">' + PLUS_SVG + '</button></div></div>';

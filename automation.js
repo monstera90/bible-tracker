@@ -1,5 +1,6 @@
 /* ===========================================================================
    automation.js
+   Версия: 4.5 (25.12) — убраны пояснения в настройках. Откат: automation.js 4.4.
    Версия: 4.4 (23.12) — тёмные темы: белые меню, окна и поля берут цвет темы.
    Версия: 4.3 (10.12)
    4.3 (10.12): у событий Wi-Fi под списком сетей — ручной ввод названия («Вручную» + «Задать», можно Enter). Сохранённые сети Android приложениям не отдаёт (с Android 10), поэтому в списке есть не все запомненные телефоном сети; введённое имя пишется в карточку как есть (регистр и пробелы важны — как в списке Wi-Fi телефона) и появляется в списке выбора. Ввод доступен и без геолокации. Откат: automation.js 4.2.
@@ -266,7 +267,7 @@
     var stuckBtns = '<div class="aut-btns">' +
       (st.sdk >= 33 ? '<button type="button" class="aut-btn" data-act="open-info">Данные о приложении</button>' : '') +
       '<button type="button" class="aut-btn main" data-act="open-acc">Открыть настройки доступности</button></div>';
-    var stuckHint = '<div class="aut-hint" style="margin:0 0 8px;">Служба включена, но система не отдаёт ей управление, поэтому карточки могут ничего не нажимать. Откройте настройки доступности, выключите «LifeTracker: автоматизация» и включите её снова.</div>';
+    var stuckHint = '<div class="aut-hint" style="margin:0 0 8px;">Служба не получает управление: выключите и включите её снова в настройках доступности.</div>';
     if(sv.enabled && sv.stuck){ sum = "✗ Работает неправильно — переключите разрешение"; }
     else if(sv.enabled && sv.connected){ sum = "✓ Работает"; sumCls = "ok"; }
     else if(sv.enabled){ sum = "✗ Включена, но не запущена"; }
@@ -280,7 +281,7 @@
         '<div class="aut-btns"><button type="button" class="aut-btn main" data-act="open-acc">Открыть настройки доступности</button></div>';
     } else {
       h += '<div class="aut-svc bad">' + (sv.revoked ? "✗ Отключена — включите снова" : "✗ Не включена") + '</div>' +
-        (sv.revoked ? '<div class="aut-hint" style="margin:0 0 8px;">Служба была включена, но её выключили (или система выключила после обновления). Без неё карточки ничего не нажмут.</div>' : "") +
+        (sv.revoked ? '<div class="aut-hint" style="margin:0 0 8px;">Служба выключена — карточки не сработают.</div>' : "") +
         '<div class="aut-btns">' +
           (st.sdk >= 33 ? '<button type="button" class="aut-btn" data-act="open-info">Данные о приложении</button>' : '') +
           '<button type="button" class="aut-btn main" data-act="open-acc">Открыть настройки доступности</button></div>';
@@ -296,8 +297,7 @@
     var body = '<div class="aut-trow"><span>Цвет «включён»: ' + (c.hasOn ? "✓ запомнен" : "✗ не запомнен") + '</span>' +
         '<button type="button" class="aut-btn" data-act="color-learn" data-on="1">Запомнить</button></div>' +
       '<div class="aut-trow"><span>Цвет «выключен»: ' + (c.hasOff ? "✓ запомнен" : "✗ не запомнен") + '</span>' +
-        '<button type="button" class="aut-btn" data-act="color-learn" data-on="0">Запомнить</button></div>' +
-      '<div class="aut-hint" style="margin:0;">Нужны для действий «Включить» / «Выключить» у значков. Переведите любой значок шторки в нужное состояние, нажмите «Запомнить» и коснитесь этого значка в открывшейся шторке.</div>';
+        '<button type="button" class="aut-btn" data-act="color-learn" data-on="0">Запомнить</button></div>' ;
     var sum = "включён: " + (c.hasOn ? "✓" : "✗") + " · выключен: " + (c.hasOff ? "✓" : "✗");
     return sysCard("colors", "Цвета значков шторки", sum, (c.hasOn && c.hasOff) ? "ok" : "bad", body);
   }
@@ -306,13 +306,10 @@
   function blockBlock(st, b){
     if(typeof b.automationSetBlockTouch !== "function") return "";
     var sw = '<label class="aut-switch"><span>Вкл</span><input type="checkbox" data-act="block-touch"' + (st.blockTouch ? " checked" : "") + '></label>';
-    var body = '<div class="aut-hint" style="margin:0;">Пока приложение выполняет действия (будит экран, открывает шторку, нажимает на значки), касания экрана не доходят до приложений, чтобы случайное нажатие не сбило действия.</div>';
     // название и сводка — в одной строке заглавия, чтобы текст не переносился
-    var cid = "sys:block", open = openCardId === cid;
-    var chev = '<button type="button" class="aut-chev' + (open ? " open" : "") + '" data-act="ctoggle" aria-label="' + (open ? "Свернуть" : "Развернуть") + '">' + CHEV_SVG + '</button>';
-    var head = '<div class="aut-headtxt" data-act="ctoggle"><div class="aut-name">Блокировать действия пользователя</div>' +
+    var head = '<div class="aut-headtxt"><div class="aut-name">Блокировать действия пользователя</div>' +
       '<div class="aut-sum">на время выполнения действий</div></div>';
-    return '<div class="aut-card' + (open ? "" : " closed") + '" data-c="' + cid + '"><div class="aut-top">' + chev + head + sw + '</div>' + (open ? body : "") + '</div>';
+    return '<div class="aut-card closed"><div class="aut-top">' + head + sw + '</div></div>';
   }
 
   // «Отключение режима в кармане»: при включённом режиме нажатия службы не проходят
@@ -326,18 +323,14 @@
     if(p.state === "off"){
       h += '<div class="aut-svc ok">✓ Режим в кармане выключен</div>';
     } else if(p.state === "on"){
-      h += '<div class="aut-svc bad">✗ Режим в кармане включён — автонажатия проходить не будут. Выключите его.</div>';
+      h += '<div class="aut-svc bad">✗ Режим в кармане включён</div>';
     } else {
-      h += '<div class="aut-svc">? Не удалось определить: эта прошивка не отдаёт приложению состояние режима. Проверьте вручную: при включённом режиме автонажатия проходить не будут.</div>';
-    }
-    if(p.keys && p.keys.length){
-      h += '<div class="aut-hint" style="margin:0 0 4px;">Найдено в настройках системы: ' + esc(p.keys.join(", ")) + '</div>';
+      h += '<div class="aut-svc">? Не удалось определить — проверьте вручную</div>';
     }
     if(typeof b.automationOpenDisplaySettings === "function"){
       // Xiaomi / Redmi / Poco (HyperOS, MIUI): «Режим в кармане» лежит в «Блокировка экрана», а не в «Экран»
       var lockT = p.target === "lock";
       h += '<div class="aut-btns"><button type="button" class="aut-btn main" data-act="open-display">' + (lockT ? "Открыть настройки блокировки экрана" : "Открыть настройки экрана") + '</button></div>';
-      if(lockT) h += '<div class="aut-hint" style="margin:4px 0 0;">Если откроется общий список настроек: «Блокировка экрана» → «Режим в кармане».</div>';
     }
     return sysCard("pocket", "Отключение режима в кармане", sum, sumCls, h);
   }
@@ -406,21 +399,21 @@
     var h = '<label class="aut-line"><span class="lbl">Сеть</span><select class="aut-cssid">' + opts + '</select></label>';
     h += '<div class="aut-line"><span class="lbl">Вручную</span><input type="text" class="aut-cssid-man" maxlength="64" placeholder="Название сети" autocapitalize="off" autocomplete="off" spellcheck="false">' +
       '<button type="button" class="aut-btn" data-act="wifi-manual">Задать</button></div>' +
-      '<div class="aut-hint" style="margin:0 0 6px;">В списке не все сети: сохранённые в телефоне Android приложениям не отдаёт. Нужной нет — впишите название точно, как в настройках Wi-Fi (регистр важен).</div>';
+      '<div class="aut-hint" style="margin:0 0 6px;">Нужной сети нет — впишите название точно.</div>';
     var perm = info.perm || "none";
     if(perm === "none"){
-      h += '<div class="aut-hint" style="margin:0 0 6px;">Чтобы называть сети Wi-Fi, Android требует доступ к геолокации. Приложение использует его только для имени сети.</div>' +
+      h += '<div class="aut-hint" style="margin:0 0 6px;">Для имён сетей нужен доступ к геолокации.</div>' +
         '<div class="aut-btns"><button type="button" class="aut-btn main" data-act="wifi-perm">Разрешить геолокацию</button></div>';
     } else {
       if(info.locOn === false){
-        h += '<div class="aut-hint" style="margin:0 0 6px;">Геолокация телефона выключена — без неё Android не называет сети. Включите её в шторке.</div>';
+        h += '<div class="aut-hint" style="margin:0 0 6px;">Включите геолокацию.</div>';
       }
       if(perm === "fg"){
-        h += '<div class="aut-hint" style="margin:0 0 6px;">Чтобы сеть узнавалась, когда приложение закрыто, откройте «Данные о приложении» → «Разрешения» → «Геопозиция» и выберите «Разрешить всегда».</div>' +
+        h += '<div class="aut-hint" style="margin:0 0 6px;">Для работы в фоне: «Разрешения» → «Геопозиция» → «Разрешить всегда».</div>' +
           '<div class="aut-btns"><button type="button" class="aut-btn" data-act="open-info">Данные о приложении</button></div>';
       }
       if(!names.length){
-        h += '<div class="aut-hint" style="margin:0 0 6px;">Список пуст: подключитесь к нужной сети или нажмите «Обновить список».</div>';
+        h += '<div class="aut-hint" style="margin:0 0 6px;">Список пуст.</div>';
       }
       h += '<div class="aut-btns"><button type="button" class="aut-btn" data-act="wifi-refresh">Обновить список</button></div>';
     }
@@ -466,7 +459,7 @@
           '<option value="on"' + (act === "on" ? " selected" : "") + '>Включить</option>' +
           '<option value="off"' + (act === "off" ? " selected" : "") + '>Выключить</option></select></label>';
         if(act !== "toggle" && !colorsOk){
-          h += '<div class="aut-hint" style="margin:0 0 6px;">Сначала запомните цвета «включён» и «выключен» в блоке «Цвета значков шторки» вверху вкладки.</div>';
+          h += '<div class="aut-hint" style="margin:0 0 6px;">Сначала запомните цвета значков шторки.</div>';
         }
       }
     }
@@ -526,7 +519,7 @@
       '<h3 class="common-tab-title">Автоматизация</h3>' +
       '<div class="aut-card">' +
         '<div class="aut-name">Название устройства</div>' +
-        '<div class="aut-hint" style="margin:6px 0 8px;">Введите название этого устройства для сохранения в профилях</div>' +
+        '<div class="aut-hint" style="margin:6px 0 8px;">Название этого устройства</div>' +
         '<input type="text" class="aut-ctitle aut-devname" style="width:100%;box-sizing:border-box;" maxlength="40" placeholder="Например: Poco X6 Pro" value="' + esc(val) + '">' +
         '<div class="aut-btns"><button type="button" class="aut-btn main" data-act="name-save">Сохранить</button></div>' +
         '<div class="aut-status ' + statusCls + '" id="autStatus">' + esc(statusText) + '</div>' +

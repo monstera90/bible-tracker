@@ -1,5 +1,6 @@
 /* ===========================================================================
    screentime.js
+   Версия: 3.3 (25.12) — убраны пояснения в настройках. Откат: screentime.js 3.2.
    Версия: 3.2 (04.12)
    Вкладка «Трекер экранов» (`screentime`, язычок над «Событиями» в стеке набора 1).
    `window.ScreenTime.{init, render, getTotals, getPeriodTotals, setAppActive, readingPeriods}`.
@@ -509,7 +510,7 @@
       var ms = t[c.id];
       return '<div class="st-row">' +
         '<div class="st-ico"><svg viewBox="0 0 24 24">' + c.svg + '</svg></div>' +
-        '<div class="st-main"><div class="st-name">' + esc(c.title) + '</div><div class="st-hint">' + esc(c.hint) + '</div></div>' +
+        '<div class="st-main"><div class="st-name">' + esc(c.title) + '</div></div>' +
         '<div class="st-val"><div class="st-big">' + fmt(ms) + '</div><div class="st-min">' + Math.floor(ms / 60000) + ' мин</div></div>' +
         '</div>';
     }).join("");

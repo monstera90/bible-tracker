@@ -1,5 +1,6 @@
 /* ===========================================================================
    downloadfolders.js
+   Версия: 1.9 (25.12) — убраны пояснения в настройках. Откат: downloadfolders.js 1.8.
    Версия: 1.8 (25.12) — настройки: убраны лишние пояснения, подписи сокращены. Откат: downloadfolders.js 1.7.
 
    Версия: 1.7 (24.12) — в Windows-клиенте работают папки по типам файлов и свои форматы (мост window.LifeTrackerWinDeferred, windows/src/folders.rs). Откат: downloadfolders.js 1.6.
@@ -159,7 +160,6 @@
     var tokenHint = a.tokenSet ? "Токен задан. Чтобы заменить, введите новый." : "Токен не задан.";
     if(a.secureOk === false) tokenHint = "Защищённое хранилище токена недоступно на этом устройстве — токен сохранить нельзя.";
     return '<div class="dlf-h">Автокоммит fix.zip</div>' +
-      '<div class="dlf-hint">Токен: fine-grained, Contents: write.</div>' +
       '<div class="dlf-row" id="acBox">' +
         '<div class="dlf-top"><div class="dlf-name">Автокоммит fix.zip</div>' +
         '<label class="dlf-switch"><span>Включено</span><input type="checkbox" id="acEnabled"' + (a.enabled === false ? "" : " checked") + '></label></div>' +

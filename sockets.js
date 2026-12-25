@@ -1,5 +1,6 @@
 /* ===========================================================================
    sockets.js
+   Версия: 1.3 (25.12) — убраны пояснения в настройках. Откат: sockets.js 1.2.
    Версия: 1.2 (25.12) — настройки: убраны лишние пояснения, подписи сокращены. Откат: sockets.js 1.1.
 
    Версия: 1.1 (10.12) — данные розеток ездят между устройствами одного аккаунта: настройки Tuya (шестерёнка: регион, Access ID,
@@ -735,7 +736,6 @@
         '<input class="sock-in" id="sockTmMin" type="number" inputmode="numeric" min="1" max="' + MAX_MINUTES + '" step="1" placeholder="например, 30">' +
         '<div class="sock-chips">' + chips + '</div>' +
         '<div class="sock-btns"><button type="button" class="sock-btn main" data-act="tm-start">' + (d.timer ? "Заменить таймер" : "Запустить таймер") + '</button></div>' +
-        '<div class="sock-note">Таймер работает, пока приложение запущено.</div>' +
         statusEl() +
       '</div>' +
       '<div class="sock-pad"></div>' +

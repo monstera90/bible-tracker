@@ -1,5 +1,6 @@
 /* ===========================================================================
    system.js
+   Версия: 2.6 (25.12) — убраны пояснения в настройках. Откат: system.js 2.5.
    Версия: 2.5 (09.12) — галочка «Использовать системный плавающий остров» на устройстве без системного острова (не HyperOS и не Android 16+) всегда снята и недоступна: включить её нельзя, под ней пояснение (оболочка присылает `supported` в `islandGet()`; старая оболочка без этого поля — как раньше). Откат: system.js 2.4.
    Версия: 2.4 (30.11)
    2.4 (30.11): блок «Ссылки на видео» — в каком приложении открывать ссылки на видео (из задач, заметок, переписки с Claude): «во вкладке «Ссылки»» (как раньше), «спрашивать каждый раз» или любое установленное приложение, которое умеет открывать такие адреса (мост `videoLinksGet` / `videoLinksSet`; VideoLinks.kt). Откат: system.js 2.3.
@@ -77,8 +78,8 @@
     var t = st.target || "";
     var apps = st.apps || [], special = [], other = [];
     for(var i = 0; i < apps.length; i++) (apps[i].specific ? special : other).push(apps[i]);
-    var html = vlBtn("", "Во вкладке «Ссылки»", "как раньше, внутри приложения", t === "") +
-               vlBtn("ask", "Спрашивать каждый раз", "системное окно выбора", t === "ask");
+    var html = vlBtn("", "Во вкладке «Ссылки»", "", t === "") +
+               vlBtn("ask", "Спрашивать каждый раз", "", t === "ask");
     if(special.length){
       html += '<div class="sys-vl-group">Подходят для видео</div>';
       for(var a = 0; a < special.length; a++) html += vlBtn(special[a].pkg, special[a].label, "", t === special[a].pkg);
@@ -89,8 +90,8 @@
     }
     box.innerHTML = html;
     if(status){
-      if(st.missing){ status.className = "sys-status err"; status.textContent = "Выбранного приложения больше нет на телефоне — ссылки открываются во вкладке «Ссылки». Выберите другое."; }
-      else if(!special.length){ status.className = "sys-status"; status.textContent = "Приложений для видео не найдено. Установите плеер — он появится в этом списке."; }
+      if(st.missing){ status.className = "sys-status err"; status.textContent = "Выбранного приложения больше нет — выберите другое."; }
+      else if(!special.length){ status.className = "sys-status"; status.textContent = "Приложений для видео не найдено."; }
       else { status.className = "sys-status"; status.textContent = ""; }
     }
   }
@@ -210,8 +211,7 @@
     var islandHtml = ib ?
       '<div class="sys-card">' +
         '<label class="sys-island-row"><span>Использовать системный плавающий остров</span><input type="checkbox" id="systemIslandCb" checked></label>' +
-        '<div class="sys-sub">По умолчанию включено. Если выключить, функции приложения работают плавнее, а таймеры, секундомер, помодоро и музыку показывает собственная плашка у выреза камеры, в том числе поверх других приложений, пока они работают. Но она может перекрыть системный остров других приложений.</div>' +
-        '<div class="sys-sub" id="systemIslandLock" style="display:none">На этом телефоне системного острова нет (он есть на HyperOS и на Android 16 и новее), поэтому галочка снята и изменить её нельзя: таймеры, секундомер, помодоро и музыку показывает собственная плашка приложения.</div>' +
+        '<div class="sys-sub" id="systemIslandLock" style="display:none">На этом телефоне системного острова нет.</div>' +
         '<div class="sys-status" id="systemIslandHint"></div>' +
         '<button type="button" class="sys-island-perm" id="systemIslandPermBtn" style="display:none">Выдать разрешение</button>' +
       '</div><hr class="sys-divider">' : '';
@@ -223,7 +223,6 @@
       dlHtml =
         '<div class="sys-card">' +
           '<div class="sys-title">Скачивание файлов</div>' +
-          '<div class="sys-sub">Сколько потоков использовать по умолчанию для кнопки «В N потоков» при скачивании файла. По умолчанию — 4. Если сервер не любит параллельные запросы, приложение само снизит число потоков.</div>' +
           '<div class="sys-opts">' + thr + '</div>' +
         '</div><hr class="sys-divider">';
     }
@@ -231,7 +230,6 @@
     var vlHtml = vb ?
       '<div class="sys-card">' +
         '<div class="sys-title">Ссылки на видео</div>' +
-        '<div class="sys-sub">В каком приложении открывать ссылки на видео — из задач, заметок и переписки с Claude. Видео в задаче можно продолжить с запомненного места: кнопка со значком «воспроизвести» на карточке задачи.</div>' +
         '<div class="sys-vl-list" id="systemVideoList"></div>' +
         '<div class="sys-status" id="systemVideoStatus"></div>' +
       '</div><hr class="sys-divider">' : '';
@@ -241,12 +239,11 @@
         islandHtml + vlHtml + dlHtml +
         '<div class="sys-card">' +
           '<div class="sys-title">Усиление громкости в системе</div>' +
-          '<div class="sys-sub">Усиливает звук всех приложений. 100 % — без усиления. Выше 100 % звук может хрипеть, а на полной громкости — вредить слуху и динамикам: начните со 125 %.</div>' +
+          '<div class="sys-sub">Выше 100 % звук может хрипеть и вредить слуху.</div>' +
           '<div class="sys-opts">' + opts + '</div>' +
           '<div class="sys-status" id="systemBoostStatus"></div>' +
           (typeof b.volumeBoostSetEngine === "function" ?
             '<div class="sys-engine-title">Способ усиления</div>' +
-            '<div class="sys-engine-sub">Если на 125–200 % громкость не меняется, переключите способ: телефоны принимают их по-разному.</div>' +
             '<div class="sys-opts"><button type="button" class="sys-opt sys-eng" data-eng="0">1</button>' +
             '<button type="button" class="sys-opt sys-eng" data-eng="1">2</button></div>' : '') +
         '</div>' +

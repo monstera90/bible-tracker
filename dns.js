@@ -1,4 +1,5 @@
 // dns.js — вкладка «DNS» (set2s_24), только Windows: свои адреса NextDNS и DNS по HTTPS. Версия: 1.2 (25.12)
+// 1.3 (25.12): убраны пояснения. Откат: dns.js 1.2.
 // 1.2: раздел «Заблокированные адреса» — список adblock.txt. Нужна новая сборка Windows-программы. Откат: dns.js 1.1.
 (function(){
   if(!window.LifeTrackerWin){
@@ -30,7 +31,7 @@
     }, function(){ msg.textContent = "Чтобы редактировать список, обновите программу для Windows."; });
     btn.onclick = function(){
       window.LifeTrackerWin.call("adblockSave", [box.value]).then(function(){
-        msg.textContent = "Сохранено. Чтобы список начал действовать, выйдите из программы через значок в трее и запустите её снова.";
+        msg.textContent = "Сохранено. Перезапустите программу (выход — через значок в трее).";
       }, function(e){ msg.textContent = e.message; });
     };
   }
@@ -44,7 +45,6 @@
       '<p><button type="button" id="dnsApply">Применить</button> <button type="button" id="dnsReset">Вернуть автоматически</button> <button type="button" id="dnsTest">Проверить</button></p>' +
       '<p id="dnsMsg" style="white-space:pre-wrap;word-break:break-all;user-select:text"></p>' +
       '<h3 style="margin-top:28px">Заблокированные адреса</h3>' +
-      '<p>По одному адресу в строке, поддомены блокируются вместе с ним. Действует на вкладках-сайтах.</p>' +
       '<textarea id="adblockText" rows="10" spellcheck="false" autocomplete="off" disabled style="display:block;width:100%;box-sizing:border-box;padding:8px;resize:vertical"></textarea>' +
       '<p><button type="button" id="adblockSave" disabled>Сохранить список</button></p>' +
       '<p id="adblockMsg" style="white-space:pre-wrap"></p></div>';
