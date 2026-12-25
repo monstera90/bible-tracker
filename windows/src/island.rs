@@ -1,3 +1,5 @@
+// Версия: 3.3 (25.12) — идущий таймер и помодоро снова видны на острове: WebView2 отдаёт большие числа из страницы дробными
+// («1798200180089.0»), и as_i64 не читал время окончания — занятие пропадало до самого звонка. Откат: island.rs 3.2.
 // Версия: 3.2 (24.12) — на острове и обычные скачивания (downloads.rs); подпись папки по правилам. Откат: island.rs 3.1.
 // Версия: 3.1 (24.12) — плавная анимация капсулы: кадры по вертикальной развёртке (DwmFlush), а не по таймеру ~15–30 мс, и на кадре
 // меняется только форма окна. Откат: island.rs 3.0, main.rs 2.0.
@@ -173,6 +175,11 @@ fn timer_js(id: &str, stop: bool) -> String {
     format!("(function(id,stop){{var K='itemCardTimers_v1',o=JSON.parse(localStorage.getItem(K))||{{}},t=o[id],W=window.LifeTrackerWinNotify;if(!t)return;if(stop)delete o[id];else if(t.running){{t.remainingMs=Math.max(t.endAt-Date.now(),0);t.running=false;}}else{{t.endAt=Date.now()+t.remainingMs;t.running=true;}}localStorage.setItem(K,JSON.stringify(o));if(W){{if(!stop&&t.running)W.setTimer('tm:card:'+id,t.endAt,t.title||'Время вышло');else W.cancelTimer('tm:card:'+id);}}}})({id},{stop})")
 }
 
+/// Целое из ответа страницы. WebView2 пишет числа за пределами i32 (время в мс) дробными — `as_i64` на них даёт `None`.
+fn int(v: &Value) -> Option<i64> {
+    v.as_i64().or_else(|| v.as_f64().map(|f| f as i64))
+}
+
 fn clock_text(sec: i64) -> String {
     if sec >= 3600 {
         format!("{}:{:02}:{:02}", sec / 3600, sec / 60 % 60, sec % 60)
@@ -206,7 +213,7 @@ fn timer_name(t: &Value) -> &str {
 fn timer_view(t: &Value, now: i64) -> Option<Act> {
     let id = t["id"].as_str()?;
     let running = t["running"].as_bool()?;
-    let ms = if running { t["endAt"].as_i64()? - now } else { t["remainingMs"].as_i64()? };
+    let ms = if running { int(&t["endAt"])? - now } else { int(&t["remainingMs"])? };
     if running && ms <= 0 {
         return None;
     }
@@ -230,11 +237,11 @@ fn pomo_view(p: &Value, now: i64) -> Option<Act> {
     let wait = phase == "wait";
     let running = p["running"].as_bool().unwrap_or(false);
     let ms = if wait {
-        now - p["phaseStart"].as_i64().unwrap_or(now)
+        now - int(&p["phaseStart"]).unwrap_or(now)
     } else if running {
-        p["endAt"].as_i64()? - now
+        int(&p["endAt"])? - now
     } else {
-        p["leftMs"].as_i64()?
+        int(&p["leftMs"])?
     };
     let sec = if wait { ms.max(0) / 1000 } else { (ms.max(0) + 999) / 1000 };
     let time = format!("{}{}:{:02}", if wait { "+" } else { "" }, sec / 60, sec % 60);
@@ -257,8 +264,8 @@ fn pomo_view(p: &Value, now: i64) -> Option<Act> {
 
 fn music_view(m: &Value) -> Act {
     let playing = m["playing"].as_bool().unwrap_or(false);
-    let count = m["count"].as_i64().unwrap_or(0);
-    let at = m["index"].as_i64().unwrap_or(0) + 1;
+    let count = int(&m["count"]).unwrap_or(0);
+    let at = int(&m["index"]).unwrap_or(0) + 1;
     let title = m["title"].as_str().filter(|s| !s.is_empty()).unwrap_or("Музыка");
     let mut parts = Vec::new();
     if let Some(f) = m["folder"].as_str().filter(|s| !s.is_empty()) {
@@ -276,8 +283,8 @@ fn music_view(m: &Value) -> Act {
 
 fn app_video_view(v: &Value) -> Act {
     let playing = v["playing"].as_bool().unwrap_or(false);
-    let pos = v["pos"].as_i64().unwrap_or(0) / 1000;
-    let dur = v["dur"].as_i64().unwrap_or(0) / 1000;
+    let pos = int(&v["pos"]).unwrap_or(0) / 1000;
+    let dur = int(&v["dur"]).unwrap_or(0) / 1000;
     let place = if dur > 0 { format!("{} / {}", clock_text(pos), clock_text(dur)) } else { clock_text(pos) };
     let mut parts = Vec::new();
     if let Some(s) = v["source"].as_str().filter(|s| !s.is_empty()) {
@@ -972,7 +979,7 @@ impl Island {
             let Some(id) = t["id"].as_str() else { continue };
             self.ringing.remove(id);
             if t["running"] == true {
-                running.insert(id.to_string(), (t["endAt"].as_i64().unwrap_or(0), timer_name(t).to_string()));
+                running.insert(id.to_string(), (int(&t["endAt"]).unwrap_or(0), timer_name(t).to_string()));
             }
         }
         for (id, (end, name)) in std::mem::replace(&mut self.running, running) {
@@ -1480,6 +1487,15 @@ mod tests {
         assert!(!f.paused && f.ended && f.frame);
         assert!(parse_state(r#"{"m":[0],"f":""}"#).is_none());
         assert!(parse_state("null").is_none());
+    }
+
+    #[test]
+    fn big_numbers_from_page_are_floats() {
+        let now = 1_798_200_000_000_i64;
+        let t: Value = serde_json::from_str(r#"{"id":"a","title":"Чай","running":true,"endAt":1798200300000.0,"remainingMs":0,"timer":true}"#).unwrap();
+        assert_eq!(timer_view(&t, now).unwrap().view["time"], "5:00");
+        let p: Value = serde_json::from_str(r#"{"active":true,"phase":"work","running":true,"endAt":1798200060000.0}"#).unwrap();
+        assert!(pomo_view(&p, now).is_some());
     }
 
     #[test]
