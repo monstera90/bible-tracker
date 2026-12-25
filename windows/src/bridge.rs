@@ -1,3 +1,4 @@
+// Версия: 3.2 (25.12) — методы socketsHttpStart, socketsHttpResult (sockets.rs, вкладка «Розетки»). Откат: bridge.rs 3.1.
 // Версия: 3.1 (25.12) — методы adblockGet, adblockSave (adblock.rs). Откат: bridge.rs 3.0.
 // Версия: 3.0 (25.12) — метод dnsTest. Откат: bridge.rs 2.0.
 // Версия: 2.0 (25.12) — методы dnsApply, dnsReset, dnsState (dns.rs). Откат: bridge.rs 1.3.
@@ -143,6 +144,14 @@ pub fn dispatch(call: &Call, shell_info: &Value) -> Outcome {
         "setThemeColor" => {
             set_theme_color(call.args.first().and_then(|v| v.as_str()).unwrap_or(""));
             Outcome { result: Ok(json!(true)), effect: Effect::None }
+        }
+        "socketsHttpStart" => {
+            let spec = call.args.first().and_then(Value::as_str).unwrap_or("");
+            Outcome { result: Ok(json!(crate::sockets::start(spec))), effect: Effect::None }
+        }
+        "socketsHttpResult" => {
+            let id = call.args.first().and_then(Value::as_str).unwrap_or("");
+            Outcome { result: Ok(json!(crate::sockets::result(id))), effect: Effect::None }
         }
         "getBattery" => Outcome { result: Ok(crate::battery::snapshot()), effect: Effect::None },
         "getTraffic" => Outcome { result: Ok(json!(crate::traffic::snapshot())), effect: Effect::None },

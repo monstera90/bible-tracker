@@ -1,5 +1,7 @@
 /* ===========================================================================
    sockets.js
+   Версия: 1.4 (25.12) — Windows-клиент: запросы к Tuya идут через мост `LifeTrackerWin` (socketsHttpStart / socketsHttpResult,
+   windows/src/sockets.rs). Нужны новые exe и веб-часть. Откат: sockets.js 1.3.
    Версия: 1.3 (25.12) — убраны пояснения в настройках. Откат: sockets.js 1.2.
    Версия: 1.2 (25.12) — настройки: убраны лишние пояснения, подписи сокращены. Откат: sockets.js 1.1.
 
@@ -297,7 +299,13 @@
 
   function nativeBridge(){
     var b = window.LifeTrackerNative;
-    return (b && typeof b.socketsHttpStart === "function" && typeof b.socketsHttpResult === "function") ? b : null;
+    if(b && typeof b.socketsHttpStart === "function" && typeof b.socketsHttpResult === "function") return b;
+    var w = window.LifeTrackerWin;   // Windows: те же два метода, но ответ приходит промисом
+    if(!w) return null;
+    return {
+      socketsHttpStart: function(req){ return w.call("socketsHttpStart", [req]); },
+      socketsHttpResult: function(id){ return w.call("socketsHttpResult", [id]); }
+    };
   }
 
   // Один https-запрос: через оболочку (APK); в браузере — обычный fetch (облако Tuya CORS не разрешает, так что там это лишь попытка).
@@ -311,24 +319,31 @@
         return r.text().then(function(t){ return { status: r.status, body: t }; });
       }, function(){ throw new Error(NEED_APK); });
     }
-    return new Promise(function(resolve, reject){
-      var start;
-      try{ start = JSON.parse(b.socketsHttpStart(JSON.stringify({ method: method, url: url, headers: headers, body: body || "" })) || "{}"); }
-      catch(e){ reject(new Error("Оболочка не ответила")); return; }
-      if(!start.ok){ reject(new Error(start.error || "Не удалось отправить запрос")); return; }
+    // APK отвечает сразу строкой, Windows — промисом: Promise.resolve принимает оба варианта
+    function ask(fn){
+      return new Promise(function(resolve){ resolve(fn()); }).then(function(raw){
+        return JSON.parse(raw || "{}");
+      }).catch(function(e){
+        var old = /не поддерживается на Windows/.test(msgOf(e));
+        throw new Error(old ? "Для розеток нужна новая версия программы — обновите LifeTracker." : "Оболочка не ответила");
+      });
+    }
+    return ask(function(){
+      return b.socketsHttpStart(JSON.stringify({ method: method, url: url, headers: headers, body: body || "" }));
+    }).then(function(start){
+      if(!start.ok) throw new Error(start.error || "Не удалось отправить запрос");
       var t0 = Date.now();
-      (function poll(){
-        var r;
-        try{ r = JSON.parse(b.socketsHttpResult(start.req) || "{}"); }
-        catch(e){ reject(new Error("Оболочка не ответила")); return; }
-        if(r.pending){
-          if(Date.now() - t0 > 30000){ reject(new Error("Облако Tuya не отвечает")); return; }
-          setTimeout(poll, 120);
-          return;
-        }
-        if(!r.ok){ reject(new Error(r.error || "Нет связи с облаком Tuya")); return; }
-        resolve({ status: r.status, body: r.body });
-      })();
+      function poll(){
+        return ask(function(){ return b.socketsHttpResult(start.req); }).then(function(r){
+          if(r.pending){
+            if(Date.now() - t0 > 30000) throw new Error("Облако Tuya не отвечает");
+            return new Promise(function(next){ setTimeout(next, 120); }).then(poll);
+          }
+          if(!r.ok) throw new Error(r.error || "Нет связи с облаком Tuya");
+          return { status: r.status, body: r.body };
+        });
+      }
+      return poll();
     });
   }
 
