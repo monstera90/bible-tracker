@@ -1,5 +1,6 @@
 /* ===========================================================================
    itemcards.js
+   Версия: 62.0 (26.12) — значки заряда на большом экране перенесены в левый нижний угол экрана, кружки — в цвет темы (20 % и ниже — красные, 30 % и ниже — оранжевые, как раньше). На телефоне их нет. Откат: itemcards.js 61.0.
    Версия: 61.0 (25.12) — на большом экране (Windows и Android) в нижнем углу на уровне вкладок — круги со значками устройств, чей заряд известен. Откат: itemcards.js 60.0.
    Версия: 60.0 (25.12) — структурная правка: карточки заряда на вкладке: «Заряд аккумулятора» (`battery`: устройство и наушники) и «Заряд устройств» (`battery2`: устройство и до трёх Bluetooth-устройств). Лицо — то же, что в виджете (QrBattery.kt), рисуется здесь; данные: Android — `LifeTrackerNative.batteryState`, Windows — `LifeTrackerWin.call("getBattery")` (battery.rs), браузер — `navigator.getBattery`. QR-кода нет. Откат: itemcards.js 59.0.
    Версия: 59.0 (24.12) — Windows и браузер: нажатие на идущий таймер — пауза, на паузе — продолжить, правая кнопка мыши — отменить. Откат: itemcards.js 58.4.
@@ -161,7 +162,7 @@ function readBattery(done){
   done(null);
 }
 
-// ---------- значки заряда в нижнем углу, на уровне нижних вкладок (большой экран, Windows и Android) ----------
+// ---------- значки заряда в левом нижнем углу экрана (только большой экран, Windows и Android) ----------
 (function(){
   var LARGE = "(min-width:601px) and (min-height:521px)"; // телефон в горизонтальном положении сюда не попадает
   var box = null, data = null, timer = null, busy = false, html = "";
@@ -178,28 +179,8 @@ function readBattery(done){
   function layout(){
     var overlay = document.getElementById("settingsModalOverlay");
     if(!overlay || !hasShell() || !large() || !overlay.classList.contains("open") || overlay.classList.contains("reading-mode-active")) return hide();
-    var row = document.getElementById("settingsTabsGear"), rr = shown(row);
-    if(!rr){ row = document.getElementById("settingsTabsGearSet2"); rr = shown(row); }
     var devs = list();
-    if(!rr || !devs.length) return hide();
-    var busyRects = [], tabH = 0;
-    Array.prototype.forEach.call(row.children, function(el){
-      var r = shown(el);
-      if(!r || el.classList.contains("settings-tab-gap") || r.right <= rr.left || r.left >= rr.right) return;
-      busyRects.push(r); tabH = tabH || r.height;
-    });
-    var fab = shown(document.getElementById("settingsGearBtn"));
-    if(fab) busyRects.push(fab);
-    if(!tabH) return hide();
-    var size = Math.min(Math.round(tabH) - 2, 34), gap = 4;
-    var total = devs.length * size + (devs.length - 1) * gap;
-    // самое правое (у левши — самое левое) свободное место на уровне вкладок; координаты левши отражаются
-    var W = document.documentElement.clientWidth, lefty = document.documentElement.classList.contains("lefty");
-    var spans = busyRects.map(function(r){ return lefty ? [W - r.right, W - r.left] : [r.left, r.right]; });
-    spans.sort(function(a, b){ return b[1] - a[1]; });
-    var right = W - gap;
-    for(var i = 0; i < spans.length && right - total < spans[i][1] + gap; i++) right = Math.min(right, spans[i][0] - gap);
-    if(right - total < 0) return hide();
+    if(!devs.length) return hide();
     if(!box){
       box = document.createElement("div");
       box.id = "ltBatteryDock";
@@ -212,14 +193,26 @@ function readBattery(done){
       overlay.parentNode.insertBefore(box, overlay.nextSibling);
       html = "";
     }
-    var next = (lefty ? devs.slice().reverse() : devs).map(function(d){
-      var fill = d.level <= 20 ? "#ff0000" : (d.level <= 30 ? "#ef6c00" : "rgba(0,0,0,.45)");
-      return '<svg width="' + size + '" height="' + size + '" viewBox="-20.5 -20.5 41 41"><circle r="20.2" fill="' + fill + '"/>' + batteryRing(0, 0, d.level, d.icon, 2.2) + '</svg>';
+    var size = 34, gap = 4, edge = 8;
+    var next = devs.map(function(d){
+      var alert = d.level <= 20 ? "#ff0000" : (d.level <= 30 ? "#ef6c00" : "");
+      // цвет темы; --on-fill задан у тёмных тем (на жёлтой, лаймовой и т.п. значок тёмный), у остальных — белый
+      return '<svg width="' + size + '" height="' + size + '" viewBox="-20.5 -20.5 41 41" style="color:' + (alert ? "#fff" : "var(--on-fill,#fff)") + '">' +
+        '<circle r="20.2" style="fill:' + (alert || "var(--wood)") + '"/>' + batteryRing(0, 0, d.level, d.icon, 2.2).split("#fff").join("currentColor") + '</svg>';
     }).join("");
     if(next !== html){ html = next; box.innerHTML = next; }
+    // левый нижний угол; если там вкладки или кнопка-язычок (режим левши, длинный ряд) — встаём над ними
+    var total = devs.length * size + (devs.length - 1) * gap;
+    var top = document.documentElement.clientHeight - size - edge;
+    var obstacles = Array.prototype.slice.call(document.querySelectorAll("#settingsTabs .settings-tab, #settingsTabsGear .settings-tab, #settingsTabsSet2 .settings-tab, #settingsTabsGearSet2 .settings-tab, #settingsGearBtn"))
+      .map(shown).filter(Boolean).sort(function(a, b){ return b.bottom - a.bottom; });
+    obstacles.forEach(function(r){
+      if(r.left < edge + total && r.right > edge && r.top < top + size && r.bottom > top) top = r.top - gap - size;
+    });
+    if(top < 0) return hide();
     box.style.display = "flex";
-    box.style.left = Math.round(lefty ? W - right : right - total) + "px";
-    box.style.top = Math.round(rr.bottom - (row.classList.contains("lt-gear-scroll") ? 8 : 0) - tabH + (tabH - size) / 2) + "px";
+    box.style.left = edge + "px";
+    box.style.top = Math.round(top) + "px";
   }
   function poll(){
     if(timer){ clearTimeout(timer); timer = null; }
@@ -236,7 +229,7 @@ function readBattery(done){
   function start(){
     if(!document.getElementById("settingsModalOverlay")) return; // scan.html
     poll();
-    setInterval(function(){ if(!document.hidden) layout(); }, 500); // ряд вкладок меняется: открытие окна, набор, перестановка
+    setInterval(function(){ if(!document.hidden) layout(); }, 500); // открытие окна, режим чтения, вкладки у угла
     window.addEventListener("resize", layout);
   }
   if(document.readyState === "complete") start(); else window.addEventListener("load", start);
