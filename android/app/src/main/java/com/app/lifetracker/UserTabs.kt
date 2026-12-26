@@ -1,4 +1,5 @@
 package com.app.lifetracker
+// Версия: 10.3 (26.12) — плавающее окно: кнопки плеера сайта снова не видны после изменения размера. В окне WebView рисуется без скругления угла (как до 10.1), а слои вокруг ролика прозрачны целиком — и на странице, и в кадре с плеером. Откат: UserTabs.kt 10.2.
 // Версия: 10.2 (24.12) — без белой вспышки в тёмной теме: фон WebView сайта берёт цвет темы (SiteBackdrop). Откат: UserTabs.kt 10.1.
 // Версия: 10.1 (24.12)
 // Версия: 10.0 (16.12) — класс `HoleRect`: у «окна» может быть своё скругление. Откат: UserTabs.kt 9.8.
@@ -376,6 +377,9 @@ var st=D.createElement('style');st.id='__ltpin';
 st.textContent='html,body{background:#000!important;}'
 +'html[data-ltpin-a],body[data-ltpin-a]{overflow:hidden!important;}'
 +'body *{visibility:hidden!important;}'
+// прозрачность соседа нельзя отменить изнутри (в отличие от visibility) — кнопки плеера не проступят
++'[data-ltpin-a]>:not([data-ltpin-a]):not([data-ltpin-v]){opacity:0!important;transition:none!important;animation:none!important;pointer-events:none!important;}'
++'video[data-ltpin-v]::-webkit-media-controls{display:none!important;}'
 +'[data-ltpin-a]{transform:none!important;filter:none!important;perspective:none!important;contain:none!important;will-change:auto!important;clip-path:none!important;}'
 +'[data-ltpin-v]{visibility:visible!important;display:block!important;position:fixed!important;left:0!important;top:0!important;right:auto!important;bottom:auto!important;'
 +'width:'+bw+'px!important;height:'+bh+'px!important;max-width:none!important;max-height:none!important;min-width:0!important;min-height:0!important;'
@@ -497,7 +501,16 @@ B.postMessage(v?('m|'+(v.paused?1:0)+'|'+(v.ended?1:0)+'|'+Math.round(v.currentT
 var me=['play','playing','pause','ended','timeupdate','loadedmetadata','seeked','emptied'],k;
 for(k=0;k<me.length;k++){D.addEventListener(me[k],report,true);}
 setInterval(report,2000);
-B.onmessage=function(e){try{var v=pick();if(!v)return;var c=String(e.data);
+function clean(on,v){var st=D.getElementById('__ltclean'),a=D.querySelectorAll('[data-ltclean]'),j,n;
+for(j=0;j<a.length;j++)a[j].removeAttribute('data-ltclean');
+if(!on){if(st)st.parentNode.removeChild(st);return;}
+v.setAttribute('data-ltclean','v');
+for(n=v.parentNode;n&&n.nodeType===1;n=n.parentNode)n.setAttribute('data-ltclean','a');
+if(st)return;st=D.createElement('style');st.id='__ltclean';
+st.textContent='[data-ltclean="a"]>:not([data-ltclean]){opacity:0!important;transition:none!important;animation:none!important;pointer-events:none!important;}video[data-ltclean="v"]::-webkit-media-controls{display:none!important;}';
+(D.head||D.documentElement).appendChild(st);}
+B.onmessage=function(e){try{var c=String(e.data);if(c==='unclean'){clean(false);return;}var v=pick();if(!v)return;
+if(c==='clean'){if(v.tagName==='VIDEO')clean(true,v);return;}
 if(c==='pause'||(c==='toggle'&&!v.paused)){v.pause();}
 else if(c==='play'||c==='toggle'){var p=v.play();if(p&&p.catch)p.catch(function(x){try{B.postMessage('e|'+((x&&x.name)||'err'));}catch(y){}});}
 report();}catch(x){}};
@@ -1171,6 +1184,7 @@ return (location.host||'?')+' | медиа='+o.length+(o.length?' ['+o.join('; '
         val w = win()
         (v as? SiteWebView)?.setHoles(emptyList(), 0f)
         (v as? SiteWebView)?.setCrop(0, 0) // в плавающем окне поля не режутся
+        (v as? SiteWebView)?.setCornerTopRight(0f) // и угол не скругляется: окно скругляет себя само
         w.show(v, vw, vh, rw, rh)
         if (!w.isShown) {
             // окно не встало (разрешение отозвано и т. п.) — всё возвращается как было
@@ -1201,6 +1215,7 @@ return (location.host||'?')+' | медиа='+o.length+(o.length?' ['+o.join('; '
         floatWin?.detach()
         val v = t.view ?: return
         if (t.floatFrame) {
+            frameSend(t, "unclean")
             if (pause) {
                 if (frameHas(t)) frameSend(t, "pause")
                 v.evaluateJavascript(FRAME_PAUSE_JS, null)
@@ -1236,6 +1251,7 @@ return (location.host||'?')+' | медиа='+o.length+(o.length?' ['+o.join('; '
             if (t == null || v == null || !t.floating) return
             if (t.floatFrame && frameHas(t)) {
                 // ролик в кадре: состояние — из сообщений скрипта кадра (FRAME_JS)
+                frameSend(t, "clean") // повтор безвреден и переживает смену ролика внутри плеера
                 if (t.frameEnded) {
                     closeFloat(t, true)
                 } else {
