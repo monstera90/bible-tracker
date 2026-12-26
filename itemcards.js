@@ -1,5 +1,7 @@
 /* ===========================================================================
    itemcards.js
+   Версия: 62.1 (26.12) — значки заряда в левом нижнем углу уменьшены (29 px) и стоят целиком в нижней полосе под окном, с отступами 4 px сверху и снизу; на область просмотра не заходят: если угол занят вкладками — встают правее них. Откат: itemcards.js 62.0.
+
    Версия: 62.0 (26.12) — значки заряда на большом экране перенесены в левый нижний угол экрана, кружки — в цвет темы (20 % и ниже — красные, 30 % и ниже — оранжевые, как раньше). На телефоне их нет. Откат: itemcards.js 61.0.
    Версия: 61.0 (25.12) — на большом экране (Windows и Android) в нижнем углу на уровне вкладок — круги со значками устройств, чей заряд известен. Откат: itemcards.js 60.0.
    Версия: 60.0 (25.12) — структурная правка: карточки заряда на вкладке: «Заряд аккумулятора» (`battery`: устройство и наушники) и «Заряд устройств» (`battery2`: устройство и до трёх Bluetooth-устройств). Лицо — то же, что в виджете (QrBattery.kt), рисуется здесь; данные: Android — `LifeTrackerNative.batteryState`, Windows — `LifeTrackerWin.call("getBattery")` (battery.rs), браузер — `navigator.getBattery`. QR-кода нет. Откат: itemcards.js 59.0.
@@ -193,7 +195,8 @@ function readBattery(done){
       overlay.parentNode.insertBefore(box, overlay.nextSibling);
       html = "";
     }
-    var size = 34, gap = 4, edge = 8;
+    // полоса под окном на большом экране — 37 px (my.js, ANDROID_NAV_BAR_H): значок 29 px и по 4 px сверху и снизу
+    var size = 29, gap = 4, edge = 8, bottomGap = 4;
     var next = devs.map(function(d){
       var alert = d.level <= 20 ? "#ff0000" : (d.level <= 30 ? "#ef6c00" : "");
       // цвет темы; --on-fill задан у тёмных тем (на жёлтой, лаймовой и т.п. значок тёмный), у остальных — белый
@@ -201,17 +204,20 @@ function readBattery(done){
         '<circle r="20.2" style="fill:' + (alert || "var(--wood)") + '"/>' + batteryRing(0, 0, d.level, d.icon, 2.2).split("#fff").join("currentColor") + '</svg>';
     }).join("");
     if(next !== html){ html = next; box.innerHTML = next; }
-    // левый нижний угол; если там вкладки или кнопка-язычок (режим левши, длинный ряд) — встаём над ними
+    // левый нижний угол, всегда в полосе под окном; если там вкладки или кнопка-язычок (режим левши, длинный ряд) — встаём правее них
     var total = devs.length * size + (devs.length - 1) * gap;
-    var top = document.documentElement.clientHeight - size - edge;
-    var obstacles = Array.prototype.slice.call(document.querySelectorAll("#settingsTabs .settings-tab, #settingsTabsGear .settings-tab, #settingsTabsSet2 .settings-tab, #settingsTabsGearSet2 .settings-tab, #settingsGearBtn"))
-      .map(shown).filter(Boolean).sort(function(a, b){ return b.bottom - a.bottom; });
-    obstacles.forEach(function(r){
-      if(r.left < edge + total && r.right > edge && r.top < top + size && r.bottom > top) top = r.top - gap - size;
-    });
-    if(top < 0) return hide();
+    var top = document.documentElement.clientHeight - size - bottomGap;
+    var view = overlay.querySelector(".settings-modal-box");
+    if(view && view.getBoundingClientRect().bottom > top) return hide(); // окно занимает угол (например, открыта клавиатура)
+    var left = edge;
+    Array.prototype.slice.call(document.querySelectorAll("#settingsTabs .settings-tab, #settingsTabsGear .settings-tab, #settingsTabsSet2 .settings-tab, #settingsTabsGearSet2 .settings-tab, #settingsGearBtn"))
+      .map(shown).filter(Boolean).sort(function(a, b){ return a.left - b.left; })
+      .forEach(function(r){
+        if(r.left < left + total && r.right > left && r.top < top + size && r.bottom > top) left = r.right + gap;
+      });
+    if(left + total > document.documentElement.clientWidth) return hide(); // в полосе не осталось места
     box.style.display = "flex";
-    box.style.left = edge + "px";
+    box.style.left = Math.round(left) + "px";
     box.style.top = Math.round(top) + "px";
   }
   function poll(){
