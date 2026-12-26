@@ -1,8 +1,11 @@
 /* ===========================================================================
    workbookparse.js
+   Версия: 2.1 (26.12) — листы итоговой таблицы: прежние «Задания» (все записи) и «Помощники» убраны,
+   «Зад. посл.» теперь «Задания», «Нап. посл.» — «Напарники», «ЧБ» — «3. ЧБ»; новый порядок листов
+   (SHEET_ORDER). Сам разбор документов и история дат не менялись. Откат: workbookparse.js 2.0.
    Версия: 2.0 (11.12) — структурная правка: новый лист итоговой таблицы «Что бы вы сказали» (дата + фамилия, свежие сверху, в конце списка листов): пункт программы «N. Что бы вы сказали?» (номер любой, раздел любой), единственный участник — в главном зале (последняя ячейка строки, как «Зал 1» у заданий). Остальные листы и их разбор не менялись: пункт по-прежнему попадает и в «Задания» / «Пункты», где попадал раньше. Откат: вернуть workbookparse.js из прежнего коммита.
    Перенос логики python-скрипта workbook-script.py (скрипт 1) на JS -
-   один в один, включая все 14 вкладок, разделы, историю дат с метками
+   один в один, включая разделы, историю дат с метками
    У/Н. Работает поверх DocxParse.parseTables (см. docxparse.js).
 
    Экспортирует WorkbookParse.buildWorkbook(xmlStrings, startYear) -> { sheets, order }
@@ -177,7 +180,7 @@
 
       // «Что бы вы сказали?» - участник один, в главном (первом) зале = последняя ячейка строки.
       // Имя берём тем же extractStudentHelper, что и для заданий, поэтому фамилия совпадает с той,
-      // что попадает в «Задания». Без continue: остальной разбор строки идёт как раньше.
+      // что попадает в задания. Без continue: остальной разбор строки идёт как раньше.
       if (WHAT_WOULD_YOU_SAY_RE.test(joined) && !WHAT_WOULD_YOU_SAY_RE.test(last)) {
         const wwysName = extractStudentHelper(rawLast)[0];
         if (!isEmptyName(wwysName)) results["Что бы вы сказали"].push([sortKey, dateStr, wwysName]);
@@ -213,8 +216,8 @@
           continue;
         }
         if (col2.indexOf("3.") === 0 || col2.indexOf("Чтение Библии") !== -1) {
-          if (!isEmptyName(last)) results["ЧБ"].push([sortKey, dateStr, last, 1]);
-          if (!isEmptyName(secondLast)) results["ЧБ"].push([sortKey, dateStr, secondLast, 2]);
+          if (!isEmptyName(last)) results["3. ЧБ"].push([sortKey, dateStr, last, 1]);
+          if (!isEmptyName(secondLast)) results["3. ЧБ"].push([sortKey, dateStr, secondLast, 2]);
           continue;
         }
       }
@@ -237,11 +240,11 @@
             } else if (isPrepare) {
               results["Подг. учен."].push([sortKey, dateStr, student, hallNum, taskType]);
             } else {
-              results["Задания"].push([sortKey, dateStr, student, hallNum, taskType]);
+              results._tasks.push([sortKey, dateStr, student, hallNum, taskType]);
             }
           }
           if (!isTalk && !isEmptyName(helper)) {
-            results["Помощники"].push([sortKey, dateStr, helper]);
+            results._helpers.push([sortKey, dateStr, helper]);
           }
         }
         continue;
@@ -326,37 +329,34 @@
     "Дополнительный класс",
     "1. Сокровища",
     "2. Жемчужины",
-    "ЧБ",
-    "Молитвы",
-    "ИБ",
+    "3. ЧБ",
     "Задания",
-    "Зад. посл.",
     "Подг. учен.",
+    "Напарники",
     "Речи",
-    "Помощники",
-    "Нап. посл.",
-    "Пункты",
     "Что бы вы сказали",
+    "Пункты",
+    "ИБ",
+    "Молитвы",
   ];
 
-  const ASCENDING_SHEETS = new Set(["Зад. посл.", "Нап. посл."]);
+  // На этих листах по одной (последней) записи на человека, давние сверху
+  const ASCENDING_SHEETS = new Set(["Задания", "Напарники"]);
 
   const SHEET_HEADERS = {
     "Председатель": ["Дата", "Председатель"],
     "Дополнительный класс": ["Дата", "Дающий совет"],
     "1. Сокровища": ["Дата", "Выступающий"],
     "2. Жемчужины": ["Дата", "Выступающий"],
-    "ЧБ": ["Дата", "Выступающий", "Зал"],
-    "Молитвы": ["Дата", "Вступительная молитва", "Заключительная молитва"],
-    "ИБ": ["Дата", "Ведущий", "Чтец"],
-    "Задания": ["Дата", "Учащийся", "Зал", "Тип задания"],
-    "Зад. посл.": ["Дата", "Учащийся", "Все даты", "Зал", "Тип задания"],
+    "3. ЧБ": ["Дата", "Выступающий", "Зал"],
+    "Задания": ["Дата", "Учащийся", "Все даты", "Зал", "Тип задания"],
     "Подг. учен.": ["Дата", "Учащийся", "Все даты", "Зал", "Тип задания"],
+    "Напарники": ["Дата", "Помощник", "Все даты"],
     "Речи": ["Дата", "Учащийся", "Зал"],
-    "Помощники": ["Дата", "Помощник", "Все даты"],
-    "Нап. посл.": ["Дата", "Помощник", "Все даты"],
-    "Пункты": ["Дата", "Выступающий"],
     "Что бы вы сказали": ["Дата", "Фамилия"],
+    "Пункты": ["Дата", "Выступающий"],
+    "ИБ": ["Дата", "Ведущий", "Чтец"],
+    "Молитвы": ["Дата", "Вступительная молитва", "Заключительная молитва"],
   };
 
   function collectResults(xmlStrings, startYear) {
@@ -365,12 +365,12 @@
       "Дополнительный класс": [],
       "1. Сокровища": [],
       "2. Жемчужины": [],
-      "ЧБ": [],
+      "3. ЧБ": [],
       "ИБ": [],
-      "Задания": [],
+      _tasks: [], // все задания: из них делается лист «Задания» и история дат
       "Подг. учен.": [],
       "Речи": [],
-      "Помощники": [],
+      _helpers: [], // все напарники: из них делается лист «Напарники» и история дат
       "Пункты": [],
       "Что бы вы сказали": [],
       _prayersTmp: {},
@@ -394,12 +394,12 @@
       prayers[dateStr].close,
     ]);
 
-    const histStudent = buildDateHistory(results["Задания"].concat(results["Подг. учен."]), 2, "У");
-    const histHelper = buildDateHistory(results["Помощники"], 2, "Н");
+    const histStudent = buildDateHistory(results._tasks.concat(results["Подг. учен."]), 2, "У");
+    const histHelper = buildDateHistory(results._helpers, 2, "Н");
     const history = mergeHistories([histStudent, histHelper], 8);
 
-    const latestTasks = latestPerName(results["Задания"], 2);
-    results["Зад. посл."] = latestTasks.map(([sortKey, dateStr, name, hall, taskType]) => [
+    const latestTasks = latestPerName(results._tasks, 2);
+    results["Задания"] = latestTasks.map(([sortKey, dateStr, name, hall, taskType]) => [
       sortKey,
       dateStr,
       name,
@@ -417,15 +417,14 @@
       taskType,
     ]);
 
-    results["Помощники"] = results["Помощники"].map(([sortKey, dateStr, name]) => [
+    results["Напарники"] = latestPerName(results._helpers, 2).map(([sortKey, dateStr, name]) => [
       sortKey,
       dateStr,
       name,
       history[name] || "",
     ]);
-
-    const latestHelpers = latestPerName(results["Помощники"], 2);
-    results["Нап. посл."] = latestHelpers.map((r) => [r[0], r[1], r[2], r[3]]);
+    delete results._tasks;
+    delete results._helpers;
 
     return results;
   }
