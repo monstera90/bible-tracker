@@ -8,7 +8,8 @@
    (формат OOXML). Здесь строится ровно тот минимальный набор файлов,
    который нужен, чтобы Excel и Google Таблицы корректно открыли книгу:
    [Content_Types].xml, _rels/.rels, xl/workbook.xml,
-   xl/_rels/workbook.xml.rels, xl/worksheets/sheetN.xml.
+   xl/_rels/workbook.xml.rels, xl/worksheets/sheetN.xml (и
+   xl/sharedStrings.xml, если есть ячейки с частично жирным текстом).
 
    Строки хранятся как inline strings (type="str"/"inlineStr" прямо в
    ячейке) - это осознанно проще, чем таблица shared strings, и полностью
@@ -57,9 +58,40 @@
     return Math.round(Date.UTC(parts[0], parts[1] - 1, parts[2]) / 86400000) + 25569;
   }
 
-  // rows: массив строк, каждая строка - массив значений (string | number | { date: [г, м, д] }).
+  // Текст с частично жирными буквами: { rich: [{ t: "текст", b: true|false }, ...] }. Такие ячейки
+  // идут через sharedStrings (так пишет сам Excel).
+  function isRichValue(value) {
+    return value !== null && typeof value === "object" && Array.isArray(value.rich);
+  }
+
+  function richStringXml(runs) {
+    return (
+      "<si>" +
+      runs
+        .map(function (run) {
+          return (
+            "<r><rPr>" + (run.b ? "<b/>" : "") + '<sz val="11"/><rFont val="Calibri"/></rPr>' +
+            '<t xml:space="preserve">' + escapeXml(run.t) + "</t></r>"
+          );
+        })
+        .join("") +
+      "</si>"
+    );
+  }
+
+  function buildSharedStringsXml(items) {
+    return (
+      '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n' +
+      '<sst xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" count="' +
+      items.length + '" uniqueCount="' + items.length + '">' +
+      items.join("") +
+      "</sst>"
+    );
+  }
+
+  // rows: массив строк, каждая строка - массив значений (string | number | { date: [г, м, д] } | { rich: [...] }).
   // Первая строка считается заголовком (жирный шрифт).
-  function buildSheetXml(rows) {
+  function buildSheetXml(rows, shared) {
     let xml = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n';
     xml +=
       '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">';
@@ -72,11 +104,21 @@
         if (isDateValue(value) && dateCols.indexOf(c) === -1) dateCols.push(c);
       });
     });
-    if (dateCols.length) {
-      dateCols.sort(function (a, b) { return a - b; });
+    const widths = {}; // номер колонки -> ширина
+    dateCols.forEach(function (c) { widths[c] = 12.7; });
+    // колонка с rich-текстом - по самой длинной строке в ней
+    rows.forEach(function (row) {
+      row.forEach(function (value, c) {
+        if (!isRichValue(value)) return;
+        const len = value.rich.reduce(function (sum, run) { return sum + run.t.length; }, 0);
+        widths[c] = Math.max(widths[c] || 12.7, Math.min(len + 6, 100));
+      });
+    });
+    const widthCols = Object.keys(widths).map(Number).sort(function (a, b) { return a - b; });
+    if (widthCols.length) {
       xml += "<cols>";
-      dateCols.forEach(function (c) {
-        xml += '<col min="' + (c + 1) + '" max="' + (c + 1) + '" width="12.7" customWidth="1"/>';
+      widthCols.forEach(function (c) {
+        xml += '<col min="' + (c + 1) + '" max="' + (c + 1) + '" width="' + widths[c] + '" customWidth="1"/>';
       });
       xml += "</cols>";
     }
@@ -95,6 +137,9 @@
           xml += '<c r="' + cellRef + '"' + styleAttr + "/>";
         } else if (isDateValue(value)) {
           xml += '<c r="' + cellRef + '" s="2"><v>' + dateSerial(value.date) + "</v></c>";
+        } else if (isRichValue(value)) {
+          xml += '<c r="' + cellRef + '" t="s"><v>' + shared.length + "</v></c>";
+          shared.push(richStringXml(value.rich));
         } else if (isNumber) {
           xml += '<c r="' + cellRef + '"' + styleAttr + "><v>" + value + "</v></c>";
         } else {
@@ -115,7 +160,7 @@
     return xml;
   }
 
-  function buildContentTypesXml(sheetCount) {
+  function buildContentTypesXml(sheetCount, hasShared) {
     let xml = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n';
     xml +=
       '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">';
@@ -130,6 +175,10 @@
         '<Override PartName="/xl/worksheets/sheet' +
         i +
         '.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>';
+    }
+    if (hasShared) {
+      xml +=
+        '<Override PartName="/xl/sharedStrings.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sharedStrings+xml"/>';
     }
     xml += "</Types>";
     return xml;
@@ -163,7 +212,7 @@
     return xml;
   }
 
-  function buildWorkbookRelsXml(sheetCount) {
+  function buildWorkbookRelsXml(sheetCount, hasShared) {
     let xml = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n';
     xml += '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">';
     for (let i = 1; i <= sheetCount; i++) {
@@ -178,6 +227,12 @@
       '<Relationship Id="rId' +
       (sheetCount + 1) +
       '" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>';
+    if (hasShared) {
+      xml +=
+        '<Relationship Id="rId' +
+        (sheetCount + 2) +
+        '" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/sharedStrings" Target="sharedStrings.xml"/>';
+    }
     xml += "</Relationships>";
     return xml;
   }
@@ -214,19 +269,26 @@
       return sanitizeSheetName(s.name);
     });
 
+    // листы строим первыми: по ходу собираются общие строки
+    const shared = [];
+    const sheetXmls = sheets.map(function (sheet) {
+      return buildSheetXml(sheet.rows, shared);
+    });
+    const hasShared = shared.length > 0;
+
     const files = [
-      { name: "[Content_Types].xml", data: encoder.encode(buildContentTypesXml(sheets.length)) },
+      { name: "[Content_Types].xml", data: encoder.encode(buildContentTypesXml(sheets.length, hasShared)) },
       { name: "_rels/.rels", data: encoder.encode(buildRootRelsXml()) },
       { name: "xl/workbook.xml", data: encoder.encode(buildWorkbookXml(sheetNames)) },
-      { name: "xl/_rels/workbook.xml.rels", data: encoder.encode(buildWorkbookRelsXml(sheets.length)) },
+      { name: "xl/_rels/workbook.xml.rels", data: encoder.encode(buildWorkbookRelsXml(sheets.length, hasShared)) },
       { name: "xl/styles.xml", data: encoder.encode(buildStylesXml()) },
     ];
+    if (hasShared) {
+      files.push({ name: "xl/sharedStrings.xml", data: encoder.encode(buildSharedStringsXml(shared)) });
+    }
 
-    sheets.forEach(function (sheet, i) {
-      files.push({
-        name: "xl/worksheets/sheet" + (i + 1) + ".xml",
-        data: encoder.encode(buildSheetXml(sheet.rows)),
-      });
+    sheetXmls.forEach(function (xml, i) {
+      files.push({ name: "xl/worksheets/sheet" + (i + 1) + ".xml", data: encoder.encode(xml) });
     });
 
     return global.MiniZip.createZip(files);

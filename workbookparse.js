@@ -1,5 +1,9 @@
 /* ===========================================================================
    workbookparse.js
+   Версия: 2.2 (26.12) — лист «3. ЧБ»: по одной (последней) записи на фамилию, давние сверху, и колонка
+   «Последние» — даты участия из «3. ЧБ» (Ч), «Заданий» (З), «Напарников» (Н), «Речей» (Р) и «Подг. учен.»
+   (ПУ), свежие слева, буквы жирные. Остальные листы не менялись. Откат: workbookparse.js 2.1,
+   minixlsx.js из прежнего коммита.
    Версия: 2.1 (26.12) — листы итоговой таблицы: прежние «Задания» (все записи) и «Помощники» убраны,
    «Зад. посл.» теперь «Задания», «Нап. посл.» — «Напарники», «ЧБ» — «3. ЧБ»; новый порядок листов
    (SHEET_ORDER). Сам разбор документов и история дат не менялись. Откат: workbookparse.js 2.0.
@@ -309,6 +313,36 @@
     return result;
   }
 
+  // Колонка «Последние» листа «3. ЧБ»: сколько участий показывать и с какой буквой идёт каждый лист
+  const RECENT_MAX = 8;
+
+  // sources: [[буква, строки [sortKey, "ДД.ММ.ГГГГ", фамилия, ...]], ...]
+  // -> { фамилия: { rich: куски для MiniXlsx } } вида 20.01.27Ч|25.11.26З, свежие слева, буквы жирные
+  function buildRecent(sources) {
+    const byName = {}; // фамилия -> Map<"sortKey|буква", запись>
+    for (const [letter, rows] of sources) {
+      for (const [sortKey, dateStr, name] of rows) {
+        if (!name) continue;
+        if (!byName[name]) byName[name] = new Map();
+        const shortDate = dateStr.slice(0, 6) + dateStr.slice(-2); // 20.01.2027 -> 20.01.27
+        byName[name].set(sortKey + "|" + letter, { sortKey, shortDate, letter });
+      }
+    }
+    const result = {};
+    for (const name in byName) {
+      const ordered = Array.from(byName[name].values())
+        .sort((a, b) => b.sortKey - a.sortKey) // при равной дате - в порядке sources
+        .slice(0, RECENT_MAX);
+      const rich = [];
+      ordered.forEach((e, i) => {
+        rich.push({ t: (i ? "|" : "") + e.shortDate });
+        rich.push({ t: e.letter, b: true });
+      });
+      result[name] = { rich };
+    }
+    return result;
+  }
+
   function latestPerName(rows, nameIndex) {
     const latest = {};
     for (const row of rows) {
@@ -341,14 +375,14 @@
   ];
 
   // На этих листах по одной (последней) записи на человека, давние сверху
-  const ASCENDING_SHEETS = new Set(["Задания", "Напарники"]);
+  const ASCENDING_SHEETS = new Set(["3. ЧБ", "Задания", "Напарники"]);
 
   const SHEET_HEADERS = {
     "Председатель": ["Дата", "Председатель"],
     "Дополнительный класс": ["Дата", "Дающий совет"],
     "1. Сокровища": ["Дата", "Выступающий"],
     "2. Жемчужины": ["Дата", "Выступающий"],
-    "3. ЧБ": ["Дата", "Выступающий", "Зал"],
+    "3. ЧБ": ["Дата", "Выступающий", "Зал", "Последние"],
     "Задания": ["Дата", "Учащийся", "Все даты", "Зал", "Тип задания"],
     "Подг. учен.": ["Дата", "Учащийся", "Все даты", "Зал", "Тип задания"],
     "Напарники": ["Дата", "Помощник", "Все даты"],
@@ -397,6 +431,22 @@
     const histStudent = buildDateHistory(results._tasks.concat(results["Подг. учен."]), 2, "У");
     const histHelper = buildDateHistory(results._helpers, 2, "Н");
     const history = mergeHistories([histStudent, histHelper], 8);
+
+    // до переделки строк ниже: всем источникам нужны исходные [sortKey, дата, фамилия]
+    const recent = buildRecent([
+      ["Ч", results["3. ЧБ"]],
+      ["З", results._tasks],
+      ["Н", results._helpers],
+      ["Р", results["Речи"]],
+      ["ПУ", results["Подг. учен."]],
+    ]);
+    results["3. ЧБ"] = latestPerName(results["3. ЧБ"], 2).map(([sortKey, dateStr, name, hall]) => [
+      sortKey,
+      dateStr,
+      name,
+      hall,
+      recent[name] || "",
+    ]);
 
     const latestTasks = latestPerName(results._tasks, 2);
     results["Задания"] = latestTasks.map(([sortKey, dateStr, name, hall, taskType]) => [
