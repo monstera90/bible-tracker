@@ -1,5 +1,7 @@
 /* ===========================================================================
    workbookparse.js
+   Версия: 2.6 (27.12) — лист «Задания» тоже с Ч/З/Н/Р/ПУ и узким «Залом»; старая история дат с метками
+   У/Н удалена (больше нигде не используется). Откат: workbookparse.js 2.5.
    Версия: 2.5 (27.12) — «Все даты» с жирными буквами Ч/З/Н/Р/ПУ теперь и на «Напарниках», и на «Речах»
    (там колонка новая, перед «Залом»); «Зал» на «Речах» узкий. Откат: workbookparse.js 2.4.
    Версия: 2.4 (27.12) — лист «Подг. учен.»: в «Все даты» все участия с жирными буквами Ч/З/Н/Р/ПУ (как
@@ -283,42 +285,10 @@
   }
 
   // ---------------------------------------------------------------------
-  // История дат (У/Н, максимум 8, свежие сверху внутри ячейки)
+  // История дат участия и последняя запись на человека
   // ---------------------------------------------------------------------
 
-  function buildDateHistory(rows, nameIndex, mark) {
-    const entries = {};
-    for (const row of rows) {
-      const name = row[nameIndex];
-      const dateStr = row[1];
-      if (!entries[name]) entries[name] = [];
-      entries[name].push([row[0], dateStr + mark]);
-    }
-    return entries;
-  }
-
-  function mergeHistories(historyDicts, maxLen) {
-    const combined = {}; // name -> Map<"sortKey|метка", entry>
-    for (const hd of historyDicts) {
-      for (const name in hd) {
-        if (!combined[name]) combined[name] = new Map();
-        for (const entry of hd[name]) {
-          const key = entry[0] + "|" + entry[1];
-          if (!combined[name].has(key)) combined[name].set(key, entry);
-        }
-      }
-    }
-    const result = {};
-    for (const name in combined) {
-      const ordered = Array.from(combined[name].values()).sort((a, b) => b[0] - a[0]); // убыв.
-      let tags = ordered.map((e) => e[1]);
-      if (tags.length > maxLen) tags = tags.slice(0, maxLen);
-      result[name] = tags.join("|");
-    }
-    return result;
-  }
-
-  // Колонки «Последние» («3. ЧБ») и «Все даты» («Подг. учен.», «Напарники», «Речи»): сколько участий показывать и с какой буквой идёт каждый лист
+  // Колонки «Последние» («3. ЧБ») и «Все даты» («Задания», «Подг. учен.», «Напарники», «Речи»): сколько участий показывать и с какой буквой идёт каждый лист
   const RECENT_MAX = 8;
 
   // sources: [[буква, строки [sortKey, "ДД.ММ.ГГГГ", фамилия, ...]], ...]
@@ -400,6 +370,7 @@
 
   // Своя ширина колонок (в символах): лист -> { номер колонки с нуля: ширина }
   const COL_WIDTHS = {
+    "Задания": { 3: 4.7 }, // «Зал»
     "Речи": { 3: 4.7 }, // «Зал»
     "3. ЧБ": { 2: 4.7 }, // «Зал»: значения 1 и 2
     "Подг. учен.": { 3: 4.7 }, // «Зал»; ширину «Все даты» MiniXlsx считает по самой длинной строке
@@ -440,10 +411,6 @@
       prayers[dateStr].close,
     ]);
 
-    const histStudent = buildDateHistory(results._tasks.concat(results["Подг. учен."]), 2, "У");
-    const histHelper = buildDateHistory(results._helpers, 2, "Н");
-    const history = mergeHistories([histStudent, histHelper], 8);
-
     // до переделки строк ниже: всем источникам нужны исходные [sortKey, дата, фамилия]
     const recent = buildRecent([
       ["Ч", results["3. ЧБ"]],
@@ -465,7 +432,7 @@
       sortKey,
       dateStr,
       name,
-      history[name] || "",
+      recent[name] || "",
       hall,
       taskType,
     ]);
