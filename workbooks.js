@@ -1,11 +1,12 @@
 /* ===========================================================================
    workbooks.js
+   Версия: 3.0 (27.12) — до 50 документов (кнопка «Добавить еще документ»), заголовок вкладки неподвижен, кнопка «i».
    Функционал вкладки "Извлечение информации из графиков" (первая нижняя
    вкладка второго набора, settingsTabSet2GearBtn1 / ключ "set2b_1" в
    my.js). Выделено в отдельный файл по тому же образцу, что и mood.js —
    модуль создаётся вызовом window.initWorkbooksModule(deps) из my.js.
 
-   8 слотов - каждый со скрепкой, но скрепка здесь не открывает выбор
+   До 50 слотов (появляются по мере добавления) - каждый со скрепкой, но скрепка здесь не открывает выбор
    файла, а раскрывает поле для ввода ссылки на гугл-документ (клик по
    скрепке ещё раз/потеря фокуса — сворачивает обратно). Ссылки хранятся
    в state приложения (`__workbooks`) - переживают закрытие вкладки и перезапуск, а порядок слотов и ссылки одинаковы
@@ -38,7 +39,12 @@
     var escapeHtml = deps.escapeHtml || function(s){ return String(s); };
     var PAPERCLIP_ICON_SVG = deps.PAPERCLIP_ICON_SVG || "";
 
-    var LINKS_COUNT = 8;
+    var MAX_LINKS = 50;
+    var STORE_MIN = 8; // столько элементов писали прежние версии — короче не сохраняем, чтобы не было пустой перезаписи
+    var PARALLEL_LOADS = 6; // Google отвечает отказом, если запросить полсотни документов разом
+    var INFO_ICON_SVG = deps.INFO_ICON_SVG || "i";
+    var getHomeIcon = deps.getHomeIcon || function(){ return "⌂"; };
+    var lastSummary = "";
     var LINKS_KEY = "workbooksLinks";
     var NAMES_KEY = "workbooksLinkNames"; // имена файлов из docProps/core.xml документа, кэш
 
@@ -76,8 +82,8 @@
     function padArr(arr){
       if(!Array.isArray(arr)) arr = [];
       arr = arr.map(function(v){ return typeof v === "string" ? v : ""; });
-      while(arr.length < LINKS_COUNT) arr.push("");
-      return arr.slice(0, LINKS_COUNT);
+      while(arr.length < MAX_LINKS) arr.push("");
+      return arr.slice(0, MAX_LINKS);
     }
 
     function readLegacy(key){
@@ -105,11 +111,19 @@
     }
 
     function persistStore(links, names, forcedT){
-      var json = JSON.stringify({ l: padArr(links), n: padArr(names) });
+      var l = padArr(links), n = padArr(names);
+      var keep = Math.max(STORE_MIN, filledCount(l));
+      var json = JSON.stringify({ l: l.slice(0, keep), n: n.slice(0, keep) });
       var rec = deps_readRecord();
       if(forcedT == null && rec && rec.c === json) return; // ничего не изменилось - не будим синхронизацию
       deps_writeRecord(json, forcedT != null ? forcedT : Date.now());
       try{ localStorage.removeItem(LINKS_KEY); localStorage.removeItem(NAMES_KEY); }catch(e){}
+    }
+
+    // номер последнего заполненного слота + 1
+    function filledCount(links){
+      for(var i = links.length - 1; i >= 0; i--){ if(links[i]) return i + 1; }
+      return 0;
     }
 
     function loadLinks(){ return loadStore().l; }
@@ -209,21 +223,28 @@
       btn.classList.toggle("ready", !!lastXlsxBlob);
     }
 
+    // текст итога переживает уход на экран «i» и обратно
+    function setSummary(text){
+      lastSummary = text;
+      var el = document.getElementById("workbooksRunSummary");
+      if(el) el.textContent = text;
+    }
+
     function runFetchAll(links){
-      var summaryEl = document.getElementById("workbooksRunSummary");
       var anyLink = links.some(function(l){ return l; });
       if(!anyLink){
-        if(summaryEl) summaryEl.textContent = "Сначала укажи хотя бы одну ссылку.";
+        setSummary("Сначала укажи хотя бы одну ссылку.");
         return;
       }
-      if(summaryEl) summaryEl.textContent = "Загружаю…";
+      setSummary("Загружаю…");
       lastXlsxBlob = null;
       refreshDownloadBtn();
 
-      var xmls = new Array(LINKS_COUNT).fill(null);
+      links = links.slice(0, filledCount(links));
+      var xmls = new Array(links.length).fill(null);
       var names = loadNames();
 
-      var tasks = links.map(function(link, i){
+      function loadOne(link, i){
         setStatusLine(i, "");
         if(!link) return Promise.resolve();
 
@@ -273,15 +294,22 @@
             setStatusLine(i, '<span class="workbooks-status-err">Ошибка: ' +
               escapeHtml(String(err && err.message || err)) + '</span>');
           });
-      });
+      }
 
-      Promise.all(tasks).then(function(){
+      var next = 0;
+      function worker(){
+        if(next >= links.length) return Promise.resolve();
+        var i = next++;
+        return loadOne(links[i], i).then(worker);
+      }
+      var workers = [];
+      for(var k = 0; k < PARALLEL_LOADS; k++) workers.push(worker());
+
+      Promise.all(workers).then(function(){
         var okXmls = xmls.filter(function(x){ return x; });
-        if(summaryEl){
-          summaryEl.textContent = okXmls.length > 0
-            ? "Собрано документов: " + okXmls.length + ". Формирую таблицу…"
-            : "Ни один файл не обработался — проверь ссылки.";
-        }
+        setSummary(okXmls.length > 0
+          ? "Собрано документов: " + okXmls.length + ". Формирую таблицу…"
+          : "Ни один файл не обработался — проверь ссылки.");
         if(okXmls.length === 0){
           refreshDownloadBtn();
           return;
@@ -295,14 +323,10 @@
           lastXlsxBlob = new Blob([xlsxBytes], {
             type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
           });
-          if(summaryEl){
-            summaryEl.textContent = "Готово: обработано документов - " + okXmls.length + ".";
-          }
+          setSummary("Готово: обработано документов - " + okXmls.length + ".");
         }catch(err){
           lastXlsxBlob = null;
-          if(summaryEl){
-            summaryEl.textContent = "Ошибка при сборке таблицы: " + (err && err.message || err);
-          }
+          setSummary("Ошибка при сборке таблицы: " + (err && err.message || err));
         }
         refreshDownloadBtn();
       });
@@ -323,9 +347,9 @@
 
     // Один слот: скрепка (переключает видимость поля ссылки) + статус
     // текст/поле ввода + строка результата разбора.
-    function linkSlotHtml(idx, link, name){
+    function linkSlotHtml(idx, link, name, count){
       var upDis = idx === 0 ? ' disabled' : '';
-      var downDis = idx === LINKS_COUNT - 1 ? ' disabled' : '';
+      var downDis = idx === count - 1 ? ' disabled' : '';
       return '' +
         '<div class="workbooks-file-slot">' +
           '<div class="workbooks-move-col">' +
@@ -349,7 +373,7 @@
     // localStorage: поле ссылки к этому моменту уже сохранено по blur.
     function moveSlot(idx, delta){
       var to = idx + delta;
-      if(to < 0 || to >= LINKS_COUNT) return;
+      if(to < 0 || to >= MAX_LINKS) return;
       var links = loadLinks();
       var names = loadNames();
       var tl = links[idx]; links[idx] = links[to]; links[to] = tl;
@@ -357,37 +381,173 @@
       saveLinks(links);
       saveNames(names);
       lastXlsxBlob = null; // порядок поменялся - прежний результат уже не соответствует слотам
-      renderSettingsTabWorkbooks();
+      lastSummary = "";
+      var scroller = document.getElementById("workbooksScroll");
+      var top = scroller ? scroller.scrollTop : 0;
+      renderSettingsTabWorkbooks(top);
+    }
+
+    // Сколько слотов сейчас на экране
+    function shownCount(){
+      return document.querySelectorAll("#settingsTabContent .workbooks-link-inline-input").length;
+    }
+
+    // Плюс виден, когда в нижнем слоте уже есть ссылка (в т.ч. только что вставленная) и предел не достигнут
+    function updateAddRow(){
+      var row = document.getElementById("workbooksAddBtn");
+      if(!row) return;
+      var count = shownCount();
+      var last = document.getElementById("workbooksLinkInput" + (count - 1));
+      row.style.display = (count < MAX_LINKS && last && last.value.trim()) ? "" : "none";
+    }
+
+    function addSlot(){
+      var idx = shownCount();
+      if(idx >= MAX_LINKS) return;
+      var list = document.getElementById("workbooksList");
+      list.insertAdjacentHTML("beforeend", linkSlotHtml(idx, "", "", idx + 1));
+      var prevDown = document.getElementById("workbooksDownBtn" + (idx - 1));
+      if(prevDown) prevDown.disabled = false;
+      bindSlot(idx);
+      updateAddRow();
+      document.getElementById("workbooksAttachBtn" + idx).click(); // сразу открыть поле ссылки
+    }
+
+    function renderInfoScreen(){
+      var container = document.getElementById("settingsTabContent");
+      if(!container) return;
+      function item(icon, text){
+        return '<div class="task-info-item"><div class="task-info-icon">' + icon + '</div><div class="task-info-text">' + text + '</div></div>';
+      }
+      container.innerHTML =
+        '<h3 class="common-tab-title">Извлечение информации — кнопки</h3>' +
+        '<div class="task-info-body">' +
+          item(PAPERCLIP_ICON_SVG, "Открывает поле для ссылки на гугл-документ. У документа должен быть доступ по ссылке.") +
+          item("▲▼", "Меняют порядок документов. Указывайте их по хронологии: верхний — начало года отсчёта.") +
+          item("+", "«Добавить еще документ»: новый слот под последней ссылкой, всего до " + MAX_LINKS + ".") +
+          item("▶", "«Начать»: загружает документы и собирает из них таблицу.") +
+          item("⤓", "«Скачать»: сохраняет готовую таблицу .xlsx в «Загрузки».") +
+        '</div>' +
+        '<div class="mdeditor-fab-row">' +
+          '<button type="button" class="mdeditor-fab-btn" id="workbooksInfoHomeBtn" title="Назад">' + getHomeIcon() + '</button>' +
+        '</div>';
+      document.getElementById("workbooksInfoHomeBtn").addEventListener("click", function(){
+        if(window.AppNav) window.AppNav.push(function(){ renderInfoScreen(); });
+        renderSettingsTabWorkbooks();
+      });
+    }
+
+    function bindSlot(idx){
+      var textEl = document.getElementById("workbooksLinkText" + idx);
+      var input = document.getElementById("workbooksLinkInput" + idx);
+      var attachBtn = document.getElementById("workbooksAttachBtn" + idx);
+      var upBtn = document.getElementById("workbooksUpBtn" + idx);
+      var downBtn = document.getElementById("workbooksDownBtn" + idx);
+      if(upBtn) upBtn.addEventListener("click", function(){ moveSlot(idx, -1); });
+      if(downBtn) downBtn.addEventListener("click", function(){ moveSlot(idx, 1); });
+
+      attachBtn.addEventListener("click", function(){
+        var showingInput = input.style.display !== "none";
+        if(showingInput){
+          input.style.display = "none";
+          textEl.style.display = "";
+        }else{
+          textEl.style.display = "none";
+          input.style.display = "";
+          input.focus();
+          input.select();
+        }
+      });
+
+      function commit(){
+        var newLink = input.value.trim();
+        var links = loadLinks();
+        var names = loadNames();
+        var linkChanged = newLink !== links[idx];
+        links[idx] = newLink;
+        saveLinks(links);
+        if(linkChanged){
+          names[idx] = ""; // старое имя больше не актуально для новой ссылки
+          saveNames(names);
+        }
+        textEl.textContent = displayLabel(idx, newLink, names[idx]);
+        input.style.display = "none";
+        textEl.style.display = "";
+        updateAddRow();
+
+        var exportUrl = toExportUrl(newLink);
+        if(linkChanged && exportUrl){
+          setStatusLine(idx, "Загружаю имя…");
+          fetchDocumentName(newLink, exportUrl).then(function(realName){
+            // ссылка могла ещё раз измениться, пока шёл запрос - применяем,
+            // только если это всё ещё актуальная ссылка для этого слота
+            if(loadLinks()[idx] !== newLink) return;
+            if(realName){
+              var fresh = loadNames();
+              fresh[idx] = realName;
+              saveNames(fresh);
+              textEl.textContent = realName;
+              setStatusLine(idx, "");
+            }else{
+              // не удалось получить имя ни через mobilebasic, ни через
+              // dc:title в docProps/core.xml экспортированного
+              // .docx - показываем это явно, а не молчим
+              setStatusLine(idx, '<span class="workbooks-status-err">Не удалось определить имя документа</span>');
+            }
+          }).catch(function(err){
+            if(loadLinks()[idx] !== newLink) return;
+            setStatusLine(idx, '<span class="workbooks-status-err">Не удалось получить имя: ' +
+              escapeHtml(String(err && err.message || err)) + '</span>');
+          });
+        }
+      }
+
+      input.addEventListener("input", updateAddRow);
+      input.addEventListener("blur", commit);
+      input.addEventListener("keydown", function(e){
+        if(e.key === "Enter") input.blur();
+      });
     }
 
     // Вкладка рисуется прямо в общую рабочую область окна настроек, как и
     // остальные вкладки (см. renderSettingsTabExtra/renderSettingsTabMood
     // в my.js/mood.js) — контейнер запрашиваем напрямую, без пробрасывания
     // через deps, тем же способом, что и в mood.js.
-    function renderSettingsTabWorkbooks(){
+    function renderSettingsTabWorkbooks(scrollTop){
       var container = document.getElementById("settingsTabContent");
       if(!container) return;
 
       var links = loadLinks();
       var names = loadNames();
+      var count = Math.max(1, filledCount(links));
 
       var slotsHtml = "";
-      for(var i = 0; i < LINKS_COUNT; i++){
-        slotsHtml += linkSlotHtml(i, links[i], names[i]);
+      for(var i = 0; i < count; i++){
+        slotsHtml += linkSlotHtml(i, links[i], names[i], count);
       }
 
+      // Заголовок стоит вне прокручиваемой области и не двигается
       container.innerHTML =
-        '<div class="workbooks-tab settings-content-bottom">' +
+        '<div class="workbooks-tab">' +
           '<h3 class="common-tab-title">Извлечение информации из графиков</h3>' +
-          '<div class="s89-year-row">' +
-            '<label for="workbooksYearInput">Год начала отсчёта:</label>' +
-            '<input type="number" id="workbooksYearInput" class="s89-year-input" value="' + loadStartYear() + '">' +
-          '</div>' +
-          '<div class="workbooks-files-grid workbooks-files-list">' + slotsHtml + '</div>' +
-          '<div id="workbooksRunSummary" class="workbooks-run-summary"></div>' +
-          '<div class="workbooks-actions-row">' +
-            '<button type="button" id="workbooksRunBtn" class="workbooks-run-btn">Начать</button>' +
-            '<button type="button" id="workbooksDownloadBtn" class="workbooks-result-btn workbooks-download-btn" disabled>Скачать</button>' +
+          '<div class="workbooks-scroll" id="workbooksScroll">' +
+            '<div class="settings-content-bottom">' +
+              '<div class="s89-year-row">' +
+                '<label for="workbooksYearInput">Год начала отсчёта:</label>' +
+                '<input type="number" id="workbooksYearInput" class="s89-year-input" value="' + loadStartYear() + '">' +
+              '</div>' +
+              '<div class="workbooks-files-grid workbooks-files-list" id="workbooksList">' + slotsHtml + '</div>' +
+              '<button type="button" class="workbooks-add-row" id="workbooksAddBtn">' +
+                '<span class="workbooks-add-plus" aria-hidden="true">+</span>' +
+                '<span>Добавить еще документ</span>' +
+              '</button>' +
+              '<div id="workbooksRunSummary" class="workbooks-run-summary">' + escapeHtml(lastSummary) + '</div>' +
+              '<div class="workbooks-actions-row">' +
+                '<button type="button" class="mdeditor-fab-btn" id="workbooksInfoBtn" title="Информация" aria-label="Информация">' + INFO_ICON_SVG + '</button>' +
+                '<button type="button" id="workbooksRunBtn" class="workbooks-run-btn">Начать</button>' +
+                '<button type="button" id="workbooksDownloadBtn" class="workbooks-result-btn workbooks-download-btn" disabled>Скачать</button>' +
+              '</div>' +
+            '</div>' +
           '</div>' +
         '</div>';
 
@@ -397,74 +557,10 @@
         if(isFinite(n) && n > 2000) saveStartYear(n);
       });
 
-      for(var j = 0; j < LINKS_COUNT; j++){
-        (function(idx){
-          var textEl = document.getElementById("workbooksLinkText" + idx);
-          var input = document.getElementById("workbooksLinkInput" + idx);
-          var attachBtn = document.getElementById("workbooksAttachBtn" + idx);
-          var upBtn = document.getElementById("workbooksUpBtn" + idx);
-          var downBtn = document.getElementById("workbooksDownBtn" + idx);
-          if(upBtn) upBtn.addEventListener("click", function(){ moveSlot(idx, -1); });
-          if(downBtn) downBtn.addEventListener("click", function(){ moveSlot(idx, 1); });
-
-          attachBtn.addEventListener("click", function(){
-            var showingInput = input.style.display !== "none";
-            if(showingInput){
-              input.style.display = "none";
-              textEl.style.display = "";
-            }else{
-              textEl.style.display = "none";
-              input.style.display = "";
-              input.focus();
-              input.select();
-            }
-          });
-
-          function commit(){
-            var newLink = input.value.trim();
-            var linkChanged = newLink !== links[idx];
-            links[idx] = newLink;
-            saveLinks(links);
-            if(linkChanged){
-              names[idx] = ""; // старое имя больше не актуально для новой ссылки
-              saveNames(names);
-            }
-            textEl.textContent = displayLabel(idx, links[idx], names[idx]);
-            input.style.display = "none";
-            textEl.style.display = "";
-
-            var exportUrl = toExportUrl(links[idx]);
-            if(linkChanged && exportUrl){
-              setStatusLine(idx, "Загружаю имя…");
-              fetchDocumentName(links[idx], exportUrl).then(function(realName){
-                // ссылка могла ещё раз измениться, пока шёл запрос - применяем,
-                // только если это всё ещё актуальная ссылка для этого слота
-                if(links[idx] !== newLink) return;
-                if(realName){
-                  names[idx] = realName;
-                  saveNames(names);
-                  textEl.textContent = realName;
-                  setStatusLine(idx, "");
-                }else{
-                  // не удалось получить имя ни через mobilebasic, ни через
-                  // dc:title в docProps/core.xml (app.xml) экспортированного
-                  // .docx - показываем это явно, а не молчим
-                  setStatusLine(idx, '<span class="workbooks-status-err">Не удалось определить имя документа</span>');
-                }
-              }).catch(function(err){
-                if(links[idx] !== newLink) return;
-                setStatusLine(idx, '<span class="workbooks-status-err">Не удалось получить имя: ' +
-                  escapeHtml(String(err && err.message || err)) + '</span>');
-              });
-            }
-          }
-
-          input.addEventListener("blur", commit);
-          input.addEventListener("keydown", function(e){
-            if(e.key === "Enter") input.blur();
-          });
-        })(j);
-      }
+      for(var j = 0; j < count; j++) bindSlot(j);
+      updateAddRow();
+      document.getElementById("workbooksAddBtn").addEventListener("click", addSlot);
+      document.getElementById("workbooksInfoBtn").addEventListener("click", renderInfoScreen);
 
       var runBtn = document.getElementById("workbooksRunBtn");
       if(runBtn) runBtn.addEventListener("click", function(){ runFetchAll(loadLinks()); });
@@ -473,6 +569,7 @@
       if(downloadBtn) downloadBtn.addEventListener("click", downloadToDownloads);
 
       refreshDownloadBtn(); // покажет "Скачать" активной, если файл уже был собран ранее
+      if(scrollTop) document.getElementById("workbooksScroll").scrollTop = scrollTop;
     }
 
     // После слияния с облаком (rerenderAllFromState в my.js): порядок слотов или ссылки могли прийти с другого устройства.
@@ -487,13 +584,15 @@
       if(editing) return;
       var store = loadStore();
       var changed = false;
-      for(var i = 0; i < LINKS_COUNT; i++){
+      for(var i = 0; i < MAX_LINKS; i++){
         var inp2 = document.getElementById("workbooksLinkInput" + i);
-        if(!inp2 || inp2.value !== store.l[i]){ changed = true; break; }
+        if((inp2 ? inp2.value : "") !== store.l[i]){ changed = true; break; }
       }
       if(!changed) return;
       lastXlsxBlob = null; // слоты другие - прежний результат им не соответствует
-      renderSettingsTabWorkbooks();
+      lastSummary = "";
+      var scroller = document.getElementById("workbooksScroll");
+      renderSettingsTabWorkbooks(scroller ? scroller.scrollTop : 0);
     }
 
     return {

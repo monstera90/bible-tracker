@@ -1,5 +1,6 @@
 /* ===========================================================================
    components.css
+   Версия: 29.9 (27.12) — «Извлечение информации из графиков»: неподвижный заголовок, кнопка «Добавить еще документ», кнопка «i» в ряду «Начать». Откат: components.css 29.8.
    Версия: 29.8 (25.12) — поиск: шрифт карточек «Заметки», «Книги», «PDF» такой же, как у карточек задач (`--task-font-size`); карточки выше, чтобы текста помещалось не меньше прежнего. Карточки задач не менялись. Откат: components.css 29.7.
    Версия: 29.7 (24.12) — «Ж»/«К» над ползунком «Аа»: кнопки и начертание всех областей с общим размером шрифта (блок в конце файла). Откат: components.css 29.6.
    Версия: 29.6 (24.12) — крупный шрифт (до 80 px): перенос длинных слов в ридере, выше окно сноски, не наезжают строки выбранного файла. Откат: components.css 29.5.
@@ -247,6 +248,54 @@
   .workbooks-files-list{
     grid-template-columns:1fr;
   }
+  /* заголовок неподвижен: вкладка занимает всю высоту окна, прокручивается только .workbooks-scroll;
+     margin-top:auto у внутреннего .settings-content-bottom по-прежнему прижимает короткое содержимое к низу */
+  .workbooks-tab{
+    flex:1 1 auto;
+    min-height:0;
+    display:flex;
+    flex-direction:column;
+  }
+  .workbooks-tab > .common-tab-title{ flex-shrink:0; }
+  .workbooks-scroll{
+    flex:1 1 auto;
+    min-height:0;
+    display:flex;
+    flex-direction:column;
+    overflow-y:auto;
+    overflow-x:hidden;
+    overscroll-behavior:contain;
+    scrollbar-width:none;
+  }
+  .workbooks-scroll::-webkit-scrollbar{ display:none; }
+  .workbooks-scroll > .settings-content-bottom{ flex-shrink:0; }
+  /* плюс — размером с пару кнопок ▲▼ (26 × 15+2+15) */
+  .workbooks-add-row{
+    display:flex;
+    align-items:center;
+    gap:8px;
+    width:100%;
+    margin-top:12px;
+    padding:0;
+    border:none;
+    background:none;
+    color:var(--wood);
+    text-align:start;
+    font-family:"Palatino Linotype",Georgia,serif;
+    font-size:var(--mdeditor-font-size, 15.5px);
+    cursor:pointer;
+  }
+  .workbooks-add-plus{
+    width:26px;height:32px;
+    box-sizing:border-box;
+    flex-shrink:0;
+    display:flex;align-items:center;justify-content:center;
+    font-size:20px;line-height:1;
+    background:var(--popup-bg,#fffef8);
+    border:1px solid var(--groove-shadow);
+    border-radius:4px;
+  }
+  .workbooks-actions-row > .mdeditor-fab-btn{ flex-shrink:0; }
   .workbooks-move-col{
     display:flex;
     flex-direction:column;

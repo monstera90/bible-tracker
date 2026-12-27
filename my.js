@@ -1,6 +1,7 @@
 /* ===========================================================================
    my.js
    Основная логика приложения «График чтения Библии»
+   Версия: 203.5 (27.12) — «Извлечение информации из графиков»: вкладке переданы значки «i» и «домик» (workbooks.js 3.0). Откат: my.js 203.4.
    Версия: 203.4 (25.12) — настройки: убраны лишние пояснения, подписи сокращены. Откат: my.js 203.3.
 
    Версия: (24.12) — Windows-остров открывает «QR-коды» и «Отложенные загрузки» (ISLAND_OPEN_TABS). Откат: прежний my.js.
@@ -8079,6 +8080,8 @@
   var Workbooks = window.initWorkbooksModule({
     escapeHtml: escapeHtml,
     PAPERCLIP_ICON_SVG: PAPERCLIP_ICON_SVG,
+    INFO_ICON_SVG: INFO_ICON_SVG,
+    getHomeIcon: function(){ return READER_HOME_ICON_SVG; }, // значок объявлен ниже по файлу
     readRecord: function(){ return state["__workbooks"] || null; },
     writeRecord: function(json, t){
       state["__workbooks"] = {c: json, t: t};
