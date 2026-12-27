@@ -1,5 +1,7 @@
 /* ===========================================================================
    workbooks.js
+   Версия: 4.2 (28.12) — «Выступающие»: кнопки листов — вторым плавающим рядом над «Обновить»; «Поделиться» —
+   квадратная кнопка с пиктограммой; подложки под кнопками нет, таблица проходит под ними. Откат: workbooks.js 4.1.
    Версия: 4.1 (28.12) — «Обновить» больше не скачивает таблицу: она хранится только в приложении, каждая новая
    заменяет прежнюю; файл наружу — только по кнопке «Поделиться». Откат: workbooks.js 4.0.
    Версия: 4.0 (28.12) — «Начать» и «Скачать» объединены в «Обновить»; после обновления открывается новая вкладка
@@ -434,6 +436,8 @@
     }
 
     // ---- вкладка «Выступающие» ----
+    var SHARE_ICON_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="18" cy="5" r="3"></circle><circle cx="6" cy="12" r="3"></circle><circle cx="18" cy="19" r="3"></circle><path d="M8.6 13.5l6.8 4M15.4 6.5l-6.8 4"></path></svg>';
+
     function cellHtml(v){
       if(v === null || v === undefined) return "";
       if(typeof v === "object"){
@@ -500,21 +504,24 @@
       var barLeft = oldBar ? oldBar.scrollLeft : 0;
       if(t && t.order.indexOf(speakersSheet) === -1) speakersSheet = t.order[0];
 
+      // таблица занимает всю вкладку; оба ряда кнопок плавают над ней
       container.innerHTML =
         '<div class="speakers-tab">' +
-          (t ? '<div class="speakers-sheets" id="speakersSheets">' + t.order.map(function(name, i){
-            return '<button type="button" class="speakers-sheet-btn' + (name === speakersSheet ? " active" : "") +
-              '" data-sheet="' + i + '">' + escapeHtml(name) + '</button>';
-          }).join("") + '</div>' : "") +
           '<div class="speakers-table-wrap" id="speakersTableWrap">' +
+            '<div id="workbooksRunSummary" class="workbooks-run-summary">' + escapeHtml(lastSummary) + '</div>' +
             (t ? tableHtml(t.sheets[speakersSheet] || [])
                : '<div class="speakers-empty">Таблицы пока нет. Нажмите «Обновить».</div>') +
           '</div>' +
-          '<div id="workbooksRunSummary" class="workbooks-run-summary">' + escapeHtml(lastSummary) + '</div>' +
-          '<div class="workbooks-actions-row">' +
-            '<button type="button" id="workbooksRunBtn" class="workbooks-run-btn">Обновить</button>' +
-            '<button type="button" id="speakersShareBtn" class="workbooks-result-btn workbooks-download-btn"' +
-              (t ? "" : " disabled") + '>Поделиться</button>' +
+          '<div class="speakers-bar">' +
+            (t ? '<div class="speakers-sheets" id="speakersSheets">' + t.order.map(function(name, i){
+              return '<button type="button" class="mdeditor-fab-btn speakers-sheet-btn' + (name === speakersSheet ? " pressed" : "") +
+                '" data-sheet="' + i + '">' + escapeHtml(name) + '</button>';
+            }).join("") + '</div>' : "") +
+            '<div class="speakers-actions">' +
+              '<button type="button" id="workbooksRunBtn" class="workbooks-run-btn">Обновить</button>' +
+              '<button type="button" id="speakersShareBtn" class="mdeditor-fab-btn" title="Поделиться" aria-label="Поделиться"' +
+                (t ? "" : " disabled") + '>' + SHARE_ICON_SVG + '</button>' +
+            '</div>' +
           '</div>' +
         '</div>';
 
