@@ -1,5 +1,7 @@
 /* ===========================================================================
    workbooks.js
+   Версия: 3.1 (27.12) — кнопки «Экспорт» и «Импорт» справа от «i»: ссылки обеих вкладок, их порядок, подложка S-89 и год
+   начала отсчёта; импорт полностью заменяет прежнее. Откат: workbooks.js 3.0 и s89fill.js 2.1.
    Версия: 3.0 (27.12) — до 50 документов (кнопка «Добавить еще документ»), заголовок вкладки неподвижен, кнопка «i».
    Функционал вкладки "Извлечение информации из графиков" (первая нижняя
    вкладка второго набора, settingsTabSet2GearBtn1 / ключ "set2b_1" в
@@ -66,6 +68,66 @@
 
     function saveStartYear(year){
       try{ localStorage.setItem(YEAR_KEY, String(year)); }catch(e){}
+    }
+
+    // ---- экспорт/импорт обеих вкладок (часть S-89 отдаёт и принимает s89fill.js — window.LTS89Data) ----
+    var BACKUP_KIND = "lt-graphs-s89";
+    var BACKUP_FILE = "Бланки_и_графики.json";
+    var running = false; // идёт «Начать» — импорт в это время запрещён
+    var EXPORT_ICON_SVG = '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 15V4M7.5 8.5L12 4l4.5 4.5M5 15v5h14v-5"></path></svg>';
+    var IMPORT_ICON_SVG = '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v11M7.5 10.5L12 15l4.5-4.5M5 15v5h14v-5"></path></svg>';
+
+    function saveFile(blob, filename){
+      var url = URL.createObjectURL(blob);
+      var a = document.createElement("a");
+      a.href = url;
+      a.download = filename;
+      a.setAttribute("data-lt-replace", "1"); // оболочка заменит прежний файл с таким именем
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      setTimeout(function(){ URL.revokeObjectURL(url); }, 10000);
+    }
+
+    function exportData(){
+      var store = loadStore();
+      var data = {
+        kind: BACKUP_KIND,
+        version: 1,
+        startYear: loadStartYear(),
+        workbooks: { links: store.l.slice(0, filledCount(store.l)), names: store.n.slice(0, filledCount(store.l)) },
+        s89: global.LTS89Data.get()
+      };
+      saveFile(new Blob([JSON.stringify(data)], { type: "application/json" }), BACKUP_FILE);
+    }
+
+    function applyImport(text){
+      var data = null;
+      try{ data = JSON.parse(text); }catch(e){}
+      if(!data || data.kind !== BACKUP_KIND || !data.workbooks || !Array.isArray(data.workbooks.links) || !data.s89){
+        setSummary("Это не файл экспорта этих вкладок.");
+        return;
+      }
+      // сначала S-89: если подложка не поместилась в память, не меняется ничего
+      var error = global.LTS89Data.set(data.s89);
+      if(error){ setSummary(error); return; }
+      var year = parseInt(data.startYear, 10);
+      saveStartYear(isFinite(year) && year > 2000 ? year : DEFAULT_START_YEAR);
+      persistStore(data.workbooks.links, data.workbooks.names, Date.now());
+      lastXlsxBlob = null;
+      lastSummary = "Импортировано.";
+      renderSettingsTabWorkbooks();
+    }
+
+    function importFile(file){
+      if(running || global.LTS89Data.busy()){
+        setSummary("Дождитесь окончания загрузки или заполнения бланков.");
+        return;
+      }
+      var reader = new FileReader();
+      reader.onload = function(){ applyImport(String(reader.result)); };
+      reader.onerror = function(){ setSummary("Не удалось прочитать файл."); };
+      reader.readAsText(file);
     }
 
     var lastXlsxBlob = null;
@@ -236,6 +298,7 @@
         setSummary("Сначала укажи хотя бы одну ссылку.");
         return;
       }
+      running = true;
       setSummary("Загружаю…");
       lastXlsxBlob = null;
       refreshDownloadBtn();
@@ -306,6 +369,7 @@
       for(var k = 0; k < PARALLEL_LOADS; k++) workers.push(worker());
 
       Promise.all(workers).then(function(){
+        running = false;
         var okXmls = xmls.filter(function(x){ return x; });
         setSummary(okXmls.length > 0
           ? "Собрано документов: " + okXmls.length + ". Формирую таблицу…"
@@ -425,6 +489,8 @@
           item(PAPERCLIP_ICON_SVG, "Открывает поле для ссылки на гугл-документ. У документа должен быть доступ по ссылке.") +
           item("▲▼", "Меняют порядок документов. Указывайте их по хронологии: верхний — начало года отсчёта.") +
           item("+", "«Добавить еще документ»: новый слот под последней ссылкой, всего до " + MAX_LINKS + ".") +
+          item(EXPORT_ICON_SVG, "«Экспорт»: ссылки обеих вкладок, подложка и год — в файл в «Загрузках».") +
+          item(IMPORT_ICON_SVG, "«Импорт»: полностью заменяет всё это данными из файла.") +
           item("▶", "«Начать»: загружает документы и собирает из них таблицу.") +
           item("⤓", "«Скачать»: сохраняет готовую таблицу .xlsx в «Загрузки».") +
         '</div>' +
@@ -544,6 +610,9 @@
               '<div id="workbooksRunSummary" class="workbooks-run-summary">' + escapeHtml(lastSummary) + '</div>' +
               '<div class="workbooks-actions-row">' +
                 '<button type="button" class="mdeditor-fab-btn" id="workbooksInfoBtn" title="Информация" aria-label="Информация">' + INFO_ICON_SVG + '</button>' +
+                '<button type="button" class="mdeditor-fab-btn" id="workbooksExportBtn" title="Экспорт" aria-label="Экспорт">' + EXPORT_ICON_SVG + '</button>' +
+                '<button type="button" class="mdeditor-fab-btn" id="workbooksImportBtn" title="Импорт" aria-label="Импорт">' + IMPORT_ICON_SVG + '</button>' +
+                '<input type="file" id="workbooksImportInput" style="display:none;">' +
                 '<button type="button" id="workbooksRunBtn" class="workbooks-run-btn">Начать</button>' +
                 '<button type="button" id="workbooksDownloadBtn" class="workbooks-result-btn workbooks-download-btn" disabled>Скачать</button>' +
               '</div>' +
@@ -561,6 +630,15 @@
       updateAddRow();
       document.getElementById("workbooksAddBtn").addEventListener("click", addSlot);
       document.getElementById("workbooksInfoBtn").addEventListener("click", renderInfoScreen);
+
+      document.getElementById("workbooksExportBtn").addEventListener("click", exportData);
+      var importInput = document.getElementById("workbooksImportInput");
+      document.getElementById("workbooksImportBtn").addEventListener("click", function(){ importInput.click(); });
+      importInput.addEventListener("change", function(){
+        var f = importInput.files && importInput.files[0];
+        importInput.value = "";
+        if(f) importFile(f);
+      });
 
       var runBtn = document.getElementById("workbooksRunBtn");
       if(runBtn) runBtn.addEventListener("click", function(){ runFetchAll(loadLinks()); });

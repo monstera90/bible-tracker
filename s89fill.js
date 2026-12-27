@@ -1,5 +1,7 @@
 /* ===========================================================================
    s89fill.js
+   Версия: 2.2 (27.12) — экспорт/импорт ссылки и подложки (window.LTS89Data, кнопки на вкладке графиков, workbooks.js 3.1).
+   Импорт без подложки оставляет пустую запись с меткой времени, чтобы облако не вернуло старую. Откат: s89fill.js 2.1.
    Версия: 2.1 (11.12) — «Скачать»: прежний бланк с тем же именем в целевой папке заменяется новым (data-lt-replace), без «(1)», «(2)». Откат: s89fill.js 2.0.
    Версия: 2.0 (08.12)
    Вкладка "Заполнение бланков S-89" (settingsTabSet2GearBtn2 / "set2b_2").
@@ -76,6 +78,9 @@ window.initS89FillModule = function(deps){
       return null;
     }
   }
+
+  // запись без картинки (после импорта без подложки) — это «подложки нет»
+  function usableTemplate(info){ return info && info.dataUrl ? info : null; }
 
   function saveTemplateLocally(info){
     try{ localStorage.setItem(TEMPLATE_KEY, JSON.stringify(info)); }catch(e){}
@@ -267,7 +272,7 @@ window.initS89FillModule = function(deps){
   }
 
   function canStartNow(){
-    return !!(loadPersisted(TEMPLATE_KEY) && loadDocumentLink());
+    return !!(usableTemplate(loadPersisted(TEMPLATE_KEY)) && loadDocumentLink());
   }
 
   // ---- вкладка ----
@@ -276,7 +281,8 @@ window.initS89FillModule = function(deps){
     var container = document.getElementById("settingsTabContent");
     if(!container) return;
 
-    var templateInfo = loadPersisted(TEMPLATE_KEY); // { name, dataUrl } | null
+    var storedTemplate = loadPersisted(TEMPLATE_KEY);
+    var templateInfo = usableTemplate(storedTemplate); // { name, dataUrl } | null
     var documentLink = loadDocumentLink(); // строка
     var documentName = loadDocumentName(); // строка (кэш, может быть пустой)
     var startYear = loadStartYear();
@@ -340,10 +346,10 @@ window.initS89FillModule = function(deps){
     // же облако не в курсе локальной подложки - тихо отправляем её туда.
     // Пользователь мог уже уйти со вкладки к моменту ответа - на этот
     // случай элементы вкладки проверяются на присутствие в DOM.
-    reconcileTemplateWithCloud(templateInfo, function(cloudInfo){
-      templateInfo = cloudInfo;
+    reconcileTemplateWithCloud(storedTemplate, function(cloudInfo){
+      templateInfo = usableTemplate(cloudInfo);
       if(document.getElementById("s89TemplateStatus") === templateStatusEl){
-        templateStatusEl.textContent = cloudInfo.name;
+        templateStatusEl.textContent = templateInfo ? templateInfo.name : "Файл не выбран";
         refreshStartEnabled();
       }
     });
@@ -615,6 +621,36 @@ window.initS89FillModule = function(deps){
     });
     return Promise.resolve({ applied: applied });
   }
+
+  // ---- экспорт/импорт (кнопки на вкладке «Извлечение информации из графиков», workbooks.js) ----
+  window.LTS89Data = {
+    busy: function(){ return job.running; },
+    get: function(){
+      var info = usableTemplate(loadPersisted(TEMPLATE_KEY));
+      return {
+        link: loadDocumentLink(),
+        name: loadDocumentName(),
+        template: info ? { name: info.name, dataUrl: info.dataUrl } : null
+      };
+    },
+    // заменяет всё; возвращает текст ошибки или ""
+    set: function(data){
+      var tpl = data.template;
+      var ok = !!(tpl && typeof tpl.dataUrl === "string" && tpl.dataUrl.indexOf("data:image/") === 0);
+      var info = { name: ok ? String(tpl.name || "") : "", dataUrl: ok ? tpl.dataUrl : "", t: Date.now() };
+      try{
+        localStorage.setItem(TEMPLATE_KEY, JSON.stringify(info));
+      }catch(e){
+        return "Не удалось сохранить подложку: мало места. Ничего не изменено.";
+      }
+      saveDocumentLink(typeof data.link === "string" ? data.link : "");
+      saveDocumentName(typeof data.name === "string" ? data.name : "");
+      job.files = null;
+      job.logText = "";
+      pushTemplateToCloud(info);
+      return "";
+    }
+  };
 
   return {
     renderSettingsTabS89Fill: renderSettingsTabS89Fill,
