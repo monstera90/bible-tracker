@@ -114,6 +114,8 @@
         widths[c] = Math.max(widths[c] || 12.7, Math.min(len + 6, 100));
       });
     });
+    // ширины, заданные явно (свойство colWidths массива строк), важнее вычисленных
+    Object.keys(rows.colWidths || {}).forEach(function (c) { widths[c] = rows.colWidths[c]; });
     const widthCols = Object.keys(widths).map(Number).sort(function (a, b) { return a - b; });
     if (widthCols.length) {
       xml += "<cols>";
