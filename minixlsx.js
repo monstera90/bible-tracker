@@ -40,6 +40,8 @@
     return s;
   }
 
+  const DATE_WIDTH = 9.3; // ширина колонки с датой ДД.ММ.ГГ, в символах
+
   // Безопасное имя листа: Excel запрещает \ / ? * [ ] : и ограничивает
   // длину 31 символом.
   function sanitizeSheetName(name) {
@@ -97,7 +99,7 @@
       '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">';
 
     // Колонкам с датами задаём ширину: числовая ячейка, не влезшая в колонку, показывается
-    // как "#####" (текст бы просто переполнил соседнюю), а колонка по умолчанию узковата для ДД.ММ.ГГГГ.
+    // как "#####" (текст бы просто переполнил соседнюю), а колонка по умолчанию узковата для даты.
     const dateCols = [];
     rows.forEach(function (row) {
       row.forEach(function (value, c) {
@@ -105,13 +107,13 @@
       });
     });
     const widths = {}; // номер колонки -> ширина
-    dateCols.forEach(function (c) { widths[c] = 12.7; });
+    dateCols.forEach(function (c) { widths[c] = DATE_WIDTH; });
     // колонка с rich-текстом - по самой длинной строке в ней
     rows.forEach(function (row) {
       row.forEach(function (value, c) {
         if (!isRichValue(value)) return;
         const len = value.rich.reduce(function (sum, run) { return sum + run.t.length; }, 0);
-        widths[c] = Math.max(widths[c] || 12.7, Math.min(len + 6, 100));
+        widths[c] = Math.max(widths[c] || DATE_WIDTH, Math.min(len + 6, 100));
       });
     });
     // ширины, заданные явно (свойство colWidths массива строк), важнее вычисленных
@@ -241,11 +243,11 @@
 
   // Простейшие стили: индекс 0 - обычный текст, индекс 1 - жирный
   // (используется для заголовков листов, см. styleAttr в buildSheetXml),
-  // индекс 2 - дата в формате ДД.ММ.ГГГГ.
+  // индекс 2 - дата в формате ДД.ММ.ГГ.
   function buildStylesXml() {
     let xml = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n';
     xml += '<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">';
-    xml += '<numFmts count="1"><numFmt numFmtId="164" formatCode="dd\\.mm\\.yyyy"/></numFmts>';
+    xml += '<numFmts count="1"><numFmt numFmtId="164" formatCode="dd\\.mm\\.yy"/></numFmts>';
     xml += '<fonts count="2">';
     xml += "<font><sz val=\"11\"/><name val=\"Calibri\"/></font>";
     xml += "<font><b/><sz val=\"11\"/><name val=\"Calibri\"/></font>";
