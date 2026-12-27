@@ -1,5 +1,8 @@
 /* ===========================================================================
    workbooks.js
+   Версия: 4.0 (28.12) — «Начать» и «Скачать» объединены в «Обновить»; после обновления открывается новая вкладка
+   «Выступающие» (renderSettingsTabSpeakers): та же таблица прямо в приложении, кнопки «Обновить» и «Поделиться».
+   Таблица хранится на устройстве (localStorage workbooksTable). Откат: workbooks.js 3.3.
    Версия: 3.3 (27.12) — в «i» объяснён «Год начала отсчёта». Откат: workbooks.js 3.2.
    Версия: 3.2 (27.12) — нижний ряд кнопок не прокручивается, содержимое проходит под ним. Откат: workbooks.js 3.1.
    Версия: 3.1 (27.12) — кнопки «Экспорт» и «Импорт» справа от «i»: ссылки обеих вкладок, их порядок, подложка S-89 и год
@@ -15,14 +18,13 @@
    скрепке ещё раз/потеря фокуса — сворачивает обратно). Ссылки хранятся
    в state приложения (`__workbooks`) - переживают закрытие вкладки и перезапуск, а порядок слотов и ссылки одинаковы
    на всех устройствах аккаунта (облако/Wi-Fi/архив, см. loadStore ниже).
-   Кнопка "Начать" реально скачивает каждый документ
+   Кнопка "Обновить" реально скачивает каждый документ
    (.../export?format=docx, CORS на docs.google.com проверен вручную -
    работает), распаковывает через MiniZip (minizip.js), разбирает таблицы
    через DocxParse (docxparse.js) и WorkbookParse (workbookparse.js -
    перенос python-скрипта workbook-script.py, все 14 вкладок), собирает
-   итоговый .xlsx через MiniXlsx (minixlsx.js). Кнопка "Скачать" рядом -
-   обычная загрузка в Downloads, активна (залита фиолетовым, класс
-   "ready") только когда .xlsx готов.
+   итоговый .xlsx через MiniXlsx (minixlsx.js) и сразу сохраняет его в
+   "Загрузки".
 
    Год в датах готовых таблиц (10.01.2026): поле "Год начала отсчёта" на этой
    вкладке — то же самое значение, что и на вкладке "Заполнение бланков S-89"
@@ -75,7 +77,7 @@
     // ---- экспорт/импорт обеих вкладок (часть S-89 отдаёт и принимает s89fill.js — window.LTS89Data) ----
     var BACKUP_KIND = "lt-graphs-s89";
     var BACKUP_FILE = "Бланки_и_графики.json";
-    var running = false; // идёт «Начать» — импорт в это время запрещён
+    var running = false; // идёт «Обновить» — импорт в это время запрещён
     var EXPORT_ICON_SVG = '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 15V4M7.5 8.5L12 4l4.5 4.5M5 15v5h14v-5"></path></svg>';
     var IMPORT_ICON_SVG = '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v11M7.5 10.5L12 15l4.5-4.5M5 15v5h14v-5"></path></svg>';
 
@@ -116,7 +118,6 @@
       var year = parseInt(data.startYear, 10);
       saveStartYear(isFinite(year) && year > 2000 ? year : DEFAULT_START_YEAR);
       persistStore(data.workbooks.links, data.workbooks.names, Date.now());
-      lastXlsxBlob = null;
       lastSummary = "Импортировано.";
       renderSettingsTabWorkbooks();
     }
@@ -132,8 +133,41 @@
       reader.readAsText(file);
     }
 
-    var lastXlsxBlob = null;
-    var lastXlsxFilename = "Сводная_таблица.xlsx";
+    var XLSX_FILENAME = "Сводная_таблица.xlsx";
+    var XLSX_TYPE = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
+    var openSpeakers = deps.openSpeakers || function(){};
+
+    // Последняя собранная таблица: {order: [листы], sheets: {имя: строки}, widths: {имя: ширины колонок}}
+    var TABLE_KEY = "workbooksTable";
+    var table = null;
+    var speakersSheet = "";
+
+    function loadTable(){
+      if(table) return table;
+      try{
+        var t = JSON.parse(localStorage.getItem(TABLE_KEY));
+        if(t && Array.isArray(t.order) && t.sheets) table = t;
+      }catch(e){}
+      return table;
+    }
+
+    function saveTable(wb){
+      var widths = {};
+      wb.order.forEach(function(name){ widths[name] = wb.sheets[name].colWidths || null; });
+      table = { order: wb.order, sheets: wb.sheets, widths: widths };
+      // не поместилась в память — таблица остаётся до закрытия приложения
+      try{ localStorage.setItem(TABLE_KEY, JSON.stringify(table)); }
+      catch(e){ try{ localStorage.removeItem(TABLE_KEY); }catch(e2){} }
+    }
+
+    function buildXlsxBlob(t){
+      var sheets = t.order.map(function(name){
+        var rows = t.sheets[name].slice();
+        if(t.widths && t.widths[name]) rows.colWidths = t.widths[name];
+        return { name: name, rows: rows };
+      });
+      return new Blob([MiniXlsx.buildXlsx(sheets)], { type: XLSX_TYPE });
+    }
 
     // С 11.12 ссылки, их порядок (слоты) и кэш имён лежат в state (`__workbooks` = {c: строка JSON {l:[ссылки], n:[имена]}, t})
     // и ездят через облако/Wi-Fi/архив — как `__hiddenTabs`: поменяли порядок карточек или ссылку на одном устройстве — то же
@@ -280,11 +314,12 @@
       if(el) el.innerHTML = html;
     }
 
-    function refreshDownloadBtn(){
-      var btn = document.getElementById("workbooksDownloadBtn");
+    // кнопка «Обновить» (одна на обеих вкладках): пока идёт загрузка — недоступна
+    function refreshRunButtons(){
+      var btn = document.getElementById("workbooksRunBtn");
       if(!btn) return;
-      btn.disabled = !lastXlsxBlob;
-      btn.classList.toggle("ready", !!lastXlsxBlob);
+      btn.disabled = running;
+      btn.textContent = running ? "Обновляю…" : "Обновить";
     }
 
     // текст итога переживает уход на экран «i» и обратно
@@ -295,6 +330,7 @@
     }
 
     function runFetchAll(links){
+      if(running) return;
       var anyLink = links.some(function(l){ return l; });
       if(!anyLink){
         setSummary("Сначала укажи хотя бы одну ссылку.");
@@ -302,8 +338,7 @@
       }
       running = true;
       setSummary("Загружаю…");
-      lastXlsxBlob = null;
-      refreshDownloadBtn();
+      refreshRunButtons();
 
       links = links.slice(0, filledCount(links));
       var xmls = new Array(links.length).fill(null);
@@ -373,42 +408,131 @@
       Promise.all(workers).then(function(){
         running = false;
         var okXmls = xmls.filter(function(x){ return x; });
-        setSummary(okXmls.length > 0
-          ? "Собрано документов: " + okXmls.length + ". Формирую таблицу…"
-          : "Ни один файл не обработался — проверь ссылки.");
+        var total = links.filter(function(l){ return l; }).length;
+        var built = false;
         if(okXmls.length === 0){
-          refreshDownloadBtn();
-          return;
+          setSummary("Ни один файл не обработался — проверь ссылки.");
+        }else{
+          try{
+            saveTable(WorkbookParse.buildWorkbook(okXmls, loadStartYear()));
+            saveFile(buildXlsxBlob(table), XLSX_FILENAME);
+            built = true;
+            setSummary(okXmls.length === total
+              ? "Готово: обработано документов - " + okXmls.length + "."
+              : "Внимание: обработано документов " + okXmls.length + " из " + total + ", таблица неполная.");
+          }catch(err){
+            setSummary("Ошибка при сборке таблицы: " + (err && err.message || err));
+          }
         }
-        try{
-          var wb = WorkbookParse.buildWorkbook(okXmls, loadStartYear());
-          var sheets = wb.order.map(function(name){
-            return { name: name, rows: wb.sheets[name] };
-          });
-          var xlsxBytes = MiniXlsx.buildXlsx(sheets);
-          lastXlsxBlob = new Blob([xlsxBytes], {
-            type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
-          });
-          setSummary("Готово: обработано документов - " + okXmls.length + ".");
-        }catch(err){
-          lastXlsxBlob = null;
-          setSummary("Ошибка при сборке таблицы: " + (err && err.message || err));
-        }
-        refreshDownloadBtn();
+        refreshRunButtons();
+        // на «Выступающих» — подменяем данные на месте; с вкладки графиков — переходим туда
+        // (если пользователь за это время ушёл на другую вкладку, не выдёргиваем его)
+        if(document.querySelector("#settingsTabContent .speakers-tab")) renderSettingsTabSpeakers(true);
+        else if(built && document.querySelector("#settingsTabContent .workbooks-tab")) openSpeakers();
       });
     }
 
-    function downloadToDownloads(){
-      if(!lastXlsxBlob) return;
-      var url = URL.createObjectURL(lastXlsxBlob);
-      var a = document.createElement("a");
-      a.href = url;
-      a.download = lastXlsxFilename;
-      a.setAttribute("data-lt-replace", "1"); // оболочка заменит прежний файл с таким именем
-      document.body.appendChild(a);
-      a.click();
-      document.body.removeChild(a);
-      setTimeout(function(){ URL.revokeObjectURL(url); }, 10000);
+    // ---- вкладка «Выступающие» ----
+    function cellHtml(v){
+      if(v === null || v === undefined) return "";
+      if(typeof v === "object"){
+        if(Array.isArray(v.date)){
+          return ("0" + v.date[2]).slice(-2) + "." + ("0" + v.date[1]).slice(-2) + "." + String(v.date[0]).slice(-2);
+        }
+        if(Array.isArray(v.rich)){
+          return v.rich.map(function(run){
+            return run.b ? "<b>" + escapeHtml(run.t) + "</b>" : escapeHtml(run.t);
+          }).join("");
+        }
+      }
+      return escapeHtml(String(v));
+    }
+
+    function tableHtml(rows){
+      var cols = rows.reduce(function(m, r){ return Math.max(m, r.length); }, 0);
+      function rowHtml(row, tag){
+        var h = "";
+        for(var c = 0; c < cols; c++) h += "<" + tag + ">" + cellHtml(row[c]) + "</" + tag + ">";
+        return "<tr>" + h + "</tr>";
+      }
+      if(!rows.length) return "";
+      return '<table class="speakers-table"><thead>' + rowHtml(rows[0], "th") + "</thead><tbody>" +
+        rows.slice(1).map(function(r){ return rowHtml(r, "td"); }).join("") + "</tbody></table>";
+    }
+
+    function shareTable(){
+      var t = loadTable();
+      if(!t) return;
+      function fail(){ setSummary("Не удалось открыть меню «Поделиться»."); }
+      var blob = buildXlsxBlob(t);
+      var lite = global.LiteNative;
+      if(lite && lite.shareFile){ // лайт-приложение: в его WebView нет navigator.share
+        var reader = new FileReader();
+        reader.onload = function(){
+          if(!lite.shareFile(XLSX_FILENAME, String(reader.result).split(",")[1] || "")) fail();
+        };
+        reader.onerror = fail;
+        reader.readAsDataURL(blob);
+        return;
+      }
+      // браузер может не уметь отправлять .xlsx — тогда сохраняем файл
+      function fallback(){
+        saveFile(blob, XLSX_FILENAME);
+        setSummary("Отправка здесь недоступна — таблица сохранена в «Загрузки».");
+      }
+      var nav = global.navigator, file = null;
+      try{ file = new File([blob], XLSX_FILENAME, { type: XLSX_TYPE }); }catch(e){}
+      if(!file || !nav.share || (nav.canShare && !nav.canShare({ files: [file] }))){ fallback(); return; }
+      nav.share({ files: [file], title: XLSX_FILENAME }).catch(function(e){
+        if(!e || e.name !== "AbortError") fallback(); // AbortError — пользователь сам закрыл меню
+      });
+    }
+
+    // keepScroll — перерисовка после обновления: остаёмся на том же листе и месте таблицы
+    function renderSettingsTabSpeakers(keepScroll){
+      var container = document.getElementById("settingsTabContent");
+      if(!container) return;
+      var t = loadTable();
+      var oldWrap = keepScroll === true ? document.getElementById("speakersTableWrap") : null;
+      var top = oldWrap ? oldWrap.scrollTop : 0, left = oldWrap ? oldWrap.scrollLeft : 0;
+      var oldBar = document.getElementById("speakersSheets");
+      var barLeft = oldBar ? oldBar.scrollLeft : 0;
+      if(t && t.order.indexOf(speakersSheet) === -1) speakersSheet = t.order[0];
+
+      container.innerHTML =
+        '<div class="speakers-tab">' +
+          (t ? '<div class="speakers-sheets" id="speakersSheets">' + t.order.map(function(name, i){
+            return '<button type="button" class="speakers-sheet-btn' + (name === speakersSheet ? " active" : "") +
+              '" data-sheet="' + i + '">' + escapeHtml(name) + '</button>';
+          }).join("") + '</div>' : "") +
+          '<div class="speakers-table-wrap" id="speakersTableWrap">' +
+            (t ? tableHtml(t.sheets[speakersSheet] || [])
+               : '<div class="speakers-empty">Таблицы пока нет. Нажмите «Обновить».</div>') +
+          '</div>' +
+          '<div id="workbooksRunSummary" class="workbooks-run-summary">' + escapeHtml(lastSummary) + '</div>' +
+          '<div class="workbooks-actions-row">' +
+            '<button type="button" id="workbooksRunBtn" class="workbooks-run-btn">Обновить</button>' +
+            '<button type="button" id="speakersShareBtn" class="workbooks-result-btn workbooks-download-btn"' +
+              (t ? "" : " disabled") + '>Поделиться</button>' +
+          '</div>' +
+        '</div>';
+
+      var bar = document.getElementById("speakersSheets");
+      if(bar){
+        bar.scrollLeft = barLeft;
+        Array.prototype.forEach.call(bar.querySelectorAll("[data-sheet]"), function(btn){
+          btn.addEventListener("click", function(){
+            speakersSheet = t.order[Number(btn.getAttribute("data-sheet"))];
+            renderSettingsTabSpeakers();
+          });
+        });
+      }
+      var wrap = document.getElementById("speakersTableWrap");
+      wrap.scrollTop = top;
+      wrap.scrollLeft = left;
+      document.getElementById("workbooksRunBtn").addEventListener("click", function(){ runFetchAll(loadLinks()); });
+      document.getElementById("speakersShareBtn").addEventListener("click", shareTable);
+      refreshRunButtons();
     }
 
     // Один слот: скрепка (переключает видимость поля ссылки) + статус
@@ -446,7 +570,6 @@
       var tn = names[idx]; names[idx] = names[to]; names[to] = tn;
       saveLinks(links);
       saveNames(names);
-      lastXlsxBlob = null; // порядок поменялся - прежний результат уже не соответствует слотам
       lastSummary = "";
       var scroller = document.getElementById("workbooksScroll");
       var top = scroller ? scroller.scrollTop : 0;
@@ -494,8 +617,7 @@
           item("+", "«Добавить еще документ»: новый слот под последней ссылкой, всего до " + MAX_LINKS + ".") +
           item(EXPORT_ICON_SVG, "«Экспорт»: ссылки обеих вкладок, подложка и год — в файл в «Загрузках».") +
           item(IMPORT_ICON_SVG, "«Импорт»: полностью заменяет всё это данными из файла.") +
-          item("▶", "«Начать»: загружает документы и собирает из них таблицу.") +
-          item("⤓", "«Скачать»: сохраняет готовую таблицу .xlsx в «Загрузки».") +
+          item("▶", "«Обновить»: загружает документы, собирает таблицу, сохраняет её в «Загрузки» и открывает на вкладке «Выступающие».") +
         '</div>' +
         '<div class="mdeditor-fab-row">' +
           '<button type="button" class="mdeditor-fab-btn" id="workbooksInfoHomeBtn" title="Назад">' + getHomeIcon() + '</button>' +
@@ -616,8 +738,7 @@
                 '<button type="button" class="mdeditor-fab-btn" id="workbooksExportBtn" title="Экспорт" aria-label="Экспорт">' + EXPORT_ICON_SVG + '</button>' +
                 '<button type="button" class="mdeditor-fab-btn" id="workbooksImportBtn" title="Импорт" aria-label="Импорт">' + IMPORT_ICON_SVG + '</button>' +
                 '<input type="file" id="workbooksImportInput" style="display:none;">' +
-                '<button type="button" id="workbooksRunBtn" class="workbooks-run-btn">Начать</button>' +
-                '<button type="button" id="workbooksDownloadBtn" class="workbooks-result-btn workbooks-download-btn" disabled>Скачать</button>' +
+                '<button type="button" id="workbooksRunBtn" class="workbooks-run-btn">Обновить</button>' +
               '</div>' +
             '</div>' +
           '</div>' +
@@ -646,10 +767,7 @@
       var runBtn = document.getElementById("workbooksRunBtn");
       if(runBtn) runBtn.addEventListener("click", function(){ runFetchAll(loadLinks()); });
 
-      var downloadBtn = document.getElementById("workbooksDownloadBtn");
-      if(downloadBtn) downloadBtn.addEventListener("click", downloadToDownloads);
-
-      refreshDownloadBtn(); // покажет "Скачать" активной, если файл уже был собран ранее
+      refreshRunButtons(); // загрузка могла быть запущена раньше
       if(scrollTop) document.getElementById("workbooksScroll").scrollTop = scrollTop;
     }
 
@@ -670,7 +788,6 @@
         if((inp2 ? inp2.value : "") !== store.l[i]){ changed = true; break; }
       }
       if(!changed) return;
-      lastXlsxBlob = null; // слоты другие - прежний результат им не соответствует
       lastSummary = "";
       var scroller = document.getElementById("workbooksScroll");
       renderSettingsTabWorkbooks(scroller ? scroller.scrollTop : 0);
@@ -678,6 +795,7 @@
 
     return {
       renderSettingsTabWorkbooks: renderSettingsTabWorkbooks,
+      renderSettingsTabSpeakers: renderSettingsTabSpeakers,
       refreshFromState: refreshFromState
     };
   }

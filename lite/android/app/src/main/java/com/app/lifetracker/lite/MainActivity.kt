@@ -1,4 +1,5 @@
 package com.app.lifetracker.lite
+// Версия: 1.2 (28.12) — `shareFile`: системное меню «Поделиться» для таблицы.
 // Версия: 1.1 (27.12) — `setTextZoom`: размер шрифта со вкладки «Внешний вид».
 // Версия: 1.0 (27.12) — оболочка мини-приложения: WebView, выбор файла, сохранение в «Загрузки».
 
@@ -26,6 +27,7 @@ import android.widget.FrameLayout
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.FileProvider
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
@@ -180,6 +182,31 @@ class MainActivity : ComponentActivity() {
                 s.uri?.let { contentResolver.delete(it, null, null) }
                 s.file?.delete()
             } catch (e: Exception) { }
+        }
+
+        /** Системное меню «Поделиться»: файл кладётся в cache/share/ и отдаётся через FileProvider. */
+        @JavascriptInterface
+        fun shareFile(rawName: String, data: String): Boolean = try {
+            val dir = File(cacheDir, "share").apply { mkdirs() }
+            val file = File(dir, File(rawName).name)
+            file.writeBytes(Base64.decode(data, Base64.DEFAULT))
+            val uri = FileProvider.getUriForFile(this@MainActivity, "$packageName.fileprovider", file)
+            val send = Intent(Intent.ACTION_SEND).apply {
+                type = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+                putExtra(Intent.EXTRA_STREAM, uri)
+                clipData = android.content.ClipData.newRawUri(file.name, uri)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            runOnUiThread {
+                try {
+                    startActivity(Intent.createChooser(send, null))
+                } catch (e: Exception) {
+                    Toast.makeText(this@MainActivity, "Не удалось открыть меню «Поделиться»", Toast.LENGTH_SHORT).show()
+                }
+            }
+            true
+        } catch (e: Exception) {
+            false
         }
 
         @JavascriptInterface

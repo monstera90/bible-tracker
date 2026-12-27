@@ -1,5 +1,6 @@
 /* ===========================================================================
    components.css
+   Версия: 31.0 (28.12) — вкладка «Выступающие» (.speakers-*, блок в конце файла). Откат: components.css 30.0.
    Версия: 30.0 (27.12) — вкладки графиков и бланков S-89: нижний ряд кнопок плавающий (.workbooks-float-row). Откат: components.css 29.9.
    Версия: 29.9 (27.12) — «Извлечение информации из графиков»: неподвижный заголовок, кнопка «Добавить еще документ», кнопка «i» в ряду «Начать». Откат: components.css 29.8.
    Версия: 29.8 (25.12) — поиск: шрифт карточек «Заметки», «Книги», «PDF» такой же, как у карточек задач (`--task-font-size`); карточки выше, чтобы текста помещалось не меньше прежнего. Карточки задач не менялись. Откат: components.css 29.7.
@@ -5972,3 +5973,19 @@ html.lt-italic .year-day-note-view *{ font-style:italic !important; }
 .workbooks-scroll > .settings-content-bottom,
 .s89fill-tab{ padding-bottom:calc(var(--fab-size, 30px) + var(--fab-gap, 8px) * 2); }
 .s89fill-tab{ flex-shrink:0; }
+
+/* ---------- вкладка «Выступающие»: листы сверху, таблица прокручивается в обе стороны, кнопки внизу ---------- */
+.speakers-tab{ flex:1 1 auto; min-height:0; display:flex; flex-direction:column; }
+.speakers-sheets{ display:flex; gap:6px; flex-shrink:0; overflow-x:auto; padding:8px 0; scrollbar-width:none; }
+.speakers-sheets::-webkit-scrollbar{ display:none; }
+.speakers-sheet-btn{ flex-shrink:0; padding:6px 10px; border:1px solid var(--wood); border-radius:8px; background:transparent;
+  color:var(--wood); font-size:13px; white-space:nowrap; cursor:pointer; }
+.speakers-sheet-btn.active{ background:var(--wood); color:var(--parchment); }
+.speakers-table-wrap{ flex:1 1 auto; min-height:0; overflow:auto; overscroll-behavior:contain; }
+.speakers-table{ border-collapse:separate; border-spacing:0; min-width:100%; color:var(--ink); font-size:13px; }
+.speakers-table th, .speakers-table td{ padding:5px 8px; text-align:left; white-space:nowrap;
+  border-right:1px solid var(--parchment-dark); border-bottom:1px solid var(--parchment-dark); }
+.speakers-table th{ position:sticky; top:0; background:var(--parchment-dark); font-weight:700; }
+.speakers-empty{ padding:24px 0; text-align:center; color:var(--ink-soft); }
+.speakers-tab > .workbooks-run-summary, .speakers-tab > .workbooks-actions-row{ flex-shrink:0; }
+.speakers-tab > .workbooks-actions-row{ margin-top:8px; }

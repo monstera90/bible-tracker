@@ -1,4 +1,4 @@
-/* lite.js — версия 1.2 (27.12): по умолчанию тема «Аметист и слоновая кость», язычки 100 %, шрифт 130 %. Запуск мини-приложения: три нижние вкладки. Синхронизации нет: всё хранится на устройстве. */
+/* lite.js — версия 1.3 (28.12): вкладка «Выступающие». 1.2 (27.12): по умолчанию тема «Аметист и слоновая кость», язычки 100 %, шрифт 130 %. Запуск мини-приложения: четыре нижние вкладки. Синхронизации нет: всё хранится на устройстве. */
 (function(){
   "use strict";
   var T = window.LTThemes, root = document.documentElement;
@@ -102,6 +102,7 @@
   var books = window.initWorkbooksModule({
     escapeHtml: escapeHtml, PAPERCLIP_ICON_SVG: CLIP, INFO_ICON_SVG: INFO,
     getHomeIcon: function(){ return HOME; },
+    openSpeakers: function(){ open("speakers"); },
     readRecord: function(){ try{ return JSON.parse(get("liteWorkbooks")); }catch(e){ return null; } },
     writeRecord: function(json, t){ set("liteWorkbooks", JSON.stringify({c: json, t: t})); }
   });
@@ -112,7 +113,8 @@
     patchCloud: function(){ return Promise.resolve(); }
   });
 
-  var RENDER = { look: renderLook, s89: s89.renderSettingsTabS89Fill, books: function(){ books.renderSettingsTabWorkbooks(); } };
+  var RENDER = { look: renderLook, s89: s89.renderSettingsTabS89Fill, books: function(){ books.renderSettingsTabWorkbooks(); },
+    speakers: function(){ books.renderSettingsTabSpeakers(); } };
   var buttons = Array.prototype.slice.call(document.querySelectorAll("[data-tab]"));
   function open(tab){
     if(!RENDER[tab]) tab = "look";

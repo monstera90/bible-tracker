@@ -1,6 +1,8 @@
 /* ===========================================================================
    my.js
    Основная логика приложения «График чтения Библии»
+   Версия: 204.0 (28.12) — вкладка «Выступающие» (set2s_26, workbooks.js 4.0) в ряду «Инструменты». Нужны index.html, sw.js,
+   components.css той же версии. Откат: my.js 203.6.
    Версия: 203.6 (27.12) — список тем, их цвета и размеры язычков вынесены в themes.js (общие с мини-приложением lite/). Откат: my.js 203.5.
    Версия: 203.5 (27.12) — «Извлечение информации из графиков»: вкладке переданы значки «i» и «домик» (workbooks.js 3.0). Откат: my.js 203.4.
    Версия: 203.4 (25.12) — настройки: убраны лишние пояснения, подписи сокращены. Откат: my.js 203.3.
@@ -2302,13 +2304,13 @@
   function isInfoStackTab(tab){ return INFO_STACK_TABS.indexOf(tab) !== -1; }
   // «Инструменты» (нижний язычок settingsTabToolsStackBtn между шестерёнкой и «Статистикой»): свой боковой ряд набора 1 (режим toolsStackMode),
   // работает как шестерёнка. Вкладки ряда сверху вниз: Поиск, Стол, Изменение размера изображения, Редактор фото, Разделение epub, Извлечение субтитров,
-  // Извлечение информации из графиков, Заполнение бланков, Объединение заметок. Ключи и кнопки у них прежние (set2s_*/set2b_*), живут в наборе 1.
+  // Извлечение информации из графиков, Выступающие, Заполнение бланков, Объединение заметок. Ключи и кнопки у них прежние (set2s_*/set2b_*), живут в наборе 1.
   var TOOLS_STACK_BTN_ID = "settingsTabToolsStackBtn";
-  var TOOLS_STACK_TABS = ["set2s_3", "set2s_14", "set2s_6", "set2s_18", "set2s_5", "set2b_4", "set2b_1", "set2b_2", "set2b_3", "set2s_21", "set2s_22", "set2s_24", "set2s_25"];
+  var TOOLS_STACK_TABS = ["set2s_3", "set2s_14", "set2s_6", "set2s_18", "set2s_5", "set2b_4", "set2s_26", "set2b_1", "set2b_2", "set2b_3", "set2s_21", "set2s_22", "set2s_24", "set2s_25"];
   var TOOLS_STACK_BTN_IDS = {
     set2s_3: "settingsTabSet2Btn3", set2s_14: "settingsTabSet2Btn14", set2s_6: "settingsTabSet2Btn6", set2s_18: "settingsTabSet2Btn18", set2s_5: "settingsTabSet2Btn5",
     set2b_4: "settingsTabSet2GearBtn4", set2b_1: "settingsTabSet2GearBtn1", set2b_2: "settingsTabSet2GearBtn2", set2b_3: "settingsTabSet2GearBtn3",
-    set2s_21: "settingsTabSet2Btn21", set2s_22: "settingsTabSet2Btn22", set2s_24: "settingsTabSet2Btn24", set2s_25: "settingsTabSet2Btn25"
+    set2s_21: "settingsTabSet2Btn21", set2s_22: "settingsTabSet2Btn22", set2s_24: "settingsTabSet2Btn24", set2s_25: "settingsTabSet2Btn25", set2s_26: "settingsTabSet2Btn26"
   };
   function isToolsStackTab(tab){ return TOOLS_STACK_TABS.indexOf(tab) !== -1; }
   // ⚠️ ДВА РАЗНЫХ НАБОРА ВКЛАДОК В ОДНОМ БОКОВОМ РЯДУ. Нижний язычок «Задачи и активности» (settingsTabTasksStackBtn, пиктограмма — галочка, режим tasksStackMode)
@@ -2685,7 +2687,7 @@
     set2s_19: "settingsTabSet2Btn19",
     set2s_23: "settingsTabSet2Btn23",
     set2s_20: "settingsTabSet2Btn20",
-    set2s_21: "settingsTabSet2Btn21", set2s_22: "settingsTabSet2Btn22", set2s_24: "settingsTabSet2Btn24", set2s_25: "settingsTabSet2Btn25"
+    set2s_21: "settingsTabSet2Btn21", set2s_22: "settingsTabSet2Btn22", set2s_24: "settingsTabSet2Btn24", set2s_25: "settingsTabSet2Btn25", set2s_26: "settingsTabSet2Btn26"
   };
   var SET2_EXTRA_TAB_IDS = {
     set2b_1: "settingsTabSet2GearBtn1", set2b_2: "settingsTabSet2GearBtn2", set2b_3: "settingsTabSet2GearBtn3",
@@ -8060,6 +8062,7 @@
   // Ссылки на документы, их порядок (слоты) и кэш имён лежат в state (`__workbooks` = {c: строка JSON, t}) — ездят через
   // облако, Wi-Fi и архив: порядок карточек и ссылки одинаковы на всех устройствах аккаунта.
   var Workbooks = window.initWorkbooksModule({
+    openSpeakers: function(){ switchSettingsTabOnClick("set2s_26"); },
     escapeHtml: escapeHtml,
     PAPERCLIP_ICON_SVG: PAPERCLIP_ICON_SVG,
     INFO_ICON_SVG: INFO_ICON_SVG,
@@ -8072,6 +8075,7 @@
     }
   });
   var renderSettingsTabWorkbooks = Workbooks.renderSettingsTabWorkbooks;
+  var renderSettingsTabSpeakers = Workbooks.renderSettingsTabSpeakers;
 
   // ===================== ОБЪЕДИНЕНИЕ ЗАМЕТОК JW LIBRARY =====================
   // Логика вкладки "Объединение заметок" (третья нижняя вкладка второго набора,
@@ -10338,6 +10342,7 @@
         "s89DocumentLink": "ссылка на документ S-89",
         "s89DocumentName": "имя документа S-89",
         "s89StartYear": "год начала S-89",
+        "workbooksTable": "последняя собранная таблица вкладки «Выступающие»",
         "workbooksLinks": "ссылки workbooks — старое хранилище, читается только для переноса в state (`__workbooks`)",
         "workbooksLinkNames": "имена ссылок workbooks — старое хранилище, читается только для переноса в state (`__workbooks`)",
         "flibustaOpdsUrl_v1": "настройка flibusta (OPDS)",
@@ -14022,6 +14027,7 @@
     else if(BOTTOM_ALT_TAB_IDS && BOTTOM_ALT_TAB_IDS.hasOwnProperty(tab)) renderSettingsTabBottomAlt(tab);
     else if(EXTRA_TAB_IDS.hasOwnProperty(tab)) renderSettingsTabExtra(tab);
     else if(tab === "set2b_1") renderSettingsTabWorkbooks();
+    else if(tab === "set2s_26") renderSettingsTabSpeakers();
     else if(tab === "set2b_2") renderSettingsTabS89Fill();
     else if(tab === "set2b_3") renderSettingsTabNotesMerge();
     else if(tab === "set2b_4") renderSettingsTabSubtitleExtract();
