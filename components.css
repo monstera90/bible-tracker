@@ -1,5 +1,6 @@
 /* ===========================================================================
    components.css
+   Версия: 30.0 (27.12) — вкладки графиков и бланков S-89: нижний ряд кнопок плавающий (.workbooks-float-row). Откат: components.css 29.9.
    Версия: 29.9 (27.12) — «Извлечение информации из графиков»: неподвижный заголовок, кнопка «Добавить еще документ», кнопка «i» в ряду «Начать». Откат: components.css 29.8.
    Версия: 29.8 (25.12) — поиск: шрифт карточек «Заметки», «Книги», «PDF» такой же, как у карточек задач (`--task-font-size`); карточки выше, чтобы текста помещалось не меньше прежнего. Карточки задач не менялись. Откат: components.css 29.7.
    Версия: 29.7 (24.12) — «Ж»/«К» над ползунком «Аа»: кнопки и начертание всех областей с общим размером шрифта (блок в конце файла). Откат: components.css 29.6.
@@ -5950,3 +5951,24 @@ html.lt-italic .fclock-lock-btn,
 html.lt-italic .fclock-lock-btn *,
 html.lt-italic .year-day-note-view,
 html.lt-italic .year-day-note-view *{ font-style:italic !important; }
+
+/* ---------- плавающий нижний ряд: «Извлечение информации из графиков» и «Заполнение бланков S-89».
+   Ряд привязан к .settings-modal-box и не прокручивается; между кнопками содержимое видно и нажимается. ---------- */
+.workbooks-actions-row.workbooks-float-row{
+  position:absolute;
+  left:16px;
+  right:16px;
+  bottom:var(--fab-gap, 8px);
+  margin:0;
+  z-index:5;
+  pointer-events:none;
+}
+.workbooks-float-row > *{ pointer-events:auto; }
+/* кнопки непрозрачные, чтобы текст под ними не просвечивал */
+.workbooks-float-row .workbooks-download-btn:not(.ready){ background:var(--parchment); }
+.workbooks-float-row .workbooks-download-btn:disabled,
+.workbooks-float-row .workbooks-run-btn:disabled{ opacity:1; filter:grayscale(.7) brightness(1.15); }
+/* запас внизу: последние строки прокручиваются выше кнопок */
+.workbooks-scroll > .settings-content-bottom,
+.s89fill-tab{ padding-bottom:calc(var(--fab-size, 30px) + var(--fab-gap, 8px) * 2); }
+.s89fill-tab{ flex-shrink:0; }

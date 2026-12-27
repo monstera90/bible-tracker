@@ -1,5 +1,6 @@
 /* ===========================================================================
    workbooks.js
+   Версия: 3.2 (27.12) — нижний ряд кнопок не прокручивается, содержимое проходит под ним. Откат: workbooks.js 3.1.
    Версия: 3.1 (27.12) — кнопки «Экспорт» и «Импорт» справа от «i»: ссылки обеих вкладок, их порядок, подложка S-89 и год
    начала отсчёта; импорт полностью заменяет прежнее. Откат: workbooks.js 3.0 и s89fill.js 2.1.
    Версия: 3.0 (27.12) — до 50 документов (кнопка «Добавить еще документ»), заголовок вкладки неподвижен, кнопка «i».
@@ -608,7 +609,7 @@
                 '<span>Добавить еще документ</span>' +
               '</button>' +
               '<div id="workbooksRunSummary" class="workbooks-run-summary">' + escapeHtml(lastSummary) + '</div>' +
-              '<div class="workbooks-actions-row">' +
+              '<div class="workbooks-actions-row workbooks-float-row">' +
                 '<button type="button" class="mdeditor-fab-btn" id="workbooksInfoBtn" title="Информация" aria-label="Информация">' + INFO_ICON_SVG + '</button>' +
                 '<button type="button" class="mdeditor-fab-btn" id="workbooksExportBtn" title="Экспорт" aria-label="Экспорт">' + EXPORT_ICON_SVG + '</button>' +
                 '<button type="button" class="mdeditor-fab-btn" id="workbooksImportBtn" title="Импорт" aria-label="Импорт">' + IMPORT_ICON_SVG + '</button>' +

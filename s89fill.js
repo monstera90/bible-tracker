@@ -1,5 +1,6 @@
 /* ===========================================================================
    s89fill.js
+   Версия: 2.3 (27.12) — нижний ряд кнопок не прокручивается. Откат: s89fill.js 2.2.
    Версия: 2.2 (27.12) — экспорт/импорт ссылки и подложки (window.LTS89Data, кнопки на вкладке графиков, workbooks.js 3.1).
    Импорт без подложки оставляет пустую запись с меткой времени, чтобы облако не вернуло старую. Откат: s89fill.js 2.1.
    Версия: 2.1 (11.12) — «Скачать»: прежний бланк с тем же именем в целевой папке заменяется новым (data-lt-replace), без «(1)», «(2)». Откат: s89fill.js 2.0.
@@ -315,7 +316,7 @@ window.initS89FillModule = function(deps){
             '<button type="button" class="mdeditor-fab-btn" id="s89DocumentAttachBtn" title="Ссылка на документ">' + PAPERCLIP_ICON_SVG + '</button>' +
           '</div>' +
         '</div>' +
-        '<div class="workbooks-actions-row">' +
+        '<div class="workbooks-actions-row workbooks-float-row">' +
           '<button type="button" id="s89StartBtn" class="workbooks-run-btn"' + (templateInfo && documentLink ? '' : ' disabled') + '>Начать</button>' +
           '<button type="button" id="s89DownloadBtn" class="workbooks-result-btn workbooks-download-btn" disabled>Скачать</button>' +
         '</div>' +
