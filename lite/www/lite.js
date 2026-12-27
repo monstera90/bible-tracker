@@ -1,4 +1,4 @@
-/* lite.js — версия 1.1 (27.12): размер шрифта. Запуск мини-приложения: три нижние вкладки. Синхронизации нет: всё хранится на устройстве. */
+/* lite.js — версия 1.2 (27.12): по умолчанию тема «Аметист и слоновая кость», язычки 100 %, шрифт 130 %. Запуск мини-приложения: три нижние вкладки. Синхронизации нет: всё хранится на устройстве. */
 (function(){
   "use strict";
   var T = window.LTThemes, root = document.documentElement;
@@ -7,13 +7,16 @@
   function get(k){ try{ return localStorage.getItem(k); }catch(e){ return null; } }
   function set(k, v){ try{ localStorage.setItem(k, String(v)); }catch(e){} }
 
-  function themeId(){ var n = parseInt(get("ltBootTheme_v1"), 10); return T.SWATCHES[n] ? n : T.DEFAULT_ID; }
+  // Значения для нового пользователя мини-приложения (у основного приложения свои, в themes.js).
+  var DEFAULT_THEME = 5, DEFAULT_TAB_SIZE = 100;
+
+  function themeId(){ var n = parseInt(get("ltBootTheme_v1"), 10); return T.SWATCHES[n] ? n : DEFAULT_THEME; }
   function blackLevel(){ return Math.max(0, Math.min(100, parseInt(get("ltBlackLevel_v1"), 10) || 0)); }
-  function tabSize(){ var n = parseInt(get("bibleTabSize_v1"), 10); return T.TAB_SIZES.indexOf(n) !== -1 ? n : T.TAB_DEFAULT; }
+  function tabSize(){ var n = parseInt(get("bibleTabSize_v1"), 10); return T.TAB_SIZES.indexOf(n) !== -1 ? n : DEFAULT_TAB_SIZE; }
 
   // Размер шрифта, % от обычного. Увеличивается только текст: значки и язычки не меняются.
   var FONT_SIZES = [85, 100, 115, 130, 150];
-  function fontSize(){ var n = parseInt(get("liteFontSize"), 10); return FONT_SIZES.indexOf(n) !== -1 ? n : 100; }
+  function fontSize(){ var n = parseInt(get("liteFontSize"), 10); return FONT_SIZES.indexOf(n) !== -1 ? n : 130; }
 
   function applyLook(){
     if(window.LiteNative) window.LiteNative.setTextZoom(fontSize());
