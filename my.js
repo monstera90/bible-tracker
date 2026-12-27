@@ -1,6 +1,7 @@
 /* ===========================================================================
    my.js
    Основная логика приложения «График чтения Библии»
+   Версия: 203.6 (27.12) — список тем, их цвета и размеры язычков вынесены в themes.js (общие с мини-приложением lite/). Откат: my.js 203.5.
    Версия: 203.5 (27.12) — «Извлечение информации из графиков»: вкладке переданы значки «i» и «домик» (workbooks.js 3.0). Откат: my.js 203.4.
    Версия: 203.4 (25.12) — настройки: убраны лишние пояснения, подписи сокращены. Откат: my.js 203.3.
 
@@ -1771,9 +1772,9 @@
   // идёт), переживает перезапуск. Размер — одна CSS-переменная --tab-len на <html> (modals.css: .settings-tab,
   // .settings-tab-gear); положение язычка-кнопки и заплаток углов берётся из реально измеренных рядов.
   var TAB_SIZE_KEY = "bibleTabSize_v1";
-  var TAB_SIZE_OPTIONS = [50, 65, 75, 100];
-  var TAB_SIZE_DEFAULT = 50;
-  var TAB_SIZE_BASE_PX = 40; // длина язычка при 50 %
+  var TAB_SIZE_OPTIONS = window.LTThemes.TAB_SIZES;
+  var TAB_SIZE_DEFAULT = window.LTThemes.TAB_DEFAULT;
+  var TAB_SIZE_BASE_PX = window.LTThemes.TAB_BASE_PX; // длина язычка при 50 %
   function getTabSize(){
     var v = null;
     try{ v = localStorage.getItem(TAB_SIZE_KEY); }catch(e){}
@@ -2925,16 +2926,8 @@
 
   // ===================== ТЕМЫ =====================
   var THEME_KEY = "__theme";
-  var DEFAULT_THEME_ID = 4;
-  var THEMES = [
-    {id:1, name:"Пергамент"},{id:2, name:"Мята"},{id:3, name:"Лайм"},
-    {id:4, name:"Лаванда и слоновая кость"},{id:5, name:"Аметист и слоновая кость"},
-    {id:6, name:"Пыльная роза и графит"},{id:7, name:"Морская пена и песок"},
-    // тёмные (нижний ряд): 8 — жёлтый, 9 — фиолетовый, 10 — лайм, 11 — мята, 12 — оранжевый, 13 —
-    // красный; id 14 свободен под седьмую тёмную тему
-    {id:8, name:"Ночь и жёлтый"},{id:9, name:"Ночь и фиолетовый"},{id:10, name:"Ночь и лайм"},
-    {id:11, name:"Ночь и мята"},{id:12, name:"Ночь и оранжевый"},{id:13, name:"Ночь и красный"}
-  ];
+  var DEFAULT_THEME_ID = window.LTThemes.DEFAULT_ID; // список тем и цвета — themes.js (общие с мини-приложением lite/)
+  var THEMES = window.LTThemes.LIST;
 
   function getCurrentThemeId(){
     var rec = state[THEME_KEY];
@@ -3046,12 +3039,7 @@
   // «Глубина чёрного» тёмных тем: 0 — обычная тёмная, 100 — чистый чёрный фон.
   // Кнопки и вложенные поверхности остаются серыми, чтобы не сливаться с фоном. Только на этом устройстве.
   var BLACK_KEY = "ltBlackLevel_v1";
-  var BLACK_VARS = {
-    "--parchment":["#212c37","#000000"], "--parchment-dark":["#151d25","#0d0d0d"],
-    "--bg-top":["#141d26","#000000"], "--bg-mid":["#0e151c","#000000"], "--bg-bottom":["#090e13","#000000"],
-    "--theme-color":["#1f2b36","#000000"], "--surface-raised":["#2e3c4a","#1c1c1c"],
-    "--gold-light":["#3b566a","#2e2e2e"], "--groove-shadow":["#4d6175","#3d3d3d"]
-  };
+  var BLACK_VARS = window.LTThemes.BLACK_VARS;
   function getBlackLevel(){
     var v = 0;
     try{ v = parseInt(localStorage.getItem(BLACK_KEY), 10) || 0; }catch(e){}
@@ -3110,7 +3098,7 @@
     // светлой парой: 2 мята → 11, 3 лайм → 10, 5 аметист → 9. Темы без пары (8 жёлтая, 12
     // оранжевая, 13 красная) занимают оставшиеся столбцы; столбец 7 нижнего ряда — под 7-ю тёмную
     // тему (id 14).
-    var DARK_COL = {8:1, 11:2, 10:3, 12:4, 9:5, 13:6, 14:7};
+    var DARK_COL = window.LTThemes.DARK_COL;
     THEMES.forEach(function(theme){
       var dot = document.createElement("button");
       dot.style.gridRow = theme.id <= 7 ? "1" : "2";
@@ -3131,13 +3119,7 @@
   // окантовки; второстепенный — левая верхняя половина (у светлых тем — их второй цвет, у тёмных —
   // почти чёрный). ТЗ 28.09.
   function themeSwatchColors(themeId){
-    var DARK_TOP = "#0b0e13";
-    var swatches = {
-      1:["#5c3d24","#48F78E"],2:["#28BCA3","#89FFDD"],3:["#68B723","#D1FF82"],
-      4:["#8f7fb8","#8FE3C7"],5:["#7a3fc0","#8FE3C7"],6:["#7d8a99","#8FD9B8"],7:["#6fada0","#6FE0C0"],
-      8:["#FFFF00",DARK_TOP],9:["#7F00FF",DARK_TOP],10:["#9BDB4D",DARK_TOP],
-      11:["#43D6B5",DARK_TOP],12:["#F57C00",DARK_TOP],13:["#FF0000",DARK_TOP]
-    };
+    var swatches = window.LTThemes.SWATCHES;
     return swatches[themeId] || swatches[1];
   }
 

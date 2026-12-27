@@ -11,7 +11,7 @@
 // в приложении больше нет). Сбой скачивания необязательного файла установку не
 // срывает — см. CRITICAL_ASSETS и INSTALL_REPORT_CACHE ниже.
 
-const APP_VERSION = "v0.39.786";
+const APP_VERSION = "v0.39.787";
 const CACHE_NAME = "bible-tracker-" + APP_VERSION;
 
 // Временное хранилище для файла, присланного через системное "Поделиться"
@@ -97,6 +97,7 @@ const ASSETS = [
   "./lansync.js",
   "./lanchannels.js",
   "./taskfiles.js",
+  "./themes.js",
   "./my.js",
   "./mapsnav.js",
   "./mood.js",

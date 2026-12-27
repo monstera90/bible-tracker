@@ -35,6 +35,7 @@ syncengine_personalbinding.js
 lansync.js
 lanchannels.js
 taskfiles.js
+themes.js
 my.js
 mapsnav.js
 mood.js
