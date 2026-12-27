@@ -1,4 +1,4 @@
-/* lite.js — версия 1.0 (27.12). Запуск мини-приложения: три нижние вкладки. Синхронизации нет: всё хранится на устройстве. */
+/* lite.js — версия 1.1 (27.12): размер шрифта. Запуск мини-приложения: три нижние вкладки. Синхронизации нет: всё хранится на устройстве. */
 (function(){
   "use strict";
   var T = window.LTThemes, root = document.documentElement;
@@ -11,7 +11,12 @@
   function blackLevel(){ return Math.max(0, Math.min(100, parseInt(get("ltBlackLevel_v1"), 10) || 0)); }
   function tabSize(){ var n = parseInt(get("bibleTabSize_v1"), 10); return T.TAB_SIZES.indexOf(n) !== -1 ? n : T.TAB_DEFAULT; }
 
+  // Размер шрифта, % от обычного. Увеличивается только текст: значки и язычки не меняются.
+  var FONT_SIZES = [85, 100, 115, 130, 150];
+  function fontSize(){ var n = parseInt(get("liteFontSize"), 10); return FONT_SIZES.indexOf(n) !== -1 ? n : 100; }
+
   function applyLook(){
+    if(window.LiteNative) window.LiteNative.setTextZoom(fontSize());
     var id = themeId(), k = id >= 8 ? blackLevel() / 100 : 0;
     root.setAttribute("data-theme", String(id));
     Object.keys(T.BLACK_VARS).forEach(function(name){
@@ -30,7 +35,7 @@
   }
 
   function renderLook(){
-    var id = themeId(), size = tabSize();
+    var id = themeId(), size = tabSize(), font = fontSize();
     content.innerHTML =
       '<div class="settings-gear-tab">' +
       '<h3 class="common-tab-title">Внешний вид</h3>' +
@@ -41,6 +46,12 @@
       '<div class="settings-book-cols-options" style="flex-wrap:wrap;row-gap:8px;">' +
       T.TAB_SIZES.map(function(p){
         return '<label class="settings-book-cols-opt"><input type="checkbox" data-size="' + p + '"' + (p === size ? ' checked' : '') + '><span>' + p + '%</span></label>';
+      }).join("") +
+      '</div></div>' +
+      '<div class="settings-row settings-row-book-cols"><span>Размер шрифта</span>' +
+      '<div class="settings-book-cols-options" style="flex-wrap:wrap;row-gap:8px;">' +
+      FONT_SIZES.map(function(p){
+        return '<label class="settings-book-cols-opt"><input type="checkbox" data-font="' + p + '"' + (p === font ? ' checked' : '') + '><span>' + p + '%</span></label>';
       }).join("") +
       '</div></div></div>';
 
@@ -68,6 +79,11 @@
     Array.prototype.forEach.call(content.querySelectorAll("input[data-size]"), function(inp){
       inp.addEventListener("change", function(){
         set("bibleTabSize_v1", inp.getAttribute("data-size")); applyLook(); renderLook();
+      });
+    });
+    Array.prototype.forEach.call(content.querySelectorAll("input[data-font]"), function(inp){
+      inp.addEventListener("change", function(){
+        set("liteFontSize", inp.getAttribute("data-font")); applyLook(); renderLook();
       });
     });
   }

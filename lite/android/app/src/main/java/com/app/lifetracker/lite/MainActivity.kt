@@ -1,4 +1,5 @@
 package com.app.lifetracker.lite
+// Версия: 1.1 (27.12) — `setTextZoom`: размер шрифта со вкладки «Внешний вид».
 // Версия: 1.0 (27.12) — оболочка мини-приложения: WebView, выбор файла, сохранение в «Загрузки».
 
 import android.Manifest
@@ -39,6 +40,7 @@ class MainActivity : ComponentActivity() {
     private lateinit var web: WebView
     private lateinit var root: FrameLayout
     private var fileCallback: ValueCallback<Array<Uri>>? = null
+    private var baseTextZoom = 100 // масштаб текста, который WebView выставил сам (системный размер шрифта)
 
     private val picker = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { r ->
         fileCallback?.onReceiveValue(WebChromeClient.FileChooserParams.parseResult(r.resultCode, r.data))
@@ -69,6 +71,7 @@ class MainActivity : ComponentActivity() {
 
         web.settings.javaScriptEnabled = true
         web.settings.domStorageEnabled = true
+        baseTextZoom = web.settings.textZoom
         web.settings.allowFileAccess = false
         web.webViewClient = object : WebViewClient() {
             override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? =
@@ -181,6 +184,11 @@ class MainActivity : ComponentActivity() {
 
         @JavascriptInterface
         fun toast(text: String) = runOnUiThread { Toast.makeText(this@MainActivity, text, Toast.LENGTH_SHORT).show() }
+
+        @JavascriptInterface
+        fun setTextZoom(percent: Int) = runOnUiThread {
+            web.settings.textZoom = baseTextZoom * percent.coerceIn(50, 200) / 100
+        }
 
         @Suppress("DEPRECATION")
         @JavascriptInterface
