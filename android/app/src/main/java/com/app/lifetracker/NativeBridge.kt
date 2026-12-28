@@ -150,12 +150,13 @@ class NativeBridge(private val activity: MainActivity) {
          * 17: вкладка «Тренировки» (workoutStart / workoutPause / workoutStop / workoutState / workoutTakeFinished / workoutAckFinished / openLocationSettings).
          * 16: `getScreenTimeTotals()` — накопленные устройством миллисекунды музыки и таймеров для вкладки «Трекер экранов».
          * 15: `musicHeadphones()` — подключены ли наушники; `volumePct` в `musicPlayTrack`/`musicPlayFolder` теперь громкость самого телефона.
+         * 49: `hasPullRefresh()` — вкладки-сайты и «Claude» обновляются жестом вниз, страница убирает свои кнопки «Обновить».
          * 47: `utabTrimDp(id, dp)` / `utabTrimDpGet(id)` — бегунок «Обрезка полей» вкладки-сайта, 0–40 dp, по умолчанию 0 (usertabs.js 5.9, UserTabs.kt 9.3).
          * 46: `utabOpen(id, url)` — ссылка из приложения кладётся поверх истории вкладки «Ссылки» ряда «Интернет» (usertabs.js 5.6).
          * 14: `musicPlayTrack(trackId, loop, volumePct)` / `musicPlayFolder(folderId, loop, volumePct)` — трек или папка по id из QR «Комбинированный».
          * 13: вкладка «Музыка» (musicGetFolder / musicPickFolder / musicList / musicPlay / musicToggle / musicNext / musicPrev / musicClose / musicState).
          */
-        const val BRIDGE_VERSION = 48
+        const val BRIDGE_VERSION = 49
     }
 
     /** JSON: {"shell":"kotlin","versionName":"...","versionCode":N,"sdk":N}. Пустой объект, если страница не доверенная. */
@@ -1209,6 +1210,10 @@ class NativeBridge(private val activity: MainActivity) {
         if (!activity.pageTrusted) return
         activity.runOnUiThread { activity.claudeTab.hide() }
     }
+
+    /** Обновляются ли вкладки-сайты и «Claude» жестом «потянуть вниз» (PullRefresh.kt). */
+    @JavascriptInterface
+    fun hasPullRefresh(): Boolean = true
 
     @JavascriptInterface
     fun claudeReload() {

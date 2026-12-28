@@ -1,5 +1,6 @@
 package com.app.lifetracker
 // Версия: 5.7 (24.12) — без белой вспышки в тёмной теме: фон WebView сайта берёт цвет темы (SiteBackdrop из UserTabs.kt). Откат: ClaudeTab.kt 5.6.
+// Версия: 5.7 (28.12) — потянуть страницу вниз, чтобы обновить (PullRefresh.kt). Откат: ClaudeTab.kt 5.6.
 // Версия: 5.6 (16.12) — `setHoles` принимает пятым числом скругление окна (плашка выбора архива). Откат: ClaudeTab.kt 5.5.
 // Версия: 5.5 (16.12) — сообщения вкладки Claude — верхним тостом приложения (`MainActivity.toastTop`). Откат: ClaudeTab.kt 5.4.
 // Версия: 5.4 (15.12) — область страницы Claude округляется наружу и по вертикали (верх вниз, низ вверх): раньше высота округлялась отдельно и над рядом нижних вкладок на планшете оставалась щель в 1–2 px — тонкая сиреневая линия. Откат: ClaudeTab.kt 5.3.
@@ -1064,6 +1065,7 @@ class ClaudeTab(private val appCtx: Context, val tabId: String = MAIN_ID) {
             } catch (e: Throwable) { false }
         }
         v.setHoles(holes, 8f * appCtx.resources.displayMetrics.density)
+        v.enablePullRefresh { perch == null }
         roundTopRight(v)
         v.selectionListener = window?.siteSelectionMenu // нет окна — нет и меню; подпишется при открытии окна (onWindowAdopted)
         v.hotkeyForwarder = { combo -> window?.forwardHotkey(combo) }
@@ -1141,6 +1143,7 @@ class ClaudeTab(private val appCtx: Context, val tabId: String = MAIN_ID) {
             override fun onPageFinished(view: WebView?, url: String?) {
                 if (url != null && url.startsWith("https://")) loadRetries = 0
                 view?.evaluateJavascript(SiteBackdrop.FILL_JS, null)
+                (view as? SiteWebView)?.pullDone()
                 injectDownloadHook(view)
                 injectAuto(view)
                 injectAutoFix(view)

@@ -1,5 +1,6 @@
 /* ===========================================================================
    usertabs.js
+   Версия: 5.18 (28.12) — если оболочка обновляет страницу жестом «потянуть вниз» (hasPullRefresh), кнопки «Обновить» в форме вкладки нет. Откат: usertabs.js 5.17.
    Версия: 5.17 (25.12) — тёмные темы: заставка «Открываю …» на вкладках-сайтах берёт цвет темы, а не белый. Откат: usertabs.js 5.16.
 
    Версия: 5.16 (25.12) — настройки: убраны лишние пояснения, подписи сокращены. Откат: usertabs.js 5.15.
@@ -76,6 +77,8 @@
     var b = nativeShell();
     return (b && typeof b.utabShow === "function") ? b : null;
   }
+  // APK 49+: страница вкладки обновляется жестом вниз — кнопка не нужна
+  function pullRefresh(){ var b = nativeShell(); return !!(b && typeof b.hasPullRefresh === "function"); }
   // скрываются ли на вкладке пустые рекламные блоки: true/false, а null — оболочка так не умеет (галочку не показываем)
   function adHideOn(id){
     var b = nativeShell();
@@ -571,7 +574,7 @@
         (erasedN(t.id) ? '<div class="modal-note" id="utErasedRow">Убрано элементов: ' + erasedN(t.id) + '<div class="ut-btns ut-erased-btns"><button type="button" id="utErasedClear">Вернуть убранное</button></div></div>' : '') +
         '<div class="ut-btns">' +
           '<button type="button" class="primary" id="utOpen">Открыть</button>' +
-          (hasHome ? '<button type="button" id="utBack">К странице</button><button type="button" id="utReload">Обновить</button>' : '') +
+          (hasHome ? '<button type="button" id="utBack">К странице</button>' + (pullRefresh() ? '' : '<button type="button" id="utReload">Обновить</button>') : '') +
           '<button type="button" id="utDel">Удалить вкладку</button>' +
         '</div>' +
       '</div>';
@@ -631,7 +634,7 @@
     input.addEventListener("keydown", function(e){ if(e.key === "Enter" || e.keyCode === 13){ e.preventDefault(); openIt(); } });
     if(hasHome){
       el("utBack").addEventListener("click", function(){ formFor = null; render(keyOf(t.id)); });
-      el("utReload").addEventListener("click", function(){
+      if(el("utReload")) el("utReload").addEventListener("click", function(){
         var b = bridge();
         if(b){ try{ b.utabReload(t.id); }catch(e){} }
         formFor = null;

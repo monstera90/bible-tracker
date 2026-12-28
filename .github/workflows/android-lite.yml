@@ -1,4 +1,5 @@
 name: Android APK lite
+# Версия: 1.2 (28.12) — артефакт запуска это сам APK, без zip (upload-artifact v7, archive: false). Откат: 1.1.
 # Версия: 1.1 (27.12) — сборку запускают и изменения собственных файлов мини-приложения: lite/** и этого воркфлоу. Откат: 1.0.
 # Версия: 1.0 (27.12) — мини-приложение (lite/): «Внешний вид», «Заполнение бланков S-89», «Извлечение информации из графиков».
 # Пуш в main запускает сборку при изменении собственных файлов мини-приложения и файлов логики бланков и графиков. Иначе — вручную: Actions → Android APK lite → Run workflow.
@@ -103,9 +104,10 @@ jobs:
           echo "fingerprint=$FP" >> "$GITHUB_OUTPUT"
 
       - name: Выгрузить артефакт
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
-          name: LifeTracker-lite-apk
+          # archive: false — файл кладётся как есть; имя артефакта = имя файла (name не учитывается)
+          archive: false
           path: ${{ steps.apk.outputs.name }}
           retention-days: 30
 

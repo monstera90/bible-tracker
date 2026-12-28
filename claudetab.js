@@ -1,5 +1,6 @@
 /* ===========================================================================
    claudetab.js
+   Версия: 3.35 (28.12) — если оболочка обновляет страницу жестом «потянуть вниз» (hasPullRefresh), кнопки «Обновить страницу» и строки о ней в «Информации» нет. Старый APK и Windows — как раньше. Откат: claudetab.js 3.34.
    Версия: 3.34 (25.12) — тёмные темы: пока цвет страницы Claude не известен, подложка берёт цвет темы, а не белый. Откат: claudetab.js 3.33.
 
    Версия: 3.33 (25.12) — настройки: убраны лишние пояснения, подписи сокращены. Откат: claudetab.js 3.32.
@@ -115,6 +116,8 @@
     return multiCache;
   }
 
+  // APK 49+: страница обновляется жестом вниз — кнопка не нужна
+  function pullRefresh(b){ return !!(b && typeof b.hasPullRefresh === "function"); }
   function bridge(){
     // APK: LifeTrackerNative. Windows-клиент (windows/): его там нет, но есть LifeTrackerWinClaude (claudeShow/Hide/Home/Reload/GetState); остальное ниже проверяется через typeof.
     var b = window.LifeTrackerNative || window.LifeTrackerWinClaude;
@@ -550,9 +553,9 @@
 
     mountFab(c); // ряд кнопок создаётся здесь; свои кнопки встают в него левее «полного экрана» и «домика»
     var infoBtn = addRowBtn("claudeInfoBtn", "Информация", ICON_INFO);
-    var reloadBtn = addRowBtn("claudeReloadBtn", "Обновить страницу", ICON_RELOAD);
+    var reloadBtn = pullRefresh(b) ? null : addRowBtn("claudeReloadBtn", "Обновить страницу", ICON_RELOAD);
     infoBtn.addEventListener("click", function(){ renderInfo(); });
-    reloadBtn.addEventListener("click", function(){ try{ b.claudeReload(); }catch(e){} });
+    if(reloadBtn) reloadBtn.addEventListener("click", function(){ try{ b.claudeReload(); }catch(e){} });
 
     if(multi) mountRow(); else unmountRow();
     refreshPageBg();
@@ -807,7 +810,7 @@
     c.innerHTML =
       '<h3 class="common-tab-title">Claude — кнопки</h3>' +
       '<div class="task-info-body">' +
-        item(ICON_RELOAD, "Перезагружает страницу Claude.") +
+        (pullRefresh(bridge()) ? '' : item(ICON_RELOAD, "Перезагружает страницу Claude.")) +
         item(fs, "Полный экран: скрывает строку состояния телефона.") +
         item(ICON_HOME, "Домик: возвращает на главную страницу Claude.") +
         item(ICON_AGENTS, "Повторное нажатие на язычок «Claude» открывает экран «Агенты»: «Привет» всем или каждому агенту отдельно, время сброса токенов у каждого. Подробности — в «i» на том экране.") +

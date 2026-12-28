@@ -1,4 +1,5 @@
 package com.app.lifetracker
+// Версия: 10.4 (28.12) — потянуть страницу вниз, чтобы обновить (PullRefresh.kt); жест включён на вкладках-сайтах и «Claude». Откат: UserTabs.kt 10.3.
 // Версия: 10.3 (26.12) — плавающее окно: кнопки плеера сайта снова не видны после изменения размера. В окне WebView рисуется без скругления угла (как до 10.1), а слои вокруг ролика прозрачны целиком — и на странице, и в кадре с плеером. Откат: UserTabs.kt 10.2.
 // Версия: 10.2 (24.12) — без белой вспышки в тёмной теме: фон WebView сайта берёт цвет темы (SiteBackdrop). Откат: UserTabs.kt 10.1.
 // Версия: 10.1 (24.12)
@@ -105,6 +106,27 @@ internal class SiteWebView(context: Context) : SelectionMenuWebView(context) {
 
     override fun onWindowVisibilityChanged(visibility: Int) {
         super.onWindowVisibilityChanged(if (keepAwake && visibility != View.VISIBLE) View.VISIBLE else visibility)
+    }
+
+    private var pull: PullRefresh? = null
+
+    /** «Потянуть вниз — обновить»; [allowed] — можно ли сейчас (не в плавающем окне). */
+    fun enablePullRefresh(allowed: () -> Boolean) {
+        pull = PullRefresh(this, allowed)
+    }
+
+    /** Страница загрузилась — значок обновления убирается. */
+    fun pullDone() {
+        pull?.done()
+    }
+
+    override fun draw(canvas: Canvas) {
+        super.draw(canvas)
+        pull?.draw(canvas)
+    }
+
+    private fun superTouch(ev: MotionEvent) {
+        super.dispatchTouchEvent(ev)
     }
 
     fun setHoles(list: List<RectF>, r: Float) {
@@ -258,6 +280,7 @@ internal class SiteWebView(context: Context) : SelectionMenuWebView(context) {
             if (ev.actionMasked == MotionEvent.ACTION_UP || ev.actionMasked == MotionEvent.ACTION_CANCEL) passThrough = false
             return false
         }
+        if (pull?.onTouch(ev) { superTouch(it) } == true) return true
         return super.dispatchTouchEvent(ev)
     }
 }
@@ -1865,6 +1888,7 @@ return (location.host||'?')+' | медиа='+o.length+(o.length?' ['+o.join('; '
             t.profile = null
         }
         v.selectionListener = activity.siteSelectionMenu
+        v.enablePullRefresh { !t.floating }
         v.eraseSink = { h, p, s -> addErased(t.id, h, p, s) }
         v.hotkeyForwarder = { combo -> activity.forwardHotkey(combo) }
         v.setHoles(holes, 8f * activity.resources.displayMetrics.density)
@@ -1965,6 +1989,7 @@ return (location.host||'?')+' | медиа='+o.length+(o.length?' ['+o.join('; '
 
             override fun onPageFinished(view: WebView?, url: String?) {
                 view?.evaluateJavascript(SiteBackdrop.FILL_JS, null)
+                (view as? SiteWebView)?.pullDone()
                 pageFinished(t, view)
             }
 
