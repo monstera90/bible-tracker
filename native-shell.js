@@ -1,6 +1,7 @@
 /* ===========================================================================
    native-shell.js
-   Версия: 2.5 (20.12) — Windows-клиент (windows/, PLAN_WINDOWS.md, этап 3): без `LifeTrackerNative`, но с `LifeTrackerWinNotify` (синхронный мост оболочки) собирается `window.LTNotify` — напоминания, уведомление о новых общих задачах и кнопки «Готово»/«Завтра» в тосте работают и при скрытом окне. В APK и в браузере ничего не меняется (там либо `LifeTrackerNative`, либо ни того ни другого). Откат: native-shell.js 2.4.
+   Версия: 2.6 (28.12)
+   2.5 (20.12) — Windows-клиент (windows/, PLAN_WINDOWS.md, этап 3): без `LifeTrackerNative`, но с `LifeTrackerWinNotify` (синхронный мост оболочки) собирается `window.LTNotify` — напоминания, уведомление о новых общих задачах и кнопки «Готово»/«Завтра» в тосте работают и при скрытом окне. В APK и в браузере ничего не меняется (там либо `LifeTrackerNative`, либо ни того ни другого). Откат: native-shell.js 2.4.
    Версия: 2.4 (15.12) — `window.LTSaveParts(parts, name)`: файл собирается из частей, а файл задачи из папки приложения копируется с диска прямо в сохраняемый (мост `appendSaveTaskFile`) — архив экспорта с большими видео не проходит через память страницы. Откат: native-shell.js 2.3.
    Версия: 2.3 (11.12) — ссылка с атрибутом `data-lt-replace="1"` сохраняется с заменой: прежний файл с тем же именем в целевой папке удаляется (мост `beginSaveReplace`), без «(1)», «(2)». На старом APK без моста — как раньше. Откат: native-shell.js 2.2.
    Версия: 2.2 (10.12) — `LTNotify.agentInboxDone()` / `agentInboxAck(ids)`: итоги запросов агенту со второго устройства, которые оболочка выполнила сама, без страницы (AgentInbox.kt); `setAgentInboxWatch(cfg)` теперь несёт ещё `tabs` (id агентов по порядку) и `off` (отключённые). Откат: native-shell.js 2.1.
@@ -493,5 +494,33 @@ if (/Windows NT/i.test(navigator.userAgent)) {
     saveBlob: function (blob, name) { return saveBlob(blob, name); },
     canSave: canSave,
     canShare: canShareNative
+  };
+})();
+
+// Только APK: canvas.toBlob кодирует в простое потока, а в Android WebView 147+ на неподвижной странице простоя
+// нет и каждый вызов ждёт запасного таймера (около 4 с). Заменяем его на синхронный toDataURL — для всех мест сразу.
+(function () {
+  "use strict";
+  if (!window.LifeTrackerNative || !window.HTMLCanvasElement) return;
+  var proto = window.HTMLCanvasElement.prototype;
+  var origToBlob = proto.toBlob;
+  if (!origToBlob) return;
+  proto.toBlob = function (callback, type, quality) {
+    var blob = null;
+    try {
+      // снимок берётся сразу при вызове, как и у настоящего toBlob
+      var url = this.toDataURL(type, quality);
+      var comma = url.indexOf(",");
+      var head = url.slice(0, comma);
+      if (typeof callback === "function" && comma > 0 && head.slice(-7) === ";base64") {
+        var bin = atob(url.slice(comma + 1));
+        var bytes = new Uint8Array(bin.length);
+        for (var i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+        blob = new Blob([bytes], { type: head.slice(5, -7) });
+      }
+    } catch (e) {}
+    // пустой или слишком большой холст — прежний путь со своими ошибками и null
+    if (!blob) return origToBlob.apply(this, arguments);
+    setTimeout(function () { callback(blob); }, 0);
   };
 })();
