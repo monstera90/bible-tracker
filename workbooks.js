@@ -1,5 +1,8 @@
 /* ===========================================================================
    workbooks.js
+   Версия: 4.4 (28.12) — «Поделиться» таблицей переехала на вкладку графиков (активна, когда таблица уже собрана).
+   Своя «Поделиться» на «Выступающих» отправляет бланки выбранных заданий. После «Обновить» выбор строк
+   сбрасывается. Откат: workbooks.js 4.3 и s89fill.js 2.4.
    Версия: 4.3 (28.12) — «Выступающие»: «Выбрать»/«Сохранить» (бланки S-89 для выбранных строк «3. ЧБ», «Заданий»,
    «Подг. учен.», «Речей») и «Аа» — свой размер шрифта таблицы; «Зал» всегда третья колонка. Откат: workbooks.js 4.2.
    Версия: 4.2 (28.12) — «Выступающие»: кнопки листов — вторым плавающим рядом над «Обновить»; «Поделиться» —
@@ -338,6 +341,8 @@
       if(!btn) return;
       btn.disabled = running;
       btn.textContent = running ? "Обновляю…" : "Обновить";
+      var share = document.getElementById("workbooksShareBtn");
+      if(share) share.disabled = !loadTable();
     }
 
     // текст итога переживает уход на экран «i» и обратно
@@ -434,6 +439,7 @@
           try{
             saveTable(WorkbookParse.buildWorkbook(okXmls, loadStartYear()), S89Tasks.buildTasks(okXmls, loadStartYear()));
             built = true;
+            selecting = false; selected = {}; // номера строк в новой таблице могли сдвинуться
             setSummary(okXmls.length === total
               ? "Готово: обработано документов - " + okXmls.length + "."
               : "Внимание: обработано документов " + okXmls.length + " из " + total + ", таблица неполная.");
@@ -469,7 +475,7 @@
 
     // ---- «Выбрать» → «Сохранить»: бланки S-89 для отмеченных строк ----
     var SELECT_SHEETS = ["3. ЧБ", "Задания", "Подг. учен.", "Речи"]; // напарникам задания не отправляются
-    var selecting = false, saving = false;
+    var selecting = false, saving = false, sharing = false;
     var selected = {}; // "лист|номер строки" -> {sheet, row}; выбор на разных листах копится до «Сохранить»
 
     function selectable(){ return SELECT_SHEETS.indexOf(speakersSheet) !== -1; }
@@ -495,10 +501,12 @@
     }
 
     function refreshSelectButton(){
+      var share = document.getElementById("speakersShareBtn");
+      if(share) share.disabled = saving || sharing || !selectedCount();
       var btn = document.getElementById("speakersSelectBtn");
       if(!btn) return;
       var t = loadTable();
-      btn.disabled = saving || !t || !selectable();
+      btn.disabled = saving || sharing || !t || !selectable();
       btn.textContent = saving ? "Сохраняю…" : (selectedCount() ? "Сохранить" : "Выбрать");
       btn.classList.toggle("pressed", selecting && selectable());
     }
@@ -510,13 +518,18 @@
       if(wrap && text) wrap.scrollTop = 0;
     }
 
-    function saveSelected(){
+    function selectedTasks(){
       var t = loadTable();
       var tasks = [];
       Object.keys(selected).forEach(function(key){
         var item = selected[key];
         tasks = tasks.concat(tasksForRow(t, item.sheet, t.sheets[item.sheet][item.row]));
       });
+      return tasks;
+    }
+
+    function saveSelected(){
+      var tasks = selectedTasks();
       if(!tasks.length){ showMessage("Для выбранных строк заданий не нашлось — нажмите «Обновить»."); return; }
       saving = true;
       refreshSelectButton();
@@ -533,7 +546,7 @@
 
     function onSelectButton(){
       var t = loadTable();
-      if(!t || saving) return;
+      if(!t || saving || sharing) return;
       if(selectedCount()){ saveSelected(); return; }
       if(!t.tasks){ showMessage("Нажмите «Обновить»: эта таблица собрана прежней версией."); return; }
       selecting = !selecting;
@@ -544,7 +557,7 @@
     }
 
     function onTableClick(e){
-      if(!selecting || saving || !selectable()) return;
+      if(!selecting || saving || sharing || !selectable()) return;
       var tr = e.target.closest ? e.target.closest("tbody tr") : null;
       if(!tr) return;
       var index = tr.sectionRowIndex + 1; // строка 0 — заголовок
@@ -628,12 +641,54 @@
       });
     }
 
+    // «Поделиться» на «Выступающих»: бланки выбранных заданий сразу в системное меню; выбор остаётся
+    function shareSelected(){
+      if(saving || sharing || !selectedCount()) return;
+      var tasks = selectedTasks();
+      if(!tasks.length){ showMessage("Для выбранных строк заданий не нашлось — нажмите «Обновить»."); return; }
+      sharing = true;
+      refreshSelectButton();
+      global.LTS89Data.buildForms(tasks).then(sendForms).then(function(){
+        sharing = false;
+        refreshSelectButton();
+      }).catch(function(e){
+        sharing = false;
+        refreshSelectButton();
+        showMessage("Не удалось отправить бланки: " + (e && e.message || e));
+      });
+    }
+
+    function sendForms(files){
+      function fail(){ showMessage("Не удалось открыть меню «Поделиться»."); }
+      var lite = global.LiteNative;
+      if(lite && lite.shareFiles){
+        return Promise.all(files.map(function(f){
+          return new Promise(function(resolve, reject){
+            var r = new FileReader();
+            r.onload = function(){ resolve({ name: f.name, data: String(r.result).split(",")[1] || "" }); };
+            r.onerror = function(){ reject(r.error); };
+            r.readAsDataURL(f.blob);
+          });
+        })).then(function(list){ if(!lite.shareFiles(JSON.stringify(list))) fail(); });
+      }
+      function fallback(){
+        files.forEach(function(f){ saveFile(f.blob, f.name); });
+        showMessage("Отправка здесь недоступна — бланки сохранены в «Загрузки».");
+      }
+      var nav = global.navigator, list = null;
+      try{ list = files.map(function(f){ return new File([f.blob], f.name, { type: "image/png" }); }); }catch(e){}
+      if(!list || !nav.share || (nav.canShare && !nav.canShare({ files: list }))){ fallback(); return; }
+      return nav.share({ files: list }).catch(function(e){
+        if(!e || e.name !== "AbortError") fallback(); // AbortError — пользователь сам закрыл меню
+      });
+    }
+
     // keepScroll — перерисовка после обновления: остаёмся на том же листе и месте таблицы
     function renderSettingsTabSpeakers(keepScroll){
       var container = document.getElementById("settingsTabContent");
       if(!container) return;
       var t = loadTable();
-      if(!container.querySelector(".speakers-tab")){ fsOpen = false; if(!saving){ selecting = false; selected = {}; } } // вход на вкладку
+      if(!container.querySelector(".speakers-tab")){ fsOpen = false; if(!saving && !sharing){ selecting = false; selected = {}; } } // вход на вкладку
       var oldWrap = keepScroll === true ? document.getElementById("speakersTableWrap") : null;
       var top = oldWrap ? oldWrap.scrollTop : 0, left = oldWrap ? oldWrap.scrollLeft : 0;
       var oldBar = document.getElementById("speakersSheets");
@@ -656,8 +711,7 @@
             '<div class="speakers-actions">' +
               '<button type="button" id="workbooksRunBtn" class="workbooks-run-btn">Обновить</button>' +
               '<button type="button" id="speakersSelectBtn" class="workbooks-run-btn">Выбрать</button>' +
-              '<button type="button" id="speakersShareBtn" class="mdeditor-fab-btn" title="Поделиться" aria-label="Поделиться"' +
-                (t ? "" : " disabled") + '>' + SHARE_ICON_SVG + '</button>' +
+              '<button type="button" id="speakersShareBtn" class="mdeditor-fab-btn" title="Поделиться" aria-label="Поделиться" disabled>' + SHARE_ICON_SVG + '</button>' +
               '<button type="button" id="speakersFontSizeBtn" class="mdeditor-fab-btn mdeditor-fab-btn-text" title="Размер шрифта" aria-label="Размер шрифта">Аа</button>' +
             '</div>' +
           '</div>' +
@@ -683,7 +737,7 @@
       wrap.scrollTop = top;
       wrap.scrollLeft = left;
       document.getElementById("workbooksRunBtn").addEventListener("click", function(){ runFetchAll(loadLinks()); });
-      document.getElementById("speakersShareBtn").addEventListener("click", shareTable);
+      document.getElementById("speakersShareBtn").addEventListener("click", shareSelected);
       document.getElementById("speakersSelectBtn").addEventListener("click", onSelectButton);
       wrap.addEventListener("click", onTableClick);
       fsBind();
@@ -773,7 +827,7 @@
           item("+", "«Добавить еще документ»: новый слот под последней ссылкой, всего до " + MAX_LINKS + ".") +
           item(EXPORT_ICON_SVG, "«Экспорт»: ссылки обеих вкладок, подложка и год — в файл в «Загрузках».") +
           item(IMPORT_ICON_SVG, "«Импорт»: полностью заменяет всё это данными из файла.") +
-          item("▶", "«Обновить»: загружает документы, собирает таблицу, и открывает на вкладке «Выступающие». Скачать или отправить её можно там кнопкой «Поделиться».") +
+          item("▶", "«Обновить»: загружает документы, собирает таблицу, и открывает на вкладке «Выступающие». Отправить таблицу можно здесь кнопкой «Поделиться».") +
         '</div>' +
         '<div class="mdeditor-fab-row">' +
           '<button type="button" class="mdeditor-fab-btn" id="workbooksInfoHomeBtn" title="Назад">' + getHomeIcon() + '</button>' +
@@ -895,6 +949,7 @@
                 '<button type="button" class="mdeditor-fab-btn" id="workbooksImportBtn" title="Импорт" aria-label="Импорт">' + IMPORT_ICON_SVG + '</button>' +
                 '<input type="file" id="workbooksImportInput" style="display:none;">' +
                 '<button type="button" id="workbooksRunBtn" class="workbooks-run-btn">Обновить</button>' +
+                '<button type="button" id="workbooksShareBtn" class="mdeditor-fab-btn" title="Поделиться" aria-label="Поделиться" disabled>' + SHARE_ICON_SVG + '</button>' +
               '</div>' +
             '</div>' +
           '</div>' +
@@ -922,6 +977,8 @@
 
       var runBtn = document.getElementById("workbooksRunBtn");
       if(runBtn) runBtn.addEventListener("click", function(){ runFetchAll(loadLinks()); });
+
+      document.getElementById("workbooksShareBtn").addEventListener("click", shareTable);
 
       refreshRunButtons(); // загрузка могла быть запущена раньше
       if(scrollTop) document.getElementById("workbooksScroll").scrollTop = scrollTop;

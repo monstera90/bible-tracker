@@ -1,4 +1,5 @@
 package com.app.lifetracker.lite
+// Версия: 1.3 (28.12) — `shareFiles`: «Поделиться» бланками (PNG) выбранных заданий.
 // Версия: 1.2 (28.12) — `shareFile`: системное меню «Поделиться» для таблицы.
 // Версия: 1.1 (27.12) — `setTextZoom`: размер шрифта со вкладки «Внешний вид».
 // Версия: 1.0 (27.12) — оболочка мини-приложения: WebView, выбор файла, сохранение в «Загрузки».
@@ -197,6 +198,40 @@ class MainActivity : ComponentActivity() {
                 clipData = android.content.ClipData.newRawUri(file.name, uri)
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             }
+            runOnUiThread {
+                try {
+                    startActivity(Intent.createChooser(send, null))
+                } catch (e: Exception) {
+                    Toast.makeText(this@MainActivity, "Не удалось открыть меню «Поделиться»", Toast.LENGTH_SHORT).show()
+                }
+            }
+            true
+        } catch (e: Exception) {
+            false
+        }
+
+        /** «Поделиться» картинками: [json] — `[{"name","data"(base64)}]`. */
+        @JavascriptInterface
+        fun shareFiles(json: String): Boolean = try {
+            val dir = File(cacheDir, "share").apply { mkdirs() }
+            val list = org.json.JSONArray(json)
+            val uris = ArrayList<Uri>()
+            for (i in 0 until list.length()) {
+                val o = list.getJSONObject(i)
+                val file = File(dir, File(o.getString("name")).name)
+                file.writeBytes(Base64.decode(o.getString("data"), Base64.DEFAULT))
+                uris.add(FileProvider.getUriForFile(this@MainActivity, "$packageName.fileprovider", file))
+            }
+            val send = if (uris.size == 1) {
+                Intent(Intent.ACTION_SEND).apply { putExtra(Intent.EXTRA_STREAM, uris[0]) }
+            } else {
+                Intent(Intent.ACTION_SEND_MULTIPLE).apply { putParcelableArrayListExtra(Intent.EXTRA_STREAM, uris) }
+            }
+            send.type = "image/png"
+            val clip = android.content.ClipData.newRawUri("", uris[0])
+            for (i in 1 until uris.size) clip.addItem(android.content.ClipData.Item(uris[i]))
+            send.clipData = clip
+            send.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             runOnUiThread {
                 try {
                     startActivity(Intent.createChooser(send, null))

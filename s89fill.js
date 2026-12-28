@@ -1,5 +1,6 @@
 /* ===========================================================================
    s89fill.js
+   Версия: 2.5 (28.12) — window.LTS89Data.buildForms(tasks): те же бланки без сохранения — для «Поделиться» на «Выступающих». Откат: s89fill.js 2.4.
    Версия: 2.4 (28.12) — window.LTS89Data.saveForms(tasks): бланки для строк, выбранных на «Выступающих». Откат: s89fill.js 2.3.
    Версия: 2.3 (27.12) — нижний ряд кнопок не прокручивается. Откат: s89fill.js 2.2.
    Версия: 2.2 (27.12) — экспорт/импорт ссылки и подложки (window.LTS89Data, кнопки на вкладке графиков, workbooks.js 3.1).
@@ -304,6 +305,14 @@ window.initS89FillModule = function(deps){
 
   // Заполняет бланки на подложке этой вкладки и сохраняет их в «Загрузки». Возвращает Promise<число бланков>.
   function saveForms(tasks){
+    return buildForms(tasks).then(function(files){
+      downloadFiles(files);
+      return files.length;
+    });
+  }
+
+  // Заполняет бланки, никуда не сохраняя. Возвращает Promise<[{name, blob}]>.
+  function buildForms(tasks){
     var local = usableTemplate(loadPersisted(TEMPLATE_KEY));
     // на этом устройстве подложки ещё нет — берём из облака, если синхронизация настроена
     var template = local || !getSyncId() ? Promise.resolve(local)
@@ -334,8 +343,7 @@ window.initS89FillModule = function(deps){
           });
         });
       }, Promise.resolve()).then(function(){
-        downloadFiles(files);
-        return files.length;
+        return files;
       });
     });
   }
@@ -671,6 +679,7 @@ window.initS89FillModule = function(deps){
   // ---- экспорт/импорт (кнопки на вкладке «Извлечение информации из графиков», workbooks.js) ----
   window.LTS89Data = {
     saveForms: saveForms,
+    buildForms: buildForms,
     busy: function(){ return job.running; },
     get: function(){
       var info = usableTemplate(loadPersisted(TEMPLATE_KEY));
