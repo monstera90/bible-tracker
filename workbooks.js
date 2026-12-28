@@ -1,5 +1,7 @@
 /* ===========================================================================
    workbooks.js
+   Версия: 4.3 (28.12) — «Выступающие»: «Выбрать»/«Сохранить» (бланки S-89 для выбранных строк «3. ЧБ», «Заданий»,
+   «Подг. учен.», «Речей») и «Аа» — свой размер шрифта таблицы; «Зал» всегда третья колонка. Откат: workbooks.js 4.2.
    Версия: 4.2 (28.12) — «Выступающие»: кнопки листов — вторым плавающим рядом над «Обновить»; «Поделиться» —
    квадратная кнопка с пиктограммой; подложки под кнопками нет, таблица проходит под ними. Откат: workbooks.js 4.1.
    Версия: 4.1 (28.12) — «Обновить» больше не скачивает таблицу: она хранится только в приложении, каждая новая
@@ -146,19 +148,31 @@
     var table = null;
     var speakersSheet = "";
 
+    // таблица, сохранённая прежней версией: «Зал» переносится на третье место, не дожидаясь «Обновить»
+    function moveHallColumn(t, name){
+      var rows = t.sheets[name];
+      var from = rows && rows[0] ? rows[0].indexOf("Зал") : -1;
+      if(from <= 2) return;
+      rows.forEach(function(row){ row.splice(2, 0, row.splice(from, 1)[0]); });
+      var w = t.widths && t.widths[name];
+      if(w && w[from] !== undefined){ var moved = {}; moved[2] = w[from]; t.widths[name] = moved; }
+    }
+
     function loadTable(){
       if(table) return table;
       try{
         var t = JSON.parse(localStorage.getItem(TABLE_KEY));
-        if(t && Array.isArray(t.order) && t.sheets) table = t;
+        if(t && Array.isArray(t.order) && t.sheets){ t.order.forEach(function(name){ moveHallColumn(t, name); }); table = t; }
       }catch(e){}
       return table;
     }
 
-    function saveTable(wb){
+    function saveTable(wb, tasks){
       var widths = {};
       wb.order.forEach(function(name){ widths[name] = wb.sheets[name].colWidths || null; });
-      table = { order: wb.order, sheets: wb.sheets, widths: widths };
+      // tasks — задания для бланков S-89 (с напарником и номером пункта, которых в листах нет)
+      table = { order: wb.order, sheets: wb.sheets, widths: widths, tasks: tasks };
+      selected = {}; selecting = false; // номера строк новой таблицы другие
       // не поместилась в память — таблица остаётся до закрытия приложения
       try{ localStorage.setItem(TABLE_KEY, JSON.stringify(table)); }
       catch(e){ try{ localStorage.removeItem(TABLE_KEY); }catch(e2){} }
@@ -418,7 +432,7 @@
           setSummary("Ни один файл не обработался — проверь ссылки.");
         }else{
           try{
-            saveTable(WorkbookParse.buildWorkbook(okXmls, loadStartYear()));
+            saveTable(WorkbookParse.buildWorkbook(okXmls, loadStartYear()), S89Tasks.buildTasks(okXmls, loadStartYear()));
             built = true;
             setSummary(okXmls.length === total
               ? "Готово: обработано документов - " + okXmls.length + "."
@@ -453,16 +467,137 @@
       return escapeHtml(String(v));
     }
 
+    // ---- «Выбрать» → «Сохранить»: бланки S-89 для отмеченных строк ----
+    var SELECT_SHEETS = ["3. ЧБ", "Задания", "Подг. учен.", "Речи"]; // напарникам задания не отправляются
+    var selecting = false, saving = false;
+    var selected = {}; // "лист|номер строки" -> {sheet, row}; выбор на разных листах копится до «Сохранить»
+
+    function selectable(){ return SELECT_SHEETS.indexOf(speakersSheet) !== -1; }
+    function selectedCount(){ return Object.keys(selected).length; }
+    // подсвечиваются только «Дата», «Учащийся» («Выступающий») и «Зал» — первые три колонки
+    function isMarked(rowIndex, col){ return col < 3 && !!selected[speakersSheet + "|" + rowIndex]; }
+
+    function taskSheet(task){
+      if(task.reading) return "3. ЧБ";
+      if(/реч/i.test(task.itemTitle)) return "Речи";
+      return /подготавл/i.test(task.itemTitle) ? "Подг. учен." : "Задания";
+    }
+
+    function tasksForRow(t, sheet, row){
+      var date = cellHtml(row[0]);
+      var found = t.tasks.filter(function(task){
+        return task.date === date && task.hall === row[2] && escapeHtml(task.student) === cellHtml(row[1]) && taskSheet(task) === sheet;
+      });
+      // два пункта у одного человека в один день — различаем по «Типу задания»
+      var typeCol = t.sheets[sheet][0].indexOf("Тип задания");
+      var exact = found.filter(function(task){ return task.itemTitle === row[typeCol]; });
+      return exact.length ? exact : found;
+    }
+
+    function refreshSelectButton(){
+      var btn = document.getElementById("speakersSelectBtn");
+      if(!btn) return;
+      var t = loadTable();
+      btn.disabled = saving || !t || !selectable();
+      btn.textContent = saving ? "Сохраняю…" : (selectedCount() ? "Сохранить" : "Выбрать");
+      btn.classList.toggle("pressed", selecting && selectable());
+    }
+
+    // сообщение стоит над таблицей — показываем её начало, чтобы его было видно
+    function showMessage(text){
+      setSummary(text);
+      var wrap = document.getElementById("speakersTableWrap");
+      if(wrap && text) wrap.scrollTop = 0;
+    }
+
+    function saveSelected(){
+      var t = loadTable();
+      var tasks = [];
+      Object.keys(selected).forEach(function(key){
+        var item = selected[key];
+        tasks = tasks.concat(tasksForRow(t, item.sheet, t.sheets[item.sheet][item.row]));
+      });
+      if(!tasks.length){ showMessage("Для выбранных строк заданий не нашлось — нажмите «Обновить»."); return; }
+      saving = true;
+      refreshSelectButton();
+      global.LTS89Data.saveForms(tasks).then(function(count){
+        saving = false; selecting = false; selected = {};
+        setSummary("Сохранено в «Загрузки» бланков: " + count + ".");
+        if(document.querySelector("#settingsTabContent .speakers-tab")) renderSettingsTabSpeakers(true);
+      }).catch(function(e){
+        saving = false;
+        refreshSelectButton();
+        showMessage("Не удалось сохранить бланки: " + (e && e.message || e));
+      });
+    }
+
+    function onSelectButton(){
+      var t = loadTable();
+      if(!t || saving) return;
+      if(selectedCount()){ saveSelected(); return; }
+      if(!t.tasks){ showMessage("Нажмите «Обновить»: эта таблица собрана прежней версией."); return; }
+      selecting = !selecting;
+      showMessage(selecting ? "Коснитесь нужных строк." : "");
+      var tab = document.querySelector("#settingsTabContent .speakers-tab");
+      if(tab) tab.classList.toggle("selecting", selecting);
+      refreshSelectButton();
+    }
+
+    function onTableClick(e){
+      if(!selecting || saving || !selectable()) return;
+      var tr = e.target.closest ? e.target.closest("tbody tr") : null;
+      if(!tr) return;
+      var index = tr.sectionRowIndex + 1; // строка 0 — заголовок
+      var key = speakersSheet + "|" + index;
+      if(selected[key]) delete selected[key];
+      else selected[key] = { sheet: speakersSheet, row: index };
+      for(var c = 0; c < 3 && c < tr.cells.length; c++) tr.cells[c].classList.toggle("marked", !!selected[key]);
+      refreshSelectButton();
+    }
+
+    // ---- «Аа»: свой размер шрифта таблицы, на этом устройстве; шаг и подпись — как у «Аа» календаря ----
+    var FS_KEY = "speakersFontStep_v1", FS_BASE = 15.5, FS_TABLE = 13, FS_MIN = -6, FS_MAX = 12;
+    var fsOpen = false;
+    function fsStep(){
+      var v = NaN;
+      try{ v = parseInt(localStorage.getItem(FS_KEY), 10); }catch(e){}
+      return isFinite(v) ? Math.max(FS_MIN, Math.min(FS_MAX, v)) : 0;
+    }
+    function fsApply(){
+      var step = fsStep();
+      var el = document.querySelector("#settingsTabContent .speakers-table");
+      if(el) el.style.fontSize = (Math.round(FS_TABLE * (FS_BASE + step) / FS_BASE * 10) / 10) + "px";
+      var val = document.getElementById("speakersFontSizeVal");
+      if(val) val.textContent = Math.round((FS_BASE + step) / FS_BASE * 100) + " %";
+    }
+    function fsBind(){
+      var bar = document.getElementById("speakersFontSizeBar");
+      var range = document.getElementById("speakersFontSizeRange");
+      range.value = String(fsStep());
+      bar.classList.toggle("open", fsOpen);
+      document.getElementById("speakersFontSizeBtn").addEventListener("click", function(){
+        fsOpen = !fsOpen;
+        bar.classList.toggle("open", fsOpen);
+      });
+      range.addEventListener("input", function(){
+        try{ localStorage.setItem(FS_KEY, range.value); }catch(e){}
+        fsApply();
+      });
+      fsApply();
+    }
+
     function tableHtml(rows){
       var cols = rows.reduce(function(m, r){ return Math.max(m, r.length); }, 0);
-      function rowHtml(row, tag){
+      function rowHtml(row, tag, index){
         var h = "";
-        for(var c = 0; c < cols; c++) h += "<" + tag + ">" + cellHtml(row[c]) + "</" + tag + ">";
+        for(var c = 0; c < cols; c++){
+          h += "<" + tag + (tag === "td" && isMarked(index, c) ? ' class="marked"' : "") + ">" + cellHtml(row[c]) + "</" + tag + ">";
+        }
         return "<tr>" + h + "</tr>";
       }
       if(!rows.length) return "";
       return '<table class="speakers-table"><thead>' + rowHtml(rows[0], "th") + "</thead><tbody>" +
-        rows.slice(1).map(function(r){ return rowHtml(r, "td"); }).join("") + "</tbody></table>";
+        rows.slice(1).map(function(r, i){ return rowHtml(r, "td", i + 1); }).join("") + "</tbody></table>";
     }
 
     function shareTable(){
@@ -498,6 +633,7 @@
       var container = document.getElementById("settingsTabContent");
       if(!container) return;
       var t = loadTable();
+      if(!container.querySelector(".speakers-tab")){ fsOpen = false; if(!saving){ selecting = false; selected = {}; } } // вход на вкладку
       var oldWrap = keepScroll === true ? document.getElementById("speakersTableWrap") : null;
       var top = oldWrap ? oldWrap.scrollTop : 0, left = oldWrap ? oldWrap.scrollLeft : 0;
       var oldBar = document.getElementById("speakersSheets");
@@ -506,7 +642,7 @@
 
       // таблица занимает всю вкладку; оба ряда кнопок плавают над ней
       container.innerHTML =
-        '<div class="speakers-tab">' +
+        '<div class="speakers-tab' + (selecting ? " selecting" : "") + '">' +
           '<div class="speakers-table-wrap" id="speakersTableWrap">' +
             '<div id="workbooksRunSummary" class="workbooks-run-summary">' + escapeHtml(lastSummary) + '</div>' +
             (t ? tableHtml(t.sheets[speakersSheet] || [])
@@ -519,9 +655,17 @@
             }).join("") + '</div>' : "") +
             '<div class="speakers-actions">' +
               '<button type="button" id="workbooksRunBtn" class="workbooks-run-btn">Обновить</button>' +
+              '<button type="button" id="speakersSelectBtn" class="workbooks-run-btn">Выбрать</button>' +
               '<button type="button" id="speakersShareBtn" class="mdeditor-fab-btn" title="Поделиться" aria-label="Поделиться"' +
                 (t ? "" : " disabled") + '>' + SHARE_ICON_SVG + '</button>' +
+              '<button type="button" id="speakersFontSizeBtn" class="mdeditor-fab-btn mdeditor-fab-btn-text" title="Размер шрифта" aria-label="Размер шрифта">Аа</button>' +
             '</div>' +
+          '</div>' +
+          '<div class="fontsize-bar" id="speakersFontSizeBar">' +
+            '<span class="task-iconsize-dot task-iconsize-dot-s"></span>' +
+            '<input type="range" class="fontsize-bar-range" id="speakersFontSizeRange" min="' + FS_MIN + '" max="' + FS_MAX + '" step="1" aria-label="Размер шрифта">' +
+            '<span class="task-iconsize-dot task-iconsize-dot-l"></span>' +
+            '<span class="fontsize-bar-val" id="speakersFontSizeVal"></span>' +
           '</div>' +
         '</div>';
 
@@ -540,6 +684,10 @@
       wrap.scrollLeft = left;
       document.getElementById("workbooksRunBtn").addEventListener("click", function(){ runFetchAll(loadLinks()); });
       document.getElementById("speakersShareBtn").addEventListener("click", shareTable);
+      document.getElementById("speakersSelectBtn").addEventListener("click", onSelectButton);
+      wrap.addEventListener("click", onTableClick);
+      fsBind();
+      refreshSelectButton();
       refreshRunButtons();
     }
 

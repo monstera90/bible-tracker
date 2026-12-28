@@ -1,5 +1,6 @@
 /* ===========================================================================
    s89fill.js
+   Версия: 2.4 (28.12) — window.LTS89Data.saveForms(tasks): бланки для строк, выбранных на «Выступающих». Откат: s89fill.js 2.3.
    Версия: 2.3 (27.12) — нижний ряд кнопок не прокручивается. Откат: s89fill.js 2.2.
    Версия: 2.2 (27.12) — экспорт/импорт ссылки и подложки (window.LTS89Data, кнопки на вкладке графиков, workbooks.js 3.1).
    Импорт без подложки оставляет пустую запись с меткой времени, чтобы облако не вернуло старую. Откат: s89fill.js 2.1.
@@ -276,6 +277,69 @@ window.initS89FillModule = function(deps){
     return !!(usableTemplate(loadPersisted(TEMPLATE_KEY)) && loadDocumentLink());
   }
 
+  // ---- имя и сохранение бланков (общие для «Скачать» и «Выступающих») ----
+  function formFileName(task){
+    return task.date + "_" + S89Draw.sanitizeFilename(task.student).replace(/\s+/g, "_") + "_" + task.itemNumber + ".png";
+  }
+
+  function downloadFiles(files){
+    var i = 0;
+    function downloadNext(){
+      if(i >= files.length) return;
+      var item = files[i];
+      var url = URL.createObjectURL(item.blob);
+      var a = document.createElement("a");
+      a.href = url;
+      a.download = item.name;
+      a.setAttribute("data-lt-replace", "1"); // оболочка заменит прежний файл с таким именем
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      setTimeout(function(){ URL.revokeObjectURL(url); }, 10000);
+      i++;
+      setTimeout(downloadNext, 150);
+    }
+    downloadNext();
+  }
+
+  // Заполняет бланки на подложке этой вкладки и сохраняет их в «Загрузки». Возвращает Promise<число бланков>.
+  function saveForms(tasks){
+    var local = usableTemplate(loadPersisted(TEMPLATE_KEY));
+    // на этом устройстве подложки ещё нет — берём из облака, если синхронизация настроена
+    var template = local || !getSyncId() ? Promise.resolve(local)
+      : fetchCloudPath(TEMPLATE_CLOUD_PATH).then(function(info){
+          if(usableTemplate(info)) saveTemplateLocally(info);
+          return usableTemplate(info);
+        }).catch(function(){ return null; });
+    if(!fontLoadPromise) fontLoadPromise = S89Draw.loadFont(FONT_URL);
+
+    return template.then(function(info){
+      if(!info) throw new Error("прикрепите подложку на вкладке «Заполнение бланков S-89».");
+      return Promise.all([
+        dataUrlToBlob(info.dataUrl).then(function(blob){ return S89Draw.loadImage(blob); }),
+        fontLoadPromise
+      ]);
+    }).then(function(res){
+      var image = res[0];
+      var canvas = S89Draw.createCanvasForImage(image);
+      var files = [], used = {};
+      // по одному: выбранных строк немного, общий canvas не перерисовывается до конца кодирования
+      return tasks.reduce(function(chain, task){
+        return chain.then(function(){
+          return S89Draw.renderTaskImage(task, image, canvas).then(function(blob){
+            var name = formFileName(task);
+            if(used[name]) name = name.replace(/\.png$/, "_" + (++used[name]) + ".png");
+            else used[name] = 1;
+            files.push({ name: name, blob: blob });
+          });
+        });
+      }, Promise.resolve()).then(function(){
+        downloadFiles(files);
+        return files.length;
+      });
+    });
+  }
+
   // ---- вкладка ----
 
   function renderSettingsTabS89Fill(){
@@ -547,8 +611,7 @@ window.initS89FillModule = function(deps){
                   p = Promise.reject(err);
                 }
                 p.then(function(blob){
-                  var studentPart = S89Draw.sanitizeFilename(task.student).replace(/\s+/g, "_");
-                  results2[idx] = { name: task.date + "_" + studentPart + "_" + task.itemNumber + ".png", blob: blob };
+                  results2[idx] = { name: formFileName(task), blob: blob };
                 }).catch(function(err){
                   console.error("s89fill: ошибка отрисовки задания", task, err);
                 }).then(function(){
@@ -575,25 +638,7 @@ window.initS89FillModule = function(deps){
     });
 
     downloadBtn.addEventListener("click", function(){
-      var files = job.files;
-      if(!files || !files.length) return;
-      var i = 0;
-      function downloadNext(){
-        if(i >= files.length) return;
-        var item = files[i];
-        var url = URL.createObjectURL(item.blob);
-        var a = document.createElement("a");
-        a.href = url;
-        a.download = item.name;
-        a.setAttribute("data-lt-replace", "1"); // оболочка заменит прежний файл с таким именем
-        document.body.appendChild(a);
-        a.click();
-        document.body.removeChild(a);
-        setTimeout(function(){ URL.revokeObjectURL(url); }, 10000);
-        i++;
-        setTimeout(downloadNext, 150);
-      }
-      downloadNext();
+      if(job.files && job.files.length) downloadFiles(job.files);
     });
   }
 
@@ -625,6 +670,7 @@ window.initS89FillModule = function(deps){
 
   // ---- экспорт/импорт (кнопки на вкладке «Извлечение информации из графиков», workbooks.js) ----
   window.LTS89Data = {
+    saveForms: saveForms,
     busy: function(){ return job.running; },
     get: function(){
       var info = usableTemplate(loadPersisted(TEMPLATE_KEY));

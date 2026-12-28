@@ -1,5 +1,6 @@
 /* ===========================================================================
    components.css
+   Версия: 33.0 (28.12) — «Выступающие»: отметка строк и кнопки «Выбрать», «Аа». Откат: components.css 32.0.
    Версия: 32.0 (28.12) — «Выступающие»: два плавающих ряда кнопок без подложки. Откат: components.css 31.0.
    Версия: 31.0 (28.12) — вкладка «Выступающие» (.speakers-*, блок в конце файла). Откат: components.css 30.0.
    Версия: 30.0 (27.12) — вкладки графиков и бланков S-89: нижний ряд кнопок плавающий (.workbooks-float-row). Откат: components.css 29.9.
@@ -6000,3 +6001,7 @@ html.lt-italic .year-day-note-view *{ font-style:italic !important; }
 .speakers-empty{ padding:24px 0; text-align:center; color:var(--ink-soft); }
 .speakers-table-wrap > .workbooks-run-summary{ position:sticky; left:0; margin:6px 0; }
 .speakers-table-wrap > .workbooks-run-summary:empty{ display:none; }
+.speakers-actions > .mdeditor-fab-btn{ width:var(--fab-size, 30px); height:var(--fab-size, 30px); flex:0 0 auto; }
+.speakers-actions > .workbooks-run-btn.pressed{ background:var(--wood-dark); }
+.speakers-tab.selecting .speakers-table tbody tr{ cursor:pointer; }
+.speakers-table td.marked{ background:var(--wood); color:var(--parchment); }

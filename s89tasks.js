@@ -15,7 +15,8 @@
    см. YearTracker, аналог YearTracker в task-jpg-script.py).
 
    Экспортирует S89Tasks.buildTasks(xmlString, startYear) -> Task[]
-   Task = { date, student, partner, hall, itemNumber, itemTitle }
+   Task = { date, student, partner, hall, itemNumber, itemTitle, reading? }
+   (reading — пункт «Чтение Библии»; по нему «Выступающие» отличают строки «3. ЧБ»)
    =========================================================================== */
 
 (function (global) {
@@ -157,10 +158,10 @@
         const itemNumber = extractItemNumber(col2) || "3";
         const itemTitle = stripTaskLabel(col2);
         if (!isEmptyName(cleanLast)) {
-          tasks.push({ date: dateStr, student: cleanLast, partner: "", hall: 1, itemNumber, itemTitle });
+          tasks.push({ date: dateStr, student: cleanLast, partner: "", hall: 1, itemNumber, itemTitle, reading: true });
         }
         if (!isEmptyName(cleanSecondLast)) {
-          tasks.push({ date: dateStr, student: cleanSecondLast, partner: "", hall: 2, itemNumber, itemTitle });
+          tasks.push({ date: dateStr, student: cleanSecondLast, partner: "", hall: 2, itemNumber, itemTitle, reading: true });
         }
         continue;
       }
