@@ -1,5 +1,6 @@
 /* ===========================================================================
    s89draw.js
+   Версия: 1.1 (28.12)
    Отрисовка одного задания поверх подложки S-89 через Canvas API - прямой
    аналог того, что в Python-версии (task-jpg-script.py) делал Pillow.
    Координаты полей и логика переноса/центрирования "Задание №" перенесены
@@ -134,7 +135,28 @@
     return canvas;
   }
 
+  // PNG кодируется синхронно через toDataURL, а не canvas.toBlob: toBlob Chromium выполняет в простое
+  // потока, а в Android WebView 147+ на неподвижной странице простоя нет и каждый вызов ждёт запасного
+  // таймера (около 4 с). На компьютере этой задержки нет.
+  function canvasToPngBlob(canvas) {
+    const url = canvas.toDataURL("image/png");
+    if (url.indexOf("data:image/png;base64,") !== 0) throw new Error("Не удалось создать изображение");
+    const bin = atob(url.slice(url.indexOf(",") + 1));
+    const bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    return new Blob([bytes], { type: "image/png" });
+  }
+
   function renderTaskImage(task, templateImage, canvas, onTiming) {
+    // пауза перед каждым бланком — чтобы экран успевал показать ход заполнения
+    return new Promise(function (resolve) {
+      setTimeout(resolve, 0);
+    }).then(function () {
+      return drawAndEncode(task, templateImage, canvas, onTiming);
+    });
+  }
+
+  function drawAndEncode(task, templateImage, canvas, onTiming) {
     const width = templateImage.width || templateImage.naturalWidth;
     const height = templateImage.height || templateImage.naturalHeight;
     const ctx = canvas.getContext("2d");
@@ -173,16 +195,9 @@
     const drawMs = performance.now() - drawStart;
     const encodeStart = performance.now();
 
-    return new Promise(function (resolve, reject) {
-      canvas.toBlob(
-        function (blob) {
-          if (onTiming) onTiming({ drawMs: drawMs, encodeMs: performance.now() - encodeStart });
-          if (blob) resolve(blob);
-          else reject(new Error("Не удалось создать изображение"));
-        },
-        "image/png"
-      );
-    });
+    const blob = canvasToPngBlob(canvas);
+    if (onTiming) onTiming({ drawMs: drawMs, encodeMs: performance.now() - encodeStart });
+    return blob;
   }
 
   global.S89Draw = {
