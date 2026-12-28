@@ -1,5 +1,6 @@
 /* ===========================================================================
    components.css
+   Версия: 34.0 (28.12) — «Выступающие»: язычок ширины столбца (.speakers-col-handle). Откат: components.css 33.0.
    Версия: 33.0 (28.12) — «Выступающие»: отметка строк и кнопки «Выбрать», «Аа». Откат: components.css 32.0.
    Версия: 32.0 (28.12) — «Выступающие»: два плавающих ряда кнопок без подложки. Откат: components.css 31.0.
    Версия: 31.0 (28.12) — вкладка «Выступающие» (.speakers-*, блок в конце файла). Откат: components.css 30.0.
@@ -5999,6 +6000,18 @@ html.lt-italic .year-day-note-view *{ font-style:italic !important; }
 .speakers-table th, .speakers-table td{ padding:5px 8px; text-align:left; white-space:nowrap;
   border-right:1px solid var(--parchment-dark); border-bottom:1px solid var(--parchment-dark); }
 .speakers-table th{ position:sticky; top:0; background:var(--parchment-dark); font-weight:700; }
+.speakers-table th{ -webkit-user-select:none; user-select:none; cursor:pointer; }
+/* свои ширины столбцов: не поместившийся текст обрезается многоточием */
+.speakers-table.sized{ table-layout:fixed; min-width:0; }
+.speakers-table.sized td, .speakers-th-text{ overflow:hidden; text-overflow:ellipsis; }
+.speakers-th-text{ display:block; }
+.speakers-table th.resizing{ z-index:3; box-shadow:inset -2px 0 0 var(--wood); }
+.speakers-col-handle{ position:absolute; top:100%; right:-15px; width:28px; height:30px; box-sizing:border-box;
+  background:var(--wood); border-radius:0 0 14px 14px; box-shadow:0 2px 6px rgba(0,0,0,.28);
+  cursor:col-resize; touch-action:none; }
+.speakers-col-handle.last{ right:0; }
+.speakers-col-handle::before{ content:""; position:absolute; left:9px; right:9px; top:7px; height:13px;
+  border-left:2px solid var(--parchment); border-right:2px solid var(--parchment); }
 .speakers-empty{ padding:24px 0; text-align:center; color:var(--ink-soft); }
 .speakers-table-wrap > .workbooks-run-summary{ position:sticky; left:0; margin:6px 0; }
 .speakers-table-wrap > .workbooks-run-summary:empty{ display:none; }

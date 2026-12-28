@@ -1,5 +1,8 @@
 /* ===========================================================================
    workbooks.js
+   Версия: 4.5 (28.12) — «Выступающие»: ширина столбцов меняется язычком (касание шапки → потянуть → отпустить,
+   язычок скрывается), своя на каждом листе и устройстве; колонки «Учащиеся» («3. ЧБ») и «Напарник» («Напарники»).
+   Откат: workbooks.js 4.4, workbookparse.js 2.5 и components.css 33.0.
    Версия: 4.4 (28.12) — «Поделиться» таблицей переехала на вкладку графиков (активна, когда таблица уже собрана).
    Своя «Поделиться» на «Выступающих» отправляет бланки выбранных заданий. После «Обновить» выбор строк
    сбрасывается. Откат: workbooks.js 4.3 и s89fill.js 2.4.
@@ -161,11 +164,19 @@
       if(w && w[from] !== undefined){ var moved = {}; moved[2] = w[from]; t.widths[name] = moved; }
     }
 
+    // таблица, собранная прежней версией, получает новые названия колонок без «Обновить»
+    var HEADER_RENAMES = { "3. ЧБ": ["Выступающий", "Учащиеся"], "Напарники": ["Помощник", "Напарник"] };
+    function renameHeader(t, name){
+      var pair = HEADER_RENAMES[name], head = t.sheets[name] && t.sheets[name][0];
+      var i = pair && head ? head.indexOf(pair[0]) : -1;
+      if(i !== -1) head[i] = pair[1];
+    }
+
     function loadTable(){
       if(table) return table;
       try{
         var t = JSON.parse(localStorage.getItem(TABLE_KEY));
-        if(t && Array.isArray(t.order) && t.sheets){ t.order.forEach(function(name){ moveHallColumn(t, name); }); table = t; }
+        if(t && Array.isArray(t.order) && t.sheets){ t.order.forEach(function(name){ moveHallColumn(t, name); renameHeader(t, name); }); table = t; }
       }catch(e){}
       return table;
     }
@@ -480,7 +491,7 @@
 
     function selectable(){ return SELECT_SHEETS.indexOf(speakersSheet) !== -1; }
     function selectedCount(){ return Object.keys(selected).length; }
-    // подсвечиваются только «Дата», «Учащийся» («Выступающий») и «Зал» — первые три колонки
+    // подсвечиваются только «Дата», «Учащиеся» («Учащийся», «Выступающий») и «Зал» — первые три колонки
     function isMarked(rowIndex, col){ return col < 3 && !!selected[speakersSheet + "|" + rowIndex]; }
 
     function taskSheet(task){
@@ -580,6 +591,7 @@
       var step = fsStep();
       var el = document.querySelector("#settingsTabContent .speakers-table");
       if(el) el.style.fontSize = (Math.round(FS_TABLE * (FS_BASE + step) / FS_BASE * 10) / 10) + "px";
+      colsApply(); // свои ширины заданы в долях шрифта — пересчитываем
       var val = document.getElementById("speakersFontSizeVal");
       if(val) val.textContent = Math.round((FS_BASE + step) / FS_BASE * 100) + " %";
     }
@@ -599,12 +611,134 @@
       fsApply();
     }
 
+    // ---- ширина столбцов: касание шапки показывает язычок у правой границы, отпустили — он скрывается ----
+    var COLS_KEY = "speakersColWidths_v1"; // {лист: {название колонки: ширина в долях шрифта таблицы}}
+    var COL_MIN = 24, COL_MAX = 1200;
+
+    function loadColWidths(){
+      try{ return JSON.parse(localStorage.getItem(COLS_KEY)) || {}; }catch(e){ return {}; }
+    }
+    function speakersTable(){ return document.querySelector("#settingsTabContent .speakers-table"); }
+    function fontPx(el){ return parseFloat(global.getComputedStyle(el).fontSize) || FS_TABLE; }
+    function sumWidths(cols){
+      return Array.prototype.reduce.call(cols, function(s, col){ return s + parseFloat(col.style.width); }, 0);
+    }
+
+    // фиксирует все колонки в их нынешней ширине — дальше любую можно и расширить, и сузить
+    function colsFreeze(el){
+      var group = el.querySelector("colgroup");
+      if(group) return group.children;
+      var widths = Array.prototype.map.call(el.tHead.rows[0].cells, function(th){ return th.offsetWidth; });
+      if(!widths[0]) return null; // таблица не на экране
+      group = document.createElement("colgroup");
+      widths.forEach(function(w){
+        var col = document.createElement("col");
+        col.style.width = w + "px";
+        group.appendChild(col);
+      });
+      el.insertBefore(group, el.firstChild);
+      el.style.width = sumWidths(group.children) + "px";
+      el.classList.add("sized");
+      return group.children;
+    }
+
+    function colsApply(){
+      var el = speakersTable();
+      if(!el) return;
+      colHandleHide();
+      var group = el.querySelector("colgroup");
+      if(group) el.removeChild(group);
+      el.classList.remove("sized");
+      el.style.width = "";
+      var saved = loadColWidths()[speakersSheet];
+      if(!saved) return;
+      var cols = colsFreeze(el);
+      if(!cols) return;
+      var px = fontPx(el);
+      Array.prototype.forEach.call(el.tHead.rows[0].cells, function(th, i){
+        var w = saved[th.textContent];
+        if(w > 0) cols[i].style.width = Math.round(w * px) + "px";
+      });
+      el.style.width = sumWidths(cols) + "px";
+    }
+
+    function colHandleHide(){
+      var h = document.querySelector("#settingsTabContent .speakers-col-handle");
+      if(!h) return;
+      h.parentNode.classList.remove("resizing");
+      h.parentNode.removeChild(h);
+    }
+
+    function colHandleShow(th){
+      var el = speakersTable();
+      var h = document.createElement("div");
+      h.className = "speakers-col-handle" + (th.cellIndex === th.parentNode.cells.length - 1 ? " last" : "");
+      var drag = null;
+      function start(x){
+        var cols = colsFreeze(el);
+        if(!cols) return false;
+        var w = th.offsetWidth;
+        // scale — на случай увеличенного интерфейса: сдвиг пальца переводим в пиксели таблицы
+        drag = { x: x, col: cols[th.cellIndex], cols: cols, w: w, now: w,
+          scale: (th.getBoundingClientRect().width / w) || 1, moved: false };
+        return true;
+      }
+      function move(x){
+        if(!drag) return;
+        drag.now = Math.max(COL_MIN, Math.min(COL_MAX, Math.round(drag.w + (x - drag.x) / drag.scale)));
+        drag.moved = true;
+        drag.col.style.width = drag.now + "px";
+        el.style.width = sumWidths(drag.cols) + "px";
+      }
+      function end(){
+        if(!drag) return;
+        if(drag.moved){
+          var all = loadColWidths();
+          if(!all[speakersSheet]) all[speakersSheet] = {};
+          all[speakersSheet][th.textContent] = drag.now / fontPx(el);
+          try{ localStorage.setItem(COLS_KEY, JSON.stringify(all)); }catch(e){}
+        }
+        drag = null;
+        colHandleHide();
+      }
+      // касания не уходят выше: иначе вместе со столбцом поедет таблица или сработают жесты приложения
+      function hold(e){ e.preventDefault(); e.stopPropagation(); }
+      h.addEventListener("touchstart", function(e){ hold(e); start(e.touches[0].clientX); }, { passive: false });
+      h.addEventListener("touchmove", function(e){ hold(e); move(e.touches[0].clientX); }, { passive: false });
+      h.addEventListener("touchend", function(e){ hold(e); end(); }, { passive: false });
+      h.addEventListener("touchcancel", end);
+      h.addEventListener("mousedown", function(e){
+        hold(e);
+        if(e.button !== 0 || !start(e.clientX)) return;
+        function mm(ev){ move(ev.clientX); }
+        function mu(){
+          document.removeEventListener("mousemove", mm);
+          document.removeEventListener("mouseup", mu);
+          end();
+        }
+        document.addEventListener("mousemove", mm);
+        document.addEventListener("mouseup", mu);
+      });
+      h.addEventListener("click", hold);
+      th.classList.add("resizing");
+      th.appendChild(h);
+    }
+
+    // касание шапки — показать язычок (повторное — убрать); касание в другом месте таблицы убирает его
+    function onHeadClick(e){
+      var th = e.target.closest ? e.target.closest("th") : null;
+      var same = th && th.classList.contains("resizing");
+      colHandleHide();
+      if(th && !same) colHandleShow(th);
+    }
+
     function tableHtml(rows){
       var cols = rows.reduce(function(m, r){ return Math.max(m, r.length); }, 0);
       function rowHtml(row, tag, index){
         var h = "";
         for(var c = 0; c < cols; c++){
-          h += "<" + tag + (tag === "td" && isMarked(index, c) ? ' class="marked"' : "") + ">" + cellHtml(row[c]) + "</" + tag + ">";
+          var content = tag === "th" ? '<span class="speakers-th-text">' + cellHtml(row[c]) + "</span>" : cellHtml(row[c]);
+          h += "<" + tag + (tag === "td" && isMarked(index, c) ? ' class="marked"' : "") + ">" + content + "</" + tag + ">";
         }
         return "<tr>" + h + "</tr>";
       }
@@ -739,6 +873,7 @@
       document.getElementById("workbooksRunBtn").addEventListener("click", function(){ runFetchAll(loadLinks()); });
       document.getElementById("speakersShareBtn").addEventListener("click", shareSelected);
       document.getElementById("speakersSelectBtn").addEventListener("click", onSelectButton);
+      wrap.addEventListener("click", onHeadClick);
       wrap.addEventListener("click", onTableClick);
       fsBind();
       refreshSelectButton();
