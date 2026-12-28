@@ -1,6 +1,7 @@
 /* ===========================================================================
    my.js
    Основная логика приложения «График чтения Библии»
+   Версия: 205.0 (28.12) — «Показать все мои задачи» переехала на «Скрытие вкладок» (под ней галочки вкладок задач); на «Дополнительных возможностях» — «Быстрая прокрутка нижнего / бокового ряда». Нужны tabscroll.js 2.0 и sw.js той же версии. Откат: my.js 204.0.
    Версия: 204.0 (28.12) — вкладка «Выступающие» (set2s_26, workbooks.js 4.0) в ряду «Инструменты». Нужны index.html, sw.js,
    components.css той же версии. Откат: my.js 203.6.
    Версия: 203.6 (27.12) — список тем, их цвета и размеры язычков вынесены в themes.js (общие с мини-приложением lite/). Откат: my.js 203.5.
@@ -2854,6 +2855,17 @@
   }
   function setShowAllTasksEnabled(value){
     state["__showAllTasks"] = {c: value, t: Date.now()};
+    saveLocalStateNow();
+    scheduleCloudPush();
+  }
+  // «Быстрая прокрутка» нижнего («bottom») и бокового («side») ряда вкладок: ряд листается страницами без анимации (tabscroll.js)
+  var FAST_SCROLL_STATE_KEYS = { bottom: "__fastScrollBottom", side: "__fastScrollSide" };
+  function getFastScrollEnabled(which){
+    var r = state[FAST_SCROLL_STATE_KEYS[which]];
+    return !!(r && r.c);
+  }
+  function setFastScrollEnabled(which, value){
+    state[FAST_SCROLL_STATE_KEYS[which]] = {c: value, t: Date.now()};
     saveLocalStateNow();
     scheduleCloudPush();
   }
@@ -22950,12 +22962,13 @@
   function renderSettingsTabMore(){
     var container = document.getElementById("settingsTabContent");
     if(!container) return;
-    var showAllTasksOn = getShowAllTasksEnabled();
     var debugModeOn = window.Debug ? window.Debug.isEnabled() : false;
     container.innerHTML =
       '<div class="settings-gear-tab">' + // обёртка для размера шрифта от «Аа»
       '<h3 class="common-tab-title">Дополнительные возможности</h3>' +
-      '<div class="settings-row"><span>Показать все мои задачи</span><input type="checkbox" id="settingsShowAllTasksCb"' + (showAllTasksOn ? " checked" : "") + '></div>' +
+      // (галочка «Показать все мои задачи» с 205.0 живёт на вкладке «Скрытие вкладок», см. renderSettingsTabHiddenTabs)
+      '<div class="settings-row"><span>Быстрая прокрутка нижнего ряда</span><input type="checkbox" id="settingsFastBottomCb"' + (getFastScrollEnabled("bottom") ? " checked" : "") + '></div>' +
+      '<div class="settings-row"><span>Быстрая прокрутка бокового ряда</span><input type="checkbox" id="settingsFastSideCb"' + (getFastScrollEnabled("side") ? " checked" : "") + '></div>' +
       // (галочка «Использовать вай-фай соединение…» с 08.12 живёт на вкладке «Синхронизация», см. renderSettingsTabSync)
       // плавающие часы: окно поверх всех приложений умеет показывать только оболочка (NativeBridge: floatingClockGet / floatingClockSet)
       (hasFloatingClockBridge() ?
@@ -22979,9 +22992,12 @@
       ) +
       '</div>';
 
-    document.getElementById("settingsShowAllTasksCb").addEventListener("change", function(){
-      setShowAllTasksEnabled(this.checked);
-      refreshSettingsTabsVisibility();
+    [["settingsFastBottomCb", "bottom"], ["settingsFastSideCb", "side"]].forEach(function(pair){
+      document.getElementById(pair[0]).addEventListener("change", function(){
+        setFastScrollEnabled(pair[1], this.checked);
+        updateSettingsCornerPatchHeight(); // боковой ряд: встать на ближайшую «страницу»
+        updateGearRowScroll();
+      });
     });
 
     document.getElementById("settingsDebugModeCb").addEventListener("change", function(){
@@ -23868,7 +23884,7 @@
     var TITLES = [
       ["#settingsBookCols1", "Размеры"], ["#settingsColorMarkCb", "Чтение и интерфейс"],
       ["#settingsFileSyncCb", "Через интернет"], ["#settingsBooksSyncCb", "Что передавать по Wi-Fi"],
-      ["#settingsShowAllTasksCb", "Приложение"], ["#settingsScanShortcutBtn", "Сканер QR-кодов"],
+      ["#settingsFastBottomCb", "Приложение"], ["#settingsScanShortcutBtn", "Сканер QR-кодов"],
       ["#settingsSecretCodeInput", "Доступ"]
     ];
 
@@ -23997,7 +24013,8 @@
       ".hidetabs-left{display:flex;align-items:center;gap:12px;min-width:0;}" +
       ".hidetabs-icon{display:inline-flex;align-items:center;justify-content:center;flex:0 0 34px;width:34px;height:34px;color:var(--wood);--icon-halo:var(--parchment);}" +
       ".hidetabs-icon svg{width:28px;height:28px;}" +
-      ".hidetabs-name{overflow:hidden;text-overflow:ellipsis;}";
+      ".hidetabs-name{overflow:hidden;text-overflow:ellipsis;}" +
+      ".hidetabs-sub{border-top:1px solid var(--groove-shadow);padding-inline-start:18px;}";
     document.head.appendChild(st);
   }
   // шестерёнки (колесо обоих наборов) и вкладки режима колеса скрывать нельзя
@@ -24078,18 +24095,34 @@
     if(!container) return;
     ensureHiddenTabsStyle();
     var hidden = loadHiddenSettingsTabs();
-    var rowsHtml = hideableTabsInScreenOrder().map(function(btn){
+    var showAll = getShowAllTasksEnabled();
+    function isTaskTab(btn){ return !!btn.getAttribute("data-task") || btn.id === EXTRA_TAB_IDS.extra2 || Object.keys(TASK_TAB_IDS).some(function(k){ return TASK_TAB_IDS[k] === btn.id; }); }
+    function rowHtml(btn){
       return '<label class="settings-row hidetabs-row">' +
         '<span class="hidetabs-left"><span class="hidetabs-icon">' + btn.innerHTML + '</span>' +
         '<span class="hidetabs-name">' + escapeHtml(hideableTabName(btn)) + '</span></span>' +
         '<input type="checkbox" data-tab-btn="' + btn.id + '"' + (hidden[btn.id] ? "" : " checked") + '>' +
         '</label>';
-    }).join("");
+    }
+    var tabs = hideableTabsInScreenOrder();
+    var taskRows = tabs.filter(isTaskTab).map(rowHtml).join("");
+    var otherRows = tabs.filter(function(b){ return !isTaskTab(b); }).map(rowHtml).join("");
     container.innerHTML =
       '<div class="settings-gear-tab">' +
       '<h3 class="common-tab-title">Скрытие вкладок</h3>' +
-      rowsHtml +
+      '<div class="set-card">' +
+        '<label class="settings-row"><span>Показать все мои задачи</span><input type="checkbox" id="settingsShowAllTasksCb"' + (showAll ? " checked" : "") + '></label>' +
+        (showAll ? '<div class="hidetabs-sub">' + taskRows + '</div>' : '') +
+      '</div>' +
+      '<div class="set-card">' + otherRows + '</div>' +
       '</div>';
+    document.getElementById("settingsShowAllTasksCb").addEventListener("change", function(){
+      setShowAllTasksEnabled(this.checked);
+      refreshSettingsTabsVisibility();
+      var top = container.scrollTop;
+      renderSettingsTabHiddenTabs();
+      container.scrollTop = top;
+    });
     Array.prototype.forEach.call(container.querySelectorAll("input[data-tab-btn]"), function(cb){
       cb.addEventListener("change", function(){
         var id = this.getAttribute("data-tab-btn");
@@ -24237,6 +24270,7 @@
   // `row` возвращает имя включённого ряда (по нему запоминается положение прокрутки), режимы рядов взаимоисключающие
   try{
     if(window.TabScroll) window.TabScroll.init({
+      fast: getFastScrollEnabled, // «bottom» / «side»: листать страницами, без анимации
       onView: function(){ updateSettingsCornerPatchHeight(); }, // верхняя вкладка опустилась (запас прокрутки до середины) — заплатка угла следует за ней
       row: function(){
         if(claudeStackMode) return "internet";
@@ -24468,6 +24502,7 @@
     // колесо мыши листает ряд (вертикальное колесо — по горизонтали), если ряд листается
     row.addEventListener("wheel", function(e){
       if(!row.classList.contains("lt-gear-scroll")) return;
+      if(getFastScrollEnabled("bottom")) return; // быстрая прокрутка: колесо листает страницами в tabscroll.js
       var d = Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.deltaY;
       if(!d) return;
       row.scrollLeft = row.scrollLeft + d;

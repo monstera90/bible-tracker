@@ -1,5 +1,6 @@
 /* ===========================================================================
    tabscroll.js
+   Версия: 2.0 (28.12) — быстрая прокрутка (галочки на «Дополнительных возможностях», `deps.fast("bottom"|"side")`): ряд листается страницами без анимации, один жест (свайп, перетаскивание мышью, щелчок колеса) — одна страница; остановки считаются от домашнего края, поэтому обратно проходятся те же положения. Откат: tabscroll.js 1.3.
    Версия: 1.3 (07.12) — нижний ряд («Интернет», «Инструменты» и др. стоят в нём как язычки): уходящие за край язычки исчезают так же, как у боковых рядов, — не обрезаются, а сжимаются к краю окна (заливка и тень гаснут, вокруг значка остаётся ореол цвета фона); входящие растут от края. После жеста листания ряд докручивается до ближайшего язычка (200 мс), чтобы сжатого язычка не оставалось в покое. Нажатие на язычок ряд больше не листает. Ряд листается обычной прокруткой (modals.css `lt-gear-scroll`, my.js `updateGearRowScroll`), здесь — только вид краёв и докрутка: `gearUpdate()`. Откат: tabscroll.js 1.2.
    Версия: 1.2 (02.12) — запас прокрутки «вниз до середины»: когда ряд листается, его можно прокрутить дальше последней вкладки (у «Интернет» — кнопки «+»), пока она не опустится до середины видимой части; над ней остаются пустые невидимые места (заглушки) на всю длину запаса — там можно оставлять пустые места между вкладками при перестановке (`canGrow()`, tabreorder.js 2.2). Заплатка угла следует за верхней вкладкой (`viewTop()` учитывает запас, `deps.onView`). Откат: tabscroll.js 1.1.
    Версия: 1.1 (01.12) — (1) в ряд помещается на одну вкладку больше: раньше сверху резервировалось место под закругление угла окна (14px), из-за чего вкладка,
@@ -75,6 +76,40 @@ var inView = false;       // защита от повторного входа d
   }catch(e){}
   function noPassive(){ return passiveOk ? { passive: false } : false; }
 
+  var FAST_SLOP = 16;        // быстрая прокрутка: сдвиг, с которого жест перелистывает страницу
+  var WHEEL_QUIET_MS = 150;  // быстрая прокрутка: одна «порция» колеса/тачпада — одна страница
+
+  function isFast(which){ try{ return !!(deps && deps.fast && deps.fast(which)); }catch(e){ return false; } }
+  // «страницы»: остановки от домашнего края шагом в видимое число вкладок, последняя — вплотную к другому краю.
+  // Они не зависят от направления, поэтому обратный путь проходит те же положения (8+4 туда — 4+8 обратно).
+  function pageStops(lo, hi, step, fromHigh){
+    var res = [], v;
+    if(hi - lo < 1 || !(step > 0)) return [lo];
+    if(fromHigh){ for(v = hi; v > lo + 1; v -= step) res.unshift(v); res.unshift(lo); }
+    else { for(v = lo; v < hi - 1; v += step) res.push(v); res.push(hi); }
+    return res;
+  }
+  function nearestStop(stops, v){
+    var best = stops[0];
+    for(var i = 1; i < stops.length; i++) if(Math.abs(stops[i] - v) < Math.abs(best - v)) best = stops[i];
+    return best;
+  }
+  function nextStop(stops, v, dir){
+    var i;
+    if(dir > 0){ for(i = 0; i < stops.length; i++) if(stops[i] > v + 0.5) return stops[i]; return stops[stops.length - 1]; }
+    for(i = stops.length - 1; i >= 0; i--) if(stops[i] < v - 0.5) return stops[i];
+    return stops[0];
+  }
+  function sideStops(){ return pageStops(0, Math.max(0, nTotal - cap), cap, false); } // дом бокового ряда — низ
+  // положение, в котором вкладка i видна: текущее, если видна, иначе ближайшая страница с ней
+  function stopWith(i, cur){
+    var stops = sideStops();
+    cur = nearestStop(stops, cur);
+    if(i >= cur && i <= cur + cap - 1) return cur;
+    var fit = stops.filter(function(v){ return i >= v && i <= v + cap - 1; });
+    return fit.length ? nearestStop(fit, cur) : cur;
+  }
+
   function byId(id){ return document.getElementById(id); }
   function clamp(v, a, b){ return v < a ? a : (v > b ? b : v); }
   function now(){ return (window.performance && performance.now) ? performance.now() : Date.now(); }
@@ -107,6 +142,8 @@ var inView = false;       // защита от повторного входа d
     st.id = "tabScrollStyle";
     st.textContent =
       "#settingsTabs.lt-ts-on{touch-action:none;}" +
+      ".settings-tabs-gear.lt-gear-fast{touch-action:none;scroll-behavior:auto;}" +
+      ".lt-gear-fast > .settings-tab,#settingsTabs.lt-ts-fast > .settings-tab{transition:none !important;}" +
       "#settingsTabs.lt-ts-on .settings-tab.lt-ts-off{visibility:hidden !important;pointer-events:none !important;}";
     document.head.appendChild(st);
   }
@@ -213,6 +250,7 @@ var inView = false;       // защита от повторного входа d
   function release(){
     if(host){
       host.classList.remove("lt-ts-on");
+      host.classList.remove("lt-ts-fast");
       if(host.style.transform) host.style.transform = "";
       for(var i = 0; i < host.children.length; i++){
         var el = host.children[i];
@@ -307,7 +345,13 @@ var inView = false;       // защита от повторного входа d
     var active = null, ai = -1;
     for(var i = 0; i < list.length; i++){ if(list[i].classList.contains("active")){ active = list[i]; ai = i; break; } }
     var activeId = active ? active.id : null;
-    if(!anim && !gesture && activeId && activeId !== lastActive){
+    var fast = isFast("side");
+    host.classList.toggle("lt-ts-fast", fast);
+    if(fast){
+      stopAnim();
+      cur = nearestStop(sideStops(), cur);
+      if(!gesture && activeId && activeId !== lastActive) cur = stopWith(ai, cur);
+    } else if(!anim && !gesture && activeId && activeId !== lastActive){
       // выбранная вкладка не видна (ряд только что открыли, вкладку выбрали кнопкой/ссылкой) — докручиваем до неё
       if(ai < cur) cur = ai;
       else if(ai > cur + cap - 1) cur = ai - cap + 1;
@@ -326,6 +370,7 @@ var inView = false;       // защита от повторного входа d
     for(var i = 0; i < list.length; i++){ if(list[i].classList.contains("active")){ ai = i; id = list[i].id; break; } }
     if(ai < 0 || id === lastActive) return;
     lastActive = id;
+    if(isFast("side")){ setS(stopWith(ai, s)); return; }
     var target = s;
     var cur = Math.round(s);
     if(ai < cur) target = ai;
@@ -349,10 +394,18 @@ var inView = false;       // защита от повторного входа d
     var g = gesture;
     if(!g) return;
     if(reorderArmed()){ gesture = null; return; }
+    if(g.paged){ if(e && e.cancelable) e.preventDefault(); return; } // быстрая прокрутка: один жест — одна страница
     if(!g.active){
       var dx = x - g.sx, dy = y - g.sy;
       if(Math.abs(dx) < SLOP && Math.abs(dy) < SLOP) return;
       if(Math.abs(dx) > Math.abs(dy)){ gesture = null; return; } // горизонтальный жест — не наш
+      if(isFast("side")){
+        if(Math.abs(dy) < FAST_SLOP) return;
+        g.active = g.paged = true;
+        setS(nextStop(sideStops(), s, dy > 0 ? 1 : -1));
+        if(e && e.cancelable) e.preventDefault();
+        return;
+      }
       g.active = true;
       g.sy = y;      // отсчёт — от места, где жест стал прокруткой: без рывка
       g.s0 = s;
@@ -367,7 +420,7 @@ var inView = false;       // защита от повторного входа d
     if(!g || !g.active) return;
     guardUntil = Date.now() + CLICK_GUARD_MS;
     if(e && e.cancelable) e.preventDefault(); // без click и эмуляции мыши
-    animateTo(s, SNAP_MS);
+    if(!g.paged) animateTo(s, SNAP_MS);
   }
   function touchById(list, id){
     for(var i = 0; list && i < list.length; i++) if(list[i].identifier === id) return list[i];
@@ -407,6 +460,13 @@ var inView = false;       // защита от повторного входа d
     else if(e.deltaMode === 2) dy *= 120;
     if(!dy) return;
     stopAnim();
+    if(isFast("side")){
+      if(e.cancelable) e.preventDefault();
+      if(!wheelTimer) setS(nextStop(sideStops(), s, dy < 0 ? 1 : -1));
+      else clearTimeout(wheelTimer);
+      wheelTimer = setTimeout(function(){ wheelTimer = null; }, WHEEL_QUIET_MS);
+      return;
+    }
     // колесо «вниз» листает содержимое вверх: к первым вкладкам; «вверх» — к следующим, скрытым сверху
     setS(s - dy / pitch);
     if(e.cancelable) e.preventDefault();
@@ -416,8 +476,8 @@ var inView = false;       // защита от повторного входа d
   function onClickCapture(e){
     if(Date.now() >= guardUntil) return;
     var t = e.target;
-    while(t && t !== host){ t = t.parentNode; }
-    if(t === host){
+    while(t && t !== host && t !== gear){ t = t.parentNode; }
+    if(t){
       e.stopPropagation();
       e.stopImmediatePropagation();
       e.preventDefault();
@@ -470,9 +530,87 @@ var inView = false;       // защита от повторного входа d
     }
   }
   function gearStopAnim(){ if(gearAnim){ caf(gearAnim.id); gearAnim = null; } }
+  // быстрая прокрутка нижнего ряда: остановки в scrollLeft; дом — край, на котором ряд открывается (на телефоне — дальний от первой вкладки)
+  function gearStops(){
+    var list = gearTabs();
+    if(!list.length) return [0];
+    var lo = Infinity, right = -Infinity, rtl = false, gap = 1;
+    for(var i = 0; i < list.length; i++){
+      lo = Math.min(lo, list[i].offsetLeft);
+      right = Math.max(right, list[i].offsetLeft + list[i].offsetWidth);
+    }
+    try{
+      var cs = window.getComputedStyle(gear);
+      rtl = cs.direction === "rtl";
+      gap = parseFloat(cs.columnGap) || parseFloat(cs.gap) || 1;
+    }catch(e){}
+    var pitchW = list[0].offsetWidth + gap, W = gear.clientWidth;
+    var perPage = Math.max(1, Math.floor((W + gap) / pitchW + 0.05));
+    var fromHigh = !!gear.__gearCapW !== rtl;
+    return pageStops(lo, Math.max(lo, right - W), perPage * pitchW, fromHigh);
+  }
+  function gearPage(dir){
+    gear.scrollLeft = nextStop(gearStops(), gear.scrollLeft, dir);
+    gearFx();
+  }
+  function gearAlign(){
+    var on2 = gearOn() && isFast("bottom");
+    if(gear.classList.contains("lt-gear-fast") !== on2) gear.classList.toggle("lt-gear-fast", on2);
+    if(!on2 || reorderBusy()) return;
+    gearStopAnim();
+    var to = nearestStop(gearStops(), gear.scrollLeft);
+    if(Math.abs(to - gear.scrollLeft) >= 1) gear.scrollLeft = to;
+  }
+  // жесты быстрой прокрутки (палец и мышь): ряд сам не едет, свайп сразу показывает соседнюю страницу
+  var swipe = null;
+  var gearWheelTimer = null;
+  function swipeStart(x, y, mouse){ swipe = (gearOn() && isFast("bottom")) ? { x: x, y: y, mouse: mouse, paged: false } : null; }
+  function swipeMove(x, y, e){
+    if(!swipe) return;
+    if(reorderArmed() || reorderBusy()){ swipe = null; return; }
+    var dx = x - swipe.x, dy = y - swipe.y;
+    if(!swipe.paged){
+      if(Math.abs(dx) < FAST_SLOP || Math.abs(dx) < Math.abs(dy)) return;
+      swipe.paged = true;
+      gearPage(dx > 0 ? -1 : 1); // палец вправо — показываются вкладки слева
+    }
+    if(e.cancelable) e.preventDefault();
+  }
+  function swipeEnd(e){
+    if(swipe && swipe.paged){
+      guardUntil = Date.now() + CLICK_GUARD_MS;
+      if(e.cancelable) e.preventDefault();
+    }
+    swipe = null;
+  }
+  function initGearFast(){
+    gear.addEventListener("touchstart", function(e){
+      lastTouchAt = Date.now();
+      if(e.touches.length === 1) swipeStart(e.touches[0].clientX, e.touches[0].clientY, false);
+      else swipe = null;
+    }, true);
+    gear.addEventListener("touchmove", function(e){ if(swipe && !swipe.mouse && e.touches.length === 1) swipeMove(e.touches[0].clientX, e.touches[0].clientY, e); }, noPassive());
+    gear.addEventListener("touchend", function(e){ if(swipe && !swipe.mouse) swipeEnd(e); }, noPassive());
+    gear.addEventListener("touchcancel", function(){ swipe = null; }, true);
+    gear.addEventListener("mousedown", function(e){
+      if(e.button === 0 && Date.now() - lastTouchAt >= 800) swipeStart(e.clientX, e.clientY, true);
+    }, true);
+    document.addEventListener("mousemove", function(e){ if(swipe && swipe.mouse) swipeMove(e.clientX, e.clientY, e); }, true);
+    document.addEventListener("mouseup", function(e){ if(swipe && swipe.mouse) swipeEnd(e); }, true);
+    gear.addEventListener("wheel", function(e){
+      if(!gearOn() || !isFast("bottom")) return;
+      var d = Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.deltaY;
+      if(!d) return;
+      if(e.cancelable) e.preventDefault();
+      if(!gearWheelTimer) gearPage(d > 0 ? 1 : -1);
+      else clearTimeout(gearWheelTimer);
+      gearWheelTimer = setTimeout(function(){ gearWheelTimer = null; }, WHEEL_QUIET_MS);
+    }, noPassive());
+  }
   function gearSnap(){
     gearTimer = null;
     if(!gearOn() || gearTouch || gearAnim || reorderBusy()) return;
+    if(isFast("bottom")){ gearAlign(); gearFx(); return; }
     var sl = gear.scrollLeft, list = gearTabs(), best = null;
     for(var i = 0; i < list.length; i++){
       var left = list[i].offsetLeft - sl;
@@ -500,6 +638,8 @@ var inView = false;       // защита от повторного входа d
   function gearUpdate(){
     if(!gear) gear = byId(GEAR_ID);
     if(!gear) return;
+    ensureStyle();
+    gearAlign();
     gearFx();
   }
   function initGear(){
@@ -510,7 +650,8 @@ var inView = false;       // защита от повторного входа d
     var up = function(){ gearTouch = false; };
     gear.addEventListener("touchend", up, true);
     gear.addEventListener("touchcancel", up, true);
-    gearFx();
+    initGearFast();
+    gearUpdate();
   }
 
   function init(d){
