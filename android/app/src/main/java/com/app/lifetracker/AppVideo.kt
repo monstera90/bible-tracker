@@ -89,6 +89,10 @@ object AppVideo {
         return if (h > 0L) "$h:${two(m)}:${two(s)}" else "$m:${two(s)}"
     }
 
+    /** Время на свёрнутой капсуле: на большом экране — «9:10/12:18» (если длина известна), иначе только место. */
+    fun pillText(s: Snap, large: Boolean): String =
+        if (large && s.durMs > 0L) clock(s.posMs) + "/" + clock(s.durMs) else clock(s.posMs)
+
     private fun two(v: Long): String = if (v < 10L) "0$v" else v.toString()
 
     /** Вторая строка карточки: «Заметки · играет · 1:05 / 4:30» (длина — если известна). */

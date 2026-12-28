@@ -1557,11 +1557,14 @@ class InAppIsland private constructor(private val appCtx: Context) {
         if (appVideo != null) { // видео из заметки или задачи играет в самой странице приложения (taskfiles.js)
             val m = Item("appvideo", K_VIDEO)
             val playing = appVideo.playing
-            val clock = AppVideo.clock(appVideo.posMs)
+            val large = isLargeScreen()
+            val clock = AppVideo.pillText(appVideo, large)
             m.iconKey = "vi"
             m.iconFn = { s -> XiaomiIsland.videoIconBitmap(s) }
             m.time = clock
-            m.samples = listOf(timePattern(clock), if (appVideo.durMs >= 3_600_000L) "8:88:88" else "88:88")
+            val full = AppVideo.clock(appVideo.durMs) // ширина по длине ролика, чтобы капсула не «дышала»
+            m.samples = if (large && appVideo.durMs > 0L) listOf(timePattern("$full/$full"))
+                else listOf(timePattern(clock), if (appVideo.durMs >= 3_600_000L) "8:88:88" else "88:88")
             m.big = if (appVideo.title.isNotBlank()) appVideo.title else "Видео"
             m.sub = AppVideo.statusText(appVideo)
             m.btnKey = "vi" + playing

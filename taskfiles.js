@@ -2,6 +2,7 @@
    taskfiles.js
    Файлы, прикреплённые к задачам и заметкам: видео и любые другие (архивы, документы, звук и т.д.).
    Версия: (24.12) — видео из заметок и задач на плавающем острове Windows (islandBridge). Откат: прежний taskfiles.js.
+   Версия: 7.3 (28.12) — кнопка «+30» (вперёд на 30 с) в плеере карточки (файл и ссылка), перед «На весь экран». Откат: taskfiles.js 7.2.
    Версия: 7.2 (25.12) — развёрнутый ролик по ссылке, рамка которого пропала из карточки без «стоп», возвращается стоп-кадром при следующем проходе `hydrate`. Откат: taskfiles.js 7.1.
    Версия: 7.1 (21.12) — Windows: ролик по ссылке открывался заметно дольше, чем на Android. Плеер сервиса видео прогревается заранее (`warmLinkPlayer`):
    соединения и файлы плеера загружаются скрытой рамкой без запуска, когда на экране появился квадрат ролика и когда на него навели мышь. Откат: taskfiles.js 7.0.
@@ -2079,6 +2080,7 @@
     });
   }
 
+  var SKIP_SEC = 30; // кнопка «+30» обоих плееров карточки
   var CARD_MEM_MAX = 96 * 1024 * 1024; // видео в карточке до этого размера играет из памяти (см. openCardPlayer)
   // blob-ссылку после «стоп» снимаем не сразу: плеер мог ещё дочитывать файл, а обрыв чтения у файла OPFS ломает следующий запуск
   function revokeLater(u) { if (isBlobUrl(u)) setTimeout(function () { freeUrl(u); }, 4000); }
@@ -2103,6 +2105,7 @@
         '<button type="button" class="tf-cardvid-btn" data-act="toggle" title="Пауза">' + SVG_PAUSE + '</button>' +
         '<input type="range" class="tf-cardvid-seek" min="0" max="1000" step="1" value="0" title="Перемотка">' +
         '<span class="tf-cardvid-time">0:00</span>' +
+        '<button type="button" class="tf-cardvid-btn tf-cardvid-skip" data-act="skip" title="Вперёд на 30 секунд">+30</button>' +
         '<button type="button" class="tf-cardvid-btn" data-act="fs" title="На весь экран">' + SVG_FS + '</button>' +
         '<button type="button" class="tf-cardvid-btn" data-act="stop" title="Стоп">' + SVG_STOP + '</button>' +
       '</span>';
@@ -2195,6 +2198,14 @@
       var b = tg && tg.closest ? tg.closest("[data-act]") : null;
       var act = b ? b.getAttribute("data-act") : "";
       if (act === "stop") { closeCardPlayer(); return; }
+      if (act === "skip") { // +30 с; длина ещё не известна — перематывать некуда
+        var vd = video.duration;
+        if (isFinite(vd) && vd > 0) {
+          video.__posWant = 0; // место выбрал сам пользователь
+          try { video.currentTime = Math.min(vd, video.currentTime + SKIP_SEC); } catch (e1) {}
+        }
+        showBar(); return;
+      }
       if (act === "fs") { if (fsElement() === stage) exitFs(); else enterFs(cv); showBar(); return; }
       togglePlay(); showBar(); // кнопка «играть/пауза» и нажатие по самому кадру
     });
@@ -3214,6 +3225,7 @@
         '<button type="button" class="tf-cardvid-btn" data-act="toggle" data-p="0" title="Играть">' + SVG_PLAY + '</button>' +
         '<input type="range" class="tf-cardvid-seek" min="0" max="1000" step="1" value="0" title="Перемотка">' +
         '<span class="tf-cardvid-time">0:00</span>' +
+        '<button type="button" class="tf-cardvid-btn tf-cardvid-skip" data-act="skip" title="Вперёд на 30 секунд">+30</button>' +
         '<button type="button" class="tf-cardvid-btn" data-act="quality" title="Качество">' + SVG_GEAR + '</button>' +
         '<button type="button" class="tf-cardvid-btn" data-act="fs" title="На весь экран">' + SVG_FS + '</button>' +
         '<button type="button" class="tf-cardvid-btn" data-act="stop" title="Стоп">' + SVG_STOP + '</button>' +
@@ -3244,6 +3256,15 @@
       if (act === "stop") { closeLinkPlayer(); return; }
       if (act === "fs") { linkToggleFs(lv); lv.showBar(); return; }
       if (act === "quality") { linkQuality(lv); return; }
+      if (act === "skip") { // +30 с
+        if (lv.dur > 0) {
+          var to = Math.min(lv.dur, linkShownTime(lv) + SKIP_SEC);
+          lv.cur = to; lv.curAt = Date.now();
+          linkCmd(lv, "seekTo", [to, true]);
+          linkPaint(lv); linkIsland(lv, true);
+        }
+        lv.showBar(); return;
+      }
       if (act === "ours") { ctl.classList.remove("tfv-native"); lv.showBar(); return; }
       lv.toggle(); lv.showBar(); // кнопка «играть/пауза» и нажатие по самому кадру
     });

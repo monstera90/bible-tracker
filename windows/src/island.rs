@@ -353,8 +353,14 @@ fn app_video_view(v: &Value) -> Act {
     parts.push(if playing { "играет" } else { "пауза" }.to_string());
     parts.push(place);
     let title = v["title"].as_str().filter(|s| !s.is_empty()).unwrap_or("Видео");
-    let long = if dur >= 3600 { "8:88:88" } else { "88:88" };
-    let view = json!({ "icon": "video", "samples": [digits(&clock_text(pos)), long], "time": clock_text(pos), "title": title, "sub": parts.join(" · "),
+    // экран компьютера большой: на капсуле «место/длина», ширина — по длине ролика
+    let (time, samples) = if dur > 0 {
+        let full = clock_text(dur);
+        (format!("{}/{}", clock_text(pos), full), vec![digits(&format!("{full}/{full}"))])
+    } else {
+        (clock_text(pos), vec![digits(&clock_text(pos)), "88:88".to_string()])
+    };
+    let view = json!({ "icon": "video", "samples": samples, "time": time, "title": title, "sub": parts.join(" · "),
         "play": pause_glyph(playing), "stop": "cross", "tab": v["tab"] });
     let mut a = act("appvideo".to_string(), if playing { queue::RANK_MEDIA } else { queue::RANK_MEDIA_PAUSED }, view);
     a.entry.newer_first = true;
