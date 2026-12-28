@@ -1,4 +1,5 @@
 <!doctype html>
+<!-- Версия: 1.2 (28.12) — под курсором, при касании и перетаскивании плашка почти прозрачная (20 %). Откат: clock.html 1.1. -->
 <!-- Версия: 1.1 (24.12) -->
 <!-- окно плавающих часов Windows (clock.rs): отрисовка clock.js, перетаскивание, щипок и колесо. -->
 <meta charset="utf-8">
@@ -35,6 +36,11 @@ matchMedia("(prefers-color-scheme: dark)").addEventListener("change", paint);
 window.addEventListener("resize", paint);
 // перетаскивание одним указателем, щипок двумя
 var pts = new Map(), start = null, pinch = 0;
+// под курсором или пальцем плашка едва видна; пока кнопка зажата, курсор может отстать от окна
+var over = false;
+function dim() { cv.style.opacity = over || pts.size ? 0.2 : 1; }
+cv.onpointerenter = function () { over = true; dim(); };
+cv.onpointerleave = function () { over = false; dim(); };
 // щипок отправляется не чаще раза за кадр: окно успевает перерисоваться, шаги не копятся в очереди
 var frame = 0, pinchK = 0, factor = 1;
 function flush() {
@@ -47,7 +53,7 @@ function queue() { if (!frame) frame = requestAnimationFrame(flush); }
 function spread() { var a = Array.from(pts.values()); return Math.max(16, Math.hypot(a[0].screenX - a[1].screenX, a[0].screenY - a[1].screenY)); }
 cv.onpointerdown = function (e) {
   if (e.button) return;
-  cv.setPointerCapture(e.pointerId); pts.set(e.pointerId, e);
+  cv.setPointerCapture(e.pointerId); pts.set(e.pointerId, e); dim();
   if (pts.size === 1) { start = { x: e.screenX, y: e.screenY }; send("down"); }
   else if (pts.size === 2) { start = null; pinch = spread(); send("pinchstart"); }
 };
@@ -59,6 +65,7 @@ cv.onpointermove = function (e) {
 };
 cv.onpointerup = cv.onpointercancel = function (e) {
   if (!pts.delete(e.pointerId)) return;
+  dim();
   if (!pts.size) { start = null; send("up"); }
 };
 // колесо и щипок тачпада (wheel с ctrlKey)

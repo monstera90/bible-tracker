@@ -1,4 +1,5 @@
 package com.app.lifetracker
+// Версия: 2.3 (28.12) — пока плашки касаются или тащат её (и у зафиксированных часов тоже), окно почти прозрачное (20 %); палец убран — снова непрозрачное ([setDim]). Откат: FloatingClockService.kt 2.2.
 // Версия: 2.2 (14.12) — размер часов меняется щипком прямо на плашке (двумя пальцами: свести — меньше, развести — крупнее), не заходя в приложение; только пока часы не зафиксированы (зафиксированные жесты гасят, как и перетаскивание). Размер от 100 % до предела стиля ([FloatingClockView.maxPercent]), плашка растёт и уменьшается вокруг своего центра, итог запоминается ([FloatingClock.saveSizeQuiet]) вместе с положением. Свои два указателя вместо ScaleGestureDetector — у него минимальный разброс пальцев ~27 dp, а плашка по умолчанию ниже. Бегунок размера в настройках убран. Откат: FloatingClockService.kt 2.1.
 // Версия: 2.1 (07.12) — плашка встаёт ровно над системными часами планшета: их место берётся у системы через службу доступности ([AutomationAccessibilityService.findSystemClockRect]) и запоминается ([systemClockRect], ключ `sc_*`); плашка центруется по ним по обеим осям (без службы доступности — по последнему запомненному месту, а если его ещё не было — как раньше). Откат: FloatingClockService.kt 2.0.
 // Версия: 2.0 (07.12)
@@ -41,7 +42,7 @@ import kotlin.math.roundToInt
  * (разрешение «Поверх других приложений»), лежит выше строки состояния и её часов; по умолчанию стоит в левом верхнем углу
  * ровно над системными часами. Перетаскивается пальцем, положение запоминается отдельно для портрета и ландшафта.
  *
- * Непрозрачность и «адаптивность»: окно целиком непрозрачное (alpha = 1, и оно принимает касания — с Android 12 окно
+ * Непрозрачность и «адаптивность»: окно целиком непрозрачное (alpha = 1; пока его касаются — 0,2; и оно принимает касания — с Android 12 окно
  * «поверх всех» без касаний система делает прозрачным не более чем на 80 %; размер окна равен плашке, поэтому чужие касания
  * оно не забирает). Что лежит под окном, приложению не видно, поэтому цвета подстраиваются под тему системы (тёмная — чёрная плашка
  * с белыми цифрами, светлая — белая с тёмными), а тонкая контрастная обводка не даёт плашке слиться с фоном. Высота плашки
@@ -63,6 +64,7 @@ class FloatingClockService : Service() {
         private const val ACTION_OFF = "com.app.lifetracker.floatingclock.OFF"
         private const val ACTION_REFRESH = "com.app.lifetracker.floatingclock.REFRESH"
         private const val PREFS = "floating_clock"
+        private const val TOUCH_ALPHA = 0.2f // видимость плашки под пальцем
 
         @Volatile
         var running = false
@@ -549,7 +551,26 @@ class FloatingClockService : Service() {
         publishMerge()
     }
 
+    /** Под пальцем плашка едва видна, чтобы не закрывать то, что под ней. */
+    private fun setDim(dim: Boolean) {
+        val l = lp ?: return
+        val v = view ?: return
+        val a = if (dim) TOUCH_ALPHA else 1f
+        if (!attached || l.alpha == a) return
+        l.alpha = a
+        try {
+            wm().updateViewLayout(v, l)
+        } catch (ex: Exception) {
+            // окно уходит
+        }
+    }
+
     private fun onDrag(e: MotionEvent): Boolean {
+        // до проверки фиксации: зафиксированные часы тоже прозрачнеют от касания
+        when (e.actionMasked) {
+            MotionEvent.ACTION_DOWN -> setDim(true)
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> setDim(false)
+        }
         if (FloatingClock.locked(applicationContext)) return true // зафиксирован: нажатия гасятся, окно не двигается и не масштабируется
         val l = lp ?: return false
         val v = view ?: return false
