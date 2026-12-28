@@ -1,6 +1,7 @@
 /* ===========================================================================
    my.js
    Основная логика приложения «График чтения Библии»
+   Версия: 205.1 (28.12) — в правке задачи и комментария с видео-файлом справа от скрепки кнопка «Т»: дописывает в конец текст субтитров видео (тот же разбор, что и на вкладке «Извлечение субтитров»). Откат: my.js 205.0.
    Версия: 205.0 (28.12) — «Показать все мои задачи» переехала на «Скрытие вкладок» (под ней галочки вкладок задач); на «Дополнительных возможностях» — «Быстрая прокрутка нижнего / бокового ряда». Нужны tabscroll.js 2.0 и sw.js той же версии. Откат: my.js 204.0.
    Версия: 204.0 (28.12) — вкладка «Выступающие» (set2s_26, workbooks.js 4.0) в ряду «Инструменты». Нужны index.html, sw.js,
    components.css той же версии. Откат: my.js 203.6.
@@ -9946,6 +9947,19 @@
       taskAttachAnchor = b;
       if(attachBtn) attachBtn.click();
     }, true);
+    // кнопка «Т» рядом со скрепкой — тем же приёмом: фокус остаётся в поле, строка не перерисовывается
+    document.addEventListener("mousedown", function(e){
+      var b = e.target && e.target.closest ? e.target.closest(".task-videotext-btn") : null;
+      if(b) e.preventDefault();
+    }, true);
+    document.addEventListener("click", function(e){
+      var b = e.target && e.target.closest ? e.target.closest(".task-videotext-btn") : null;
+      if(!b) return;
+      e.preventDefault();
+      e.stopPropagation();
+      var body = b.closest(".task-body");
+      insertVideoText(body && body.querySelector(".task-editable"));
+    }, true);
     if(attachInput){
       // пользователь закрыл диалог, ничего не выбрав — снимаем флаг сразу, иначе редактирование
       // осталось бы "на паузе" навсегда
@@ -10174,6 +10188,97 @@
     }).then(function(){
       taskAttachDialogOpen = false;
     });
+  }
+
+  // ---------- кнопка «Т»: текст видео-вложения в конец задачи/комментария ----------
+  var VIDEO_TEXT_ICON_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M5 5h14M12 5v14"></path></svg>';
+  var videoTextBusy = false;
+  // видео-файлы из текста («⟦id|имя⟧»), в порядке появления; ролики по ссылкам сюда не входят — из них субтитры не извлечь
+  function taskVideoFilesInText(text){
+    var out = [];
+    if(!window.TaskFiles || !TaskFiles.TOKEN_SRC) return out;
+    var re = new RegExp(TaskFiles.TOKEN_SRC, "g"), m;
+    while((m = re.exec(String(text || "")))){
+      if(TaskFiles.isVideoName(m[2])) out.push({ id: m[1], name: m[2] });
+    }
+    return out;
+  }
+  // показывает/убирает кнопку справа от скрепки; зовётся из fitTaskActions — после отрисовки правки и при каждом вводе
+  function syncTaskVideoTextBtn(body){
+    var attach = body.querySelector(".task-attach-btn");
+    var editable = body.querySelector(".task-editable");
+    var btn = body.querySelector(".task-videotext-btn");
+    var need = !!(attach && editable && taskVideoFilesInText(getEditableNoteText(editable)).length);
+    if(need && !btn){
+      attach.insertAdjacentHTML("afterend", '<button type="button" class="task-icon-btn task-videotext-btn" title="Вставить текст из видео">' + VIDEO_TEXT_ICON_SVG + '</button>');
+    } else if(!need && btn){
+      btn.parentNode.removeChild(btn);
+    }
+  }
+  function readVideoFileBuffer(file){
+    if(typeof file.arrayBuffer === "function") return file.arrayBuffer();
+    return new Promise(function(resolve, reject){
+      var reader = new FileReader();
+      reader.onload = function(){ resolve(reader.result); };
+      reader.onerror = function(){ reject(reader.error || new Error("не удалось прочитать файл")); };
+      reader.readAsArrayBuffer(file);
+    });
+  }
+  function insertVideoText(editable){
+    if(!editable || videoTextBusy) return;
+    var videos = taskVideoFilesInText(getEditableNoteText(editable));
+    if(!videos.length) return;
+    var taskId = editable.getAttribute("data-task-id") || "";
+    var commentId = editable.getAttribute("data-comment-id") || "";
+    var texts = [], errors = [];
+    videoTextBusy = true;
+    taskAttachDialogOpen = true; // пока читаем видео, правка не закрывается (как при сохранении вложения)
+    showShortToast("Извлекаю текст из видео…", 2500);
+    // по одному: два больших видео разом в памяти телефона не нужны
+    videos.reduce(function(chain, v){
+      return chain.then(function(){
+        return TaskFiles.getFile(v.id).then(function(file){
+          if(!file) throw new Error("файла нет на этом устройстве");
+          return readVideoFileBuffer(file);
+        }).then(function(buf){
+          var text = reflowSubtitleCues(extractSubtitleCuesFromMp4(buf));
+          if(text) texts.push(text);
+          else errors.push("дорожка субтитров пуста");
+        }).catch(function(e){
+          errors.push(e && e.message ? e.message : String(e));
+        });
+      });
+    }, Promise.resolve()).then(function(){
+      if(!texts.length){
+        showShortToast("Текст не извлечён: " + (errors[0] || "в видео нет субтитров"), 8000);
+        return;
+      }
+      appendVideoText(editable, taskId, commentId, texts.join("\n\n"));
+      if(errors.length) showShortToast("Из части видео текст не извлечён: " + errors[0], 8000);
+    }).catch(function(e){
+      showShortToast("Не удалось вставить текст: " + (e && e.message ? e.message : e), 5000);
+    }).then(function(){
+      videoTextBusy = false;
+      taskAttachDialogOpen = false;
+    });
+  }
+  function appendVideoText(editable, taskId, commentId, text){
+    // строка могла перерисоваться, пока читали видео, — берём поле той же задачи/комментария, если оно открыто
+    if(!document.body.contains(editable)){
+      editable = document.querySelector(taskId ? '.task-editable[data-task-id="' + taskId + '"]' : '.task-editable[data-comment-id="' + commentId + '"]');
+    }
+    var rec = editable ? null : (taskId ? getTaskById(taskId) : getCommentById(commentId));
+    if(!editable && !rec) return;
+    var prev = editable ? getEditableNoteText(editable) : String(rec.c.text || "");
+    if(prev.indexOf(text) !== -1){ showShortToast("Этот текст уже вставлен", 2500); return; }
+    var sep = !prev || /\n\n$/.test(prev) ? "" : (/\n$/.test(prev) ? "\n" : "\n\n");
+    if(editable){
+      insertTextIntoTaskEditable(editable, null, sep + text); // задачу сохраняет сам
+      if(commentId) setCommentText(commentId, getEditableNoteText(editable).trim());
+      return;
+    }
+    if(taskId) setTaskText(taskId, prev + sep + text);
+    else setCommentText(commentId, prev + sep + text);
   }
 
   // Без сохранённого range (или если сохранённый узел уже не в DOM — строка успела перерисоваться,
@@ -30564,6 +30669,7 @@
   }
   function fitTaskActions(body){
     if(!body) return;
+    syncTaskVideoTextBtn(body);
     if(body.closest && body.closest(".today-auto-diary")) return; // карточка записи дневника («Сегодня», today.js): раскладку кнопок ведёт CSS и diaryFit, без padding-bottom/top от подгонки задач
     var actions = body.querySelector(".task-actions");
     var textEl = body.querySelector(".task-text-view") || body.querySelector(".task-editable");
