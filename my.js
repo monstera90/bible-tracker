@@ -1,6 +1,8 @@
 /* ===========================================================================
    my.js
    Основная логика приложения «График чтения Библии»
+   Версия: 205.2 (29.12) — «Дополнительные возможности»: галочка «Использовать сокращения на вкладке «Выступающие»» (только это
+   устройство, в экспорт не входит). Нужны workbooks.js 4.8, components.css 34.1 и sw.js той же версии. Откат: my.js 205.1.
    Версия: 205.1 (28.12) — в правке задачи и комментария с видео-файлом справа от скрепки кнопка «Т»: дописывает в конец текст субтитров видео (тот же разбор, что и на вкладке «Извлечение субтитров»). Откат: my.js 205.0.
    Версия: 205.0 (28.12) — «Показать все мои задачи» переехала на «Скрытие вкладок» (под ней галочки вкладок задач); на «Дополнительных возможностях» — «Быстрая прокрутка нижнего / бокового ряда». Нужны tabscroll.js 2.0 и sw.js той же версии. Откат: my.js 204.0.
    Версия: 204.0 (28.12) — вкладка «Выступающие» (set2s_26, workbooks.js 4.0) в ряду «Инструменты». Нужны index.html, sw.js,
@@ -8075,7 +8077,6 @@
   // Ссылки на документы, их порядок (слоты) и кэш имён лежат в state (`__workbooks` = {c: строка JSON, t}) — ездят через
   // облако, Wi-Fi и архив: порядок карточек и ссылки одинаковы на всех устройствах аккаунта.
   var Workbooks = window.initWorkbooksModule({
-    openSpeakers: function(){ switchSettingsTabOnClick("set2s_26"); },
     escapeHtml: escapeHtml,
     PAPERCLIP_ICON_SVG: PAPERCLIP_ICON_SVG,
     INFO_ICON_SVG: INFO_ICON_SVG,
@@ -10492,6 +10493,7 @@
         "bibleHiddenSettingsTabs_v1": "скрытые вкладки окна настроек (id кнопок вкладок) — старое хранилище, читается только для переноса в state"
       },
       exclude: {
+        "speakersShortNames_v1": "сокращения на «Выступающих»: решение заказчика — в экспорт не входит",
         "deskSyncScope_v1": "служебное: синхронизация «Стола»",
         "todayDiarySyncScope_v1": "служебное: синхронизация дневника",
         "todayDiarySyncMeta_v1": "служебное: метки синхронизации дневника",
@@ -23074,6 +23076,7 @@
       // (галочка «Показать все мои задачи» с 205.0 живёт на вкладке «Скрытие вкладок», см. renderSettingsTabHiddenTabs)
       '<div class="settings-row"><span>Быстрая прокрутка нижнего ряда</span><input type="checkbox" id="settingsFastBottomCb"' + (getFastScrollEnabled("bottom") ? " checked" : "") + '></div>' +
       '<div class="settings-row"><span>Быстрая прокрутка бокового ряда</span><input type="checkbox" id="settingsFastSideCb"' + (getFastScrollEnabled("side") ? " checked" : "") + '></div>' +
+      '<div class="settings-row"><span>Использовать сокращения на вкладке «Выступающие»</span><input type="checkbox" id="settingsSpeakersShortCb"' + (localStorage.getItem("speakersShortNames_v1") === "1" ? " checked" : "") + '></div>' +
       // (галочка «Использовать вай-фай соединение…» с 08.12 живёт на вкладке «Синхронизация», см. renderSettingsTabSync)
       // плавающие часы: окно поверх всех приложений умеет показывать только оболочка (NativeBridge: floatingClockGet / floatingClockSet)
       (hasFloatingClockBridge() ?
@@ -23103,6 +23106,10 @@
         updateSettingsCornerPatchHeight(); // боковой ряд: встать на ближайшую «страницу»
         updateGearRowScroll();
       });
+    });
+
+    document.getElementById("settingsSpeakersShortCb").addEventListener("change", function(){
+      localStorage.setItem("speakersShortNames_v1", this.checked ? "1" : "0"); // читает workbooks.js
     });
 
     document.getElementById("settingsDebugModeCb").addEventListener("change", function(){

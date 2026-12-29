@@ -1,5 +1,9 @@
 /* ===========================================================================
    workbooks.js
+   Версия: 4.8 (29.12) — таблица обновляется сама: после импорта, добавления или замены ссылки, перестановки
+   документов и смены года; на «Выступающих» — ещё жестом «потянуть вниз» (не во время выбора строк). «Обновить»
+   на вкладке графиков убрана. «Поделиться» бланками сбрасывает выбор. Полные названия листов и сокращения
+   (галочка speakersShortNames_v1). Откат: workbooks.js 4.7, my.js 205.1 и components.css 34.0.
    Версия: 4.7 (29.12) — «Экспорт»/«Импорт» переносят ширины столбцов «Выступающих». Файл без ширин оставляет
    нынешние. Откат: workbooks.js 4.6.
    Версия: 4.6 (28.12) — «Выступающие»: новые названия второй колонки, в том числе у уже сохранённой таблицы.
@@ -138,6 +142,7 @@
       importColWidths(data.speakers && data.speakers.colWidths);
       lastSummary = "Импортировано.";
       renderSettingsTabWorkbooks();
+      autoUpdate();
     }
 
     function importFile(file){
@@ -153,7 +158,22 @@
 
     var XLSX_FILENAME = "Сводная_таблица.xlsx";
     var XLSX_TYPE = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
-    var openSpeakers = deps.openSpeakers || function(){};
+
+    // названия кнопок листов (и листов .xlsx). Ключи листов и названия колонок не меняются: по ним
+    // хранятся таблица, ширины столбцов и отбор строк для бланков
+    var SHEET_TITLES = { "3. ЧБ": "3. Чтение Библии", "Подг. учен.": "Подготавливайте учеников", "ИБ": "Изучение Библии в собрании" };
+    var SHEET_SHORT = {
+      "Председатель": "П", "Дополнительный класс": "ДК", "1. Сокровища": "1", "2. Жемчужины": "2", "3. ЧБ": "3",
+      "Задания": "З", "Подг. учен.": "ПУ", "Напарники": "Н", "Речи": "Р", "Что бы вы сказали": "?",
+      "Пункты": "П", "ИБ": "ИБ", "Молитвы": "М"
+    };
+    var SHORT_KEY = "speakersShortNames_v1"; // галочка в «Дополнительных возможностях»; в экспорт не входит
+    function sheetTitle(name){ return SHEET_TITLES[name] || name; }
+    function sheetButtonText(name){
+      var short = false;
+      try{ short = localStorage.getItem(SHORT_KEY) === "1"; }catch(e){}
+      return short && SHEET_SHORT[name] || sheetTitle(name);
+    }
 
     // Последняя собранная таблица: {order: [листы], sheets: {имя: строки}, widths: {имя: ширины колонок}}
     var TABLE_KEY = "workbooksTable";
@@ -205,7 +225,7 @@
       var sheets = t.order.map(function(name){
         var rows = t.sheets[name].slice();
         if(t.widths && t.widths[name]) rows.colWidths = t.widths[name];
-        return { name: name, rows: rows };
+        return { name: sheetTitle(name), rows: rows };
       });
       return new Blob([MiniXlsx.buildXlsx(sheets)], { type: XLSX_TYPE });
     }
@@ -309,32 +329,6 @@
         });
     }
 
-    // Основной источник имени - mobilebasic-страница (см. выше). Если она
-    // недоступна (сеть, HTTP-код, документ без доступа по ссылке) или в
-    // ней нет <title>, откатываемся на старый способ - dc:title внутри
-    // самого экспортированного .docx (для этого файл приходится полностью
-    // скачать). Ошибка из запасного пути не глотается, а прокидывается
-    // вызывающему коду (commit() ниже), чтобы он мог показать причину в
-    // статусной строке слота.
-    function fetchDocumentName(link, exportUrl){
-      var docId = extractDocId(link);
-      var mobilebasicAttempt = docId
-        ? fetchNameFromMobilebasic(docId).catch(function(){ return null; })
-        : Promise.resolve(null);
-
-      return mobilebasicAttempt.then(function(name){
-        if(name) return name;
-        return fetch(exportUrl)
-          .then(function(r){
-            if(!r.ok) throw new Error("HTTP " + r.status);
-            return r.arrayBuffer();
-          })
-          .then(function(buf){
-            return MiniZip.extractDocxTitle(buf);
-          });
-      });
-    }
-
     // Принимает любую ссылку на гугл-документ (обычную .../edit?...,
     // уже готовую .../export?format=docx, или просто ID документа) и
     // приводит её к виду .../export?format=docx. null, если не похоже
@@ -355,12 +349,13 @@
       if(el) el.innerHTML = html;
     }
 
-    // кнопка «Обновить» (одна на обеих вкладках): пока идёт загрузка — недоступна
+    // кнопка «Обновить» на «Выступающих» (пока идёт загрузка — недоступна) и «Поделиться» таблицей на вкладке графиков
     function refreshRunButtons(){
       var btn = document.getElementById("workbooksRunBtn");
-      if(!btn) return;
-      btn.disabled = running;
-      btn.textContent = running ? "Обновляю…" : "Обновить";
+      if(btn){
+        btn.disabled = running;
+        btn.textContent = running ? "Обновляю…" : "Обновить";
+      }
       var share = document.getElementById("workbooksShareBtn");
       if(share) share.disabled = !loadTable();
     }
@@ -370,6 +365,14 @@
       lastSummary = text;
       var el = document.getElementById("workbooksRunSummary");
       if(el) el.textContent = text;
+    }
+
+    var rerun = false; // ссылки, порядок или год поменялись во время загрузки — собрать ещё раз
+
+    function autoUpdate(){
+      if(running){ rerun = true; return; }
+      var links = loadLinks();
+      if(links.some(function(l){ return l; })) runFetchAll(links);
     }
 
     function runFetchAll(links){
@@ -385,7 +388,6 @@
 
       links = links.slice(0, filledCount(links));
       var xmls = new Array(links.length).fill(null);
-      var names = loadNames();
 
       function loadOne(link, i){
         setStatusLine(i, "");
@@ -417,7 +419,9 @@
               return namePromise.then(function(mobileName){
                 var titlePromise = mobileName ? Promise.resolve(mobileName) : MiniZip.extractDocxTitle(buf);
                 return titlePromise.then(function(realName){
-                  if(realName && realName !== names[i]){
+                  // пока шла загрузка, ссылку в слоте могли заменить или переставить — тогда имя не записываем
+                  var names = loadNames();
+                  if(realName && realName !== names[i] && loadLinks()[i] === link){
                     names[i] = realName;
                     saveNames(names);
                     var textEl = document.getElementById("workbooksLinkText" + i);
@@ -450,15 +454,19 @@
 
       Promise.all(workers).then(function(){
         running = false;
+        if(rerun){ // результат уже устарел
+          rerun = false;
+          runFetchAll(loadLinks());
+          if(running) return;
+        }
+        pullSpin = false;
         var okXmls = xmls.filter(function(x){ return x; });
         var total = links.filter(function(l){ return l; }).length;
-        var built = false;
         if(okXmls.length === 0){
           setSummary("Ни один файл не обработался — проверь ссылки.");
         }else{
           try{
             saveTable(WorkbookParse.buildWorkbook(okXmls, loadStartYear()), S89Tasks.buildTasks(okXmls, loadStartYear()));
-            built = true;
             selecting = false; selected = {}; // номера строк в новой таблице могли сдвинуться
             setSummary(okXmls.length === total
               ? "Готово: обработано документов - " + okXmls.length + "."
@@ -468,10 +476,8 @@
           }
         }
         refreshRunButtons();
-        // на «Выступающих» — подменяем данные на месте; с вкладки графиков — переходим туда
-        // (если пользователь за это время ушёл на другую вкладку, не выдёргиваем его)
+        // на «Выступающих» — подменяем данные на месте
         if(document.querySelector("#settingsTabContent .speakers-tab")) renderSettingsTabSpeakers(true);
-        else if(built && document.querySelector("#settingsTabContent .workbooks-tab")) openSpeakers();
       });
     }
 
@@ -798,16 +804,19 @@
       });
     }
 
-    // «Поделиться» на «Выступающих»: бланки выбранных заданий сразу в системное меню; выбор остаётся
+    // «Поделиться» на «Выступающих»: бланки выбранных заданий сразу в системное меню; после этого выбор сбрасывается
     function shareSelected(){
       if(saving || sharing || !selectedCount()) return;
       var tasks = selectedTasks();
       if(!tasks.length){ showMessage("Для выбранных строк заданий не нашлось — нажмите «Обновить»."); return; }
       sharing = true;
       refreshSelectButton();
-      global.LTS89Data.buildForms(tasks).then(sendForms).then(function(){
+      global.LTS89Data.buildForms(tasks).then(sendForms).then(function(sent){
         sharing = false;
-        refreshSelectButton();
+        if(!sent){ refreshSelectButton(); return; } // меню закрыто, ошибка или всё уже сделано в fallback
+        selecting = false; selected = {};
+        setSummary("");
+        if(document.querySelector("#settingsTabContent .speakers-tab")) renderSettingsTabSpeakers(true);
       }).catch(function(e){
         sharing = false;
         refreshSelectButton();
@@ -815,8 +824,9 @@
       });
     }
 
+    // Promise<true> — бланки переданы (в меню «Поделиться» или в «Загрузки»), false — нет, выбор надо оставить
     function sendForms(files){
-      function fail(){ showMessage("Не удалось открыть меню «Поделиться»."); }
+      function fail(){ showMessage("Не удалось открыть меню «Поделиться»."); return false; }
       var lite = global.LiteNative;
       if(lite && lite.shareFiles){
         return Promise.all(files.map(function(f){
@@ -826,18 +836,77 @@
             r.onerror = function(){ reject(r.error); };
             r.readAsDataURL(f.blob);
           });
-        })).then(function(list){ if(!lite.shareFiles(JSON.stringify(list))) fail(); });
+        })).then(function(list){ return lite.shareFiles(JSON.stringify(list)) ? true : fail(); });
       }
       function fallback(){
         files.forEach(function(f){ saveFile(f.blob, f.name); });
         showMessage("Отправка здесь недоступна — бланки сохранены в «Загрузки».");
+        selecting = false; selected = {};
+        var tab = document.querySelector("#settingsTabContent .speakers-tab");
+        if(tab) renderSettingsTabSpeakers(true);
+        return false; // выбор уже сброшен, сообщение о «Загрузках» остаётся
       }
       var nav = global.navigator, list = null;
       try{ list = files.map(function(f){ return new File([f.blob], f.name, { type: "image/png" }); }); }catch(e){}
-      if(!list || !nav.share || (nav.canShare && !nav.canShare({ files: list }))){ fallback(); return; }
-      return nav.share({ files: list }).catch(function(e){
-        if(!e || e.name !== "AbortError") fallback(); // AbortError — пользователь сам закрыл меню
+      if(!list || !nav.share || (nav.canShare && !nav.canShare({ files: list }))) return fallback();
+      return nav.share({ files: list }).then(function(){ return true; }, function(e){
+        if(!e || e.name !== "AbortError") return fallback();
+        return false; // AbortError — пользователь сам закрыл меню
       });
+    }
+
+    // ---- «потянуть вниз — обновить»: как на вкладках «Интернет»; во время выбора строк не работает ----
+    var PULL_TRIGGER = 64, PULL_MAX = 96;
+    var PULL_ICON_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 12a8 8 0 1 1-2.4-5.7"></path><path d="M20 3.5V8h-4.5"></path></svg>';
+    var pullSpin = false; // обновление запущено жестом: значок крутится до конца загрузки
+
+    function pullPaint(dist){
+      var el = document.getElementById("speakersPull");
+      if(!el) return;
+      var d = pullSpin ? PULL_TRIGGER : dist;
+      el.classList.toggle("show", d > 0);
+      el.classList.toggle("spin", pullSpin);
+      el.classList.toggle("ready", d >= PULL_TRIGGER);
+      el.style.transform = "translateY(" + (d - 40) + "px)";
+      el.firstChild.style.transform = pullSpin ? "" : "rotate(" + Math.round(d / PULL_TRIGGER * 270) + "deg)";
+    }
+
+    function pullBind(wrap){
+      var start = null, dist = 0;
+      function stop(){ start = null; dist = 0; pullPaint(0); }
+      wrap.addEventListener("touchstart", function(e){
+        var ok = !selecting && !running && e.touches.length === 1 && wrap.scrollTop <= 0;
+        start = ok ? { x: e.touches[0].clientX, y: e.touches[0].clientY, pull: false } : null;
+        dist = 0;
+      }, { passive: true });
+      wrap.addEventListener("touchmove", function(e){
+        if(!start) return;
+        if(selecting || e.touches.length !== 1){ stop(); return; }
+        var dx = e.touches[0].clientX - start.x, dy = e.touches[0].clientY - start.y;
+        if(!start.pull){
+          // вверх, вбок или таблица не в самом начале — это обычная прокрутка
+          if(wrap.scrollTop > 0 || dy < -6 || (Math.abs(dx) > 6 && Math.abs(dx) > dy)){ start = null; return; }
+          if(dy > 0 && dy > Math.abs(dx) && e.cancelable) e.preventDefault();
+          if(dy <= 16 || dy < Math.abs(dx) * 1.5) return;
+          start.pull = true;
+          start.y = e.touches[0].clientY;
+          return;
+        }
+        if(e.cancelable) e.preventDefault();
+        dist = Math.max(0, Math.min(PULL_MAX, dy * 0.5));
+        pullPaint(dist);
+      }, { passive: false });
+      wrap.addEventListener("touchend", function(){
+        var go = start && start.pull && dist >= PULL_TRIGGER;
+        start = null; dist = 0;
+        if(go){
+          pullSpin = true;
+          runFetchAll(loadLinks());
+          if(!running) pullSpin = false; // ссылок нет
+        }
+        pullPaint(0);
+      });
+      wrap.addEventListener("touchcancel", stop);
     }
 
     // keepScroll — перерисовка после обновления: остаёмся на том же листе и месте таблицы
@@ -855,6 +924,7 @@
       // таблица занимает всю вкладку; оба ряда кнопок плавают над ней
       container.innerHTML =
         '<div class="speakers-tab' + (selecting ? " selecting" : "") + '">' +
+          '<div class="speakers-pull"><div class="speakers-pull-icon" id="speakersPull">' + PULL_ICON_SVG + '</div></div>' +
           '<div class="speakers-table-wrap" id="speakersTableWrap">' +
             '<div id="workbooksRunSummary" class="workbooks-run-summary">' + escapeHtml(lastSummary) + '</div>' +
             (t ? tableHtml(t.sheets[speakersSheet] || [])
@@ -863,7 +933,7 @@
           '<div class="speakers-bar">' +
             (t ? '<div class="speakers-sheets" id="speakersSheets">' + t.order.map(function(name, i){
               return '<button type="button" class="mdeditor-fab-btn speakers-sheet-btn' + (name === speakersSheet ? " pressed" : "") +
-                '" data-sheet="' + i + '">' + escapeHtml(name) + '</button>';
+                '" data-sheet="' + i + '">' + escapeHtml(sheetButtonText(name)) + '</button>';
             }).join("") + '</div>' : "") +
             '<div class="speakers-actions">' +
               '<button type="button" id="workbooksRunBtn" class="workbooks-run-btn">Обновить</button>' +
@@ -898,6 +968,8 @@
       document.getElementById("speakersSelectBtn").addEventListener("click", onSelectButton);
       wrap.addEventListener("click", onHeadClick);
       wrap.addEventListener("click", onTableClick);
+      pullBind(wrap);
+      pullPaint(0);
       fsBind();
       refreshSelectButton();
       refreshRunButtons();
@@ -942,6 +1014,7 @@
       var scroller = document.getElementById("workbooksScroll");
       var top = scroller ? scroller.scrollTop : 0;
       renderSettingsTabWorkbooks(top);
+      autoUpdate(); // порядок документов задаёт годы в датах
     }
 
     // Сколько слотов сейчас на экране
@@ -984,8 +1057,9 @@
           item("▲▼", "Меняют порядок документов. Указывайте их по хронологии: верхний — начало года отсчёта.") +
           item("+", "«Добавить еще документ»: новый слот под последней ссылкой, всего до " + MAX_LINKS + ".") +
           item(EXPORT_ICON_SVG, "«Экспорт»: ссылки, подложка, год и ширины столбцов — в файл в «Загрузках».") +
-          item(IMPORT_ICON_SVG, "«Импорт»: заменяет всё это данными из файла.") +
-          item("▶", "«Обновить»: загружает документы, собирает таблицу, и открывает на вкладке «Выступающие». Отправить таблицу можно здесь кнопкой «Поделиться».") +
+          item(IMPORT_ICON_SVG, "«Импорт»: заменяет всё это данными из файла и обновляет таблицу.") +
+          item("▶", "Таблица на «Выступающих» обновляется сама: после импорта, изменения ссылок, их порядка и года. Там же — «Обновить» и жест «потянуть вниз».") +
+          item(SHARE_ICON_SVG, "«Поделиться»: отправляет собранную таблицу.") +
         '</div>' +
         '<div class="mdeditor-fab-row">' +
           '<button type="button" class="mdeditor-fab-btn" id="workbooksInfoHomeBtn" title="Назад">' + getHomeIcon() + '</button>' +
@@ -1034,31 +1108,7 @@
         textEl.style.display = "";
         updateAddRow();
 
-        var exportUrl = toExportUrl(newLink);
-        if(linkChanged && exportUrl){
-          setStatusLine(idx, "Загружаю имя…");
-          fetchDocumentName(newLink, exportUrl).then(function(realName){
-            // ссылка могла ещё раз измениться, пока шёл запрос - применяем,
-            // только если это всё ещё актуальная ссылка для этого слота
-            if(loadLinks()[idx] !== newLink) return;
-            if(realName){
-              var fresh = loadNames();
-              fresh[idx] = realName;
-              saveNames(fresh);
-              textEl.textContent = realName;
-              setStatusLine(idx, "");
-            }else{
-              // не удалось получить имя ни через mobilebasic, ни через
-              // dc:title в docProps/core.xml экспортированного
-              // .docx - показываем это явно, а не молчим
-              setStatusLine(idx, '<span class="workbooks-status-err">Не удалось определить имя документа</span>');
-            }
-          }).catch(function(err){
-            if(loadLinks()[idx] !== newLink) return;
-            setStatusLine(idx, '<span class="workbooks-status-err">Не удалось получить имя: ' +
-              escapeHtml(String(err && err.message || err)) + '</span>');
-          });
-        }
+        if(linkChanged) autoUpdate(); // имя документа приходит вместе с загрузкой
       }
 
       input.addEventListener("input", updateAddRow);
@@ -1106,7 +1156,6 @@
                 '<button type="button" class="mdeditor-fab-btn" id="workbooksExportBtn" title="Экспорт" aria-label="Экспорт">' + EXPORT_ICON_SVG + '</button>' +
                 '<button type="button" class="mdeditor-fab-btn" id="workbooksImportBtn" title="Импорт" aria-label="Импорт">' + IMPORT_ICON_SVG + '</button>' +
                 '<input type="file" id="workbooksImportInput" style="display:none;">' +
-                '<button type="button" id="workbooksRunBtn" class="workbooks-run-btn">Обновить</button>' +
                 '<button type="button" id="workbooksShareBtn" class="mdeditor-fab-btn" title="Поделиться" aria-label="Поделиться" disabled>' + SHARE_ICON_SVG + '</button>' +
               '</div>' +
             '</div>' +
@@ -1116,7 +1165,7 @@
       var yearInput = document.getElementById("workbooksYearInput");
       if(yearInput) yearInput.addEventListener("change", function(){
         var n = parseInt(yearInput.value, 10);
-        if(isFinite(n) && n > 2000) saveStartYear(n);
+        if(isFinite(n) && n > 2000 && n !== loadStartYear()){ saveStartYear(n); autoUpdate(); }
       });
 
       for(var j = 0; j < count; j++) bindSlot(j);
@@ -1132,9 +1181,6 @@
         importInput.value = "";
         if(f) importFile(f);
       });
-
-      var runBtn = document.getElementById("workbooksRunBtn");
-      if(runBtn) runBtn.addEventListener("click", function(){ runFetchAll(loadLinks()); });
 
       document.getElementById("workbooksShareBtn").addEventListener("click", shareTable);
 

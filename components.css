@@ -1,5 +1,7 @@
 /* ===========================================================================
    components.css
+   Версия: 34.1 (29.12) — вкладка графиков: кнопки у левого края, «Поделиться» у правого; «Выступающие»: значок
+   «потянуть вниз», короткие кнопки листов не уже квадрата. Откат: components.css 34.0.
    Версия: 34.0 (28.12) — «Выступающие»: язычок ширины столбца (.speakers-col-handle). Откат: components.css 33.0.
    Версия: 33.0 (28.12) — «Выступающие»: отметка строк и кнопки «Выбрать», «Аа». Откат: components.css 32.0.
    Версия: 32.0 (28.12) — «Выступающие»: два плавающих ряда кнопок без подложки. Откат: components.css 31.0.
@@ -5980,6 +5982,19 @@ html.lt-italic .year-day-note-view *{ font-style:italic !important; }
 
 /* ---------- вкладка «Выступающие»: таблица на всю вкладку, над ней плавают два ряда кнопок (листы и «Обновить»).
    Ряды привязаны к .settings-modal-box, подложки нет: содержимое проходит под кнопками и между ними нажимается. ---------- */
+/* вкладка графиков: левые кнопки у левого края, «Поделиться» у правого, промежутки — как везде */
+.workbooks-tab .workbooks-actions-row.workbooks-float-row{ left:var(--fab-gap, 8px); right:var(--fab-gap, 8px); gap:var(--fab-gap, 8px); }
+.workbooks-tab #workbooksShareBtn{ margin-inline-start:auto; }
+/* значок «потянуть вниз — обновить» */
+.speakers-pull{ position:relative; height:0; z-index:6; pointer-events:none; }
+.speakers-pull-icon{ position:absolute; top:0; left:50%; width:40px; height:40px; margin-left:-20px; border-radius:50%;
+  display:none; align-items:center; justify-content:center; background:var(--popup-bg,#fffef8); color:var(--wood);
+  box-shadow:0 2px 6px rgba(0,0,0,.28); }
+.speakers-pull-icon.show{ display:flex; }
+.speakers-pull-icon svg{ width:22px; height:22px; opacity:.5; }
+.speakers-pull-icon.ready svg{ opacity:1; }
+.speakers-pull-icon.spin svg{ animation:speakers-pull-spin .8s linear infinite; }
+@keyframes speakers-pull-spin{ to{ transform:rotate(360deg); } }
 .speakers-tab{ flex:1 1 auto; min-height:0; display:flex; flex-direction:column; }
 .speakers-table-wrap{ flex:1 1 auto; min-height:0; overflow:auto; overscroll-behavior:contain;
   padding-bottom:calc(var(--fab-size, 30px) * 2 + var(--fab-gap, 8px) * 3); }
@@ -5988,7 +6003,7 @@ html.lt-italic .year-day-note-view *{ font-style:italic !important; }
 /* отступы внутри ряда листов — чтобы прокрутка не обрезала тени кнопок */
 .speakers-sheets{ display:flex; gap:var(--fab-gap, 8px); overflow-x:auto; padding:6px 2px; margin:-6px -2px; scrollbar-width:none; }
 .speakers-sheets::-webkit-scrollbar{ display:none; }
-.mdeditor-fab-btn.speakers-sheet-btn{ width:auto; padding:0 10px; font-size:13px; white-space:nowrap; }
+.mdeditor-fab-btn.speakers-sheet-btn{ width:auto; min-width:var(--fab-size, 30px); padding:0 10px; font-size:13px; white-space:nowrap; }
 .speakers-actions{ display:flex; gap:var(--fab-gap, 8px); }
 .speakers-actions > *{ pointer-events:auto; }
 .speakers-actions > .workbooks-run-btn{ height:var(--fab-size, 30px); box-sizing:border-box; display:flex;
