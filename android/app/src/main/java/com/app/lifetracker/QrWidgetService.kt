@@ -1,5 +1,6 @@
 package com.app.lifetracker
-// Версия: 2.25 (29.12) — показанный порядок карточек сохраняется ([QrWidgets.noteShown] с context), чтобы листание у краёв оставалось быстрым и после выгрузки процесса. Откат: QrWidgetService.kt 2.24.
+// Версия: 3.0 (29.12) — [inlineItems]: готовые карточки стопки без службы (Android 12+), для мгновенного листания у краёв. Откат: QrWidgetService.kt 2.26.
+// Версия: 2.26 (29.12) — отменено изменение 2.25 (сохранение показанного порядка больше не нужно). Откат: QrWidgetService.kt 2.25.
 // Версия: 2.24 (10.12) — раскладку карточки стопки выбирает [QrWidgets.itemLayout]: на планшетах `qr_widget_item_large` (картинка занимает весь слот, а не свой размер в пикселях). На телефонах прежняя `qr_widget_item`. Откат: QrWidgetService.kt 2.23.
 // Версия: 2.23 (30.11) — после добавления карточки (особенно нового типа) виджет какое-то время не отвечал и не листался: карточки, картинки и группы фабрики теперь публикуются ОДНИМ неизменяемым снимком ([Factory.State]), а не тремя отдельными присвоениями (getViewAt на соседнем потоке видел новые карточки со старыми картинками/группами и отдавал лицо-заготовку группы, которую система кэшировала); getViewAt при сбое отдаёт заглушку, а не исключение (иначе система оставляла позицию «загружается» навсегда). Откат: QrWidgetService.kt 2.22.
 // Версия: 2.22 (19.11) — у служебной карточки «Заряд телефона достиг 80 %» ([QrCharge.KEY]) нет нажатия (как у карточек заряда). Откат: QrWidgetService.kt 2.21.
@@ -38,6 +39,11 @@ import android.widget.RemoteViewsService
  * в `onDataSetChanged`, и `getViewAt` их только отдаёт.
  */
 class QrWidgetService : RemoteViewsService() {
+
+    companion object {
+        fun inlineItems(ctx: Context, widgetId: Int): Pair<List<RemoteViews>, List<String>>? =
+            Factory(ctx.applicationContext, widgetId).snapshotViews()
+    }
 
     override fun onGetViewFactory(intent: Intent): RemoteViewsFactory =
         Factory(applicationContext, intent.getIntExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, AppWidgetManager.INVALID_APPWIDGET_ID))
@@ -81,7 +87,7 @@ class QrWidgetService : RemoteViewsService() {
                 }
                 QrWidgets.diag("svc-data:" + widgetId, "фабрика wid=" + widgetId + " cfg=" + (cfg?.id ?: "НЕТ") + " карточек=" + list.size + " ключи=" + list.map { it.key + "/" + it.dyn } + " группы=" + gviews.map { it.key + "→" + it.value.card.key + " " + (it.value.index + 1) + "/" + it.value.total } + " картинки=" + fresh.map { it.key + ":" + it.value.width + "x" + it.value.height })
                 st = State(list, fresh, gviews)
-                QrWidgets.noteShown(widgetId, list, ctx)
+                QrWidgets.noteShown(widgetId, list)
             } catch (e: Throwable) {
                 // не хватило памяти или сбой данных — остаются прежние карточки
                 QrWidgets.diagErr("фабрика wid=" + widgetId + ": onDataSetChanged УПАЛ, остались прежние карточки (" + st.cards.size + ")", e)
@@ -202,6 +208,14 @@ class QrWidgetService : RemoteViewsService() {
         override fun getViewTypeCount(): Int = 1
         override fun getItemId(position: Int): Long = position.toLong()
         override fun hasStableIds(): Boolean = false
+
+        /** Карточки по одной на позицию (стопка зациклена сама, `loopViews`) и порядок их слотов; null — данных нет. */
+        fun snapshotViews(): Pair<List<RemoteViews>, List<String>>? {
+            onDataSetChanged() // внутри же ставит паузу QUIET_MS: построение видов не считается смахиванием
+            val s = st
+            if (s.cards.isEmpty()) return null
+            return Pair(s.cards.indices.map { buildView(it, s) }, s.cards.map { QrWidgets.slotOf(it) })
+        }
 
         companion object {
             private const val QUIET_MS = 4000L
