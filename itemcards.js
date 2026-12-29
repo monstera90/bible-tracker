@@ -1,5 +1,6 @@
 /* ===========================================================================
    itemcards.js
+   Версия: 65.0 (29.12) — Android: на вкладке «Claude» и вкладках-сайтах «Интернет» кнопка показывает наушники (звук страницы идёт в них), нажатие не переключает, а поясняет. Откат: itemcards.js 64.0, sw.js v0.39.814.
    Версия: 64.0 (29.12) — кнопка «динамик ⇄ наушники» и на Android с большим экраном (AudioRoute.kt, новый APK): переключает музыку вкладки «Музыка» и системный плеер файлов. Откат: itemcards.js 63.0, sw.js v0.39.813.
    Версия: 63.0 (29.12) — Windows-клиент: если подключены наушники, справа от значков заряда через черту — кнопка вывода звука приложения (динамик ⇄ наушники), audio.rs. Откат: itemcards.js 62.1, sw.js v0.39.811.
 
@@ -230,10 +231,16 @@ function readBattery(done){
     box.style.top = Math.round(top) + "px";
   }
   // залитый круг со значком того, куда сейчас играет звук
+  // Android: на экране страница сайта («Claude», вкладки «Интернет») — её звук выбрать нельзя, он идёт в наушники
+  function onSitePage(){
+    return !window.LifeTrackerWin && !!(shown(document.getElementById("claudeTabView")) || shown(document.getElementById("userTabView")));
+  }
+  var SITE_NOTE = "Звук этой вкладки идёт в наушники";
   function audioButton(size){
-    var hp = audio.out === "hp";
+    var site = onSitePage();
+    var hp = site || audio.out === "hp";
     var icon = hp ? batteryIcon("headphones") : batPath("M-5 -2H-2.6L.8 -4.8V4.8L-2.6 2H-5Z") + batPath("M2.9 -2.4Q4.6 0 2.9 2.4");
-    var title = hp ? "Звук в наушниках. Нажмите, чтобы играть через динамик" : "Звук через динамик. Нажмите, чтобы играть в наушниках";
+    var title = site ? SITE_NOTE : hp ? "Звук в наушниках. Нажмите, чтобы играть через динамик" : "Звук через динамик. Нажмите, чтобы играть в наушниках";
     return '<svg data-audio="1" width="' + size + '" height="' + size + '" viewBox="-20.5 -20.5 41 41" style="cursor:pointer;color:var(--on-fill,#fff)">' +
       '<title>' + title + '</title><circle r="20.2" style="fill:var(--wood)"/>' +
       '<g transform="scale(2.6)" fill="none" stroke="currentColor" stroke-width="0.9" stroke-linecap="round" stroke-linejoin="round">' + icon + '</g></svg>';
@@ -249,6 +256,7 @@ function readBattery(done){
     return null;
   }
   function toggleAudio(){
+    if(onSitePage()){ if(window.ltSay) window.ltSay(SITE_NOTE); return; } // выбор для музыки не меняется
     var bridge = audioBridge();
     if(!audio || !bridge) return;
     var out = audio.out === "hp" ? "spk" : "hp";
