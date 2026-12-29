@@ -1,4 +1,5 @@
 package com.app.lifetracker
+// Версия: 38.4 (29.12) — мост `audioCapture(on)` (AudioCapture.kt). Версию моста не меняет. Откат: NativeBridge.kt 38.3.
 // Версия: 38.3 (29.12) — мосты `audioState`, `audioSet` (AudioRoute.kt). Версию моста не меняет — страница проверяет наличие методов. Откат: NativeBridge.kt 38.2.
 // Версия: 38.2 (23.12) — вкладка «Отложенные загрузки» (DeferredDownloads.kt): мосты `deferredGet/Save/SetParallel/AddLinks/Command`. Версию моста не меняет — страница проверяет наличие методов. Откат: NativeBridge.kt 38.1.
 // Версия: 34.2 (23.12) — `setCloudOff(on)`. Версию моста не меняет — страница проверяет наличие метода.
@@ -2578,6 +2579,13 @@ class NativeBridge(private val activity: MainActivity) {
     fun audioSet(out: String) {
         if (!activity.pageTrusted || (out != "hp" && out != "spk")) return
         AudioRoute.choose(out == "hp")
+    }
+
+    /** Звук вкладок-сайтов в динамик через захват: включить (спросит согласие) или выключить ([AudioCapture]). */
+    @JavascriptInterface
+    fun audioCapture(on: Boolean) {
+        if (!activity.pageTrusted) return
+        activity.runOnUiThread { if (on) AudioCapture.start(activity) else AudioCapture.stop(activity) }
     }
 
     /** JSON заряда телефона и Bluetooth-устройств ([QrBattery.snapshot]). Версию моста не меняет — страница проверяет наличие метода. */

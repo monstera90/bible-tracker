@@ -71,6 +71,7 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
     <!-- Плеер вкладки «Музыка» (MusicService): служба переднего плана типа mediaPlayback. -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" />
     <!-- Вкладка «Тренировки» (WorkoutService): запись маршрута по GPS при погашенном экране. ACCESS_FINE_LOCATION запрашивается
          по нажатию «Запись»; фоновое разрешение (ACCESS_BACKGROUND_LOCATION) не нужно — служба стартует из открытого приложения. -->
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
@@ -470,5 +471,15 @@
                 <action android:name="android.appwidget.action.APPWIDGET_CONFIGURE" />
             </intent-filter>
         </activity>
+        <!-- Пробное: звук вкладок-сайтов в динамик при подключённых наушниках (AudioCapture.kt). -->
+        <activity
+            android:name=".AudioCaptureActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
+        <service
+            android:name=".AudioCaptureService"
+            android:exported="false"
+            android:foregroundServiceType="mediaProjection" />
     </application>
 </manifest>

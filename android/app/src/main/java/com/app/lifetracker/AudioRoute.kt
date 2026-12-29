@@ -1,4 +1,5 @@
 package com.app.lifetracker
+// Версия: 1.1 (29.12) — захват звука вкладок-сайтов ([AudioCapture]): `canCapture`, `capture`, `swap`. Откат: AudioRoute.kt 1.0.
 // Версия: 1.0 (29.12) — куда играют плееры самого приложения: в наушники или в динамик (кнопка рядом со значками заряда на большом экране,
 // itemcards.js 64.0). Android не даёт приложению переназначить весь свой звук, поэтому выбор задаётся каждому плееру (setPreferredDevice):
 // MediaPlayer и [AlacEngine] вкладки «Музыка», системный плеер файлов [NativeVideoActivity]. Звук WebView (сайты, видео на странице) не меняется.
@@ -27,7 +28,7 @@ object AudioRoute {
     )
 
     /** (наушники, динамик); до Android 9 у MediaPlayer нет выбора устройства — (null, null). */
-    private fun devices(ctx: Context): Pair<AudioDeviceInfo?, AudioDeviceInfo?> {
+    fun devices(ctx: Context): Pair<AudioDeviceInfo?, AudioDeviceInfo?> {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) return Pair(null, null)
         val am = ctx.getSystemService(Context.AUDIO_SERVICE) as AudioManager
         val outputs = am.getDevices(AudioManager.GET_DEVICES_OUTPUTS)
@@ -54,6 +55,14 @@ object AudioRoute {
         }
     }
 
+    /** Временно сменить выбор (на время захвата); возвращает прежний. */
+    fun swap(value: Boolean?): Boolean? {
+        val old = wanted
+        wanted = value
+        MusicPlayer.applyRoute()
+        return old
+    }
+
     fun choose(headphones: Boolean) {
         wanted = headphones
         MusicPlayer.applyRoute()
@@ -67,6 +76,7 @@ object AudioRoute {
             wanted = null
             MusicPlayer.applyRoute()
         }
+        if (headphones != null && !AudioCapture.on) AudioCapture.restoreVolume(ctx)
         // где звук играет на самом деле (0 — музыка не играет); ответ обновляется к следующему опросу
         val routed = MusicPlayer.routedType
         MusicPlayer.refreshRoutedType()
@@ -79,5 +89,7 @@ object AudioRoute {
             .put("ready", true)
             .put("hp", headphones != null && speaker != null)
             .put("out", if (inHeadphones) "hp" else "spk")
+            .put("canCapture", AudioCapture.supported)
+            .put("capture", AudioCapture.on)
     }
 }
