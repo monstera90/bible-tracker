@@ -1,5 +1,6 @@
 /* ===========================================================================
    tabscroll.js
+   Версия: 2.1 (29.12) — быстрая прокрутка бокового ряда: не пропадают вкладки. Допуск «1px» из `pageStops` применялся и к боковому ряду, где счёт идёт в местах: при одном лишнем месте остановка «0» выпадала (нижней вкладки не было видно), при лишних местах `k·cap+1` пропускалось одно место в середине. Допуск теперь свой для каждого ряда. Откат: tabscroll.js 2.0.
    Версия: 2.0 (28.12) — быстрая прокрутка (галочки на «Дополнительных возможностях», `deps.fast("bottom"|"side")`): ряд листается страницами без анимации, один жест (свайп, перетаскивание мышью, щелчок колеса) — одна страница; остановки считаются от домашнего края, поэтому обратно проходятся те же положения. Откат: tabscroll.js 1.3.
    Версия: 1.3 (07.12) — нижний ряд («Интернет», «Инструменты» и др. стоят в нём как язычки): уходящие за край язычки исчезают так же, как у боковых рядов, — не обрезаются, а сжимаются к краю окна (заливка и тень гаснут, вокруг значка остаётся ореол цвета фона); входящие растут от края. После жеста листания ряд докручивается до ближайшего язычка (200 мс), чтобы сжатого язычка не оставалось в покое. Нажатие на язычок ряд больше не листает. Ряд листается обычной прокруткой (modals.css `lt-gear-scroll`, my.js `updateGearRowScroll`), здесь — только вид краёв и докрутка: `gearUpdate()`. Откат: tabscroll.js 1.2.
    Версия: 1.2 (02.12) — запас прокрутки «вниз до середины»: когда ряд листается, его можно прокрутить дальше последней вкладки (у «Интернет» — кнопки «+»), пока она не опустится до середины видимой части; над ней остаются пустые невидимые места (заглушки) на всю длину запаса — там можно оставлять пустые места между вкладками при перестановке (`canGrow()`, tabreorder.js 2.2). Заплатка угла следует за верхней вкладкой (`viewTop()` учитывает запас, `deps.onView`). Откат: tabscroll.js 1.1.
@@ -82,11 +83,11 @@ var inView = false;       // защита от повторного входа d
   function isFast(which){ try{ return !!(deps && deps.fast && deps.fast(which)); }catch(e){ return false; } }
   // «страницы»: остановки от домашнего края шагом в видимое число вкладок, последняя — вплотную к другому краю.
   // Они не зависят от направления, поэтому обратный путь проходит те же положения (8+4 туда — 4+8 обратно).
-  function pageStops(lo, hi, step, fromHigh){
+  function pageStops(lo, hi, step, fromHigh, eps){ // eps — допуск в тех же единицах, что lo/hi: полместа у бокового ряда, 1px у нижнего
     var res = [], v;
-    if(hi - lo < 1 || !(step > 0)) return [lo];
-    if(fromHigh){ for(v = hi; v > lo + 1; v -= step) res.unshift(v); res.unshift(lo); }
-    else { for(v = lo; v < hi - 1; v += step) res.push(v); res.push(hi); }
+    if(hi - lo <= eps || !(step > 0)) return [lo];
+    if(fromHigh){ for(v = hi; v > lo + eps; v -= step) res.unshift(v); res.unshift(lo); }
+    else { for(v = lo; v < hi - eps; v += step) res.push(v); res.push(hi); }
     return res;
   }
   function nearestStop(stops, v){
@@ -100,7 +101,7 @@ var inView = false;       // защита от повторного входа d
     for(i = stops.length - 1; i >= 0; i--) if(stops[i] < v - 0.5) return stops[i];
     return stops[0];
   }
-  function sideStops(){ return pageStops(0, Math.max(0, nTotal - cap), cap, false); } // дом бокового ряда — низ
+  function sideStops(){ return pageStops(0, Math.max(0, nTotal - cap), cap, false, 0.5); } // дом бокового ряда — низ
   // положение, в котором вкладка i видна: текущее, если видна, иначе ближайшая страница с ней
   function stopWith(i, cur){
     var stops = sideStops();
@@ -547,7 +548,7 @@ var inView = false;       // защита от повторного входа d
     var pitchW = list[0].offsetWidth + gap, W = gear.clientWidth;
     var perPage = Math.max(1, Math.floor((W + gap) / pitchW + 0.05));
     var fromHigh = !!gear.__gearCapW !== rtl;
-    return pageStops(lo, Math.max(lo, right - W), perPage * pitchW, fromHigh);
+    return pageStops(lo, Math.max(lo, right - W), perPage * pitchW, fromHigh, 1);
   }
   function gearPage(dir){
     gear.scrollLeft = nextStop(gearStops(), gear.scrollLeft, dir);
