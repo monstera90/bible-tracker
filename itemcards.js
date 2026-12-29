@@ -1,5 +1,7 @@
 /* ===========================================================================
    itemcards.js
+   Версия: 67.7 (29.12)
+   Версия: 67.7 (29.12) — значки заряда и кнопка звука: рисунок и кольцо белые во всех темах, круг — цвет темы. Откат: itemcards.js 67.6.
    Версия: 67.6 (29.12) — карточка «+ к высоте / + к расстоянию»: в форме выбор «Высота, м» или «Расстояние, км» (один знак после запятой). Откат: itemcards.js 67.5, cardscan.js 6.1, workouts.js 17.1.
    Версия: 67.5 (29.12) — смартфон: значки заряда и кнопка звука видны только на вкладках с боковым рядом; окно во всю ширину (ряд перенесён вниз или его нет) — скрыты. Откат: itemcards.js 67.4, sw.js v0.39.821.
    Версия: 67.4 (29.12) — значки наушников и переключения звука появляются одновременно: наушники проверяются раз в 0,5 с, при подключении заряд читается сразу; пока заряд неизвестен — пустое кольцо. Откат: itemcards.js 67.3, sw.js v0.39.820.
@@ -253,8 +255,8 @@ function readBattery(done){
     var column = phone();
     var next = devs.map(function(d){
       var alert = d.level < 0 ? "" : (d.level <= 20 ? "#ff0000" : (d.level <= 30 ? "#ef6c00" : ""));
-      // цвет темы; --on-fill задан у тёмных тем (на жёлтой, лаймовой и т.п. значок тёмный), у остальных — белый
-      return '<svg width="' + size + '" height="' + size + '" viewBox="-20.5 -20.5 41 41" style="color:' + (alert ? "#fff" : "var(--on-fill,#fff)") + '">' +
+      // круг — цвет темы; значок и кольцо заряда во всех темах белые
+      return '<svg width="' + size + '" height="' + size + '" viewBox="-20.5 -20.5 41 41" style="color:#fff">' +
         '<circle r="20.2" style="fill:' + (alert || "var(--wood)") + '"/>' + batteryRing(0, 0, d.level, d.icon, 2.2).split("#fff").join("currentColor") + '</svg>';
     }).join("");
     var line = column ? "width:20px;height:2px;margin:3px 0;background:var(--wood)" : "width:2px;height:20px;margin:0 3px;background:var(--wood)";
@@ -290,7 +292,7 @@ function readBattery(done){
     var hp = !audio.capture && (site || audio.out === "hp");
     var icon = hp ? batteryIcon("headphones") : batPath("M-5 -2H-2.6L.8 -4.8V4.8L-2.6 2H-5Z") + batPath("M2.9 -2.4Q4.6 0 2.9 2.4");
     var title = audio.capture ? "Звук идёт в динамик. Нажмите, чтобы вернуть в наушники" : site ? SITE_NOTE : hp ? "Звук в наушниках. Нажмите, чтобы играть через динамик" : "Звук через динамик. Нажмите, чтобы играть в наушниках";
-    return '<svg data-audio="1" width="' + size + '" height="' + size + '" viewBox="-20.5 -20.5 41 41" style="cursor:pointer;color:var(--on-fill,#fff)">' +
+    return '<svg data-audio="1" width="' + size + '" height="' + size + '" viewBox="-20.5 -20.5 41 41" style="cursor:pointer;color:#fff">' +
       '<title>' + title + '</title><circle r="20.2" style="fill:var(--wood)"/>' +
       '<g transform="scale(2.6)" fill="none" stroke="currentColor" stroke-width="0.9" stroke-linecap="round" stroke-linejoin="round">' + icon + '</g></svg>';
   }

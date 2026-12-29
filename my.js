@@ -1,6 +1,8 @@
 /* ===========================================================================
    my.js
    Основная логика приложения «График чтения Библии»
+   Версия: 205.6 (29.12)
+   Версия: 205.6 (29.12) — кнопка отправки агенту (сундучок, молния) и плашки выбора не забирают фокус у задачи: она сворачивается только после выбора типа (fix.zip / fixit.zip / обычная). Откат: my.js 205.5.
    Версия: 205.5 (29.12) — «+ к расстоянию»: addClimb получает признак расстояния. Откат: my.js 205.4.
    Версия: 205.4 (29.12)
    Версия: 205.4 (29.12) — speakersPages_v1 (порядок и показ страниц «Выступающих», workbooks.js 4.13) внесён в
@@ -27790,10 +27792,20 @@
   function bindSendNowBtn(body, id, after){
     var btn = body.querySelector(".task-sendnow-btn");
     if(!btn) return;
+    taskBtnKeepFocus(btn);
     btn.addEventListener("click", function(e){
       e.stopPropagation();
       sendTaskNowToClaude(id, function(){ taskKeepListStill(body, after); });
     });
+  }
+  // кнопки и плашки отправки агенту не забирают фокус у поля правки: задача не сворачивается, пока не выбран тип (fix.zip / fixit.zip / обычная)
+  function taskBtnKeepFocus(el){ el.addEventListener("mousedown", function(e){ e.preventDefault(); }); }
+  // тип выбран — правка закончена: поле теряет фокус, штатный blur сохраняет текст и сворачивает задачу
+  function claudePickFinishEdit(){
+    var ae = document.activeElement;
+    if(!ae || !ae.classList || !ae.classList.contains("task-editable")) return;
+    flushPendingTaskEdits();
+    ae.blur();
   }
   function closeClaudeTaskPicker(){
     var ov = document.getElementById("claudePickOverlay");
@@ -27816,6 +27828,7 @@
     var ov = document.createElement("div");
     ov.id = "claudePickOverlay";
     ov.className = "claude-pick-overlay";
+    taskBtnKeepFocus(ov);
     var box = document.createElement("div");
     box.className = "claude-pick";
     if(!canSend){
@@ -27876,6 +27889,7 @@
     var ov = document.createElement("div");
     ov.id = "claudePickOverlay";
     ov.className = "claude-pick-overlay";
+    taskBtnKeepFocus(ov);
     var box = document.createElement("div");
     box.className = "claude-pick";
     var pickTitle = (opts && opts.title) ? String(opts.title).replace(/[<>&]/g, "") : "Как отправить задачу";
@@ -27890,6 +27904,7 @@
         e.stopPropagation();
         closeClaudeTaskPicker();
         claudeLastModeSave(m[0]); // по часам задача уходит в этом же режиме
+        claudePickFinishEdit();
         onPick(m[0]);
       });
       list.appendChild(bt);
@@ -31373,6 +31388,7 @@
         else renderTaskRowView(id, tabKey, onAfterAction);
       };
       bindSendNowBtn(body, id, afterWorktasksChange);
+      taskBtnKeepFocus(worktasksBtn);
       bindTapOrHold(worktasksBtn, function(){
         flushPendingTaskEdits();
         openClaudeTaskPicker(id, function(tabId, mode){
@@ -32284,6 +32300,7 @@
       var worktasksBtn = body.querySelector(".task-worktasks-btn");
       if(worktasksBtn){
         bindSendNowBtn(body, id, function(){ renderRowView(id); });
+        taskBtnKeepFocus(worktasksBtn);
         bindTapOrHold(worktasksBtn, function(){
           flushPendingTaskEdits();
           openClaudeTaskPicker(id, function(tabId, mode){
