@@ -1,6 +1,9 @@
 /* ===========================================================================
    workbooks.js
-   Версия: 4.12 (29.12)
+   Версия: 4.13 (29.12)
+   Версия: 4.13 (29.12) — «Выступающие»: кнопка с глазом слева от «Обновить» открывает экран «Страницы таблицы»:
+   галочки показа и порядок (удержать строку и перетащить). Настройка своя на каждом устройстве (speakersPages_v1),
+   файл «Поделиться» содержит все листы. Откат: workbooks.js 4.12, components.css 34.3 и my.js 205.3.
    Версия: 4.12 (29.12) — «Выступающие»: лист «Все» (сводка по встречам, workbookparse.js 2.13); в уже сохранённой
    таблице появляется без «Обновить». Откат: workbooks.js 4.11 и workbookparse.js 2.12.
    Версия: 4.11 (29.12) — на широких экранах уведомление шириной с карточку задачи. «Выступающие»: у первого столбца
@@ -998,6 +1001,162 @@
       wrap.addEventListener("touchcancel", stop);
     }
 
+    // ---- «глаз»: какие страницы таблицы показывать и в каком порядке; на этом устройстве ----
+    var EYE_ICON_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path><circle cx="12" cy="12" r="3"></circle></svg>';
+    var PAGES_KEY = "speakersPages_v1"; // {order: [листы], hidden: {лист: 1}}
+    var HOLD_MS = 350, HOLD_SLOP = 8;
+
+    function loadPages(){
+      var p = null;
+      try{ p = JSON.parse(localStorage.getItem(PAGES_KEY)); }catch(e){}
+      return { order: p && Array.isArray(p.order) ? p.order : [], hidden: p && p.hidden || {} };
+    }
+    function savePages(p){
+      try{ localStorage.setItem(PAGES_KEY, JSON.stringify(p)); }catch(e){}
+    }
+    // все листы таблицы в выбранном порядке; лист, которого в записи ещё нет, встаёт после своего соседа по таблице
+    function orderedPages(t){
+      var res = loadPages().order.filter(function(name){ return t.order.indexOf(name) !== -1; });
+      t.order.forEach(function(name, i){
+        if(res.indexOf(name) === -1) res.splice(i ? res.indexOf(t.order[i - 1]) + 1 : 0, 0, name);
+      });
+      return res;
+    }
+    function visiblePages(t){
+      var hidden = loadPages().hidden;
+      return orderedPages(t).filter(function(name){ return !hidden[name]; });
+    }
+
+    // удержать строку → потянуть: строка переезжает между соседями; отпустили — порядок сохраняется
+    function bindPagesDrag(list, scroller){
+      var row = null, timer = 0, dragging = false, x0 = 0, y0 = 0, y = 0, scrollTimer = 0, justDragged = false;
+      function place(){
+        var rows = Array.prototype.filter.call(list.children, function(el){ return el !== row; });
+        var next = null;
+        for(var i = 0; i < rows.length; i++){
+          var r = rows[i].getBoundingClientRect();
+          if(y < r.top + r.height / 2){ next = rows[i]; break; }
+        }
+        if(row.nextElementSibling !== next) list.insertBefore(row, next);
+      }
+      function autoScroll(){
+        var r = scroller.getBoundingClientRect();
+        var step = y < r.top + 48 ? -8 : y > r.bottom - 80 ? 8 : 0;
+        if(step){ scroller.scrollTop += step; place(); }
+      }
+      function press(target, x, py){
+        release();
+        justDragged = false;
+        row = target.closest ? target.closest(".speakers-page-row") : null;
+        if(!row) return;
+        x0 = x; y0 = y = py;
+        timer = setTimeout(function(){
+          dragging = true;
+          row.classList.add("dragging");
+          scrollTimer = setInterval(autoScroll, 30);
+          try{ if(global.navigator.vibrate) global.navigator.vibrate(30); }catch(e){}
+        }, HOLD_MS);
+      }
+      // true — строку тащат, прокрутку надо отменить
+      function move(x, py){
+        if(!row) return false;
+        y = py;
+        if(dragging){ place(); return true; }
+        if(Math.abs(x - x0) > HOLD_SLOP || Math.abs(py - y0) > HOLD_SLOP) release(); // это прокрутка
+        return false;
+      }
+      function release(){
+        clearTimeout(timer);
+        clearInterval(scrollTimer);
+        if(dragging){
+          justDragged = true;
+          row.classList.remove("dragging");
+          var p = loadPages();
+          p.order = Array.prototype.map.call(list.children, function(el){ return el.getAttribute("data-page"); });
+          savePages(p);
+        }
+        dragging = false;
+        row = null;
+      }
+      list.addEventListener("touchstart", function(e){
+        if(e.touches.length !== 1){ release(); return; }
+        press(e.target, e.touches[0].clientX, e.touches[0].clientY);
+      }, { passive: true });
+      list.addEventListener("touchmove", function(e){
+        if(move(e.touches[0].clientX, e.touches[0].clientY)){
+          if(e.cancelable) e.preventDefault();
+          e.stopPropagation();
+        }
+      }, { passive: false });
+      list.addEventListener("touchend", function(e){
+        if(dragging){ if(e.cancelable) e.preventDefault(); e.stopPropagation(); }
+        release();
+      }, { passive: false });
+      list.addEventListener("touchcancel", release);
+      list.addEventListener("mousedown", function(e){
+        if(e.button !== 0) return;
+        press(e.target, e.clientX, e.clientY);
+        function mm(ev){ if(move(ev.clientX, ev.clientY)) ev.preventDefault(); }
+        function mu(){
+          document.removeEventListener("mousemove", mm);
+          document.removeEventListener("mouseup", mu);
+          release();
+        }
+        document.addEventListener("mousemove", mm);
+        document.addEventListener("mouseup", mu);
+      });
+      // после перетаскивания отпускание не должно переключать галочку
+      list.addEventListener("click", function(e){
+        if(justDragged){ justDragged = false; e.preventDefault(); e.stopPropagation(); }
+      }, true);
+      list.addEventListener("contextmenu", function(e){ e.preventDefault(); e.stopPropagation(); });
+    }
+
+    function openPagesScreen(){
+      var container = document.getElementById("settingsTabContent");
+      if(!container || saving || sharing) return;
+      var t = loadTable();
+      var hidden = loadPages().hidden;
+      var names = t ? orderedPages(t) : [];
+      hideToast();
+      container.innerHTML =
+        '<div class="settings-gear-tab speakers-pages">' +
+          '<h3 class="common-tab-title">Страницы таблицы</h3>' +
+          (names.length
+            ? '<div class="set-card" id="speakersPagesList">' + names.map(function(name){
+                return '<label class="settings-row speakers-page-row" data-page="' + escapeHtml(name) + '">' +
+                  '<span>' + escapeHtml(sheetTitle(name)) + '</span>' +
+                  '<input type="checkbox"' + (hidden[name] ? "" : " checked") + '></label>';
+              }).join("") + '</div>'
+            : '<div class="speakers-empty">Таблицы пока нет. Нажмите «Обновить».</div>') +
+        '</div>' +
+        '<div class="mdeditor-fab-row">' +
+          '<button type="button" class="mdeditor-fab-btn" id="speakersPagesHomeBtn" title="Назад" aria-label="Назад">' + getHomeIcon() + '</button>' +
+        '</div>';
+      container.scrollTop = 0;
+
+      // «назад» (системное и «домик») возвращает к таблице; если экран уже сменили, шаг пропускается
+      function back(){
+        if(document.querySelector("#settingsTabContent .speakers-pages")) renderSettingsTabSpeakers();
+      }
+      if(global.AppNav) global.AppNav.push(back);
+      document.getElementById("speakersPagesHomeBtn").addEventListener("click", function(){
+        if(global.AppNav && global.AppNav.top() === back) global.history.back();
+        else renderSettingsTabSpeakers();
+      });
+
+      var list = document.getElementById("speakersPagesList");
+      if(!list) return;
+      list.addEventListener("change", function(e){
+        var row = e.target.closest(".speakers-page-row");
+        var p = loadPages();
+        if(e.target.checked) delete p.hidden[row.getAttribute("data-page")];
+        else p.hidden[row.getAttribute("data-page")] = 1;
+        savePages(p);
+      });
+      bindPagesDrag(list, container);
+    }
+
     // keepScroll — перерисовка после обновления: остаёмся на том же листе и месте таблицы
     function renderSettingsTabSpeakers(keepScroll){
       var container = document.getElementById("settingsTabContent");
@@ -1008,22 +1167,25 @@
       var top = oldWrap ? oldWrap.scrollTop : 0, left = oldWrap ? oldWrap.scrollLeft : 0;
       var oldBar = document.getElementById("speakersSheets");
       var barLeft = oldBar ? oldBar.scrollLeft : 0;
-      if(t && t.order.indexOf(speakersSheet) === -1) speakersSheet = t.order[0];
+      var pages = t ? visiblePages(t) : [];
+      if(pages.indexOf(speakersSheet) === -1){ speakersSheet = pages[0] || ""; top = left = 0; }
 
       // таблица занимает всю вкладку; оба ряда кнопок плавают над ней
       container.innerHTML =
         '<div class="speakers-tab' + (selecting ? " selecting" : "") + '">' +
           '<div class="speakers-pull"><div class="speakers-pull-icon" id="speakersPull">' + PULL_ICON_SVG + '</div></div>' +
           '<div class="speakers-table-wrap" id="speakersTableWrap">' +
-            (t ? tableHtml(t.sheets[speakersSheet] || [])
-               : '<div class="speakers-empty">Таблицы пока нет. Нажмите «Обновить».</div>') +
+            (!t ? '<div class="speakers-empty">Таблицы пока нет. Нажмите «Обновить».</div>'
+               : pages.length ? tableHtml(t.sheets[speakersSheet] || [])
+               : '<div class="speakers-empty">Все страницы выключены. Включите их кнопкой с глазом.</div>') +
           '</div>' +
           '<div class="speakers-bar">' +
-            (t ? '<div class="speakers-sheets" id="speakersSheets">' + t.order.map(function(name, i){
+            (t ? '<div class="speakers-sheets" id="speakersSheets">' + pages.map(function(name, i){
               return '<button type="button" class="mdeditor-fab-btn speakers-sheet-btn' + (name === speakersSheet ? " pressed" : "") +
                 '" data-sheet="' + i + '">' + escapeHtml(sheetButtonText(name)) + '</button>';
             }).join("") + '</div>' : "") +
             '<div class="speakers-actions">' +
+              '<button type="button" id="speakersPagesBtn" class="mdeditor-fab-btn" title="Страницы таблицы" aria-label="Страницы таблицы">' + EYE_ICON_SVG + '</button>' +
               '<button type="button" id="workbooksRunBtn" class="workbooks-run-btn">Обновить</button>' +
               '<button type="button" id="speakersSelectBtn" class="workbooks-run-btn">Выбрать</button>' +
               '<button type="button" id="speakersShareBtn" class="mdeditor-fab-btn" title="Поделиться" aria-label="Поделиться" disabled>' + SHARE_ICON_SVG + '</button>' +
@@ -1043,7 +1205,7 @@
         bar.scrollLeft = barLeft;
         Array.prototype.forEach.call(bar.querySelectorAll("[data-sheet]"), function(btn){
           btn.addEventListener("click", function(){
-            speakersSheet = t.order[Number(btn.getAttribute("data-sheet"))];
+            speakersSheet = pages[Number(btn.getAttribute("data-sheet"))];
             renderSettingsTabSpeakers();
           });
         });
@@ -1053,6 +1215,7 @@
       wrap.scrollLeft = left;
       document.getElementById("workbooksRunBtn").addEventListener("click", function(){ runFetchAll(loadLinks()); });
       document.getElementById("speakersShareBtn").addEventListener("click", shareSelected);
+      document.getElementById("speakersPagesBtn").addEventListener("click", openPagesScreen);
       document.getElementById("speakersSelectBtn").addEventListener("click", onSelectButton);
       wrap.addEventListener("click", onHeadClick);
       wrap.addEventListener("click", onTableClick);

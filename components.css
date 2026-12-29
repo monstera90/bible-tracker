@@ -1,5 +1,7 @@
 /* ===========================================================================
    components.css
+   Версия: 34.4 (29.12) — «Выступающие»: кнопка с глазом и экран «Страницы таблицы» (.speakers-page-row).
+   Откат: components.css 34.3.
    Версия: 34.3 (29.12) — «Выступающие»: левый язычок первого столбца (.speakers-col-handle.left); уведомление может
    быть уже окна (box-sizing). Откат: components.css 34.2 и workbooks.js 4.10.
    Версия: 34.2 (29.12) — уведомление вкладок графиков и «Выступающих» в верхней части окна (.workbooks-toast, в конце
@@ -6035,6 +6037,16 @@ html.lt-italic .year-day-note-view *{ font-style:italic !important; }
 .speakers-empty{ padding:24px 0; text-align:center; color:var(--ink-soft); }
 .speakers-actions > .mdeditor-fab-btn{ width:var(--fab-size, 30px); height:var(--fab-size, 30px); flex:0 0 auto; }
 .speakers-actions > .workbooks-run-btn.pressed{ background:var(--wood-dark); }
+/* глаз всегда одного цвета: ни наведение, ни нажатие, ни фокус его не подсвечивают */
+.speakers-actions > #speakersPagesBtn:hover, .speakers-actions > #speakersPagesBtn:active,
+.speakers-actions > #speakersPagesBtn:focus{ background:var(--popup-bg,#fffef8); color:var(--wood); filter:none; }
+#speakersPagesBtn{ -webkit-tap-highlight-color:transparent; }
+/* экран «Страницы таблицы»: строку можно удержать и перетащить */
+.speakers-pages{ padding-bottom:calc(var(--fab-size, 30px) + var(--fab-gap, 8px) * 3); }
+.speakers-page-row{ cursor:pointer; -webkit-user-select:none; user-select:none; -webkit-touch-callout:none;
+  -webkit-tap-highlight-color:transparent; }
+.speakers-page-row.dragging{ position:relative; z-index:2; cursor:grabbing; background:var(--parchment-dark);
+  box-shadow:0 3px 10px rgba(0,0,0,.3); }
 .speakers-tab.selecting .speakers-table tbody tr{ cursor:pointer; }
 .speakers-table td.marked{ background:var(--wood); color:var(--parchment); }
 
