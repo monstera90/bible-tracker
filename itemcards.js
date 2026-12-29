@@ -1,5 +1,6 @@
 /* ===========================================================================
    itemcards.js
+   Версия: 67.2 (29.12) — смартфон: значки стоят постоянно в самом верху боковой полосы, а не над верхней вкладкой. Откат: itemcards.js 67.1, tabscroll.js 2.2, sw.js v0.39.818.
    Версия: 67.1 (29.12) — значки над боковым рядом выглядят так же, как в Windows: без каймы и тени, черта цвета темы. Откат: itemcards.js 67.0, sw.js v0.39.817.
    Версия: 67.0 (29.12) — Android-смартфон (узкий или низкий экран): значки заряда и кнопка звука стоят столбиком над боковым рядом вкладок, через одно пустое место от верхней; длинный ряд уступает им место и листается (tabscroll.js 2.2). Откат: itemcards.js 66.0, tabscroll.js 2.1, sw.js v0.39.816.
    Версия: 66.0 (29.12) — пробное: на вкладках «Claude» и «Интернет» нажатие на наушники включает вывод звука страницы в динамик через захват (AudioCapture.kt, Android 10+, новый APK). Откат: itemcards.js 65.0, sw.js v0.39.815.
@@ -197,29 +198,21 @@ function readBattery(done){
     if(window.TabScroll && window.TabScroll.refresh) window.TabScroll.refresh();
   }
   window.LtBatteryDock = { reserve: function(){ return reserved; } };
-  // смартфон: столбик над боковым рядом, между ним и верхней вкладкой — одно пустое место
-  function placeAboveSide(overlay, total){
+  // смартфон: столбик в самом верху боковой полосы, на постоянном месте (как значки в Windows — в своём углу).
+  // Пустое место в одну вкладку под ним — только наименьший зазор: дальше ряд листается (tabscroll.js)
+  function placeTopSide(overlay, total, viewTop){
     var sel = "#settingsTabs .settings-tab, #settingsTabsSet2 .settings-tab";
     if(overlay.classList.contains("claude-agents-side")) sel += ", #claudeSubTabs .claude-sub-tab";
-    var tab = null, top = null;
-    Array.prototype.forEach.call(document.querySelectorAll(sel), function(el){
-      if(el.classList.contains("lt-ts-off")) return;
-      var r = shown(el);
-      if(r && (!tab || r.top < tab.top)){ tab = r; top = el; }
-    });
-    var frame = overlay.querySelector(".settings-modal-frame");
-    if(!frame) return hide();
-    reserve(total);
-    // высота вкладки без сжатия у краёв листаемого ряда
-    var len = (top && top.offsetHeight) || 45, gap = 1;
-    var full = window.TabScroll && window.TabScroll.fullTop ? window.TabScroll.fullTop() : null;
-    var from = full !== null ? full : (tab ? tab.top : frame.getBoundingClientRect().bottom);
+    var tab = null;
+    Array.prototype.some.call(document.querySelectorAll(sel), function(el){ tab = shown(el); return !!tab; });
+    var edgeTop = 4;
+    reserve(total + edgeTop);
     var width = document.documentElement.clientWidth;
     var lefty = document.documentElement.classList.contains("lefty");
     var center = tab ? (Math.max(tab.left, 0) + Math.min(tab.right, width)) / 2 : (lefty ? 17.5 : width - 17.5);
     box.style.display = "flex";
     box.style.left = Math.round(center - 29 / 2) + "px";
-    box.style.top = Math.round(Math.max(0, from - len - 2 * gap - total)) + "px";
+    box.style.top = Math.round(Math.max(0, viewTop) + edgeTop) + "px";
   }
   function layout(){
     var overlay = document.getElementById("settingsModalOverlay");
@@ -256,7 +249,7 @@ function readBattery(done){
     // левый нижний угол, всегда в полосе под окном; если там вкладки или кнопка-язычок (режим левши, длинный ряд) — встаём правее них
     var total = devs.length * size + Math.max(devs.length - 1, 0) * gap;
     if(sound) total += size + (devs.length ? 2 * gap + 8 : 0); // 8 — черта с отступами
-    if(column) return placeAboveSide(overlay, total); // total одинаков по длине и в ряд, и в столбик
+    if(column) return placeTopSide(overlay, total, overlay.querySelector(".settings-modal-box").getBoundingClientRect().top); // total одинаков по длине и в ряд, и в столбик
     var top = document.documentElement.clientHeight - size - bottomGap;
     var view = overlay.querySelector(".settings-modal-box");
     if(view && view.getBoundingClientRect().bottom > top) return hide(); // окно занимает угол (например, открыта клавиатура)
