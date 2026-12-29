@@ -1,4 +1,5 @@
 package com.app.lifetracker
+// Версия: 18.0 (29.12) — листание у краёв карточки (привычки, будильники и остальные группы, задачи, события) мгновенное: адаптер стопки больше не пересоздаётся, перезагружаются только данные ([redrawFaces]); декодированные PNG лиц держатся в памяти ([decodeCached]); анимация запуска окна при нажатии отключена. Откат: QrWidgets.kt 17.8.
 // Версия: 17.8 (14.12) — у карточки стопки новый признак [Card.diary] (карточка «Мой дневник», поле `diary` от страницы): вместе с `last` (сегодняшний день, если на экране «Сегодня» есть запись дневника) прячет карточку в виджете ([QrPriority.isShown]). Откат: QrWidgets.kt 17.7.
 // Версия: 17.7 (10.12) — планшеты (наименьшая сторона экрана ≥ 600 dp, Xiaomi Pad и т. п.): карточка не заполняла слот — картинка лица в StackView не шире своей же ширины в пикселях (480), а слот планшета больше, поэтому передняя карточка была меньше слота, а из-за неё торчали задние. Теперь на больших экранах стопка берёт `layout/qr_widget_item_large.xml` (у картинки огромный `minWidth/minHeight`: ImageView всегда занимает всё, что отдал StackView, независимо от размера bitmap), поля вокруг карточки считаются точнее (допуск по пропорции 2 %, а не 8 %, иначе лицо растягивалось), радиус контура обрезки растёт до 36 dp (контур по-прежнему должен совпадать со скруглением лица, иначе из-под прозрачных углов выглядывают задние карточки). Телефоны: раскладка, допуск 8 % и предел радиуса 26 dp прежние. Привычки как обычные карточки (`habit`) тоже прячутся, если отмечены в приложении (поле `last`). Откат: QrWidgets.kt 17.6.
 // Версия: 17.6 (02.12) — таймеры из заметок («Таймеры из заметок», [QrPriority.NTIMER_SLOT_KEY]) теперь включаются своей галочкой «Отображать таймеры, которые были запущены в заметках» (`noteTimers` в JSON страницы → [Cfg.noteTimers]), а не галочкой «Отображать таймеры» ([Cfg.timers]); обе работают независимо ([Cfg.anyTimers] — «есть хоть одна из двух»: расписание перерисовок, группы). Откат: QrWidgets.kt 17.5.
@@ -674,6 +675,17 @@ private const val K_LASTOPEN = "lastopen"   // id виджета констру�
         ask
     }
 
+    /** Декодированные PNG лиц (до 12 МБ): при листании заново читается только изменившийся файл. Картинки из кэша не изменять и не перерабатывать. */
+    private val faceCache = object : android.util.LruCache<String, Bitmap>(12 * 1024 * 1024) {
+        override fun sizeOf(key: String, value: Bitmap): Int = value.byteCount
+    }
+
+    private fun decodeCached(f: File): Bitmap? {
+        val key = f.path + "|" + f.lastModified() + "|" + f.length()
+        faceCache.get(key)?.let { return it }
+        return BitmapFactory.decodeFile(f.path)?.also { faceCache.put(key, it) }
+    }
+
     fun bitmapFor(ctx: Context, c: Card): Bitmap {
         if (c.key == QrRpe.KEY) return QrRpe.render(ctx, c.color)
         if (c.key == QrMood.KEY) return QrMood.render(ctx, c.color)
@@ -687,7 +699,7 @@ private const val K_LASTOPEN = "lastopen"   // id виджета констру�
             val on = File(imgDir(ctx), c.key + "_on.png")
             if (on.exists()) {
                 try {
-                    BitmapFactory.decodeFile(on.path)?.let { return it }
+                    decodeCached(on)?.let { return it }
                 } catch (e: Throwable) {
                     // не хватило памяти или файл повреждён — обычное лицо ниже
                 }
@@ -698,7 +710,7 @@ private const val K_LASTOPEN = "lastopen"   // id виджета констру�
         if (c.dyn == "book" || c.dyn == "note") diagFace(c, f)
         if (f.exists()) {
             try {
-                BitmapFactory.decodeFile(f.path)?.let { return normalizeFace(it) }
+                decodeCached(f)?.let { return normalizeFace(it) }
             } catch (e: Throwable) {
                 // не хватило памяти или файл повреждён — запасная картинка ниже
             }
@@ -746,7 +758,7 @@ private const val K_LASTOPEN = "lastopen"   // id виджета констру�
             val f = File(imgDir(ctx), "$name.png")
             if (!f.exists()) continue
             try {
-                BitmapFactory.decodeFile(f.path)?.let { return it }
+                decodeCached(f)?.let { return it }
             } catch (e: Throwable) {
                 // не хватило памяти или файл повреждён — пробуем вторую картинку
             }
@@ -913,7 +925,7 @@ private const val K_LASTOPEN = "lastopen"   // id виджета констру�
         val to = (pos.first + dir).coerceIn(0, Math.max(0, pos.second - 1))
         if (pos.second == 0 || to == pos.first) return
         saveRowIndex(app, K_EVIDX, cfg.id, to)
-        refreshAll(app)
+        redrawFaces(app, cfg.id)
     }
 
     private fun saveRowIndex(app: Context, key: String, cfgId: String, to: Int) {
@@ -944,7 +956,7 @@ private const val K_LASTOPEN = "lastopen"   // id виджета констру�
         val to = (pos.first + dir).coerceIn(0, Math.max(0, pos.second - 1))
         if (pos.second == 0 || to == pos.first) return
         saveRowIndex(app, K_TKIDX, cfg.id, to)
-        refreshAll(app)
+        redrawFaces(app, cfg.id)
     }
 
     /**
@@ -1151,11 +1163,9 @@ private const val K_LASTOPEN = "lastopen"   // id виджета констру�
         if (to == view.index) return
         if (slotKey == QrPriority.BOOK_SLOT_KEY || slotKey == QrPriority.PROGRESS_SLOT_KEY) rememberPage(app, cfg.id, slotKey, g.items[to].key) // «Книги»/«Прогресс»: страница запоминается насовсем
         else saveGroupPick(app, cfg.id, slotKey, g.items[to].key)
-        // Нажатие у края — это перерисовка карточки, но НЕ «тихая»: обычный refreshAll только перезагружает данные у уже смахнутого StackView, и после этого
-        // обратное смахивание к первой карточке оставляло стопку в сдвинутом положении (карточка «Будильник» съезжала). Поэтому — то же, что после двойного нажатия
-        // на привычку: адаптер пересоздаётся одним полным обновлением и стопка встаёт на ту же карточку-группу (pinSlot → slotPosition в update), наверх не прыгает.
+        // Быстрый путь: меняется только лицо карточки. Пересоздание адаптера (как было с 15.3) занимало заметное время на каждое нажатие; pinSlot нужен на случай, если оно всё же понадобится.
         pinSlot(cfg.id, slotKey)
-        refreshAll(app, false, false, setOf(cfg.id))
+        redrawFaces(app, cfg.id)
     }
 
     /** Нажатие у края карточки «Привычки» (ScanActivity шлёт `habnav` с ключом карточки; так же приходит и нажатие у края «Будильников»): см. [groupNav]. */
@@ -1651,9 +1661,11 @@ private const val K_LASTOPEN = "lastopen"   // id виджета констру�
     }
 
     /** Фабрика загрузила карточки виджета [widgetId]: запоминаем порядок слотов, который сейчас показан (его замораживает [freeze]). */
-    fun noteShown(widgetId: Int, cards: List<Card>) {
+    fun noteShown(widgetId: Int, cards: List<Card>, ctx: Context? = null) {
         if (widgetId < 0) return
-        synchronized(motionLock) { shownSlots[widgetId] = cards.map { slotOf(it) } }
+        val slots = cards.map { slotOf(it) }
+        synchronized(motionLock) { shownSlots[widgetId] = slots }
+        if (ctx != null) prefs(ctx).edit().putString("shown_" + widgetId, slots.joinToString("\n")).apply()
     }
 
     // ---------- обновление ----------
@@ -1749,7 +1761,7 @@ private const val K_LASTOPEN = "lastopen"   // id виджета констру�
         val tpl = Intent(app, ScanActivity::class.java)
         tpl.action = ScanActivity.ACTION_SCAN_CODE
         tpl.putExtra("tok", token(app))
-        tpl.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        tpl.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION)
         val flags = PendingIntent.FLAG_UPDATE_CURRENT or (if (Build.VERSION.SDK_INT >= 31) PendingIntent.FLAG_MUTABLE else 0)
         rv.setPendingIntentTemplate(R.id.qr_stack, PendingIntent.getActivity(app, id, tpl, flags))
 
@@ -1769,7 +1781,7 @@ private const val K_LASTOPEN = "lastopen"   // id виджета констру�
         dotsOn.remove(id)
         // Адаптер пересоздан под ЭТОТ порядок: записываем его сразу, не дожидаясь загрузки фабрики ([noteShown] перезапишет тем же). Иначе пока новый адаптер грузится,
         // следующее обновление сверяет план со СТАРЫМ показанным порядком, видит «расхождение» и пересоздаёт адаптер снова — загрузка начинается сначала, стопка не отвечает.
-        if (doRebuild && cfg != null) noteShown(id, order(app, cfg, id).cards)
+        if (doRebuild && cfg != null) noteShown(id, order(app, cfg, id).cards, app)
         mgr.updateAppWidget(id, rv)
         mgr.notifyAppWidgetViewDataChanged(id, R.id.qr_stack)
     }
@@ -1875,6 +1887,35 @@ private const val K_LASTOPEN = "lastopen"   // id виджета констру�
         }
         scheduleAll(app, ids, forceAlarms)
     }
+
+    /**
+     * Мгновенная перерисовка после нажатия у края: виджетам набора [cfgId] только перезагружаются данные (фабрика и стопка остаются прежними, положение не меняется).
+     * Если состав или порядок карточек отличается от показанного, кэш стопки недействителен — тогда обычное пересоздание. Сроки (возврат выбранного элемента) взводятся после перерисовки.
+     */
+    private fun redrawFaces(app: Context, cfgId: String) {
+        val mgr = AppWidgetManager.getInstance(app)
+        val ids = mgr.getAppWidgetIds(ComponentName(app, QrWidgetProvider::class.java))
+        for (id in ids) {
+            try {
+                val cfg = cfgFor(app, id) ?: continue
+                if (cfg.id != cfgId) continue
+                val shown = synchronized(motionLock) { shownSlots[id] } ?: savedShown(app, id)
+                if (shown != null && shown == order(app, cfg, id).cards.map { slotOf(it) }) {
+                    suppressSwipe(id) // перезагрузка данных — не смахивание
+                    mgr.notifyAppWidgetViewDataChanged(id, R.id.qr_stack)
+                } else update(app, mgr, id, false, true)
+            } catch (e: Exception) {
+                // один сбойный виджет не мешает остальным
+            }
+        }
+        main.post {
+            try { scheduleAll(app, ids, false) } catch (e: Exception) { Log.e("QrWidgets", "schedule: " + e) }
+        }
+    }
+
+    /** Показанный порядок слотов, переживающий выгрузку процесса (пишет [noteShown]); null — неизвестен. */
+    private fun savedShown(app: Context, id: Int): List<String>? =
+        prefs(app).getString("shown_" + id, null)?.split("\n")
 
     /** Будильник карточки заведён, выключен или отзвонил: если в виджетах есть карточка-будильник, перерисовываем их (лицо «Заведён» меняется). */
     fun onAlarmsChanged(ctx: Context) {
