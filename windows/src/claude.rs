@@ -1,3 +1,4 @@
+// Версия: 2.2 (29.12)
 // Версия: 2.1 (24.12) — без белой вспышки в тёмной теме: фон WebView сайта берёт цвет темы. Откат: claude.rs 2.0.
 // Версия: 2.0 (24.12) — круговое меню при выделении текста на вкладках Claude (sitemenu.rs). Откат: claude.rs 1.11, usertabs.rs 1.6, main.rs 2.1.
 // Версия: 1.11 (24.12) — исправлены два теста, отставшие от 1.9 (claudeAttachRepo теперь есть в мосте): из-за них падала сборка. Откат: claude.rs 1.10.
@@ -1278,6 +1279,7 @@ impl Panel {
             // Щипок тачпада и Ctrl+колесо масштабируют страницу (как на «Столе»): без этого wry выключает масштаб WebView2.
             .with_hotkeys_zoom(true)
             .with_initialization_script(&auto_init_script())
+            .with_initialization_script(crate::usertabs::PULL_SCRIPT)
             .with_initialization_script(holes::NO_SCROLLBAR_SCRIPT)
             .with_initialization_script(holes::FILL_BACKGROUND_SCRIPT)
             .with_background_color(crate::bridge::page_background())
