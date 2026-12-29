@@ -1,6 +1,7 @@
 /* ===========================================================================
    taskfiles.js
    Файлы, прикреплённые к задачам и заметкам: видео и любые другие (архивы, документы, звук и т.д.).
+   Версия: 7.4 (29.12) — Windows: файл больше 32 МБ читался не целиком («файл прочитан не полностью», кнопка «Т» и др.): `rangeBytes` дочитывает остаток. Откат: taskfiles.js 7.3.
    Версия: (24.12) — видео из заметок и задач на плавающем острове Windows (islandBridge). Откат: прежний taskfiles.js.
    Версия: 7.3 (28.12) — кнопка «+30» (вперёд на 30 с) в плеере карточки (файл и ссылка), перед «На весь экран». Откат: taskfiles.js 7.2.
    Версия: 7.2 (25.12) — развёрнутый ролик по ссылке, рамка которого пропала из карточки без «стоп», возвращается стоп-кадром при следующем проходе `hydrate`. Откат: taskfiles.js 7.1.
@@ -257,16 +258,28 @@
   // Файл из папки приложения: похож на File (name, size, type, slice, arrayBuffer, text), но читается кусками по адресу ./__tf/<id>/<имя> —
   // в память целиком не загружается. `__url` у целого файла — тот самый адрес для <video>/<audio>/<img> (у куска его нет).
   function nativeUrl(id, name) { return global.location.origin + "/__tf/" + encodeURIComponent(id) + "/" + encodeURIComponent(name); }
+  // Оболочка вправе отдать за раз меньше, чем просили (Windows — не больше 32 МБ за ответ, MAX_CHUNK в windows/src/taskfiles.rs):
+  // остаток дочитываем следующими запросами.
   function rangeBytes(url, start, endExcl) {
     if (endExcl <= start) return Promise.resolve(new ArrayBuffer(0));
-    return fetch(url, { headers: { Range: "bytes=" + start + "-" + (endExcl - 1) }, cache: "no-store" }).then(function (r) {
-      if (r.status !== 206 && r.status !== 200) throw new Error("файл не прочитался (код " + r.status + ")");
-      return r.arrayBuffer().then(function (buf) {
-        if (r.status === 200 && (start > 0 || buf.byteLength > endExcl - start)) buf = buf.slice(start, endExcl); // сервер отдал целиком
-        if (buf.byteLength !== endExcl - start) throw new Error("файл прочитан не полностью");
-        return buf;
+    var total = endExcl - start, out = null, done = 0;
+    function step() {
+      var from = start + done;
+      return fetch(url, { headers: { Range: "bytes=" + from + "-" + (endExcl - 1) }, cache: "no-store" }).then(function (r) {
+        if (r.status !== 206 && r.status !== 200) throw new Error("файл не прочитался (код " + r.status + ")");
+        return r.arrayBuffer().then(function (buf) {
+          if (r.status === 200 && (from > 0 || buf.byteLength > endExcl - from)) buf = buf.slice(from, endExcl); // сервер отдал целиком
+          var got = buf.byteLength;
+          if (!got || got > total - done) throw new Error("файл прочитан не полностью");
+          if (!done && got === total) return buf; // всё пришло одним ответом — без лишней копии
+          if (!out) out = new Uint8Array(total);
+          out.set(new Uint8Array(buf), done);
+          done += got;
+          return done < total ? step() : out.buffer;
+        });
       });
-    });
+    }
+    return step();
   }
   function NativeFile(e, start, end) {
     this.__native = true;
