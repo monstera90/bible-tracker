@@ -1,5 +1,6 @@
 /* ===========================================================================
    cardscan.js
+   Версия: 6.2 (29.12) — код «+ к расстоянию» `lt://v1/climb/km/<км>`. Откат: cardscan.js 6.1.
    Версия: 6.1 (30.11) — `parseCode` узнаёт QR «Общего таймера» `lt://v1/stimer/<секунды>[/<название>]` → `{kind:"timer", seconds, title, shared:true}` (остальное — как у обычного таймера). Откат: cardscan.js 6.0.
    Версия: 6.0 (11.11)
    Версия: 3.1 (26.10) — удержание кода вдвое короче (`HOLD_MIN_MS` 125, `HOLD_EDGE_MS` 300, `HOLD_SIDE_EFFECT_MS` 250, `EXCEED_PENALTY_MS` 75); в действиях «музыка» комбо-кода появилось поле `hp` («наушники обязательны», пятый элемент `["m"|"f", id, цикл, громкость, 1]`, при 0 не пишется). Откат: cardscan.js 3.0.
@@ -60,6 +61,7 @@ var CLIMB_PREFIX = "lt://v1/climb/";   // «+ к высоте»: метры в �
   //   {kind:"alarm", hour, minute, every, times, title} — будильник, зашитый в код (lt://v1/alarm/<ЧЧММ>[,<5|15|30>,<1..4>][/<название>])
   //   {kind:"weather", lat, lon, title} — погода города, зашитая в код (lt://v1/weather/<широта>,<долгота>[/<название>])
   //   {kind:"climb", meters} — «+ к высоте», метры зашиты в код (lt://v1/climb/<метры 1…9999>)
+  //   {kind:"climb", dist} — «+ к расстоянию», dist в метрах (lt://v1/climb/km/<км 0.1…999.9>)
   //   {kind:"habit", id, title} — привычка с названием в коде (lt://v1/habit/<id>/<название>)
   //   {kind:"combo", acts} — «Комбинированный»: до 10 действий в самом коде (lt://v1/combo/<JSON>, см. comboCode/parseCombo)
   //   {kind:"task", tab, tag, text} — задача, зашитая в код (lt://v1/task/<ключ вкладки>[#<тег>]/<текст>)
@@ -225,6 +227,8 @@ var CLIMB_PREFIX = "lt://v1/climb/";   // «+ к высоте»: метры в �
     }
     if(t.indexOf(CLIMB_PREFIX) === 0){
       // «+ к высоте»: метры в самом коде (целое 1…9999) — карточка на устройстве не нужна
+      var ck = /^km\/(\d{1,3}(?:\.\d)?)(?:\/[\s\S]*)?$/.exec(t.slice(CLIMB_PREFIX.length));
+      if(ck && Number(ck[1]) > 0) return { kind: "climb", dist: Math.round(Number(ck[1]) * 10) * 100 };
       var cm = /^(\d{1,4})(?:\/[\s\S]*)?$/.exec(t.slice(CLIMB_PREFIX.length));
       var cmeters = cm ? parseInt(cm[1], 10) : 0;
       if(cmeters >= 1 && cmeters <= 9999) return { kind: "climb", meters: cmeters };

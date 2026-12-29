@@ -1,5 +1,6 @@
 /* ===========================================================================
    itemcards.js
+   Версия: 67.6 (29.12) — карточка «+ к высоте / + к расстоянию»: в форме выбор «Высота, м» или «Расстояние, км» (один знак после запятой). Откат: itemcards.js 67.5, cardscan.js 6.1, workouts.js 17.1.
    Версия: 67.5 (29.12) — смартфон: значки заряда и кнопка звука видны только на вкладках с боковым рядом; окно во всю ширину (ряд перенесён вниз или его нет) — скрыты. Откат: itemcards.js 67.4, sw.js v0.39.821.
    Версия: 67.4 (29.12) — значки наушников и переключения звука появляются одновременно: наушники проверяются раз в 0,5 с, при подключении заряд читается сразу; пока заряд неизвестен — пустое кольцо. Откат: itemcards.js 67.3, sw.js v0.39.820.
    Версия: 67.3 (29.12) — значки крупнее (31 px), отступы до окна и до края экрана одинаковые: на смартфоне по ширине боковой полосы, на большом экране по 3 px. Откат: itemcards.js 67.2, sw.js v0.39.819.
@@ -386,6 +387,7 @@ window.initItemCardsModule = function(deps){
   var HABIT_PREFIX = "lt://v1/habit/";
 var CLIMB_PREFIX = "lt://v1/climb/";   // «+ к высоте»: метры в самом коде
 var CLIMB_MAX = 9999;                  // метров за один раз
+var CLIMB_DIST_MAX = 999900;           // «+ к расстоянию»: метров за один раз (999,9 км), шаг 100 м
 var PENDING_CLIMB_KEY = "pendingScanClimb_v1"; // очередь «окно ярлыка → приложение» для «+ к высоте» (тот же localStorage)
   var TASK_PREFIX = "lt://v1/task/";
   var TASK_TEXT_MAX = 80; // текст задачи в коде: длиннее — код плотнее и хуже читается на малой наклейке (на карточке и в PDF показывается только начало)
@@ -448,6 +450,7 @@ var PENDING_CLIMB_KEY = "pendingScanClimb_v1"; // очередь «окно яр
       return TASK_PREFIX + c.icon + (tg ? "#" + tg : "") + "/" + taskText(c.title);
     }
     if(c && c.type === "climb" && climbMeters(c)) return CLIMB_PREFIX + climbMeters(c) + colorTail(c); // «+ к высоте»: метры в самом коде
+    if(c && c.type === "climb" && climbDist(c)) return CLIMB_PREFIX + "km/" + (climbDist(c) / 1000) + colorTail(c); // «+ к расстоянию»: километры в самом коде
     if(c && c.type === "combo"){ // «Комбинированный»: все действия в самом коде
       var cacts = comboActs(c);
       if(cacts.length) return window.CardScan.comboCode(cacts);
@@ -801,8 +804,12 @@ var PENDING_CLIMB_KEY = "pendingScanClimb_v1"; // очередь «окно яр
   function isSingletonCard(c){ return !!c && (c.type === "datenote" || c.type === "reminder"); }
   // «+ к высоте»: метры карточки (целое 1…CLIMB_MAX), 0 — не задано
   function climbMeters(c){ var n = Math.floor(Number(c && c.meters) || 0); return n >= 1 && n <= CLIMB_MAX ? n : 0; }
+  // «+ к расстоянию»: расстояние карточки в метрах (кратно 100 м), 0 — карточка не про расстояние
+  function climbDist(c){ var n = Math.round(Number(c && c.dist) || 0); return n >= 100 && n <= CLIMB_DIST_MAX && n % 100 === 0 ? n : 0; }
+  function kmText(m){ return String(Math.round(m / 100) / 10).replace(".", ",") + " км"; }
+  function climbLabel(c){ return "+ " + (climbDist(c) ? kmText(climbDist(c)) : climbMeters(c) + " м"); }
   function cardTitle(c){
-    if(c.type === "climb") return c.title || ("+ " + climbMeters(c) + " м");
+    if(c.type === "climb") return c.title || climbLabel(c);
     if(c.type === "datenote") return DATENOTE_TITLE;
     if(c.type === "reminder") return REMINDER_TITLE;
     if(isBatteryType(c.type)) return BATTERY_TITLES[c.type];
@@ -886,7 +893,7 @@ var PENDING_CLIMB_KEY = "pendingScanClimb_v1"; // очередь «окно яр
     };
     if(r.type === "task") o.tag = taskTag(r.tag);
     if(r.type === "combo") o.acts = comboActsForCloud(r.acts);
-    if(r.type === "climb") o.meters = climbMeters(r);
+    if(r.type === "climb"){ if(climbDist(r)) o.dist = climbDist(r); else o.meters = climbMeters(r); }
     if(r.hidden) o.hidden = 1; // «скрыть» — общий признак карточки любого типа
     if(r.fav) o.fav = 1; // «избранное» — тоже общий признак
     if(r.type === "timer" && r.noIsland) o.noIsland = 1; // скрытый таймер: без острова и уведомления «идёт»
@@ -1135,7 +1142,7 @@ var PENDING_CLIMB_KEY = "pendingScanClimb_v1"; // очередь «окно яр
     { key: "pomodoro", label: "Помодоро" },
     { key: "alarm", label: "Будильники" },
     { key: "weather", label: "Погода" },
-    { key: "climb", label: "К высоте" },
+    { key: "climb", label: "К высоте / расстоянию" },
     { key: "item", label: "Предметы" },
     { key: "task", label: "Задачи" },
     { key: "habit", label: "Привычки" },
@@ -1467,10 +1474,10 @@ var PENDING_CLIMB_KEY = "pendingScanClimb_v1"; // очередь «окно яр
       return '<div class="item-card-icon">' + iconSvg(c.icon || "weather") + '</div>' +
         '<div class="item-card-title"></div>'; // погода показывается нажатием на саму карточку
     }
-    if(c.type === "climb"){ // значок горы с плюсом, название и «+ N м»
+    if(c.type === "climb"){ // значок горы с плюсом, название и «+ N м» или «+ N км»
       return '<div class="item-card-icon">' + iconSvg(c.icon || "climb") + '</div>' +
         '<div class="item-card-title"></div>' +
-        '<div class="item-card-date">+ ' + climbMeters(c) + ' м</div>';
+        '<div class="item-card-date">' + climbLabel(c) + '</div>';
     }
     if(c.type === "combo"){ // значок «слои», название и число действий (запуск — нажатием на карточку)
       return '<div class="item-card-icon">' + iconSvg("combo") + '</div>' +
@@ -1521,7 +1528,7 @@ var PENDING_CLIMB_KEY = "pendingScanClimb_v1"; // очередь «окно яр
       '<button type="button" class="workbooks-run-btn" data-type="pomodoro">Помодоро</button>' +
       '<button type="button" class="workbooks-run-btn" data-type="alarm">Будильник</button>' +
       '<button type="button" class="workbooks-run-btn" data-type="weather">Погода</button>' +
-      '<button type="button" class="workbooks-run-btn" data-type="climb">+ к высоте</button>' +
+      '<button type="button" class="workbooks-run-btn" data-type="climb">+ к высоте / + к расстоянию</button>' +
       '<button type="button" class="workbooks-run-btn" data-type="combo">Комбинированный</button>' +
       '<button type="button" class="workbooks-run-btn" data-type="item">Предмет</button>' +
       '<button type="button" class="workbooks-run-btn" data-type="task">Создавать задачу</button>' +
@@ -2339,7 +2346,7 @@ var PENDING_CLIMB_KEY = "pendingScanClimb_v1"; // очередь «окно яр
   }
 
   // ---------- форма создания / правки ----------
-  var TYPE_LABEL = { battery: "Заряд аккумулятора", battery2: "Заряд устройств", timer: "Таймер", pomodoro: "Помодоро", alarm: "Будильник", weather: "Погода", climb: "+ к высоте", htimer: "Скрытый таймер", stimer: "Общий таймер", item: "Предмет", task: "Создавать задачу", habit: "Привычка", datenote: DATENOTE_TITLE, reminder: REMINDER_TITLE, remind: "Напоминание", combo: "Комбинированный" };
+  var TYPE_LABEL = { battery: "Заряд аккумулятора", battery2: "Заряд устройств", timer: "Таймер", pomodoro: "Помодоро", alarm: "Будильник", weather: "Погода", climb: "+ к высоте / + к расстоянию", htimer: "Скрытый таймер", stimer: "Общий таймер", item: "Предмет", task: "Создавать задачу", habit: "Привычка", datenote: DATENOTE_TITLE, reminder: REMINDER_TITLE, remind: "Напоминание", combo: "Комбинированный" };
   // выбор цвета карточки (необязательный, у любого типа): разметка и привязка; сиреневый квадрат — цвет по умолчанию (пустое значение)
   function colorPaletteHtml(type, domId){
     var h = '<div class="item-form-hint">' + (type === "habit"
@@ -2414,6 +2421,7 @@ var PENDING_CLIMB_KEY = "pendingScanClimb_v1"; // очередь «окно яр
     if(isNew && isShared) data.shared = 1;
     data.color = isNew ? defaultColorFor(colorKey) : cardColor(card); // новая карточка — с запомненным цветом этого типа
     var colorTouched = false;
+    var climbKind = "up"; // «+ к высоте / + к расстоянию»: что добавляет карточка («up» | «km»)
     var pomoVals = null; // помодоро: текущие значения строк «−/+» (работа, перерывы, циклы)
     if(type === "habit" && isNew) data.days = [];
     var html = '<div class="mdeditor-tab item-card-form" id="itemCardForm">';
@@ -2431,7 +2439,7 @@ var PENDING_CLIMB_KEY = "pendingScanClimb_v1"; // очередь «окно яр
       html += '<div class="item-form-hint">Нажатие на карточку запускает сессию: работа → короткий перерыв, после каждого цикла N — длинный. Остров и плашка вверху показывают ход сессии, пока вы на других вкладках; кнопки «Пауза», «+5 минут», «Пропустить перерыв» и «Завершить» — в окне сессии, оно открывается нажатием на карточку, пока сессия идёт. Название — над чем работаете. Одновременно идёт одна сессия.</div>';
     }
     if(type === "climb"){
-      html += '<div class="item-form-hint">Метры зашиты в код. Нажатие на карточку или скан её кода добавляет эти метры к набору высоты в последней сегодняшней тренировке и в общий счётчик высоты. Если сегодня тренировки не было, метры просто попадают в общий счётчик. Такие метры на вкладке «Тренировки» помечаются как «внесено вручную». Повторное нажатие добавляет метры ещё раз.</div>';
+      html += '<div class="item-form-hint">Число зашито в код. Нажатие на карточку или скан её кода добавляет его к последней сегодняшней тренировке: метры — к набору высоты, километры — к расстоянию. Если сегодня тренировки не было, высота идёт в общий счётчик высоты, а расстояние — в километраж бега. Такие добавки на вкладке «Тренировки» помечаются как «внесено вручную». Повторное нажатие добавляет ещё раз.</div>';
     }
     if(type === "weather"){
       html += '<div class="item-form-hint">Город зашит в код. Кто его отсканирует, увидит погоду за окном (карточкой размером с карточку задачи; каждый просмотр — скан, нажатие на карточку, в виджете или «Показать» — ещё и появляется отдельной карточкой на экране «Сегодня» на время просмотра): сейчас (температура, ветер, влажность, УФ-индекс, время рассвета и заката, осадки) и прогноз на три дня вперёд. Карточка на другом устройстве не нужна. Нужен интернет (данные Open-Meteo).</div>';
@@ -2463,7 +2471,10 @@ var PENDING_CLIMB_KEY = "pendingScanClimb_v1"; // очередь «окно яр
       html += '<option value="__new__">Новая категория…</option></select>' +
         '<input type="text" class="mdeditor-cleanup-input" id="icfCatNew" placeholder="Новая категория (до ' + TASK_TAG_MAX + ' знаков)" maxlength="' + TASK_TAG_MAX + '" autocomplete="off" style="display:none;"></div>';
     } else if(type === "climb"){
-      html += '<input type="number" inputmode="numeric" min="1" max="' + CLIMB_MAX + '" step="1" class="mdeditor-cleanup-input item-form-title" id="icfMeters" placeholder="Метры высоты, например 50">';
+      html += '<div class="item-form-tabs" id="icfClimbKind">' +
+        '<button type="button" class="item-form-tab" data-kind="up"><span>Высота, м</span></button>' +
+        '<button type="button" class="item-form-tab" data-kind="km"><span>Расстояние, км</span></button></div>';
+      html += '<input type="text" class="mdeditor-cleanup-input item-form-title" id="icfMeters" autocomplete="off">';
     } else if(type === "weather"){
       html += '<input type="text" class="mdeditor-cleanup-input item-form-title" id="icfCity" placeholder="Город (например, Париж)" maxlength="60" autocomplete="off">';
       html += '<div class="item-form-hint" id="icfCityPicked"></div>';
@@ -2526,7 +2537,23 @@ var PENDING_CLIMB_KEY = "pendingScanClimb_v1"; // очередь «окно яр
 
     if(type === "climb"){
       var mIn = document.getElementById("icfMeters");
-      if(mIn && climbMeters(data)) mIn.value = String(climbMeters(data));
+      climbKind = climbDist(data) ? "km" : "up";
+      var kindBox = document.getElementById("icfClimbKind");
+      var showKind = function(){
+        Array.prototype.forEach.call(kindBox.querySelectorAll(".item-form-tab"), function(b){ b.classList.toggle("selected", b.getAttribute("data-kind") === climbKind); });
+        mIn.inputMode = climbKind === "km" ? "decimal" : "numeric";
+        mIn.placeholder = climbKind === "km" ? "Километры, например 1,2" : "Метры высоты, например 50";
+      };
+      if(climbDist(data)) mIn.value = String(climbDist(data) / 1000).replace(".", ",");
+      else if(climbMeters(data)) mIn.value = String(climbMeters(data));
+      showKind();
+      kindBox.addEventListener("click", function(ev){
+        var b = ev.target.closest(".item-form-tab");
+        if(!b || b.getAttribute("data-kind") === climbKind) return;
+        climbKind = b.getAttribute("data-kind");
+        mIn.value = ""; errEl.textContent = ""; // число в метрах не переносится в километры и наоборот
+        showKind();
+      });
     } else if(type === "alarm"){
       var ahm0 = alarmHM(data) || { h: 7, m: 0 }; // новый будильник — 07:00
       setWheel("h", ahm0.h);
@@ -2699,10 +2726,18 @@ var PENDING_CLIMB_KEY = "pendingScanClimb_v1"; // очередь «окно яр
         if(csel.value === "__new__" && !data.tag){ errEl.textContent = "Введите название категории или выберите «Без категории»."; return; }
       }
       if(type === "climb"){
-        var mv = Math.floor(Number((document.getElementById("icfMeters") || {}).value));
-        if(!(mv >= 1 && mv <= CLIMB_MAX)){ errEl.textContent = "Введите метры высоты: целое число от 1 до " + CLIMB_MAX + "."; return; }
-        data.meters = mv;
-        if(!title) title = "+ " + mv + " м";
+        var raw = String((document.getElementById("icfMeters") || {}).value || "").trim();
+        if(climbKind === "km"){
+          var kv = /^\d{1,3}([.,]\d)?$/.test(raw) ? Math.round(parseFloat(raw.replace(",", ".")) * 10) * 100 : 0;
+          if(!(kv >= 100)){ errEl.textContent = "Введите расстояние в километрах с одним знаком после запятой, например 1,2 (от 0,1 до 999,9)."; return; }
+          data.dist = kv; data.meters = 0;
+        } else {
+          var mv = /^\d{1,4}$/.test(raw) ? Number(raw) : 0;
+          if(!(mv >= 1 && mv <= CLIMB_MAX)){ errEl.textContent = "Введите метры высоты: целое число от 1 до " + CLIMB_MAX + "."; return; }
+          data.meters = mv; delete data.dist;
+        }
+        // пустое или прежнее автоматическое название («+ 50 м») заменяется по новому числу
+        if(!title || /^\+ \d+(,\d)? (м|км)$/.test(title)) title = climbLabel(data);
       }
       if(type === "weather"){
         if(typeof data.lat !== "number" || typeof data.lon !== "number" || !data.title){ errEl.textContent = "Найдите город и выберите его из списка."; return; }
@@ -2760,7 +2795,7 @@ var PENDING_CLIMB_KEY = "pendingScanClimb_v1"; // очередь «окно яр
           cur.seconds = data.seconds;
           if(type === "pomodoro"){ POMO_KEYS.forEach(function(k){ cur[POMO_FIELD[k]] = data[POMO_FIELD[k]]; }); }
           if(type === "weather"){ cur.lat = data.lat; cur.lon = data.lon; }
-          if(type === "climb") cur.meters = data.meters;
+          if(type === "climb"){ cur.meters = data.meters; if(data.dist) cur.dist = data.dist; else delete cur.dist; }
           if(type === "alarm"){ cur.alarmTime = data.alarmTime; cur.alarmEvery = data.alarmEvery; cur.alarmTimes = data.alarmTimes; }
           if(type === "remind"){ cur.comment = data.comment; cur.remindAt = data.remindAt; cur.repeatKind = data.repeatKind; cur.remindDone = 0; }
           cur.updatedAt = now;
@@ -3620,7 +3655,7 @@ var PENDING_CLIMB_KEY = "pendingScanClimb_v1"; // очередь «окно яр
       showNoticeOverlay({ kind: "missing", id: p.id });
       return;
     }
-    if(p.kind === "climb"){ handleScannedClimb(p.meters, null, p.color); return; } // «+ к высоте» из самого кода: карточка не нужна
+    if(p.kind === "climb"){ handleScannedClimb(p.dist || p.meters, null, p.color, !!p.dist); return; } // «+ к высоте / расстоянию» из самого кода: карточка не нужна
     if(p.kind === "habit"){ handleScannedHabit(p); return; } // привычка с названием в коде: нет карточки — создаём по коду
     if(p.kind === "reminder"){ showReminderOverlay(); return; } // общий код «Напоминалки»: карточка не нужна
     if(p.kind === "today"){ openTodayFromScan(); return; }       // общий код «Мой дневник»: карточка не нужна
@@ -3634,40 +3669,44 @@ var PENDING_CLIMB_KEY = "pendingScanClimb_v1"; // очередь «окно яр
     showNoticeOverlay({ kind: p.kind, url: p.url, text: p.text });
   }
 
-  // ---------- «+ к высоте»: скан кода lt://v1/climb/<метры> или нажатие на карточку ----------
-  // В приложении метры добавляет my.js (deps.addClimb → WorkoutsTab.addClimb): к последней сегодняшней тренировке и в общий счётчик высоты,
-  // а если сегодня тренировки не было — только в счётчик (запись «внесено вручную»). Окно ярлыка (scan.html) вкладки «Тренировки»
-  // не содержит: метры кладутся в очередь (тот же localStorage), приложение выполняет её при запуске/возврате (`drainPendingClimbs`).
-  function climbNote(res){
-    if(!res || res.status !== "added") return "Не удалось добавить высоту";
-    return res.onto === "workout" ? "Добавлено в последнюю тренировку сегодня · всего за сегодня " + res.total + " м" : "Тренировки сегодня не было — добавлено в общий счётчик высоты · за сегодня " + res.total + " м";
+  // ---------- «+ к высоте / + к расстоянию»: скан кода lt://v1/climb/<метры> или lt://v1/climb/km/<км>, нажатие на карточку ----------
+  // В приложении число добавляет my.js (deps.addClimb → WorkoutsTab.addClimb): к последней сегодняшней тренировке,
+  // а если сегодня тренировки не было — в запись «внесено вручную» (счётчик высоты / километраж бега). Окно ярлыка (scan.html)
+  // вкладки «Тренировки» не содержит: число кладётся в очередь (тот же localStorage), приложение выполняет её при запуске/возврате
+  // (`drainPendingClimbs`). `amount` — всегда в метрах; `isDist` — это расстояние, а не высота.
+  function climbNote(res, isDist){
+    if(!res || res.status !== "added") return isDist ? "Не удалось добавить расстояние" : "Не удалось добавить высоту";
+    var total = isDist ? kmText(res.total) : res.total + " м";
+    if(res.onto === "workout") return "Добавлено в последнюю тренировку сегодня · всего за сегодня " + total;
+    return "Тренировки сегодня не было — добавлено " + (isDist ? "к бегу" : "в общий счётчик высоты") + " · за сегодня " + total;
   }
-  function applyClimb(meters, silent){
+  function applyClimb(amount, isDist){
     var res;
-    try{ res = deps.addClimb ? deps.addClimb(meters) : { status: "error" }; }
+    try{ res = deps.addClimb ? deps.addClimb(amount, isDist) : { status: "error" }; }
     catch(e){ console.error(e); res = { status: "error" }; }
-    if(res && res.status === "added") evLog("К высоте добавлено " + meters + " м (" + (res.onto === "workout" ? "в последнюю тренировку сегодня" : "в общий счётчик, тренировки сегодня не было") + ")");
+    if(res && res.status === "added") evLog((isDist ? "К расстоянию добавлено " + kmText(amount) : "К высоте добавлено " + amount + " м") + " (" + (res.onto === "workout" ? "в последнюю тренировку сегодня" : "тренировки сегодня не было") + ")");
     return res;
   }
-  function handleScannedClimb(meters, card, color){
-    meters = Math.floor(Number(meters) || 0);
-    var vc = card || { id: "climbscan", type: "climb", title: "+ " + meters + " м", meters: meters, color: color || "" };
-    if(!(meters >= 1 && meters <= CLIMB_MAX)){ showNoticeOverlay({ kind: "msg", text: "Метры высоты в коде заданы неверно." }); return; }
+  function climbAmountOk(amount, isDist){ return isDist ? climbDist({ dist: amount }) === amount : (amount >= 1 && amount <= CLIMB_MAX); }
+  function handleScannedClimb(amount, card, color, isDist){
+    amount = Math.floor(Number(amount) || 0);
+    var vc = card || { id: "climbscan", type: "climb", title: "", meters: isDist ? 0 : amount, dist: isDist ? amount : 0, color: color || "" };
+    if(!climbAmountOk(amount, isDist)){ showNoticeOverlay({ kind: "msg", text: "Число в коде задано неверно." }); return; }
     if(standalone){
       try{
         var q = JSON.parse(localStorage.getItem(PENDING_CLIMB_KEY) || "[]");
         if(!Array.isArray(q)) q = [];
-        q.push({ m: meters, at: Date.now() });
+        q.push({ m: amount, d: isDist ? 1 : 0, at: Date.now() });
         localStorage.setItem(PENDING_CLIMB_KEY, JSON.stringify(q.slice(-20)));
       }catch(e){}
-      showCardOverlay(vc, "Принято — высота добавится, когда вы откроете приложение");
+      showCardOverlay(vc, "Принято — " + (isDist ? "расстояние добавится" : "высота добавится") + ", когда вы откроете приложение");
       return;
     }
-    var res = applyClimb(meters, false);
+    var res = applyClimb(amount, isDist);
     scanDirty = true;
-    showCardOverlay(vc, climbNote(res));
+    showCardOverlay(vc, climbNote(res, isDist));
   }
-  // очередь из окна ярлыка: свежие записи (не старше 12 часов, чтобы метры попали в ту же сутки-тренировку) выполняются молча
+  // очередь из окна ярлыка: свежие записи (не старше 12 часов, чтобы они попали в ту же сутки-тренировку) выполняются молча
   function drainPendingClimbs(){
     var q = [];
     try{ q = JSON.parse(localStorage.getItem(PENDING_CLIMB_KEY) || "[]"); }catch(e){ q = []; }
@@ -3676,8 +3715,8 @@ var PENDING_CLIMB_KEY = "pendingScanClimb_v1"; // очередь «окно яр
     try{ localStorage.removeItem(PENDING_CLIMB_KEY); }catch(e){}
     var now = Date.now();
     q.forEach(function(x){
-      var m = Math.floor(Number(x && x.m) || 0);
-      if(m >= 1 && m <= CLIMB_MAX && now - (Number(x.at) || 0) < 12 * 3600 * 1000) applyClimb(m, true);
+      var m = Math.floor(Number(x && x.m) || 0), isDist = !!(x && x.d);
+      if(climbAmountOk(m, isDist) && now - (Number(x.at) || 0) < 12 * 3600 * 1000) applyClimb(m, isDist);
     });
   }
 
@@ -4001,7 +4040,7 @@ var PENDING_CLIMB_KEY = "pendingScanClimb_v1"; // очередь «окно яр
   }
   function showScanned(c){
     notifyWidgetFired(c);
-    if(c.type === "climb"){ handleScannedClimb(climbMeters(c), c); return; } // «+ к высоте»: метры в тренировку/счётчик, слой с карточкой
+    if(c.type === "climb"){ handleScannedClimb(climbDist(c) || climbMeters(c), c, "", !!climbDist(c)); return; } // «+ к высоте / расстоянию»: число в тренировку/счётчик, слой с карточкой
     if(c.type === "weather"){ showWeatherOverlay(c, true); return; } // на случай кода по id карточки
     if(c.type === "alarm"){ // скан будильника: не заведён — заводится на ближайшее время; уже заведён (в том числе идут повторы) — выключается
       if(!alarmSupported()){ showNoticeOverlay({ kind: "msg", text: "Будильник работает только в приложении на телефоне." }); return; }
@@ -4414,7 +4453,7 @@ var PENDING_CLIMB_KEY = "pendingScanClimb_v1"; // очередь «окно яр
     } else if(c.type === "weather"){
       f.svg = iconSvg(c.icon || "weather");
     } else if(c.type === "climb"){
-      f.svg = iconSvg(c.icon || "climb"); f.sub = "+ " + climbMeters(c) + " м";
+      f.svg = iconSvg(c.icon || "climb"); f.sub = climbLabel(c);
     } else if(c.type === "combo"){
       var acts = comboActs(c);
       f.svg = iconSvg("combo"); f.sub = comboCountText(acts.length);
@@ -4484,7 +4523,7 @@ var PENDING_CLIMB_KEY = "pendingScanClimb_v1"; // очередь «окно яр
   }
 
   // ---------- карточки на «Столе» (desk.js): лицо как в сетке вкладки, без кнопок и оборота ----------
-  var DESK_TYPE_LABEL = { battery: "Заряд", battery2: "Заряд", timer: "Таймер", pomodoro: "Помодоро", alarm: "Будильник", weather: "Погода", climb: "+ к высоте", combo: "Комбинированный", item: "Предмет", task: "Задача", habit: "Привычка", remind: "Напоминание" };
+  var DESK_TYPE_LABEL = { battery: "Заряд", battery2: "Заряд", timer: "Таймер", pomodoro: "Помодоро", alarm: "Будильник", weather: "Погода", climb: "+ к высоте / + к расстоянию", combo: "Комбинированный", item: "Предмет", task: "Задача", habit: "Привычка", remind: "Напоминание" };
   function deskTypeLabel(c){
     if(c.type === "datenote") return DATENOTE_TITLE;
     if(c.type === "reminder") return REMINDER_TITLE;

@@ -1,5 +1,6 @@
 /* ===========================================================================
    workouts.js
+   Версия: 17.2 (29.12) — «+ к расстоянию»: внесённые вручную километры (`mMan`). Откат: workouts.js 17.1.
    Версия: 17.1 (21.11) — карточка «Рекорд» (рекорд нагрузки) в стиле «Пик»: кубок (без правок), линия суммы баллов за 7 дней по дням недели до рекорда, пунктир на уровне рекорда, точка-пик, значение и дата (`recCardHtml`, `loadSeriesOf`); ряд значений сохраняется в сообщении (поле `ser`, `checkLoadRecord`), у старых сообщений — условная кривая. Откат: workouts.js 17.0.
    Версия: 17.0 (16.11)
    Версия: 2.0 (28.10) — структурная правка: «Нагрузка» (метод sRPE): окно оценки после тренировки в области панели записи (`rpeCardHtml`, `saveRpe`, `pendingRecord`), запрет новой записи до ответа (`startNative` → "rpe"), баллы у каждой записи, кнопка-индикатор суммы за 7 дней слева от «1 мес.» (`weekLoad`, `#wkLoadBtn`) и краткая справка (`infoCardHtml`).
@@ -935,11 +936,11 @@
       var ms = addMonths(endMonth, -i);
       var a = ms.getTime(), b = addMonths(ms, 1).getTime();
       var part = recs.filter(function(r){ return r.start >= a && r.start < b; });
-      var partUp = sumUp(part);
+      var partUp = sumUp(part), partM = sumM(part); // километры и высота — вместе с внесёнными вручную
       part = part.filter(function(r){ return !r.man; }); // записи «внесено вручную» числом тренировок не считаются
       out.push('<div class="wk-row" data-month="' + ms.getFullYear() + "-" + ms.getMonth() + '">' +
         '<span class="wk-date">' + esc(MONTHS[ms.getMonth()]) + (months === 12 || ms.getFullYear() !== endMonth.getFullYear() ? " " + ms.getFullYear() : "") + (partUp > 0 ? ' <span class="wk-sub">↑ ' + Math.round(partUp) + ' м</span>' : '') + '</span>' +
-        '<span class="wk-dist">' + esc(fmtKm(sumM(part))) + '</span>' +
+        '<span class="wk-dist">' + esc(fmtKm(partM)) + '</span>' +
         '<span class="wk-time">' + (part.length ? part.length + " " + plural(part.length, "трен.", "трен.", "трен.") : "—") + '</span></div>');
     }
     return '<div class="wk-card" style="padding:4px 12px;">' + out.join("") + '</div>';
@@ -950,10 +951,10 @@
     if(months !== 1) return "";
     var pend = pendingRecord(), pid = pend ? pend.id : "";
     return recs.map(function(r){
-      if(r.man){ // высота «внесена вручную» (карточка «+ к высоте»), когда в этот день тренировки не было: строка без километров и времени
+      if(r.man){ // высота или километры, внесённые вручную (карточка «+ к высоте / расстоянию») в день без тренировки: строка без времени
         return '<div class="wk-row" data-id="' + esc(r.id) + '">' +
-          '<span class="wk-date">' + esc(dayLabel(r.start)) + ' <span class="wk-sub">' + esc(fmtHM(r.start)) + ' · ↑ ' + Math.round(num(r.up)) + ' м · внесено вручную</span></span>' +
-          '<span class="wk-dist"></span><span class="wk-time"></span></div>';
+          '<span class="wk-date">' + esc(dayLabel(r.start)) + ' <span class="wk-sub">' + esc(fmtHM(r.start)) + (num(r.up) > 0 ? ' · ↑ ' + Math.round(num(r.up)) + ' м' : '') + ' · внесено вручную</span></span>' +
+          '<span class="wk-dist">' + (num(r.m) > 0 ? esc(fmtKm(r.m)) : '') + '</span><span class="wk-time"></span></div>';
       }
       var sub = [];
       if(rpeOk(r.rpe)) sub.push(minutesOf(r) + " мин × " + r.rpe + " = " + loadOf(r) + " " + pointsWord(loadOf(r)));
@@ -961,6 +962,7 @@
       if(r.imp) sub.push("импорт");
       else if(r.how === "raw") sub.push("по GPS");
       if(num(r.up) > 0) sub.push("↑ " + Math.round(num(r.up)) + " м" + (num(r.upMan) > 0 ? " (из них внесено вручную " + Math.round(num(r.upMan)) + " м)" : ""));
+      if(num(r.mMan) > 0) sub.push("внесено вручную " + fmtKm(r.mMan));
       if(num(r.jumps) > 0) sub.push("выбросов GPS: " + Math.round(num(r.jumps)));
       if(num(r.lostMs) >= 1000) sub.push("без учёта км: " + fmtDur(r.lostMs));
       return '<div class="wk-row" data-id="' + esc(r.id) + '">' +
@@ -1476,6 +1478,7 @@
     kind = kindKey(kind);
     var out = { time: null, dist: null, races: {} }, dists = recDists(kind);
     kindRecs(allRecords(), kind).forEach(function(r){
+      if(r.man) return; // внесённое вручную без тренировки — не рекорд
       var m = num(r.m), t = num(r.totalMs);
       if(m > 0 && (!out.dist || m > num(out.dist.m))) out.dist = r;
       if(t > 0 && (!out.time || t > num(out.time.totalMs))) out.time = r;
@@ -1766,13 +1769,12 @@
     kind = kindKey(kind);
     var asc = kindRecs(recsAsc(), kind);
     if(since > 0) asc = asc.filter(function(r){ return r.start >= since; });
-    var runs = asc.filter(function(r){ return num(r.m) > 0; }); // «runs» — записи вида с километрами (имя историческое)
+    var runs = asc.filter(function(r){ return !r.man && num(r.m) > 0; }); // тренировки: строки «внесено вручную» — только в суммы // «runs» — записи вида с километрами (имя историческое)
     var timed = runs.filter(function(r){ return !r.imp && num(r.totalMs) > 0; });
     var x = { asc: asc, runs: runs, timed: timed, goals: goalsList().filter(function(g){ return g.kind === kind && (!(since > 0) || (g.done && g.done >= since)); }), totalM: 0, maxM: 0, maxMs: 0, maxUp: 0, totalUp: 0,
       maxStreak: 0, streakReach: {}, bestRace: {}, early: [], owl: [] };
     var dayLast = {};
     runs.forEach(function(r){
-      x.totalM += num(r.m);
       if(num(r.m) > x.maxM) x.maxM = num(r.m);
       var k = dayKey(new Date(r.start));
       if(!dayLast[k] || r.start > dayLast[k]) dayLast[k] = r.start;
@@ -1784,6 +1786,7 @@
       if(num(r.totalMs) > x.maxMs) x.maxMs = num(r.totalMs);
       if(!r.man && num(r.up) > x.maxUp) x.maxUp = num(r.up);
       x.totalUp += num(r.up);
+      x.totalM += num(r.m);
     });
     timed.forEach(function(r){
       recDists(kind).forEach(function(d){
@@ -1901,7 +1904,7 @@
 
     [[100, "Сто километров"], [500, "Пятьсот километров"], [1000, "Тысяча километров"], [2000, "Две тысячи километров"]].forEach(function(p){
       add(C[1], "c" + p[0], p[1], "Суммарно пройдено " + p[0] + " км в тренировках " + cond + ".",
-        function(x){ return cumReach(x.runs, function(r){ return num(r.m) / 1000; }, p[0]); },
+        function(x){ return cumReach(x.asc, function(r){ return num(r.m) / 1000; }, p[0]); },
         function(x){ return fmtKm(x.totalM) + " из " + p[0] + " км"; });
     });
 
@@ -1979,7 +1982,7 @@
     });
     T.totals.forEach(function(p){
       add(C[1], "c" + p[0], p[1], "Суммарно пройдено " + p[0] + " км в тренировках " + cond + ".",
-        function(x){ return cumReach(x.runs, function(r){ return num(r.m) / 1000; }, p[0]); },
+        function(x){ return cumReach(x.asc, function(r){ return num(r.m) / 1000; }, p[0]); },
         function(x){ return fmtKm(x.totalM) + " из " + p[0] + " км"; });
     });
     [10, 50, 100, 250].forEach(function(n){
@@ -2199,7 +2202,7 @@
     ];
     return [
       kinds,
-      "Что засчитывается. Награды вида считаются по записанным тренировкам этого вида с километрами. Строка «только высота» (метры, внесённые в день без тренировки) вида не имеет и идёт в бег: в награды «за одну тренировку» по высоте она не входит, но в суммарный набор высоты бега метры идут. Записи, загруженные из CSV стороннего трекера, — это бег: они учитываются в километрах, числе тренировок, сериях и привычках; в наградах за время и скорость — нет, потому что у них нет времени.",
+      "Что засчитывается. Награды вида считаются по записанным тренировкам этого вида с километрами. Высота и километры, внесённые вручную в день без тренировки, вида не имеют и идут в бег: в суммарный набор высоты и общий километраж они входят, а в награды «за одну тренировку», число тренировок и серии — нет. Записи, загруженные из CSV стороннего трекера, — это бег: они учитываются в километрах, числе тренировок, сериях и привычках; в наградах за время и скорость — нет, потому что у них нет времени.",
       "Какие награды у какого вида. У бега полный набор: дистанции, общий километраж, число тренировок, серии, время и высота, скорость, привычки, цели месяца. У ходьбы и велосипеда: дистанция за одну тренировку, общий километраж, число тренировок, серии, время за одну тренировку и цели месяца; наград за скорость, высоту за одну тренировку и привычки у них нет.",
       "Дни в сериях. День — календарный, по дате начала тренировки (местное время). Несколько тренировок вида за день — один день серии этого вида; серия бега и серия ходьбы не складываются.",
       "Дата награды. Это день, когда условие было выполнено, а не день, когда вы открыли экран. Старые тренировки засчитываются задним числом — в том числе после импорта.",
@@ -2298,7 +2301,7 @@
     var n = new Date();
     var from = new Date(n.getFullYear(), n.getMonth(), n.getDate() - TIP_LONG_DAYS, 0, 0, 0, 0).getTime();
     var ms = [];
-    allRecords().forEach(function(r){ if(r.start >= from && num(r.m) > 0) ms.push(num(r.m)); });
+    allRecords().forEach(function(r){ if(!r.man && r.start >= from && num(r.m) > 0) ms.push(num(r.m)); });
     if(ms.length < TIP_LONG_MIN_RUNS) return { m: TIP_LONG_FALLBACK_M, auto: false };
     ms.sort(function(a, b){ return a - b; });
     var h = Math.floor(ms.length / 2);
@@ -2583,6 +2586,7 @@
     };
     if(num(c.up) > 0) o.up = Math.round(num(c.up));
     if(num(c.upMan) > 0) o.upMan = Math.round(num(c.upMan));
+    if(num(c.mMan) > 0) o.mMan = Math.round(num(c.mMan));
     if(c.man) o.man = 1;
     if(num(c.jumps) > 0) o.jumps = Math.round(num(c.jumps));
     if(rpeOk(c.rpe)) o.rpe = Number(c.rpe);
@@ -2721,13 +2725,14 @@
     refreshTabMark();
   }
 
-  // «+ к высоте» (карточка/QR из itemcards.js): метры добавляются к последней сегодняшней тренировке (up и upMan — «внесено вручную»);
-  // сегодня тренировки не было — в запись-строку того же дня (`man:1`, без км и времени), она идёт только в счётчик высоты.
-  // → {status:"added", onto:"workout"|"alone", total (набор высоты за сегодня, м)} | {status:"error"}
-  var CLIMB_MAX = 9999;
-  function addClimb(m){
+  // «+ к высоте / + к расстоянию» (карточка/QR из itemcards.js): `m` — метры; высота добавляется к up/upMan, расстояние (isDist) — к m/mMan
+  // последней сегодняшней тренировки («…Man» — «внесено вручную»). Сегодня тренировки не было — в запись-строку того же дня (`man:1`,
+  // без времени): она идёт в счётчик высоты и в километраж бега, но тренировкой не считается.
+  // → {status:"added", onto:"workout"|"alone", total (набор высоты или расстояние за сегодня, м)} | {status:"error"}
+  var CLIMB_MAX = 9999, CLIMB_DIST_MAX = 999900;
+  function addClimb(m, isDist){
     m = Math.round(num(m));
-    if(!STORE || !(m >= 1) || m > CLIMB_MAX) return { status: "error" };
+    if(!STORE || !(m >= 1) || m > (isDist ? CLIMB_DIST_MAX : CLIMB_MAX)) return { status: "error" };
     try{ drain(); }catch(e){}
     var now = new Date();
     var d0 = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
@@ -2735,25 +2740,27 @@
     var today = allRecords().filter(function(r){ return r.start >= d0 && r.start < d1; }); // новые сверху
     var target = null, alone = null;
     today.forEach(function(r){ if(r.man){ if(!alone) alone = r; } else if(!target) target = r; });
+    var key = isDist ? "m" : "up", manKey = isDist ? "mMan" : "upMan";
     var rec = target || alone, onto = target ? "workout" : "alone";
     try{
       if(rec){
         var c = {};
         Object.keys(rec).forEach(function(k){ if(k !== "id") c[k] = rec[k]; });
-        c.up = Math.round(num(rec.up)) + m;
-        c.upMan = Math.round(num(rec.upMan)) + m;
+        c[key] = Math.round(num(rec[key])) + m;
+        c[manKey] = Math.round(num(rec[manKey])) + m;
         STORE.put(rec.id, c);
       } else {
         var ts = Date.now(), d = new Date(ts);
-        STORE.put("man-" + d.getFullYear() + pad2(d.getMonth() + 1) + pad2(d.getDate()) + "-" + pad2(d.getHours()) + pad2(d.getMinutes()) + pad2(d.getSeconds()),
-          { start: ts, end: ts, m: 0, rawM: 0, totalMs: 0, lostMs: 0, gaps: [], how: "man", man: 1, up: m, upMan: m });
+        var mc = { start: ts, end: ts, m: 0, rawM: 0, totalMs: 0, lostMs: 0, gaps: [], how: "man", man: 1 };
+        mc[key] = m; mc[manKey] = m;
+        STORE.put("man-" + d.getFullYear() + pad2(d.getMonth() + 1) + pad2(d.getDate()) + "-" + pad2(d.getHours()) + pad2(d.getMinutes()) + pad2(d.getSeconds()), mc);
       }
     }catch(e){ return { status: "error" }; }
     pendCache = null;
     try{ evalProgress(); }catch(e){}
     refreshIfOpen();
     var total = 0;
-    allRecords().forEach(function(r){ if(r.start >= d0 && r.start < d1) total += num(r.up); });
+    allRecords().forEach(function(r){ if(r.start >= d0 && r.start < d1) total += num(r[key]); });
     return { status: "added", onto: onto, total: Math.round(total) };
   }
 
@@ -2795,6 +2802,7 @@
           o.lostSeconds = Math.round(num(r.lostMs) / 1000);
           if(num(r.up) > 0) o.climbMeters = Math.round(num(r.up));
           if(num(r.upMan) > 0) o.manualClimbMeters = Math.round(num(r.upMan));
+          if(num(r.mMan) > 0) o.manualDistanceMeters = Math.round(num(r.mMan));
           if(num(r.jumps) > 0) o.gpsJumps = Math.round(num(r.jumps));
           if(rpeOk(r.rpe)){ o.rpe = Number(r.rpe); o.points = loadOf(r); }
         }

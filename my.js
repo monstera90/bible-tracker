@@ -1,6 +1,7 @@
 /* ===========================================================================
    my.js
    Основная логика приложения «График чтения Библии»
+   Версия: 205.5 (29.12) — «+ к расстоянию»: addClimb получает признак расстояния. Откат: my.js 205.4.
    Версия: 205.4 (29.12)
    Версия: 205.4 (29.12) — speakersPages_v1 (порядок и показ страниц «Выступающих», workbooks.js 4.13) внесён в
    реестр экспорта. Откат: my.js 205.3.
@@ -14363,7 +14364,7 @@
             });
           }
         },
-        addClimb: function(m){ ensureWorkoutsStore(); return window.WorkoutsTab && window.WorkoutsTab.addClimb ? window.WorkoutsTab.addClimb(m) : { status: "error" }; }, // «+ к высоте»: метры в сегодняшнюю тренировку / общий счётчик высоты
+        addClimb: function(m, isDist){ ensureWorkoutsStore(); return window.WorkoutsTab && window.WorkoutsTab.addClimb ? window.WorkoutsTab.addClimb(m, isDist) : { status: "error" }; }, // «+ к высоте / расстоянию»: в сегодняшнюю тренировку / запись «внесено вручную»
         // «Комбинированный»: выбор вкладки/закладки, открытие и задача по id
         getComboTabs: getComboTabList,
         openComboTab: openComboTab,
