@@ -1,6 +1,10 @@
 /* ===========================================================================
    workbookparse.js
-   Версия: 2.12 (29.12)
+   Версия: 2.13 (29.12)
+   Версия: 2.13 (29.12) — новый лист «Все» (последним): одна строка на встречу, свежие сверху — председатель,
+   доп. класс, «1. Сокровища», «2. Жемчужины», «Пункты», «Пункты (2)», ведущий и чтец ИБ, молитвы. «Что бы вы
+   сказали?» пишется в «Пункты (2)» с пометкой (ЧБВС), если эта графа не занята вторым пунктом. Лист собирается
+   из остальных листов (buildAll). Откат: workbookparse.js 2.12 и workbooks.js 4.11.
    Версия: 2.11 (29.12) — пункт «Что бы вы сказали?» больше не попадает в «Задания», «Подг. учен.», «Речи» и
    «Напарники» (и в буквы «Все даты»): он идёт только на свой лист. Откат: workbookparse.js 2.10.
    Версия: 2.10 (28.12) — новые названия второй колонки на листах «Дополнительный класс», «1. Сокровища»,
@@ -492,6 +496,63 @@
     return m ? { date: [parseInt(m[3], 10), parseInt(m[2], 10), parseInt(m[1], 10)] } : dateStr;
   }
 
+  // ---------------------------------------------------------------------
+  // Лист «Все»: одна строка на встречу
+  // ---------------------------------------------------------------------
+
+  const ALL_SHEET = "Все";
+  const ALL_HEADERS = ["Дата", "Председатель", "Дополнительный класс", "1. Сокровища", "2. Жемчужины", "Пункты",
+    "Пункты (2)", "Ведущий ИБ", "Чтец ИБ", "Вступительная молитва", "Заключительная молитва"];
+  const WWYS_MARK = " (ЧБВС)";
+
+  // Собирается из готовых листов (на них полная история, без «последней записи на человека»), поэтому
+  // годится и для таблицы, сохранённой на устройстве прежней версией
+  function buildAll(sheets) {
+    const weeks = {}; // sortKey даты -> всё, что было на встрече
+
+    function each(sheetName, fn) {
+      for (const row of (sheets[sheetName] || []).slice(1)) {
+        const d = row[0] && row[0].date;
+        if (!d) continue;
+        const key = d[0] * 10000 + d[1] * 100 + d[2];
+        if (!weeks[key]) weeks[key] = { date: row[0], cells: {}, items: [], wwys: [] };
+        fn(weeks[key], row);
+      }
+    }
+
+    // номера колонок листа «Все», куда идут значения листа (по порядку, начиная со второй колонки)
+    const COLUMNS = {
+      "Председатель": [1],
+      "Дополнительный класс": [2],
+      "1. Сокровища": [3],
+      "2. Жемчужины": [4],
+      "ИБ": [7, 8],
+      "Молитвы": [9, 10],
+    };
+    for (const sheetName in COLUMNS) {
+      each(sheetName, (week, row) => {
+        COLUMNS[sheetName].forEach((col, i) => {
+          if (row[i + 1]) week.cells[col] = row[i + 1];
+        });
+      });
+    }
+    each("Пункты", (week, row) => week.items.push(row[1]));
+    each("Что бы вы сказали", (week, row) => week.wwys.push(row[1]));
+
+    const rows = Object.keys(weeks).sort((a, b) => b - a).map((key) => {
+      const week = weeks[key];
+      const out = ALL_HEADERS.map((h, i) => week.cells[i] || "");
+      out[0] = week.date;
+      out[5] = week.items[0] || "";
+      // второй пункт важнее: если он есть, «Что бы вы сказали?» в эту таблицу не пишется
+      out[6] = week.items.length > 1
+        ? week.items.slice(1).join(", ")
+        : week.wwys.map((name) => name + WWYS_MARK).join(", ");
+      return out;
+    });
+    return [ALL_HEADERS.slice()].concat(rows);
+  }
+
   // Возвращает { sheetName: rows[][] } готовое для сборки .xlsx
   // (каждый rows включает строку заголовка первой).
   function buildWorkbook(xmlStrings, startYear) {
@@ -516,10 +577,13 @@
       sheets[sheetName] = outRows;
     }
 
-    return { sheets: sheets, order: SHEET_ORDER };
+    sheets[ALL_SHEET] = buildAll(sheets);
+
+    return { sheets: sheets, order: SHEET_ORDER.concat(ALL_SHEET) };
   }
 
   global.WorkbookParse = {
     buildWorkbook: buildWorkbook,
+    buildAll: buildAll,
   };
 })(typeof window !== "undefined" ? window : globalThis);

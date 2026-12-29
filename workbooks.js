@@ -1,6 +1,8 @@
 /* ===========================================================================
    workbooks.js
-   Версия: 4.11 (29.12)
+   Версия: 4.12 (29.12)
+   Версия: 4.12 (29.12) — «Выступающие»: лист «Все» (сводка по встречам, workbookparse.js 2.13); в уже сохранённой
+   таблице появляется без «Обновить». Откат: workbooks.js 4.11 и workbookparse.js 2.12.
    Версия: 4.11 (29.12) — на широких экранах уведомление шириной с карточку задачи. «Выступающие»: у первого столбца
    есть и левый язычок — отступ таблицы от левого края (свой на каждом листе и устройстве).
    Откат: workbooks.js 4.10 и components.css 34.2.
@@ -171,7 +173,7 @@
     var SHEET_SHORT = {
       "Председатель": "П", "Дополнительный класс": "ДК", "1. Сокровища": "1", "2. Жемчужины": "2", "3. ЧБ": "3",
       "Задания": "З", "Подг. учен.": "ПУ", "Напарники": "Н", "Речи": "Р", "Что бы вы сказали": "?",
-      "Пункты": "П", "ИБ": "ИБ", "Молитвы": "М"
+      "Пункты": "П", "ИБ": "ИБ", "Молитвы": "М", "Все": "Все"
     };
     var SHORT_KEY = "speakersShortNames_v1"; // галочка в «Дополнительных возможностях»; в экспорт не входит
     function sheetTitle(name){ return SHEET_TITLES[name] || name; }
@@ -207,11 +209,18 @@
       if(title && head && head.length > 1) head[1] = title; // меняется всегда только вторая колонка
     }
 
+    // таблица, собранная прежней версией: лист «Все» складывается из её же листов, не дожидаясь «Обновить»
+    function addAllSheet(t){
+      if(t.sheets["Все"] || !global.WorkbookParse) return;
+      t.sheets["Все"] = global.WorkbookParse.buildAll(t.sheets);
+      t.order.push("Все");
+    }
+
     function loadTable(){
       if(table) return table;
       try{
         var t = JSON.parse(localStorage.getItem(TABLE_KEY));
-        if(t && Array.isArray(t.order) && t.sheets){ t.order.forEach(function(name){ moveHallColumn(t, name); renameHeader(t, name); }); table = t; }
+        if(t && Array.isArray(t.order) && t.sheets){ t.order.forEach(function(name){ moveHallColumn(t, name); renameHeader(t, name); }); addAllSheet(t); table = t; }
       }catch(e){}
       return table;
     }
