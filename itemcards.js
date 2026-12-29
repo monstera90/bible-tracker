@@ -1,5 +1,6 @@
 /* ===========================================================================
    itemcards.js
+   Версия: 64.0 (29.12) — кнопка «динамик ⇄ наушники» и на Android с большим экраном (AudioRoute.kt, новый APK): переключает музыку вкладки «Музыка» и системный плеер файлов. Откат: itemcards.js 63.0, sw.js v0.39.813.
    Версия: 63.0 (29.12) — Windows-клиент: если подключены наушники, справа от значков заряда через черту — кнопка вывода звука приложения (динамик ⇄ наушники), audio.rs. Откат: itemcards.js 62.1, sw.js v0.39.811.
 
    Версия: 62.1 (26.12) — значки заряда в левом нижнем углу уменьшены (29 px) и стоят целиком в нижней полосе под окном, с отступами 4 px сверху и снизу; на область просмотра не заходят: если угол занят вкладками — встают правее них. Откат: itemcards.js 62.0.
@@ -170,7 +171,8 @@ function readBattery(done){
 (function(){
   var LARGE = "(min-width:601px) and (min-height:521px)"; // телефон в горизонтальном положении сюда не попадает
   var box = null, data = null, timer = null, busy = false, html = "";
-  var audio = null; // {hp: есть ли между чем переключать, out: "hp"|"spk"} — только Windows-клиент
+  var audio = null; // {hp: есть ли между чем переключать, out: "hp"|"spk"} — из оболочки (Windows-клиент, Android)
+  var speakerNoted = false;
   function hasShell(){ var n = window.LifeTrackerNative; return !!((n && typeof n.batteryState === "function") || window.LifeTrackerWin); }
   function large(){ return !!(window.matchMedia && window.matchMedia(LARGE).matches); }
   // только устройства, чей заряд известен
@@ -236,15 +238,35 @@ function readBattery(done){
       '<title>' + title + '</title><circle r="20.2" style="fill:var(--wood)"/>' +
       '<g transform="scale(2.6)" fill="none" stroke="currentColor" stroke-width="0.9" stroke-linecap="round" stroke-linejoin="round">' + icon + '</g></svg>';
   }
+  // мост оболочки: {get, set} с обещаниями; null — оболочка этого не умеет
+  function audioBridge(){
+    var w = window.LifeTrackerWin, n = window.LifeTrackerNative;
+    if(w) return { get: function(){ return w.call("getAudioOutput"); }, set: function(out){ return w.call("setAudioOutput", [out]); } };
+    if(n && typeof n.audioState === "function") return {
+      get: function(){ return new Promise(function(done){ done(JSON.parse(n.audioState() || "{}")); }); },
+      set: function(out){ return new Promise(function(done){ n.audioSet(out); done(); }); }
+    };
+    return null;
+  }
   function toggleAudio(){
-    if(!audio) return;
+    var bridge = audioBridge();
+    if(!audio || !bridge) return;
     var out = audio.out === "hp" ? "spk" : "hp";
-    window.LifeTrackerWin.call("setAudioOutput", [out]).then(function(){ audio.out = out; layout(); }, function(){});
+    bridge.set(out).then(function(){
+      audio.out = out;
+      layout();
+      // на Android звук страницы приложению не подвластен — сказать один раз, чтобы это не выглядело поломкой
+      if(out === "spk" && !window.LifeTrackerWin && !speakerNoted && window.ltSay){
+        speakerNoted = true;
+        window.ltSay("Динамик — для вкладки «Музыка» и плеера файлов. Звук сайтов и видео на странице Android направляет сам");
+      }
+    }, function(){});
   }
   // наушники подключают и отключают в любой момент, поэтому опрос чаще, чем у заряда
   function pollAudio(){
-    if(!window.LifeTrackerWin || document.hidden || !large()) return;
-    window.LifeTrackerWin.call("getAudioOutput").then(function(a){
+    var bridge = audioBridge();
+    if(!bridge || document.hidden || !large()) return;
+    bridge.get().then(function(a){
       if(!a || !a.ready) return;
       var changed = !audio || audio.hp !== a.hp || audio.out !== a.out;
       audio = a;

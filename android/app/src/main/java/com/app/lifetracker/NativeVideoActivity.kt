@@ -1,4 +1,5 @@
 package com.app.lifetracker
+// Версия: 1.1 (29.12) — звук идёт туда, куда выбрано кнопкой «наушники / динамик» (AudioRoute.kt). Откат: NativeVideoActivity.kt 1.0.
 // Версия: 1.0 (15.12) — встроенный плеер на системном MediaPlayer (VideoView) для видео из файлов задач ([TaskFileStore]).
 // Зачем: WebView планшета (Android 13) не получал данные видео по адресу `./__tf/...` (метаданных нет → «код нет данных»),
 // хотя те же файлы без труда играют обычные плееры. Здесь файл открывается прямо по пути, минуя сеть и перехват запросов WebView.
@@ -78,6 +79,7 @@ class NativeVideoActivity : Activity() {
         vv.setMediaController(mc)
         vv.setOnPreparedListener { mp ->
             mp.isLooping = false
+            AudioRoute.apply(this, mp)
             if (resumeAt > 0 && resumeAt < vv.duration - 2000) vv.seekTo(resumeAt)
             vv.start()
             mc.show(2500)

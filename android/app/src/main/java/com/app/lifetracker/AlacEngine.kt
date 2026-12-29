@@ -1,8 +1,10 @@
 package com.app.lifetracker
+// Версия: 1.1 (29.12) — вывод в наушники или динамик (AudioRoute.kt). Откат: AlacEngine.kt 1.0.
 // Версия: 1.0 (25.10)
 
 import android.content.Context
 import android.media.AudioAttributes
+import android.media.AudioDeviceInfo
 import android.media.AudioFormat
 import android.media.AudioManager
 import android.media.AudioTrack
@@ -70,6 +72,22 @@ class AlacEngine(private val ctx: Context, private val uri: Uri, private val cb:
             // трек уже освобождён
         }
     }
+
+    fun applyRoute(device: AudioDeviceInfo?) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) return
+        try {
+            track?.setPreferredDevice(device)
+        } catch (e: Exception) {
+            // трек уже освобождён
+        }
+    }
+
+    fun routedType(): Int? =
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) null else try {
+            track?.routedDevice?.type
+        } catch (e: Exception) {
+            null
+        }
 
     fun setVolume(v: Float) {
         volume = v
@@ -140,6 +158,7 @@ class AlacEngine(private val ctx: Context, private val uri: Uri, private val cb:
             }
             track = audio
             audio.setVolume(volume)
+            AudioRoute.target(ctx)?.let { applyRoute(it) }
 
             val total = mp4.sampleOffset.size
             val packet = ByteArray(mp4.maxSampleSize)

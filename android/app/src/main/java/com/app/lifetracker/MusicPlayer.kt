@@ -1,4 +1,5 @@
 package com.app.lifetracker
+// Версия: 6.1 (29.12) — вывод в наушники или динамик (AudioRoute.kt): `applyRoute`, `routedType`. Откат: MusicPlayer.kt 6.0.
 // Версия: 6.0 (10.11)
 // Версия: 5.1 (09.11)
 // Версия: 4.1 (27.10) — `setPhoneVolume`: `FLAG_SHOW_UI` (панель громкости системы синхронизируется — кнопки громкости больше не «скачут» от прежнего положения) и проверка значения через 0,4 с с одним повтором.
@@ -354,6 +355,37 @@ object MusicPlayer {
             .put("error", error)
             .toString()
 
+    /** Тип устройства (AudioDeviceInfo.TYPE_*), куда сейчас идёт музыка; 0 — не играет или неизвестно. */
+    @Volatile
+    var routedType = 0
+        private set
+
+    /** Выбор «наушники / динамик» изменился: передать его идущему треку. */
+    fun applyRoute() {
+        main.post {
+            val ctx = app ?: return@post
+            routedType = 0
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) return@post
+            val device = AudioRoute.target(ctx)
+            try {
+                mp?.setPreferredDevice(device)
+            } catch (e: Exception) {
+                // плеер уже освобождён
+            }
+            alac?.applyRoute(device)
+        }
+    }
+
+    fun refreshRoutedType() {
+        main.post {
+            routedType = if (!playing || Build.VERSION.SDK_INT < Build.VERSION_CODES.P) 0 else try {
+                mp?.routedDevice?.type ?: alac?.routedType() ?: 0
+            } catch (e: Exception) {
+                0
+            }
+        }
+    }
+
     // ---------- внутренняя работа (главный поток) ----------
 
     private fun startTrack(i: Int) {
@@ -414,9 +446,11 @@ object MusicPlayer {
             p.setVolume(baseVolume, baseVolume)
             p.setWakeMode(ctx, PowerManager.PARTIAL_WAKE_LOCK)
             p.setDataSource(ctx, t.uri)
+            AudioRoute.apply(ctx, p)
             p.setOnPreparedListener { player ->
                 if (myGen == gen) {
                     mpPrepared = true
+                    AudioRoute.apply(ctx, player)
                     if (playing) player.start()
                 }
             }
