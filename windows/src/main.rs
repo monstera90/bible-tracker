@@ -1,3 +1,4 @@
+// Версия: 4.2 (29.12) — модуль audio (звук приложения в наушники или динамик); при выходе назначение снимается. Откат: main.rs 4.1 (без mod audio).
 // Версия: 4.1 (25.12) — модуль adblock (рекламные домены на вкладках-сайтах). Откат: main.rs 4.0.
 // Версия: 4.1 (25.12) — модуль sockets (вкладка «Розетки»). Откат: main.rs 4.0.
 // Версия: 4.0 (25.12) — модуль dns (вкладка «DNS»). Откат: main.rs 3.1.
@@ -48,6 +49,7 @@ mod agent_runs;
 mod icon;
 mod agent_schedule;
 mod assets;
+mod audio;
 mod autocommit;
 mod battery;
 mod bridge;
@@ -877,6 +879,7 @@ fn main() -> wry::Result<()> {
                     *control_flow = ControlFlow::Exit;
                 }
             }
+            Event::LoopDestroyed => audio::release(),
             _ => {}
         }
     });

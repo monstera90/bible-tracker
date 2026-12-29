@@ -1,3 +1,4 @@
+// Версия: 3.3 (29.12) — методы getAudioOutput, setAudioOutput (audio.rs). Откат: bridge.rs 3.2.
 // Версия: 3.2 (25.12) — методы socketsHttpStart, socketsHttpResult (sockets.rs, вкладка «Розетки»). Откат: bridge.rs 3.1.
 // Версия: 3.1 (25.12) — методы adblockGet, adblockSave (adblock.rs). Откат: bridge.rs 3.0.
 // Версия: 3.0 (25.12) — метод dnsTest. Откат: bridge.rs 2.0.
@@ -154,6 +155,14 @@ pub fn dispatch(call: &Call, shell_info: &Value) -> Outcome {
             Outcome { result: Ok(json!(crate::sockets::result(id))), effect: Effect::None }
         }
         "getBattery" => Outcome { result: Ok(crate::battery::snapshot()), effect: Effect::None },
+        "getAudioOutput" => Outcome { result: Ok(crate::audio::snapshot()), effect: Effect::None },
+        "setAudioOutput" => match call.args.first().and_then(Value::as_str) {
+            Some(out @ ("hp" | "spk")) => {
+                crate::audio::choose(out == "hp");
+                Outcome { result: Ok(json!(true)), effect: Effect::None }
+            }
+            _ => Outcome { result: Err("setAudioOutput: нужно \"hp\" или \"spk\"".into()), effect: Effect::None },
+        },
         "getTraffic" => Outcome { result: Ok(json!(crate::traffic::snapshot())), effect: Effect::None },
         "dnsApply" => {
             let r = crate::dns::apply_script(call.args.first().unwrap_or(&Value::Null)).map(|s| {

@@ -1,5 +1,7 @@
 /* ===========================================================================
    itemcards.js
+   Версия: 63.0 (29.12) — Windows-клиент: если подключены наушники, справа от значков заряда через черту — кнопка вывода звука приложения (динамик ⇄ наушники), audio.rs. Откат: itemcards.js 62.1, sw.js v0.39.811.
+
    Версия: 62.1 (26.12) — значки заряда в левом нижнем углу уменьшены (29 px) и стоят целиком в нижней полосе под окном, с отступами 4 px сверху и снизу; на область просмотра не заходят: если угол занят вкладками — встают правее них. Откат: itemcards.js 62.0.
 
    Версия: 62.0 (26.12) — значки заряда на большом экране перенесены в левый нижний угол экрана, кружки — в цвет темы (20 % и ниже — красные, 30 % и ниже — оранжевые, как раньше). На телефоне их нет. Откат: itemcards.js 61.0.
@@ -168,6 +170,7 @@ function readBattery(done){
 (function(){
   var LARGE = "(min-width:601px) and (min-height:521px)"; // телефон в горизонтальном положении сюда не попадает
   var box = null, data = null, timer = null, busy = false, html = "";
+  var audio = null; // {hp: есть ли между чем переключать, out: "hp"|"spk"} — только Windows-клиент
   function hasShell(){ var n = window.LifeTrackerNative; return !!((n && typeof n.batteryState === "function") || window.LifeTrackerWin); }
   function large(){ return !!(window.matchMedia && window.matchMedia(LARGE).matches); }
   // только устройства, чей заряд известен
@@ -182,12 +185,14 @@ function readBattery(done){
     var overlay = document.getElementById("settingsModalOverlay");
     if(!overlay || !hasShell() || !large() || !overlay.classList.contains("open") || overlay.classList.contains("reading-mode-active")) return hide();
     var devs = list();
-    if(!devs.length) return hide();
+    var sound = !!(audio && audio.hp);
+    if(!devs.length && !sound) return hide();
     if(!box){
       box = document.createElement("div");
       box.id = "ltBatteryDock";
       box.style.cssText = "position:fixed;z-index:1000;gap:4px;";
-      box.addEventListener("click", function(){
+      box.addEventListener("click", function(e){
+        if(e.target.closest && e.target.closest("[data-audio]")){ toggleAudio(); return; }
         var n = window.LifeTrackerNative;
         if(data && data.perm && n && typeof n.batteryAskPermission === "function") n.batteryAskPermission();
         poll();
@@ -203,9 +208,11 @@ function readBattery(done){
       return '<svg width="' + size + '" height="' + size + '" viewBox="-20.5 -20.5 41 41" style="color:' + (alert ? "#fff" : "var(--on-fill,#fff)") + '">' +
         '<circle r="20.2" style="fill:' + (alert || "var(--wood)") + '"/>' + batteryRing(0, 0, d.level, d.icon, 2.2).split("#fff").join("currentColor") + '</svg>';
     }).join("");
+    if(sound) next += (devs.length ? '<span style="width:2px;height:20px;margin:0 3px;align-self:center;border-radius:1px;background:var(--wood)"></span>' : "") + audioButton(size);
     if(next !== html){ html = next; box.innerHTML = next; }
     // левый нижний угол, всегда в полосе под окном; если там вкладки или кнопка-язычок (режим левши, длинный ряд) — встаём правее них
-    var total = devs.length * size + (devs.length - 1) * gap;
+    var total = devs.length * size + Math.max(devs.length - 1, 0) * gap;
+    if(sound) total += size + (devs.length ? 2 * gap + 8 : 0); // 8 — черта с отступами
     var top = document.documentElement.clientHeight - size - bottomGap;
     var view = overlay.querySelector(".settings-modal-box");
     if(view && view.getBoundingClientRect().bottom > top) return hide(); // окно занимает угол (например, открыта клавиатура)
@@ -219,6 +226,30 @@ function readBattery(done){
     box.style.display = "flex";
     box.style.left = Math.round(left) + "px";
     box.style.top = Math.round(top) + "px";
+  }
+  // залитый круг со значком того, куда сейчас играет звук
+  function audioButton(size){
+    var hp = audio.out === "hp";
+    var icon = hp ? batteryIcon("headphones") : batPath("M-5 -2H-2.6L.8 -4.8V4.8L-2.6 2H-5Z") + batPath("M2.9 -2.4Q4.6 0 2.9 2.4");
+    var title = hp ? "Звук в наушниках. Нажмите, чтобы играть через динамик" : "Звук через динамик. Нажмите, чтобы играть в наушниках";
+    return '<svg data-audio="1" width="' + size + '" height="' + size + '" viewBox="-20.5 -20.5 41 41" style="cursor:pointer;color:var(--on-fill,#fff)">' +
+      '<title>' + title + '</title><circle r="20.2" style="fill:var(--wood)"/>' +
+      '<g transform="scale(2.6)" fill="none" stroke="currentColor" stroke-width="0.9" stroke-linecap="round" stroke-linejoin="round">' + icon + '</g></svg>';
+  }
+  function toggleAudio(){
+    if(!audio) return;
+    var out = audio.out === "hp" ? "spk" : "hp";
+    window.LifeTrackerWin.call("setAudioOutput", [out]).then(function(){ audio.out = out; layout(); }, function(){});
+  }
+  // наушники подключают и отключают в любой момент, поэтому опрос чаще, чем у заряда
+  function pollAudio(){
+    if(!window.LifeTrackerWin || document.hidden || !large()) return;
+    window.LifeTrackerWin.call("getAudioOutput").then(function(a){
+      if(!a || !a.ready) return;
+      var changed = !audio || audio.hp !== a.hp || audio.out !== a.out;
+      audio = a;
+      if(changed) layout();
+    }, function(){}); // оболочка без этого метода — кнопки нет
   }
   function poll(){
     if(timer){ clearTimeout(timer); timer = null; }
@@ -235,6 +266,8 @@ function readBattery(done){
   function start(){
     if(!document.getElementById("settingsModalOverlay")) return; // scan.html
     poll();
+    pollAudio();
+    setInterval(pollAudio, 2000);
     setInterval(function(){ if(!document.hidden) layout(); }, 500); // открытие окна, режим чтения, вкладки у угла
     window.addEventListener("resize", layout);
   }
