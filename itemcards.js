@@ -1,5 +1,6 @@
 /* ===========================================================================
    itemcards.js
+   Версия: 67.4 (29.12) — значки наушников и переключения звука появляются одновременно: наушники проверяются раз в 0,5 с, при подключении заряд читается сразу; пока заряд неизвестен — пустое кольцо. Откат: itemcards.js 67.3, sw.js v0.39.820.
    Версия: 67.3 (29.12) — значки крупнее (31 px), отступы до окна и до края экрана одинаковые: на смартфоне по ширине боковой полосы, на большом экране по 3 px. Откат: itemcards.js 67.2, sw.js v0.39.819.
    Версия: 67.2 (29.12) — смартфон: значки стоят постоянно в самом верху боковой полосы, а не над верхней вкладкой. Откат: itemcards.js 67.1, tabscroll.js 2.2, sw.js v0.39.818.
    Версия: 67.1 (29.12) — значки над боковым рядом выглядят так же, как в Windows: без каймы и тени, черта цвета темы. Откат: itemcards.js 67.0, sw.js v0.39.817.
@@ -179,16 +180,17 @@ function readBattery(done){
   var box = null, data = null, timer = null, busy = false, html = "";
   var audio = null; // {hp: есть ли между чем переключать, out: "hp"|"spk"} — из оболочки (Windows-клиент, Android)
   var speakerNoted = false;
+  var fastUntil = 0; // до этого времени заряд опрашивается часто
   var reserved = 0; // высота столбика значков над боковым рядом (смартфон), 0 — не показан; читает tabscroll.js
   function phone(){ return !window.LifeTrackerWin && !large(); }
   function supported(){ return large() || phone(); }
   function hasShell(){ var n = window.LifeTrackerNative; return !!((n && typeof n.batteryState === "function") || window.LifeTrackerWin); }
   function large(){ return !!(window.matchMedia && window.matchMedia(LARGE).matches); }
-  // только устройства, чей заряд известен
+  // устройства, чей заряд известен; наушники — сразу, даже пока заряд не пришёл (кольцо пустое)
   function list(){
     if(!data) return [];
     var self = data.kind === "laptop" ? "laptop" : (window.LifeTrackerWin ? "desktop" : (phone() ? "phone" : "tablet"));
-    return [{ icon: self, level: data.phone }].concat(data.all || data.devices || []).filter(function(d){ return typeof d.level === "number" && d.level >= 0; });
+    return [{ icon: self, level: data.phone }].concat(data.all || data.devices || []).filter(function(d){ return typeof d.level === "number" && (d.level >= 0 || d.icon === "headphones" || d.icon === "earbuds"); });
   }
   function shown(el){ var r = el && el.getBoundingClientRect(); return r && r.width > 0 && r.height > 0 ? r : null; }
   function hide(){ if(box) box.style.display = "none"; reserve(0); }
@@ -242,7 +244,7 @@ function readBattery(done){
     var size = spot ? spot.size : 31, gap = 4, edge = 3, bottomGap = 3;
     var column = phone();
     var next = devs.map(function(d){
-      var alert = d.level <= 20 ? "#ff0000" : (d.level <= 30 ? "#ef6c00" : "");
+      var alert = d.level < 0 ? "" : (d.level <= 20 ? "#ff0000" : (d.level <= 30 ? "#ef6c00" : ""));
       // цвет темы; --on-fill задан у тёмных тем (на жёлтой, лаймовой и т.п. значок тёмный), у остальных — белый
       return '<svg width="' + size + '" height="' + size + '" viewBox="-20.5 -20.5 41 41" style="color:' + (alert ? "#fff" : "var(--on-fill,#fff)") + '">' +
         '<circle r="20.2" style="fill:' + (alert || "var(--wood)") + '"/>' + batteryRing(0, 0, d.level, d.icon, 2.2).split("#fff").join("currentColor") + '</svg>';
@@ -321,9 +323,12 @@ function readBattery(done){
     if(!bridge || document.hidden || !supported()) return;
     bridge.get().then(function(a){
       if(!a || !a.ready) return;
-      var changed = !audio || audio.hp !== a.hp || audio.out !== a.out || audio.capture !== a.capture;
+      var plugged = !audio || audio.hp !== a.hp;
+      var changed = plugged || audio.out !== a.out || audio.capture !== a.capture;
       audio = a;
-      if(changed) layout();
+      // наушники подключили или отключили: заряд читаем тут же, чтобы оба значка сменились разом; ещё 10 с — часто, пока система его узнаёт
+      if(plugged){ fastUntil = Date.now() + 10000; poll(); }
+      else if(changed) layout();
     }, function(){}); // оболочка без этого метода — кнопки нет
   }
   function poll(){
@@ -335,14 +340,14 @@ function readBattery(done){
       busy = false;
       if(d && d.ready) data = d;
       layout();
-      timer = setTimeout(poll, d && d.ready === false ? 1500 : 15000);
+      timer = setTimeout(poll, Date.now() < fastUntil ? 500 : (d && d.ready === false ? 1500 : 15000));
     });
   }
   function start(){
     if(!document.getElementById("settingsModalOverlay")) return; // scan.html
     poll();
     pollAudio();
-    setInterval(pollAudio, 2000);
+    setInterval(pollAudio, 500);
     setInterval(function(){ if(!document.hidden) layout(); }, 500); // открытие окна, режим чтения, вкладки у угла
     window.addEventListener("resize", layout);
   }

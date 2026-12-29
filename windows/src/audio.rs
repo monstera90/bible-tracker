@@ -1,3 +1,4 @@
+// Версия (29.12): список устройств проверяется раз в 0,5 с вместо 1,5 с, чтобы значки появлялись сразу.
 // Версия: 1.0 (29.12) — куда играет звук приложения: в наушники или в динамик (кнопка рядом со значками заряда, itemcards.js 63.0).
 // Выбор действует только на это приложение: его процессам (сам exe и дочерние msedgewebview2.exe) назначается устройство вывода тем же
 // способом, что «Громкость приложений и устройства» в параметрах Windows (Windows.Media.Internal.AudioPolicyConfig — интерфейс без
@@ -89,7 +90,7 @@ fn worker() -> &'static Sender<Msg> {
             let mut applied: HashSet<u32> = HashSet::new();
             loop {
                 let mut stop = None;
-                match rx.recv_timeout(Duration::from_millis(1500)) {
+                match rx.recv_timeout(Duration::from_millis(500)) {
                     Ok(Msg::Choose(headphones)) => wanted = Some(headphones),
                     Ok(Msg::Stop(done)) => stop = Some(done),
                     Err(RecvTimeoutError::Timeout) => {}

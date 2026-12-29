@@ -1,3 +1,4 @@
+// Версия (29.12): заряд обновляется не чаще раза в 1 с вместо 5 с, чтобы значок наушников появлялся сразу.
 // Версия: 1.1 (25.12) — поле `all`: все подключённые устройства (значки в углу окна). Откат: battery.rs 1.0.
 // Версия: 1.0 (25.12) — заряд ноутбука и Bluetooth-устройств для карточек «Заряд» вкладки «Карточки предметов».
 // Ноутбук — GetSystemPowerStatus. Устройства — диспетчер конфигурации (cfgmgr32): узлы Bluetooth с их свойствами.
@@ -35,7 +36,7 @@ fn state() -> std::sync::MutexGuard<'static, State> {
 /// Последние данные; старше 5 с — запускается новый опрос. Пока первый не закончен — `{"ready":false}`.
 pub fn snapshot() -> Value {
     let mut s = state();
-    if !s.busy && s.at.map_or(true, |t| t.elapsed().as_secs() >= 5) {
+    if !s.busy && s.at.map_or(true, |t| t.elapsed().as_secs() >= 1) {
         s.busy = true;
         std::thread::spawn(|| {
             let v = read();
