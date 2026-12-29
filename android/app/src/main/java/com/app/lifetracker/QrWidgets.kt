@@ -1,4 +1,5 @@
 package com.app.lifetracker
+// Версия: 21.0 (29.12) — нажатия у краёв иногда не срабатывали: после быстрого листания обычное обновление (раз в минуту, возврат выбора и т. п.) возвращало стопку на службу, и пока карточки загружались, нажимать было не на что. Теперь такой виджет и дальше получает готовые карточки ([pushInline]); неизменившиеся повторно не отправляются. Откат: QrWidgets.kt 20.0.
 // Версия: 20.0 (29.12) — мгновенное листание у краёв на Android 12+ ([showInline]): готовые карточки уходят прямо в обновлении виджета, служба стопки не перезапускается. Следующее обычное обновление возвращает стопку на службу (метка `inline_<id>`). Android 11 и ниже и сбой быстрого пути — как раньше. Откат: QrWidgets.kt 19.0.
 // Версия: 19.0 (29.12) — откат быстрого листания 18.0: на устройстве нажатия у краёв перестали листать (перезагрузка одних данных не перерисовывала показанную карточку). Листание снова как в 17.8; из 18.0 оставлены кэш PNG лиц ([decodeCached]) и отключённая анимация запуска окна. Откат: QrWidgets.kt 18.0.
 // Версия: 17.8 (14.12) — у карточки стопки новый признак [Card.diary] (карточка «Мой дневник», поле `diary` от страницы): вместе с `last` (сегодняшний день, если на экране «Сегодня» есть запись дневника) прячет карточку в виджете ([QrPriority.isShown]). Откат: QrWidgets.kt 17.7.
@@ -1732,9 +1733,23 @@ private const val K_LASTOPEN = "lastopen"   // id виджета констру�
                 }
             }
         }
-        // После быстрого листания стопка держит готовые карточки: обычное обновление обязано пересоздать адаптер службы, иначе лица не обновятся
+        // Виджет после быстрого листания остаётся на готовых карточках: возврат на службу оставлял стопку на время загрузки без нажатий
         val inlineSlot = prefs(app).getString("inline_" + id, null)
-        if (inlineSlot != null && !doRebuild) {
+        if (inlineSlot != null && !fresh && cfg != null) {
+            val slot = pinnedSlot(cfg.id).ifEmpty { if (moveTop) "" else inlineSlot }
+            if (pushInline(app, mgr, id, slot, doRebuild)) {
+                if (doRebuild) clearReturn(app, id)
+                if (trackTop && moveTop) {
+                    synchronized(LOCK) {
+                        val t = jmap(app, K_TOP)
+                        t.put(id.toString(), topNew)
+                        prefs(app).edit().putString(K_TOP, t.toString()).apply()
+                    }
+                }
+                return
+            }
+        }
+        if (inlineSlot != null && !doRebuild) { // запасной путь: готовые карточки не отправились — возвращаемся на службу
             thaw(id)
             doRebuild = true
         }
@@ -1814,22 +1829,7 @@ private const val K_LASTOPEN = "lastopen"   // id виджета констру�
             var done = false
             for (id in ids) {
                 if (cfgFor(app, id)?.id != cfgId) continue
-                val (views, slots) = QrWidgetService.inlineItems(app, id) ?: return false
-                val k = slots.indexOf(slot)
-                if (k < 0) return false
-                val types = prefs(app).getInt("inline_types", 1) + 1
-                val items = RemoteViews.RemoteCollectionItems.Builder().setHasStableIds(false).setViewTypeCount(types)
-                views.forEachIndexed { i, v -> items.addItem(i.toLong(), v) }
-                val rv = RemoteViews(app.packageName, R.layout.qr_widget)
-                applyHostLayout(app, rv, hostSizeDp(app, mgr, id))
-                rv.setRemoteAdapter(R.id.qr_stack, items.build())
-                rv.setEmptyView(R.id.qr_stack, R.id.qr_empty)
-                rv.setViewVisibility(R.id.qr_dots, android.view.View.GONE)
-                setTapTemplate(app, rv, id)
-                rv.setDisplayedChild(R.id.qr_stack, (slots.size - k) % slots.size) // позиция p показывает карточку (−p) % n
-                suppressSwipe(id)
-                mgr.updateAppWidget(id, rv)
-                prefs(app).edit().putString("inline_" + id, slot).putInt("inline_types", types).apply()
+                if (!pushInline(app, mgr, id, slot, true)) return false
                 done = true
             }
             if (done) main.post {
@@ -1840,6 +1840,48 @@ private const val K_LASTOPEN = "lastopen"   // id виджета констру�
             diagErr("быстрое листание не удалось", e) // например, картинки не поместились в лимит RemoteViews
             false
         }
+    }
+
+    /**
+     * Отдаёт виджету готовые карточки, стопка встаёт на слот [slot] (пустой или пропавший — на первую). Без [force] неизменившееся содержимое не отправляется
+     * (положение после смахивания не сбивается). false — отправить не удалось.
+     */
+    private fun pushInline(app: Context, mgr: AppWidgetManager, id: Int, slot: String, force: Boolean): Boolean {
+        if (Build.VERSION.SDK_INT < 31) return false
+        return try {
+            val data = QrWidgetService.inlineItems(app, id) ?: return false
+            if (!force && data.sig == prefs(app).getString("inline_sig_" + id, null)) return true
+            val k = data.slots.indexOf(slot).coerceAtLeast(0)
+            val types = prefs(app).getInt("inline_types", 1) + 1
+            val items = RemoteViews.RemoteCollectionItems.Builder().setHasStableIds(false).setViewTypeCount(types)
+            data.views.forEachIndexed { i, v -> items.addItem(i.toLong(), v) }
+            val rv = RemoteViews(app.packageName, R.layout.qr_widget)
+            applyHostLayout(app, rv, hostSizeDp(app, mgr, id))
+            rv.setRemoteAdapter(R.id.qr_stack, items.build())
+            rv.setEmptyView(R.id.qr_stack, R.id.qr_empty)
+            rv.setViewVisibility(R.id.qr_dots, android.view.View.GONE)
+            setTapTemplate(app, rv, id)
+            rv.setDisplayedChild(R.id.qr_stack, (data.slots.size - k) % data.slots.size) // позиция p показывает карточку (−p) % n
+            suppressSwipe(id)
+            mgr.updateAppWidget(id, rv)
+            prefs(app).edit().putString("inline_" + id, data.slots[k]).putString("inline_sig_" + id, data.sig).putInt("inline_types", types).apply()
+            true
+        } catch (e: Exception) {
+            diagErr("готовые карточки не отправились", e) // например, картинки не поместились в лимит RemoteViews
+            false
+        }
+    }
+
+    /** Система просит заново нарисовать виджеты (перезагрузка, обновление приложения): готовые карточки отправить, даже если они не менялись. */
+    fun resendInline(ctx: Context, ids: IntArray) {
+        val e = prefs(ctx).edit()
+        for (id in ids) e.remove("inline_sig_" + id)
+        e.apply()
+    }
+
+    /** Изменились только лица: стопке на службе хватает перезагрузки данных, готовые карточки отправляются заново. */
+    private fun reloadFaces(app: Context, mgr: AppWidgetManager, id: Int) {
+        if (prefs(app).contains("inline_" + id)) update(app, mgr, id) else mgr.notifyAppWidgetViewDataChanged(id, R.id.qr_stack)
     }
 
     // ---------- размер области виджета ----------
@@ -2159,7 +2201,7 @@ private const val K_LASTOPEN = "lastopen"   // id виджета констру�
                     update(app, mgr, id)
                     continue
                 }
-                mgr.notifyAppWidgetViewDataChanged(id, R.id.qr_stack)
+                reloadFaces(app, mgr, id)
             } catch (e: Exception) {
                 // виджет удалили
             }
@@ -2192,7 +2234,7 @@ private const val K_LASTOPEN = "lastopen"   // id виджета констру�
                     update(app, mgr, id)
                     continue
                 }
-                if (shown) mgr.notifyAppWidgetViewDataChanged(id, R.id.qr_stack) // только процент на лице
+                if (shown) reloadFaces(app, mgr, id) // только процент на лице
             } catch (e: Exception) {
                 // виджет удалили
             }

@@ -1,4 +1,5 @@
 package com.app.lifetracker
+// Версия: 4.0 (29.12) — [inlineItems] отдаёт ещё подпись содержимого ([Inline.sig]): без изменений готовые карточки повторно не отправляются. Откат: QrWidgetService.kt 3.0.
 // Версия: 3.0 (29.12) — [inlineItems]: готовые карточки стопки без службы (Android 12+), для мгновенного листания у краёв. Откат: QrWidgetService.kt 2.26.
 // Версия: 2.26 (29.12) — отменено изменение 2.25 (сохранение показанного порядка больше не нужно). Откат: QrWidgetService.kt 2.25.
 // Версия: 2.24 (10.12) — раскладку карточки стопки выбирает [QrWidgets.itemLayout]: на планшетах `qr_widget_item_large` (картинка занимает весь слот, а не свой размер в пикселях). На телефонах прежняя `qr_widget_item`. Откат: QrWidgetService.kt 2.23.
@@ -40,8 +41,10 @@ import android.widget.RemoteViewsService
  */
 class QrWidgetService : RemoteViewsService() {
 
+    class Inline(val views: List<RemoteViews>, val slots: List<String>, val sig: String)
+
     companion object {
-        fun inlineItems(ctx: Context, widgetId: Int): Pair<List<RemoteViews>, List<String>>? =
+        fun inlineItems(ctx: Context, widgetId: Int): Inline? =
             Factory(ctx.applicationContext, widgetId).snapshotViews()
     }
 
@@ -209,12 +212,24 @@ class QrWidgetService : RemoteViewsService() {
         override fun getItemId(position: Int): Long = position.toLong()
         override fun hasStableIds(): Boolean = false
 
-        /** Карточки по одной на позицию (стопка зациклена сама, `loopViews`) и порядок их слотов; null — данных нет. */
-        fun snapshotViews(): Pair<List<RemoteViews>, List<String>>? {
+        /** Карточки по одной на позицию (стопка зациклена сама, `loopViews`), порядок их слотов и подпись содержимого; null — данных нет. */
+        fun snapshotViews(): Inline? {
             onDataSetChanged() // внутри же ставит паузу QUIET_MS: построение видов не считается смахиванием
             val s = st
             if (s.cards.isEmpty()) return null
-            return Pair(s.cards.indices.map { buildView(it, s) }, s.cards.map { QrWidgets.slotOf(it) })
+            val sig = s.cards.joinToString("|") { c ->
+                val item = s.groupViews[c.key]?.card ?: c
+                val running = item.dyn == "timer" && QrWidgets.timerStateOf(ctx, item) != null
+                "" + QrWidgets.slotOf(c) + ":" + item.key + ":" + item.code + ":" + (item.alarmSpec != null) + ":" + c.tid + ":" + c.eid + ":" + c.at + ":" + running + ":" + pixelHash(s.bitmaps[c.key])
+            }
+            return Inline(s.cards.indices.map { buildView(it, s) }, s.cards.map { QrWidgets.slotOf(it) }, sig)
+        }
+
+        private fun pixelHash(b: Bitmap?): Int {
+            if (b == null) return 0
+            val px = IntArray(b.width * b.height)
+            b.getPixels(px, 0, b.width, 0, 0, b.width, b.height)
+            return px.contentHashCode()
         }
 
         companion object {
