@@ -1,5 +1,6 @@
 /* ===========================================================================
    usertabs.js
+   Версия: 5.19 (29.12) — форма адреса: «Открыть» стоит справа от поля и, пока адрес в поле совпадает с сохранённым, называется «Удалить» (удаляет вкладку); кнопок «Обновить», «К странице» и «Удалить вкладку» нет. Повторное нажатие на кнопку вкладки переключает «страница ↔ форма»; уход со вкладки и закрытие окна форму закрывают. На Windows страница обновляется жестом вниз (windows/src/usertabs.rs 2.6). Откат: usertabs.js 5.18.
    Версия: 5.18 (28.12) — если оболочка обновляет страницу жестом «потянуть вниз» (hasPullRefresh), кнопки «Обновить» в форме вкладки нет. Откат: usertabs.js 5.17.
    Версия: 5.17 (25.12) — тёмные темы: заставка «Открываю …» на вкладках-сайтах берёт цвет темы, а не белый. Откат: usertabs.js 5.16.
 
@@ -77,8 +78,6 @@
     var b = nativeShell();
     return (b && typeof b.utabShow === "function") ? b : null;
   }
-  // APK 49+: страница вкладки обновляется жестом вниз — кнопка не нужна
-  function pullRefresh(){ var b = nativeShell(); return !!(b && typeof b.hasPullRefresh === "function"); }
   // скрываются ли на вкладке пустые рекламные блоки: true/false, а null — оболочка так не умеет (галочку не показываем)
   function adHideOn(id){
     var b = nativeShell();
@@ -308,6 +307,9 @@
       "border:1px solid var(--wood,#5b4a8a);background:var(--parchment,#f4f0f8);color:var(--wood,#5b4a8a);}" +
       ".ut-btns button.primary{background:var(--wood,#5b4a8a);color:var(--parchment,#f4f0f8);}" +
       ".ut-erased-btns{margin-top:10px;}" +
+      ".ut-row{display:-webkit-flex;display:flex;-webkit-align-items:center;align-items:center;margin:10px 0 4px;}" +
+      ".ut-form .ut-row input{-webkit-flex:1 1 0;flex:1 1 0;width:auto;min-width:0;margin:0;}" +
+      ".ut-btns.ut-row button{-webkit-flex:0 0 auto;flex:0 0 auto;min-width:88px;margin:0 0 0 8px;padding:10px 12px;}" +
       "#userTabView{width:100%;position:relative;}" +
       "#userTabView.ut-wait{background:var(--theme-color,#fff);border-radius:0 14px 0 0;}" +
       ".ut-loading{position:absolute;left:0;right:0;top:0;bottom:0;display:-webkit-flex;display:flex;-webkit-flex-direction:column;flex-direction:column;" +
@@ -352,8 +354,8 @@
     b.style.display = "none";
     b.addEventListener("click", function(){
       var key = keyOf(t.id);
-      // нажатие на уже открытую вкладку — форма адреса (изменить адрес, обновить, удалить)
-      if(deps.getCurrentTab && deps.getCurrentTab() === key) openForm(t.id);
+      // нажатие на уже открытую вкладку: страница ↔ форма адреса
+      if(deps.getCurrentTab && deps.getCurrentTab() === key) toggleForm(t.id);
       else if(deps.switchTab) deps.switchTab(key);
     });
     add.parentNode.insertBefore(b, add); // в DOM перед «+»: на экране сразу под ней (стек растёт снизу вверх)
@@ -418,6 +420,21 @@
     var cur = deps.getCurrentTab ? deps.getCurrentTab() : null;
     if(cur === key) render(key);
     else if(deps.switchTab) deps.switchTab(key);
+  }
+  // повторное нажатие на кнопку открытой вкладки: со страницы — в форму, из формы — назад к странице.
+  // У вкладки-сайта без адреса возвращаться не к чему.
+  function toggleForm(id){
+    if(formFor !== id){
+      var t = find(id);
+      if(t && !t.home) return; // форма уже на экране, набранное в поле не стираем
+      openForm(id);
+      return;
+    }
+    if(id !== LINK_ID && !(find(id) || {}).home) return;
+    var a = document.activeElement;
+    if(a && a.id === "utUrl") a.blur(); // убрать клавиатуру вместе с полем
+    formFor = null;
+    render(keyOf(id));
   }
   function onAddClick(){
     if(!bridge()) return;
@@ -553,10 +570,8 @@
       '<div class="ut-form">' +
         '<h3 class="common-tab-title">Ссылки</h3>' +
         trimHtml(LINK_ID) +
-        '<div class="ut-btns"><button type="button" class="primary" id="utLinkBack">К странице</button></div>' +
       '</div>';
     bindTrim(LINK_ID);
-    el("utLinkBack").addEventListener("click", function(){ formFor = null; render(keyOf(LINK_ID)); });
   }
 
   function renderForm(c, t){
@@ -565,18 +580,16 @@
     c.innerHTML =
       '<div class="ut-form">' +
         '<h3 class="common-tab-title">Адрес страницы</h3>' +
+        '<div class="ut-btns ut-row">' +
         '<input id="utUrl" type="text" inputmode="url" autocapitalize="off" autocomplete="off" autocorrect="off" spellcheck="false" placeholder="example.com" value="' + esc(t.home) + '">' +
+          '<button type="button" id="utOpen"></button>' +
+        '</div>' +
         '<div class="ut-err" id="utErr"></div>' +
         '<label class="ut-lock"><input type="checkbox" id="utLockIcon"' + (locked(t.id) ? ' checked' : '') + '>Зафиксировать иконку для этой вкладки</label>' +
         (adHideOn(t.id) === null ? '' : '<label class="ut-lock"><input type="checkbox" id="utAdHide"' + (adHideOn(t.id) ? ' checked' : '') + '>Скрывать пустые рекламные блоки</label>') +
         (ownLoginOn(t.id) === null ? '' : '<label class="ut-lock"><input type="checkbox" id="utOwnLogin"' + (ownLoginOn(t.id) ? ' checked' : '') + '>Вход только на этой вкладке</label>') +
         trimHtml(t.id) +
         (erasedN(t.id) ? '<div class="modal-note" id="utErasedRow">Убрано элементов: ' + erasedN(t.id) + '<div class="ut-btns ut-erased-btns"><button type="button" id="utErasedClear">Вернуть убранное</button></div></div>' : '') +
-        '<div class="ut-btns">' +
-          '<button type="button" class="primary" id="utOpen">Открыть</button>' +
-          (hasHome ? '<button type="button" id="utBack">К странице</button>' + (pullRefresh() ? '' : '<button type="button" id="utReload">Обновить</button>') : '') +
-          '<button type="button" id="utDel">Удалить вкладку</button>' +
-        '</div>' +
       '</div>';
     var input = el("utUrl"), err = el("utErr");
     function openIt(){
@@ -630,24 +643,31 @@
       if(row && row.parentNode) row.parentNode.removeChild(row);
       syncSoon(false); // очистка должна дойти и до других устройств
     });
-    el("utOpen").addEventListener("click", openIt);
-    input.addEventListener("keydown", function(e){ if(e.key === "Enter" || e.keyCode === 13){ e.preventDefault(); openIt(); } });
-    if(hasHome){
-      el("utBack").addEventListener("click", function(){ formFor = null; render(keyOf(t.id)); });
-      if(el("utReload")) el("utReload").addEventListener("click", function(){
-        var b = bridge();
-        if(b){ try{ b.utabReload(t.id); }catch(e){} }
-        formFor = null;
-        render(keyOf(t.id));
-      });
-    }else{
-      setTimeout(function(){ try{ input.focus(); }catch(e){} }, 60);
+    // одна кнопка справа от адреса: пока в поле сохранённый адрес — «Удалить», после правки — снова «Открыть».
+    // У вкладки без адреса «Удалить» появляется после нажатия «Открыть» с пустым полем (иначе её нечем убрать).
+    var act = el("utOpen"), emptyTried = false;
+    function isDel(){
+      if(t.home) return normalizeUrl(input.value) === t.home;
+      return emptyTried && !input.value.trim();
     }
-    var del = el("utDel");
-    del.addEventListener("click", function(){
-      if(deps.confirm) deps.confirm("Удалить вкладку?", function(){ removeTab(t.id); }, { anchorEl: del, yesTitle: "Удалить" });
-      else removeTab(t.id);
+    function syncAct(){
+      var d = isDel();
+      act.textContent = d ? "Удалить" : "Открыть";
+      act.className = d ? "" : "primary";
+    }
+    syncAct();
+    input.addEventListener("input", function(){ err.textContent = ""; syncAct(); });
+    act.addEventListener("click", function(){
+      if(isDel()){
+        if(deps.confirm) deps.confirm("Удалить вкладку?", function(){ removeTab(t.id); }, { anchorEl: act, yesTitle: "Удалить" });
+        else removeTab(t.id);
+        return;
+      }
+      openIt();
+      if(!t.home && !input.value.trim()){ emptyTried = true; syncAct(); }
     });
+    input.addEventListener("keydown", function(e){ if(e.key === "Enter" || e.keyCode === 13){ e.preventDefault(); openIt(); } });
+    if(!hasHome) setTimeout(function(){ try{ input.focus(); }catch(e){} }, 60);
   }
 
   function renderPage(c, t){
@@ -1051,8 +1071,8 @@
       lb.__ltBound = true;
       bindLongPress(lb, onLinkLong); // до click: сработавшее долгое нажатие гасит последующий click
       lb.addEventListener("click", function(){
-        // повторное нажатие на уже открытую вкладку — её настройки (как у вкладок-сайтов)
-        if(linkOk() && deps.getCurrentTab && deps.getCurrentTab() === keyOf(LINK_ID)){ openForm(LINK_ID); return; }
+        // повторное нажатие на уже открытую вкладку: страница ↔ настройки (как у вкладок-сайтов)
+        if(linkOk() && deps.getCurrentTab && deps.getCurrentTab() === keyOf(LINK_ID)){ toggleForm(LINK_ID); return; }
         if(deps.switchTab) deps.switchTab(keyOf(LINK_ID));
       });
     }
@@ -1065,7 +1085,8 @@
 
   window.UserTabsMod = {
     init: init, isKey: isKey, keys: keys, buttonId: buttonId,
-    render: render, onSwitch: onSwitch, hide: hide,
+    render: render, onSwitch: onSwitch,
+    hide: function(){ formFor = null; hide(); }, // окно настроек закрыли: при следующем открытии — сама вкладка, не форма
     applyVisibility: applyVisibility, applyActive: applyActive, syncSoon: syncSoon,
     openLink: openLink
   };

@@ -1,3 +1,5 @@
+// Версия: 2.6 (29.12) — потянуть страницу вниз двумя пальцами (тачпад) или пальцем (сенсорный экран), чтобы обновить
+// (PULL_SCRIPT, аналог PullRefresh.kt). Откат: usertabs.rs 2.5.
 // Версия: 2.5 (25.12) — уход с вкладки и возврат не сбивают место на странице: спрятанная вкладка не меняет ширину (при «Обрезке полей»),
 // прокрутка запоминается при уходе и возвращается при показе. Откат: usertabs.rs 2.4.
 // Версия: 2.4 (25.12) — блокировка рекламных доменов плеера на уровне WebView2 (adblock.rs). Откат: usertabs.rs 2.3.
@@ -70,6 +72,100 @@ document.addEventListener("click", function (e) {
   var a = e.target && e.target.closest ? e.target.closest("a[target=_blank]") : null;
   if (a && !e.defaultPrevented && /^https:\/\//i.test(a.href)) { e.preventDefault(); location.href = a.href; }
 }, false);
+"#;
+
+/// «Потянуть вниз — обновить». Тачпад шлёт те же события, что колесо: щелчки колеса (кратны 120) не считаются, чтобы прокрутка
+/// мышью вверх не перезагружала страницу. Жест начинается, только если в его начале всё под курсором уже было в самом верху
+/// (докрутка по инерции не в счёт); обновление — после паузы, так что потянув обратно, можно передумать.
+const PULL_SCRIPT: &str = r#"
+(function () {
+  if (window !== window.top) return;
+  var NEED = 220, TOUCH_NEED = 120, IDLE = 180;
+  var pull = 0, mode = 0, timer = 0, last = 0, busy = false, start = null, ring = null;
+
+  function atTop(e) {
+    if (document.fullscreenElement || document.getElementById("__ltfloat")) return false;
+    var d = document.scrollingElement || document.documentElement;
+    if (d && d.scrollTop > 0) return false;
+    var path = e.composedPath ? e.composedPath() : [e.target];
+    for (var i = 0; i < path.length; i++) {
+      var n = path[i];
+      if (!n || n.nodeType !== 1) continue;
+      if (n.tagName === "IFRAME" || n.tagName === "CANVAS") return false;
+      if (n.scrollHeight <= n.clientHeight + 1) continue;
+      var s = getComputedStyle(n);
+      if (s.flexDirection === "column-reverse") { if (n.scrollHeight - n.clientHeight + n.scrollTop > 1) return false; }
+      else if (n.scrollTop > 0) return false;
+    }
+    return true;
+  }
+
+  function show(part) {
+    if (part <= 0) { if (ring) ring.style.display = "none"; return; }
+    if (!ring) {
+      ring = document.createElement("div");
+      ring.textContent = "\u21bb";
+      var c = ring.style;
+      c.position = "fixed"; c.left = "50%"; c.marginLeft = "-20px"; c.width = "40px"; c.height = "40px";
+      c.lineHeight = "38px"; c.textAlign = "center"; c.fontSize = "24px"; c.fontFamily = "sans-serif";
+      c.borderRadius = "50%"; c.background = "#fff"; c.color = "#1a73e8"; c.boxShadow = "0 2px 6px rgba(0,0,0,.3)";
+      c.zIndex = "2147483647"; c.pointerEvents = "none";
+    }
+    if (!ring.isConnected) document.documentElement.appendChild(ring);
+    var p = Math.min(1, part);
+    ring.style.display = "block";
+    ring.style.top = (p * 56 - 40) + "px";
+    ring.style.opacity = p >= 1 ? "1" : "0.55";
+    ring.style.transform = "rotate(" + Math.round(p * 270) + "deg)";
+  }
+
+  function reset() { pull = 0; mode = 0; show(0); }
+
+  function reload() {
+    busy = true;
+    show(1);
+    if (ring && ring.animate) ring.animate([{ transform: "rotate(0deg)" }, { transform: "rotate(360deg)" }], { duration: 800, iterations: Infinity });
+    location.reload();
+    setTimeout(function () { busy = false; reset(); }, 10000);
+  }
+
+  function finish(need) { if (mode === 1 && pull >= need) reload(); else reset(); }
+
+  addEventListener("wheel", function (e) {
+    if (busy) return;
+    var w = e.wheelDeltaY;
+    if (e.ctrlKey || e.shiftKey || e.deltaMode !== 0 || (w && w % 120 === 0)) return;
+    var now = Date.now(), fresh = now - last > IDLE;
+    last = now;
+    if (fresh) {
+      pull = 0;
+      mode = e.deltaY < 0 && Math.abs(e.deltaY) > Math.abs(e.deltaX) && atTop(e) ? 1 : -1;
+    }
+    if (mode !== 1) return;
+    if (e.defaultPrevented || !atTop(e)) { mode = -1; pull = 0; show(0); return; }
+    pull = Math.max(0, pull - e.deltaY);
+    show(pull / NEED);
+    clearTimeout(timer);
+    timer = setTimeout(function () { finish(NEED); }, IDLE);
+  }, { passive: true });
+
+  addEventListener("touchstart", function (e) {
+    if (busy) return;
+    reset();
+    start = e.touches.length === 1 && atTop(e) ? { x: e.touches[0].clientX, y: e.touches[0].clientY } : null;
+  }, { passive: true, capture: true });
+  addEventListener("touchmove", function (e) {
+    if (!start || busy) return;
+    var dx = e.touches[0].clientX - start.x, dy = e.touches[0].clientY - start.y;
+    if (e.touches.length !== 1 || e.defaultPrevented || (mode === 0 && (dy < -8 || Math.abs(dx) > Math.abs(dy)))) { start = null; reset(); return; }
+    if (mode === 0 && dy < 16) return;
+    mode = 1;
+    pull = Math.max(0, dy);
+    show(pull / TOUCH_NEED);
+  }, { passive: true });
+  addEventListener("touchend", function () { if (start && !busy) finish(TOUCH_NEED); start = null; }, { passive: true });
+  addEventListener("touchcancel", function () { if (!busy) reset(); start = null; }, { passive: true });
+})();
 "#;
 
 /// Уход с вкладки: запомнить прокрутку страницы и прокручиваемых блоков (страница не выгружается, ссылки на блоки живы).
@@ -786,6 +882,7 @@ impl Panel {
             // Щипок тачпада и Ctrl+колесо масштабируют сайт (как на «Столе»): без этого wry выключает масштаб WebView2.
             .with_hotkeys_zoom(true)
             .with_initialization_script(PAGE_SCRIPT)
+            .with_initialization_script(PULL_SCRIPT)
             .with_initialization_script(holes::NO_SCROLLBAR_SCRIPT)
             .with_initialization_script(holes::FILL_BACKGROUND_SCRIPT)
             .with_background_color(crate::bridge::page_background())
