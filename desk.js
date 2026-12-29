@@ -1,5 +1,7 @@
 /* ===========================================================================
    desk.js
+   Версия: 19.16 (29.12) — правка задачи: стрелками на пустую строку — стол прыгал в конец длинной задачи, курсор оставался
+   за экраном. Теперь место каретки на пустой строке считается от текста над ней. Нужны desk.js (+ sw.js). Откат: desk.js 19.15.
    Версия: 19.15 (25.12) — Windows: при листании двумя пальцами по тачпаду иногда менялся масштаб. Колесо и тачпад теперь только двигают
    стол; масштаб — щипок или Ctrl+колесо. Нужны desk.js (+ sw.js). Откат: desk.js 19.14.
    Версия: 19.14 (24.12) — рябь большого (2K/4K) фона при перемещении по столу: фон уменьшается заранее, с хорошим
@@ -5526,30 +5528,38 @@ var MAX_ZOOM = 5;
     rg.setStart(n, o); rg.collapse(true);
     var rs = rg.getClientRects(), r = rs.length ? rs[rs.length - 1] : null;
     if(r && r.height > 0) return { x: r.left, top: r.top, bottom: r.bottom };
-    // пустая строка: у схлопнутого диапазона нет прямоугольника — берём соседний узел
-    var line = parseFloat(window.getComputedStyle(el).lineHeight) || 20;
-    var box = el.getBoundingClientRect(), k = el.offsetWidth > 0 ? box.width / el.offsetWidth : 1;
-    line *= k;
-    var next = n.nodeType === 1 ? n.childNodes[o] : null, prev = n.nodeType === 1 ? n.childNodes[o - 1] : null;
-    if(next && next.getBoundingClientRect){
-      r = next.getBoundingClientRect();
-      if(r.height > 0) return { x: r.left, top: r.top, bottom: r.top + line };
+    // пустая строка: у схлопнутого диапазона нет прямоугольника. Весь текст задачи — один текстовый узел, поэтому брать
+    // прямоугольник родителя нельзя (это вся задача, и стол улетал бы к её концу) — считаем от ближайшей буквы выше
+    var cs = window.getComputedStyle(el), box = el.getBoundingClientRect(), k = el.offsetWidth > 0 ? box.width / el.offsetWidth : 1;
+    var line = (parseFloat(cs.lineHeight) || (parseFloat(cs.fontSize) || 16) * 1.35) * k;
+    var top = caretTopByTextAbove(el, rg, line);
+    if(top === null) top = box.top + (parseFloat(cs.paddingTop) || 0) * k + caretBreaksAll * line;
+    return { x: box.left + (parseFloat(cs.paddingLeft) || 0) * k, top: top, bottom: top + line };
+  }
+  // идём от каретки назад до первой видимой буквы, считая переносы строк; каждый перенос — одна строка вниз от неё
+  var caretBreaksAll = 0; // сколько переносов перед кареткой, если букв выше нет совсем
+  function caretTopByTextAbove(el, caret, line){
+    var n = caret.startContainer, o = caret.startOffset, before = [], node;
+    var walker = document.createTreeWalker(el, 5); // элементы и текст
+    while((node = walker.nextNode())){
+      if(node === n && node.nodeType === 3){ before.push({ node: node, len: o }); break; }
+      if(caret.comparePoint(node, 0) > 0) break; // узел уже после каретки
+      if(node.nodeType === 3) before.push({ node: node, len: node.nodeValue.length });
+      else if(node.nodeName === "BR") before.push({ br: true });
     }
-    if(prev){
-      var pr = document.createRange();
-      pr.selectNode(prev);
-      r = pr.getBoundingClientRect();
-      if(r.height > 0){
-        var br = prev.nodeName === "BR"; // после переноса каретка строкой ниже
-        return { x: box.left, top: br ? r.bottom : r.bottom - line, bottom: br ? r.bottom + line : r.bottom };
+    var breaks = 0, ch = document.createRange();
+    for(var i = before.length - 1; i >= 0; i--){
+      var it = before[i];
+      if(it.br){ breaks++; continue; }
+      for(var j = it.len - 1; j >= 0; j--){
+        if(it.node.nodeValue.charAt(j) === "\n"){ breaks++; continue; }
+        ch.setStart(it.node, j); ch.setEnd(it.node, j + 1);
+        var rs = ch.getClientRects(), r = rs.length ? rs[rs.length - 1] : null;
+        if(r && r.height > 0) return r.top + breaks * line;
       }
     }
-    if(n !== el){
-      var p = n.nodeType === 1 ? n : n.parentNode;
-      r = p.getBoundingClientRect();
-      if(r.height > 0) return { x: r.left, top: r.top, bottom: r.bottom };
-    }
-    return { x: box.left, top: box.bottom - line, bottom: box.bottom };
+    caretBreaksAll = breaks;
+    return null;
   }
   // видимая часть стола: окно стола минус клавиатура (в приложении и Chrome она лежит поверх страницы)
   function followArea(){
