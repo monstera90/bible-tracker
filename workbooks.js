@@ -1,5 +1,7 @@
 /* ===========================================================================
    workbooks.js
+   Версия: 4.7 (29.12) — «Экспорт»/«Импорт» переносят ширины столбцов «Выступающих». Файл без ширин оставляет
+   нынешние. Откат: workbooks.js 4.6.
    Версия: 4.6 (28.12) — «Выступающие»: новые названия второй колонки, в том числе у уже сохранённой таблицы.
    Откат: workbooks.js 4.5 и workbookparse.js 2.9.
    Версия: 4.5 (28.12) — «Выступающие»: ширина столбцов меняется язычком (касание шапки → потянуть → отпустить,
@@ -114,7 +116,8 @@
         version: 1,
         startYear: loadStartYear(),
         workbooks: { links: store.l.slice(0, filledCount(store.l)), names: store.n.slice(0, filledCount(store.l)) },
-        s89: global.LTS89Data.get()
+        s89: global.LTS89Data.get(),
+        speakers: { colWidths: loadColWidths() }
       };
       saveFile(new Blob([JSON.stringify(data)], { type: "application/json" }), BACKUP_FILE);
     }
@@ -132,6 +135,7 @@
       var year = parseInt(data.startYear, 10);
       saveStartYear(isFinite(year) && year > 2000 ? year : DEFAULT_START_YEAR);
       persistStore(data.workbooks.links, data.workbooks.names, Date.now());
+      importColWidths(data.speakers && data.speakers.colWidths);
       lastSummary = "Импортировано.";
       renderSettingsTabWorkbooks();
     }
@@ -623,6 +627,20 @@
     function loadColWidths(){
       try{ return JSON.parse(localStorage.getItem(COLS_KEY)) || {}; }catch(e){ return {}; }
     }
+    // ширины из файла ложатся поверх нынешних: чего в файле нет, то не стирается
+    function importColWidths(src){
+      if(!src || typeof src !== "object") return;
+      var all = loadColWidths();
+      Object.keys(src).forEach(function(sheet){
+        Object.keys(src[sheet] || {}).forEach(function(col){
+          var w = Number(src[sheet][col]);
+          if(!(w > 0)) return;
+          if(!all[sheet]) all[sheet] = {};
+          all[sheet][col] = w;
+        });
+      });
+      try{ localStorage.setItem(COLS_KEY, JSON.stringify(all)); }catch(e){}
+    }
     function speakersTable(){ return document.querySelector("#settingsTabContent .speakers-table"); }
     function fontPx(el){ return parseFloat(global.getComputedStyle(el).fontSize) || FS_TABLE; }
     function sumWidths(cols){
@@ -965,8 +983,8 @@
           item(PAPERCLIP_ICON_SVG, "Открывает поле для ссылки на гугл-документ. У документа должен быть доступ по ссылке.") +
           item("▲▼", "Меняют порядок документов. Указывайте их по хронологии: верхний — начало года отсчёта.") +
           item("+", "«Добавить еще документ»: новый слот под последней ссылкой, всего до " + MAX_LINKS + ".") +
-          item(EXPORT_ICON_SVG, "«Экспорт»: ссылки обеих вкладок, подложка и год — в файл в «Загрузках».") +
-          item(IMPORT_ICON_SVG, "«Импорт»: полностью заменяет всё это данными из файла.") +
+          item(EXPORT_ICON_SVG, "«Экспорт»: ссылки, подложка, год и ширины столбцов — в файл в «Загрузках».") +
+          item(IMPORT_ICON_SVG, "«Импорт»: заменяет всё это данными из файла.") +
           item("▶", "«Обновить»: загружает документы, собирает таблицу, и открывает на вкладке «Выступающие». Отправить таблицу можно здесь кнопкой «Поделиться».") +
         '</div>' +
         '<div class="mdeditor-fab-row">' +
