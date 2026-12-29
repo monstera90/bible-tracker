@@ -1,5 +1,6 @@
 /* ===========================================================================
    itemcards.js
+   Версия: 67.0 (29.12) — Android-смартфон (узкий или низкий экран): значки заряда и кнопка звука стоят столбиком над боковым рядом вкладок, через одно пустое место от верхней; длинный ряд уступает им место и листается (tabscroll.js 2.2). Откат: itemcards.js 66.0, tabscroll.js 2.1, sw.js v0.39.816.
    Версия: 66.0 (29.12) — пробное: на вкладках «Claude» и «Интернет» нажатие на наушники включает вывод звука страницы в динамик через захват (AudioCapture.kt, Android 10+, новый APK). Откат: itemcards.js 65.0, sw.js v0.39.815.
    Версия: 65.0 (29.12) — Android: на вкладке «Claude» и вкладках-сайтах «Интернет» кнопка показывает наушники (звук страницы идёт в них), нажатие не переключает, а поясняет. Откат: itemcards.js 64.0, sw.js v0.39.814.
    Версия: 64.0 (29.12) — кнопка «динамик ⇄ наушники» и на Android с большим экраном (AudioRoute.kt, новый APK): переключает музыку вкладки «Музыка» и системный плеер файлов. Откат: itemcards.js 63.0, sw.js v0.39.813.
@@ -169,25 +170,59 @@ function readBattery(done){
   done(null);
 }
 
-// ---------- значки заряда в левом нижнем углу экрана (только большой экран, Windows и Android) ----------
+// ---------- значки заряда: большой экран (Windows, Android) — в левом нижнем углу; Android-смартфон — над боковым рядом вкладок ----------
 (function(){
   var LARGE = "(min-width:601px) and (min-height:521px)"; // телефон в горизонтальном положении сюда не попадает
   var box = null, data = null, timer = null, busy = false, html = "";
   var audio = null; // {hp: есть ли между чем переключать, out: "hp"|"spk"} — из оболочки (Windows-клиент, Android)
   var speakerNoted = false;
+  var reserved = 0; // высота столбика значков над боковым рядом (смартфон), 0 — не показан; читает tabscroll.js
+  function phone(){ return !window.LifeTrackerWin && !large(); }
+  function supported(){ return large() || phone(); }
   function hasShell(){ var n = window.LifeTrackerNative; return !!((n && typeof n.batteryState === "function") || window.LifeTrackerWin); }
   function large(){ return !!(window.matchMedia && window.matchMedia(LARGE).matches); }
   // только устройства, чей заряд известен
   function list(){
     if(!data) return [];
-    var self = data.kind === "laptop" ? "laptop" : (window.LifeTrackerWin ? "desktop" : "tablet");
+    var self = data.kind === "laptop" ? "laptop" : (window.LifeTrackerWin ? "desktop" : (phone() ? "phone" : "tablet"));
     return [{ icon: self, level: data.phone }].concat(data.all || data.devices || []).filter(function(d){ return typeof d.level === "number" && d.level >= 0; });
   }
   function shown(el){ var r = el && el.getBoundingClientRect(); return r && r.width > 0 && r.height > 0 ? r : null; }
-  function hide(){ if(box) box.style.display = "none"; }
+  function hide(){ if(box) box.style.display = "none"; reserve(0); }
+  // место под столбик изменилось — боковой ряд пересчитывает, сколько вкладок помещается
+  function reserve(h){
+    if(h === reserved) return;
+    reserved = h;
+    if(window.TabScroll && window.TabScroll.refresh) window.TabScroll.refresh();
+  }
+  window.LtBatteryDock = { reserve: function(){ return reserved; } };
+  // смартфон: столбик над боковым рядом, между ним и верхней вкладкой — одно пустое место
+  function placeAboveSide(overlay, total){
+    var sel = "#settingsTabs .settings-tab, #settingsTabsSet2 .settings-tab";
+    if(overlay.classList.contains("claude-agents-side")) sel += ", #claudeSubTabs .claude-sub-tab";
+    var tab = null, top = null;
+    Array.prototype.forEach.call(document.querySelectorAll(sel), function(el){
+      if(el.classList.contains("lt-ts-off")) return;
+      var r = shown(el);
+      if(r && (!tab || r.top < tab.top)){ tab = r; top = el; }
+    });
+    var frame = overlay.querySelector(".settings-modal-frame");
+    if(!frame) return hide();
+    reserve(total);
+    // высота вкладки без сжатия у краёв листаемого ряда
+    var len = (top && top.offsetHeight) || 45, gap = 1;
+    var full = window.TabScroll && window.TabScroll.fullTop ? window.TabScroll.fullTop() : null;
+    var from = full !== null ? full : (tab ? tab.top : frame.getBoundingClientRect().bottom);
+    var width = document.documentElement.clientWidth;
+    var lefty = document.documentElement.classList.contains("lefty");
+    var center = tab ? (Math.max(tab.left, 0) + Math.min(tab.right, width)) / 2 : (lefty ? 17.5 : width - 17.5);
+    box.style.display = "flex";
+    box.style.left = Math.round(center - 29 / 2) + "px";
+    box.style.top = Math.round(Math.max(0, from - len - 2 * gap - total)) + "px";
+  }
   function layout(){
     var overlay = document.getElementById("settingsModalOverlay");
-    if(!overlay || !hasShell() || !large() || !overlay.classList.contains("open") || overlay.classList.contains("reading-mode-active")) return hide();
+    if(!overlay || !hasShell() || !supported() || !overlay.classList.contains("open") || overlay.classList.contains("reading-mode-active")) return hide();
     var devs = list();
     var sound = !!(audio && audio.hp);
     if(!devs.length && !sound) return hide();
@@ -206,17 +241,23 @@ function readBattery(done){
     }
     // полоса под окном на большом экране — 37 px (my.js, ANDROID_NAV_BAR_H): значок 29 px и по 4 px сверху и снизу
     var size = 29, gap = 4, edge = 8, bottomGap = 4;
+    var column = phone();
+    // над рядом вкладок лежит заплатка цвета шапки — тот же цвет, что у круга, поэтому столбику нужна кайма
+    var rim = column ? ";border-radius:50%;box-shadow:0 0 0 1px rgba(255,255,255,.45),0 1px 4px rgba(0,0,0,.45)" : "";
     var next = devs.map(function(d){
       var alert = d.level <= 20 ? "#ff0000" : (d.level <= 30 ? "#ef6c00" : "");
       // цвет темы; --on-fill задан у тёмных тем (на жёлтой, лаймовой и т.п. значок тёмный), у остальных — белый
-      return '<svg width="' + size + '" height="' + size + '" viewBox="-20.5 -20.5 41 41" style="color:' + (alert ? "#fff" : "var(--on-fill,#fff)") + '">' +
+      return '<svg width="' + size + '" height="' + size + '" viewBox="-20.5 -20.5 41 41" style="color:' + (alert ? "#fff" : "var(--on-fill,#fff)") + rim + '">' +
         '<circle r="20.2" style="fill:' + (alert || "var(--wood)") + '"/>' + batteryRing(0, 0, d.level, d.icon, 2.2).split("#fff").join("currentColor") + '</svg>';
     }).join("");
-    if(sound) next += (devs.length ? '<span style="width:2px;height:20px;margin:0 3px;align-self:center;border-radius:1px;background:var(--wood)"></span>' : "") + audioButton(size);
+    var line = column ? "width:20px;height:2px;margin:3px 0;background:var(--on-fill,#fff)" : "width:2px;height:20px;margin:0 3px;background:var(--wood)";
+    if(sound) next += (devs.length ? '<span style="' + line + ';align-self:center;border-radius:1px;flex:none"></span>' : "") + audioButton(size, rim);
+    box.style.flexDirection = column ? "column" : "row";
     if(next !== html){ html = next; box.innerHTML = next; }
     // левый нижний угол, всегда в полосе под окном; если там вкладки или кнопка-язычок (режим левши, длинный ряд) — встаём правее них
     var total = devs.length * size + Math.max(devs.length - 1, 0) * gap;
     if(sound) total += size + (devs.length ? 2 * gap + 8 : 0); // 8 — черта с отступами
+    if(column) return placeAboveSide(overlay, total); // total одинаков по длине и в ряд, и в столбик
     var top = document.documentElement.clientHeight - size - bottomGap;
     var view = overlay.querySelector(".settings-modal-box");
     if(view && view.getBoundingClientRect().bottom > top) return hide(); // окно занимает угол (например, открыта клавиатура)
@@ -237,12 +278,12 @@ function readBattery(done){
     return !window.LifeTrackerWin && !!(shown(document.getElementById("claudeTabView")) || shown(document.getElementById("userTabView")));
   }
   var SITE_NOTE = "Звук этой вкладки идёт в наушники";
-  function audioButton(size){
+  function audioButton(size, rim){
     var site = onSitePage();
     var hp = !audio.capture && (site || audio.out === "hp");
     var icon = hp ? batteryIcon("headphones") : batPath("M-5 -2H-2.6L.8 -4.8V4.8L-2.6 2H-5Z") + batPath("M2.9 -2.4Q4.6 0 2.9 2.4");
     var title = audio.capture ? "Звук идёт в динамик. Нажмите, чтобы вернуть в наушники" : site ? SITE_NOTE : hp ? "Звук в наушниках. Нажмите, чтобы играть через динамик" : "Звук через динамик. Нажмите, чтобы играть в наушниках";
-    return '<svg data-audio="1" width="' + size + '" height="' + size + '" viewBox="-20.5 -20.5 41 41" style="cursor:pointer;color:var(--on-fill,#fff)">' +
+    return '<svg data-audio="1" width="' + size + '" height="' + size + '" viewBox="-20.5 -20.5 41 41" style="cursor:pointer;color:var(--on-fill,#fff)' + (rim || "") + '">' +
       '<title>' + title + '</title><circle r="20.2" style="fill:var(--wood)"/>' +
       '<g transform="scale(2.6)" fill="none" stroke="currentColor" stroke-width="0.9" stroke-linecap="round" stroke-linejoin="round">' + icon + '</g></svg>';
   }
@@ -280,7 +321,7 @@ function readBattery(done){
   // наушники подключают и отключают в любой момент, поэтому опрос чаще, чем у заряда
   function pollAudio(){
     var bridge = audioBridge();
-    if(!bridge || document.hidden || !large()) return;
+    if(!bridge || document.hidden || !supported()) return;
     bridge.get().then(function(a){
       if(!a || !a.ready) return;
       var changed = !audio || audio.hp !== a.hp || audio.out !== a.out || audio.capture !== a.capture;
@@ -291,7 +332,7 @@ function readBattery(done){
   function poll(){
     if(timer){ clearTimeout(timer); timer = null; }
     if(busy) return;
-    if(document.hidden || !hasShell() || !large()){ timer = setTimeout(poll, 10000); return; }
+    if(document.hidden || !hasShell() || !supported()){ timer = setTimeout(poll, 10000); return; }
     busy = true;
     readBattery(function(d){
       busy = false;
