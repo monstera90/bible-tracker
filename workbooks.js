@@ -1,6 +1,9 @@
 /* ===========================================================================
    workbooks.js
-   Версия: 4.13 (29.12)
+   Версия: 4.14 (29.12)
+   Версия: 4.14 (29.12) — «Выступающие»: наведение мыши или удержание пальца на фамилии выделяет цветом темы все её
+   видимые места на листе; при нажатой «Выбрать» и во время свайпа не работает. Откат: workbooks.js 4.13 и
+   components.css 34.4.
    Версия: 4.13 (29.12) — «Выступающие»: кнопка с глазом слева от «Обновить» открывает экран «Страницы таблицы»:
    галочки показа и порядок (удержать строку и перетащить). Настройка своя на каждом устройстве (speakersPages_v1),
    файл «Поделиться» содержит все листы. Откат: workbooks.js 4.12, components.css 34.3 и my.js 205.3.
@@ -853,13 +856,80 @@
       }
     }
 
+    // ---- подсветка одной фамилии во всех видимых местах листа: мышью — наведение, пальцем — удержание ----
+    var NOT_NAME_COLS = ["Дата", "Зал", "Последние", "Все даты", "Тип задания"];
+    var HOLD_NAME_MS = 150, SCROLL_QUIET_MS = 120; // пауза отличает удержание от начала свайпа
+
+    // ключ человека: порядок слов, точки, «ё» и пометка «(ЧБВС)» не важны; "" — фамилии нет
+    function nameKey(text){
+      var words = text.replace(/\(ЧБВС\)/g, "").toLowerCase().replace(/ё/g, "е")
+        .split(/[^a-zа-я0-9-]+/).filter(function(w){ return w; });
+      return words.some(function(w){ return w.length > 1; }) ? words.sort().join(" ") : "";
+    }
+
+    // одна фамилия в ячейке — выделяется вся ячейка; несколько через запятую — каждая сама по себе
+    function nameCell(v){
+      var parts = typeof v === "string" ? v.split(/(\s*[,;\/]\s*)/) : [];
+      if(parts.length === 1){
+        var key = nameKey(parts[0]);
+        return { attr: key ? ' data-name="' + escapeHtml(key) + '"' : "", html: cellHtml(v) };
+      }
+      return { attr: "", html: parts.length ? parts.map(function(part, i){
+        var key = i % 2 ? "" : nameKey(part); // нечётные куски — разделители
+        return key ? '<span data-name="' + escapeHtml(key) + '">' + escapeHtml(part) + "</span>" : escapeHtml(part);
+      }).join("") : cellHtml(v) };
+    }
+
+    function nameHighlightBind(wrap){
+      var current = "", timer = 0, start = null, scrolledAt = 0;
+      function paint(key){
+        if(key === current) return;
+        current = key;
+        Array.prototype.forEach.call(wrap.querySelectorAll("[data-name]"), function(el){
+          el.classList.toggle("name-hl", !!key && el.getAttribute("data-name") === key);
+        });
+      }
+      function keyAt(target){
+        if(selecting && selectable()) return ""; // нажата «Выбрать» — другой режим
+        var el = target && target.closest ? target.closest("[data-name]") : null;
+        return el ? el.getAttribute("data-name") : "";
+      }
+      function drop(){ clearTimeout(timer); start = null; paint(""); }
+
+      // мышь: только настоящая — после касания браузер тоже «наводит» указатель
+      wrap.addEventListener("pointerover", function(e){ if(e.pointerType === "mouse") paint(keyAt(e.target)); });
+      wrap.addEventListener("pointerleave", function(e){ if(e.pointerType === "mouse") paint(""); });
+
+      wrap.addEventListener("touchstart", function(e){
+        drop();
+        // второй палец — жест; касание сразу после прокрутки останавливает инерцию
+        if(e.touches.length !== 1 || Date.now() - scrolledAt < SCROLL_QUIET_MS) return;
+        var key = keyAt(e.target);
+        if(!key) return;
+        start = { x: e.touches[0].clientX, y: e.touches[0].clientY };
+        timer = setTimeout(function(){ paint(key); }, HOLD_NAME_MS);
+      }, { passive: true });
+      wrap.addEventListener("touchmove", function(e){
+        if(!start) return;
+        var t = e.touches[0];
+        if(e.touches.length !== 1 || Math.abs(t.clientX - start.x) > HOLD_SLOP || Math.abs(t.clientY - start.y) > HOLD_SLOP) drop();
+      }, { passive: true });
+      wrap.addEventListener("touchend", drop);
+      wrap.addEventListener("touchcancel", drop);
+      wrap.addEventListener("scroll", function(){
+        scrolledAt = Date.now();
+        if(start) drop(); // прокрутка пальцем; мышиное выделение браузер обновит сам
+      }, { passive: true });
+    }
+
     function tableHtml(rows){
       var cols = rows.reduce(function(m, r){ return Math.max(m, r.length); }, 0);
       function rowHtml(row, tag, index){
         var h = "";
         for(var c = 0; c < cols; c++){
-          var content = tag === "th" ? '<span class="speakers-th-text">' + cellHtml(row[c]) + "</span>" : cellHtml(row[c]);
-          h += "<" + tag + (tag === "td" && isMarked(index, c) ? ' class="marked"' : "") + ">" + content + "</" + tag + ">";
+          var cell = tag === "th" ? { attr: "", html: '<span class="speakers-th-text">' + cellHtml(row[c]) + "</span>" }
+            : NOT_NAME_COLS.indexOf(rows[0][c]) === -1 ? nameCell(row[c]) : { attr: "", html: cellHtml(row[c]) };
+          h += "<" + tag + (tag === "td" && isMarked(index, c) ? ' class="marked"' : "") + cell.attr + ">" + cell.html + "</" + tag + ">";
         }
         return "<tr>" + h + "</tr>";
       }
@@ -1219,6 +1289,7 @@
       document.getElementById("speakersSelectBtn").addEventListener("click", onSelectButton);
       wrap.addEventListener("click", onHeadClick);
       wrap.addEventListener("click", onTableClick);
+      nameHighlightBind(wrap);
       pullBind(wrap);
       pullPaint(0);
       fsBind();

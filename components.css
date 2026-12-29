@@ -1,5 +1,7 @@
 /* ===========================================================================
    components.css
+   Версия: 34.5 (29.12) — «Выступающие»: выделение одной фамилии во всех местах (.name-hl).
+   Откат: components.css 34.4 и workbooks.js 4.13.
    Версия: 34.4 (29.12) — «Выступающие»: кнопка с глазом и экран «Страницы таблицы» (.speakers-page-row).
    Откат: components.css 34.3.
    Версия: 34.3 (29.12) — «Выступающие»: левый язычок первого столбца (.speakers-col-handle.left); уведомление может
@@ -6049,6 +6051,12 @@ html.lt-italic .year-day-note-view *{ font-style:italic !important; }
   box-shadow:0 3px 10px rgba(0,0,0,.3); }
 .speakers-tab.selecting .speakers-table tbody tr{ cursor:pointer; }
 .speakers-table td.marked{ background:var(--wood); color:var(--parchment); }
+/* фамилия под курсором или пальцем: вся ячейка или имя внутри ячейки с несколькими */
+.speakers-table td.name-hl, .speakers-table span.name-hl{ background:var(--wood); color:var(--parchment); }
+/* палец: удержание не должно выделять текст и вызывать меню копирования */
+@media (pointer:coarse){
+  .speakers-table td{ -webkit-user-select:none; user-select:none; -webkit-touch-callout:none; -webkit-tap-highlight-color:transparent; }
+}
 
 /* Уведомление вкладок графиков и «Выступающих» (workbooks.js): вид как у окна сноски .book-note-pop, но сверху. */
 .workbooks-toast{ position:absolute; top:var(--fab-gap, 8px); left:var(--fab-gap, 8px); right:var(--fab-gap, 8px); z-index:20;
