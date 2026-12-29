@@ -1,4 +1,4 @@
-/* lite.css — версия 1.1 (27.12): язычки по центру и вплотную к низу.
+/* lite.css — версия 1.2 (29.12): кнопка обновления приложения. 1.1 (27.12): язычки по центру и вплотную к низу.
    Каркас мини-приложения поверх общих стилей: бокового ряда язычков нет, окно на всю ширину. */
 html, body{ margin:0; padding:0; height:100%; min-height:0; overflow:hidden; }
 .settings-modal-overlay{ padding:0 0 35px 0; }
@@ -9,3 +9,6 @@ html, body{ margin:0; padding:0; height:100%; min-height:0; overflow:hidden; }
 /* Градиент и скругление в правом верхнем углу нужны только под боковой ряд основного приложения. */
 .settings-modal-overlay::before, .settings-modal-overlay::after, .settings-modal-box::before{ display:none; }
 .settings-modal-box{ border-start-end-radius:0; }
+/* Обновление приложения на вкладке «Настройки». */
+.lite-update{ margin-top:18px; text-align:center; }
+.lite-update-note{ margin-top:8px; font-size:13px; opacity:.75; }

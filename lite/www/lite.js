@@ -1,4 +1,4 @@
-/* lite.js — версия 1.4 (28.12): из «Внешнего вида» убран «Размер шрифта» (на «Выступающих» есть «Аа»), масштаб текста постоянный 130 %. 1.3 (28.12): вкладка «Выступающие». 1.2 (27.12): по умолчанию тема «Аметист и слоновая кость», язычки 100 %, шрифт 130 %. Запуск мини-приложения: четыре нижние вкладки. Синхронизации нет: всё хранится на устройстве. */
+/* lite.js — версия 2.0 (29.12): вкладка «Внешний вид» названа «Настройки», кнопка «Проверить обновления приложения» (скачивание полного APK). 1.4 (28.12): из «Внешнего вида» убран «Размер шрифта» (на «Выступающих» есть «Аа»), масштаб текста постоянный 130 %. 1.3 (28.12): вкладка «Выступающие». 1.2 (27.12): по умолчанию тема «Аметист и слоновая кость», язычки 100 %, шрифт 130 %. Запуск мини-приложения: четыре нижние вкладки. Синхронизации нет: всё хранится на устройстве. */
 (function(){
   "use strict";
   var T = window.LTThemes, root = document.documentElement;
@@ -40,7 +40,7 @@
     var id = themeId(), size = tabSize();
     content.innerHTML =
       '<div class="settings-gear-tab">' +
-      '<h3 class="common-tab-title">Внешний вид</h3>' +
+      '<h3 class="common-tab-title">Настройки</h3>' +
       '<div class="settings-row" style="border-bottom:none;"><span>Тема</span></div>' +
       '<div class="theme-picker"><div class="theme-dots" id="settingsThemeDots" style="display:grid;grid-template-columns:repeat(7,max-content);align-items:center;"></div>' +
       '<label class="black-level-row"><span>Глубина чёрного</span><input type="range" min="0" max="100" step="1" value="' + blackLevel() + '"' + (id < 8 ? ' disabled' : '') + '></label></div>' +
@@ -49,7 +49,12 @@
       T.TAB_SIZES.map(function(p){
         return '<label class="settings-book-cols-opt"><input type="checkbox" data-size="' + p + '"' + (p === size ? ' checked' : '') + '><span>' + p + '%</span></label>';
       }).join("") +
-      '</div></div></div>';
+      '</div></div>' +
+      (window.LiteNative && window.LiteNative.updateState ?
+        '<div class="lite-update"><button type="button" class="workbooks-run-btn" id="liteUpdateBtn"></button>' +
+        '<div class="lite-update-note" id="liteUpdateNote"></div></div>' : '') +
+      '</div>';
+    bindUpdate();
 
     var dots = document.getElementById("settingsThemeDots");
     T.LIST.forEach(function(theme){
@@ -77,6 +82,46 @@
         set("bibleTabSize_v1", inp.getAttribute("data-size")); applyLook(); renderLook();
       });
     });
+  }
+
+  // Обновление приложения: только по кнопке, APK скачивается целиком (LiteUpdater.kt).
+  var updTimer = null, updPrev = "";
+
+  function updState(){ try{ return JSON.parse(window.LiteNative.updateState()); }catch(e){ return {state: "idle"}; } }
+  function mb(n){ return (n / 1048576).toFixed(1).replace(".", ",") + " МБ"; }
+
+  function paintUpdate(){
+    clearTimeout(updTimer);
+    var btn = document.getElementById("liteUpdateBtn"), note = document.getElementById("liteUpdateNote");
+    var u = updState(), s = u.state;
+    // скачивание закончилось — сразу открыть установщик (и тогда, когда открыта другая вкладка)
+    if(updPrev === "downloading" && s === "ready") window.LiteNative.installUpdate();
+    updPrev = s;
+    if(s === "checking" || s === "downloading") updTimer = setTimeout(paintUpdate, 400);
+    if(!btn || !note) return;
+    var text = "Проверить обновления приложения", info = "Установлена версия " + u.installed;
+    if(s === "checking"){ text = "Проверяю…"; }
+    else if(s === "latest"){ info = "Обновлений нет. " + info; }
+    else if(s === "available"){ text = "Скачать и установить"; info = "Доступна версия " + u.latest + (u.size ? ", " + mb(u.size) : "") + ". " + info; }
+    else if(s === "downloading"){ text = "Скачиваю…"; info = mb(u.done) + (u.size ? " из " + mb(u.size) : ""); }
+    else if(s === "ready"){ text = "Установить"; info = "Версия " + u.latest + " скачана."; }
+    if(u.error) info = u.error;
+    btn.textContent = text;
+    note.textContent = info;
+    btn.disabled = s === "checking" || s === "downloading";
+  }
+
+  function bindUpdate(){
+    var btn = document.getElementById("liteUpdateBtn");
+    if(!btn) return;
+    btn.addEventListener("click", function(){
+      var s = updState().state;
+      if(s === "available") window.LiteNative.downloadUpdate();
+      else if(s === "ready") window.LiteNative.installUpdate();
+      else window.LiteNative.checkUpdate();
+      paintUpdate();
+    });
+    paintUpdate();
   }
 
   function escapeHtml(s){

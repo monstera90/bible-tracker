@@ -1,4 +1,5 @@
 package com.app.lifetracker.lite
+// Версия: 2.0 (29.12) — `checkUpdate`/`downloadUpdate`/`installUpdate`/`updateState`: обновление приложения по кнопке ([LiteUpdater]).
 // Версия: 1.3 (28.12) — `shareFiles`: «Поделиться» бланками (PNG) выбранных заданий.
 // Версия: 1.2 (28.12) — `shareFile`: системное меню «Поделиться» для таблицы.
 // Версия: 1.1 (27.12) — `setTextZoom`: размер шрифта со вкладки «Внешний вид».
@@ -243,6 +244,18 @@ class MainActivity : ComponentActivity() {
         } catch (e: Exception) {
             false
         }
+
+        @JavascriptInterface
+        fun updateState(): String = LiteUpdater.state(applicationContext)
+
+        @JavascriptInterface
+        fun checkUpdate() = LiteUpdater.check(applicationContext)
+
+        @JavascriptInterface
+        fun downloadUpdate() = LiteUpdater.download(applicationContext)
+
+        @JavascriptInterface
+        fun installUpdate() = runOnUiThread { LiteUpdater.install(this@MainActivity) }
 
         @JavascriptInterface
         fun toast(text: String) = runOnUiThread { Toast.makeText(this@MainActivity, text, Toast.LENGTH_SHORT).show() }
