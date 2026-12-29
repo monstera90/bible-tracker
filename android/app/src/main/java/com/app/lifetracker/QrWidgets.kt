@@ -1,4 +1,5 @@
 package com.app.lifetracker
+// Версия: 21.1 (29.12) — «Календарь» и «Книги» залипали: новый адаптер у AdapterViewAnimator не перерисовывает карточки в уже занятых позициях окна (позиции у начала стопки). Теперь адаптер не меняется, а обновляются его данные (setData → refreshChildren перерисовывает всё окно); карточки повторены трижды и стопка стоит в средней копии. Откат: QrWidgets.kt 21.0.
 // Версия: 21.0 (29.12) — нажатия у краёв иногда не срабатывали: после быстрого листания обычное обновление (раз в минуту, возврат выбора и т. п.) возвращало стопку на службу, и пока карточки загружались, нажимать было не на что. Теперь такой виджет и дальше получает готовые карточки ([pushInline]); неизменившиеся повторно не отправляются. Откат: QrWidgets.kt 20.0.
 // Версия: 20.0 (29.12) — мгновенное листание у краёв на Android 12+ ([showInline]): готовые карточки уходят прямо в обновлении виджета, служба стопки не перезапускается. Следующее обычное обновление возвращает стопку на службу (метка `inline_<id>`). Android 11 и ниже и сбой быстрого пути — как раньше. Откат: QrWidgets.kt 19.0.
 // Версия: 19.0 (29.12) — откат быстрого листания 18.0: на устройстве нажатия у краёв перестали листать (перезагрузка одних данных не перерисовывала показанную карточку). Листание снова как в 17.8; из 18.0 оставлены кэш PNG лиц ([decodeCached]) и отключённая анимация запуска окна. Откат: QrWidgets.kt 18.0.
@@ -1852,19 +1853,24 @@ private const val K_LASTOPEN = "lastopen"   // id виджета констру�
             val data = QrWidgetService.inlineItems(app, id) ?: return false
             if (!force && data.sig == prefs(app).getString("inline_sig_" + id, null)) return true
             val k = data.slots.indexOf(slot).coerceAtLeast(0)
-            val types = prefs(app).getInt("inline_types", 1) + 1
-            val items = RemoteViews.RemoteCollectionItems.Builder().setHasStableIds(false).setViewTypeCount(types)
-            data.views.forEachIndexed { i, v -> items.addItem(i.toLong(), v) }
+            // Три копии ряда, показывается средняя: перерисовка окна (refreshChildren) оставляет пустыми позиции за концом списка, поэтому окно не должно доходить до края
+            val n = data.slots.size
+            val copies = if (n > 1) 3 else 1
+            val builder = RemoteViews.RemoteCollectionItems.Builder().setHasStableIds(false).setViewTypeCount(1)
+            for (i in 0 until n * copies) builder.addItem(i.toLong(), data.views[i % n])
+            val items = builder.build()
             val rv = RemoteViews(app.packageName, R.layout.qr_widget)
             applyHostLayout(app, rv, hostSizeDp(app, mgr, id))
-            rv.setRemoteAdapter(R.id.qr_stack, items.build())
+            // Дважды намеренно: первое действие ставит адаптер готовых карточек, если его ещё нет (сам по себе он старые карточки не заменяет), второе — обновляет его данные, и стопка перерисовывает видимые
+            rv.setRemoteAdapter(R.id.qr_stack, items)
+            rv.setRemoteAdapter(R.id.qr_stack, items)
             rv.setEmptyView(R.id.qr_stack, R.id.qr_empty)
             rv.setViewVisibility(R.id.qr_dots, android.view.View.GONE)
             setTapTemplate(app, rv, id)
-            rv.setDisplayedChild(R.id.qr_stack, (data.slots.size - k) % data.slots.size) // позиция p показывает карточку (−p) % n
+            rv.setDisplayedChild(R.id.qr_stack, (if (copies > 1) n else 0) + (n - k) % n) // позиция p показывает карточку (−p) % n
             suppressSwipe(id)
             mgr.updateAppWidget(id, rv)
-            prefs(app).edit().putString("inline_" + id, data.slots[k]).putString("inline_sig_" + id, data.sig).putInt("inline_types", types).apply()
+            prefs(app).edit().putString("inline_" + id, data.slots[k]).putString("inline_sig_" + id, data.sig).apply()
             true
         } catch (e: Exception) {
             diagErr("готовые карточки не отправились", e) // например, картинки не поместились в лимит RemoteViews
