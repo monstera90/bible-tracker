@@ -1,6 +1,9 @@
 /* ===========================================================================
    workbooks.js
-   Версия: 4.10 (29.12)
+   Версия: 4.11 (29.12)
+   Версия: 4.11 (29.12) — на широких экранах уведомление шириной с карточку задачи. «Выступающие»: у первого столбца
+   есть и левый язычок — отступ таблицы от левого края (свой на каждом листе и устройстве).
+   Откат: workbooks.js 4.10 и components.css 34.2.
    Версия: 4.9 (29.12) — сообщения («Загружаю…», «Готово…», ошибки, подсказки) показываются уведомлением в верхней
    части окна: без кнопок, исчезает через 4 с или по нажатию. Строки над таблицей и на вкладке графиков убраны.
    Откат: workbooks.js 4.8 и components.css 34.1.
@@ -381,8 +384,24 @@
       el.setAttribute("role", "status");
       el.textContent = text;
       el.addEventListener("click", function(e){ e.stopPropagation(); hideToast(); });
+      var width = taskCardWidth();
+      if(width){ el.style.width = width + "px"; el.style.margin = "0 auto"; }
       (document.getElementById("settingsModalBox") || document.body).appendChild(el);
       toastTimer = setTimeout(hideToast, TOAST_MS);
+    }
+
+    // ширина карточки задачи — одна колонка сетки .task-grid-list (пороги и зазор 2px как в modals.css);
+    // 0 — узкий экран (одна колонка) или вкладка не на экране: ширина уведомления остаётся из components.css
+    function taskCardWidth(){
+      var area = document.getElementById("settingsTabContent");
+      if(!area || !area.clientWidth || !global.matchMedia) return 0;
+      function from(px){ return global.matchMedia("(min-width:" + px + "px)").matches; }
+      var win = document.documentElement.classList.contains("lt-win");
+      var cols = from(1576) || (win && from(1240)) ? 4 : from(1182) ? 3 : from(788) ? 2 : 1;
+      if(cols === 1) return 0;
+      var cs = global.getComputedStyle(area);
+      var inner = area.clientWidth - (parseFloat(cs.paddingLeft) || 0) - (parseFloat(cs.paddingRight) || 0);
+      return Math.floor((inner - 2 * (cols - 1)) / cols);
     }
 
     var rerun = false; // ссылки, порядок или год поменялись во время загрузки — собрать ещё раз
@@ -641,6 +660,7 @@
     // {лист: {"#номер колонки": ширина в долях шрифта таблицы}}. Не по названию колонки: названия меняются с обновлениями
     var COLS_KEY = "speakersColWidths_v1";
     var COL_MIN = 24, COL_MAX = 1200;
+    var LEFT_KEY = "#left"; // отступ от левого края; «#» — чтобы не считался названием колонки из прежней версии
 
     function loadColWidths(){
       try{ return JSON.parse(localStorage.getItem(COLS_KEY)) || {}; }catch(e){ return {}; }
@@ -682,6 +702,11 @@
       return Array.prototype.reduce.call(cols, function(s, col){ return s + parseFloat(col.style.width); }, 0);
     }
 
+    // пустое место слева от таблицы; хотя бы 40px таблицы всегда остаются на экране
+    function maxOffset(el){
+      var room = el.parentNode.clientWidth;
+      return room ? Math.max(0, room - 40) : COL_MAX;
+    }
     // фиксирует все колонки в их нынешней ширине — дальше любую можно и расширить, и сузить
     function colsFreeze(el){
       var group = el.querySelector("colgroup");
@@ -708,8 +733,10 @@
       if(group) el.removeChild(group);
       el.classList.remove("sized");
       el.style.width = "";
+      el.style.marginLeft = "";
       var saved = sheetColWidths(el.tHead.rows[0].cells);
       if(!saved) return;
+      // сначала фиксируем колонки, потом отступ: так он их только сдвигает, ширину не меняет
       var cols = colsFreeze(el);
       if(!cols){ colsWhenShown(el); return; }
       var px = fontPx(el);
@@ -718,6 +745,7 @@
         if(w > 0) cols[i].style.width = Math.round(w * px) + "px";
       });
       el.style.width = sumWidths(cols) + "px";
+      if(saved[LEFT_KEY] > 0) el.style.marginLeft = Math.min(maxOffset(el), Math.round(saved[LEFT_KEY] * px)) + "px";
     }
 
     // таблица собрана, пока вкладка не на экране (обновление из облака, свёрнутое окно): измерить нечего —
@@ -732,30 +760,39 @@
     }
 
     function colHandleHide(){
-      var h = document.querySelector("#settingsTabContent .speakers-col-handle");
-      if(!h) return;
-      h.parentNode.classList.remove("resizing");
-      h.parentNode.removeChild(h);
+      var list = document.querySelectorAll("#settingsTabContent .speakers-col-handle");
+      Array.prototype.forEach.call(list, function(h){
+        h.parentNode.classList.remove("resizing");
+        h.parentNode.removeChild(h);
+      });
     }
 
-    function colHandleShow(th){
+    // left — левый язычок первого столбца: двигает не ширину, а всю таблицу от левого края
+    function colHandleShow(th, left){
       var el = speakersTable();
       var h = document.createElement("div");
-      h.className = "speakers-col-handle" + (th.cellIndex === th.parentNode.cells.length - 1 ? " last" : "");
+      h.className = "speakers-col-handle" +
+        (left ? " left" : th.cellIndex === th.parentNode.cells.length - 1 ? " last" : "");
       var drag = null;
       function start(x){
         var cols = colsFreeze(el);
         if(!cols) return false;
-        var w = th.offsetWidth;
+        var w = left ? parseFloat(el.style.marginLeft) || 0 : th.offsetWidth;
         // scale — на случай увеличенного интерфейса: сдвиг пальца переводим в пиксели таблицы
         drag = { x: x, col: cols[th.cellIndex], cols: cols, w: w, now: w,
-          scale: (th.getBoundingClientRect().width / w) || 1, moved: false };
+          scale: (th.getBoundingClientRect().width / th.offsetWidth) || 1, moved: false };
         return true;
       }
       function move(x){
         if(!drag) return;
-        drag.now = Math.max(COL_MIN, Math.min(COL_MAX, Math.round(drag.w + (x - drag.x) / drag.scale)));
+        var next = Math.round(drag.w + (x - drag.x) / drag.scale);
         drag.moved = true;
+        if(left){
+          drag.now = Math.max(0, Math.min(maxOffset(el), next));
+          el.style.marginLeft = drag.now + "px";
+          return;
+        }
+        drag.now = Math.max(COL_MIN, Math.min(COL_MAX, next));
         drag.col.style.width = drag.now + "px";
         el.style.width = sumWidths(drag.cols) + "px";
       }
@@ -764,7 +801,7 @@
         if(drag.moved){
           var all = loadColWidths();
           if(!all[speakersSheet]) all[speakersSheet] = {};
-          all[speakersSheet]["#" + th.cellIndex] = drag.now / fontPx(el);
+          all[speakersSheet][left ? LEFT_KEY : "#" + th.cellIndex] = drag.now / fontPx(el);
           saveColWidths(all);
         }
         drag = null;
@@ -798,7 +835,10 @@
       var th = e.target.closest ? e.target.closest("th") : null;
       var same = th && th.classList.contains("resizing");
       colHandleHide();
-      if(th && !same) colHandleShow(th);
+      if(th && !same){
+        colHandleShow(th);
+        if(th.cellIndex === 0) colHandleShow(th, true);
+      }
     }
 
     function tableHtml(rows){

@@ -1,5 +1,7 @@
 /* ===========================================================================
    components.css
+   Версия: 34.3 (29.12) — «Выступающие»: левый язычок первого столбца (.speakers-col-handle.left); уведомление может
+   быть уже окна (box-sizing). Откат: components.css 34.2 и workbooks.js 4.10.
    Версия: 34.2 (29.12) — уведомление вкладок графиков и «Выступающих» в верхней части окна (.workbooks-toast, в конце
    файла). Откат: components.css 34.1 и workbooks.js 4.8.
    Версия: 34.1 (29.12) — вкладка графиков: кнопки у левого края, «Поделиться» у правого; «Выступающие»: значок
@@ -6027,6 +6029,7 @@ html.lt-italic .year-day-note-view *{ font-style:italic !important; }
   background:var(--wood); border-radius:0 0 14px 14px; box-shadow:0 2px 6px rgba(0,0,0,.28);
   cursor:col-resize; touch-action:none; }
 .speakers-col-handle.last{ right:0; }
+.speakers-col-handle.left{ left:0; right:auto; }
 .speakers-col-handle::before{ content:""; position:absolute; left:9px; right:9px; top:7px; height:13px;
   border-left:2px solid var(--parchment); border-right:2px solid var(--parchment); }
 .speakers-empty{ padding:24px 0; text-align:center; color:var(--ink-soft); }
@@ -6037,7 +6040,7 @@ html.lt-italic .year-day-note-view *{ font-style:italic !important; }
 
 /* Уведомление вкладок графиков и «Выступающих» (workbooks.js): вид как у окна сноски .book-note-pop, но сверху. */
 .workbooks-toast{ position:absolute; top:var(--fab-gap, 8px); left:var(--fab-gap, 8px); right:var(--fab-gap, 8px); z-index:20;
-  padding:9px 12px 9px 10px; background:var(--parchment); color:var(--ink);
+  box-sizing:border-box; padding:9px 12px 9px 10px; background:var(--parchment); color:var(--ink);
   border:1px solid var(--groove-shadow); border-inline-start:3px solid var(--wood); border-radius:8px;
   box-shadow:0 2px 10px rgba(0,0,0,.28); font-family:"Palatino Linotype",Georgia,serif; font-size:14px; line-height:1.4;
   cursor:pointer; -webkit-tap-highlight-color:transparent; animation:workbooksToastIn .16s ease-out; }
