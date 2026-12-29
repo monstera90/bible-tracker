@@ -1,5 +1,6 @@
 /* ===========================================================================
    itemcards.js
+   Версия: 67.3 (29.12) — значки крупнее (31 px), отступы до окна и до края экрана одинаковые: на смартфоне по ширине боковой полосы, на большом экране по 3 px. Откат: itemcards.js 67.2, sw.js v0.39.819.
    Версия: 67.2 (29.12) — смартфон: значки стоят постоянно в самом верху боковой полосы, а не над верхней вкладкой. Откат: itemcards.js 67.1, tabscroll.js 2.2, sw.js v0.39.818.
    Версия: 67.1 (29.12) — значки над боковым рядом выглядят так же, как в Windows: без каймы и тени, черта цвета темы. Откат: itemcards.js 67.0, sw.js v0.39.817.
    Версия: 67.0 (29.12) — Android-смартфон (узкий или низкий экран): значки заряда и кнопка звука стоят столбиком над боковым рядом вкладок, через одно пустое место от верхней; длинный ряд уступает им место и листается (tabscroll.js 2.2). Откат: itemcards.js 66.0, tabscroll.js 2.1, sw.js v0.39.816.
@@ -200,19 +201,22 @@ function readBattery(done){
   window.LtBatteryDock = { reserve: function(){ return reserved; } };
   // смартфон: столбик в самом верху боковой полосы, на постоянном месте (как значки в Windows — в своём углу).
   // Пустое место в одну вкладку под ним — только наименьший зазор: дальше ряд листается (tabscroll.js)
-  function placeTopSide(overlay, total, viewTop){
-    var sel = "#settingsTabs .settings-tab, #settingsTabsSet2 .settings-tab";
-    if(overlay.classList.contains("claude-agents-side")) sel += ", #claudeSubTabs .claude-sub-tab";
-    var tab = null;
-    Array.prototype.some.call(document.querySelectorAll(sel), function(el){ tab = shown(el); return !!tab; });
-    var edgeTop = 4;
-    reserve(total + edgeTop);
-    var width = document.documentElement.clientWidth;
-    var lefty = document.documentElement.classList.contains("lefty");
-    var center = tab ? (Math.max(tab.left, 0) + Math.min(tab.right, width)) / 2 : (lefty ? 17.5 : width - 17.5);
+  function placeTopSide(overlay, total, spot){
+    reserve(total + SIDE_GAP);
     box.style.display = "flex";
-    box.style.left = Math.round(center - 29 / 2) + "px";
-    box.style.top = Math.round(Math.max(0, viewTop) + edgeTop) + "px";
+    box.style.left = spot.left + "px";
+    box.style.top = spot.top + "px";
+  }
+  // место и размер значка в боковой полосе: отступы до окна, до края экрана и сверху одинаковые
+  var SIDE_GAP = 2;
+  function sideSpot(overlay){
+    var o = overlay.getBoundingClientRect(), v = overlay.querySelector(".settings-modal-box").getBoundingClientRect();
+    var lefty = document.documentElement.classList.contains("lefty");
+    var width = lefty ? v.left - o.left : o.right - v.right; // дробные пиксели не округляем: иначе отступы разъезжаются
+    if(width < 20) width = 35; // окно растянуто на всю ширину — толщина боковой вкладки
+    var size = Math.min(width - 2 * SIDE_GAP, 36), pad = (width - size) / 2;
+    var edge = lefty ? o.left : o.right - width;
+    return { size: size, left: edge + pad, top: Math.max(0, v.top) + SIDE_GAP };
   }
   function layout(){
     var overlay = document.getElementById("settingsModalOverlay");
@@ -233,8 +237,9 @@ function readBattery(done){
       overlay.parentNode.insertBefore(box, overlay.nextSibling);
       html = "";
     }
-    // полоса под окном на большом экране — 37 px (my.js, ANDROID_NAV_BAR_H): значок 29 px и по 4 px сверху и снизу
-    var size = 29, gap = 4, edge = 8, bottomGap = 4;
+    // полоса под окном на большом экране — 37 px (my.js, ANDROID_NAV_BAR_H): значок 31 px и по 3 px до окна, до низа и до левого края
+    var spot = phone() ? sideSpot(overlay) : null;
+    var size = spot ? spot.size : 31, gap = 4, edge = 3, bottomGap = 3;
     var column = phone();
     var next = devs.map(function(d){
       var alert = d.level <= 20 ? "#ff0000" : (d.level <= 30 ? "#ef6c00" : "");
@@ -249,7 +254,7 @@ function readBattery(done){
     // левый нижний угол, всегда в полосе под окном; если там вкладки или кнопка-язычок (режим левши, длинный ряд) — встаём правее них
     var total = devs.length * size + Math.max(devs.length - 1, 0) * gap;
     if(sound) total += size + (devs.length ? 2 * gap + 8 : 0); // 8 — черта с отступами
-    if(column) return placeTopSide(overlay, total, overlay.querySelector(".settings-modal-box").getBoundingClientRect().top); // total одинаков по длине и в ряд, и в столбик
+    if(column) return placeTopSide(overlay, total, spot); // total одинаков по длине и в ряд, и в столбик
     var top = document.documentElement.clientHeight - size - bottomGap;
     var view = overlay.querySelector(".settings-modal-box");
     if(view && view.getBoundingClientRect().bottom > top) return hide(); // окно занимает угол (например, открыта клавиатура)
