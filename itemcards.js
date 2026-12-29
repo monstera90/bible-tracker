@@ -1,5 +1,6 @@
 /* ===========================================================================
    itemcards.js
+   Версия: 67.5 (29.12) — смартфон: значки заряда и кнопка звука видны только на вкладках с боковым рядом; окно во всю ширину (ряд перенесён вниз или его нет) — скрыты. Откат: itemcards.js 67.4, sw.js v0.39.821.
    Версия: 67.4 (29.12) — значки наушников и переключения звука появляются одновременно: наушники проверяются раз в 0,5 с, при подключении заряд читается сразу; пока заряд неизвестен — пустое кольцо. Откат: itemcards.js 67.3, sw.js v0.39.820.
    Версия: 67.3 (29.12) — значки крупнее (31 px), отступы до окна и до края экрана одинаковые: на смартфоне по ширине боковой полосы, на большом экране по 3 px. Откат: itemcards.js 67.2, sw.js v0.39.819.
    Версия: 67.2 (29.12) — смартфон: значки стоят постоянно в самом верху боковой полосы, а не над верхней вкладкой. Откат: itemcards.js 67.1, tabscroll.js 2.2, sw.js v0.39.818.
@@ -209,13 +210,18 @@ function readBattery(done){
     box.style.left = spot.left + "px";
     box.style.top = spot.top + "px";
   }
+  // есть ли на этой вкладке боковой ряд; перенесённый в нижний ряд не считается — окно тогда во всю ширину.
+  // Вкладки, скрытые листанием (visibility), свой размер сохраняют и учитываются
+  function hasSideRow(){
+    return Array.prototype.some.call(document.querySelectorAll("#settingsTabs .settings-tab, #settingsTabsSet2 .settings-tab, #settingsModalOverlay.claude-agents-side #claudeSubTabs .claude-sub-tab"), shown);
+  }
   // место и размер значка в боковой полосе: отступы до окна, до края экрана и сверху одинаковые
   var SIDE_GAP = 2;
   function sideSpot(overlay){
     var o = overlay.getBoundingClientRect(), v = overlay.querySelector(".settings-modal-box").getBoundingClientRect();
     var lefty = document.documentElement.classList.contains("lefty");
     var width = lefty ? v.left - o.left : o.right - v.right; // дробные пиксели не округляем: иначе отступы разъезжаются
-    if(width < 20) width = 35; // окно растянуто на всю ширину — толщина боковой вкладки
+    if(width < 20 || !hasSideRow()) return null; // боковой полосы нет
     var size = Math.min(width - 2 * SIDE_GAP, 36), pad = (width - size) / 2;
     var edge = lefty ? o.left : o.right - width;
     return { size: size, left: edge + pad, top: Math.max(0, v.top) + SIDE_GAP };
@@ -241,6 +247,7 @@ function readBattery(done){
     }
     // полоса под окном на большом экране — 37 px (my.js, ANDROID_NAV_BAR_H): значок 31 px и по 3 px до окна, до низа и до левого края
     var spot = phone() ? sideSpot(overlay) : null;
+    if(phone() && !spot) return hide();
     var size = spot ? spot.size : 31, gap = 4, edge = 3, bottomGap = 3;
     var column = phone();
     var next = devs.map(function(d){
@@ -350,6 +357,7 @@ function readBattery(done){
     setInterval(pollAudio, 500);
     setInterval(function(){ if(!document.hidden) layout(); }, 500); // открытие окна, режим чтения, вкладки у угла
     window.addEventListener("resize", layout);
+    document.addEventListener("click", function(){ setTimeout(layout, 0); }, true); // смена вкладки — без задержки на опрос
   }
   if(document.readyState === "complete") start(); else window.addEventListener("load", start);
 })();
