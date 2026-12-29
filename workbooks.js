@@ -1,5 +1,6 @@
 /* ===========================================================================
    workbooks.js
+   Версия: 4.10 (29.12)
    Версия: 4.9 (29.12) — сообщения («Загружаю…», «Готово…», ошибки, подсказки) показываются уведомлением в верхней
    части окна: без кнопок, исчезает через 4 с или по нажатию. Строки над таблицей и на вкладке графиков убраны.
    Откат: workbooks.js 4.8 и components.css 34.1.
@@ -637,25 +638,43 @@
     }
 
     // ---- ширина столбцов: касание шапки показывает язычок у правой границы, отпустили — он скрывается ----
-    var COLS_KEY = "speakersColWidths_v1"; // {лист: {название колонки: ширина в долях шрифта таблицы}}
+    // {лист: {"#номер колонки": ширина в долях шрифта таблицы}}. Не по названию колонки: названия меняются с обновлениями
+    var COLS_KEY = "speakersColWidths_v1";
     var COL_MIN = 24, COL_MAX = 1200;
 
     function loadColWidths(){
       try{ return JSON.parse(localStorage.getItem(COLS_KEY)) || {}; }catch(e){ return {}; }
     }
-    // ширины из файла ложатся поверх нынешних: чего в файле нет, то не стирается
+    function saveColWidths(all){
+      try{ localStorage.setItem(COLS_KEY, JSON.stringify(all)); }catch(e){}
+    }
+    // из файла берутся только листы, где своих ширин ещё нет: установленное на устройстве не меняется
     function importColWidths(src){
       if(!src || typeof src !== "object") return;
       var all = loadColWidths();
       Object.keys(src).forEach(function(sheet){
-        Object.keys(src[sheet] || {}).forEach(function(col){
-          var w = Number(src[sheet][col]);
-          if(!(w > 0)) return;
-          if(!all[sheet]) all[sheet] = {};
-          all[sheet][col] = w;
-        });
+        if(!all[sheet] || !Object.keys(all[sheet]).length) all[sheet] = src[sheet];
       });
-      try{ localStorage.setItem(COLS_KEY, JSON.stringify(all)); }catch(e){}
+      saveColWidths(all);
+    }
+    // ширины открытого листа; записанные прежней версией по названиям переводятся в номера колонок
+    function sheetColWidths(headCells){
+      var all = loadColWidths(), saved = all[speakersSheet];
+      if(!saved) return null;
+      var names = Array.prototype.map.call(headCells, function(th){ return th.textContent; });
+      var old = Object.keys(saved).filter(function(k){ return k.charAt(0) !== "#"; });
+      if(old.length){
+        old.forEach(function(k){
+          // незнакомое название — прежнее название второй колонки: переименовывалась только она
+          var i = names.indexOf(k);
+          if(i < 0) i = 1;
+          // точное совпадение названия важнее остатка от прежних названий
+          if(saved["#" + i] === undefined || names[i] === k) saved["#" + i] = saved[k];
+          delete saved[k];
+        });
+        saveColWidths(all);
+      }
+      return saved;
     }
     function speakersTable(){ return document.querySelector("#settingsTabContent .speakers-table"); }
     function fontPx(el){ return parseFloat(global.getComputedStyle(el).fontSize) || FS_TABLE; }
@@ -689,16 +708,27 @@
       if(group) el.removeChild(group);
       el.classList.remove("sized");
       el.style.width = "";
-      var saved = loadColWidths()[speakersSheet];
+      var saved = sheetColWidths(el.tHead.rows[0].cells);
       if(!saved) return;
       var cols = colsFreeze(el);
-      if(!cols) return;
+      if(!cols){ colsWhenShown(el); return; }
       var px = fontPx(el);
       Array.prototype.forEach.call(el.tHead.rows[0].cells, function(th, i){
-        var w = saved[th.textContent];
+        var w = saved["#" + i];
         if(w > 0) cols[i].style.width = Math.round(w * px) + "px";
       });
       el.style.width = sumWidths(cols) + "px";
+    }
+
+    // таблица собрана, пока вкладка не на экране (обновление из облака, свёрнутое окно): измерить нечего —
+    // ставим свои ширины, как только она появится
+    function colsWhenShown(el){
+      if(!global.ResizeObserver) return;
+      var ro = new global.ResizeObserver(function(){
+        if(el !== speakersTable()){ ro.disconnect(); return; }
+        if(el.offsetWidth){ ro.disconnect(); colsApply(); }
+      });
+      ro.observe(el);
     }
 
     function colHandleHide(){
@@ -734,8 +764,8 @@
         if(drag.moved){
           var all = loadColWidths();
           if(!all[speakersSheet]) all[speakersSheet] = {};
-          all[speakersSheet][th.textContent] = drag.now / fontPx(el);
-          try{ localStorage.setItem(COLS_KEY, JSON.stringify(all)); }catch(e){}
+          all[speakersSheet]["#" + th.cellIndex] = drag.now / fontPx(el);
+          saveColWidths(all);
         }
         drag = null;
         colHandleHide();
@@ -1065,7 +1095,7 @@
           item("▲▼", "Меняют порядок документов. Указывайте их по хронологии: верхний — начало года отсчёта.") +
           item("+", "«Добавить еще документ»: новый слот под последней ссылкой, всего до " + MAX_LINKS + ".") +
           item(EXPORT_ICON_SVG, "«Экспорт»: ссылки, подложка, год и ширины столбцов — в файл в «Загрузках».") +
-          item(IMPORT_ICON_SVG, "«Импорт»: заменяет всё это данными из файла и обновляет таблицу.") +
+          item(IMPORT_ICON_SVG, "«Импорт»: заменяет всё это данными из файла и обновляет таблицу. Ширины столбцов, уже установленные здесь, не меняются.") +
           item("▶", "Таблица на «Выступающих» обновляется сама: после импорта, изменения ссылок, их порядка и года. Там же — «Обновить» и жест «потянуть вниз».") +
           item(SHARE_ICON_SVG, "«Поделиться»: отправляет собранную таблицу.") +
         '</div>' +

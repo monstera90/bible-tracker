@@ -1,5 +1,6 @@
 /* ===========================================================================
    workbookparse.js
+   Версия: 2.12 (29.12)
    Версия: 2.11 (29.12) — пункт «Что бы вы сказали?» больше не попадает в «Задания», «Подг. учен.», «Речи» и
    «Напарники» (и в буквы «Все даты»): он идёт только на свой лист. Откат: workbookparse.js 2.10.
    Версия: 2.10 (28.12) — новые названия второй колонки на листах «Дополнительный класс», «1. Сокровища»,
@@ -92,9 +93,15 @@
     return clean(t);
   }
 
+  // Пусто и то, где нет фамилии: в графиках незаполненные графы помечены «О.», «А. Б.», «.» и т. п.
   function isEmptyName(name) {
-    const n = clean(name);
-    return n === "" || n === ".";
+    const parts = clean(name).replace(/дж\./gi, "").split(/[^A-Za-zА-Яа-яЁё]+/);
+    return !parts.some((p) => p.length > 1);
+  }
+
+  // Для «3. ЧБ», «Заданий», «Подг. учен.», «Напарников» и «Речей»: слово «Председатель» - не имя учащегося
+  function studentName(name) {
+    return clean(clean(name).replace(/председатель\s*:?/gi, ""));
   }
 
   // Порт extract_student_helper из Python. cellRawText - "сырой" текст
@@ -215,8 +222,8 @@
         continue;
       }
       if (joined.indexOf("Молитва:") !== -1) {
+        seenPrayerRows++; // пустая первая графа не должна сдвигать заключительную молитву на место вступительной
         if (!isEmptyName(last)) {
-          seenPrayerRows++;
           if (!results._prayersTmp[dateStr]) {
             results._prayersTmp[dateStr] = { open: "", close: "", key: sortKey };
           }
@@ -236,8 +243,10 @@
           continue;
         }
         if (col2.indexOf("3.") === 0 || col2.indexOf("Чтение Библии") !== -1) {
-          if (!isEmptyName(last)) results["3. ЧБ"].push([sortKey, dateStr, last, 1]);
-          if (!isEmptyName(secondLast)) results["3. ЧБ"].push([sortKey, dateStr, secondLast, 2]);
+          const reader1 = studentName(last);
+          const reader2 = studentName(secondLast);
+          if (!isEmptyName(reader1)) results["3. ЧБ"].push([sortKey, dateStr, reader1, 1]);
+          if (!isEmptyName(reader2)) results["3. ЧБ"].push([sortKey, dateStr, reader2, 2]);
           continue;
         }
       }
@@ -254,7 +263,7 @@
           [1, rawLast],
         ];
         for (const [hallNum, cellText] of hallCells) {
-          const [student, helper] = extractStudentHelper(cellText);
+          const [student, helper] = extractStudentHelper(cellText).map(studentName);
           if (!isEmptyName(student)) {
             if (isTalk) {
               results["Речи"].push([sortKey, dateStr, student, hallNum]);

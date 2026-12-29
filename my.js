@@ -1,6 +1,7 @@
 /* ===========================================================================
    my.js
    Основная логика приложения «График чтения Библии»
+   Версия: 205.3 (29.12)
    Версия: 205.2 (29.12) — «Дополнительные возможности»: галочка «Использовать сокращения на вкладке «Выступающие»» (только это
    устройство, в экспорт не входит). Нужны workbooks.js 4.8, components.css 34.1 и sw.js той же версии. Откат: my.js 205.1.
    Версия: 205.1 (28.12) — в правке задачи и комментария с видео-файлом справа от скрепки кнопка «Т»: дописывает в конец текст субтитров видео (тот же разбор, что и на вкладке «Извлечение субтитров»). Откат: my.js 205.0.
@@ -10648,13 +10649,31 @@
         res.ignored++;
         return;
       }
-      try{ localStorage.setItem(k, ls[k]); res.applied++; }catch(e){ res.ignored++; }
+      try{
+        var value = keepOwnSizes(k, ls[k]);
+        if(value !== null) localStorage.setItem(k, value);
+        res.applied++;
+      }catch(e){ res.ignored++; }
     });
     var idbVals = ds.indexedDB && ds.indexedDB.mdEditorDB;
     if(selection.device && idbVals && MdEditor && MdEditor.applyDeviceSettingsFromImport){
       return MdEditor.applyDeviceSettingsFromImport(idbVals).then(function(n){ res.applied += n; return res; }).catch(function(){ return res; });
     }
     return Promise.resolve(res);
+  }
+
+  // Размеры столбцов «Выступающих» и шрифт таблицы, установленные на устройстве, импорт не меняет:
+  // из архива берётся только то, чего здесь ещё нет. null — оставить как есть.
+  function keepOwnSizes(k, incoming){
+    if(k !== "speakersColWidths_v1" && k !== "speakersFontStep_v1") return incoming;
+    var own = localStorage.getItem(k);
+    if(own === null) return incoming;
+    if(k === "speakersFontStep_v1") return null;
+    try{
+      var mine = JSON.parse(own), theirs = JSON.parse(incoming);
+      Object.keys(theirs).forEach(function(sheet){ if(!mine[sheet]) mine[sheet] = theirs[sheet]; });
+      return JSON.stringify(mine);
+    }catch(e){ return null; }
   }
 
   // Ключи с тем, что создал сам пользователь (категория импорта «local»); остальные — настройки устройства.
