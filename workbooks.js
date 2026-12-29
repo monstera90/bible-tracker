@@ -1,5 +1,8 @@
 /* ===========================================================================
    workbooks.js
+   Версия: 4.9 (29.12) — сообщения («Загружаю…», «Готово…», ошибки, подсказки) показываются уведомлением в верхней
+   части окна: без кнопок, исчезает через 4 с или по нажатию. Строки над таблицей и на вкладке графиков убраны.
+   Откат: workbooks.js 4.8 и components.css 34.1.
    Версия: 4.8 (29.12) — таблица обновляется сама: после импорта, добавления или замены ссылки, перестановки
    документов и смены года; на «Выступающих» — ещё жестом «потянуть вниз» (не во время выбора строк). «Обновить»
    на вкладке графиков убрана. «Поделиться» бланками сбрасывает выбор. Полные названия листов и сокращения
@@ -70,7 +73,6 @@
     var PARALLEL_LOADS = 6; // Google отвечает отказом, если запросить полсотни документов разом
     var INFO_ICON_SVG = deps.INFO_ICON_SVG || "i";
     var getHomeIcon = deps.getHomeIcon || function(){ return "⌂"; };
-    var lastSummary = "";
     var LINKS_KEY = "workbooksLinks";
     var NAMES_KEY = "workbooksLinkNames"; // имена файлов из docProps/core.xml документа, кэш
 
@@ -140,7 +142,7 @@
       saveStartYear(isFinite(year) && year > 2000 ? year : DEFAULT_START_YEAR);
       persistStore(data.workbooks.links, data.workbooks.names, Date.now());
       importColWidths(data.speakers && data.speakers.colWidths);
-      lastSummary = "Импортировано.";
+      setSummary("Импортировано.");
       renderSettingsTabWorkbooks();
       autoUpdate();
     }
@@ -360,11 +362,26 @@
       if(share) share.disabled = !loadTable();
     }
 
-    // текст итога переживает уход на экран «i» и обратно
+    // ---- уведомление в верхней части окна: без кнопок, само исчезает через 4 с, нажатие убирает раньше ----
+    var TOAST_MS = 4000;
+    var toastTimer = 0;
+    function hideToast(){
+      clearTimeout(toastTimer);
+      var el = document.getElementById("workbooksToast");
+      if(el && el.parentNode) el.parentNode.removeChild(el);
+    }
+    // новый текст заменяет прежний и отсчитывает 4 с заново; пустой — убирает уведомление
     function setSummary(text){
-      lastSummary = text;
-      var el = document.getElementById("workbooksRunSummary");
-      if(el) el.textContent = text;
+      hideToast();
+      if(!text) return;
+      var el = document.createElement("div");
+      el.id = "workbooksToast";
+      el.className = "workbooks-toast";
+      el.setAttribute("role", "status");
+      el.textContent = text;
+      el.addEventListener("click", function(e){ e.stopPropagation(); hideToast(); });
+      (document.getElementById("settingsModalBox") || document.body).appendChild(el);
+      toastTimer = setTimeout(hideToast, TOAST_MS);
     }
 
     var rerun = false; // ссылки, порядок или год поменялись во время загрузки — собрать ещё раз
@@ -537,13 +554,6 @@
       btn.classList.toggle("pressed", selecting && selectable());
     }
 
-    // сообщение стоит над таблицей — показываем её начало, чтобы его было видно
-    function showMessage(text){
-      setSummary(text);
-      var wrap = document.getElementById("speakersTableWrap");
-      if(wrap && text) wrap.scrollTop = 0;
-    }
-
     function selectedTasks(){
       var t = loadTable();
       var tasks = [];
@@ -556,7 +566,7 @@
 
     function saveSelected(){
       var tasks = selectedTasks();
-      if(!tasks.length){ showMessage("Для выбранных строк заданий не нашлось — нажмите «Обновить»."); return; }
+      if(!tasks.length){ setSummary("Для выбранных строк заданий не нашлось — нажмите «Обновить»."); return; }
       saving = true;
       refreshSelectButton();
       global.LTS89Data.saveForms(tasks).then(function(count){
@@ -566,7 +576,7 @@
       }).catch(function(e){
         saving = false;
         refreshSelectButton();
-        showMessage("Не удалось сохранить бланки: " + (e && e.message || e));
+        setSummary("Не удалось сохранить бланки: " + (e && e.message || e));
       });
     }
 
@@ -574,9 +584,9 @@
       var t = loadTable();
       if(!t || saving || sharing) return;
       if(selectedCount()){ saveSelected(); return; }
-      if(!t.tasks){ showMessage("Нажмите «Обновить»: эта таблица собрана прежней версией."); return; }
+      if(!t.tasks){ setSummary("Нажмите «Обновить»: эта таблица собрана прежней версией."); return; }
       selecting = !selecting;
-      showMessage(selecting ? "Коснитесь нужных строк." : "");
+      setSummary(selecting ? "Коснитесь нужных строк." : "");
       var tab = document.querySelector("#settingsTabContent .speakers-tab");
       if(tab) tab.classList.toggle("selecting", selecting);
       refreshSelectButton();
@@ -808,7 +818,7 @@
     function shareSelected(){
       if(saving || sharing || !selectedCount()) return;
       var tasks = selectedTasks();
-      if(!tasks.length){ showMessage("Для выбранных строк заданий не нашлось — нажмите «Обновить»."); return; }
+      if(!tasks.length){ setSummary("Для выбранных строк заданий не нашлось — нажмите «Обновить»."); return; }
       sharing = true;
       refreshSelectButton();
       global.LTS89Data.buildForms(tasks).then(sendForms).then(function(sent){
@@ -820,13 +830,13 @@
       }).catch(function(e){
         sharing = false;
         refreshSelectButton();
-        showMessage("Не удалось отправить бланки: " + (e && e.message || e));
+        setSummary("Не удалось отправить бланки: " + (e && e.message || e));
       });
     }
 
     // Promise<true> — бланки переданы (в меню «Поделиться» или в «Загрузки»), false — нет, выбор надо оставить
     function sendForms(files){
-      function fail(){ showMessage("Не удалось открыть меню «Поделиться»."); return false; }
+      function fail(){ setSummary("Не удалось открыть меню «Поделиться»."); return false; }
       var lite = global.LiteNative;
       if(lite && lite.shareFiles){
         return Promise.all(files.map(function(f){
@@ -840,7 +850,7 @@
       }
       function fallback(){
         files.forEach(function(f){ saveFile(f.blob, f.name); });
-        showMessage("Отправка здесь недоступна — бланки сохранены в «Загрузки».");
+        setSummary("Отправка здесь недоступна — бланки сохранены в «Загрузки».");
         selecting = false; selected = {};
         var tab = document.querySelector("#settingsTabContent .speakers-tab");
         if(tab) renderSettingsTabSpeakers(true);
@@ -926,7 +936,6 @@
         '<div class="speakers-tab' + (selecting ? " selecting" : "") + '">' +
           '<div class="speakers-pull"><div class="speakers-pull-icon" id="speakersPull">' + PULL_ICON_SVG + '</div></div>' +
           '<div class="speakers-table-wrap" id="speakersTableWrap">' +
-            '<div id="workbooksRunSummary" class="workbooks-run-summary">' + escapeHtml(lastSummary) + '</div>' +
             (t ? tableHtml(t.sheets[speakersSheet] || [])
                : '<div class="speakers-empty">Таблицы пока нет. Нажмите «Обновить».</div>') +
           '</div>' +
@@ -1010,7 +1019,6 @@
       var tn = names[idx]; names[idx] = names[to]; names[to] = tn;
       saveLinks(links);
       saveNames(names);
-      lastSummary = "";
       var scroller = document.getElementById("workbooksScroll");
       var top = scroller ? scroller.scrollTop : 0;
       renderSettingsTabWorkbooks(top);
@@ -1150,7 +1158,6 @@
                 '<span class="workbooks-add-plus" aria-hidden="true">+</span>' +
                 '<span>Добавить еще документ</span>' +
               '</button>' +
-              '<div id="workbooksRunSummary" class="workbooks-run-summary">' + escapeHtml(lastSummary) + '</div>' +
               '<div class="workbooks-actions-row workbooks-float-row">' +
                 '<button type="button" class="mdeditor-fab-btn" id="workbooksInfoBtn" title="Информация" aria-label="Информация">' + INFO_ICON_SVG + '</button>' +
                 '<button type="button" class="mdeditor-fab-btn" id="workbooksExportBtn" title="Экспорт" aria-label="Экспорт">' + EXPORT_ICON_SVG + '</button>' +
@@ -1205,7 +1212,6 @@
         if((inp2 ? inp2.value : "") !== store.l[i]){ changed = true; break; }
       }
       if(!changed) return;
-      lastSummary = "";
       var scroller = document.getElementById("workbooksScroll");
       renderSettingsTabWorkbooks(scroller ? scroller.scrollTop : 0);
     }
