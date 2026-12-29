@@ -1,5 +1,6 @@
 /* ===========================================================================
    itemcards.js
+   Версия: 67.1 (29.12) — значки над боковым рядом выглядят так же, как в Windows: без каймы и тени, черта цвета темы. Откат: itemcards.js 67.0, sw.js v0.39.817.
    Версия: 67.0 (29.12) — Android-смартфон (узкий или низкий экран): значки заряда и кнопка звука стоят столбиком над боковым рядом вкладок, через одно пустое место от верхней; длинный ряд уступает им место и листается (tabscroll.js 2.2). Откат: itemcards.js 66.0, tabscroll.js 2.1, sw.js v0.39.816.
    Версия: 66.0 (29.12) — пробное: на вкладках «Claude» и «Интернет» нажатие на наушники включает вывод звука страницы в динамик через захват (AudioCapture.kt, Android 10+, новый APK). Откат: itemcards.js 65.0, sw.js v0.39.815.
    Версия: 65.0 (29.12) — Android: на вкладке «Claude» и вкладках-сайтах «Интернет» кнопка показывает наушники (звук страницы идёт в них), нажатие не переключает, а поясняет. Откат: itemcards.js 64.0, sw.js v0.39.814.
@@ -242,16 +243,14 @@ function readBattery(done){
     // полоса под окном на большом экране — 37 px (my.js, ANDROID_NAV_BAR_H): значок 29 px и по 4 px сверху и снизу
     var size = 29, gap = 4, edge = 8, bottomGap = 4;
     var column = phone();
-    // над рядом вкладок лежит заплатка цвета шапки — тот же цвет, что у круга, поэтому столбику нужна кайма
-    var rim = column ? ";border-radius:50%;box-shadow:0 0 0 1px rgba(255,255,255,.45),0 1px 4px rgba(0,0,0,.45)" : "";
     var next = devs.map(function(d){
       var alert = d.level <= 20 ? "#ff0000" : (d.level <= 30 ? "#ef6c00" : "");
       // цвет темы; --on-fill задан у тёмных тем (на жёлтой, лаймовой и т.п. значок тёмный), у остальных — белый
-      return '<svg width="' + size + '" height="' + size + '" viewBox="-20.5 -20.5 41 41" style="color:' + (alert ? "#fff" : "var(--on-fill,#fff)") + rim + '">' +
+      return '<svg width="' + size + '" height="' + size + '" viewBox="-20.5 -20.5 41 41" style="color:' + (alert ? "#fff" : "var(--on-fill,#fff)") + '">' +
         '<circle r="20.2" style="fill:' + (alert || "var(--wood)") + '"/>' + batteryRing(0, 0, d.level, d.icon, 2.2).split("#fff").join("currentColor") + '</svg>';
     }).join("");
-    var line = column ? "width:20px;height:2px;margin:3px 0;background:var(--on-fill,#fff)" : "width:2px;height:20px;margin:0 3px;background:var(--wood)";
-    if(sound) next += (devs.length ? '<span style="' + line + ';align-self:center;border-radius:1px;flex:none"></span>' : "") + audioButton(size, rim);
+    var line = column ? "width:20px;height:2px;margin:3px 0;background:var(--wood)" : "width:2px;height:20px;margin:0 3px;background:var(--wood)";
+    if(sound) next += (devs.length ? '<span style="' + line + ';align-self:center;border-radius:1px;flex:none"></span>' : "") + audioButton(size);
     box.style.flexDirection = column ? "column" : "row";
     if(next !== html){ html = next; box.innerHTML = next; }
     // левый нижний угол, всегда в полосе под окном; если там вкладки или кнопка-язычок (режим левши, длинный ряд) — встаём правее них
@@ -278,12 +277,12 @@ function readBattery(done){
     return !window.LifeTrackerWin && !!(shown(document.getElementById("claudeTabView")) || shown(document.getElementById("userTabView")));
   }
   var SITE_NOTE = "Звук этой вкладки идёт в наушники";
-  function audioButton(size, rim){
+  function audioButton(size){
     var site = onSitePage();
     var hp = !audio.capture && (site || audio.out === "hp");
     var icon = hp ? batteryIcon("headphones") : batPath("M-5 -2H-2.6L.8 -4.8V4.8L-2.6 2H-5Z") + batPath("M2.9 -2.4Q4.6 0 2.9 2.4");
     var title = audio.capture ? "Звук идёт в динамик. Нажмите, чтобы вернуть в наушники" : site ? SITE_NOTE : hp ? "Звук в наушниках. Нажмите, чтобы играть через динамик" : "Звук через динамик. Нажмите, чтобы играть в наушниках";
-    return '<svg data-audio="1" width="' + size + '" height="' + size + '" viewBox="-20.5 -20.5 41 41" style="cursor:pointer;color:var(--on-fill,#fff)' + (rim || "") + '">' +
+    return '<svg data-audio="1" width="' + size + '" height="' + size + '" viewBox="-20.5 -20.5 41 41" style="cursor:pointer;color:var(--on-fill,#fff)">' +
       '<title>' + title + '</title><circle r="20.2" style="fill:var(--wood)"/>' +
       '<g transform="scale(2.6)" fill="none" stroke="currentColor" stroke-width="0.9" stroke-linecap="round" stroke-linejoin="round">' + icon + '</g></svg>';
   }
