@@ -1842,7 +1842,15 @@ class MainActivity : ComponentActivity() {
             inAppIsland.setCutout(cut?.let { android.graphics.Rect(it) })
             // В полноэкранном режиме верхняя полоса не нужна совсем: иначе под вырезом камеры остаётся
             // цветная полоса высотой с вырез (режим выреза shortEdges позволяет странице занять и его).
-            setStripHeight(statusStrip, if (fullscreen) 0 else bars.top)
+            // Режим «без строки состояния»: место под неё остаётся (цветная полоса), чтобы вкладки и значки не сдвигались.
+            val top = if (fullscreen && keepNavBar) {
+                max(bars.top, insets.getInsetsIgnoringVisibility(WindowInsetsCompat.Type.statusBars()).top)
+            } else if (fullscreen) {
+                0
+            } else {
+                bars.top
+            }
+            setStripHeight(statusStrip, top)
             if (bars.top != lastDbgBarsTop) {
                 lastDbgBarsTop = bars.top
                 dbg("statusbar: sdk=${Build.VERSION.SDK_INT} sw=${resources.configuration.smallestScreenWidthDp}dp barsTop=${bars.top} fullscreen=$fullscreen")
