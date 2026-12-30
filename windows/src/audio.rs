@@ -1,3 +1,4 @@
+// Версия: 1.1 (30.12) — громкость того устройства, куда играет приложение (`volume`, клавиши — volkeys.rs). Откат: audio.rs 1.0.
 // Версия (29.12): список устройств проверяется раз в 0,5 с вместо 1,5 с, чтобы значки появлялись сразу.
 // Версия: 1.0 (29.12) — куда играет звук приложения: в наушники или в динамик (кнопка рядом со значками заряда, itemcards.js 63.0).
 // Выбор действует только на это приложение: его процессам (сам exe и дочерние msedgewebview2.exe) назначается устройство вывода тем же
@@ -67,9 +68,13 @@ struct State {
     /// Есть и наушники, и динамик — переключать есть между чем.
     available: bool,
     headphones: bool,
+    /// Выбор пользователя; `None` — не выбирал.
+    wanted: Option<bool>,
+    /// Приложение играет в динамик, а устройство по умолчанию другое: системные клавиши громкости крутят не то.
+    detour: bool,
 }
 
-static STATE: Mutex<State> = Mutex::new(State { ready: false, available: false, headphones: false });
+static STATE: Mutex<State> = Mutex::new(State { ready: false, available: false, headphones: false, wanted: None, detour: false });
 static WORKER: OnceLock<Sender<Msg>> = OnceLock::new();
 static STARTED: AtomicBool = AtomicBool::new(false);
 
@@ -136,6 +141,8 @@ fn worker() -> &'static Sender<Msg> {
                     let mut s = state();
                     s.ready = true;
                     s.available = available;
+                    s.wanted = wanted;
+                    s.detour = wanted == Some(false) && speaker.is_some_and(|e| !e.default);
                     s.headphones = wanted.unwrap_or_else(|| list.iter().any(|e| e.default && matches!(e.form, 3 | 5)));
                 }
                 if let Some(done) = stop {
@@ -158,6 +165,36 @@ pub fn snapshot() -> Value {
 pub fn choose(headphones: bool) {
     state().headphones = headphones;
     let _ = worker().send(Msg::Choose(headphones));
+}
+
+/// Приложение играет в динамик мимо устройства по умолчанию.
+pub fn detour() -> bool {
+    state().detour
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Volume {
+    Mute,
+    Down,
+    Up,
+}
+
+/// Громкость устройства, куда играет приложение. Возвращает (проценты, выключен ли звук).
+/// Вызывать из потока с инициализированным COM ([`init_thread`]).
+pub fn volume(action: Volume) -> Option<(u32, bool)> {
+    let wanted = state().wanted;
+    let list = sys::endpoints();
+    let (hp, speaker) = pick(&list);
+    let target = match wanted {
+        Some(true) => hp,
+        Some(false) => speaker,
+        None => list.iter().find(|e| e.default),
+    }?;
+    sys::volume(&target.id, action)
+}
+
+pub fn init_thread() {
+    sys::init();
 }
 
 /// Перед выходом из приложения: вернуть звук устройству по умолчанию.
@@ -328,6 +365,52 @@ mod sys {
         Some(out)
     }
 
+    /// IAudioEndpointVolume
+    const IID_VOLUME: Guid = Guid(0x5CDF_2C82, 0x841E, 0x4546, [0x97, 0x22, 0x0C, 0xF7, 0x40, 0x78, 0x22, 0x9A]);
+
+    /// Выключить/включить звук или шаг громкости (тот же, что у системных клавиш) на устройстве `id`.
+    pub fn volume(id: &str, action: super::Volume) -> Option<(u32, bool)> {
+        use super::Volume;
+        let wide: Vec<u16> = id.encode_utf16().chain([0]).collect();
+        // SAFETY: номера и сигнатуры методов соответствуют IMMDeviceEnumerator / IMMDevice / IAudioEndpointVolume.
+        unsafe {
+            let mut p: Raw = null_mut();
+            let code = CoCreateInstance(&CLSID_ENUMERATOR, null_mut(), 23, &IID_ENUMERATOR, &mut p);
+            let enumerator = com(code, p)?;
+            let mut p: Raw = null_mut();
+            // 5 — GetDevice
+            let code = method::<unsafe extern "system" fn(Raw, *const u16, *mut Raw) -> i32>(enumerator.0, 5)(enumerator.0, wide.as_ptr(), &mut p);
+            let device = com(code, p)?;
+            let mut p: Raw = null_mut();
+            // 3 — Activate
+            let code = method::<unsafe extern "system" fn(Raw, *const Guid, u32, Raw, *mut Raw) -> i32>(device.0, 3)(device.0, &IID_VOLUME, 23, null_mut(), &mut p);
+            let control = com(code, p)?;
+            type Flag = unsafe extern "system" fn(Raw, *mut i32) -> i32;
+            type SetMute = unsafe extern "system" fn(Raw, i32, *const Guid) -> i32;
+            type Step = unsafe extern "system" fn(Raw, *const Guid) -> i32;
+            let get_mute = method::<Flag>(control.0, 15);
+            let set_mute = method::<SetMute>(control.0, 14);
+            let mut muted = 0i32;
+            get_mute(control.0, &mut muted);
+            let code = match action {
+                Volume::Mute => set_mute(control.0, i32::from(muted == 0), null()),
+                Volume::Down => method::<Step>(control.0, 18)(control.0, null()),
+                Volume::Up => {
+                    set_mute(control.0, 0, null());
+                    method::<Step>(control.0, 17)(control.0, null())
+                }
+            };
+            if code < 0 {
+                return None;
+            }
+            get_mute(control.0, &mut muted);
+            let mut level = 0f32;
+            // 9 — GetMasterVolumeLevelScalar
+            method::<unsafe extern "system" fn(Raw, *mut f32) -> i32>(control.0, 9)(control.0, &mut level);
+            Some(((level * 100.0).round() as u32, muted != 0))
+        }
+    }
+
     /// Включённые устройства вывода.
     pub fn endpoints() -> Vec<Endpoint> {
         // SAFETY: номера и сигнатуры методов соответствуют IMMDeviceEnumerator / IMMDeviceCollection / IMMDevice / IPropertyStore.
@@ -428,6 +511,10 @@ mod sys {
     use super::Endpoint;
 
     pub fn init() {}
+
+    pub fn volume(_id: &str, _action: super::Volume) -> Option<(u32, bool)> {
+        None
+    }
 
     pub fn endpoints() -> Vec<Endpoint> {
         Vec::new()

@@ -1,3 +1,4 @@
+// Версия: 4.4 (30.12) — модуль volkeys (клавиши громкости устройства приложения). Откат: main.rs 4.3 (без mod volkeys).
 // Версия: 4.3 (30.12) — модуль localbuild (вкладка «Сборка»). Откат: main.rs 4.2.
 // Версия: 4.2 (29.12) — модуль audio (звук приложения в наушники или динамик); при выходе назначение снимается. Откат: main.rs 4.1 (без mod audio).
 // Версия: 4.1 (25.12) — модуль adblock (рекламные домены на вкладках-сайтах). Откат: main.rs 4.0.
@@ -89,6 +90,7 @@ mod updates;
 mod traffic;
 mod usertabs;
 mod video_js;
+mod volkeys;
 mod webupdate;
 
 use std::borrow::Cow;
@@ -682,6 +684,11 @@ fn main() -> wry::Result<()> {
     if clock_bridge.enabled() {
         let _ = proxy.send_event(UserEvent::Clock(clock::Msg::Sync));
     }
+
+    let keys_proxy = proxy.clone();
+    volkeys::start(move |js| {
+        let _ = keys_proxy.send_event(UserEvent::Script(js));
+    });
 
     event_loop.run(move |event, target, control_flow| {
         // Раз в полсекунды сверяем, на переднем ли плане окно (tao не присылает надёжных событий фокуса, когда фокус у WebView2).
