@@ -1,3 +1,4 @@
+// Версия: 4.6 (30.12) — подсказка громкости на вкладках-сайтах и Claude ставится по месту кнопки динамика. Откат: main.rs 4.5.
 // Версия: 4.5 (30.12) — подсказка громкости показывается и поверх вкладок-сайтов и Claude. Откат: main.rs 4.4.
 // Версия: 4.4 (30.12) — модуль volkeys (клавиши громкости устройства приложения). Откат: main.rs 4.3 (без mod volkeys).
 // Версия: 4.3 (30.12) — модуль localbuild (вкладка «Сборка»). Откат: main.rs 4.2.
@@ -115,7 +116,9 @@ enum UserEvent {
     /// Выполнить JS на странице (ответ моста).
     Script(String),
     /// Подсказка громкости: на странице приложения и на той вкладке-сайте или Claude, что сейчас поверх неё.
-    VolumeHint(String),
+    VolumeHint(volkeys::Hint),
+    /// Главная страница показала подсказку и ответила, где кнопка: повторить в окнах поверх неё.
+    VolumeHintAt(volkeys::Hint, Option<volkeys::Anchor>),
     /// Выполнить JS и передать его результат (строкой) дальше: обмен по Wi-Fi спрашивает страницу «принимаешь запрос?» (lansync.rs).
     ScriptAck(String, Box<dyn FnOnce(String) + Send>),
     /// Применить ожидающую версию веб-части и перезагрузить страницу.
@@ -695,8 +698,8 @@ fn main() -> wry::Result<()> {
         }
     }));
     let keys_proxy = proxy.clone();
-    volkeys::start(move |js| {
-        let _ = keys_proxy.send_event(UserEvent::VolumeHint(js));
+    volkeys::start(move |hint| {
+        let _ = keys_proxy.send_event(UserEvent::VolumeHint(hint));
     });
 
     event_loop.run(move |event, target, control_flow| {
@@ -794,12 +797,20 @@ fn main() -> wry::Result<()> {
             }
             Event::UserEvent(UserEvent::Tray(tray::TrayAction::ToggleClock)) => clock_bridge.toggle(),
             Event::UserEvent(UserEvent::Fullscreen(on)) => fullscreen.set(&window, on),
-            Event::UserEvent(UserEvent::VolumeHint(js)) => {
-                let _ = webview.evaluate_script(&js);
-                if let Some(id) = sites_panel.current() {
-                    sites_panel.eval(id, &js);
+            Event::UserEvent(UserEvent::VolumeHint(hint)) => {
+                let back = proxy.clone();
+                let _ = webview.evaluate_script_with_callback(&volkeys::page_script(hint), move |raw| {
+                    let _ = back.send_event(UserEvent::VolumeHintAt(hint, volkeys::parse_anchor(&raw)));
+                });
+            }
+            Event::UserEvent(UserEvent::VolumeHintAt(hint, anchor)) => {
+                if let Some((id, origin)) = sites_panel.hint_target(&window) {
+                    let anchor = anchor.filter(|_| origin.is_some());
+                    sites_panel.eval(&id, &volkeys::child_script(hint, anchor, origin.unwrap_or_default()));
                 }
-                claude_panel.eval_shown(&js);
+                if let Some(origin) = claude_panel.shown_origin() {
+                    claude_panel.eval_shown(&volkeys::child_script(hint, anchor, origin));
+                }
             }
             Event::UserEvent(UserEvent::Script(js)) => {
                 let _ = webview.evaluate_script(&js);

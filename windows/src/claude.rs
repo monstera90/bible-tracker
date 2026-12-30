@@ -722,6 +722,11 @@ impl Panel {
         self.menu = Some(menu);
     }
 
+    /// Левый верхний угол вкладки Claude в окне приложения (физические пиксели), если она сейчас на экране.
+    pub fn shown_origin(&self) -> Option<(f64, f64)> {
+        self.last.filter(|_| !self.hidden).map(|r| (r.x, r.y))
+    }
+
     /// Выполнить скрипт во вкладке Claude, если она сейчас на экране.
     pub fn eval_shown(&self, code: &str) {
         if !self.hidden {

@@ -592,6 +592,20 @@ impl Panel {
         self.floating.as_ref().is_some_and(|f| f.0 == id)
     }
 
+    /// Вкладка на экране и левый верхний угол её WebView2 в окне приложения (физические пиксели);
+    /// угла нет, когда вкладка в плавающем окне.
+    pub fn hint_target(&self, window: &tao::window::Window) -> Option<(String, Option<(f64, f64)>)> {
+        let id = self.current.clone()?;
+        let origin = if self.is_floating(&id) {
+            None
+        } else if self.full_size.is_some() {
+            Some((0.0, 0.0))
+        } else {
+            self.rect.map(|r| self.place(window, &id, r)).map(|r| (r.x, r.y))
+        };
+        Some((id, origin))
+    }
+
     pub fn eval(&self, id: &str, code: &str) {
         if let Some(v) = self.views.get(id) {
             let _ = v.evaluate_script(code);

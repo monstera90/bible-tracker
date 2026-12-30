@@ -1,3 +1,5 @@
+// Версия: 1.4 (30.12) — подсказка стоит по центру над кнопкой динамика и на вкладках сайтов и Claude; узкая, в две строки.
+// Откат: volkeys.rs 1.3, main.rs 4.5, claude.rs и usertabs.rs без этих правок.
 // Версия: 1.3 (30.12) — клавиши работают и в окнах процессов WebView2 приложения; подсказка видна поверх сайта и плеера.
 // Откат: volkeys.rs 1.2.
 // Версия: 1.2 (30.12) — подсказка громкости перенесена сверху экрана к значку динамика. Откат: volkeys.rs 1.1.
@@ -38,26 +40,81 @@ fn log(line: &str) {
     }
 }
 
-/// Короткая подсказка на странице: при перехвате Windows свой значок громкости не показывает.
-/// Стоит над значком динамика / наушников в левом нижнем углу (`#ltBatteryDock`, itemcards.js); значка не видно — в том же углу.
-fn hint_script(percent: u32, muted: bool) -> String {
-    let text = if muted { "\u{1F507} звук выключен".to_string() } else { format!("\u{1F50A} {percent}%") };
+/// Что показать в подсказке после нажатия.
+#[derive(Debug, Clone, Copy)]
+pub struct Hint {
+    pub percent: u32,
+    pub muted: bool,
+}
+
+/// Куда ставить подсказку: в физических пикселях от левого верхнего угла окна приложения.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Anchor {
+    /// Середина кнопки динамика по горизонтали.
+    cx: f64,
+    /// Нижний край подсказки — чуть выше кнопки.
+    edge: f64,
+    /// devicePixelRatio главной страницы: на сайте со своим масштабом подсказка остаётся того же размера.
+    ratio: f64,
+}
+
+/// Ответ `page_script`; `null` (кнопки на экране нет) и всё непонятное — `None`.
+pub fn parse_anchor(raw: &str) -> Option<Anchor> {
+    let [cx, edge, ratio] = serde_json::from_str::<[f64; 3]>(raw).ok()?;
+    (ratio > 0.0).then_some(Anchor { cx, edge, ratio })
+}
+
+/// Общая часть: создаёт узкий значок «динамик над процентами» и кладёт его в `e`.
+/// Узкий (36 px) — кнопка стоит у самого края окна, и более широкий значок нельзя выровнять по её середине.
+/// `s` — во сколько раз менять размеры, чтобы на масштабированной странице значок выглядел так же.
+fn draw_js(hint: Hint, scale: &str) -> String {
+    let text = if hint.muted { "\u{1F507}\\nвыкл".to_string() } else { format!("\u{1F50A}\\n{}%", hint.percent) };
     format!(
-        "(function(){{var e=document.getElementById('lt-volume-hint');if(!e){{e=document.createElement('div');e.id='lt-volume-hint';\
-e.popover='manual';\
-e.style.cssText='position:fixed;inset:auto;margin:0;border:0;overflow:visible;z-index:2147483647;padding:6px 12px;border-radius:16px;\
-white-space:nowrap;background:rgba(30,30,30,.9);color:#fff;font:14px sans-serif;pointer-events:none';document.documentElement.appendChild(e);}}\
+        "var s={scale},e=document.getElementById('lt-volume-hint');\
+if(!e){{e=document.createElement('div');e.id='lt-volume-hint';e.popover='manual';document.documentElement.appendChild(e);}}\
+e.style.cssText='position:fixed;inset:auto;margin:0;border:0;box-sizing:border-box;overflow:visible;z-index:2147483647;height:auto;\
+text-align:center;white-space:pre;background:rgba(30,30,30,.9);color:#fff;pointer-events:none;\
+width:'+36*s+'px;padding:'+4*s+'px 0;border-radius:'+12*s+'px;font:'+12*s+'px/'+16*s+'px sans-serif';\
 e.textContent='{text}';\
 try{{if(e.matches(':popover-open'))e.hidePopover();e.showPopover();}}catch(x){{}}\
-var i=document.querySelector('#ltBatteryDock [data-audio]'),r=i&&i.getBoundingClientRect(),x=3,y=44;\
-if(r&&r.width>0){{x=Math.max(3,r.left+r.width/2-e.offsetWidth/2);y=window.innerHeight-r.top+6;}}\
-e.style.left=x+'px';e.style.bottom=y+'px';\
-clearTimeout(e._t);e._t=setTimeout(function(){{e.remove();}},1200);}})()"
+clearTimeout(e._t);e._t=setTimeout(function(){{e.remove();}},1200);"
     )
 }
 
+/// Подсказка на главной странице (при перехвате Windows свой значок громкости не показывает): по центру над кнопкой
+/// динамика / наушников (`#ltBatteryDock`, itemcards.js); кнопки не видно — в левом нижнем углу.
+/// Возвращает место кнопки, чтобы так же поставить подсказку в окнах поверх страницы (`child_script`).
+pub fn page_script(hint: Hint) -> String {
+    format!(
+        "(function(){{{}\
+var i=document.querySelector('#ltBatteryDock [data-audio]'),r=i&&i.getBoundingClientRect();\
+if(!(r&&r.width>0)){{e.style.left='1px';e.style.bottom='44px';return null;}}\
+var c=r.left+r.width/2,b=r.top-4,k=window.devicePixelRatio||1;\
+e.style.left=(c-18)+'px';e.style.bottom=(window.innerHeight-b)+'px';\
+return [c*k,b*k,k];}})()",
+        draw_js(hint, "1")
+    )
+}
+
+/// Та же подсказка в окне сайта или Claude: кнопки там нет, поэтому место берётся с главной страницы.
+/// `origin` — левый верхний угол этого окна в окне приложения (физические пиксели).
+pub fn child_script(hint: Hint, anchor: Option<Anchor>, origin: (f64, f64)) -> String {
+    match anchor {
+        Some(a) => format!(
+            "(function(){{var k=window.devicePixelRatio||1;{}\
+e.style.left=Math.max(0,({}-{})/k-18*s)+'px';e.style.bottom=Math.max(0,window.innerHeight-({}-{})/k)+'px';}})()",
+            draw_js(hint, &format!("{}/k", a.ratio)),
+            a.cx,
+            origin.0,
+            a.edge,
+            origin.1
+        ),
+        None => format!("(function(){{{}e.style.left='1px';e.style.bottom='44px';}})()", draw_js(hint, "1")),
+    }
+}
+
 #[cfg(windows)]
-pub fn start(run_script: impl Fn(String) + Send + 'static) {
+pub fn start(show: impl Fn(Hint) + Send + 'static) {
     use std::ffi::c_void;
     use std::ptr::null_mut;
 
@@ -135,7 +192,7 @@ pub fn start(run_script: impl Fn(String) + Send + 'static) {
                         let result = crate::audio::volume(key.3);
                         log(&format!("нажатие {}+0x{:02X}: {result:?}", key.1, key.2));
                         if let Some((percent, muted)) = result {
-                            run_script(hint_script(percent, muted));
+                            show(Hint { percent, muted });
                         }
                     }
                 }
@@ -145,4 +202,4 @@ pub fn start(run_script: impl Fn(String) + Send + 'static) {
 }
 
 #[cfg(not(windows))]
-pub fn start(_run_script: impl Fn(String) + Send + 'static) {}
+pub fn start(_show: impl Fn(Hint) + Send + 'static) {}
