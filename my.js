@@ -1,6 +1,7 @@
 /* ===========================================================================
    my.js
    Основная логика приложения «График чтения Библии»
+   Версия: 207.1 (30.12) — «Внешний вид»: стиль пиктограмм — сразу под «Темой», свой для светлых и тёмных тем, только это устройство; серый агент — со сроком. Нужны itemcards.js 68.0, claudetab.js 3.36 и sw.js той же версии. Откат: my.js 207.0.
    Версия: 207.0 (30.12)
    Версия: 207.0 (30.12) — «Архив»: кнопка «Очистить старые выполненные задачи» (только вложения). Нужен mdeditor.js с getImageSize. Откат: my.js 206.0.
    Версия: 206.0 (30.12) — вкладка «Сборка» (set2s_27, buildtab.js). Откат: my.js 205.7.
@@ -3105,6 +3106,7 @@
     state[THEME_KEY] = {c: themeId, t: ts};
     saveLocalStateNow();
     applyThemeToPage(themeId);
+    syncBatteryStylePicker();
     var slider = document.querySelector(".black-level-row input");
     if(slider) slider.disabled = themeId < 8;
     // тема — только этого устройства (DEVICE_LOCAL_STATE_KEYS): ни в облако, ни по Wi-Fi она не уходит
@@ -10472,7 +10474,6 @@
         "s89StartYear": "год начала S-89",
         "workbooksTable": "последняя собранная таблица вкладки «Выступающие»",
         "speakersPages_v1": "порядок и показ страниц таблицы «Выступающих»",
-        "batteryIconStyle_v1": "стиль значков заряда и звука в углу экрана",
         "workbooksLinks": "ссылки workbooks — старое хранилище, читается только для переноса в state (`__workbooks`)",
         "workbooksLinkNames": "имена ссылок workbooks — старое хранилище, читается только для переноса в state (`__workbooks`)",
         "flibustaOpdsUrl_v1": "настройка flibusta (OPDS)",
@@ -10505,6 +10506,9 @@
         "bibleHiddenSettingsTabs_v1": "скрытые вкладки окна настроек (id кнопок вкладок) — старое хранилище, читается только для переноса в state"
       },
       exclude: {
+        "batteryIconStyle_v1": "прежний общий стиль значков заряда и звука: только на этом устройстве",
+        "batteryIconStyleLight_v1": "стиль значков заряда и звука для светлых тем: только на этом устройстве",
+        "batteryIconStyleDark_v1": "стиль значков заряда и звука для тёмных тем: только на этом устройстве",
         "speakersShortNames_v1": "сокращения на «Выступающих»: решение заказчика — в экспорт не входит",
         "deskSyncScope_v1": "служебное: синхронизация «Стола»",
         "todayDiarySyncScope_v1": "служебное: синхронизация дневника",
@@ -23244,10 +23248,24 @@
   function batteryStyleHtml(){
     var bs = window.LtBatteryStyle;
     if(!bs || !bs.available()) return "";
-    return '<div class="settings-row" style="border-bottom:none;"><span>Стиль пиктограмм, отображаемых ' + bs.where() + '</span></div>' +
+    return '<div class="settings-row" style="border-bottom:none;margin-top:14px;"><span id="biStyleTitle">' + batteryStyleTitle() + '</span></div>' +
       '<div class="bi-style-picker">' + bs.ids.map(function(id, i){
         return '<button type="button" class="bi-style-btn" data-style="' + id + '" aria-label="Стиль ' + (i + 1) + '" aria-pressed="' + (bs.get() === id) + '">' + bs.preview(id) + '</button>';
       }).join("") + '</div>';
+  }
+
+  function batteryStyleTitle(){
+    var bs = window.LtBatteryStyle;
+    return "Стиль пиктограмм, отображаемых " + bs.where() + " (для " + (bs.dark() ? "тёмной" : "светлой") + " темы)";
+  }
+  // сменили тему при открытой вкладке: подпись и отмеченный стиль — уже этой темы
+  function syncBatteryStylePicker(){
+    var bs = window.LtBatteryStyle, title = document.getElementById("biStyleTitle");
+    if(!bs || !title) return;
+    title.textContent = batteryStyleTitle();
+    Array.prototype.forEach.call(document.querySelectorAll(".bi-style-btn"), function(btn){
+      btn.setAttribute("aria-pressed", bs.get() === parseInt(btn.getAttribute("data-style"), 10) ? "true" : "false");
+    });
   }
 
   function renderSettingsTabAppearance(){
@@ -23261,6 +23279,7 @@
       '<h3 class="common-tab-title">Внешний вид</h3>' +
       '<div class="settings-row" style="border-bottom:none;"><span>Тема</span></div>' +
       '<div class="theme-picker"><div class="theme-dots" id="settingsThemeDots"></div></div>' +
+      batteryStyleHtml() +
       '<div class="settings-row settings-row-book-cols" style="margin-top:14px;">' +
         '<span>Количество колонок для книг</span>' +
         '<div class="settings-book-cols-options">' +
@@ -23279,7 +23298,6 @@
       '</div>' +
       '<div class="settings-row"><span>Отмечать прочитанные главы другим цветом</span><input type="checkbox" id="settingsColorMarkCb"' + (colorMarkOn ? " checked" : "") + '></div>' +
       '<div class="settings-row" style="border-bottom:none;"><span>Зеркальное отображение интерфейса</span><input type="checkbox" id="settingsLeftHandedCb"' + (isLeftHanded() ? " checked" : "") + '></div>' +
-      batteryStyleHtml() +
       '</div>';
 
     renderThemeDots(document.getElementById("settingsThemeDots"));
@@ -27883,7 +27901,8 @@
         var tabOff = (!remote && typeof mod.isOff === "function") ? mod.isOff(tid) : false; // отключён вручную (удержание значка в боковом ряду)
         if(tabOff){
           bt.classList.add("off");
-          bt.title = "Claude " + (i + 1) + ": отключён (удержите значок в боковом ряду, чтобы вернуть)";
+          var od = new Date(mod.offEnd(tid)), ot = ("0" + od.getHours()).slice(-2) + ":" + ("0" + od.getMinutes()).slice(-2);
+          bt.title = "Claude " + (i + 1) + ": отключён до " + ot + " (удержите значок в боковом ряду, чтобы вернуть раньше)";
           bt.setAttribute("aria-label", bt.title);
         }
         bt.addEventListener("click", function(e){
@@ -28565,12 +28584,12 @@
       var cfg = null;
       if(syncId && !isCloudOff() && claudeIsMainDevice()){
         // агенты по порядку и отключённые (серые): оболочка сама выбирает вкладку по номеру и не отдаёт задачу отключённому агенту
-        var mod = window.ClaudeTabMod, tabs = [], off = [];
+        var mod = window.ClaudeTabMod, tabs = [], off = [], offUntil = {};
         try{
           tabs = (mod && typeof mod.tabIds === "function") ? mod.tabIds().slice() : [];
-          if(mod && typeof mod.isOff === "function") tabs.forEach(function(t){ if(mod.isOff(t)) off.push(t); });
-        }catch(e0){ tabs = []; off = []; }
-        cfg = {db: FIREBASE_DB_URL, syncId: syncId, deviceId: getDeviceId(), tabs: tabs, off: off};
+          if(mod && typeof mod.isOff === "function") tabs.forEach(function(t){ if(mod.isOff(t)){ off.push(t); offUntil[t] = mod.offEnd(t); } });
+        }catch(e0){ tabs = []; off = []; offUntil = {}; }
+        cfg = {db: FIREBASE_DB_URL, syncId: syncId, deviceId: getDeviceId(), tabs: tabs, off: off, offUntil: offUntil};
       }
       var json = cfg ? JSON.stringify(cfg) : "";
       if(json === claudeInboxWatchSent) return;

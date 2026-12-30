@@ -1,5 +1,6 @@
 /* ===========================================================================
    claudetab.js
+   Версия: 3.36 (30.12) — серый агент (удержание значка) возвращается сам, когда обновятся токены (лимит со страницы чата, «Привет» или последняя задача); ничего не известно — через 5 ч 1 мин. Откат: claudetab.js 3.35, my.js 207.0.
    Версия: 3.35 (28.12) — если оболочка обновляет страницу жестом «потянуть вниз» (hasPullRefresh), кнопки «Обновить страницу» и строки о ней в «Информации» нет. Старый APK и Windows — как раньше. Откат: claudetab.js 3.34.
    Версия: 3.34 (25.12) — тёмные темы: пока цвет страницы Claude не известен, подложка берёт цвет темы, а не белый. Откат: claudetab.js 3.33.
 
@@ -463,14 +464,14 @@
     }catch(e){}
   }
   function bindTab(bt, id){
-    var timer2 = null, timer3 = null, longFired = false, toggled = false;
+    var timer2 = null, timer3 = null, longFired = false, toggled = false, prevOff = null;
     function buzz(){ try{ if(navigator.vibrate) navigator.vibrate(25); }catch(e){} }
     function start(){
       longFired = false; toggled = false;
       end();
       // OFF_MS (0,5 с): серый/«недоступен» переключается (с вибрацией); LONG_MS (2,5 с): крестик закрытия вкладки — серый при этом откатывается
-      timer2 = setTimeout(function(){ timer2 = null; longFired = true; toggled = true; toggleOff(id); buzz(); paintRow(); }, OFF_MS);
-      if(id !== MAIN) timer3 = setTimeout(function(){ timer3 = null; longFired = true; if(toggled){ toggleOff(id); toggled = false; } buzz(); arm(id); }, LONG_MS);
+      timer2 = setTimeout(function(){ timer2 = null; longFired = true; toggled = true; prevOff = offLoad()[id]; toggleOff(id); buzz(); paintRow(); }, OFF_MS);
+      if(id !== MAIN) timer3 = setTimeout(function(){ timer3 = null; longFired = true; if(toggled){ offRestore(id, prevOff); toggled = false; } buzz(); arm(id); }, LONG_MS);
     }
     function end(){
       if(timer2){ clearTimeout(timer2); timer2 = null; }
@@ -1572,19 +1573,58 @@
   }
   function lastOf(m, id){ var v = m[id]; return (typeof v === "number" && isFinite(v) && v > 0) ? v : 0; }
   // свободная вкладка (id) или null; из нескольких — та, что простаивает дольше всех (при равенстве — первая в ряду)
-  // ручное «агент недоступен» (удержание значка в ряду): только это устройство; к токенам отношения не имеет
+  // ручное «агент недоступен» (удержание значка в ряду): только это устройство; снимается само, когда вернутся токены (не позже 5 ч 1 мин)
   var OFF_KEY = "claudeTabOff_v1";
+  // {id: {u: серый до, s: когда отмечен}}; просроченные отметки снимаются здесь же
   function offLoad(){
-    try{ var o = JSON.parse(localStorage.getItem(OFF_KEY) || "{}"); return (o && typeof o === "object" && !Array.isArray(o)) ? o : {}; }catch(e){ return {}; }
+    var o;
+    try{ o = JSON.parse(localStorage.getItem(OFF_KEY) || "{}"); }catch(e){ return {}; }
+    if(!o || typeof o !== "object" || Array.isArray(o)) return {};
+    var now = Date.now(), changed = false, ended = [];
+    Object.keys(o).forEach(function(id){
+      var r = o[id];
+      if(!r || !(r.u > 0)){ o[id] = { u: restoreAt(id, now), s: now }; changed = true; } // отметка прежней версии (без срока)
+      else if(r.u <= now){ ended.push({ id: id, u: r.u, s: r.s }); delete o[id]; changed = true; }
+    });
+    if(changed) offSave(o);
+    // токены вернулись: прежнее «последний раз» не должно и дальше держать значок блёклым
+    if(ended.length){
+      var lm = lastLoad(), moved = false;
+      ended.forEach(function(x){
+        var t = lastOf(lm, x.id);
+        if(t && t <= x.s && t + FREE_MS > x.u){ lm[x.id] = x.u - FREE_MS - 1; moved = true; }
+      });
+      if(moved) lastSave(lm);
+    }
+    return o;
   }
-  function isOff(id){ return !!offLoad()[String(id || MAIN)]; }
+  // до какого времени агент серый (мс), или 0
+  function offEnd(id){ var r = offLoad()[String(id || MAIN)]; return r ? r.u : 0; }
+  function isOff(id){ return offEnd(id) > 0; }
+  function offSave(o){ try{ localStorage.setItem(OFF_KEY, JSON.stringify(o)); }catch(e){} }
+  // когда вернутся токены: лимит со страницы чата; нет его — конец окна от «Привета» / последней задачи; ничего не известно — 5 ч 1 мин (и не дольше)
+  function restoreAt(id, now){
+    var end = tokOf(id, now);
+    if(!end){
+      var rec = helloState()[id], last = lastOf(lastLoad(), id);
+      end = Math.max(rec && rec.end > now ? rec.end : 0, last ? last + FREE_MS : 0);
+    }
+    return end > now ? Math.min(end, now + FREE_MS) : now + FREE_MS;
+  }
   function toggleOff(id){
     id = String(id || MAIN);
-    var o = offLoad();
-    if(o[id]) delete o[id]; else o[id] = 1;
-    try{ localStorage.setItem(OFF_KEY, JSON.stringify(o)); }catch(e){}
+    var o = offLoad(), now = Date.now();
+    if(o[id]) delete o[id]; else o[id] = { u: restoreAt(id, now), s: now };
+    offSave(o);
     inboxWatchRefresh();
     return !!o[id];
+  }
+  // вернуть прежнюю отметку (удержание дошло до крестика: переключение на 0,5 с отменяется вместе со сроком)
+  function offRestore(id, rec){
+    var o = offLoad();
+    if(rec) o[id] = rec; else delete o[id];
+    offSave(o);
+    inboxWatchRefresh();
   }
   function pickFreeTab(skip){
     var m = lastLoad(), now = Date.now(), best = null, bestT = Infinity;
@@ -1600,8 +1640,7 @@
   function nextFreeAt(){
     var m = lastLoad(), now = Date.now(), min = Infinity, ids = tabIds();
     for(var i = 0; i < ids.length; i++){
-      if(isOff(ids[i])) continue;
-      var at = Math.max(lastOf(m, ids[i]) + FREE_MS, tokOf(ids[i], now));
+      var at = Math.max(lastOf(m, ids[i]) + FREE_MS, tokOf(ids[i], now), offEnd(ids[i]));
       if(at < now) return 0;
       if(at < min) min = at;
     }
@@ -1836,7 +1875,7 @@
     var m = lastLoad(), best = null, bestT = Infinity, hs = helloState();
     tabIds().forEach(function(id){
       if(skip && skip.indexOf(id) >= 0) return;
-      if(isOff(id)) return;
+      if(offEnd(id) > at) return; // к этому сроку ещё серый
       var t = (virt && typeof virt[id] === "number") ? virt[id] : lastOf(m, id);
       var rec = hs[id], tok = (rec && typeof rec.tok === "number") ? rec.tok : 0;
       if(at - t > FREE_MS && t < bestT && !(tok > at)){ best = id; bestT = t; }
@@ -1854,7 +1893,7 @@
   }
 
   var api = { hasColumn: hasColumn, onRowChange: null, focusTab: focusTab, render: render, toggleAgents: toggleAgents, openAgents: openAgents, onSwitch: onSwitch, hide: hide,
-    tabIds: tabIds, pickFreeTab: pickFreeTab, nextFreeAt: nextFreeAt, tokenWaitEnd: tokenWaitEnd, isOff: isOff, toggleOff: toggleOff, fixitProblem: fixitProblem, canSendTask: canSendTask, netOnline: netOnline, canSendImages: canSendImages, canSendFiles: canSendFiles, uploadTaskFile: uploadTaskFile, canSendPlain: canSendPlain, sendTask: sendTask, canQueue: canQueue, canResume: canResume, canFixit: canFixit, queueTask: queueTask, queueTaskResume: queueTaskResume, queueState: queueState, queueCancel: queueCancel, queueRelease: queueRelease, restState: restState, restEndAt: restEndAt, afterRest: afterRest, pollResults: pollResults, ensureStyle: ensureStyle, tabIconHtml: tabIconHtml, onTaskResult: null, onTaskCommit: null, onTaskStop: null };
+    tabIds: tabIds, pickFreeTab: pickFreeTab, nextFreeAt: nextFreeAt, tokenWaitEnd: tokenWaitEnd, isOff: isOff, offEnd: offEnd, toggleOff: toggleOff, fixitProblem: fixitProblem, canSendTask: canSendTask, netOnline: netOnline, canSendImages: canSendImages, canSendFiles: canSendFiles, uploadTaskFile: uploadTaskFile, canSendPlain: canSendPlain, sendTask: sendTask, canQueue: canQueue, canResume: canResume, canFixit: canFixit, queueTask: queueTask, queueTaskResume: queueTaskResume, queueState: queueState, queueCancel: queueCancel, queueRelease: queueRelease, restState: restState, restEndAt: restEndAt, afterRest: afterRest, pollResults: pollResults, ensureStyle: ensureStyle, tabIconHtml: tabIconHtml, onTaskResult: null, onTaskCommit: null, onTaskStop: null };
   api.canSendNow = canSendNow; api.sendNow = sendNow;
   api.canScheduleSend = canScheduleSend; api.scheduledSet = scheduledSet; api.scheduledCancel = scheduledCancel; api.scheduledArmed = scheduledArmed; api.scheduledTake = scheduledTake;
   api.pickFreeTabAt = pickFreeTabAt; api.noteDispatched = noteDispatched; api.onBeforePoll = null; api.onLastSent = null;

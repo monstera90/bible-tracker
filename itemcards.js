@@ -1,5 +1,6 @@
 /* ===========================================================================
    itemcards.js
+   Версия: 68.0 (30.12) — стиль значков заряда и звука выбирается отдельно для светлых и тёмных тем. Откат: itemcards.js 67.9, my.js 207.0.
    Версия: 67.9 (30.12)
    Версия: 67.9 (30.12) — 9 стилей значков в углу экрана на выбор («Внешний вид», batteryIconStyle_v1), свои цвета для
    светлых и тёмных тем. Откат: itemcards.js 67.8, my.js 205.6, components.css 34.6.
@@ -171,9 +172,12 @@ function batteryRing(cx, cy, pct, kind, scale){
 }
 // ---------- стили значков в углу экрана («Внешний вид»): палитра светлых и тёмных тем — в components.css (--bi-*) ----------
 var BI_KEY = "batteryIconStyle_v1", BI_IDS = [1, 2, 3, 4, 5, 6, 7, 9, 10], BI_DEFAULT = 2;
+// у светлых и тёмных тем (номера 8 и дальше) стиль свой; только это устройство. BI_KEY — прежний общий выбор: берётся, пока для темы не выбран свой
+function biDark(){ return parseInt(document.documentElement.getAttribute("data-theme"), 10) >= 8; }
+function biKey(){ return biDark() ? "batteryIconStyleDark_v1" : "batteryIconStyleLight_v1"; }
 function biStyle(){
   var v = 0;
-  try{ v = parseInt(localStorage.getItem(BI_KEY), 10); }catch(e){}
+  try{ v = parseInt(localStorage.getItem(biKey()) || localStorage.getItem(BI_KEY), 10); }catch(e){}
   return BI_IDS.indexOf(v) === -1 ? BI_DEFAULT : v;
 }
 // kind: тип устройства или "sound" (динамик); pct: null — без заряда (кнопка звука), < 0 — заряд неизвестен
@@ -279,7 +283,8 @@ function readBattery(done){
     ids: BI_IDS,
     available: hasShell,
     get: biStyle,
-    set: function(id){ try{ localStorage.setItem(BI_KEY, String(id)); }catch(e){} layout(); },
+    set: function(id){ try{ localStorage.setItem(biKey(), String(id)); }catch(e){} layout(); },
+    dark: biDark,
     preview: function(id){ return '<svg width="44" height="44" viewBox="-20.5 -20.5 41 41" aria-hidden="true">' + biSvg(id, 70, "headphones", "") + '</svg>'; },
     where: function(){ return !phone() ? "слева внизу" : document.documentElement.classList.contains("lefty") ? "слева вверху" : "справа вверху"; }
   };
