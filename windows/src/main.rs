@@ -1,3 +1,4 @@
+// Версия: 4.5 (30.12) — подсказка громкости показывается и поверх вкладок-сайтов и Claude. Откат: main.rs 4.4.
 // Версия: 4.4 (30.12) — модуль volkeys (клавиши громкости устройства приложения). Откат: main.rs 4.3 (без mod volkeys).
 // Версия: 4.3 (30.12) — модуль localbuild (вкладка «Сборка»). Откат: main.rs 4.2.
 // Версия: 4.2 (29.12) — модуль audio (звук приложения в наушники или динамик); при выходе назначение снимается. Откат: main.rs 4.1 (без mod audio).
@@ -113,6 +114,8 @@ const TRIAL_TIMEOUT_SECS: u64 = 40;
 enum UserEvent {
     /// Выполнить JS на странице (ответ моста).
     Script(String),
+    /// Подсказка громкости: на странице приложения и на той вкладке-сайте или Claude, что сейчас поверх неё.
+    VolumeHint(String),
     /// Выполнить JS и передать его результат (строкой) дальше: обмен по Wi-Fi спрашивает страницу «принимаешь запрос?» (lansync.rs).
     ScriptAck(String, Box<dyn FnOnce(String) + Send>),
     /// Применить ожидающую версию веб-части и перезагрузить страницу.
@@ -693,7 +696,7 @@ fn main() -> wry::Result<()> {
     }));
     let keys_proxy = proxy.clone();
     volkeys::start(move |js| {
-        let _ = keys_proxy.send_event(UserEvent::Script(js));
+        let _ = keys_proxy.send_event(UserEvent::VolumeHint(js));
     });
 
     event_loop.run(move |event, target, control_flow| {
@@ -791,6 +794,13 @@ fn main() -> wry::Result<()> {
             }
             Event::UserEvent(UserEvent::Tray(tray::TrayAction::ToggleClock)) => clock_bridge.toggle(),
             Event::UserEvent(UserEvent::Fullscreen(on)) => fullscreen.set(&window, on),
+            Event::UserEvent(UserEvent::VolumeHint(js)) => {
+                let _ = webview.evaluate_script(&js);
+                if let Some(id) = sites_panel.current() {
+                    sites_panel.eval(id, &js);
+                }
+                claude_panel.eval_shown(&js);
+            }
             Event::UserEvent(UserEvent::Script(js)) => {
                 let _ = webview.evaluate_script(&js);
             }

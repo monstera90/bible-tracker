@@ -1,3 +1,4 @@
+// Версия: 1.2 (30.12) — клавиши крутят то устройство, где звук приложения идёт на самом деле (`target`). Откат: audio.rs 1.1.
 // Версия: 1.1 (30.12) — громкость того устройства, куда играет приложение (`volume`, клавиши — volkeys.rs). Откат: audio.rs 1.0.
 // Версия (29.12): список устройств проверяется раз в 0,5 с вместо 1,5 с, чтобы значки появлялись сразу.
 // Версия: 1.0 (29.12) — куда играет звук приложения: в наушники или в динамик (кнопка рядом со значками заряда, itemcards.js 63.0).
@@ -179,18 +180,34 @@ pub enum Volume {
     Up,
 }
 
+/// Устройство, громкость которого крутить: выбранное (или по умолчанию), но если звук приложения сейчас идёт не на него
+/// (плеер сайта, назначение в микшере Windows, не переехавший поток), то то, где он звучит. `playing` — такие устройства.
+pub fn target<'a>(list: &'a [Endpoint], wanted: Option<bool>, playing: &[String]) -> Option<&'a Endpoint> {
+    let (hp, speaker) = pick(list);
+    let preferred = match wanted {
+        Some(true) => hp,
+        Some(false) => speaker,
+        None => list.iter().find(|e| e.default),
+    };
+    if preferred.is_some_and(|e| playing.contains(&e.id)) {
+        return preferred;
+    }
+    list.iter().find(|e| playing.contains(&e.id)).or(preferred)
+}
+
 /// Громкость устройства, куда играет приложение. Возвращает (проценты, выключен ли звук).
 /// Вызывать из потока с инициализированным COM ([`init_thread`]).
 pub fn volume(action: Volume) -> Option<(u32, bool)> {
     let wanted = state().wanted;
     let list = sys::endpoints();
-    let (hp, speaker) = pick(&list);
-    let target = match wanted {
-        Some(true) => hp,
-        Some(false) => speaker,
-        None => list.iter().find(|e| e.default),
-    }?;
-    sys::volume(&target.id, action)
+    let pids = own_processes(&sys::processes(), std::process::id());
+    let playing: Vec<String> = list.iter().filter(|e| sys::playing(&e.id, &pids)).map(|e| e.id.clone()).collect();
+    sys::volume(&target(&list, wanted, &playing)?.id, action)
+}
+
+/// Принадлежит ли процесс приложению (сам exe или его msedgewebview2.exe).
+pub fn own(pid: u32) -> bool {
+    own_processes(&sys::processes(), std::process::id()).contains(&pid)
 }
 
 pub fn init_thread() {
@@ -411,6 +428,54 @@ mod sys {
         }
     }
 
+    const IID_SESSIONS: Guid = Guid(0x77AA_99A0, 0x1BD6, 0x484F, [0x8B, 0xC7, 0x2C, 0x65, 0x4C, 0x9A, 0x9B, 0x6F]);
+    const IID_SESSION2: Guid = Guid(0xBFB7_FF88, 0x7239, 0x4FC9, [0x8F, 0xA2, 0x07, 0xC9, 0x50, 0xBE, 0x9C, 0x6D]);
+
+    /// Звучит ли сейчас на устройстве `id` хотя бы один из процессов `pids`.
+    pub fn playing(id: &str, pids: &[u32]) -> bool {
+        let wide: Vec<u16> = id.encode_utf16().chain([0]).collect();
+        // SAFETY: номера и сигнатуры методов соответствуют IMMDevice / IAudioSessionManager2 / IAudioSessionEnumerator /
+        // IAudioSessionControl2.
+        unsafe {
+            let find = || -> Option<bool> {
+                let mut p: Raw = null_mut();
+                let code = CoCreateInstance(&CLSID_ENUMERATOR, null_mut(), 23, &IID_ENUMERATOR, &mut p);
+                let enumerator = com(code, p)?;
+                let mut p: Raw = null_mut();
+                let code = method::<unsafe extern "system" fn(Raw, *const u16, *mut Raw) -> i32>(enumerator.0, 5)(enumerator.0, wide.as_ptr(), &mut p);
+                let device = com(code, p)?;
+                let mut p: Raw = null_mut();
+                let code = method::<unsafe extern "system" fn(Raw, *const Guid, u32, Raw, *mut Raw) -> i32>(device.0, 3)(device.0, &IID_SESSIONS, 23, null_mut(), &mut p);
+                let manager = com(code, p)?;
+                let mut p: Raw = null_mut();
+                // 5 — GetSessionEnumerator
+                let code = method::<unsafe extern "system" fn(Raw, *mut Raw) -> i32>(manager.0, 5)(manager.0, &mut p);
+                let sessions = com(code, p)?;
+                let mut count = 0i32;
+                method::<unsafe extern "system" fn(Raw, *mut i32) -> i32>(sessions.0, 3)(sessions.0, &mut count);
+                Some((0..count).any(|i| {
+                    let mut p: Raw = null_mut();
+                    let code = method::<unsafe extern "system" fn(Raw, i32, *mut Raw) -> i32>(sessions.0, 4)(sessions.0, i, &mut p);
+                    let Some(session) = com(code, p) else { return false };
+                    let mut state = 0i32;
+                    // 3 — GetState; 1 — звук идёт
+                    method::<unsafe extern "system" fn(Raw, *mut i32) -> i32>(session.0, 3)(session.0, &mut state);
+                    if state != 1 {
+                        return false;
+                    }
+                    let mut p: Raw = null_mut();
+                    let code = method::<unsafe extern "system" fn(Raw, *const Guid, *mut Raw) -> i32>(session.0, 0)(session.0, &IID_SESSION2, &mut p);
+                    let Some(extended) = com(code, p) else { return false };
+                    let mut pid = 0u32;
+                    // 14 — GetProcessId
+                    let code = method::<unsafe extern "system" fn(Raw, *mut u32) -> i32>(extended.0, 14)(extended.0, &mut pid);
+                    code >= 0 && pids.contains(&pid)
+                }))
+            };
+            find().unwrap_or(false)
+        }
+    }
+
     /// Включённые устройства вывода.
     pub fn endpoints() -> Vec<Endpoint> {
         // SAFETY: номера и сигнатуры методов соответствуют IMMDeviceEnumerator / IMMDeviceCollection / IMMDevice / IPropertyStore.
@@ -516,6 +581,10 @@ mod sys {
         None
     }
 
+    pub fn playing(_id: &str, _pids: &[u32]) -> bool {
+        false
+    }
+
     pub fn endpoints() -> Vec<Endpoint> {
         Vec::new()
     }
@@ -544,6 +613,19 @@ mod tests {
         assert_eq!(hp.map(|e| e.id.as_str()), Some("a2dp"));
         assert_eq!(speaker.map(|e| e.id.as_str()), Some("spk"));
         assert!(pick(&list[..3]).0.is_none());
+    }
+
+    #[test]
+    fn volume_follows_the_sound() {
+        let list = [end("spk", 1, false, true), end("hp", 3, false, false)];
+        let id = |wanted, playing: &[&str]| {
+            let playing: Vec<String> = playing.iter().map(|p| p.to_string()).collect();
+            target(&list, wanted, &playing).map(|e| e.id.clone())
+        };
+        assert_eq!(id(None, &[]).as_deref(), Some("spk"));
+        assert_eq!(id(None, &["hp"]).as_deref(), Some("hp"));
+        assert_eq!(id(Some(true), &["spk", "hp"]).as_deref(), Some("hp"));
+        assert_eq!(id(Some(true), &["spk"]).as_deref(), Some("spk"));
     }
 
     #[test]

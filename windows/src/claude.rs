@@ -1,3 +1,4 @@
+// Версия (30.12): eval_shown — подсказка громкости поверх вкладки Claude. Откат: claude.rs без этого метода.
 // Версия: 2.2 (29.12)
 // Версия: 2.1 (24.12) — без белой вспышки в тёмной теме: фон WebView сайта берёт цвет темы. Откат: claude.rs 2.0.
 // Версия: 2.0 (24.12) — круговое меню при выделении текста на вкладках Claude (sitemenu.rs). Откат: claude.rs 1.11, usertabs.rs 1.6, main.rs 2.1.
@@ -719,6 +720,13 @@ impl Panel {
 
     pub fn set_menu(&mut self, menu: SiteMenu) {
         self.menu = Some(menu);
+    }
+
+    /// Выполнить скрипт во вкладке Claude, если она сейчас на экране.
+    pub fn eval_shown(&self, code: &str) {
+        if !self.hidden {
+            self.eval(&self.cur, code);
+        }
     }
 
     /// «Далее» в чат агента: кнопка-круг на капсуле острова.

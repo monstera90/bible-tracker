@@ -1,3 +1,5 @@
+// Версия: 1.3 (30.12) — клавиши работают и в окнах процессов WebView2 приложения; подсказка видна поверх сайта и плеера.
+// Откат: volkeys.rs 1.2.
 // Версия: 1.2 (30.12) — подсказка громкости перенесена сверху экрана к значку динамика. Откат: volkeys.rs 1.1.
 // Версия: 1.1 (30.12) — Ctrl вместе с клавишей громкости (ряд F на ноутбуке шлёт громкость и без Fn) тоже перехватывается;
 // журнал volkeys.log. Откат: volkeys.rs 1.0.
@@ -42,9 +44,11 @@ fn hint_script(percent: u32, muted: bool) -> String {
     let text = if muted { "\u{1F507} звук выключен".to_string() } else { format!("\u{1F50A} {percent}%") };
     format!(
         "(function(){{var e=document.getElementById('lt-volume-hint');if(!e){{e=document.createElement('div');e.id='lt-volume-hint';\
-e.style.cssText='position:fixed;z-index:2147483647;padding:6px 12px;border-radius:16px;white-space:nowrap;\
-background:rgba(30,30,30,.9);color:#fff;font:14px sans-serif;pointer-events:none';document.body.appendChild(e);}}\
+e.popover='manual';\
+e.style.cssText='position:fixed;inset:auto;margin:0;border:0;overflow:visible;z-index:2147483647;padding:6px 12px;border-radius:16px;\
+white-space:nowrap;background:rgba(30,30,30,.9);color:#fff;font:14px sans-serif;pointer-events:none';document.documentElement.appendChild(e);}}\
 e.textContent='{text}';\
+try{{if(e.matches(':popover-open'))e.hidePopover();e.showPopover();}}catch(x){{}}\
 var i=document.querySelector('#ltBatteryDock [data-audio]'),r=i&&i.getBoundingClientRect(),x=3,y=44;\
 if(r&&r.width>0){{x=Math.max(3,r.left+r.width/2-e.offsetWidth/2);y=window.innerHeight-r.top+6;}}\
 e.style.left=x+'px';e.style.bottom=y+'px';\
@@ -87,6 +91,7 @@ pub fn start(run_script: impl Fn(String) + Send + 'static) {
         // о каждой клавише и исходе её регистрации пишется один раз
         let mut reported = [[false; 2]; KEYS.len()];
         let mut was_detour = false;
+        let mut front = (0u32, false);
         let _ = std::fs::remove_file(crate::base_dir().join(LOG_FILE));
         log("запуск");
         // SAFETY: регистрация и очередь сообщений принадлежат этому потоку; окно не используется (нулевой указатель).
@@ -97,7 +102,13 @@ pub fn start(run_script: impl Fn(String) + Send + 'static) {
                 if msg.message == WM_TIMER {
                     let mut pid = 0u32;
                     GetWindowThreadProcessId(GetForegroundWindow(), &mut pid);
-                    let active = pid == std::process::id();
+                    // окна плеера («картинка в картинке», всплывающие) принадлежат msedgewebview2.exe, а не самой программе
+                    if pid != front.0 {
+                        let own = pid == std::process::id() || crate::audio::own(pid);
+                        front = (pid, own);
+                        log(&format!("на переднем плане процесс {pid}, свой: {own}"));
+                    }
+                    let active = front.1;
                     let detour = crate::audio::detour();
                     if detour != was_detour {
                         was_detour = detour;
