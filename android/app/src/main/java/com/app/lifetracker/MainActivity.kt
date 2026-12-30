@@ -201,6 +201,9 @@ class MainActivity : ComponentActivity() {
     var statusOffsetDp = 0f
         private set
 
+    /** Выход из режима «без строки состояния»: окно уже укорочено, а значки строки ещё не показаны. */
+    private var showBarsPending = false
+
     private var modeCover: ImageView? = null
     private val removeModeCover = Runnable {
         val iv = modeCover
@@ -1394,20 +1397,42 @@ class MainActivity : ComponentActivity() {
             // режим просто не запомнится
         }
         if (enabled == fullscreen && statusBarOnly == keepNavBar) return
-        underModeCover {
-            keepNavBar = statusBarOnly
-            applyFullscreen(enabled)
+        if (!enabled && keepNavBar) {
+            // сначала окно становится меньше, и только потом появляются значки строки состояния
+            underModeCover(after = { showPendingBars() }) {
+                keepNavBar = statusBarOnly
+                fullscreen = false
+                showBarsPending = true
+                ViewCompat.requestApplyInsets(root)
+            }
+        } else {
+            underModeCover {
+                keepNavBar = statusBarOnly
+                applyFullscreen(enabled)
+            }
         }
+    }
+
+    private fun showPendingBars() {
+        // режим успели включить снова — показывать нечего
+        if (!showBarsPending || fullscreen) return
+        WindowCompat.getInsetsController(window, root).show(WindowInsetsCompat.Type.systemBars())
     }
 
     /**
      * Смена режима под снимком окна: WebView и страница перестраиваются не за один кадр, и без снимка значки
      * дёргаются. Снимок держится, пока раскладка не встанет. Android 5-7 (нет PixelCopy) — без снимка.
      */
-    private fun underModeCover(change: () -> Unit) {
+    private fun underModeCover(after: () -> Unit = {}, change: () -> Unit) {
+        // change — перестройка под снимком, after — то, что должно быть видно уже после неё
+        val plain = {
+            change()
+            handler.postDelayed({ after() }, 400L)
+            Unit
+        }
         val decor = window.decorView as ViewGroup
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O || decor.width <= 0 || decor.height <= 0 || modeCover != null) {
-            change()
+            plain()
             return
         }
         try {
@@ -1423,15 +1448,18 @@ class MainActivity : ComponentActivity() {
                     iv.postOnAnimation {
                         iv.postOnAnimation {
                             change()
-                            handler.postDelayed(removeModeCover, 400L)
+                            handler.postDelayed({
+                                removeModeCover.run()
+                                after()
+                            }, 400L)
                         }
                     }
                 } else {
-                    change()
+                    plain()
                 }
             }, handler)
         } catch (e: Throwable) {
-            change()
+            plain()
         }
     }
 
@@ -1496,6 +1524,7 @@ class MainActivity : ComponentActivity() {
      */
     fun applyFullscreen(enabled: Boolean) {
         fullscreen = enabled
+        showBarsPending = false
         val controller = WindowCompat.getInsetsController(window, root)
         if (enabled) {
             controller.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
@@ -1899,7 +1928,15 @@ class MainActivity : ComponentActivity() {
             } else {
                 0f
             }
-            setStripHeight(statusStrip, if (fullscreen) 0 else bars.top)
+            if (showBarsPending && insets.isVisible(WindowInsetsCompat.Type.statusBars())) showBarsPending = false
+            val stripTop = if (fullscreen) {
+                0
+            } else if (showBarsPending) {
+                max(bars.top, insets.getInsetsIgnoringVisibility(WindowInsetsCompat.Type.statusBars()).top)
+            } else {
+                bars.top
+            }
+            setStripHeight(statusStrip, stripTop)
             if (bars.top != lastDbgBarsTop) {
                 lastDbgBarsTop = bars.top
                 dbg("statusbar: sdk=${Build.VERSION.SDK_INT} sw=${resources.configuration.smallestScreenWidthDp}dp barsTop=${bars.top} fullscreen=$fullscreen")
