@@ -1,6 +1,8 @@
 /* ===========================================================================
    workbooks.js
-   Версия: 4.14 (29.12)
+   Версия: 4.15 (30.12)
+   Версия: 4.15 (30.12) — «Выступающие»: мышью фамилия выделяется, только пока нажата левая кнопка (раньше —
+   при наведении). Откат: workbooks.js 4.14.
    Версия: 4.14 (29.12) — «Выступающие»: наведение мыши или удержание пальца на фамилии выделяет цветом темы все её
    видимые места на листе; при нажатой «Выбрать» и во время свайпа не работает. Откат: workbooks.js 4.13 и
    components.css 34.4.
@@ -856,7 +858,7 @@
       }
     }
 
-    // ---- подсветка одной фамилии во всех видимых местах листа: мышью — наведение, пальцем — удержание ----
+    // ---- подсветка одной фамилии во всех видимых местах листа: мышью — нажатая левая кнопка, пальцем — удержание ----
     var NOT_NAME_COLS = ["Дата", "Зал", "Последние", "Все даты", "Тип задания"];
     var HOLD_NAME_MS = 150, SCROLL_QUIET_MS = 120; // пауза отличает удержание от начала свайпа
 
@@ -896,9 +898,26 @@
       }
       function drop(){ clearTimeout(timer); start = null; paint(""); }
 
-      // мышь: только настоящая — после касания браузер тоже «наводит» указатель
-      wrap.addEventListener("pointerover", function(e){ if(e.pointerType === "mouse") paint(keyAt(e.target)); });
-      wrap.addEventListener("pointerleave", function(e){ if(e.pointerType === "mouse") paint(""); });
+      // мышь: только настоящая (после касания браузер тоже шлёт мышиные события) — пока нажата левая кнопка
+      function mouseRelease(){
+        global.removeEventListener("pointerup", mouseUp);
+        global.removeEventListener("pointercancel", mouseRelease);
+        global.removeEventListener("contextmenu", mouseRelease);
+        global.removeEventListener("blur", mouseRelease);
+        paint("");
+      }
+      function mouseUp(e){ if(e.button === 0) mouseRelease(); }
+      wrap.addEventListener("pointerdown", function(e){
+        if(e.pointerType !== "mouse" || e.button !== 0) return;
+        var key = keyAt(e.target);
+        if(!key) return;
+        paint(key);
+        // отпустить кнопку можно и вне таблицы — слушаем всё окно
+        global.addEventListener("pointerup", mouseUp);
+        global.addEventListener("pointercancel", mouseRelease);
+        global.addEventListener("contextmenu", mouseRelease);
+        global.addEventListener("blur", mouseRelease);
+      });
 
       wrap.addEventListener("touchstart", function(e){
         drop();
@@ -918,7 +937,7 @@
       wrap.addEventListener("touchcancel", drop);
       wrap.addEventListener("scroll", function(){
         scrolledAt = Date.now();
-        if(start) drop(); // прокрутка пальцем; мышиное выделение браузер обновит сам
+        if(start) drop(); // прокрутка пальцем; выделение мышью держится, пока нажата кнопка
       }, { passive: true });
     }
 
