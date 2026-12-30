@@ -1,5 +1,6 @@
 /* ===========================================================================
    desk.js
+   Версия: 19.17 (30.12) — после приёма раскладки карточки сверяются с задачами; пустая или устаревшая карточка чинится сама (раз в секунду). Нужен my.js 208.0. Откат: desk.js 19.16.
    Версия: 19.16 (29.12) — правка задачи: стрелками на пустую строку — стол прыгал в конец длинной задачи, курсор оставался
    за экраном. Теперь место каретки на пустой строке считается от текста над ней. Нужны desk.js (+ sw.js). Откат: desk.js 19.15.
    Версия: 19.15 (25.12) — Windows: при листании двумя пальцами по тачпаду иногда менялся масштаб. Колесо и тачпад теперь только двигают
@@ -944,6 +945,7 @@ var MAX_ZOOM = 5;
         renderPage(0); // выбор сам снимется, если выбранного элемента на странице больше нет
       }
       texRebuildPop(); // библиотека своих текстур могла измениться
+      tasksChanged(); // раскладка и задачи едут разными каналами: после приёма сверяем карточки с задачами
     }
     try{ if(syncApi && syncApi.syncImages) syncApi.syncImages(true); }catch(e5){} // докачать картинки новых элементов (без ожидания обычной паузы между сверками)
   }
@@ -1415,7 +1417,10 @@ var MAX_ZOOM = 5;
       var it = its[i];
       if(it.type !== "task") continue;
       var el = itemEl(it.id);
-      if(!el || taskSigs[it.id] === taskSigOf(it.taskId) || taskCardEditing(el)) continue;
+      if(!el || taskCardEditing(el) || el.querySelector('.task-editable[contenteditable="true"]')) continue;
+      var body = el.querySelector(".task-body"), sig = taskSigOf(it.taskId);
+      var blank = !!(body && !body.firstChild && sig); // задача уже есть, а карточка так и осталась пустой
+      if(!blank && taskSigs[it.id] === sig) continue;
       remountTaskCard(it);
     }
   }
@@ -4810,8 +4815,9 @@ var MAX_ZOOM = 5;
     pullTimer = setInterval(function(){
       if(!rootEl()){ clearInterval(pullTimer); pullTimer = null; return; }
       var poll = syncApi && (syncApi.poll || syncApi.pull);
-      if(pullBusy || !poll) return;
       if(typeof document !== "undefined" && document.visibilityState === "hidden") return;
+      if(!gesture) refreshChangedTasks(); // страховка: задача обновилась, а стол об этом не позвали
+      if(pullBusy || !poll) return;
       pullBusy = true;
       var done = function(){ pullBusy = false; };
       var withTasks = (pullTick++ % PULL_TASKS_EVERY) === 0; // 15.0: раскладку спрашиваем каждую секунду, задачи — каждый третий раз

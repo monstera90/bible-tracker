@@ -1,5 +1,6 @@
 /* ===========================================================================
    components.css
+   Версия: 34.8 (30.12) — карточка погоды: показатели занимают всё свободное место, время заката помещается. Откат: components.css 34.7.
    Версия: 34.7 (30.12)
    Версия: 34.7 (30.12) — цвета стилей значков заряда (--bi-*) и их выбор на «Внешнем виде». Откат: components.css 34.6.
    Версия: 34.6 (29.12) — Windows: на «Выступающих» скрыты обе полосы прокрутки. Откат: components.css 34.5.
@@ -5183,14 +5184,15 @@ body::after{
 .wx-time{ -ms-flex:0 0 auto; flex:0 0 auto; margin-left:.6em; font-size:.8em; font-weight:700; opacity:.7; font-variant-numeric:tabular-nums; }
 .wx-status{ font-size:.9em; padding:1em 0; color:var(--ink-soft, inherit); }
 .wx-top{ display:-webkit-box; display:-ms-flexbox; display:flex; -ms-flex:1 1 auto; flex:1 1 auto; min-height:0; }
-.wx-main{ -webkit-box-flex:1; -ms-flex:1 1 0; flex:1 1 0; min-width:0; }
+.wx-main{ -ms-flex:0 0 auto; flex:0 0 auto; max-width:38%; min-width:0; margin-right:.5em; }
 .wx-now{ display:-webkit-box; display:-ms-flexbox; display:flex; -webkit-box-align:center; -ms-flex-align:center; align-items:center; margin-top:.1em; }
 .wx-ico{ display:block; -ms-flex:0 0 auto; flex:0 0 auto; width:2.1em; height:2.1em; margin-right:.4em; }
 .wx-ico svg, .wx-di svg{ display:block; width:100%; height:100%; }
 .wx-temp{ font-size:2.3em; font-weight:300; line-height:1; white-space:nowrap; }
-.wx-desc{ font-size:.78em; color:var(--ink-soft, inherit); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
-.wx-stats{ display:-webkit-box; display:-ms-flexbox; display:flex; -ms-flex-wrap:wrap; flex-wrap:wrap; -ms-flex-line-pack:start; align-content:flex-start; -ms-flex:0 0 48%; flex:0 0 48%; }
-.wx-stat{ box-sizing:border-box; width:50%; min-width:0; padding:.12em .2em .12em .3em; }
+.wx-desc{ width:0; min-width:100%; font-size:.78em; color:var(--ink-soft, inherit); overflow:hidden; }
+.wx-stats{ display:-webkit-box; display:-ms-flexbox; display:flex; -ms-flex-wrap:wrap; flex-wrap:wrap; -ms-flex-line-pack:start; align-content:flex-start; -webkit-box-flex:1; -ms-flex:1 1 0; flex:1 1 0; min-width:0; }
+.wx-stat{ box-sizing:border-box; width:46%; min-width:0; padding:.12em .2em .12em .3em; }
+.wx-stat:nth-child(even){ width:54%; } /* справа — длинные значения: «07:46–15:33» */
 .wx-k{ display:block; font-size:.62em; color:var(--ink-soft, inherit); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 .wx-v{ display:block; font-size:.8em; font-weight:600; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 .wx-days{ display:-webkit-box; display:-ms-flexbox; display:flex; -ms-flex:0 0 auto; flex:0 0 auto; margin-top:.3em; }

@@ -1,6 +1,7 @@
 /* ===========================================================================
    my.js
    Основная логика приложения «График чтения Библии»
+   Версия: 208.0 (30.12) — «Стол»: текст задачи сохраняется и уходит на другие устройства по ходу набора; задачи из облака перерисовываются, даже если state получил их раньше вида. Откат: my.js 207.1.
    Версия: 207.1 (30.12) — «Внешний вид»: стиль пиктограмм — сразу под «Темой», свой для светлых и тёмных тем, только это устройство; серый агент — со сроком. Нужны itemcards.js 68.0, claudetab.js 3.36 и sw.js той же версии. Откат: my.js 207.0.
    Версия: 207.0 (30.12)
    Версия: 207.0 (30.12) — «Архив»: кнопка «Очистить старые выполненные задачи» (только вложения). Нужен mdeditor.js с getImageSize. Откат: my.js 206.0.
@@ -7202,6 +7203,9 @@
     if(mirrored){
       saveLocalState();
       scheduleCloudPush(); // запасной путь: блоб получает то же, что пришло новым путём (для старых устройств)
+      personalViewScheduleRerender();
+    } else if(changed && wasHydrated){
+      // state уже получил эти записи другим путём (блоб), а вид — только сейчас: без перерисовки стол показывал бы старое
       personalViewScheduleRerender();
     }
     if(changed || !wasHydrated){
@@ -31785,9 +31789,22 @@
 
     // при каждом вводе текст может перенестись на другое число строк — подгонку кнопок
     // (fitTaskActions) нужно пересчитывать вживую, а не только один раз при открытии редактирования
+    // «Стол»: набранное сохраняется по ходу набора (пауза 0,8 с), не дожидаясь выхода из поля — иначе на другое устройство уходит
+    // пустая задача, пока фокус остаётся в карточке (на компьютере он там держится долго)
+    var deskAutoTimer = null, deskWasFresh = !!freshTaskIds[id];
+    function deskAutoSave(){
+      deskAutoTimer = null;
+      if(!document.body.contains(editable) || editable.contentEditable === "false") return;
+      var cur = getTaskById(id), typed = getEditableNoteText(editable).trim();
+      if(!cur || !typed || typed === String(cur.c.text || "")) return; // пустое решается при выходе из поля
+      setTaskText(id, typed);
+    }
     editable.addEventListener("input", function(){
       updatePlaceholder();
       fitTaskActions(body);
+      if(tabKey !== "desk") return;
+      clearTimeout(deskAutoTimer);
+      deskAutoTimer = setTimeout(deskAutoSave, 800);
     });
     editable.addEventListener("keydown", function(e){
       if(e.key === "Enter"){
@@ -31813,6 +31830,9 @@
       // подложка под клавиатуру остаётся до конца сворачивания: иначе прокрутка зажимается и список «едет» ещё до перерисовки
       if(!detached && window.AppKeyboard && window.AppKeyboard.holdRelease) window.AppKeyboard.holdRelease(800);
       var newText = getEditableNoteText(editable);
+      clearTimeout(deskAutoTimer);
+      // новую задачу успели автосохранить, а потом стёрли весь текст — она по-прежнему «пустая новая» и удаляется
+      if(deskWasFresh && !newText.trim()) freshTaskIds[id] = true;
       // Логируем ДО setTaskText, чтобы при следующем разборе лога было видно фактическое значение
       // newText в момент blur, а не гадать по возможным причинам расхождения.
       if(window.Debug) window.Debug.log("renderTaskRowEdit(blur): setTaskText(" + id + "), длина=" + newText.trim().length + ", есть картинка=" + (newText.indexOf("![[") !== -1));
