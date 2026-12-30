@@ -704,6 +704,7 @@
 
   // область под вкладкой растягивается до низа окна (под кнопки, как содержимое других вкладок); прямоугольник отправляется оболочке
   // (повторная отправка того же — не делается). Без «окон» в оболочке сайт заканчивается над рядом кнопок: нативный WebView лежит поверх страницы.
+  document.addEventListener("lt-toast", function(){ lastRect = ""; sizeAndPush(); });
   function sizeAndPush(){
     var c = el("settingsTabContent"), v = el("userTabView"), b = bridge();
     var t = (active && activeId) ? tabOf(activeId) : null;
@@ -715,7 +716,7 @@
     var row = el("siteFabRow");
     var holes = "";
     if(row){
-      if(holesOk(b)) holes = holesOf(row);
+      if(holesOk(b)) holes = [window.LtToast.holes(), holesOf(row)].filter(Boolean).join(";");
       else{
         var rr = row.getBoundingClientRect();
         if(rr.height > 0) bottom = Math.min(bottom, rr.top - 4);

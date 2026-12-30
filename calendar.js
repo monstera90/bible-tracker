@@ -473,6 +473,7 @@
   }
   var trkToastTimer = null;
   function trackerToast(text){
+    if(window.LtToast){ window.LtToast.show(text, { noLog: true }); return; } // подпись уже имеющейся записи календаря
     var old = document.getElementById("calTrkToast");
     if(old && old.parentNode) old.parentNode.removeChild(old);
     var el = document.createElement("div");

@@ -240,6 +240,7 @@
     return t === "text" || t === "search" || t === "url" || t === "tel" || t === "email";
   }
   function toast(msg, ms){
+    if(window.LtToast){ window.LtToast.show(msg); return; }
     injectStyle();
     var old = document.querySelector(".lt-ctx-toast");
     if(old && old.parentNode) old.parentNode.removeChild(old);

@@ -124,12 +124,7 @@
     cur = null;
   }
   function toast(msg) {
-    ui();
-    remove(toastEl);
-    cancel(toastT);
-    toastEl = el("div", "toast", root);
-    setText(toastEl, msg);
-    toastT = later(function () { remove(toastEl); toastEl = null; }, 2200);
+    send({ c: "toast", t: msg }); // рисует страница приложения — общий вид и запись в «События»
   }
 
   // ---------------------------------------------------------------- что выделено

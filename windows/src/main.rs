@@ -685,6 +685,12 @@ fn main() -> wry::Result<()> {
         let _ = proxy.send_event(UserEvent::Clock(clock::Msg::Sync));
     }
 
+    let toast_proxy = Mutex::new(proxy.clone());
+    claude::set_page(Box::new(move |js| {
+        if let Ok(p) = toast_proxy.lock() {
+            let _ = p.send_event(UserEvent::Script(js));
+        }
+    }));
     let keys_proxy = proxy.clone();
     volkeys::start(move |js| {
         let _ = keys_proxy.send_event(UserEvent::Script(js));

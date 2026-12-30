@@ -6560,24 +6560,7 @@
     } else {
       text = "Новых общих задач: " + fresh.length;
     }
-    if(!groupTaskToastEl){
-      groupTaskToastEl = document.createElement("div");
-      groupTaskToastEl.setAttribute("role", "status");
-      groupTaskToastEl.style.cssText =
-        "position:fixed;left:50%;transform:translateX(-50%);max-width:90vw;box-sizing:border-box;" +
-        "top:calc(env(safe-area-inset-top, 0px) + 10px);z-index:1500;padding:12px 20px;" +
-        "border-radius:24px;background:#323232;color:#fff;font:400 14px/1.3 sans-serif;" +
-        "box-shadow:none;cursor:pointer;-webkit-tap-highlight-color:transparent;";
-      groupTaskToastEl.addEventListener("click", function(){
-        hideGroupTaskToast();
-        openJointTasksFromToast();
-      });
-      document.body.appendChild(groupTaskToastEl);
-    }
-    groupTaskToastEl.textContent = text;
-    groupTaskToastEl.style.display = "block";
-    if(groupTaskToastTimer) clearTimeout(groupTaskToastTimer);
-    groupTaskToastTimer = setTimeout(hideGroupTaskToast, 3500);
+    window.LtToast.show(text, { noLog: true, onClick: openJointTasksFromToast }); // запись в «Событиях» делает logGroupTaskEvent
   }
 
   // Настройки слежения за общими задачами для оболочки APK (notifications.js → getGroupWatch → LTNotify.setGroupWatch):
@@ -19132,31 +19115,10 @@
   }
   // Короткий тост вверху окна (своя разметка, а не системный Toast: системный держится ~2 с и этого срока приложение не меняет; работает и в браузере).
   // Время показа вдвое короче заданного (ms/2); исключение — «процессные» сообщения от 30 с (они висят, пока идёт работа).
-  var shortToastEl = null, shortToastTimer = null, shortToastHideTimer = null;
-  function showShortToast(text, ms){
-    if(!shortToastEl){
-      shortToastEl = document.createElement("div");
-      shortToastEl.setAttribute("role", "status");
-      shortToastEl.style.cssText =
-        "position:fixed;left:50%;top:calc(env(safe-area-inset-top, 0px) + 10px);z-index:1600;max-width:80vw;box-sizing:border-box;" +
-        "-webkit-transform:translateX(-50%);transform:translateX(-50%);padding:12px 20px;" +
-        "background:#323232;color:#fff;font:400 14px/1.3 sans-serif;border-radius:24px;text-align:center;" +
-        "box-shadow:none;pointer-events:none;opacity:0;transition:opacity .18s;";
-      document.body.appendChild(shortToastEl);
-    }
-    if(shortToastTimer) clearTimeout(shortToastTimer);
-    if(shortToastHideTimer) clearTimeout(shortToastHideTimer);
-    shortToastEl.textContent = text;
-    shortToastEl.style.display = "block";
-    void shortToastEl.offsetWidth;
-    shortToastEl.style.opacity = "1";
-    var shown = ms || 1400;
-    if(shown < 30000) shown = Math.round(shown / 2);
-    shortToastTimer = setTimeout(function(){
-      shortToastEl.style.opacity = "0";
-      shortToastHideTimer = setTimeout(function(){ shortToastEl.style.display = "none"; }, 220);
-    }, shown);
+  function showShortToast(text, ms, opts){
+    window.LtToast.show(text, { progress: ms >= 30000, noLog: !!(opts && opts.noLog) });
   }
+  var autoSendQuiet = false, autoSentIds = {}; // отправка по часам: о ней есть своя запись в «Событиях»
   window.ltSay = function(text){ showShortToast(String(text), 4000); }; // вместо alert(): сообщение вверху окна, без блокировки
   window.LTShortToast = showShortToast; // для native-shell.js, sockets.js: сообщения оболочки рисуем тем же тостом вверху, а не системным
   // Копирует открытую «на лету» книгу (PDF, epub) в библиотеку и превращает текущий экран в обычную книгу (с сохранением места и подчёркиваний).
@@ -28253,10 +28215,10 @@
     if(n > 0) task.c.claudeN = n; // номер агента едет вместе с задачей: другие устройства (планшет) рисуют цифру, а не чемоданчик
     saveTaskData(id, task.c);
     if(st === "queued"){
-      showShortToast(claudeQueuedToast(qKind, n), 3600);
+      showShortToast(claudeQueuedToast(qKind, n), 3600, {noLog: autoSendQuiet});
       claudeQueueSyncStart();
     }else{
-      showShortToast(resume ? "Отправляю в прежний диалог агента" + (n ? " " + n : "") + "…" : "Отправляю в Claude" + (n ? " " + n : "") + "…", 2200);
+      showShortToast(resume ? "Отправляю в прежний диалог агента" + (n ? " " + n : "") + "…" : "Отправляю в Claude" + (n ? " " + n : "") + "…", 2200, {noLog: autoSendQuiet});
     }
     if(withImages){
       // картинки читаются из images/ в фоне; сбой на любом шаге возвращает сундучок через onClaudeTaskResult
@@ -28867,7 +28829,7 @@
     var rec = claudeTaskMapLoad()[taskId], mod = window.ClaudeTabMod;
     var n = (rec && mod && typeof mod.tabIds === "function") ? mod.tabIds().indexOf(rec.tab) + 1 : 0;
     var label = "Claude" + (n ? " " + n : "");
-    if(ok){ claudeResumeRetryClear(taskId); showShortToast("Задача отправлена в " + label + (msg ? " — " + msg : ""), msg ? 6000 : 2600); return; }
+    if(ok){ claudeResumeRetryClear(taskId); showShortToast("Задача отправлена в " + label + (msg ? " — " + msg : ""), msg ? 6000 : 2600, {noLog: !!autoSentIds[taskId]}); return; }
     showShortToast("Не отправлено в " + label + (msg ? ": " + msg : ""), 6000);
     if(!rec) return;
     var task = getTaskById(taskId);
@@ -29065,7 +29027,11 @@
       return {state: "wait", retryAt: nf ? nf + 1000 : now + 15000};
     }
     autoSendHold[tabId] = now;
-    if(!sendTaskToClaude(id, tabId, planMode)){ delete autoSendHold[tabId]; return finish("skip"); } // причину показал sendTaskToClaude
+    autoSendQuiet = true;
+    var autoOk = false;
+    try{ autoOk = sendTaskToClaude(id, tabId, planMode); }finally{ autoSendQuiet = false; }
+    if(!autoOk){ delete autoSendHold[tabId]; return finish("skip"); }
+    autoSentIds[id] = true; // причину показал sendTaskToClaude
     var n = mod.tabIds().indexOf(tabId) + 1;
     try{
       if(window.EventLog) window.EventLog.add("Задача «" + label + "» поставлена в работу агенту Claude" + (n ? " " + n : "") + " по часам", {at: now, key: "task-autosend:" + id + ":" + at});

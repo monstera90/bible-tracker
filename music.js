@@ -323,6 +323,7 @@
   // ---------- удаление трека ----------
 
   function toast(text){
+    if(window.LtToast){ window.LtToast.show(text); return; }
     ensureStyle();
     var old = document.getElementById("musicToast");
     if(old && old.parentNode) old.parentNode.removeChild(old);

@@ -1598,6 +1598,8 @@ class MainActivity : ComponentActivity() {
             val flat = text.replace("\n", " · ")
             val visible = try { pageTrusted && !isFinishing && !isDestroyed && lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED) } catch (e: Exception) { false }
             if (!visible) {
+                // приложение свёрнуто: показывает система, но запись в «События» всё равно делается
+                try { if (pageTrusted) webView.evaluateJavascript("window.EventLog&&window.EventLog.add(" + org.json.JSONObject.quote(flat) + ")", null) } catch (e: Exception) { }
                 Toast.makeText(this, text, Toast.LENGTH_LONG).show()
             } else {
                 try {

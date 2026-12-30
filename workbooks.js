@@ -395,6 +395,7 @@
     function setSummary(text){
       hideToast();
       if(!text) return;
+    if(window.LtToast){ window.LtToast.show(text); return; }
       var el = document.createElement("div");
       el.id = "workbooksToast";
       el.className = "workbooks-toast";

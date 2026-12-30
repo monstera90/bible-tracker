@@ -122,6 +122,7 @@ window.initPhotoEditModule = function(deps){
   }
 
   function toast(text, ms){
+    if(window.LtToast){ window.LtToast.show(text, { progress: !ms }); return; }
     var t = q("peToast");
     if(!t) return;
     clearTimeout(toastTimer);

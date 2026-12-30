@@ -188,6 +188,7 @@ impl Store {
                 format!("window.LTSiteTask?window.LTSiteTask.create({},{}):null", json!(text("k")), json!(text("t"))),
                 "toast",
             )],
+            "toast" if !text("t").is_empty() => vec![page(format!("window.LtToast&&window.LtToast.show({})", json!(text("t"))), "")],
             "erase" => {
                 self.add(id, text("h"), text("s"));
                 vec![Act::Site(self.rules_script(id))]

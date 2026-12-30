@@ -7,6 +7,8 @@
    Версия: 2.0 (25.10) — структурная правка: у таймера и будильника ОДНА запись на запуск, которая меняется по ходу дела: «8:00 Был установлен таймер «Кофе»» → после срока «… и сработал через 23 минуты в **8:23**» / «… и был остановлен пользователем через 15 минут 23 секунды в **8:15**»;
    будильник — «Будильник «Название» сработал в **8:00** и **8:15**, а в **8:16** был отключён пользователем» (в процессе повторов — отдельные строки «сработал первый/второй раз», при сборке записи они убираются). Предстоящее (серым): «Сработает уведомление по истечению таймера «Кофе»», «Будильник «Название» сработает через 8 часов 52 минуты» (и по строке на каждый оставшийся повтор).
    Новое: `update(key, text, opts)`, `alarmStarted/alarmCancelled`, `reconcileAlarms` (сверка со списком будильников оболочки — `getCardAlarms`), жирное выделение внутри текста — метки ⟦…⟧ (при показе → <b>), поле записи `b` (запись составная), `g` (группа временных строк). Откат: eventlog.js 1.1.
+   Версия 1.6 (30.12) — LtToast: все уведомления приложения в виде уведомления агента, 4 секунды, с записью в «События».
+   Откат: eventlog.js, my.js, claudetab.js, usertabs.js и остальные файлы этого коммита (fix.zip) целиком.
    Версия 1.1 (24.10) — «Таймер … остановлен пользователем» (отличается от «сработал»). Версия 1.0: новый файл. Журнал событий приложения («Центр событий», вкладка `events` над «Архивом»).
    `window.EventLog`: `add(text, opts)` — записать событие; `list()` — записанные события; `upcoming()` — предстоящие (напоминания и таймеры,
    в журнал не пишутся, считаются на лету); `timerStarted/timerCancelled/reconcileTimers` — учёт таймеров карточек (итог пишется, когда таймер закончился, даже если приложение было закрыто); `noteVersion` — «Приложение было обновлено до версии …»;
@@ -580,4 +582,69 @@
     start: start,
     renderInto: renderInto
   };
+})();
+
+/* Общие уведомления приложения: вид — как у уведомления вкладки агента (.workbooks-toast), на экране 4 секунды.
+   `LtToast.show(text, {noLog, progress, onClick})`: всё, кроме ходовых («Загружаю…») и noLog (о событии уже есть своя запись),
+   пишется в «События». Несколько уведомлений стоят столбиком, чтобы новое не укорачивало время старого. */
+(function(){
+  var SHOW_MS = 4000, box = null, progressEl = null;
+  function changed(){ try{ document.dispatchEvent(new Event("lt-toast")); }catch(e){} }
+  function place(){
+    var m = document.getElementById("settingsModalBox"), r = m && m.getBoundingClientRect();
+    var on = r && r.width > 0 && r.height > 0;
+    box.style.left = ((on ? r.left : 0) + 8) + "px";
+    box.style.top = on ? (r.top + 8) + "px" : "calc(env(safe-area-inset-top, 0px) + 8px)";
+    box.style.width = ((on ? r.width : document.documentElement.clientWidth) - 16) + "px";
+  }
+  function remove(el){
+    if(!el) return;
+    clearTimeout(el._t);
+    if(el === progressEl) progressEl = null;
+    if(el.parentNode) el.parentNode.removeChild(el);
+    changed();
+  }
+  function clearProgress(){ remove(progressEl); }
+  function show(text, opts){
+    text = String(text == null ? "" : text);
+    if(!text) return clearProgress();
+    opts = opts || {};
+    if(!opts.progress && !opts.noLog) window.EventLog.add(text);
+    if(!box){
+      box = document.createElement("div");
+      box.id = "ltToasts";
+      box.style.cssText = "position:fixed;z-index:2147483000;display:flex;flex-direction:column;gap:6px;pointer-events:none;";
+    }
+    if(!box.parentNode) document.body.appendChild(box);
+    place();
+    var el = null, i;
+    if(opts.progress) el = progressEl;
+    else {
+      clearProgress();
+      for(i = 0; i < box.children.length; i++) if(box.children[i].textContent === text) el = box.children[i];
+    }
+    if(!el){
+      el = document.createElement("div");
+      el.className = "workbooks-toast";
+      el.setAttribute("role", "status");
+      el.style.cssText = "position:static;pointer-events:auto;cursor:pointer;animation:none;";
+      el.addEventListener("click", function(e){ e.stopPropagation(); remove(el); if(el._click) el._click(); });
+      box.appendChild(el);
+    }
+    el.textContent = text;
+    el._click = opts.onClick || null;
+    clearTimeout(el._t);
+    if(opts.progress) progressEl = el;
+    else el._t = setTimeout(function(){ remove(el); }, SHOW_MS);
+    changed();
+  }
+  // «окна» в нативной странице (вкладки «Claude» и сайтов), чтобы она не закрывала уведомления
+  function holes(){
+    if(!box) return "";
+    return Array.prototype.map.call(box.children, function(el){
+      var r = el.getBoundingClientRect();
+      return r.width > 0 && r.height > 0 ? [r.left, r.top, r.width, r.height].map(function(n){ return Math.round(n * 10) / 10; }).join(",") + ",8" : "";
+    }).filter(Boolean).join(";");
+  }
+  window.LtToast = { show: show, holes: holes, clearProgress: clearProgress };
 })();

@@ -149,14 +149,7 @@ pub fn attach_scripts(zip: &[u8], fixit: bool) -> Vec<String> {
 
 /// Всплывающая подсказка на странице claude.ai (на Android это toast).
 pub fn toast_js(text: &str) -> String {
-    format!(
-        "(function(t){{var d=document.getElementById('__ltToast');if(!d){{d=document.createElement('div');d.id='__ltToast';\
-d.style.cssText='position:fixed;left:50%;bottom:90px;transform:translateX(-50%);z-index:2147483647;max-width:90%;padding:10px 16px;\
-border-radius:12px;background:rgba(30,30,30,.92);color:#fff;font:14px/1.35 system-ui,sans-serif;pointer-events:none';\
-document.documentElement.appendChild(d);}}d.textContent=t;clearTimeout(window.__ltToastT);\
-window.__ltToastT=setTimeout(function(){{d.remove();}},5000);}})({});",
-        Value::String(text.to_string())
-    )
+    format!("window.LtToast&&window.LtToast.show({});", Value::String(text.to_string()))
 }
 
 /// Скачать архив и разобрать картинки. Блокирует поток.

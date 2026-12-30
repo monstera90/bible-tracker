@@ -78,6 +78,13 @@ const BACK_RECT: Rect = Rect { x: OFFSCREEN_X, y: 0.0, w: 1000.0, h: 700.0 };
 /// Больше этого размера и сдвига не принимаем: страница не может прислать разумный прямоугольник крупнее любого экрана.
 const MAX_SIDE: f64 = 16000.0;
 
+/// Выполнить скрипт на странице приложения (не на claude.ai): задаётся в main.rs.
+static PAGE: std::sync::OnceLock<Box<dyn Fn(String) + Send + Sync>> = std::sync::OnceLock::new();
+
+pub fn set_page(run: Box<dyn Fn(String) + Send + Sync>) {
+    let _ = PAGE.set(run);
+}
+
 /// Прямоугольник в физических пикселях (страница шлёт CSS-пиксели, мост умножает на devicePixelRatio, как у вкладок-сайтов) относительно левого верхнего угла страницы (она занимает всю клиентскую область окна).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Rect {
@@ -772,8 +779,10 @@ impl Panel {
         }
     }
 
-    fn toast(&self, id: &str, text: &str) {
-        self.eval(id, &claude_task::toast_js(text));
+    fn toast(&self, _id: &str, text: &str) {
+        if let Some(page) = PAGE.get() {
+            page(claude_task::toast_js(text));
+        }
     }
 
     /// Скачать репозиторий и прикрепить архив в открытый диалог выбранной вкладки; сообщение не отправляется.
