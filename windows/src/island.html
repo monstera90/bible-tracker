@@ -1,8 +1,10 @@
 <!doctype html>
 <meta charset="utf-8">
 <style>
-html,body{margin:0;width:440px;height:150px;overflow:hidden;background:#000;color:#fff;font:400 16px "Segoe UI",sans-serif;user-select:none;cursor:default}
+html,body{margin:0;width:440px;height:150px;overflow:hidden;background:transparent;color:#fff;font:400 16px "Segoe UI",sans-serif;user-select:none;cursor:default}
 svg{display:block;cursor:pointer}
+/* чёрная форма острова: край сглаживает страница (область окна режет по целым пикселям — «лесенка») */
+#shape{position:absolute;left:0;top:0;width:440px;height:150px;background:#000;clip-path:inset(3px 175px 108px 175px round 19.5px)}
 #pill,#card{position:absolute;transition:opacity .2s}
 #pill{left:175px;top:3px;width:90px;height:39px;display:flex;align-items:center;box-sizing:border-box;padding:0 12px 0 10.5px;cursor:pointer;z-index:2}
 #pill svg{width:22px;height:22px;flex:none}
@@ -29,6 +31,7 @@ svg{display:block;cursor:pointer}
 #strip svg{flex:none;width:14px;height:14px;opacity:.4}
 #strip svg.sel{opacity:1}
 </style>
+<div id="shape">
 <div id="pill"><svg id="icon" viewBox="0 0 96 96"></svg><span id="name"></span><span id="gap"></span><span id="time"></span><svg id="ring" viewBox="0 0 96 96"></svg></div>
 <div id="card">
 <svg id="mode" viewBox="0 0 96 96"></svg>
@@ -38,6 +41,7 @@ svg{display:block;cursor:pointer}
 <svg id="stop" viewBox="0 0 96 96"></svg>
 <div id="bar"></div>
 <div id="strip"></div>
+</div>
 </div>
 <span id="probe"></span>
 <script>
@@ -105,6 +109,27 @@ var cur={},shown={};
 // картинки меняются только по делу: иначе вращение кольца начиналось бы заново каждую секунду
 function draw(id,html){var e=$(id);e.style.visibility=html?"visible":"hidden";if(shown[id]!==html){e.innerHTML=html;shown[id]=html;}}
 var sentW=0;
+// форма: p — 0 капсула, 1 карточка; side — прямой край у плавающих часов (-1 левый, 1 правый). Числа те же, что PILL и CARD в island.rs
+var pw=90,p=0,side=0,raf=0;
+function paint(){
+  var from=[220-pw/2,3,pw,39,19.5], to=[15.5,48,409,94,36], k=Math.max(0,Math.min(1.06,p)), d=window.devicePixelRatio||1;
+  // края по целым пикселям экрана, как у области окна: иначе между капсулой и часами видна щель
+  var r=from.map(function(v,i){return Math.round((v+(to[i]-v)*k)*d)/d;});
+  var l=p===0&&side<0?0:r[4], g=p===0&&side>0?0:r[4];
+  $("shape").style.clipPath="inset("+r[1]+"px "+(440-r[0]-r[2])+"px "+(150-r[1]-r[3])+"px "+r[0]+"px round "+l+"px "+g+"px "+g+"px "+l+"px)";
+}
+// тот же ход, что Island::step: раскрытие с отскоком за 420 мс, сворачивание за 280 мс
+function animate(on){
+  var a=p, b=on?1:0, t0=performance.now(), total=on?420:280;
+  cancelAnimationFrame(raf);
+  (function step(){
+    var t=Math.min(1,(performance.now()-t0)/total), u=t-1;
+    var e=on?u*u*(2.1*u+1.1)+1:.5-Math.cos(t*Math.PI)/2;
+    p=t<1?a+(b-a)*e:b;
+    paint();
+    if(t<1)raf=requestAnimationFrame(step);
+  })();
+}
 function measure(text,isName){var p=$("probe");p.className=isName?"n":"";p.textContent=text;return p.getBoundingClientRect().width;}
 // ширина капсулы — по самому широкому из идущих занятий, чтобы она не прыгала при переключении (InAppIsland.fitFor)
 function fit(items){
@@ -118,6 +143,7 @@ function fit(items){
   var w=Math.max(90,Math.min(181,Math.ceil(left+22+right)));
   $("pill").style.width=w+"px";
   $("pill").style.left=(220-w/2)+"px";
+  pw=w;paint();
   if(w!==sentW){sentW=w;send("w:"+w);}
 }
 // ряд значков внизу карточки вместо полоски, когда занятий с карточкой два и больше (InAppIsland.rebuildStrip)
@@ -153,7 +179,8 @@ window.LT={
     strip(items,s.key);
     fit(items);
   },
-  open:function(on){document.body.classList.toggle("open",on);}
+  open:function(on){document.body.classList.toggle("open",on);animate(on);},
+  merge:function(s){side=s;paint();}
 };
 var hold=null,held=false,downX=0;
 // свайп двумя пальцами по тачпаду — поток событий wheel (с инерцией): один жест даёт один шаг, следующий — после паузы или разворота
@@ -196,5 +223,6 @@ $("strip").onclick=function(e){
 };
 $("card").onclick=function(){send("open");};
 document.oncontextmenu=function(){return false;};
+paint();
 send("ready");
 </script>

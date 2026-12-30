@@ -1,3 +1,4 @@
+// Версия: 1.2 (30.12) — пока кнопки видны, нажатие в любом месте окна мимо них ставит на паузу / продолжает. Откат: float_ui.js 1.1.
 // Версия: 1.1 (30.12) — зум ролика (щипок тачпада, Ctrl+колесо) запоминается для сайта; увеличенный ролик двигается двумя пальцами.
 // Кнопки плавающего окна видео (аналог FloatingVideo.kt): рисуются в самой странице поверх закреплённого ролика.
 // Зум свой (растягивается только закреплённый ролик или кадр плеера): масштаб страницы после перезапуска из скрипта не вернуть.
@@ -50,7 +51,7 @@ try{
   root.addEventListener('pointermove',function(e){
     if(down&&(e.buttons&1)&&Math.abs(e.screenX-down.x)+Math.abs(e.screenY-down.y)>8){down=null;send('drag');}
   });
-  root.addEventListener('pointerup',function(e){stop(e);if(down){down=null;show(!shown);}});
+  root.addEventListener('pointerup',function(e){stop(e);if(down){down=null;if(shown)send('toggle');show(true);}});
   root.addEventListener('click',stop);
   root.addEventListener('dblclick',stop);
   root.addEventListener('contextmenu',stop);

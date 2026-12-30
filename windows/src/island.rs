@@ -1,3 +1,5 @@
+// Версия: 3.7 (30.12) — сглаженные края острова: окно прозрачное, форму рисует island.html, область окна шире неё на пару пикселей
+// и нужна только для пропуска нажатий. Откат: island.rs 3.6 и прежний island.html.
 // Версия: 3.6 (30.12) — зум ролика в плавающем окне запоминается для каждого сайта (island_zoom.json). Откат: island.rs 3.5, float_ui.js 1.0.
 // Версия: 3.5 (25.12) — размер плавающего окна видео сохраняется между перезапусками: при восстановлении ширина больше не урезается до 60 %
 // высоты основного монитора. Откат: island.rs 3.4.
@@ -55,6 +57,8 @@ const PILL: [f64; 5] = [175.0, 3.0, 90.0, 39.0, 19.5];
 /// Самая широкая капсула (0,4117 ширины, как на Android).
 const PILL_MAX_W: f64 = 181.0;
 const CARD: [f64; 5] = [15.5, 48.0, 409.0, 94.0, 36.0];
+/// Запас области окна вокруг нарисованной формы, физические пиксели: сглаженный край не должен обрезаться.
+const EDGE: i32 = 2;
 const EXPAND_MS: f64 = 420.0;
 const COLLAPSE_MS: f64 = 280.0;
 const POLL: Duration = Duration::from_millis(1000);
@@ -641,11 +645,12 @@ pub struct Island {
 
 impl Island {
     pub fn new<T: 'static>(target: &EventLoopWindowTarget<T>, base: &Path, send: Arc<dyn Fn(Msg) + Send + Sync>) -> Result<Island, String> {
-        let window = overlay_window(target, "Остров LifeTracker", LogicalSize::new(WIN_W, WIN_H))?;
-        let float_win = overlay_window(target, "Видео LifeTracker", LogicalSize::new(DEFAULT_FLOAT_W, DEFAULT_FLOAT_W * 9.0 / 16.0))?;
+        let window = overlay_window(target, "Остров LifeTracker", LogicalSize::new(WIN_W, WIN_H), true)?;
+        let float_win = overlay_window(target, "Видео LifeTracker", LogicalSize::new(DEFAULT_FLOAT_W, DEFAULT_FLOAT_W * 9.0 / 16.0), false)?;
         let mut context = WebContext::new(Some(base.join("island")));
         let ipc = Arc::clone(&send);
         let view = WebViewBuilder::with_web_context(&mut context)
+            .with_transparent(true)
             .with_ipc_handler(move |req: Request<String>| ipc(Msg::Ui(req.body().clone())))
             .with_html(ISLAND_HTML)
             .build(&window)
@@ -713,6 +718,7 @@ impl Island {
         // пока капсулы нет (карточка, анимация), сторона не трогается: draw сам применит форму
         if self.merge != side {
             self.merge = side;
+            self.script(&format!("window.LT&&LT.merge({side})"));
             if self.shown {
                 self.apply_shape(self.window.scale_factor());
             }
@@ -720,9 +726,18 @@ impl Island {
     }
 
     fn apply_shape(&self, k: f64) {
-        let r = shape(self.progress, self.pill_w).map(|v| (v * k).round() as i32);
+        let px = |r: [f64; 5]| r.map(|v| (v * k).round() as i32);
+        if self.anim_start.is_some() {
+            // форму на ходу рисует страница: область — общий прямоугольник капсулы и карточки с отскоком
+            let [ax, ay, aw, ah, _] = px(shape(0.0, self.pill_w));
+            let [bx, by, bw, bh, _] = px(shape(1.06, self.pill_w));
+            let (x, y) = (ax.min(bx) - EDGE, ay.min(by) - EDGE);
+            let (r, b) = ((ax + aw).max(bx + bw) + EDGE, (ay + ah).max(by + bh) + EDGE);
+            return set_region(native(&self.window), x, y, r - x, b - y, 0);
+        }
+        let [x, y, w, h, rad] = px(shape(self.progress, self.pill_w));
         let side = if self.progress == 0.0 { self.merge } else { 0 };
-        set_region_merged(native(&self.window), r, side);
+        set_region_merged(native(&self.window), [x - EDGE, y - EDGE, w + 2 * EDGE, h + 2 * EDGE, rad + EDGE], side);
     }
 
     pub fn animating(&self) -> bool {
@@ -1134,6 +1149,7 @@ impl Island {
     fn on_ui(&mut self, main: &Window, panel: &mut Panel, cmd: &str) -> Action {
         if cmd == "ready" {
             self.pushed.clear();
+            self.script(&format!("window.LT&&LT.merge({})", self.merge));
             return Action::None;
         }
         if let Some(w) = cmd.strip_prefix("w:").and_then(|s| s.parse::<f64>().ok()).filter(|w| w.is_finite()) {
@@ -1312,6 +1328,10 @@ impl Island {
         self.anim_from = self.progress;
         self.anim_start = Some(Instant::now());
         self.anim_fresh = true;
+        // область расширяется раньше, чем страница начнёт менять форму, иначе первые кадры обрезаны
+        if self.shown {
+            self.apply_shape(self.window.scale_factor());
+        }
         self.script(&format!("LT.open({on})"));
         self.pace(if on { EXPAND_MS } else { COLLAPSE_MS });
     }
@@ -1331,13 +1351,15 @@ impl Island {
         });
     }
 
-    /// Проход цикла во время анимации: сдвинуть только форму окна. false — нужен обычный tick.
+    /// Проход цикла во время анимации: в конце подогнать область окна под форму. false — нужен обычный tick.
     pub fn frame(&mut self) -> bool {
         if !self.shown || self.anim_start.is_none() || std::mem::take(&mut self.anim_fresh) {
             return false;
         }
         self.step();
-        self.apply_shape(self.window.scale_factor());
+        if self.anim_start.is_none() {
+            self.apply_shape(self.window.scale_factor());
+        }
         true
     }
 
@@ -1505,12 +1527,13 @@ fn shape(p: f64, pill_w: f64) -> [f64; 5] {
     r
 }
 
-fn overlay_window<T: 'static>(target: &EventLoopWindowTarget<T>, title: &str, size: LogicalSize<f64>) -> Result<Window, String> {
+fn overlay_window<T: 'static>(target: &EventLoopWindowTarget<T>, title: &str, size: LogicalSize<f64>, transparent: bool) -> Result<Window, String> {
     let builder = WindowBuilder::new()
         .with_title(title)
         .with_inner_size(size)
         .with_decorations(false)
         .with_resizable(false)
+        .with_transparent(transparent)
         .with_always_on_top(true)
         .with_visible(false);
     #[cfg(windows)]
