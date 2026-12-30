@@ -1,6 +1,8 @@
 /* ===========================================================================
    itemcards.js
-   Версия: 67.7 (29.12)
+   Версия: 67.8 (30.12)
+   Версия: 67.8 (30.12) — отдельная кнопка звука и черта убраны: переключатель «наушники ⇄ динамик» — сам значок
+   заряда наушников; при динамике вместо него значок динамика без кольца. Откат: itemcards.js 67.7.
    Версия: 67.7 (29.12) — значки заряда и кнопка звука: рисунок и кольцо белые во всех темах, круг — цвет темы. Откат: itemcards.js 67.6.
    Версия: 67.6 (29.12) — карточка «+ к высоте / + к расстоянию»: в форме выбор «Высота, м» или «Расстояние, км» (один знак после запятой). Откат: itemcards.js 67.5, cardscan.js 6.1, workouts.js 17.1.
    Версия: 67.5 (29.12) — смартфон: значки заряда и кнопка звука видны только на вкладках с боковым рядом; окно во всю ширину (ряд перенесён вниз или его нет) — скрыты. Откат: itemcards.js 67.4, sw.js v0.39.821.
@@ -253,19 +255,31 @@ function readBattery(done){
     if(phone() && !spot) return hide();
     var size = spot ? spot.size : 31, gap = 4, edge = 3, bottomGap = 3;
     var column = phone();
-    var next = devs.map(function(d){
+    // отдельной кнопки звука нет: переключатель — сам значок наушников. Играет динамик — вместо него значок
+    // динамика без кольца заряда; наушников в списке нет (проводные, не опознаны) — кнопка без кольца в конце ряда
+    var toHp = sound && soundInHeadphones();
+    var placed = false;
+    var items = [];
+    devs.forEach(function(d){
+      var ears = sound && (d.icon === "headphones" || d.icon === "earbuds");
+      if(ears && !toHp){
+        if(!placed) items.push(audioButton(size));
+        placed = true;
+        return;
+      }
+      if(ears) placed = true;
       var alert = d.level < 0 ? "" : (d.level <= 20 ? "#ff0000" : (d.level <= 30 ? "#ef6c00" : ""));
       // круг — цвет темы; значок и кольцо заряда во всех темах белые
-      return '<svg width="' + size + '" height="' + size + '" viewBox="-20.5 -20.5 41 41" style="color:#fff">' +
-        '<circle r="20.2" style="fill:' + (alert || "var(--wood)") + '"/>' + batteryRing(0, 0, d.level, d.icon, 2.2).split("#fff").join("currentColor") + '</svg>';
-    }).join("");
-    var line = column ? "width:20px;height:2px;margin:3px 0;background:var(--wood)" : "width:2px;height:20px;margin:0 3px;background:var(--wood)";
-    if(sound) next += (devs.length ? '<span style="' + line + ';align-self:center;border-radius:1px;flex:none"></span>' : "") + audioButton(size);
+      items.push('<svg' + (ears ? ' data-audio="1"' : "") + ' width="' + size + '" height="' + size + '" viewBox="-20.5 -20.5 41 41" style="color:#fff' + (ears ? ";cursor:pointer" : "") + '">' +
+        (ears ? '<title>' + audioTitle() + '</title>' : "") +
+        '<circle r="20.2" style="fill:' + (alert || "var(--wood)") + '"/>' + batteryRing(0, 0, d.level, d.icon, 2.2).split("#fff").join("currentColor") + '</svg>');
+    });
+    if(sound && !placed) items.push(audioButton(size));
+    var next = items.join("");
     box.style.flexDirection = column ? "column" : "row";
     if(next !== html){ html = next; box.innerHTML = next; }
     // левый нижний угол, всегда в полосе под окном; если там вкладки или кнопка-язычок (режим левши, длинный ряд) — встаём правее них
-    var total = devs.length * size + Math.max(devs.length - 1, 0) * gap;
-    if(sound) total += size + (devs.length ? 2 * gap + 8 : 0); // 8 — черта с отступами
+    var total = items.length * size + Math.max(items.length - 1, 0) * gap;
     if(column) return placeTopSide(overlay, total, spot); // total одинаков по длине и в ряд, и в столбик
     var top = document.documentElement.clientHeight - size - bottomGap;
     var view = overlay.querySelector(".settings-modal-box");
@@ -287,13 +301,15 @@ function readBattery(done){
     return !window.LifeTrackerWin && !!(shown(document.getElementById("claudeTabView")) || shown(document.getElementById("userTabView")));
   }
   var SITE_NOTE = "Звук этой вкладки идёт в наушники";
+  function soundInHeadphones(){ return !audio.capture && (onSitePage() || audio.out === "hp"); }
+  function audioTitle(){
+    return audio.capture ? "Звук идёт в динамик. Нажмите, чтобы вернуть в наушники" : onSitePage() ? SITE_NOTE : audio.out === "hp" ? "Звук в наушниках. Нажмите, чтобы играть через динамик" : "Звук через динамик. Нажмите, чтобы играть в наушниках";
+  }
   function audioButton(size){
-    var site = onSitePage();
-    var hp = !audio.capture && (site || audio.out === "hp");
+    var hp = soundInHeadphones();
     var icon = hp ? batteryIcon("headphones") : batPath("M-5 -2H-2.6L.8 -4.8V4.8L-2.6 2H-5Z") + batPath("M2.9 -2.4Q4.6 0 2.9 2.4");
-    var title = audio.capture ? "Звук идёт в динамик. Нажмите, чтобы вернуть в наушники" : site ? SITE_NOTE : hp ? "Звук в наушниках. Нажмите, чтобы играть через динамик" : "Звук через динамик. Нажмите, чтобы играть в наушниках";
     return '<svg data-audio="1" width="' + size + '" height="' + size + '" viewBox="-20.5 -20.5 41 41" style="cursor:pointer;color:#fff">' +
-      '<title>' + title + '</title><circle r="20.2" style="fill:var(--wood)"/>' +
+      '<title>' + audioTitle() + '</title><circle r="20.2" style="fill:var(--wood)"/>' +
       '<g transform="scale(2.6)" fill="none" stroke="currentColor" stroke-width="0.9" stroke-linecap="round" stroke-linejoin="round">' + icon + '</g></svg>';
   }
   // мост оболочки: {get, set} с обещаниями; null — оболочка этого не умеет
