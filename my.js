@@ -1,7 +1,8 @@
 /* ===========================================================================
    my.js
    Основная логика приложения «График чтения Библии»
-   Версия: 205.6 (29.12)
+   Версия: 205.7 (30.12)
+   Версия: 205.7 (30.12) — «Внешний вид»: выбор стиля пиктограмм заряда и звука (itemcards.js 67.9). Откат: my.js 205.6.
    Версия: 205.6 (29.12) — кнопка отправки агенту (сундучок, молния) и плашки выбора не забирают фокус у задачи: она сворачивается только после выбора типа (fix.zip / fixit.zip / обычная). Откат: my.js 205.5.
    Версия: 205.5 (29.12) — «+ к расстоянию»: addClimb получает признак расстояния. Откат: my.js 205.4.
    Версия: 205.4 (29.12)
@@ -10468,6 +10469,7 @@
         "s89StartYear": "год начала S-89",
         "workbooksTable": "последняя собранная таблица вкладки «Выступающие»",
         "speakersPages_v1": "порядок и показ страниц таблицы «Выступающих»",
+        "batteryIconStyle_v1": "стиль значков заряда и звука в углу экрана",
         "workbooksLinks": "ссылки workbooks — старое хранилище, читается только для переноса в state (`__workbooks`)",
         "workbooksLinkNames": "имена ссылок workbooks — старое хранилище, читается только для переноса в state (`__workbooks`)",
         "flibustaOpdsUrl_v1": "настройка flibusta (OPDS)",
@@ -23234,6 +23236,16 @@
 
   // ===== Вкладки «Внешний вид» (alt1) и «Синхронизация» (alt2) =====
   // Настройки, вынесенные из renderSettingsTabGear: внешний вид — темы.
+  // стили значков заряда и звука в углу экрана (itemcards.js); без оболочки значков нет — и выбора нет
+  function batteryStyleHtml(){
+    var bs = window.LtBatteryStyle;
+    if(!bs || !bs.available()) return "";
+    return '<div class="settings-row" style="border-bottom:none;"><span>Стиль пиктограмм, отображаемых ' + bs.where() + '</span></div>' +
+      '<div class="bi-style-picker">' + bs.ids.map(function(id, i){
+        return '<button type="button" class="bi-style-btn" data-style="' + id + '" aria-label="Стиль ' + (i + 1) + '" aria-pressed="' + (bs.get() === id) + '">' + bs.preview(id) + '</button>';
+      }).join("") + '</div>';
+  }
+
   function renderSettingsTabAppearance(){
     var container = document.getElementById("settingsTabContent");
     if(!container) return;
@@ -23263,9 +23275,18 @@
       '</div>' +
       '<div class="settings-row"><span>Отмечать прочитанные главы другим цветом</span><input type="checkbox" id="settingsColorMarkCb"' + (colorMarkOn ? " checked" : "") + '></div>' +
       '<div class="settings-row" style="border-bottom:none;"><span>Зеркальное отображение интерфейса</span><input type="checkbox" id="settingsLeftHandedCb"' + (isLeftHanded() ? " checked" : "") + '></div>' +
+      batteryStyleHtml() +
       '</div>';
 
     renderThemeDots(document.getElementById("settingsThemeDots"));
+    Array.prototype.forEach.call(container.querySelectorAll(".bi-style-btn"), function(btn){
+      btn.addEventListener("click", function(){
+        window.LtBatteryStyle.set(parseInt(btn.getAttribute("data-style"), 10));
+        Array.prototype.forEach.call(container.querySelectorAll(".bi-style-btn"), function(other){
+          other.setAttribute("aria-pressed", other === btn ? "true" : "false");
+        });
+      });
+    });
 
     var bookColsInputs = [
       document.getElementById("settingsBookCols1"),

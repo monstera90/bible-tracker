@@ -1,6 +1,7 @@
 /* ===========================================================================
    components.css
-   Версия: 34.6 (29.12)
+   Версия: 34.7 (30.12)
+   Версия: 34.7 (30.12) — цвета стилей значков заряда (--bi-*) и их выбор на «Внешнем виде». Откат: components.css 34.6.
    Версия: 34.6 (29.12) — Windows: на «Выступающих» скрыты обе полосы прокрутки. Откат: components.css 34.5.
    Версия: 34.5 (29.12) — «Выступающие»: выделение одной фамилии во всех местах (.name-hl).
    Откат: components.css 34.4 и workbooks.js 4.13.
@@ -6071,3 +6072,12 @@ html.lt-italic .year-day-note-view *{ font-style:italic !important; }
 /* Windows: «Выступающие» без полос прокрутки — таблица двигается двумя пальцами по тачпаду */
 html.lt-win .speakers-table-wrap{ scrollbar-width:none; }
 html.lt-win .speakers-table-wrap::-webkit-scrollbar{ display:none; width:0; height:0; }
+
+/* значки заряда и звука в углу экрана (itemcards.js, biSvg): палитра светлых и тёмных тем */
+:root{ --bi-disk:#fff; --bi-glyph:#222; --bi-on:#fff; --bi-track:rgba(0,0,0,.16); --bi-rim:#c4c4c4; --bi-halo:#fff; --bi-cup:#d6d6d6; }
+html:is([data-theme="8"],[data-theme="9"],[data-theme="10"],[data-theme="11"],[data-theme="12"],[data-theme="13"]){
+  --bi-disk:#262626; --bi-glyph:#fff; --bi-on:var(--on-fill, #101820); --bi-track:rgba(255,255,255,.18); --bi-rim:#5a5a5a; --bi-halo:#141414; --bi-cup:#555; }
+/* «Внешний вид»: выбор стиля */
+.bi-style-picker{ display:flex; flex-wrap:wrap; gap:8px; padding:4px 0 12px; }
+.bi-style-btn{ width:54px; height:54px; padding:3px; border:2px solid transparent; border-radius:12px; background:none; cursor:pointer; display:flex; align-items:center; justify-content:center; }
+.bi-style-btn[aria-pressed="true"]{ border-color:var(--wood); }

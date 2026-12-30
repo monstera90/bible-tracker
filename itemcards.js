@@ -1,6 +1,8 @@
 /* ===========================================================================
    itemcards.js
-   Версия: 67.8 (30.12)
+   Версия: 67.9 (30.12)
+   Версия: 67.9 (30.12) — 9 стилей значков в углу экрана на выбор («Внешний вид», batteryIconStyle_v1), свои цвета для
+   светлых и тёмных тем. Откат: itemcards.js 67.8, my.js 205.6, components.css 34.6.
    Версия: 67.8 (30.12) — отдельная кнопка звука и черта убраны: переключатель «наушники ⇄ динамик» — сам значок
    заряда наушников; при динамике вместо него значок динамика без кольца. Откат: itemcards.js 67.7.
    Версия: 67.7 (29.12) — значки заряда и кнопка звука: рисунок и кольцо белые во всех темах, круг — цвет темы. Откат: itemcards.js 67.6.
@@ -167,6 +169,71 @@ function batteryRing(cx, cy, pct, kind, scale){
   else if(pct > 0) s += '<circle ' + at + ' stroke-linecap="round" pathLength="100" stroke-dasharray="' + pct + ' 100" transform="rotate(-90 ' + cx + ' ' + cy + ')"/>';
   return s + '<g transform="translate(' + cx + ' ' + cy + ') scale(' + (scale || 1.5) + ')" fill="none" stroke="#fff" stroke-width="0.84" stroke-linecap="round" stroke-linejoin="round">' + batteryIcon(kind) + '</g>';
 }
+// ---------- стили значков в углу экрана («Внешний вид»): палитра светлых и тёмных тем — в components.css (--bi-*) ----------
+var BI_KEY = "batteryIconStyle_v1", BI_IDS = [1, 2, 3, 4, 5, 6, 7, 9, 10], BI_DEFAULT = 2;
+function biStyle(){
+  var v = 0;
+  try{ v = parseInt(localStorage.getItem(BI_KEY), 10); }catch(e){}
+  return BI_IDS.indexOf(v) === -1 ? BI_DEFAULT : v;
+}
+// kind: тип устройства или "sound" (динамик); pct: null — без заряда (кнопка звука), < 0 — заряд неизвестен
+function biSvg(id, pct, kind, alert){
+  var C = alert || "var(--wood)", D = "var(--bi-disk)", W = "var(--bi-glyph)", I = alert ? "#fff" : "var(--bi-on)";
+  var T = "var(--bi-track)", R = "var(--bi-rim)";
+  var has = pct !== null, p = Math.max(0, Math.min(100, pct || 0));
+  function disk(fill, rim, r, rimW){ return '<circle r="' + (r || 20) + '" style="fill:' + fill + (rim ? ";stroke:" + rim + ";stroke-width:" + (rimW || 1) : "") + '"/>'; }
+  function ring(color, w, r, dash, rot, opacity){
+    return '<circle r="' + (r || 17) + '" fill="none" stroke-width="' + w + '" style="stroke:' + color + (opacity ? ";stroke-opacity:" + opacity : "") + '"' +
+      (dash ? ' pathLength="100" stroke-dasharray="' + dash + '" transform="rotate(' + (rot === undefined ? -90 : rot) + ')"' : "") + '/>';
+  }
+  function progress(color, w, r){ return has && p > 0 ? ring(color, w, r, p + " 100") : ""; }
+  function glyph(color, w, scale, ty){
+    var k = scale || 1, open = '<g transform="translate(0 ' + (ty || 0) + ') scale(', style = ' style="color:' + color + '" stroke="currentColor" stroke-width="';
+    if(kind === "headphones") return open + k + ')"' + style + w + '" fill="currentColor" stroke-linecap="round">' +
+      '<path fill="none" d="M-8 4V0A8 8 0 0 1 8 0V4"/><rect x="-9" y="1" width="4" height="8" rx="2"/><rect x="5" y="1" width="4" height="8" rx="2"/></g>';
+    var icon = kind === "sound" ? batPath("M-5 -2H-2.6L.8 -4.8V4.8L-2.6 2H-5Z") + batPath("M2.9 -2.4Q4.6 0 2.9 2.4") : batteryIcon(kind);
+    return open + (1.65 * k) + ')"' + style + (w / 1.65) + '" fill="none" stroke-linecap="round" stroke-linejoin="round">' + icon.split("#fff").join("currentColor") + '</g>';
+  }
+  if(id === 1) return disk(C) + (has ? ring(I, 3, 17, "", 0, ".25") : "") + progress(I, 3) + glyph(I, 2);
+  if(id === 3) return disk(C) + disk(D, "", 14) + (has ? ring(I, 3, 17, "", 0, ".25") : "") + progress(I, 3) + glyph(W, 1.8, .85);
+  if(id === 4) return disk(D, R) + (has ? ring(C, 2, 17, "", 0, ".25") : "") + progress(C, 2) + glyph(C, 2);
+  if(id === 5){
+    var n = Math.round(p / 10), dash = "";
+    for(var i = 0; i < n; i++) dash += "8 2 ";
+    return disk(D, R) + (has ? ring(T, 3.5, 17, "8 2") : "") + (n ? ring(C, 3.5, 17, dash + "0 100") : "") + glyph(W, 2);
+  }
+  if(id === 6){
+    var y = 19 - p * .38, x = Math.sqrt(Math.max(0, 361 - y * y));
+    var liquid = !has || p <= 0 ? "" : p >= 100 ? disk(C, "", 19) :
+      '<path style="fill:' + C + '" d="M' + (-x) + " " + y + "H" + x + "A19 19 0 " + (y < 0 ? 1 : 0) + " 1 " + (-x) + " " + y + 'Z"/>';
+    return disk(D, C, 19, 1.5) + liquid + glyph("var(--bi-halo)", 4.5) + glyph(W, 2);
+  }
+  if(id === 7){
+    return '<rect x="-19" y="-19" width="38" height="38" rx="10" style="fill:' + D + ";stroke:" + R + '"/>' + glyph(W, 2, 1, has ? -5 : 0) +
+      (has ? '<path d="M-12 12H12" stroke-width="4" stroke-linecap="round" style="stroke:' + T + '"/>' : "") +
+      (has && p > 0 ? '<path d="M-12 12H' + (-12 + .24 * p) + '" stroke-width="4" stroke-linecap="round" style="stroke:' + C + '"/>' : "");
+  }
+  if(id === 9){
+    var out = disk(D, C, 19, 1.5);
+    if(!has) return out + glyph(W, 2);
+    if(kind === "headphones"){
+      var cup = function(cx, top, h, color){ return '<rect x="' + cx + '" y="' + top + '" width="7" height="' + h + '" rx="' + Math.min(3, h / 2) + '" style="fill:' + color + '"/>'; };
+      var h = .15 * p;
+      return out + '<path d="M-10 3V-3A10 10 0 0 1 10 -3V3" fill="none" stroke-width="2.5" style="stroke:' + W + '"/>' +
+        cup(-13, -2, 15, "var(--bi-cup)") + cup(6, -2, 15, "var(--bi-cup)") + (h > 0 ? cup(-13, 13 - h, h, C) + cup(6, 13 - h, h, C) : "");
+    }
+    // другие устройства: значок заполняется цветом снизу вверх
+    var top = 11 - .22 * p;
+    return out + glyph("var(--bi-cup)", 2.4) + (p > 0 ? '<svg x="-20" y="' + top + '" width="40" height="' + (20 - top) + '" viewBox="-20 ' + top + ' 40 ' + (20 - top) + '">' + glyph(C, 2.4) + '</svg>' : "");
+  }
+  if(id === 10){
+    if(!has) return disk(C) + glyph(I, 2);
+    return disk(C) + ring(I, 2, 18, "", 0, ".25") + progress(I, 2, 18) + glyph(I, 1.8, .75, -6) +
+      '<text y="12" text-anchor="middle" font-size="12" font-weight="700" style="fill:' + I + '">' + (pct < 0 ? "--" : Math.round(p)) + '</text>';
+  }
+  return disk(D, R) + (has ? ring(T, 3) : "") + progress(C, 3) + glyph(W, 2); // 2
+}
+
 function readBattery(done){
   try{
     var nat = window.LifeTrackerNative;
@@ -207,6 +274,15 @@ function readBattery(done){
     if(window.TabScroll && window.TabScroll.refresh) window.TabScroll.refresh();
   }
   window.LtBatteryDock = { reserve: function(){ return reserved; } };
+  // выбор стиля на «Внешнем виде» (my.js)
+  window.LtBatteryStyle = {
+    ids: BI_IDS,
+    available: hasShell,
+    get: biStyle,
+    set: function(id){ try{ localStorage.setItem(BI_KEY, String(id)); }catch(e){} layout(); },
+    preview: function(id){ return '<svg width="44" height="44" viewBox="-20.5 -20.5 41 41" aria-hidden="true">' + biSvg(id, 70, "headphones", "") + '</svg>'; },
+    where: function(){ return !phone() ? "слева внизу" : document.documentElement.classList.contains("lefty") ? "слева вверху" : "справа вверху"; }
+  };
   // смартфон: столбик в самом верху боковой полосы, на постоянном месте (как значки в Windows — в своём углу).
   // Пустое место в одну вкладку под ним — только наименьший зазор: дальше ряд листается (tabscroll.js)
   function placeTopSide(overlay, total, spot){
@@ -269,10 +345,9 @@ function readBattery(done){
       }
       if(ears) placed = true;
       var alert = d.level < 0 ? "" : (d.level <= 20 ? "#ff0000" : (d.level <= 30 ? "#ef6c00" : ""));
-      // круг — цвет темы; значок и кольцо заряда во всех темах белые
-      items.push('<svg' + (ears ? ' data-audio="1"' : "") + ' width="' + size + '" height="' + size + '" viewBox="-20.5 -20.5 41 41" style="color:#fff' + (ears ? ";cursor:pointer" : "") + '">' +
+      items.push('<svg' + (ears ? ' data-audio="1"' : "") + ' width="' + size + '" height="' + size + '" viewBox="-20.5 -20.5 41 41" ' + (ears ? ' style="cursor:pointer"' : "") + '>' +
         (ears ? '<title>' + audioTitle() + '</title>' : "") +
-        '<circle r="20.2" style="fill:' + (alert || "var(--wood)") + '"/>' + batteryRing(0, 0, d.level, d.icon, 2.2).split("#fff").join("currentColor") + '</svg>');
+        biSvg(biStyle(), d.level, d.icon, alert) + '</svg>');
     });
     if(sound && !placed) items.push(audioButton(size));
     var next = items.join("");
@@ -295,7 +370,7 @@ function readBattery(done){
     box.style.left = Math.round(left) + "px";
     box.style.top = Math.round(top) + "px";
   }
-  // залитый круг со значком того, куда сейчас играет звук
+  // кнопка звука без кольца заряда: значок того, куда сейчас играет звук
   // Android: на экране страница сайта («Claude», вкладки «Интернет») — её звук выбрать нельзя, он идёт в наушники
   function onSitePage(){
     return !window.LifeTrackerWin && !!(shown(document.getElementById("claudeTabView")) || shown(document.getElementById("userTabView")));
@@ -307,10 +382,8 @@ function readBattery(done){
   }
   function audioButton(size){
     var hp = soundInHeadphones();
-    var icon = hp ? batteryIcon("headphones") : batPath("M-5 -2H-2.6L.8 -4.8V4.8L-2.6 2H-5Z") + batPath("M2.9 -2.4Q4.6 0 2.9 2.4");
-    return '<svg data-audio="1" width="' + size + '" height="' + size + '" viewBox="-20.5 -20.5 41 41" style="cursor:pointer;color:#fff">' +
-      '<title>' + audioTitle() + '</title><circle r="20.2" style="fill:var(--wood)"/>' +
-      '<g transform="scale(2.6)" fill="none" stroke="currentColor" stroke-width="0.9" stroke-linecap="round" stroke-linejoin="round">' + icon + '</g></svg>';
+    return '<svg data-audio="1" width="' + size + '" height="' + size + '" viewBox="-20.5 -20.5 41 41" style="cursor:pointer">' +
+      '<title>' + audioTitle() + '</title>' + biSvg(biStyle(), null, hp ? "headphones" : "sound", "") + '</svg>';
   }
   // мост оболочки: {get, set} с обещаниями; null — оболочка этого не умеет
   function audioBridge(){
