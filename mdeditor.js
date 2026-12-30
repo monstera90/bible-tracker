@@ -1,5 +1,6 @@
 /* ===========================================================================
    mdeditor.js
+   Версия: 33.0 (30.12) — getImageSize (чистка вложений в «Архиве», my.js 207.0). Откат: mdeditor.js 32.5.
    Версия: 32.5 (24.12) — «Аа» (книги, заметки): над ползунком кнопки «Ж» и «К» — весь текст зависимых экранов жирным и/или курсивом (localStorage `textStyle_v1`, классы `lt-bold`/`lt-italic` на <html>). Нужны my.js 203.2, components.css 29.7. Откат: mdeditor.js 32.4.
    Версия: 32.4 (24.12) — «Аа» в Windows-клиенте: общий размер шрифта (книги, заметки) до 80 px; задачи и остальные платформы — как раньше, до 47.5 px. Нужны my.js 203.1, components.css 29.6. Откат: mdeditor.js 32.3.
    Версия: 32.3 (23.12) — ползунок «Аа»: максимальный размер шрифта поднят с 27.5 до 47.5 px (`FONT_SIZE_MAX_STEP` 12 → 32). Откат: mdeditor.js 32.2.
@@ -2537,6 +2538,12 @@ window.initMdEditorModule = function(deps){
   // делает (лучше оставить файл, чем стереть нужный). Удаление идёт после завершения всех чтений
   // в папке (чтение и удаление в одной директории одновременно подвисают), по одному файлу, через deleteImageFile (она же ставит метку удаления в облаке,
   // чтобы остальные устройства стёрли файл у себя).
+  // размер картинки в байтах; null — файла на этом устройстве нет
+  function getImageSize(name){
+    var item = imageIndex.get(String(name).trim().toLowerCase());
+    if(!item) return Promise.resolve(null);
+    return item.handle.getFile().then(function(f){ return f.size; }, function(){ return null; });
+  }
   function deleteImagesOfText(text, excludeNoteId){
     if(!text || !notesReady || !imagesDirHandle) return Promise.resolve();
     var names = [], seen = {}, m;
@@ -8420,6 +8427,7 @@ window.initMdEditorModule = function(deps){
     // 08.10: картинки из текста удалённой задачи/комментария — удаляются вместе с ней, см.
     // deleteImagesOfText (корзина сирот отключена).
     deleteImagesOfText: deleteImagesOfText,
+    getImageSize: getImageSize,
     getAllNoteTexts: getAllNoteTexts, // тексты заметок для taskfiles.js (какие файлы ещё нужны), null — заметки не загружены
     // READER_PLAN.md, Этап B, шаг 6 (11.09) — для категорий "Заметки"/
     // "Картинки заметок" выборочного импорта общего ZIP-бэкапа, см.

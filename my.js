@@ -1,7 +1,8 @@
 /* ===========================================================================
    my.js
    Основная логика приложения «График чтения Библии»
-   Версия: 206.0 (30.12)
+   Версия: 207.0 (30.12)
+   Версия: 207.0 (30.12) — «Архив»: кнопка «Очистить старые выполненные задачи» (только вложения). Нужен mdeditor.js с getImageSize. Откат: my.js 206.0.
    Версия: 206.0 (30.12) — вкладка «Сборка» (set2s_27, buildtab.js). Откат: my.js 205.7.
    Версия: 205.7 (30.12)
    Версия: 205.7 (30.12) — «Внешний вид»: выбор стиля пиктограмм заряда и звука (itemcards.js 67.9). Откат: my.js 205.6.
@@ -32518,6 +32519,97 @@
       '</div>' +
     '</div>';
   }
+  // ---------- «Очистить старые выполненные задачи»: только вложения личных задач, тексты остаются ----------
+  var CLEAN_MEDIA_RE = /!\[\[([^\[\]\n]+)\]\]|\u27e6([a-z0-9]{8,24})\|([^\u27e6\u27e7\n]*)\u27e7/g;
+  function cleanMediaKey(m){ return m[1] ? "img:" + m[1].trim().toLowerCase() : "file:" + m[2]; }
+  function cleanEachMedia(text, fn){ String(text || "").replace(CLEAN_MEDIA_RE, function(){ fn(arguments, cleanMediaKey(arguments)); return ""; }); }
+  // Что можно стереть: вложения задач, выполненных раньше срока, на которые нет ссылок больше нигде. null — заметки не загружены.
+  function planOldTaskCleanup(months){
+    var notes = (MdEditor && MdEditor.getAllNoteTexts) ? MdEditor.getAllNoteTexts() : null;
+    if(notes === null || !window.TaskFiles) return Promise.resolve(null);
+    var d = new Date(); d.setMonth(d.getMonth() - months);
+    var cutoff = d.getTime(), old = [], oldMarks = {}, keep = {}, found = {};
+    var texts = notes.slice();
+    getAllTasks().forEach(function(t){
+      if(!isGroupTaskId(t.id) && t.c.checked === true && t.c.checkedAt && t.c.checkedAt < cutoff){
+        old.push(t);
+        if(t.c.completionKey) oldMarks[t.c.completionKey] = true;
+      }else texts.push(t.c.text);
+    });
+    // всё остальное, где может быть ссылка: комментарии, календарь, копии в «Карте дней года», общие задачи
+    Object.keys(state).forEach(function(k){
+      if(k.indexOf("task:") === 0 || oldMarks[k] || !state[k] || !state[k].c) return;
+      texts.push(JSON.stringify(state[k].c));
+    });
+    if(sharedGroup){
+      getAllGroupTasks().concat(getAllGroupArchivedTasks()).forEach(function(t){ if(t.c) texts.push(t.c.text); });
+      if(typeof groupEventsState === "object" && groupEventsState) texts.push(JSON.stringify(groupEventsState));
+    }
+    texts.forEach(function(x){ cleanEachMedia(x, function(m, key){ keep[key] = true; }); });
+    old.forEach(function(t){ cleanEachMedia(t.c.text, function(m, key){
+      if(!keep[key]) found[key] = {image: m[1] || "", id: m[2] || "", name: m[1] || m[3], token: m[0]};
+    }); });
+    var sizes = Object.keys(found).map(function(key){
+      var f = found[key];
+      var p = f.image ? MdEditor.getImageSize(f.image) : TaskFiles.getFile(f.id).then(function(file){ return file ? file.size : null; });
+      return p.then(function(n){ f.size = n; }, function(){ f.size = null; });
+    });
+    return Promise.all(sizes).then(function(){
+      // чего нет на этом устройстве, того не трогаем: иначе пометка «удалён» появилась бы, а файл остался бы на другом
+      Object.keys(found).forEach(function(key){ if(found[key].size === null) delete found[key]; });
+      var list = Object.keys(found).map(function(key){ return found[key]; });
+      return {old: old, found: found, count: list.length, bytes: list.reduce(function(s, f){ return s + f.size; }, 0)};
+    });
+  }
+  function applyOldTaskCleanup(plan){
+    function strip(text){
+      return String(text || "").replace(CLEAN_MEDIA_RE, function(){
+        var f = plan.found[cleanMediaKey(arguments)];
+        return f ? "(файл удалён: " + f.name + ")" : arguments[0];
+      });
+    }
+    plan.old.forEach(function(t){
+      var mark = t.c.completionKey && state[t.c.completionKey];
+      if(mark && mark.c){
+        var markText = strip(mark.c.text);
+        if(markText !== mark.c.text) state[t.c.completionKey] = {c: {text: markText, tab: mark.c.tab}, t: Date.now()};
+      }
+      var text = strip(t.c.text);
+      if(text !== t.c.text){ t.c.text = text; saveTaskData(t.id, t.c); }
+    });
+    saveLocalStateNow();
+    scheduleCloudPush();
+    if(MdEditor.markMediaReferencesDirty) MdEditor.markMediaReferencesDirty();
+    var list = Object.keys(plan.found).map(function(key){ return plan.found[key]; });
+    var images = list.filter(function(f){ return f.image; }).map(function(f){ return f.token; }).join(" ");
+    var files = list.filter(function(f){ return !f.image; }).map(function(f){ return f.token; }).join(" ");
+    return Promise.all([MdEditor.deleteImagesOfText(images), TaskFiles.deleteForText(files)]);
+  }
+  function bindOldTaskCleanup(container){
+    var btn = container.querySelector("#taskCleanBtn"), sel = container.querySelector("#taskCleanAge");
+    if(!btn) return;
+    function say(t){ var el = document.getElementById("taskCleanMsg"); if(el) el.textContent = t; }
+    function mb(n){ return (n / 1048576).toFixed(1).replace(".", ",") + " МБ"; }
+    btn.onclick = function(){
+      var months = Number(sel.value);
+      say("Считаю…");
+      planOldTaskCleanup(months).then(function(plan){
+        if(!plan){ say("Заметки ещё не загружены, попробуйте через минуту."); return; }
+        if(!plan.count){ say("Удалять нечего."); return; }
+        say("");
+        openAppConfirmBar("Удалить файлы из старых задач: " + plan.count + " шт., " + mb(plan.bytes) + "? Тексты останутся. Отменить нельзя, удаление разойдётся по вашим устройствам.", function(){
+          // пока окно было открыто, данные могли измениться — считаем заново
+          planOldTaskCleanup(months).then(function(fresh){
+            if(!fresh) return;
+            return applyOldTaskCleanup(fresh).then(function(){
+              renderTaskArchiveTab(false);
+              say("Удалено файлов: " + fresh.count + " (" + mb(fresh.bytes) + ").");
+            });
+          }).catch(function(e){ say("Ошибка: " + e.message); });
+        }, {yesTitle: "Удалить", noTitle: "Отмена"});
+      }).catch(function(e){ say("Ошибка: " + e.message); });
+    };
+  }
   function renderTaskArchiveTab(isGroup){
     var container = document.getElementById("settingsTabContent");
     if(!container) return;
@@ -32542,11 +32634,15 @@
     }
     container.innerHTML =
       archiveNoteHtml('task-archive-head') +
+      (isGroup ? '' : '<div style="text-align:center;margin:8px 0 14px"><select id="taskCleanAge" title="Старше">' +
+        [1,3,6,12].map(function(n){ return '<option value="' + n + '"' + (n === 6 ? ' selected' : '') + '>старше ' + n + ' мес.</option>'; }).join('') +
+        '</select> <button type="button" id="taskCleanBtn">Очистить старые выполненные задачи</button><div id="taskCleanMsg"></div></div>') +
       '<div class="task-list task-grid-list">' + rowsHtml + '</div>' +
       (shown.length === 0
         ? '<div class="task-empty">' + (isGroup ? 'Архив общих задач пуст.' : 'Архив пуст.') + '</div>'
         : archiveNoteHtml('task-archive-foot'));
     container.scrollTop = preservedScrollTop;
+    bindOldTaskCleanup(container);
     Array.prototype.forEach.call(container.querySelectorAll(".task-archive-body"), function(body){
       var id = body.getAttribute("data-id");
       // тап по архивной записи разворачивает/сворачивает её (редактировать и «выполнять» тут нечего),
