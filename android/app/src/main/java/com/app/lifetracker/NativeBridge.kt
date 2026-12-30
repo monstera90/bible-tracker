@@ -578,6 +578,13 @@ class NativeBridge(private val activity: MainActivity) {
         activity.runOnUiThread { activity.applyFullscreenFromPage(enabled) }
     }
 
+    /** Полноэкранный режим без строки состояния: системная навигация остаётся. */
+    @JavascriptInterface
+    fun setStatusBarHidden() {
+        if (!activity.pageTrusted) return
+        activity.runOnUiThread { activity.applyFullscreenFromPage(true, true) }
+    }
+
     /**
      * Режим «клавиатура поверх страницы» (аналог navigator.virtualKeyboard.overlaysContent): true — WebView не сжимается
      * клавиатурой, высота клавиатуры приходит странице через window.__ltOnKeyboard(cssPx); false — WebView сжимается, как раньше.

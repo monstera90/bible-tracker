@@ -1,6 +1,7 @@
 /* ===========================================================================
    my.js
    Основная логика приложения «График чтения Библии»
+   Версия: 209.2 (30.12) — Android: два полноэкранных режима. Нажатие на кнопку — скрыта только строка состояния (вкладки на месте), удержание — прежний полный. Нужна новая APK (мост `setStatusBarHidden`). Откат: my.js 209.1.
    Версия: 209.1 (30.12) — «Почта»: вкладка стояла в боковых «Инструментах» и не нажималась. Откат: my.js 209.0.
    Версия: 209.0 (30.12) — нижняя вкладка «Почта» (set2s_28, mail.js). Откат: my.js 208.0.
    Версия: 208.0 (30.12) — «Стол»: текст задачи сохраняется и уходит на другие устройства по ходу набора; задачи из облака перерисовываются, даже если state получил их раньше вида. Откат: my.js 207.1.
@@ -1829,8 +1830,19 @@
     return !!(window.matchMedia && window.matchMedia("(hover: hover) and (pointer: fine)").matches);
   }
   // Полноэкранный режим, в котором прячутся язычки и действует «полноэкранный» размер шрифта (телефон и планшет).
+  // Вид режима на Android: "status" — скрыта только строка состояния (нажатие), иначе полный (удержание).
+  var FULLSCREEN_KIND_KEY = "bibleFullscreenKind_v1";
+  function isAndroidDevice(){
+    return !!window.LifeTrackerNative || /Android/i.test(navigator.userAgent);
+  }
+  function isStatusBarOnlyMode(){
+    try{ return isAndroidDevice() && localStorage.getItem(FULLSCREEN_KIND_KEY) === "status"; }catch(e){ return false; }
+  }
+  function setFullscreenKind(kind){
+    try{ localStorage.setItem(FULLSCREEN_KIND_KEY, kind); }catch(e){}
+  }
   function isImmersiveFullscreen(){
-    return getHideStatusBarEnabled() && !isDesktopDevice();
+    return getHideStatusBarEnabled() && !isDesktopDevice() && !isStatusBarOnlyMode();
   }
   // Сам вызов Fullscreen API. При enable=true пытается войти в полноэкранный режим — вызов должен
   // идти либо из обработчика пользовательского жеста (нажатие кнопки полноэкранного режима), либо из
@@ -1843,7 +1855,11 @@
     // жеста пользователя (автозапуск при старте страницы). Если мост устаревший (старый APK) — прежний путь.
     var nativeBridge = window.LifeTrackerNative;
     if(nativeBridge && typeof nativeBridge.setFullscreen !== "undefined"){
-      try{ nativeBridge.setFullscreen(!!enable); }catch(e){}
+      try{
+        // старый APK метода не знает — тогда скрываются обе системные панели
+        if(enable && isStatusBarOnlyMode() && typeof nativeBridge.setStatusBarHidden !== "undefined") nativeBridge.setStatusBarHidden();
+        else nativeBridge.setFullscreen(!!enable);
+      }catch(e){}
       return;
     }
     // Windows-клиент: рамку окна с кнопками убирает оболочка (windows/src/fullscreen.rs). Старый exe метода не знает —
@@ -19440,7 +19456,7 @@
     html += iconRow('<span style="font-weight:600;font-size:13px;line-height:1;">[1]</span>', false,
       "Ссылки в тексте epub (сноски, примечания, перекрёстные ссылки) выделены цветом. Нажатие на ссылку открывает её содержимое в блоке у нижнего края, не уводя с места чтения. Блок можно свернуть до одной строки или развернуть (стрелка справа или нажатие на строку) и закрыть крестиком.");
     html += iconRow(FULLSCREEN_MODE_ICON_SVG, false,
-      "Полноэкранный режим: скрывает системные панели Android вместе с вкладками. Повторное нажатие (пиктограмма с закрашенным экраном) возвращает обычный вид.");
+      "Полноэкранный режим. На Android нажатие скрывает только строку состояния (вкладки остаются), удержание — системные панели вместе с вкладками. Повторное нажатие (пиктограмма с закрашенным экраном) возвращает обычный вид.");
     if(!isIpkd){
       html += iconRow(READER_HOME_ICON_SVG, false,
         "Выход из книги к списку книг. Если у основной закладки включён авторежим «А» — она встаёт на текущее место. Системное «назад» после выхода возвращает в эту же книгу на то же место.");
@@ -26875,6 +26891,14 @@
   // Режим чтения при входе в полноэкранный снимается (состояния взаимоисключающие, см. enterFullscreenDisplayMode).
   function handleFullscreenBtnTap(){
     if(getHideStatusBarEnabled()){ exitToNormalDisplayMode(); return; }
+    setFullscreenKind("status");
+    enterFullscreenDisplayMode();
+  }
+  // Удержание (только Android): полный режим; из режима «без строки состояния» — переход в полный, из полного — выход.
+  function handleFullscreenBtnHold(){
+    if(!isAndroidDevice()) return;
+    if(getHideStatusBarEnabled() && !isStatusBarOnlyMode()){ exitToNormalDisplayMode(); return; }
+    setFullscreenKind("all");
     enterFullscreenDisplayMode();
   }
   // вход для горячих клавиш (hotkeys.js, Ctrl+F): та же функция, что у кнопки в нижней панели, поэтому из режима, включённого кнопкой, можно выйти клавишей и наоборот
@@ -29339,6 +29363,8 @@
   }
   function bindTapOrHold(el, onTap, onHold){
     if(!el) return;
+    // у всех кнопок полноэкранного режима (и в модулях) удержание одно и то же
+    if(el.classList.contains("fullscreen-mode-btn")) onHold = handleFullscreenBtnHold;
     var HOLD_MS = 250, MOVE_CANCEL_PX = 10;
     var timer = null, holdFired = false, startXY = null;
     var moved = false;

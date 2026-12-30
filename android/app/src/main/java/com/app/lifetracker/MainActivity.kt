@@ -164,6 +164,7 @@ class MainActivity : ComponentActivity() {
         private const val BOOT_PREFS = "boot_ui"
         private const val BOOT_KEY_COLOR = "backdrop_color"
         private const val BOOT_KEY_FULLSCREEN = "fullscreen"
+        private const val BOOT_KEY_KEEP_NAV = "fullscreenKeepNav"
 
         // Сторож live-update: если пробная версия веб-части не подтвердила запуск (appReady) за это время после
         // загрузки страницы, откатываемся сразу, а не при следующем запуске.
@@ -191,6 +192,9 @@ class MainActivity : ComponentActivity() {
     /** Полноэкранный режим включён страницей (шаг 4); восстанавливается при возврате фокуса окну. */
     @Volatile
     private var fullscreen = false
+
+    /** В полноэкранном режиме скрыта только строка состояния, системная навигация остаётся. */
+    private var keepNavBar = false
 
     /**
      * Цвет окна настроек страницы (= цвет строки состояния): им закрашены окно, корень и WebView, пока страница не нарисована или
@@ -1338,6 +1342,7 @@ class MainActivity : ComponentActivity() {
             val p = getSharedPreferences(BOOT_PREFS, Context.MODE_PRIVATE)
             if (p.contains(BOOT_KEY_COLOR)) backdropColor = p.getInt(BOOT_KEY_COLOR, DEFAULT_STATUS_COLOR)
             bootFullscreen = p.getBoolean(BOOT_KEY_FULLSCREEN, false)
+            keepNavBar = p.getBoolean(BOOT_KEY_KEEP_NAV, false)
         } catch (e: Exception) {
             // без запомненного: цвет темы по умолчанию, строка состояния видна до ответа страницы
         }
@@ -1364,14 +1369,17 @@ class MainActivity : ComponentActivity() {
      * Полноэкранный режим по просьбе страницы (мост setFullscreen): запоминается для следующего запуска (см. onCreate), чтобы окно
      * вставало без строки состояния сразу. Если режим уже такой — панели не трогаем: лишний пересчёт отступов сдвигает раскладку.
      */
-    fun applyFullscreenFromPage(enabled: Boolean) {
+    fun applyFullscreenFromPage(enabled: Boolean, statusBarOnly: Boolean = false) {
         try {
             val p = getSharedPreferences(BOOT_PREFS, Context.MODE_PRIVATE)
-            if (p.getBoolean(BOOT_KEY_FULLSCREEN, false) != enabled) p.edit().putBoolean(BOOT_KEY_FULLSCREEN, enabled).apply()
+            if (p.getBoolean(BOOT_KEY_FULLSCREEN, false) != enabled || p.getBoolean(BOOT_KEY_KEEP_NAV, false) != statusBarOnly) {
+                p.edit().putBoolean(BOOT_KEY_FULLSCREEN, enabled).putBoolean(BOOT_KEY_KEEP_NAV, statusBarOnly).apply()
+            }
         } catch (e: Exception) {
             // режим просто не запомнится
         }
-        if (enabled == fullscreen) return
+        if (enabled == fullscreen && statusBarOnly == keepNavBar) return
+        keepNavBar = statusBarOnly
         applyFullscreen(enabled)
     }
 
@@ -1439,7 +1447,13 @@ class MainActivity : ComponentActivity() {
         val controller = WindowCompat.getInsetsController(window, root)
         if (enabled) {
             controller.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-            controller.hide(WindowInsetsCompat.Type.systemBars())
+            // Полноэкранное видео всегда скрывает обе панели.
+            if (keepNavBar && siteFsView == null) {
+                controller.show(WindowInsetsCompat.Type.navigationBars())
+                controller.hide(WindowInsetsCompat.Type.statusBars())
+            } else {
+                controller.hide(WindowInsetsCompat.Type.systemBars())
+            }
         } else {
             controller.show(WindowInsetsCompat.Type.systemBars())
         }
