@@ -1,5 +1,6 @@
 /* ===========================================================================
    claudetab.js
+   Версия: 3.37 (30.12) — удержание значка агента показывает уведомление, когда он снова станет доступен. Откат: claudetab.js 3.36.
    Версия: 3.36 (30.12) — серый агент (удержание значка) возвращается сам, когда обновятся токены (лимит со страницы чата, «Привет» или последняя задача); ничего не известно — через 5 ч 1 мин. Откат: claudetab.js 3.35, my.js 207.0.
    Версия: 3.35 (28.12) — если оболочка обновляет страницу жестом «потянуть вниз» (hasPullRefresh), кнопки «Обновить страницу» и строки о ней в «Информации» нет. Старый APK и Windows — как раньше. Откат: claudetab.js 3.34.
    Версия: 3.34 (25.12) — тёмные темы: пока цвет страницы Claude не известен, подложка берёт цвет темы, а не белый. Откат: claudetab.js 3.33.
@@ -463,15 +464,46 @@
       }
     }catch(e){}
   }
+  // уведомление вверху окна, как на «Выступающих» (.workbooks-toast): само исчезает через 4 с, нажатие убирает раньше
+  var agentToastTimer = 0;
+  function agentToastEl(){ return document.getElementById("claudeAgentToast"); }
+  function hideAgentToast(){
+    clearTimeout(agentToastTimer);
+    var el = agentToastEl();
+    if(!el) return;
+    el.parentNode.removeChild(el);
+    lastRect = ""; sizeAndPush();
+  }
+  function agentToast(id){
+    hideAgentToast();
+    var end = Math.max(offEnd(id), tokenWaitEnd(id));
+    var el = document.createElement("div");
+    el.id = "claudeAgentToast";
+    el.className = "workbooks-toast";
+    el.setAttribute("role", "status");
+    el.textContent = "Агент " + ([MAIN].concat(extra).indexOf(id) + 1) + (end > Date.now() ? " снова станет доступен в " + hhmm(end) + "." : " снова доступен.");
+    el.style.animation = "none"; // «окно» в нативной странице измеряется сразу
+    el.addEventListener("click", function(e){ e.stopPropagation(); hideAgentToast(); });
+    (document.getElementById("settingsModalBox") || document.body).appendChild(el);
+    agentToastTimer = setTimeout(hideAgentToast, 4000);
+    lastRect = ""; sizeAndPush();
+  }
+  // прямоугольник уведомления — «окно», иначе нативный claude.ai закрыл бы его
+  function agentToastHole(){
+    var el = agentToastEl(), r = el && el.getBoundingClientRect();
+    return r && r.width > 0 && r.height > 0 ? [r.left, r.top, r.width, r.height].map(function(n){ return Math.round(n * 10) / 10; }).join(",") + ",8" : "";
+  }
   function bindTab(bt, id){
     var timer2 = null, timer3 = null, longFired = false, toggled = false, prevOff = null;
     function buzz(){ try{ if(navigator.vibrate) navigator.vibrate(25); }catch(e){} }
     function start(){
       longFired = false; toggled = false;
       end();
+      // ряд после переключения перерисован: отпускание мыши до старой кнопки не доходит — ловим на документе
+      document.addEventListener("mouseup", end, { capture: true, once: true });
       // OFF_MS (0,5 с): серый/«недоступен» переключается (с вибрацией); LONG_MS (2,5 с): крестик закрытия вкладки — серый при этом откатывается
-      timer2 = setTimeout(function(){ timer2 = null; longFired = true; toggled = true; prevOff = offLoad()[id]; toggleOff(id); buzz(); paintRow(); }, OFF_MS);
-      if(id !== MAIN) timer3 = setTimeout(function(){ timer3 = null; longFired = true; if(toggled){ offRestore(id, prevOff); toggled = false; } buzz(); arm(id); }, LONG_MS);
+      timer2 = setTimeout(function(){ timer2 = null; longFired = true; toggled = true; prevOff = offLoad()[id]; toggleOff(id); buzz(); paintRow(); agentToast(id); }, OFF_MS);
+      if(id !== MAIN) timer3 = setTimeout(function(){ timer3 = null; longFired = true; if(toggled){ offRestore(id, prevOff); toggled = false; } hideAgentToast(); buzz(); arm(id); }, LONG_MS);
     }
     function end(){
       if(timer2){ clearTimeout(timer2); timer2 = null; }
@@ -761,7 +793,7 @@
     var row = document.getElementById("siteFabRow");
     var holes = "";
     if(row){
-      if(holesOk(b)) holes = [attachMenuHole(), holesOf(row)].filter(Boolean).join(";");
+      if(holesOk(b)) holes = [agentToastHole(), attachMenuHole(), holesOf(row)].filter(Boolean).join(";");
       else{ // без «окон» нативный WebView лежит поверх страницы — сайт заканчивается над рядом кнопок
         var rr = row.getBoundingClientRect();
         if(rr.height > 0) bottom = Math.min(bottom, rr.top - 4);

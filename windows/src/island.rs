@@ -1,3 +1,4 @@
+// Версия: 3.6 (30.12) — зум ролика в плавающем окне запоминается для каждого сайта (island_zoom.json). Откат: island.rs 3.5, float_ui.js 1.0.
 // Версия: 3.5 (25.12) — размер плавающего окна видео сохраняется между перезапусками: при восстановлении ширина больше не урезается до 60 %
 // высоты основного монитора. Откат: island.rs 3.4.
 // Версия: 3.4 (25.12) — вид острова как на Android: свои значки занятий, кольцо на кнопке паузы, значок слева в карточке, название на
@@ -560,6 +561,22 @@ impl Config {
     }
 }
 
+/// Зум плавающего окна по сайтам: {"сайт": [масштаб, сдвиг x, сдвиг y]}; нет записи — null.
+fn load_zooms(file: &Path) -> Value {
+    let v: Option<Value> = std::fs::read_to_string(file.with_file_name("island_zoom.json")).ok().and_then(|s| serde_json::from_str(&s).ok());
+    v.filter(Value::is_object).unwrap_or_else(|| json!({}))
+}
+
+fn save_zoom(file: &Path, host: &str, spec: &str) {
+    let z: Vec<f64> = spec.split(',').filter_map(|s| s.parse().ok()).filter(|n: &f64| n.is_finite()).collect();
+    if host.is_empty() || z.len() != 3 {
+        return;
+    }
+    let mut all = load_zooms(file);
+    all[host] = json!(z);
+    let _ = write_atomic(&file.with_file_name("island_zoom.json"), &all.to_string());
+}
+
 struct Floating {
     id: String,
     /// Высота / ширина ролика.
@@ -961,7 +978,8 @@ impl Island {
             return;
         }
         self.floating = Some(Floating { id: id.to_string(), aspect });
-        panel.eval(id, FLOAT_UI_JS);
+        let zoom = load_zooms(&self.file)[panel.host(id)].clone();
+        panel.eval(id, &format!("window.__ltZoom={zoom};{FLOAT_UI_JS}"));
         if self.media.as_ref().is_some_and(|m| !m.playing) {
             panel.eval(id, "window.__ltFloatPaused&&window.__ltFloatPaused(true)");
         }
@@ -1035,6 +1053,7 @@ impl Island {
             }
             "rzstart" => self.resize_from = self.float_win.inner_size().width as f64 / self.float_win.scale_factor(),
             "rzend" => self.cfg.save(&self.file),
+            _ if cmd.starts_with("z:") => save_zoom(&self.file, &panel.host(id), &cmd[2..]),
             _ => {
                 if let Some(k) = cmd.strip_prefix("size:").and_then(|s| s.parse::<f64>().ok()).filter(|k| k.is_finite()) {
                     let scale = self.float_win.scale_factor();

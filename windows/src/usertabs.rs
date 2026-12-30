@@ -1,3 +1,4 @@
+// Версия: 2.8 (30.12) — сообщения плавающего окна видео до 32 знаков (зум, island.rs 3.6). Откат: usertabs.rs 2.7.
 // Версия: 2.7 (29.12)
 // Версия: 2.6 (29.12) — потянуть страницу вниз двумя пальцами (тачпад) или пальцем (сенсорный экран), чтобы обновить
 // (PULL_SCRIPT, аналог PullRefresh.kt). Откат: usertabs.rs 2.5.
@@ -871,7 +872,7 @@ impl Panel {
         block_ads(WebViewBuilder::with_web_context(context), &self.shared.browser_args)
             // только кнопки плавающего окна видео и круговое меню (с ключом запуска): остальные сообщения страницы отбрасываются
             .with_ipc_handler(move |req: wry::http::Request<String>| {
-                if let Some(cmd) = req.body().strip_prefix("ltv:").filter(|c| c.len() <= 16) {
+                if let Some(cmd) = req.body().strip_prefix("ltv:").filter(|c| c.len() <= 32) {
                     overlay(Cmd::Overlay(id_overlay.clone(), cmd.to_string()));
                 } else if let Some(msg) = req.body().strip_prefix(menu_prefix.as_str()).filter(|m| m.len() <= sitemenu::MAX_MESSAGE) {
                     overlay(Cmd::Menu(id_overlay.clone(), msg.to_string()));

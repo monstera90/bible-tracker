@@ -1,5 +1,6 @@
+// Версия: 1.1 (30.12) — зум ролика (щипок тачпада, Ctrl+колесо) запоминается для сайта; увеличенный ролик двигается двумя пальцами.
 // Кнопки плавающего окна видео (аналог FloatingVideo.kt): рисуются в самой странице поверх закреплённого ролика.
-// Щипок увеличивает страницу вместе с роликом, а слой кнопок держится в видимой части окна и не растёт.
+// Зум свой (растягивается только закреплённый ролик или кадр плеера): масштаб страницы после перезапуска из скрипта не вернуть.
 (function(){
 try{
   var D=document,W=window;
@@ -54,6 +55,43 @@ try{
   root.addEventListener('dblclick',stop);
   root.addEventListener('contextmenu',stop);
   D.documentElement.appendChild(root);
+  // зум: [масштаб, сдвиг x, сдвиг y], сдвиг — в долях окна; начальное значение — сохранённое для сайта
+  var z=(W.__ltZoom||[1,0,0]).slice(),zel=null,zold=null,zsave=null;
+  function clamp(v,a,b){return Math.min(b,Math.max(a,v));}
+  function unzoom(){
+    if(!zel)return;
+    for(var k in zold)zel.style.setProperty(k,zold[k][0],zold[k][1]);
+    zel=null;
+  }
+  // плеер во вложенном кадре закрепляется с задержкой, поэтому ролик ищется заново
+  function zoom(){
+    var el=D.querySelector('[data-ltpin-v]');
+    if(el!==zel){
+      unzoom();
+      if(!el)return;
+      zel=el;zold={};
+      ['transform','transform-origin'].forEach(function(k){zold[k]=[el.style.getPropertyValue(k),el.style.getPropertyPriority(k)];});
+    }
+    if(!el)return;
+    el.style.setProperty('transform-origin','0 0','important');
+    el.style.setProperty('transform','translate('+z[1]*100+'vw,'+z[2]*100+'vh) scale('+z[0]+')','important');
+  }
+  root.addEventListener('wheel',function(e){
+    stop(e);
+    var w=W.innerWidth,h=W.innerHeight,k=vv&&vv.scale||1;
+    if(e.ctrlKey){
+      var s=clamp(z[0]*Math.exp(-clamp(e.deltaY,-25,25)*0.01),1,5),r=s/z[0];
+      var cx=(e.clientX-(vv?vv.offsetLeft:0))*k/w,cy=(e.clientY-(vv?vv.offsetTop:0))*k/h;
+      z=[s,cx-(cx-z[1])*r,cy-(cy-z[2])*r];
+    }else{z[1]-=e.deltaX/w;z[2]-=e.deltaY/h;}
+    z[1]=clamp(z[1],1-z[0],0);z[2]=clamp(z[2],1-z[0],0);
+    zoom();
+    clearTimeout(zsave);
+    zsave=setTimeout(save,400);
+  },{passive:false});
+  function save(){zsave=null;send('z:'+z[0].toFixed(2)+','+z[1].toFixed(3)+','+z[2].toFixed(3));}
+  var ztimer=setInterval(zoom,500);
+  zoom();
   // position:fixed при щипке привязан к неувеличенной странице: переносим слой в видимую область и гасим её масштаб
   var vv=W.visualViewport;
   function fit(){
@@ -68,7 +106,7 @@ try{
   fit();
   show(true);
   var unpin=W.__ltUnpin;
-  W.__ltUnpin=function(){clearTimeout(timer);if(vv){vv.removeEventListener('resize',fit);vv.removeEventListener('scroll',fit);}try{root.parentNode.removeChild(root);}catch(e){}W.__ltFloatPaused=null;if(unpin)unpin();};
+  W.__ltUnpin=function(){clearTimeout(timer);clearInterval(ztimer);if(zsave){clearTimeout(zsave);save();}unzoom();if(vv){vv.removeEventListener('resize',fit);vv.removeEventListener('scroll',fit);}try{root.parentNode.removeChild(root);}catch(e){}W.__ltFloatPaused=null;if(unpin)unpin();};
   return 1;
 }catch(e){return 0;}
 })()
