@@ -291,10 +291,19 @@ function readBattery(done){
   // смартфон: столбик в самом верху боковой полосы, на постоянном месте (как значки в Windows — в своём углу).
   // Пустое место в одну вкладку под ним — только наименьший зазор: дальше ряд листается (tabscroll.js)
   function placeTopSide(overlay, total, spot){
-    reserve(total + SIDE_GAP);
+    // строка состояния скрыта, а вкладки на месте: значки остаются там же, где были при видимой строке
+    var off = hiddenStatusHeight();
+    reserve(total + SIDE_GAP + off);
     box.style.display = "flex";
     box.style.left = spot.left + "px";
-    box.style.top = spot.top + "px";
+    box.style.top = (spot.top + off) + "px";
+  }
+  function hiddenStatusHeight(){
+    try{
+      var n = window.LifeTrackerNative;
+      if(localStorage.getItem("bibleHideStatusBar_v1") !== "1" || localStorage.getItem("bibleFullscreenKind_v1") !== "status") return 0;
+      return (n && typeof n.statusBarHeight === "function" && n.statusBarHeight()) || 0;
+    }catch(e){ return 0; }
   }
   // есть ли на этой вкладке боковой ряд; перенесённый в нижний ряд не считается — окно тогда во всю ширину.
   // Вкладки, скрытые листанием (visibility), свой размер сохраняют и учитываются

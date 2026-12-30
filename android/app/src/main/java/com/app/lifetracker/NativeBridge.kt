@@ -578,6 +578,10 @@ class NativeBridge(private val activity: MainActivity) {
         activity.runOnUiThread { activity.applyFullscreenFromPage(enabled) }
     }
 
+    /** Высота строки состояния в CSS px, в том числе скрытой. */
+    @JavascriptInterface
+    fun statusBarHeight(): Float = activity.statusBarDp
+
     /** Полноэкранный режим без строки состояния: системная навигация остаётся. */
     @JavascriptInterface
     fun setStatusBarHidden() {

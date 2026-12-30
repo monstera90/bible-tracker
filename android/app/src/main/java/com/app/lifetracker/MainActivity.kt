@@ -196,6 +196,11 @@ class MainActivity : ComponentActivity() {
     /** В полноэкранном режиме скрыта только строка состояния, системная навигация остаётся. */
     private var keepNavBar = false
 
+    /** Высота строки состояния в CSS px (и когда она скрыта): по ней страница держит значки на месте. */
+    @Volatile
+    var statusBarDp = 0f
+        private set
+
     /**
      * Цвет окна настроек страницы (= цвет строки состояния): им закрашены окно, корень и WebView, пока страница не нарисована или
      * Chromium заново создаёт поверхность (запуск, возврат из другого приложения). До первого сообщения страницы — запомненный с
@@ -1842,15 +1847,9 @@ class MainActivity : ComponentActivity() {
             inAppIsland.setCutout(cut?.let { android.graphics.Rect(it) })
             // В полноэкранном режиме верхняя полоса не нужна совсем: иначе под вырезом камеры остаётся
             // цветная полоса высотой с вырез (режим выреза shortEdges позволяет странице занять и его).
-            // Режим «без строки состояния»: место под неё остаётся (цветная полоса), чтобы вкладки и значки не сдвигались.
-            val top = if (fullscreen && keepNavBar) {
-                max(bars.top, insets.getInsetsIgnoringVisibility(WindowInsetsCompat.Type.statusBars()).top)
-            } else if (fullscreen) {
-                0
-            } else {
-                bars.top
-            }
-            setStripHeight(statusStrip, top)
+            statusBarDp = (max(bars.top, insets.getInsetsIgnoringVisibility(WindowInsetsCompat.Type.statusBars()).top) /
+                resources.displayMetrics.density)
+            setStripHeight(statusStrip, if (fullscreen) 0 else bars.top)
             if (bars.top != lastDbgBarsTop) {
                 lastDbgBarsTop = bars.top
                 dbg("statusbar: sdk=${Build.VERSION.SDK_INT} sw=${resources.configuration.smallestScreenWidthDp}dp barsTop=${bars.top} fullscreen=$fullscreen")
