@@ -196,10 +196,20 @@ class MainActivity : ComponentActivity() {
     /** В полноэкранном режиме скрыта только строка состояния, системная навигация остаётся. */
     private var keepNavBar = false
 
-    /** Высота строки состояния в CSS px (и когда она скрыта): по ней страница держит значки на месте. */
+    /** Насколько окно поднялось из-за скрытой строки состояния (CSS px): на столько страница опускает верхние значки. */
     @Volatile
-    var statusBarDp = 0f
+    var statusOffsetDp = 0f
         private set
+
+    private var modeCover: ImageView? = null
+    private val removeModeCover = Runnable {
+        val iv = modeCover
+        if (iv != null) {
+            modeCover = null
+            (iv.parent as? ViewGroup)?.removeView(iv)
+            iv.setImageDrawable(null)
+        }
+    }
 
     /**
      * Цвет окна настроек страницы (= цвет строки состояния): им закрашены окно, корень и WebView, пока страница не нарисована или
@@ -1384,8 +1394,45 @@ class MainActivity : ComponentActivity() {
             // режим просто не запомнится
         }
         if (enabled == fullscreen && statusBarOnly == keepNavBar) return
-        keepNavBar = statusBarOnly
-        applyFullscreen(enabled)
+        underModeCover {
+            keepNavBar = statusBarOnly
+            applyFullscreen(enabled)
+        }
+    }
+
+    /**
+     * Смена режима под снимком окна: WebView и страница перестраиваются не за один кадр, и без снимка значки
+     * дёргаются. Снимок держится, пока раскладка не встанет. Android 5-7 (нет PixelCopy) — без снимка.
+     */
+    private fun underModeCover(change: () -> Unit) {
+        val decor = window.decorView as ViewGroup
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O || decor.width <= 0 || decor.height <= 0 || modeCover != null) {
+            change()
+            return
+        }
+        try {
+            val bmp = Bitmap.createBitmap(decor.width, decor.height, Bitmap.Config.ARGB_8888)
+            PixelCopy.request(window, bmp, { result ->
+                if (result == PixelCopy.SUCCESS && !isDestroyed && modeCover == null) {
+                    val iv = ImageView(this)
+                    iv.setImageBitmap(bmp)
+                    iv.scaleType = ImageView.ScaleType.MATRIX // снимок не растягивается и не сдвигается
+                    modeCover = iv
+                    decor.addView(iv, ViewGroup.LayoutParams(bmp.width, bmp.height))
+                    // панели меняются только после того, как снимок нарисован
+                    iv.postOnAnimation {
+                        iv.postOnAnimation {
+                            change()
+                            handler.postDelayed(removeModeCover, 400L)
+                        }
+                    }
+                } else {
+                    change()
+                }
+            }, handler)
+        } catch (e: Throwable) {
+            change()
+        }
     }
 
     /**
@@ -1847,8 +1894,11 @@ class MainActivity : ComponentActivity() {
             inAppIsland.setCutout(cut?.let { android.graphics.Rect(it) })
             // В полноэкранном режиме верхняя полоса не нужна совсем: иначе под вырезом камеры остаётся
             // цветная полоса высотой с вырез (режим выреза shortEdges позволяет странице занять и его).
-            statusBarDp = (max(bars.top, insets.getInsetsIgnoringVisibility(WindowInsetsCompat.Type.statusBars()).top) /
-                resources.displayMetrics.density)
+            statusOffsetDp = if (fullscreen && keepNavBar) {
+                max(0, insets.getInsetsIgnoringVisibility(WindowInsetsCompat.Type.statusBars()).top) / resources.displayMetrics.density
+            } else {
+                0f
+            }
             setStripHeight(statusStrip, if (fullscreen) 0 else bars.top)
             if (bars.top != lastDbgBarsTop) {
                 lastDbgBarsTop = bars.top

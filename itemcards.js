@@ -301,8 +301,7 @@ function readBattery(done){
   function hiddenStatusHeight(){
     try{
       var n = window.LifeTrackerNative;
-      if(localStorage.getItem("bibleHideStatusBar_v1") !== "1" || localStorage.getItem("bibleFullscreenKind_v1") !== "status") return 0;
-      return (n && typeof n.statusBarHeight === "function" && n.statusBarHeight()) || 0;
+      return (n && typeof n.statusBarOffset === "function" && n.statusBarOffset()) || 0;
     }catch(e){ return 0; }
   }
   // есть ли на этой вкладке боковой ряд; перенесённый в нижний ряд не считается — окно тогда во всю ширину.
