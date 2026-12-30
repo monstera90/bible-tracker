@@ -1,6 +1,7 @@
 /* ===========================================================================
    my.js
    Основная логика приложения «График чтения Библии»
+   Версия: 209.0 (30.12) — нижняя вкладка «Почта» (set2s_28, mail.js). Откат: my.js 208.0.
    Версия: 208.0 (30.12) — «Стол»: текст задачи сохраняется и уходит на другие устройства по ходу набора; задачи из облака перерисовываются, даже если state получил их раньше вида. Откат: my.js 207.1.
    Версия: 207.1 (30.12) — «Внешний вид»: стиль пиктограмм — сразу под «Темой», свой для светлых и тёмных тем, только это устройство; серый агент — со сроком. Нужны itemcards.js 68.0, claudetab.js 3.36 и sw.js той же версии. Откат: my.js 207.0.
    Версия: 207.0 (30.12)
@@ -2326,7 +2327,8 @@
   var TOOLS_STACK_BTN_IDS = {
     set2s_3: "settingsTabSet2Btn3", set2s_14: "settingsTabSet2Btn14", set2s_6: "settingsTabSet2Btn6", set2s_18: "settingsTabSet2Btn18", set2s_5: "settingsTabSet2Btn5",
     set2b_4: "settingsTabSet2GearBtn4", set2b_1: "settingsTabSet2GearBtn1", set2b_2: "settingsTabSet2GearBtn2", set2b_3: "settingsTabSet2GearBtn3",
-    set2s_21: "settingsTabSet2Btn21", set2s_22: "settingsTabSet2Btn22", set2s_24: "settingsTabSet2Btn24", set2s_25: "settingsTabSet2Btn25", set2s_26: "settingsTabSet2Btn26", set2s_27: "settingsTabSet2Btn27"
+    set2s_21: "settingsTabSet2Btn21", set2s_22: "settingsTabSet2Btn22", set2s_24: "settingsTabSet2Btn24", set2s_25: "settingsTabSet2Btn25", set2s_26: "settingsTabSet2Btn26", set2s_27: "settingsTabSet2Btn27",
+    set2s_28: "settingsTabSet2Btn28"
   };
   function isToolsStackTab(tab){ return TOOLS_STACK_TABS.indexOf(tab) !== -1; }
   // ⚠️ ДВА РАЗНЫХ НАБОРА ВКЛАДОК В ОДНОМ БОКОВОМ РЯДУ. Нижний язычок «Задачи и активности» (settingsTabTasksStackBtn, пиктограмма — галочка, режим tasksStackMode)
@@ -2341,6 +2343,10 @@
   var TODAY_TAB_KEY = "set2s_20";
   var TODAY_TAB_BTN_ID = "settingsTabSet2Btn20";
   function isTodayBottomTab(tab){ return tab === TODAY_TAB_KEY; }
+  // «Почта» (set2s_28, mail.js): самостоятельный нижний язычок, как «Календарь»
+  var MAIL_TAB_KEY = "set2s_28";
+  var MAIL_TAB_BTN_ID = "settingsTabSet2Btn28";
+  function isMailBottomTab(tab){ return tab === MAIL_TAB_KEY; }
   var ACTIVITIES_STACK_TABS = ["workouts", "set2s_11", "set2s_13", "set2s_12"];
   var ACTIVITIES_STACK_BTN_IDS = { workouts: "settingsTabWorkoutsBtn", set2s_11: "settingsTabSet2Btn11", set2s_13: "settingsTabSet2Btn13", set2s_12: "settingsTabSet2Btn12" };
   function isActivitiesStackTab(tab){ return ACTIVITIES_STACK_TABS.indexOf(tab) !== -1; }
@@ -2370,7 +2376,7 @@
   var ITEM_CARDS_TAB_KEY = "set2s_9";
   function isItemCardsBottomTab(tab){ return tab === ITEM_CARDS_TAB_KEY; }
   // нижняя вкладка без своего бокового ряда («Мои заметки», «Мои книги» с ИПКД, «QR-коды» и «Календарь»)
-  function isStandaloneBottomTab(tab){ return isNotesBottomTab(tab) || isBooksBottomTab(tab) || isItemCardsBottomTab(tab) || isCalendarBottomTab(tab) || isTodayBottomTab(tab) || isBookmarksScreenTab(tab); }
+  function isStandaloneBottomTab(tab){ return isNotesBottomTab(tab) || isBooksBottomTab(tab) || isItemCardsBottomTab(tab) || isCalendarBottomTab(tab) || isTodayBottomTab(tab) || isMailBottomTab(tab) || isBookmarksScreenTab(tab); }
   // «Заметки» (settingsTabSet2Btn1, пиктограмма заметок) и «Книги» (settingsTabSet2Btn7, пиктограмма раскрытой книги) — ДВА отдельных нижних язычка рядом:
   // заметки слева, книги справа от них. Переключателя «Заметки | Книги» вверху экрана нет; ключи вкладок прежние (set2s_1, set2s_7).
   // вкладка набора 1 из «своих» (боковые ряды «Статистика», «Инструменты», «Задачи и активности» (набор активностей), «Интернет» и нижние «Мои заметки», «Мои книги») — набор 2 их не показывает
@@ -12941,7 +12947,7 @@
   function updateNotesWide(){
     if(!settingsModalOverlay) return;
     var side = claudeAgentsSideOn();
-    var on = (currentSettingsTab === NOTES_TAB_KEY || isBooksBottomTab(currentSettingsTab) || isItemCardsBottomTab(currentSettingsTab) || isCalendarBottomTab(currentSettingsTab) || isTodayBottomTab(currentSettingsTab) || isBookmarksScreenTab(currentSettingsTab) || isMovedBottomTab(currentSettingsTab)) && !bottomAltMode && !tasksStackMode && !toolsStackMode && !claudeStackMode && !side;
+    var on = (currentSettingsTab === NOTES_TAB_KEY || isBooksBottomTab(currentSettingsTab) || isItemCardsBottomTab(currentSettingsTab) || isCalendarBottomTab(currentSettingsTab) || isTodayBottomTab(currentSettingsTab) || isMailBottomTab(currentSettingsTab) || isBookmarksScreenTab(currentSettingsTab) || isMovedBottomTab(currentSettingsTab)) && !bottomAltMode && !tasksStackMode && !toolsStackMode && !claudeStackMode && !side;
     var changed = false;
     if(on !== settingsModalOverlay.classList.contains("notes-wide")){ settingsModalOverlay.classList.toggle("notes-wide", on); changed = true; }
     if(side !== settingsModalOverlay.classList.contains("claude-agents-side")){ settingsModalOverlay.classList.toggle("claude-agents-side", side); changed = true; }
@@ -14192,6 +14198,7 @@
     else if(tab === "set2s_11") renderSettingsTabMusic();
     // экран «Сегодня» (set2s_20, самая верхняя вкладка ряда «Активности»): заголовок с числом, карточка «Мой дневник» и карта дней заметок, см. today.js
     else if(tab === TODAY_TAB_KEY) renderSettingsTabToday();
+    else if(tab === MAIL_TAB_KEY){ if(window.MailTab) window.MailTab.render(); }
     // вкладка «Прогресс» (set2s_12, между «Музыкой» и «Разделением epub»): прогресс-бары и счётчики, раньше стоявшие в шапке
     else if(tab === "set2s_12") renderSettingsTabProgress();
     // вкладка «График чтения» (set2s_13, между «Прогрессом» и «Разделением epub»): карточки книг с главами, раньше стоявшие на главной странице
@@ -24368,7 +24375,7 @@
       Object.keys(homes).forEach(function(id){ if(homes[id] === g && res.indexOf(id) === -1 && tabMovableId(id)) res.push(id); });
       return res;
     }
-    var bottomIds = [INFO_STACK_BTN_ID, TODAY_TAB_BTN_ID, CLAUDE_STACK_BTN_ID, TOOLS_STACK_BTN_ID, SET2_TAB_IDS[NOTES_TAB_KEY], SET2_TAB_IDS[BOOKS_TAB_KEY], SET2_TAB_IDS[ITEM_CARDS_TAB_KEY], TASKS_STACK_BTN_ID, CALENDAR_TAB_BTN_ID];
+    var bottomIds = [INFO_STACK_BTN_ID, TODAY_TAB_BTN_ID, CLAUDE_STACK_BTN_ID, TOOLS_STACK_BTN_ID, SET2_TAB_IDS[NOTES_TAB_KEY], SET2_TAB_IDS[BOOKS_TAB_KEY], SET2_TAB_IDS[ITEM_CARDS_TAB_KEY], TASKS_STACK_BTN_ID, CALENDAR_TAB_BTN_ID, MAIL_TAB_BTN_ID];
     Object.keys(homes).forEach(function(id){ if(homes[id] === "bottom" && bottomIds.indexOf(id) === -1 && tabMovableId(id)) bottomIds.push(id); });
     return {
       bottom: { host: "settingsTabsGear", ids: bottomIds },
@@ -24469,7 +24476,7 @@
   function bottomHighlightIds(){
     var homes = tabHomeLoad();
     var movedIds = Object.keys(homes).filter(function(id){ return homes[id] === "bottom"; }); // вкладки, перетянутые в нижний ряд
-    return movedIds.concat(["settingsTabGearBtnSet2", TASKS_STACK_BTN_ID, CALENDAR_TAB_BTN_ID, TODAY_TAB_BTN_ID, INFO_STACK_BTN_ID, TOOLS_STACK_BTN_ID, CLAUDE_STACK_BTN_ID, SET2_TAB_IDS[NOTES_TAB_KEY], SET2_TAB_IDS[BOOKS_TAB_KEY], SET2_TAB_IDS[ITEM_CARDS_TAB_KEY]]);
+    return movedIds.concat(["settingsTabGearBtnSet2", MAIL_TAB_BTN_ID, TASKS_STACK_BTN_ID, CALENDAR_TAB_BTN_ID, TODAY_TAB_BTN_ID, INFO_STACK_BTN_ID, TOOLS_STACK_BTN_ID, CLAUDE_STACK_BTN_ID, SET2_TAB_IDS[NOTES_TAB_KEY], SET2_TAB_IDS[BOOKS_TAB_KEY], SET2_TAB_IDS[ITEM_CARDS_TAB_KEY]]);
   }
   // Внизу выделен ровно один язычок: «Заметки», «Книги» или «Календарь» (бокового ряда у них нет), иначе язычок включённого бокового ряда
   // (колесо, «Задачи и активности», «Статистика», «Инструменты», «Интернет»); второе выделение — вкладка в боковом ряду (applySideActive)
@@ -24479,6 +24486,7 @@
     if(isNotesBottomTab(t)){ nbLastOwnerKey = NOTES_TAB_KEY; return SET2_TAB_IDS[NOTES_TAB_KEY]; }
     if(isCalendarBottomTab(t)) return CALENDAR_TAB_BTN_ID; // «Календарь» — свой нижний язычок без бокового ряда
     if(isTodayBottomTab(t)) return TODAY_TAB_BTN_ID; // «Сегодня» — свой нижний язычок без бокового ряда
+    if(isMailBottomTab(t)) return MAIL_TAB_BTN_ID;
     if(isMovedBottomTab(t)) return tabBtnIdOfKey(t); // вкладка, перетянутая в нижний ряд, — свой нижний язычок
     if(isItemCardsBottomTab(t)) return SET2_TAB_IDS[ITEM_CARDS_TAB_KEY]; // «QR-коды» — свой нижний язычок без бокового ряда
     if(isBooksBottomTab(t)){ nbLastOwnerKey = BOOKS_TAB_KEY; return SET2_TAB_IDS[BOOKS_TAB_KEY]; } // «Книги» (и ИПКД) — свой нижний язычок

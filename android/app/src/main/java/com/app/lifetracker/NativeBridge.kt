@@ -2868,4 +2868,20 @@ class NativeBridge(private val activity: MainActivity) {
         if (!activity.pageTrusted) return org.json.JSONObject().put("ok", false).put("error", "Страница не доверенная").toString()
         return try { SocketsHttp.result(req) } catch (e: Exception) { org.json.JSONObject().put("ok", false).put("error", "Нет ответа").toString() }
     }
+
+    /** Вход в почту и запрос токенов (mail.js, MailAuth.kt). */
+    @JavascriptInterface
+    fun mailAuthStart(url: String?, host: String?): String =
+        if (!activity.pageTrusted) "{\"ok\":false,\"error\":\"Страница не доверенная\"}"
+        else try { MailAuth.start(activity, url ?: "", host ?: "") } catch (e: Exception) { "{\"ok\":false,\"error\":\"Не удалось начать вход\"}" }
+
+    @JavascriptInterface
+    fun mailAuthResult(): String = if (activity.pageTrusted) MailAuth.result() else "{\"ok\":false}"
+
+    @JavascriptInterface
+    fun mailTokenStart(url: String?, body: String?): String =
+        if (activity.pageTrusted) MailAuth.tokenStart(url ?: "", body ?: "") else "{\"ok\":false,\"error\":\"Страница не доверенная\"}"
+
+    @JavascriptInterface
+    fun mailTokenResult(): String = if (activity.pageTrusted) MailAuth.tokenResult() else "{\"ok\":false}"
 }
