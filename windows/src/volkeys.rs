@@ -1,6 +1,10 @@
+// Версия: 1.2 (30.12) — подсказка громкости перенесена сверху экрана к значку динамика. Откат: volkeys.rs 1.1.
+// Версия: 1.1 (30.12) — Ctrl вместе с клавишей громкости (ряд F на ноутбуке шлёт громкость и без Fn) тоже перехватывается;
+// журнал volkeys.log. Откат: volkeys.rs 1.0.
 // Версия: 1.0 (30.12) — клавиши громкости для звука приложения (audio.rs). Откат: этот файл и `mod volkeys` в main.rs.
 // Пока окно приложения активно:
 //  - Ctrl+F6 / F7 / F8 — выключить звук / тише / громче на том устройстве, куда играет приложение (всегда);
+//  - Ctrl + клавиша громкости (если ряд F шлёт громкость сам по себе) — тоже всегда;
 //  - системные клавиши громкости (Fn+F6…F8) — то же, но только когда приложение играет в динамик мимо устройства по
 //    умолчанию. В остальное время они не перехватываются и работают как обычно, со значком Windows.
 // Клавиши берутся через RegisterHotKey, а не низкоуровневым хуком: хук в своём процессе может не получать нажатия,
@@ -9,23 +13,42 @@
 use crate::audio::Volume;
 
 /// (номер, модификаторы, код клавиши, действие, системная ли клавиша). 2 — MOD_CONTROL.
-const KEYS: [(i32, u32, u32, Volume, bool); 6] = [
+const KEYS: [(i32, u32, u32, Volume, bool); 9] = [
     (1, 2, 0x75, Volume::Mute, false),
     (2, 2, 0x76, Volume::Down, false),
     (3, 2, 0x77, Volume::Up, false),
+    (7, 2, 0xAD, Volume::Mute, false),
+    (8, 2, 0xAE, Volume::Down, false),
+    (9, 2, 0xAF, Volume::Up, false),
     (4, 0, 0xAD, Volume::Mute, true),
     (5, 0, 0xAE, Volume::Down, true),
     (6, 0, 0xAF, Volume::Up, true),
 ];
 
+/// Журнал рядом с другими данными программы: что зарегистрировано и какие нажатия дошли. Начинается заново при запуске.
+const LOG_FILE: &str = "volkeys.log";
+
+#[cfg(windows)]
+fn log(line: &str) {
+    use std::io::Write;
+    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(crate::base_dir().join(LOG_FILE)) {
+        let _ = writeln!(f, "{line}");
+    }
+}
+
 /// Короткая подсказка на странице: при перехвате Windows свой значок громкости не показывает.
+/// Стоит над значком динамика / наушников в левом нижнем углу (`#ltBatteryDock`, itemcards.js); значка не видно — в том же углу.
 fn hint_script(percent: u32, muted: bool) -> String {
     let text = if muted { "\u{1F507} звук выключен".to_string() } else { format!("\u{1F50A} {percent}%") };
     format!(
         "(function(){{var e=document.getElementById('lt-volume-hint');if(!e){{e=document.createElement('div');e.id='lt-volume-hint';\
-e.style.cssText='position:fixed;top:24px;left:50%;transform:translateX(-50%);z-index:2147483647;padding:8px 18px;border-radius:20px;\
-background:rgba(30,30,30,.9);color:#fff;font:16px sans-serif;pointer-events:none';document.body.appendChild(e);}}\
-e.textContent='{text}';clearTimeout(e._t);e._t=setTimeout(function(){{e.remove();}},1200);}})()"
+e.style.cssText='position:fixed;z-index:2147483647;padding:6px 12px;border-radius:16px;white-space:nowrap;\
+background:rgba(30,30,30,.9);color:#fff;font:14px sans-serif;pointer-events:none';document.body.appendChild(e);}}\
+e.textContent='{text}';\
+var i=document.querySelector('#ltBatteryDock [data-audio]'),r=i&&i.getBoundingClientRect(),x=3,y=44;\
+if(r&&r.width>0){{x=Math.max(3,r.left+r.width/2-e.offsetWidth/2);y=window.innerHeight-r.top+6;}}\
+e.style.left=x+'px';e.style.bottom=y+'px';\
+clearTimeout(e._t);e._t=setTimeout(function(){{e.remove();}},1200);}})()"
     )
 }
 
@@ -61,6 +84,11 @@ pub fn start(run_script: impl Fn(String) + Send + 'static) {
     std::thread::spawn(move || {
         crate::audio::init_thread();
         let mut registered = [false; KEYS.len()];
+        // о каждой клавише и исходе её регистрации пишется один раз
+        let mut reported = [[false; 2]; KEYS.len()];
+        let mut was_detour = false;
+        let _ = std::fs::remove_file(crate::base_dir().join(LOG_FILE));
+        log("запуск");
         // SAFETY: регистрация и очередь сообщений принадлежат этому потоку; окно не используется (нулевой указатель).
         unsafe {
             SetTimer(null_mut(), 0, 100, std::ptr::null());
@@ -71,11 +99,21 @@ pub fn start(run_script: impl Fn(String) + Send + 'static) {
                     GetWindowThreadProcessId(GetForegroundWindow(), &mut pid);
                     let active = pid == std::process::id();
                     let detour = crate::audio::detour();
+                    if detour != was_detour {
+                        was_detour = detour;
+                        log(&format!("динамик в обход устройства по умолчанию: {detour}"));
+                    }
                     for (i, (id, modifiers, vk, _, system)) in KEYS.iter().enumerate() {
                         let need = active && (!system || detour);
                         if need && !registered[i] {
                             // занято другой программой — попробуем на следующем такте
                             registered[i] = RegisterHotKey(null_mut(), *id, *modifiers, *vk) != 0;
+                            let outcome = usize::from(registered[i]);
+                            if !reported[i][outcome] {
+                                reported[i][outcome] = true;
+                                let text = if registered[i] { "принята" } else { "отклонена Windows" };
+                                log(&format!("регистрация {modifiers}+0x{vk:02X}: {text}"));
+                            }
                         } else if !need && registered[i] {
                             UnregisterHotKey(null_mut(), *id);
                             registered[i] = false;
@@ -83,7 +121,9 @@ pub fn start(run_script: impl Fn(String) + Send + 'static) {
                     }
                 } else if msg.message == WM_HOTKEY {
                     if let Some(key) = KEYS.iter().find(|k| k.0 as usize == msg.wparam) {
-                        if let Some((percent, muted)) = crate::audio::volume(key.3) {
+                        let result = crate::audio::volume(key.3);
+                        log(&format!("нажатие {}+0x{:02X}: {result:?}", key.1, key.2));
+                        if let Some((percent, muted)) = result {
                             run_script(hint_script(percent, muted));
                         }
                     }
