@@ -1,6 +1,7 @@
 /* ===========================================================================
    my.js
    Основная логика приложения «График чтения Библии»
+   Версия: 209.1 (30.12) — «Почта»: вкладка стояла в боковых «Инструментах» и не нажималась. Откат: my.js 209.0.
    Версия: 209.0 (30.12) — нижняя вкладка «Почта» (set2s_28, mail.js). Откат: my.js 208.0.
    Версия: 208.0 (30.12) — «Стол»: текст задачи сохраняется и уходит на другие устройства по ходу набора; задачи из облака перерисовываются, даже если state получил их раньше вида. Откат: my.js 207.1.
    Версия: 207.1 (30.12) — «Внешний вид»: стиль пиктограмм — сразу под «Темой», свой для светлых и тёмных тем, только это устройство; серый агент — со сроком. Нужны itemcards.js 68.0, claudetab.js 3.36 и sw.js той же версии. Откат: my.js 207.0.
@@ -2327,8 +2328,7 @@
   var TOOLS_STACK_BTN_IDS = {
     set2s_3: "settingsTabSet2Btn3", set2s_14: "settingsTabSet2Btn14", set2s_6: "settingsTabSet2Btn6", set2s_18: "settingsTabSet2Btn18", set2s_5: "settingsTabSet2Btn5",
     set2b_4: "settingsTabSet2GearBtn4", set2b_1: "settingsTabSet2GearBtn1", set2b_2: "settingsTabSet2GearBtn2", set2b_3: "settingsTabSet2GearBtn3",
-    set2s_21: "settingsTabSet2Btn21", set2s_22: "settingsTabSet2Btn22", set2s_24: "settingsTabSet2Btn24", set2s_25: "settingsTabSet2Btn25", set2s_26: "settingsTabSet2Btn26", set2s_27: "settingsTabSet2Btn27",
-    set2s_28: "settingsTabSet2Btn28"
+    set2s_21: "settingsTabSet2Btn21", set2s_22: "settingsTabSet2Btn22", set2s_24: "settingsTabSet2Btn24", set2s_25: "settingsTabSet2Btn25", set2s_26: "settingsTabSet2Btn26", set2s_27: "settingsTabSet2Btn27"
   };
   function isToolsStackTab(tab){ return TOOLS_STACK_TABS.indexOf(tab) !== -1; }
   // ⚠️ ДВА РАЗНЫХ НАБОРА ВКЛАДОК В ОДНОМ БОКОВОМ РЯДУ. Нижний язычок «Задачи и активности» (settingsTabTasksStackBtn, пиктограмма — галочка, режим tasksStackMode)
@@ -2709,7 +2709,8 @@
     set2s_19: "settingsTabSet2Btn19",
     set2s_23: "settingsTabSet2Btn23",
     set2s_20: "settingsTabSet2Btn20",
-    set2s_21: "settingsTabSet2Btn21", set2s_22: "settingsTabSet2Btn22", set2s_24: "settingsTabSet2Btn24", set2s_25: "settingsTabSet2Btn25", set2s_26: "settingsTabSet2Btn26", set2s_27: "settingsTabSet2Btn27"
+    set2s_21: "settingsTabSet2Btn21", set2s_22: "settingsTabSet2Btn22", set2s_24: "settingsTabSet2Btn24", set2s_25: "settingsTabSet2Btn25", set2s_26: "settingsTabSet2Btn26", set2s_27: "settingsTabSet2Btn27",
+    set2s_28: "settingsTabSet2Btn28"
   };
   var SET2_EXTRA_TAB_IDS = {
     set2b_1: "settingsTabSet2GearBtn1", set2b_2: "settingsTabSet2GearBtn2", set2b_3: "settingsTabSet2GearBtn3",
