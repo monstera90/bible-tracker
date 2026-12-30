@@ -1,4 +1,5 @@
 # Белый список файлов веб-части, которые попадают в APK (assets/www/) и в веб-бандл.
+# Версия: 8.4 (30.12) — добавлен buildtab.js (вкладка «Сборка»)
 # Версия: 8.3 (26.12) — добавлен leantab.js (вкладка «Lean»)
 # Версия: 8.2 (25.12) — добавлен dns.js (вкладка «DNS», Windows)
 # Версия: 8.1 (08.12) — добавлен taskfiles.js (видео и файлы задач)
@@ -64,6 +65,7 @@ photoedit.js
 sockets.js
 traffic.js
 leantab.js
+buildtab.js
 dns.js
 cardscan.js
 cardpdf.js

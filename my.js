@@ -1,6 +1,8 @@
 /* ===========================================================================
    my.js
    Основная логика приложения «График чтения Библии»
+   Версия: 206.0 (30.12)
+   Версия: 206.0 (30.12) — вкладка «Сборка» (set2s_27, buildtab.js). Откат: my.js 205.7.
    Версия: 205.7 (30.12)
    Версия: 205.7 (30.12) — «Внешний вид»: выбор стиля пиктограмм заряда и звука (itemcards.js 67.9). Откат: my.js 205.6.
    Версия: 205.6 (29.12) — кнопка отправки агенту (сундучок, молния) и плашки выбора не забирают фокус у задачи: она сворачивается только после выбора типа (fix.zip / fixit.zip / обычная). Откат: my.js 205.5.
@@ -2317,11 +2319,11 @@
   // работает как шестерёнка. Вкладки ряда сверху вниз: Поиск, Стол, Изменение размера изображения, Редактор фото, Разделение epub, Извлечение субтитров,
   // Извлечение информации из графиков, Выступающие, Заполнение бланков, Объединение заметок. Ключи и кнопки у них прежние (set2s_*/set2b_*), живут в наборе 1.
   var TOOLS_STACK_BTN_ID = "settingsTabToolsStackBtn";
-  var TOOLS_STACK_TABS = ["set2s_3", "set2s_14", "set2s_6", "set2s_18", "set2s_5", "set2b_4", "set2s_26", "set2b_1", "set2b_2", "set2b_3", "set2s_21", "set2s_22", "set2s_24", "set2s_25"];
+  var TOOLS_STACK_TABS = ["set2s_3", "set2s_14", "set2s_6", "set2s_18", "set2s_5", "set2b_4", "set2s_26", "set2b_1", "set2b_2", "set2b_3", "set2s_21", "set2s_22", "set2s_24", "set2s_25", "set2s_27"];
   var TOOLS_STACK_BTN_IDS = {
     set2s_3: "settingsTabSet2Btn3", set2s_14: "settingsTabSet2Btn14", set2s_6: "settingsTabSet2Btn6", set2s_18: "settingsTabSet2Btn18", set2s_5: "settingsTabSet2Btn5",
     set2b_4: "settingsTabSet2GearBtn4", set2b_1: "settingsTabSet2GearBtn1", set2b_2: "settingsTabSet2GearBtn2", set2b_3: "settingsTabSet2GearBtn3",
-    set2s_21: "settingsTabSet2Btn21", set2s_22: "settingsTabSet2Btn22", set2s_24: "settingsTabSet2Btn24", set2s_25: "settingsTabSet2Btn25", set2s_26: "settingsTabSet2Btn26"
+    set2s_21: "settingsTabSet2Btn21", set2s_22: "settingsTabSet2Btn22", set2s_24: "settingsTabSet2Btn24", set2s_25: "settingsTabSet2Btn25", set2s_26: "settingsTabSet2Btn26", set2s_27: "settingsTabSet2Btn27"
   };
   function isToolsStackTab(tab){ return TOOLS_STACK_TABS.indexOf(tab) !== -1; }
   // ⚠️ ДВА РАЗНЫХ НАБОРА ВКЛАДОК В ОДНОМ БОКОВОМ РЯДУ. Нижний язычок «Задачи и активности» (settingsTabTasksStackBtn, пиктограмма — галочка, режим tasksStackMode)
@@ -2698,7 +2700,7 @@
     set2s_19: "settingsTabSet2Btn19",
     set2s_23: "settingsTabSet2Btn23",
     set2s_20: "settingsTabSet2Btn20",
-    set2s_21: "settingsTabSet2Btn21", set2s_22: "settingsTabSet2Btn22", set2s_24: "settingsTabSet2Btn24", set2s_25: "settingsTabSet2Btn25", set2s_26: "settingsTabSet2Btn26"
+    set2s_21: "settingsTabSet2Btn21", set2s_22: "settingsTabSet2Btn22", set2s_24: "settingsTabSet2Btn24", set2s_25: "settingsTabSet2Btn25", set2s_26: "settingsTabSet2Btn26", set2s_27: "settingsTabSet2Btn27"
   };
   var SET2_EXTRA_TAB_IDS = {
     set2b_1: "settingsTabSet2GearBtn1", set2b_2: "settingsTabSet2GearBtn2", set2b_3: "settingsTabSet2GearBtn3",
@@ -14212,6 +14214,7 @@
     else if(tab === "set2s_21") renderSettingsTabSockets();
     else if(tab === "set2s_22"){ if(window.TrafficTab) window.TrafficTab.render(); }
     else if(tab === "set2s_24"){ if(window.DnsTab) window.DnsTab.render(); }
+    else if(tab === "set2s_27"){ if(window.BuildTab) window.BuildTab.render(); }
     else if(tab === "set2s_25"){ if(window.LeanTab) window.LeanTab.render(); }
     // седьмая боковая вкладка второго набора (set2s_7) — ЭТО БОЛЬШЕ НЕ ЗАГЛУШКА: список книг
     // (fb2/epub) из books/ (OPFS), тем же способом вынесена ДО общей проверки на

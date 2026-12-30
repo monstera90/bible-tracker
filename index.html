@@ -1,6 +1,7 @@
 <!DOCTYPE html>
 <html lang="ru">
 <!-- index.html
+   Версия: 50.0 (30.12) — вкладка «Сборка» (settingsTabSet2Btn27, buildtab.js). Откат: index.html 49.0.
    Версия: 49.0 (28.12) — структурная правка: кнопка вкладки «Выступающие» `settingsTabSet2Btn26`. Откат: index.html 48.0.
    Версия: 48.0 (26.12) — структурная правка: кнопка вкладки «Lean» `settingsTabSet2Btn25` и `leantab.js`. Откат: index.html 47.0.
    Версия: 47.0 (25.12) — структурная правка: кнопка вкладки «DNS» `settingsTabSet2Btn24` и `dns.js`. Откат: index.html 46.1.
@@ -638,6 +639,9 @@ window.addEventListener("error", function(e){
            QR-коды (на экране сверху вниз — наоборот). Показываются только в этом режиме. -->
       <!-- «Розетки» (settingsTabSet2Btn21, "set2s_21", sockets.js SocketsTabMod): умные розетки Tuya. Вкладка бокового ряда «Инструменты», самая нижняя
            (в DOM ряд идёт снизу вверх, поэтому кнопка стоит перед «Объединением заметок»). -->
+      <button class="settings-tab" id="settingsTabSet2Btn27" title="Сборка" style="display:none;">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l8 4.5v9L12 21l-8-4.5v-9zM4 7.5l8 4.5 8-4.5M12 12v9"/></svg>
+      </button>
       <button class="settings-tab" id="settingsTabSet2Btn25" title="Lean" style="display:none;">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M7 5h10M12 5v14M7 19h10M5 9l-2 3 2 3M19 9l2 3-2 3"/></svg>
       </button>
@@ -1073,6 +1077,7 @@ window.addEventListener("error", function(e){
 <script src="traffic.js"></script>
 <script src="dns.js"></script>
 <script src="leantab.js"></script>
+<script src="buildtab.js"></script>
 <script src="cardscan.js"></script>
 <script src="cardpdf.js"></script>
 <script src="itemcards.js"></script>

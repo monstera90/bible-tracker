@@ -1,3 +1,4 @@
+// Версия: 3.4 (30.12) — методы buildRun, buildState, buildStop (localbuild.rs). Откат: bridge.rs 3.3.
 // Версия: 3.3 (29.12) — методы getAudioOutput, setAudioOutput (audio.rs). Откат: bridge.rs 3.2.
 // Версия: 3.2 (25.12) — методы socketsHttpStart, socketsHttpResult (sockets.rs, вкладка «Розетки»). Откат: bridge.rs 3.1.
 // Версия: 3.1 (25.12) — методы adblockGet, adblockSave (adblock.rs). Откат: bridge.rs 3.0.
@@ -164,6 +165,16 @@ pub fn dispatch(call: &Call, shell_info: &Value) -> Outcome {
             _ => Outcome { result: Err("setAudioOutput: нужно \"hp\" или \"spk\"".into()), effect: Effect::None },
         },
         "getTraffic" => Outcome { result: Ok(json!(crate::traffic::snapshot())), effect: Effect::None },
+        "buildRun" => {
+            let action = call.args.first().and_then(Value::as_str).unwrap_or("");
+            let r = crate::localbuild::run(action, call.args.get(1).unwrap_or(&Value::Null));
+            Outcome { result: r, effect: Effect::None }
+        }
+        "buildState" => Outcome { result: Ok(crate::localbuild::state()), effect: Effect::None },
+        "buildStop" => {
+            crate::localbuild::stop();
+            Outcome { result: Ok(json!(true)), effect: Effect::None }
+        }
         "dnsApply" => {
             let r = crate::dns::apply_script(call.args.first().unwrap_or(&Value::Null)).map(|s| {
                 crate::dns::run(s);
