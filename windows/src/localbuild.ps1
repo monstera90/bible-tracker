@@ -1,4 +1,5 @@
-# localbuild.ps1 — локальная сборка на Windows 11 ARM (вкладка «Сборка»). Версия: 1.0 (30.12)
+# localbuild.ps1 — локальная сборка на Windows 11 ARM (вкладка «Сборка»).
+# Версия: 1.1 (31.12) — проверки репозитория и исходников, ход git, UTF-8 для встроенного Python, файлы сборки не попадают в коммит. Откат: localbuild.ps1 1.0.
 param([string]$action)
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
@@ -31,10 +32,11 @@ function Build-Args {
   if (-not [int]::TryParse($env:LTB_BUILD, [ref]$n)) { throw 'Укажите номер сборки' }
 }
 function Prepare {
+  if (-not (Test-Path "$S\.git")) { throw 'Сначала скачайте «Исходники»' }
   Set-Location $S
   $o = "$R\prep.txt"; Remove-Item $o -ErrorAction SilentlyContinue
   $env:GITHUB_OUTPUT = $o
-  Run "$T\python\python.exe" tools/android_prepare.py
+  Run "$T\python\python.exe" -X utf8 tools/android_prepare.py
   $script:ver = ((Get-Content $o | Where-Object { $_ -like 'version_name=*' }) -split '=')[1]
 }
 function Gradle($code) {
@@ -71,7 +73,11 @@ try {
       Run $f -y --no-modify-path --profile minimal --target x86_64-pc-windows-msvc; Done rust
     }
     'source' {
-      if (Test-Path "$S\.git") { Run git -C $S pull --ff-only } else { Run git clone --depth 1 "https://github.com/$env:LTB_REPO.git" $S }
+      if (Test-Path "$S\.git") { Run git -C $S pull --ff-only --progress }
+      else {
+        if (-not $env:LTB_REPO) { throw 'Заполните поле «Репозиторий»' }
+        Run git clone --progress --depth 1 "https://github.com/$env:LTB_REPO.git" $S
+      }
       Done source
     }
     'libs' {
@@ -106,6 +112,8 @@ try {
     'commit' {
       Set-Location $S
       if (-not $env:LTB_MESSAGE) { throw 'Напишите сообщение коммита' }
+      # в репозитории нет .gitignore: результаты локальной сборки не должны попасть в коммит
+      Set-Content "$S\.git\info\exclude" 'windows/target/', 'android/.gradle/', 'android/build/', 'android/app/build/', 'android/app/src/main/assets/www/', 'android/app/src/main/res/drawable-nodpi/ic_launcher_src.png', '__pycache__/'
       Run git add -A
       Run git -c user.name=LifeTracker -c user.email=lifetracker@localhost commit -m $env:LTB_MESSAGE
       Run git push
